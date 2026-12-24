@@ -92,7 +92,8 @@ pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
                 return;
             }
             if let DiffCommand::OpenFileHistory { repo, path } = command {
-                GitCometView::defer_open_file_history(&root, repo, path, cx);
+                let subject = gitcomet_core::domain::HistorySubject::File(path);
+                GitCometView::defer_open_file_history(&root, repo, subject, cx);
                 return;
             }
             let _ = root.update(cx, |root, cx| dispatch_to_root(root, command, cx));

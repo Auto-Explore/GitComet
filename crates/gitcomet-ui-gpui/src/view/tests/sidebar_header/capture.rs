@@ -30,7 +30,12 @@ fn sidebar_header_visual_capture() {
     handle
         .update(&mut cx, |view, window, cx| {
             test_support::push_test_state(view, state, cx);
-            view.open_file_history(RepoId(1), "src/main.rs".into(), window, cx);
+            view.open_file_history(
+                RepoId(1),
+                gitcomet_core::domain::HistorySubject::File("src/main.rs".into()),
+                window,
+                cx,
+            );
             view.select_routed_view(RoutedArea::Main, Some(0), window, cx);
         })
         .unwrap();

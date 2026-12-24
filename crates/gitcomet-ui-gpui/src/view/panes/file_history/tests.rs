@@ -82,6 +82,7 @@ fn setup(cx: &mut gpui::TestAppContext) -> (Fixture, &mut gpui::VisualTestContex
                 model.clone(),
                 FileHistoryPaneInit {
                     root_view: WeakEntity::new_invalid(),
+                    history_view: WeakEntity::new_invalid(),
                 },
                 window,
                 cx,
@@ -99,6 +100,17 @@ fn setup(cx: &mut gpui::TestAppContext) -> (Fixture, &mut gpui::VisualTestContex
 }
 
 impl FileHistoryPaneView {
+    fn mode(&self) -> FileHistoryMode {
+        match &self.target {
+            Some((_, Target::File { picks, .. })) => picks.mode,
+            _ => panic!("only a file has modes"),
+        }
+    }
+
+    pub(in crate::view) fn sent_for_test(&self) -> &[String] {
+        &self.sent
+    }
+
     pub(in crate::view) fn opening_for_test(&self) -> CancellationToken {
         self.opening.as_ref().expect("history open").1.clone()
     }
@@ -115,11 +127,11 @@ impl Fixture {
     }
 
     fn ready(&self, cx: &mut gpui::VisualTestContext, path: &str) {
-        let path = std::path::PathBuf::from(path);
+        let subject = HistorySubject::File(path.into());
         let opening = self.pane.read_with(cx, |pane, _| pane.opening_for_test());
         self.repo(cx, |repo| {
             repo.history_state.set_file_history_for_test(
-                path,
+                subject,
                 opening,
                 LogPage {
                     commits: (0..COMMITS).map(commit).collect(),
@@ -138,7 +150,7 @@ impl Fixture {
 
     fn open(&self, cx: &mut gpui::VisualTestContext) {
         self.pane.update_in(cx, |pane, window, cx| {
-            pane.open(RepoId(1), PATH.into(), window, cx)
+            pane.open(RepoId(1), HistorySubject::File(PATH.into()), window, cx)
         });
     }
 
@@ -147,7 +159,7 @@ impl Fixture {
     }
 
     fn selected(&self, cx: &mut gpui::VisualTestContext) -> Option<CommitId> {
-        self.pane.read_with(cx, |pane, _| pane.selected.clone())
+        self.pane.read_with(cx, |pane, cx| pane.selected(cx))
     }
 
     fn nav(&self, cx: &mut gpui::VisualTestContext, keys: PickerNavKeys) {
@@ -339,10 +351,10 @@ fn escape_clears_the_filter_and_stays_in_the_pane(cx: &mut gpui::TestAppContext)
     assert_eq!(text, "");
     cx.update(|window, _| assert!(focused.is_focused(window)));
     assert_eq!(f.host.read_with(cx, |host, _| host.escapes_seen), 0);
-    assert!(f.pane.read_with(cx, |pane, _| pane.target.is_some()));
+    assert!(f.pane.read_with(cx, |pane, _| pane.target().is_some()));
 
     f.pane.update(cx, |pane, cx| pane.close(cx));
-    assert!(f.pane.read_with(cx, |pane, _| pane.target.is_none()));
+    assert!(f.pane.read_with(cx, |pane, _| pane.target().is_none()));
 }
 
 fn wt() -> DiffTarget {
@@ -414,7 +426,7 @@ fn history_navigation_moves_the_mark_and_the_mode(cx: &mut gpui::TestAppContext)
     f.shown(cx, DiffTarget::commit(id(6), PATH.into()), true);
     assert_eq!(f.selected(cx), Some(id(6)));
     assert_eq!(
-        f.pane.read_with(cx, |pane, _| pane.mode),
+        f.pane.read_with(cx, |pane, _| pane.mode()),
         FileHistoryMode::File
     );
 }
@@ -427,7 +439,7 @@ fn another_file_in_the_main_diff_clears_the_mark(cx: &mut gpui::TestAppContext) 
     f.shown(cx, DiffTarget::commit(id(3), PATH.into()), false);
     f.shown(cx, DiffTarget::commit(id(5), "other.rs".into()), false);
     assert_eq!(f.selected(cx), None);
-    assert!(f.pane.read_with(cx, |pane, _| pane.target.is_some()));
+    assert!(f.pane.read_with(cx, |pane, _| pane.target().is_some()));
 }
 
 #[gpui::test]
@@ -456,7 +468,7 @@ fn a_cleared_history_is_loaded_once_more(cx: &mut gpui::TestAppContext) {
     let (f, cx) = setup(cx);
     opened(&f, cx);
     f.repo(cx, |repo| {
-        repo.history_state.file_history_path = None;
+        repo.history_state.file_history_subject = None;
         repo.history_state.file_history = Loadable::NotLoaded;
     });
     f.repo(cx, |_| {});
@@ -495,7 +507,7 @@ fn ready_page(
     let opening = f.pane.read_with(cx, |pane, _| pane.opening_for_test());
     f.repo(cx, |repo| {
         repo.history_state.set_file_history_for_test(
-            PATH.into(),
+            HistorySubject::File(PATH.into()),
             opening,
             LogPage {
                 commits: (0..count).map(commit).collect(),
@@ -578,12 +590,41 @@ fn the_footer_reports_older_commits_still_loading(cx: &mut gpui::TestAppContext)
     });
     ready_page(&f, cx, COMMITS, pending);
     draw(cx);
-    assert!(cx.debug_bounds("file_history_loading_older").is_some());
+    assert!(cx.debug_bounds("file_history_older_Loading").is_some());
     assert!(cx.debug_bounds("picker_prompt_item_0").is_some());
 
     ready_page(&f, cx, COMMITS, None);
     draw(cx);
-    assert!(cx.debug_bounds("file_history_loading_older").is_none());
+    assert!(cx.debug_bounds("file_history_older_Loading").is_none());
+}
+
+#[gpui::test]
+fn a_folder_list_cut_at_the_limit_says_so(cx: &mut gpui::TestAppContext) {
+    let (f, cx) = setup(cx);
+    let folder = HistorySubject::Folder("src".into());
+    f.pane.update_in(cx, |pane, window, cx| {
+        pane.open(RepoId(1), folder.clone(), window, cx)
+    });
+    let opening = f.pane.read_with(cx, |pane, _| pane.opening_for_test());
+    for (count, footer) in [
+        (COMMITS, "file_history_older_Loading"),
+        (FOLDER_HISTORY_LIMIT, "file_history_older_LeftOut"),
+    ] {
+        f.repo(cx, |repo| {
+            let page = LogPage {
+                commits: (0..count).map(commit).collect(),
+                next_cursor: Some(gitcomet_core::domain::LogCursor {
+                    last_seen: id(count - 1),
+                    resume_from: None,
+                    resume_token: None,
+                }),
+            };
+            repo.history_state
+                .set_file_history_for_test(folder.clone(), opening.clone(), page);
+        });
+        draw(cx);
+        assert!(cx.debug_bounds(footer).is_some(), "{footer}");
+    }
 }
 
 #[gpui::test]
@@ -721,7 +762,7 @@ fn reopening_the_same_path_ignores_the_previous_page_and_its_late_close(
     assert!(f.pane.read_with(cx, |pane, _| pane.history().is_loading()));
     assert_eq!(f.selected(cx), None);
     f.repo(cx, |repo| {
-        repo.history_state.file_history_path = None;
+        repo.history_state.file_history_subject = None;
         repo.history_state.file_history = Loadable::NotLoaded;
     });
     assert_eq!(f.sent(cx), sent);
@@ -729,4 +770,11 @@ fn reopening_the_same_path_ignores_the_previous_page_and_its_late_close(
     f.ready(cx, PATH);
     assert_eq!(f.selected(cx), Some(id(0)));
     assert_eq!(f.sent(cx)[sent.len()..], [show_changes(0)]);
+}
+
+#[test]
+fn a_folder_is_named_with_a_trailing_slash() {
+    let path = std::path::PathBuf::from("crates/app");
+    assert_eq!(subject_name(&HistorySubject::Folder(path.clone())), "app/");
+    assert_eq!(subject_name(&HistorySubject::File(path)), "app");
 }

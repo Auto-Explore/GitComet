@@ -6,10 +6,13 @@ use crate::view::panels::popover::picker_nav::{
     PickerNavKeys, PickerNavOutcome, handle_picker_nav,
 };
 use crate::view::panels::popover::rows_cache::{self, CachedRows, RowsCache};
+use gitcomet_core::domain::{FOLDER_HISTORY_LIMIT, HistorySubject};
 use gitcomet_core::services::CancellationToken;
+use gitcomet_state::model::OlderFileHistory;
 use gitcomet_state::msg::FileHistoryAction;
 use std::rc::Rc;
 
+mod folder;
 #[cfg(test)]
 mod tests;
 
@@ -108,9 +111,10 @@ pub(in crate::view) fn benchmark_rows(
     .0
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) enum FileHistoryMode {
     /// The change the commit made to the file.
+    #[default]
     Diff,
     /// The whole file as of the commit.
     File,
@@ -118,30 +122,193 @@ pub(in crate::view) enum FileHistoryMode {
 
 pub(in crate::view) struct FileHistoryPaneInit {
     pub(in crate::view) root_view: WeakEntity<GitCometView>,
+    pub(in crate::view) history_view: WeakEntity<HistoryView>,
 }
 
-/// The file-history sidebar tab: the commits of one file, whose selection
-/// drives the main diff through the existing commit messages.
+/// What the tab lists the commits of, and which row it marks.
+enum Target {
+    File {
+        path: std::path::PathBuf,
+        picks: FilePicks,
+    },
+    Folder {
+        path: std::path::PathBuf,
+        /// The marked commit the list was last scrolled to. History's
+        /// selection is the mark, whichever of the commit's files is shown.
+        revealed: Option<CommitId>,
+    },
+}
+
+impl Target {
+    fn new(subject: HistorySubject, repo: Option<&RepoState>) -> Self {
+        match subject {
+            HistorySubject::File(path) => Self::File {
+                path,
+                picks: FilePicks {
+                    last_target: repo.map(ShownDiff::of),
+                    ..FilePicks::default()
+                },
+            },
+            HistorySubject::Folder(path) => Self::Folder {
+                path,
+                revealed: None,
+            },
+        }
+    }
+
+    fn subject(&self) -> HistorySubject {
+        match self {
+            Self::File { path, .. } => HistorySubject::File(path.clone()),
+            Self::Folder { path, .. } => HistorySubject::Folder(path.clone()),
+        }
+    }
+}
+
+/// The main diff's target, and whether it shows the whole file.
+#[derive(Clone, Eq, PartialEq)]
+struct ShownDiff {
+    target: Option<DiffTarget>,
+    file: bool,
+}
+
+impl ShownDiff {
+    fn of(repo: &RepoState) -> Self {
+        Self {
+            target: repo.diff_state.diff_target.clone(),
+            file: repo.diff_state.content_preview,
+        }
+    }
+}
+
+/// What the tab does after the main diff changed.
+enum Followed {
+    Nothing,
+    /// An older result overwrote this newer one: ask again.
+    AskAgain(CommitId),
+    /// Another row is marked.
+    Marked,
+}
+
+/// The picks of a file's commits, whose versions the main diff shows.
+#[derive(Default)]
+struct FilePicks {
+    /// The commit whose version of the file the main diff shows.
+    selected: Option<CommitId>,
+    mode: FileHistoryMode,
+    in_flight: FxHashSet<CommitId>,
+    latest_request: Option<CommitId>,
+    latest_arrived: bool,
+    /// Paths that the tab's own requests resolved to (renames), per commit.
+    resolved: FxHashSet<(CommitId, std::path::PathBuf)>,
+    last_target: Option<ShownDiff>,
+}
+
+impl FilePicks {
+    /// Marks the row whose version of `path` the main diff now shows.
+    fn follow(
+        &mut self,
+        path: &std::path::Path,
+        shown: ShownDiff,
+        page: Option<&gitcomet_core::domain::LogPage>,
+    ) -> Followed {
+        if self.last_target.as_ref() == Some(&shown) {
+            return Followed::Nothing;
+        }
+        self.last_target = Some(shown.clone());
+        if let Some(DiffTarget::Commit {
+            commit_id,
+            path: shown_path,
+            ..
+        }) = shown.target
+        {
+            if self.in_flight.remove(&commit_id) {
+                self.resolved.insert((commit_id.clone(), shown_path));
+                if self.latest_request.as_ref() == Some(&commit_id) {
+                    self.latest_arrived = true;
+                } else if self.latest_arrived
+                    && let Some(latest) = self.latest_request.clone()
+                {
+                    return Followed::AskAgain(latest);
+                }
+                return Followed::Nothing;
+            }
+            let listed = page.is_some_and(|page| page.commits.iter().any(|c| c.id == commit_id));
+            if listed && shown_path == path {
+                self.selected = Some(commit_id);
+                self.mode = if shown.file {
+                    FileHistoryMode::File
+                } else {
+                    FileHistoryMode::Diff
+                };
+                return Followed::Marked;
+            }
+        }
+        self.selected = None;
+        Followed::Nothing
+    }
+
+    /// The message that shows `commit_id` in the main diff, unless it is
+    /// shown already.
+    fn request(
+        &mut self,
+        repo_id: RepoId,
+        repo: Option<&RepoState>,
+        path: &std::path::Path,
+        commit_id: CommitId,
+    ) -> Option<Msg> {
+        let file = self.mode == FileHistoryMode::File;
+        let shown = repo.is_some_and(|repo| {
+            matches!(
+                &repo.diff_state.diff_target,
+                Some(DiffTarget::Commit { commit_id: shown, path: shown_path, .. })
+                    if *shown == commit_id
+                        && (shown_path == path
+                            || self.resolved.contains(&(commit_id.clone(), shown_path.clone())))
+            ) && repo.diff_state.content_preview == file
+        });
+        if shown {
+            if !self.in_flight.is_empty() {
+                // The diff will show an older result first: ask again after it.
+                self.latest_request = Some(commit_id);
+                self.latest_arrived = true;
+            }
+            return None;
+        }
+        self.in_flight.insert(commit_id.clone());
+        self.latest_request = Some(commit_id.clone());
+        self.latest_arrived = false;
+        let path = path.to_path_buf();
+        Some(if file {
+            Msg::OpenFileAtCommit {
+                repo_id,
+                commit_id,
+                path,
+            }
+        } else {
+            Msg::ShowFileChangesAtCommit {
+                repo_id,
+                commit_id,
+                path,
+            }
+        })
+    }
+}
+
+/// The file-history sidebar tab: the commits of one file or folder, whose
+/// selection drives the main diff through the existing commit messages.
 pub(in crate::view) struct FileHistoryPaneView {
     store: Arc<AppStore>,
     state: Arc<AppState>,
     root_view: WeakEntity<GitCometView>,
+    history_view: WeakEntity<HistoryView>,
     row_prefs: FileHistoryRowPrefs,
-    pub(in crate::view) target: Option<(RepoId, std::path::PathBuf)>,
-    pub(in crate::view) selected: Option<CommitId>,
-    pub(in crate::view) mode: FileHistoryMode,
+    target: Option<(RepoId, Target)>,
     search_input: Entity<components::TextInput>,
     /// Trimmed text of `search_input` as of the last change.
     query: String,
     scroll: ScrollHandle,
     list_height: Pixels,
     rows_cache: RowsCache<CommitId>,
-    in_flight: FxHashSet<CommitId>,
-    latest_request: Option<CommitId>,
-    latest_arrived: bool,
-    /// Paths that the tab's own requests resolved to (renames), per commit.
-    resolved: FxHashSet<(CommitId, std::path::PathBuf)>,
-    last_target: Option<(Option<DiffTarget>, bool)>,
     opening: Option<(RepoId, CancellationToken)>,
     load_sent: bool,
     initial_done: bool,
@@ -164,7 +331,10 @@ impl FileHistoryPaneView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
-        let FileHistoryPaneInit { root_view } = init;
+        let FileHistoryPaneInit {
+            root_view,
+            history_view,
+        } = init;
         let preferences = ui_model.read(cx).preferences.clone();
         let state = Arc::clone(&ui_model.read(cx).state);
         let search_input = cx.new(|cx| {
@@ -194,6 +364,7 @@ impl FileHistoryPaneView {
             store,
             state,
             root_view,
+            history_view,
             row_prefs: FileHistoryRowPrefs {
                 format: preferences.appearance.date_time_format,
                 timezone: preferences.appearance.timezone,
@@ -201,18 +372,11 @@ impl FileHistoryPaneView {
                 relative_dates: preferences.history.relative_dates,
             },
             target: None,
-            selected: None,
-            mode: FileHistoryMode::Diff,
             search_input,
             query: String::new(),
             scroll: ScrollHandle::new(),
             list_height: px(340.0),
             rows_cache: RowsCache::default(),
-            in_flight: FxHashSet::default(),
-            latest_request: None,
-            latest_arrived: false,
-            resolved: FxHashSet::default(),
-            last_target: None,
             opening: None,
             load_sent: false,
             initial_done: false,
@@ -254,38 +418,32 @@ impl FileHistoryPaneView {
         self.state.repos.iter().find(|repo| repo.id == repo_id)
     }
 
-    fn current_history(&self) -> Option<&Loadable<Arc<gitcomet_core::domain::LogPage>>> {
-        let (repo_id, path) = self.target.as_ref()?;
+    pub(in crate::view) fn target(&self) -> Option<(RepoId, HistorySubject)> {
+        let (repo_id, target) = self.target.as_ref()?;
+        Some((*repo_id, target.subject()))
+    }
+
+    fn current_history(&self) -> Option<&gitcomet_state::model::HistoryState> {
+        let (repo_id, target) = self.target.as_ref()?;
         let (owner, opening) = self.opening.as_ref()?;
         let history = &self.repo(*repo_id)?.history_state;
-        (owner == repo_id && history.matches_file_history_opening(path, opening))
-            .then_some(&history.file_history)
+        (owner == repo_id && history.matches_file_history_opening(&target.subject(), opening))
+            .then_some(history)
     }
 
     fn history(&self) -> &Loadable<Arc<gitcomet_core::domain::LogPage>> {
-        self.current_history().unwrap_or(&Loadable::Loading)
+        self.current_history()
+            .map_or(&Loadable::Loading, |history| &history.file_history)
     }
 
     pub(in crate::view) fn open(
         &mut self,
         repo_id: RepoId,
-        path: std::path::PathBuf,
+        subject: HistorySubject,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.last_target = self.repo(repo_id).map(|repo| {
-            (
-                repo.diff_state.diff_target.clone(),
-                repo.diff_state.content_preview,
-            )
-        });
-        self.target = Some((repo_id, path.clone()));
-        self.selected = None;
-        self.mode = FileHistoryMode::Diff;
-        self.in_flight.clear();
-        self.latest_request = None;
-        self.latest_arrived = false;
-        self.resolved.clear();
+        self.target = Some((repo_id, Target::new(subject.clone(), self.repo(repo_id))));
         self.initial_done = false;
         self.query.clear();
         self.scroll.set_offset(point(px(0.0), px(0.0)));
@@ -293,20 +451,20 @@ impl FileHistoryPaneView {
             input.clear_transient_key_presses();
             input.set_text("", cx);
         });
-        self.start_loading(repo_id, path);
+        self.start_loading(repo_id, subject);
         let focus_handle = self.search_input.read(cx).focus_handle();
         window.focus(&focus_handle, cx);
         cx.notify();
     }
 
-    fn start_loading(&mut self, repo_id: RepoId, path: std::path::PathBuf) {
+    fn start_loading(&mut self, repo_id: RepoId, subject: HistorySubject) {
         self.stop_loading();
         let opening = CancellationToken::new();
         self.opening = Some((repo_id, opening.clone()));
         self.send(Msg::FileHistory {
             repo_id,
             action: FileHistoryAction::Open {
-                path,
+                subject,
                 limit: FILE_HISTORY_PAGE_LIMIT,
                 opening,
             },
@@ -341,7 +499,7 @@ impl FileHistoryPaneView {
     /// Reloads a cleared history, picks the first selection and follows
     /// changes of the main diff's target.
     fn on_state(&mut self, cx: &mut gpui::Context<Self>) {
-        let Some((repo_id, path)) = self.target.clone() else {
+        let Some((repo_id, subject)) = self.target() else {
             return;
         };
         if self.state.active_repo != Some(repo_id) {
@@ -353,61 +511,35 @@ impl FileHistoryPaneView {
         // Do not acknowledge this Open with an earlier Ready for the
         // same path. The earlier Close can still be queued behind it.
         if self.current_history().is_none() {
-            if (!self.load_sent && repo.history_state.file_history_path.is_none())
+            if (!self.load_sent && repo.history_state.file_history_subject.is_none())
                 || self
                     .opening
                     .as_ref()
                     .is_some_and(|(_, token)| token.is_cancelled())
             {
-                self.start_loading(repo_id, path);
+                self.start_loading(repo_id, subject);
             }
             return;
         }
-        let current = (
-            repo.diff_state.diff_target.clone(),
-            repo.diff_state.content_preview,
-        );
+        let shown = ShownDiff::of(repo);
         self.load_sent = false;
         self.start_selection(cx);
-        if self.last_target.as_ref() == Some(&current) {
-            return;
-        }
-        self.last_target = Some(current.clone());
-        let (shown, file) = current;
-        if let Some(DiffTarget::Commit {
-            commit_id,
-            path: shown_path,
-            ..
-        }) = shown
-        {
-            if self.in_flight.remove(&commit_id) {
-                self.resolved.insert((commit_id.clone(), shown_path));
-                if self.latest_request.as_ref() == Some(&commit_id) {
-                    self.latest_arrived = true;
-                } else if self.latest_arrived
-                    && let Some(latest) = self.latest_request.clone()
-                {
-                    // An older result overwrote the newer one: ask again.
-                    self.request(latest);
+        let page = self.history().ready().cloned();
+        let marked = self.selected(cx);
+        match &mut self.target {
+            Some((_, Target::File { path, picks })) => {
+                match picks.follow(path, shown, page.as_deref()) {
+                    Followed::Nothing => {}
+                    Followed::AskAgain(commit_id) => self.request(commit_id, cx),
+                    Followed::Marked => self.scroll_to_selected(cx),
                 }
-                return;
             }
-            let listed = matches!(
-                self.history(),
-                Loadable::Ready(page) if page.commits.iter().any(|c| c.id == commit_id)
-            );
-            if listed && shown_path == path {
-                self.selected = Some(commit_id);
-                self.mode = if file {
-                    FileHistoryMode::File
-                } else {
-                    FileHistoryMode::Diff
-                };
+            Some((_, Target::Folder { revealed, .. })) if *revealed != marked => {
+                *revealed = marked;
                 self.scroll_to_selected(cx);
-                return;
             }
+            Some((_, Target::Folder { .. })) | None => {}
         }
-        self.selected = None;
     }
 
     /// Picks the first selection once the tab's history has loaded.
@@ -415,74 +547,37 @@ impl FileHistoryPaneView {
         if self.initial_done {
             return;
         }
-        let Some((repo_id, path)) = self.target.clone() else {
-            return;
-        };
         let Loadable::Ready(page) = self.history() else {
             return;
         };
-        let page = Arc::clone(page);
-        self.initial_done = true;
-        let Some(repo) = self.repo(repo_id) else {
+        let Some((repo_id, target)) = &self.target else {
             return;
         };
-        let shown = repo.diff_state.diff_target.clone();
-        match shown {
-            Some(DiffTarget::WorkingTree { path: shown, .. }) if shown == path => {}
-            Some(DiffTarget::Commit {
-                commit_id,
-                path: shown,
-                ..
-            }) if shown == path && page.commits.iter().any(|c| c.id == commit_id) => {
-                self.select(commit_id, cx);
-            }
-            _ => {
-                if let Some(first) = page.commits.first() {
-                    self.select(first.id.clone(), cx);
-                }
-            }
+        let pick = self.repo(*repo_id).and_then(|repo| match target {
+            Target::File { path, .. } => first_file_pick(repo, path, page),
+            Target::Folder { path, .. } => self.first_folder_pick(repo, path, page, cx),
+        });
+        self.initial_done = true;
+        if let Some(commit_id) = pick {
+            self.select(commit_id, cx);
         }
     }
 
     /// Shows `commit_id` in the main diff, unless it is shown already.
-    fn request(&mut self, commit_id: CommitId) {
-        let Some((repo_id, path)) = self.target.clone() else {
-            return;
-        };
-        let file = self.mode == FileHistoryMode::File;
-        let shown = self.repo(repo_id).is_some_and(|repo| {
-            matches!(
-                &repo.diff_state.diff_target,
-                Some(DiffTarget::Commit { commit_id: shown, path: shown_path, .. })
-                    if *shown == commit_id
-                        && (*shown_path == path
-                            || self.resolved.contains(&(commit_id.clone(), shown_path.clone())))
-            ) && repo.diff_state.content_preview == file
-        });
-        if shown {
-            if !self.in_flight.is_empty() {
-                // The diff will show an older result first: ask again after it.
-                self.latest_request = Some(commit_id);
-                self.latest_arrived = true;
+    fn request(&mut self, commit_id: CommitId, cx: &mut gpui::Context<Self>) {
+        match &mut self.target {
+            Some((repo_id, Target::File { path, picks })) => {
+                let repo = self.state.repos.iter().find(|repo| repo.id == *repo_id);
+                if let Some(msg) = picks.request(*repo_id, repo, path, commit_id) {
+                    self.send(msg);
+                }
             }
-            return;
+            Some((repo_id, Target::Folder { path, .. })) => {
+                let (repo_id, folder) = (*repo_id, path.clone());
+                self.request_folder(repo_id, commit_id, folder, cx);
+            }
+            None => {}
         }
-        self.in_flight.insert(commit_id.clone());
-        self.latest_request = Some(commit_id.clone());
-        self.latest_arrived = false;
-        self.send(if file {
-            Msg::OpenFileAtCommit {
-                repo_id,
-                commit_id,
-                path,
-            }
-        } else {
-            Msg::ShowFileChangesAtCommit {
-                repo_id,
-                commit_id,
-                path,
-            }
-        });
     }
 
     /// A commit the user picked: shown in the History view's diff, so that
@@ -513,8 +608,10 @@ impl FileHistoryPaneView {
     }
 
     fn select(&mut self, commit_id: CommitId, cx: &mut gpui::Context<Self>) {
-        self.selected = Some(commit_id.clone());
-        self.request(commit_id);
+        if let Some(picks) = self.file_picks() {
+            picks.selected = Some(commit_id.clone());
+        }
+        self.request(commit_id, cx);
         self.scroll_to_selected(cx);
         cx.notify();
     }
@@ -524,11 +621,30 @@ impl FileHistoryPaneView {
         mode: FileHistoryMode,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.mode = mode;
-        if let Some(selected) = self.selected.clone() {
-            self.request(selected);
+        if let Some(picks) = self.file_picks() {
+            picks.mode = mode;
+        }
+        if let Some(selected) = self.selected(cx) {
+            self.request(selected, cx);
         }
         cx.notify();
+    }
+
+    /// A file's own mark and mode. A folder has neither.
+    fn file_picks(&mut self) -> Option<&mut FilePicks> {
+        match &mut self.target {
+            Some((_, Target::File { picks, .. })) => Some(picks),
+            Some((_, Target::Folder { .. })) | None => None,
+        }
+    }
+
+    /// The commit whose row is marked.
+    pub(in crate::view) fn selected(&self, cx: &App) -> Option<CommitId> {
+        match &self.target {
+            Some((_, Target::File { picks, .. })) => picks.selected.clone(),
+            Some((_, Target::Folder { .. })) => self.selected_in_history(cx),
+            None => None,
+        }
     }
 
     fn rows(&self) -> Rc<CachedRows<CommitId>> {
@@ -536,7 +652,7 @@ impl FileHistoryPaneView {
 
         let history = self.history();
         let signature = rows_cache::signature(|hasher| {
-            self.target.hash(hasher);
+            self.target().hash(hasher);
             rows_cache::loadable_kind(history).hash(hasher);
             crate::view::fingerprint::hash_loadable_arc(history, hasher);
             if let Loadable::Ready(page) = history {
@@ -565,13 +681,13 @@ impl FileHistoryPaneView {
     }
 
     /// Position of the selected commit among the rows the filter keeps.
-    fn display_index(&self, rows: &CachedRows<CommitId>) -> Option<usize> {
-        rows.position(self.selected.as_ref()?)
+    fn display_index(&self, rows: &CachedRows<CommitId>, cx: &App) -> Option<usize> {
+        rows.position(&self.selected(cx)?)
     }
 
     fn scroll_to_selected(&self, cx: &mut gpui::Context<Self>) {
         let rows = self.rows();
-        let Some(ix) = self.display_index(&rows) else {
+        let Some(ix) = self.display_index(&rows, cx) else {
             return;
         };
         let current = -self.scroll.offset().y;
@@ -594,7 +710,7 @@ impl FileHistoryPaneView {
         } else {
             1
         };
-        let mut display = self.display_index(&rows);
+        let mut display = self.display_index(&rows, cx);
         match handle_picker_nav(&keys, &mut display, rows.filtered_len(), page_rows) {
             PickerNavOutcome::Escape => {
                 if !self.query.is_empty() {
@@ -620,7 +736,7 @@ impl FileHistoryPaneView {
         &mut self,
         repo_id: RepoId,
         commit_id: CommitId,
-        path: std::path::PathBuf,
+        subject: HistorySubject,
         anchor: Point<Pixels>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
@@ -628,7 +744,7 @@ impl FileHistoryPaneView {
         let kind = PopoverKind::FileHistoryCommitMenu {
             repo_id,
             commit_id,
-            path,
+            subject,
         };
         self.root_view.defer_window_request(
             RootRequest::OpenPopoverAt(kind.into(), anchor),
@@ -646,22 +762,82 @@ impl FileHistoryPaneView {
     }
 }
 
+/// What opening a file's tab shows: nothing new over the file's working-tree
+/// diff, else the listed commit it is shown at, else the newest.
+fn first_file_pick(
+    repo: &RepoState,
+    path: &std::path::Path,
+    page: &gitcomet_core::domain::LogPage,
+) -> Option<CommitId> {
+    let shown = match &repo.diff_state.diff_target {
+        Some(DiffTarget::WorkingTree { path: shown, .. }) if shown == path => return None,
+        Some(DiffTarget::Commit {
+            commit_id,
+            path: shown,
+            ..
+        }) if shown == path => Some(commit_id),
+        _ => None,
+    };
+    shown
+        .filter(|id| page.commits.iter().any(|commit| commit.id == **id))
+        .or_else(|| page.commits.first().map(|commit| &commit.id))
+        .cloned()
+}
+
+/// The subject's last component; a folder's ends with a slash.
+fn subject_name(subject: &HistorySubject) -> String {
+    let path = subject.path();
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    match subject {
+        HistorySubject::File(_) => name.to_string_lossy().into_owned(),
+        HistorySubject::Folder(_) => format!("{}/", name.to_string_lossy()),
+    }
+}
+
+impl FileHistoryPaneView {
+    fn mode_switch(
+        &self,
+        mode: FileHistoryMode,
+        theme: AppTheme,
+        ui_scale: UiScale,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl IntoElement + use<> {
+        components::SegmentedControl::new("file_history_mode")
+            .segment(
+                components::Segment::new("file_history_mode_diff", "Diff")
+                    .selected(mode == FileHistoryMode::Diff),
+            )
+            .segment(
+                components::Segment::new("file_history_mode_file", "File")
+                    .selected(mode == FileHistoryMode::File),
+            )
+            .render(theme, ui_scale, cx, |this, index, _window, cx| {
+                let mode = if index == 0 {
+                    FileHistoryMode::Diff
+                } else {
+                    FileHistoryMode::File
+                };
+                this.set_mode(mode, cx);
+                this.show_history_view(cx);
+            })
+    }
+}
+
 impl Render for FileHistoryPaneView {
     fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let theme = AppTheme::current(cx);
         let ui_scale = UiScale::current(cx);
         let scaled_px = crate::ui_scale::scaler(ui_scale.percent());
-        let Some((_, path)) = self.target.clone() else {
+        let Some((repo_id, target)) = &self.target else {
             return div().into_any_element();
         };
-        let title: SharedString = path.display().to_string().into();
-        let name: SharedString = path
-            .file_name()
-            .map_or_else(
-                || title.to_string(),
-                |name| name.to_string_lossy().into_owned(),
-            )
-            .into();
+        let (repo_id, subject) = (*repo_id, target.subject());
+        let title: SharedString = subject.path().display().to_string().into();
+        let name = subject_name(&subject);
+        let mode_switch = match target {
+            Target::File { picks, .. } => Some(self.mode_switch(picks.mode, theme, ui_scale, cx)),
+            Target::Folder { .. } => None,
+        };
 
         let header = div()
             .flex()
@@ -680,26 +856,7 @@ impl Render for FileHistoryPaneView {
                     .child(name)
                     .gitcomet_tooltip(theme, title),
             )
-            .child(
-                components::SegmentedControl::new("file_history_mode")
-                    .segment(
-                        components::Segment::new("file_history_mode_diff", "Diff")
-                            .selected(self.mode == FileHistoryMode::Diff),
-                    )
-                    .segment(
-                        components::Segment::new("file_history_mode_file", "File")
-                            .selected(self.mode == FileHistoryMode::File),
-                    )
-                    .render(theme, ui_scale, cx, |this, index, _window, cx| {
-                        let mode = if index == 0 {
-                            FileHistoryMode::Diff
-                        } else {
-                            FileHistoryMode::File
-                        };
-                        this.set_mode(mode, cx);
-                        this.show_history_view(cx);
-                    }),
-            )
+            .children(mode_switch)
             .child(
                 components::Button::new("file_history_close", "×")
                     .style(components::ButtonStyle::Outlined)
@@ -713,29 +870,34 @@ impl Render for FileHistoryPaneView {
             Loadable::NotLoaded => "Not loaded".into(),
             Loadable::Loading => "Loading".into(),
         };
-        let loading_older = matches!(
-            self.history(),
-            Loadable::Ready(page) if page.next_cursor.is_some()
-        );
+        let older = self
+            .current_history()
+            .map_or(OlderFileHistory::None, |history| {
+                history.older_file_history()
+            });
+        let footer_text: Option<SharedString> = match older {
+            OlderFileHistory::None => None,
+            OlderFileHistory::Loading => Some("Loading older commits…".into()),
+            OlderFileHistory::LeftOut => {
+                Some(format!("Only the newest {FOLDER_HISTORY_LIMIT} commits are listed.").into())
+            }
+        };
         let commit_ids = Rc::clone(&built.payloads);
         let menu_ids = Rc::clone(&built.payloads);
-        let menu_target = self.target.clone();
         let list = components::PickerPrompt::new(self.search_input.clone(), self.scroll.clone())
             .prebuilt_items(Rc::clone(&built.items), Rc::clone(&built.layout))
             .prebuilt_geometry(built.geometry(ui_scale))
             .padded_query_row()
             .empty_text(empty_text)
             .max_height(self.list_height)
-            .selected_index(self.display_index(&built))
+            .selected_index(self.display_index(&built, cx))
             .on_context_menu(cx.listener(
                 move |this, event: &components::PickerPromptContextMenuEvent, window, cx| {
-                    let (Some(commit_id), Some((repo_id, path))) = (
-                        menu_ids.get(event.original_index).cloned(),
-                        menu_target.clone(),
-                    ) else {
+                    let Some(commit_id) = menu_ids.get(event.original_index).cloned() else {
                         return;
                     };
-                    this.open_commit_menu(repo_id, commit_id, path, event.position, window, cx);
+                    let subject = subject.clone();
+                    this.open_commit_menu(repo_id, commit_id, subject, event.position, window, cx);
                 },
             ))
             .render(theme, ui_scale, cx, move |this, ix, _e, _window, cx| {
@@ -763,7 +925,7 @@ impl Render for FileHistoryPaneView {
                 .size_full(),
             )
             .child(list);
-        let footer = loading_older.then(|| {
+        let footer = footer_text.map(|text| {
             div()
                 .px(scaled_px(8.0))
                 .py(scaled_px(4.0))
@@ -771,11 +933,11 @@ impl Render for FileHistoryPaneView {
                 .border_color(theme.colors.stroke.default)
                 .text_size(theme.ui_text(12.0))
                 .text_color(theme.colors.foreground.secondary)
-                .child("Loading older commits…")
+                .child(text)
         });
         #[cfg(test)]
-        let footer =
-            footer.map(|footer| footer.debug_selector(|| "file_history_loading_older".to_string()));
+        let footer = footer
+            .map(|footer| footer.debug_selector(move || format!("file_history_older_{older:?}")));
 
         div()
             .id("file_history_pane")

@@ -1077,7 +1077,7 @@ impl HistoryView {
         }
     }
 
-    pub(super) fn history_navigation_selection(
+    pub(in crate::view) fn history_navigation_selection(
         &self,
         repo: &RepoState,
     ) -> Option<super::HistoryPrimarySelection> {

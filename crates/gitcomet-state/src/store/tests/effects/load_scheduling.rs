@@ -4,6 +4,7 @@ use super::*;
 use crate::msg::BranchOp;
 use crate::msg::{ReferenceEffect, RepoCommandEffect, StatusEffect};
 use crate::store::repository_runtime::RepositoryRuntimes;
+use gitcomet_core::domain::HistorySubject;
 
 #[test]
 fn conflict_load_effects_preserve_request_identity_with_available_or_unavailable_git() {
@@ -196,7 +197,7 @@ fn file_history_blocked_older_effect_never_starts_after_reopening() {
         }),
     );
     let id_alloc = AtomicU64::new(1);
-    let path = PathBuf::from("tracked.txt");
+    let path = HistorySubject::File(PathBuf::from("tracked.txt"));
     let old_executor = super::super::executor::TaskExecutor::new(1);
     let fresh_executor = super::super::executor::TaskExecutor::new(1);
     let backend: Arc<dyn GitBackend> = Arc::new(PanicOpenBackend);
@@ -214,7 +215,7 @@ fn file_history_blocked_older_effect_never_starts_after_reopening() {
         Msg::FileHistory {
             repo_id,
             action: crate::msg::FileHistoryAction::Open {
-                path: path.clone(),
+                subject: path.clone(),
                 limit: 2,
                 opening: Default::default(),
             },
@@ -239,7 +240,7 @@ fn file_history_blocked_older_effect_never_starts_after_reopening() {
         Msg::FileHistory {
             repo_id,
             action: crate::msg::FileHistoryAction::Open {
-                path,
+                subject: path,
                 limit: 2,
                 opening: Default::default(),
             },
@@ -285,7 +286,7 @@ fn file_history_effect_preserves_request_identity_with_available_or_unavailable_
         let mut state = AppState::test_default();
         let mut repo = RepoState::new_opening(repo_id, spec.clone());
         repo.open = Loadable::Ready(());
-        let path = PathBuf::from("tracked.txt");
+        let path = HistorySubject::File(PathBuf::from("tracked.txt"));
         repo.history_state
             .begin_file_history(path.clone(), Default::default());
         let request = repo
@@ -322,7 +323,7 @@ fn file_history_effect_preserves_request_identity_with_available_or_unavailable_
                 cancellation: Default::default(),
                 request,
                 repo_id,
-                path: path.clone(),
+                subject: path.clone(),
                 limit: 2,
                 cursor: None,
             }),
@@ -331,7 +332,7 @@ fn file_history_effect_preserves_request_identity_with_available_or_unavailable_
         let Msg::Internal(crate::msg::InternalMsg::FileHistoryLoaded {
             request: completed_request,
             repo_id: completed_repo,
-            path: completed_path,
+            subject: completed_path,
             cursor,
             result,
         }) = rx.try_recv().expect("file history completion")
@@ -1968,7 +1969,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
                 cancellation: Default::default(),
                 request: crate::model::FileHistoryRequestId::default(),
                 repo_id,
-                path: PathBuf::from("tracked.txt"),
+                subject: HistorySubject::File(PathBuf::from("tracked.txt")),
                 limit: 10,
                 cursor: None,
             }),

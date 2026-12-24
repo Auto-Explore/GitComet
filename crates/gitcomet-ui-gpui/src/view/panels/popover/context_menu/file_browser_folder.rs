@@ -108,6 +108,10 @@ pub(super) fn model(
                 });
             }
         }
+        // The root's history is the History view.
+        if !root {
+            items.push(folder_history_entry(repo_id, path));
+        }
         push_copy_path_entries(items, this, repo_id, path, None);
     });
     if let Some(ops) = &ops {

@@ -4,6 +4,7 @@
 use super::extension_view_panels::{click, id, open_view, shows};
 use super::*;
 use crate::view::panels::ContextMenuAction;
+use gitcomet_core::domain::HistorySubject;
 use gitcomet_extension_api::PanelArea;
 
 const PATH: &str = "src/main.rs";
@@ -11,7 +12,7 @@ const PATH: &str = "src/main.rs";
 fn open_history(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
     cx.update(|window, app| {
         view.update(app, |view, cx| {
-            view.open_file_history(RepoId(1), PATH.into(), window, cx)
+            view.open_file_history(RepoId(1), HistorySubject::File(PATH.into()), window, cx)
         })
     });
     cx.run_until_parked();
@@ -248,7 +249,7 @@ fn open_three_commits(
     push_state(view, cx, |state| {
         let repo = &mut state.repos[0];
         repo.history_state.set_file_history_for_test(
-            PATH.into(),
+            HistorySubject::File(PATH.into()),
             opening,
             gitcomet_core::domain::LogPage {
                 commits: (0..3).map(menu_commit).collect(),
@@ -298,7 +299,7 @@ fn picking_a_commit_from_a_contributed_view_shows_history(cx: &mut gpui::TestApp
             .clone()
     });
     assert_eq!(
-        cx.update(|_w, app| pane.read(app).selected.clone()),
+        cx.update(|_w, app| pane.read(app).selected(app)),
         Some(menu_commit(1).id)
     );
     let focus = cx.update(|_w, app| pane.read(app).filter_input().read(app).focus_handle());
@@ -332,7 +333,7 @@ fn right_click_on_a_row_opens_the_menu_for_that_commit(cx: &mut gpui::TestAppCon
         PopoverKind::FileHistoryCommitMenu {
             repo_id: RepoId(1),
             commit_id: menu_commit(1).id,
-            path: PATH.into(),
+            subject: HistorySubject::File(PATH.into()),
         }
     );
     let actions = menu_actions(&view, cx);

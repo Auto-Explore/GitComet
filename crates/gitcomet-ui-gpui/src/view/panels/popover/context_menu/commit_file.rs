@@ -153,7 +153,7 @@ pub(super) fn model(
         disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenFileHistory {
             repo_id,
-            path: path.to_path_buf(),
+            subject: gitcomet_core::domain::HistorySubject::File(path.to_path_buf()),
         }),
     });
     if let Some(mut apply) = ApplyChangeTarget::from_diff_target(target) {

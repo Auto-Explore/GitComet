@@ -360,6 +360,7 @@ mod tests {
                     commit_id: gitcomet_core::domain::CommitId(selected.into()),
                     diff_target_rev: 0,
                     stage: gitcomet_state::model::DiffFollowStage::AwaitingDetails,
+                    target: gitcomet_state::model::DiffFollowTarget::SameFile,
                 });
             DiffRenderer::notify_fingerprint_for(&DiffPaneInput::selected(Arc::new(AppState {
                 active_repo: Some(repo.id),

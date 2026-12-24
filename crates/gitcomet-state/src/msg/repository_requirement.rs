@@ -175,6 +175,7 @@ impl Msg {
             | Self::OpenFileAtCommitParent { repo_id, .. }
             | Self::OpenFileAtCommit { repo_id, .. }
             | Self::ShowFileChangesAtCommit { repo_id, .. }
+            | Self::ShowFolderChangesAtCommit { repo_id, .. }
             | Self::BrowseRepositoryAtCommit { repo_id, .. }
             | Self::RevealCommit { repo_id, .. }
             | Self::FinishCommitReveal { repo_id, .. }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::{AppState, RepoState};
-use crate::model::{DiffFollowRow, DiffFollowStage, PendingDiffFollow};
+use crate::model::{DiffFollowRow, DiffFollowStage, DiffFollowTarget, PendingDiffFollow};
 use crate::msg::InternalMsg;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::{
@@ -10,6 +10,8 @@ use gitcomet_core::domain::{
 use gitcomet_core::process::{GitExecutableAvailability, GitExecutablePreference, GitRuntimeState};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
+
+mod folder;
 
 const REPO: RepoId = RepoId(1);
 
@@ -212,6 +214,7 @@ fn first_row(
             repo_id: REPO,
             commit_id: commit.clone(),
             diff_target_rev,
+            target: DiffFollowTarget::SameFile,
             first_row: row.map(|path| DiffFollowRow {
                 path: PathBuf::from(path),
                 old_path: None,
@@ -276,6 +279,7 @@ fn without_the_open_file_the_details_pane_names_the_first_row() {
             commit_id: b.clone(),
             diff_target_rev: rev,
             stage: DiffFollowStage::AwaitingFirstRow,
+            target: DiffFollowTarget::SameFile,
         })
     );
 

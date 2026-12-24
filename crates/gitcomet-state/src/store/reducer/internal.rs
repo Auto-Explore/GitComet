@@ -278,12 +278,12 @@ pub(super) fn reduce(
         InternalMsg::FileHistoryLoaded {
             request,
             repo_id,
-            path,
+            subject,
             cursor,
             result,
-        } => {
-            file_history::file_history_loaded(inputs, state, repo_id, request, path, cursor, result)
-        }
+        } => file_history::file_history_loaded(
+            inputs, state, repo_id, request, subject, cursor, result,
+        ),
         InternalMsg::BlameLoaded {
             repo_id,
             path,

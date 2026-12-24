@@ -2,7 +2,7 @@ use super::*;
 use crate::kit::search_keys::OpenActiveViewSearch;
 use crate::view::review_navigation::{self, ReviewNavigation};
 use crate::view::rows::{FileListId, FileListPlan, FileListRow, RowIx};
-use gitcomet_state::model::{DiffFollowRow, DiffFollowStage};
+use gitcomet_state::model::{DiffFollowRow, DiffFollowStage, DiffFollowTarget};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum ReviewRow {
@@ -124,7 +124,7 @@ impl DetailsPaneView {
         else {
             return;
         };
-        let first_row = match self.first_drawn_commit_file() {
+        let first_row = match self.first_drawn_commit_file(&pending.target) {
             Some(DiffTarget::Commit { path, old_path, .. }) => {
                 Some(DiffFollowRow { path, old_path })
             }
@@ -134,15 +134,22 @@ impl DetailsPaneView {
             repo_id: repo.id,
             commit_id: pending.commit_id.clone(),
             diff_target_rev: pending.diff_target_rev,
+            target: pending.target.clone(),
             first_row,
         });
     }
 
-    fn first_drawn_commit_file(&self) -> Option<DiffTarget> {
+    /// The first drawn row that `wanted` can open.
+    fn first_drawn_commit_file(&self, wanted: &DiffFollowTarget) -> Option<DiffTarget> {
         let list = self.review_list(FileListId::CommitFiles)?;
         (0..list.plan.row_len()).find_map(|ix| match list.plan.row_at(RowIx(ix))? {
             FileListRow::File { ordinal, .. } => {
-                self.review_target(FileListId::CommitFiles, ordinal.0)
+                let (target, change) = self.review_change(FileListId::CommitFiles, ordinal.0)?;
+                match wanted {
+                    DiffFollowTarget::SameFile => true,
+                    DiffFollowTarget::InFolder { folder, .. } => change.is_inside(folder),
+                }
+                .then_some(target)
             }
             FileListRow::Directory { .. } | FileListRow::Group { .. } => None,
         })

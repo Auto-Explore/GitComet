@@ -1744,9 +1744,8 @@ impl SidebarPaneView {
     ) -> Option<&Entity<panes::file_history::FileHistoryPaneView>> {
         self.file_history_pane().filter(|pane| {
             pane.read(cx)
-                .target
-                .as_ref()
-                .is_some_and(|(repo, _)| Some(*repo) == self.active_repo_id())
+                .target()
+                .is_some_and(|(repo, _)| Some(repo) == self.active_repo_id())
         })
     }
 
@@ -1758,14 +1757,16 @@ impl SidebarPaneView {
         &mut self,
         store: Arc<AppStore>,
         ui_model: Entity<AppUiModel>,
+        history_view: &Entity<HistoryView>,
         repo_id: RepoId,
-        path: std::path::PathBuf,
+        subject: gitcomet_core::domain::HistorySubject,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
         let (pane, _) = self.file_history.get_or_insert_with(|| {
             let init = panes::file_history::FileHistoryPaneInit {
                 root_view: self.root_view.clone(),
+                history_view: history_view.downgrade(),
             };
             let pane = cx.new(|cx| {
                 panes::file_history::FileHistoryPaneView::new(store, ui_model, init, window, cx)
@@ -1776,7 +1777,7 @@ impl SidebarPaneView {
             });
             (pane, subscription)
         });
-        pane.update(cx, |pane, cx| pane.open(repo_id, path, window, cx));
+        pane.update(cx, |pane, cx| pane.open(repo_id, subject, window, cx));
         self.show_file_history(window, cx);
     }
 

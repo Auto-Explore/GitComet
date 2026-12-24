@@ -93,11 +93,11 @@ impl GixRepo {
         });
     }
 
-    /// The key of `path`'s follow walk now, from a handle that sees packed
-    /// refs rewritten without a newer mtime.
+    /// The key of `subject`'s walk now, from a handle that sees packed refs
+    /// rewritten without a newer mtime.
     pub(super) fn log_file_follow_cache_key(
         &self,
-        path: &Path,
+        subject: HistorySubject,
     ) -> Result<super::LogFileFollowCacheKey> {
         let (repo, _) = self.current_history_store()?;
         let repo = repo.to_thread_local();
@@ -107,7 +107,7 @@ impl GixRepo {
             .and_then(|file| crate::repo::config::ConfigStamp::read(&file).ok());
         Ok(super::LogFileFollowCacheKey {
             head_oid: gix_head_id_or_none(&repo)?,
-            path: path.to_path_buf(),
+            subject,
             shallow,
         })
     }
@@ -436,7 +436,7 @@ impl GixRepo {
     /// walk answers every commit, so it is kept until `HEAD` moves: selecting
     /// commits under older names would otherwise walk the history each time.
     fn followed_names(&self, path: &Path) -> Result<Arc<super::FollowedNames>> {
-        let key = self.log_file_follow_cache_key(path)?;
+        let key = self.log_file_follow_cache_key(HistorySubject::File(path.to_path_buf()))?;
         let cache = &self.history_cache.followed_names;
         {
             let mut cache = cache.lock().expect("followed names cache");
@@ -596,17 +596,29 @@ impl GixRepo {
         Ok(renames)
     }
 
-    /// `path`'s history followed from `from`, or from `HEAD`.
-    pub(super) fn log_follow_commits(
+    /// The subject's history from `from`, or from `HEAD`: a file's is followed
+    /// through renames, which Git does for one file only.
+    pub(super) fn log_subject_commits(
         &self,
-        path: &Path,
+        subject: &HistorySubject,
         from: Option<gix::ObjectId>,
         max_count: Option<usize>,
         cancellation: &CancellationToken,
     ) -> Result<Vec<Commit>> {
+        let (follow, pathspec) = match subject {
+            HistorySubject::File(path) => ("--follow", path.as_os_str().to_owned()),
+            HistorySubject::Folder(path) => {
+                // The slash leaves out a file that once had the folder's name,
+                // and still matches a submodule there.
+                let mut pathspec = path.as_os_str().to_owned();
+                pathspec.push("/");
+                // `log.follow=true` would follow this single path.
+                ("--no-follow", pathspec)
+            }
+        };
         let mut cmd = self.git_workdir_cmd();
         cmd.arg("log")
-            .arg("--follow")
+            .arg(follow)
             // `log.showSignature=true` would print the signature check ahead
             // of each record, inside its hash field.
             .arg("--no-show-signature")
@@ -616,9 +628,10 @@ impl GixRepo {
             cmd.arg(format!("-n{max_count}"));
         }
         cmd.args(from.map(|id| id.to_string()));
-        push_literal_paths(&mut cmd, [path]);
+        push_literal_paths(&mut cmd, [pathspec]);
 
-        run_git_parsed_stdout_cancellable(cmd, "git log --follow", false, cancellation, |stdout| {
+        let label = format!("git log {follow}");
+        run_git_parsed_stdout_cancellable(cmd, &label, false, cancellation, |stdout| {
             parse_git_log_pretty_records_from_reader(stdout).map(|page| page.commits)
         })
     }
@@ -1129,11 +1142,34 @@ impl GixRepo {
             return Ok(Arc::new(empty_log_page()));
         }
         let source = self.staged_rename_source_cancellable(path, cancellation);
-        cancellation.check_cancelled()?;
-        let path = source.as_deref().unwrap_or(path);
+        let path = source.unwrap_or_else(|| path.to_path_buf());
+        self.log_subject_page(HistorySubject::File(path), limit, cursor, cancellation)
+    }
 
-        // Only the first page is bounded. `git log --follow` does not combine
-        // reliably with `--skip` across renames. A cursor needs a complete walk.
+    pub(in super::super) fn log_folder_page_impl(
+        &self,
+        folder: &Path,
+        limit: usize,
+        cursor: Option<&LogCursor>,
+        cancellation: &CancellationToken,
+    ) -> Result<Arc<LogPage>> {
+        if limit == 0 {
+            return Ok(Arc::new(empty_log_page()));
+        }
+        let subject = HistorySubject::Folder(folder.to_path_buf());
+        self.log_subject_page(subject, limit, cursor, cancellation)
+    }
+
+    fn log_subject_page(
+        &self,
+        subject: HistorySubject,
+        limit: usize,
+        cursor: Option<&LogCursor>,
+        cancellation: &CancellationToken,
+    ) -> Result<Arc<LogPage>> {
+        cancellation.check_cancelled()?;
+        // `git log --follow` does not combine reliably with `--skip` across
+        // renames, so what follows a cursor is read by one walk from the start.
         let check = |commit| {
             cancellation.check_cancelled()?;
             Ok(commit)
@@ -1141,16 +1177,21 @@ impl GixRepo {
         let Some(cursor) = cursor else {
             // One past the limit tells the page whether more follow.
             let commits =
-                self.log_follow_commits(path, None, limit.checked_add(1), cancellation)?;
+                self.log_subject_commits(&subject, None, limit.checked_add(1), cancellation)?;
             return paginate_commits(commits.into_iter().map(check), limit, None).map(Arc::new);
         };
 
-        let key = self.log_file_follow_cache_key(path)?;
+        let key = self.log_file_follow_cache_key(subject)?;
         let commits = if let Some(commits) = self.cached_log_file_follow_commits(&key) {
             commits
         } else {
-            let commits =
-                Arc::new(self.log_follow_commits(path, key.head_oid, None, cancellation)?);
+            let max_count = key.subject.commit_limit().map(|limit| limit + 1);
+            let commits = Arc::new(self.log_subject_commits(
+                &key.subject,
+                key.head_oid,
+                max_count,
+                cancellation,
+            )?);
             self.store_log_file_follow_commits(key, Arc::clone(&commits), cancellation)?;
             commits
         };

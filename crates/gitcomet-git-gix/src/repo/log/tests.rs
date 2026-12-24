@@ -929,7 +929,7 @@ fn cursor_file_history_pages_reuse_cached_follow_history() {
             .lock()
             .expect("log file follow cache");
         assert_eq!(cache.len(), 1);
-        assert_eq!(cache[0].key.path.as_path(), Path::new("renamed.txt"));
+        assert_eq!(cache[0].key.subject.path(), Path::new("renamed.txt"));
         assert_eq!(cache[0].commits.len(), 4);
         Arc::clone(&cache[0].commits)
     };
