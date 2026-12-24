@@ -50,6 +50,7 @@ mod linked_push_confirm;
 mod menu_layer;
 mod merge_abort_confirm;
 mod merge_commit_confirm;
+mod nested_repos_prompt;
 pub(in crate::view) mod picker_nav;
 mod picker_row_menu;
 mod pull_reconcile_prompt;
@@ -375,6 +376,9 @@ pub(in super::super) struct PopoverHost {
     worktree_badge_picker_search_input: Option<Entity<components::TextInput>>,
     submodule_picker_search_input: Option<Entity<components::TextInput>>,
     picker_prompt_scroll: ScrollHandle,
+    /// Rows of the nested-repository checklist the user unchecked.
+    nested_repos_unchecked: FxHashSet<std::path::PathBuf>,
+    nested_repos_row_focus: Vec<FocusHandle>,
 
     clone_repo_url_input: Entity<components::TextInput>,
     clone_repo_parent_dir_input: Entity<components::TextInput>,
@@ -820,6 +824,7 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             | PopoverKind::DeletePermanentlyConfirm(_)
             | PopoverKind::FilesystemUnsavedEditsConfirm(_)
             | PopoverKind::CloseRepoGroupConfirm(_)
+            | PopoverKind::NestedReposChoice(_)
             | PopoverKind::Repo {
                 kind: RepoPopoverKind::GitFlow(
                     GitFlowPopoverKind::Start { .. }
@@ -1368,6 +1373,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::CloseGuardConfirm(_)
         | PopoverKind::CloseDeletesConfirm
         | PopoverKind::CloseRepoGroupConfirm(_)
+        | PopoverKind::NestedReposChoice(_)
         | PopoverKind::TrashFilesConfirm { .. }
         | PopoverKind::DeletePermanentlyConfirm(_)
         | PopoverKind::FilesystemUnsavedEditsConfirm(_) => Some(DIALOG_440_WIDTH),

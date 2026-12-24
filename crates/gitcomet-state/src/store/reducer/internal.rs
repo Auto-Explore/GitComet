@@ -227,6 +227,9 @@ pub(super) fn reduce(
         InternalMsg::RemoteTagsLoaded { repo_id, result } => {
             effects::remote_tags_loaded(inputs, state, repo_id, result)
         }
+        InternalMsg::NestedRepositoriesScanned { repo_id, result } => {
+            super::nested_repos::scanned(state, repo_id, result)
+        }
         InternalMsg::StashesLoaded { repo_id, result } => {
             effects::stashes_loaded(inputs, state, repo_id, result)
         }

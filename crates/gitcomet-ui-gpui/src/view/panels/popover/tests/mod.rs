@@ -119,6 +119,7 @@ mod menu_models;
 mod menu_placement;
 mod mergetool_settings;
 mod navigation;
+mod nested_repos;
 mod picker;
 mod refs;
 mod remote_branch_picker;

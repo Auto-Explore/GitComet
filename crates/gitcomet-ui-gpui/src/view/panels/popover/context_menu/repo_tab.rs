@@ -176,6 +176,18 @@ fn model_for_state_with_editor(
 
     if let Some(ref workdir) = workdir {
         items.push(super::worktree::copy_path_entry(workdir));
+        let bare = state
+            .repos
+            .iter()
+            .any(|repo| repo.id == repo_id && repo.is_bare());
+        items.push(ContextMenuItem::Entry {
+            label: "Scan for nested repositories".into(),
+            icon: Some("icons/folder.svg".into()),
+            shortcut: None,
+            disabled_reason: bare
+                .then_some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE.into()),
+            action: Box::new(ContextMenuAction::ScanNestedRepositories { repo_id }),
+        });
     }
 
     if let Some(ref workdir) = workdir {

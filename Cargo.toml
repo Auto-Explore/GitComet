@@ -172,6 +172,7 @@ fnv = "1.0.7"
 fontdb = "0.24.0"
 futures = "0.3.34"
 gix = { version = "0.91.0", default-features = false, features = ["max-performance", "zlib-sirocco", "comfort", "basic", "status", "blame", "sha1", "sha256"] }
+gix-discover = { version = "0.58.0", features = ["sha1", "sha256"] }
 gix-fs = "1.0.0"
 # Share the Git backend's histogram diff implementation with Difftastic.
 gix-imara-diff = { version = "0.3.4", default-features = false }

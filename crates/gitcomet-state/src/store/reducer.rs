@@ -46,6 +46,7 @@ pub(super) mod maintenance;
 #[cfg(test)]
 mod nav_history_tests;
 pub(super) mod navigation;
+mod nested_repos;
 pub(super) mod prepared;
 mod repo_management;
 mod repo_tabs;
@@ -1224,6 +1225,7 @@ fn reduce_inner(
         }
         Msg::LoadRefMetadata { repo_id } => effects::load_ref_metadata(state, repo_id),
         Msg::LoadSubmodules { repo_id } => effects::load_submodules(state, repo_id),
+        Msg::ScanNestedRepositories { repo_id } => nested_repos::request_scan(state, repo_id, true),
         Msg::LoadTags { repo_id } => effects::load_tags(state, repo_id),
         Msg::LoadRemoteTags { repo_id } => effects::load_remote_tags(state, repo_id),
         Msg::RefreshBranches { repo_id } => effects::refresh_branches(state, repo_id),

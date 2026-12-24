@@ -425,6 +425,7 @@ pub(crate) enum PopoverKind {
     },
     RepoTabGroupMenu(Arc<RepoGroupClose>),
     CloseRepoGroupConfirm(Arc<RepoGroupClose>),
+    NestedReposChoice(Arc<super::super::NestedReposChoice>),
     AppMenu,
     AddRepoMenu,
     TerminalShutdownConfirm(TerminalShutdownPrompt),

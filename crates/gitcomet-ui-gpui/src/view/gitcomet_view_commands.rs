@@ -370,6 +370,9 @@ impl GitCometView {
             Command::ReloadRepository => {
                 self.dispatch_to_active_repo(|repo_id| Msg::ReloadRepo { repo_id })
             }
+            Command::ScanNestedRepositories => {
+                self.dispatch_to_active_repo(|repo_id| Msg::ScanNestedRepositories { repo_id })
+            }
             Command::FetchRef => {
                 if let Some(window) = window {
                     self.open_fetch_ref(window, cx);

@@ -116,6 +116,10 @@ pub enum Effect {
     LoadSubmodules {
         repo_id: RepoId,
     },
+    ScanNestedRepositories {
+        repo_id: RepoId,
+        workdir: PathBuf,
+    },
     LoadLargeFileSupport {
         repo_id: RepoId,
     },
@@ -438,6 +442,7 @@ impl Effect {
             | Self::LoadWorktrees { .. }
             | Self::LoadWorktreeDirty { .. }
             | Self::LoadSubmodules { .. }
+            | Self::ScanNestedRepositories { .. }
             | Self::LoadLargeFileSupport { .. }
             | Self::LoadLfsLocks { .. }
             | Self::LoadAnnexWhereis { .. }

@@ -11,6 +11,7 @@ mod history_authors;
 mod history_find;
 mod indexed_history;
 mod load_tokens;
+mod nested_repos;
 mod open_repo;
 mod persistence;
 pub(super) use persistence::forget_recent;
@@ -568,6 +569,20 @@ pub(super) fn schedule_effect(
                     repos,
                     msg_tx,
                     repo_id,
+                    cancellation,
+                );
+            }
+        }
+        Effect::ScanNestedRepositories { repo_id, workdir } => {
+            if let Some((msg_tx, cancellation)) =
+                repo_load_context(thread_state, repos, msg_tx, repo_id)
+            {
+                nested_repos::schedule(
+                    executors.worktree_scan_executor,
+                    repos,
+                    msg_tx,
+                    repo_id,
+                    workdir,
                     cancellation,
                 );
             }
