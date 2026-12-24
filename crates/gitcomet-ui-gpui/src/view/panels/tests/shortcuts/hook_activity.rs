@@ -494,6 +494,12 @@ fn hook_activity_text_layout_and_selected_fill_across_appearances(cx: &mut gpui:
     repo.feedback_mut().hook_activity.push(operation);
     repo.feedback_mut().hook_activity_rev = 1;
     apply_state(cx, &view, app_state_with_active_repo(repo));
+    // Some time zones have a longer date, which does not fit.
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.set_timezone_preference(crate::view::date_time::Timezone::Utc, cx)
+        })
+    });
     for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
         for density in [
             crate::appearance::UiDensity::Compact,
