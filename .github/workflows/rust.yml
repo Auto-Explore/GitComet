@@ -114,7 +114,7 @@ jobs:
           cold-cache: ${{ inputs.cold-cache }}
           nextest: "false"
       - name: Clippy (libraries)
-        run: cargo clippy --locked -p gitcomet-core -p gitcomet-diagrams -p gitcomet-state -p gitcomet-git-gix -p gitcomet-tree-sitter-alloc -p difftastic -- -D warnings
+        run: cargo clippy --locked -p gitcomet-core -p gitcomet-diagrams -p gitcomet-state -p gitcomet-git-gix -p gitcomet-agent -p gitcomet-tree-sitter-alloc -p difftastic -- -D warnings
       - name: Clippy (headless app)
         run: cargo clippy --locked -p gitcomet -p gitcomet-app --no-default-features --features gix -- -D warnings
       - name: Check crate dependency boundaries
@@ -187,6 +187,14 @@ jobs:
             python3 scripts/ci/run.py doc --context "$context" || result=1
           done
           exit "$result"
+      - name: Test repository agent and Linux file notifications
+        run: |
+          cargo test --locked --profile ci-test -p gitcomet-agent
+          cargo build --locked --profile ci-test -p gitcomet-agent
+          mkdir -p target/agent-smoke
+          strip -o target/agent-smoke/agent "${CARGO_TARGET_DIR:-target}/ci-test/gitcomet-agent"
+          python3 scripts/ci/wsl_agent.py pack target/agent-smoke x86_64 development
+          python3 scripts/ci/wsl_agent.py verify target/agent-smoke x86_64 development
       - name: Check Git tools on all Linux display profiles
         run: python3 scripts/ci/run.py display --display-target git
       - uses: ./.github/actions/ci-finish

@@ -282,14 +282,8 @@ pub(super) fn config_bytes(root: &Path) -> Result<Vec<u8>> {
 }
 
 fn parse_config(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
-    bytes
-        .split(|byte| *byte == 0)
-        .filter(|entry| !entry.is_empty())
-        .map(|entry| {
-            let (key, value) = match entry.iter().position(|byte| *byte == b'\n') {
-                Some(index) => (&entry[..index], &entry[index + 1..]),
-                None => (entry, b"".as_slice()),
-            };
+    crate::repo::config::config_entries(bytes)
+        .map(|(key, value)| {
             let key = std::str::from_utf8(key).map_err(|error| {
                 Error::new(ErrorKind::Backend("Invalid Git configuration key".into()))
                     .with_source(error)
@@ -373,6 +367,8 @@ fn check_existing_checkout(root: &Path, git_dir: &Path, head: &BareConversionHea
         output
     };
     let top = crate::util::path_buf_from_git_bytes(output, "checkout top level")?;
+    let location = gitcomet_core::wsl::routing_location(root);
+    let top = crate::util::host_path(location.as_ref(), top);
     if canonical_path(&top)? != root {
         return Err(refusal(BareConversionRefusal::ConflictingWorktree {
             path: top,

@@ -95,12 +95,14 @@ mod log_parse;
 mod process;
 mod stream;
 mod trace2;
+mod wsl;
 
 pub(crate) use args::*;
 pub(crate) use log_parse::*;
 pub(crate) use process::*;
 use stream::*;
 use trace2::*;
+pub(crate) use wsl::*;
 
 #[cfg(test)]
 mod tests;

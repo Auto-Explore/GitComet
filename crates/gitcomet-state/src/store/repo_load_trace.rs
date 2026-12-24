@@ -1,5 +1,6 @@
 use crate::msg::{ControlEffect, GitFlowEffect, PersistenceEffect, ReferenceEffect, StatusEffect};
 use crate::msg::{Effect, InternalMsg, Msg};
+use gitcomet_core::op_trace;
 use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -111,6 +112,18 @@ pub(super) fn msg_external_change(msg: &Msg) -> Option<crate::msg::RepoExternalC
 
 pub(super) fn internal_msg_name(msg: &InternalMsg) -> &'static str {
     msg.into()
+}
+
+/// Effects scheduled for this message and their replies inherit its operation.
+pub(super) fn received(msg: &Msg, stamp: op_trace::Stamp, queued: usize) -> op_trace::ScopeGuard {
+    op_trace::record(
+        op_trace::Stage::Received,
+        stamp.op,
+        stage_label(msg),
+        stamp.waited_ns(),
+        queued as u64,
+    );
+    op_trace::scope(stamp.op)
 }
 
 /// Operation-trace label: names the result a repository load delivered

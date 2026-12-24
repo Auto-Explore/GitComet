@@ -1,32 +1,22 @@
 use crate::msg::{RepoWatchDegradedReason, WatchWarning};
 use std::path::Path;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum WatchDisabledReason {
     WslShare,
     NativeUnavailable,
 }
 
 impl WatchDisabledReason {
+    /// Native watching never sees changes made inside a WSL distribution.
     pub(crate) fn for_path(path: &Path) -> Option<Self> {
-        #[cfg(windows)]
-        {
-            use std::path::{Component, Prefix};
-            if let Some(Component::Prefix(prefix)) = path.components().next()
-                && let Prefix::UNC(server, _) | Prefix::VerbatimUNC(server, _) = prefix.kind()
-                && (server.eq_ignore_ascii_case("wsl.localhost")
-                    || server.eq_ignore_ascii_case("wsl$"))
-            {
-                return Some(Self::WslShare);
-            }
-        }
-        #[cfg(not(windows))]
-        let _ = path;
-        None
+        gitcomet_core::wsl::routing_location(path).map(|_| Self::WslShare)
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 pub enum RepoWatchCoverage {
     #[default]
     Unknown,

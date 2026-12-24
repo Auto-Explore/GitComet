@@ -1615,7 +1615,10 @@ impl GitCometView {
             if !matches!(repo.open, Loadable::Ready(())) {
                 continue;
             }
-            let Ok(relative_path) = path.strip_prefix(&root).map(Path::to_path_buf) else {
+            let Ok(relative_path) = path
+                .strip_prefix(&root)
+                .map(gitcomet_core::path_utils::git_relative_path)
+            else {
                 continue;
             };
             update_recent(path, false, cx);

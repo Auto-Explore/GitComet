@@ -161,7 +161,7 @@ jobs:
     name: Build Windows artifacts (${{ matrix.target_platform }})
     runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 120
-    needs: prepare
+    needs: [prepare, build_linux]
     strategy:
       fail-fast: false
       matrix:
@@ -276,6 +276,13 @@ jobs:
         with:
           triple: ${{ matrix.dump_syms_triple }}
 
+      - name: Download matching Linux agent
+        if: hashFiles('crates/gitcomet-agent/Cargo.toml') != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wsl-agent-${{ matrix.artifact_arch }}
+          path: .wsl-agent
+
       - name: Build release binary
         shell: pwsh
         env:
@@ -286,6 +293,10 @@ jobs:
           # dependency tree with debug info nobody will read.
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
         run: |
+          if (Test-Path crates/gitcomet-agent/Cargo.toml) {
+            python scripts/ci/wsl_agent.py verify .wsl-agent $env:ARTIFACT_ARCH (git rev-parse HEAD)
+            if ($LASTEXITCODE) { throw "Invalid Linux agent" }
+          }
           cargo build -p gitcomet --release --locked --features ui-gpui,gix --bin gitcomet
 
       # Runs under bash so all three platforms share one guard against
@@ -324,6 +335,11 @@ jobs:
           path: target/release/gitcomet.pdb
           if-no-files-found: error
           retention-days: 90
+
+      - name: Verify the embedded Linux agent before signing
+        if: hashFiles('crates/gitcomet-agent/Cargo.toml') != ''
+        shell: pwsh
+        run: python scripts/ci/wsl_agent.py verify .wsl-agent $env:ARTIFACT_ARCH (git rev-parse HEAD) --exe target/release/gitcomet.exe
 
       - name: Sign Windows release binary
         uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
@@ -532,6 +548,24 @@ jobs:
         uses: ./.release-tooling/.github/actions/setup-dump-syms
         with:
           triple: ${{ matrix.dump_syms_triple }}
+
+      - name: Build and verify the Linux agent for Windows
+        if: hashFiles('crates/gitcomet-agent/Cargo.toml') != ''
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p gitcomet-agent
+          mkdir -p .wsl-agent
+          strip -o .wsl-agent/agent target/release/gitcomet-agent
+          python3 scripts/ci/wsl_agent.py pack .wsl-agent "$ARTIFACT_ARCH" "$(git rev-parse HEAD)"
+
+      - name: Hand off verified agent to Windows
+        if: hashFiles('crates/gitcomet-agent/Cargo.toml') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wsl-agent-${{ matrix.artifact_arch }}
+          path: .wsl-agent/
+          if-no-files-found: error
+          retention-days: 2
 
       - name: Build release binary
         env:

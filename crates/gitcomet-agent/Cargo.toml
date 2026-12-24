@@ -1,0 +1,21 @@
+[package]
+name = "gitcomet-agent"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+gitcomet-core = { workspace = true }
+gitcomet-git-gix = { workspace = true }
+gitcomet-state = { workspace = true }
+
+[dev-dependencies]
+gitcomet-state = { workspace = true, features = ["test-support"] }
+tempfile = { workspace = true }

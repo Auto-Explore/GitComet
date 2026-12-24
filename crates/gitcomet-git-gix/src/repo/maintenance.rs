@@ -1,7 +1,9 @@
 //! `git maintenance`: whether git recommends it, and running it with an
 //! estimated progress meter.
 use super::GixRepo;
-use crate::util::{command_output, run_git_raw_output, run_git_with_output_and_timeout};
+use crate::util::{
+    command_output, run_git_metadata_capture, run_git_raw_output, run_git_with_output_and_timeout,
+};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::git_operation::{self, GitOperationEvent};
 use gitcomet_core::git_progress::GitProgressMeter;
@@ -35,20 +37,28 @@ impl GixRepo {
     /// strategy asks after ~500 loose objects or one stale worktree, expecting
     /// to run after every command, which GitComet turns off.
     pub(super) fn maintenance_needed_impl(&self) -> Result<bool> {
-        // `git maintenance register` turns this off because a scheduler runs
-        // maintenance. Read the user's value: git itself would see our `-c`.
         let config = self.repo_with_current_config()?;
-        if config.config_snapshot().boolean("maintenance.auto") == Some(false) {
+        let (auto, version) = if let Some(location) = self.wsl_location() {
+            // Only Linux Git sees the distribution's global config and gitdir includes.
+            (
+                maintenance_auto_from_git(self.git_workdir_cmd())?,
+                gitcomet_core::wsl::probed_git_version(&location),
+            )
+        } else {
+            (
+                config.config_snapshot().boolean("maintenance.auto"),
+                current_git_runtime().version(),
+            )
+        };
+        // `git maintenance register` turns this off because a scheduler runs maintenance.
+        if auto == Some(false) {
             return Ok(false);
         }
         if commit_graph_is_behind(&config, COMMIT_GRAPH_STALE_COMMITS) {
             return Ok(true);
         }
         // `is-needed` arrived in git 2.53; older git gets no gc recommendation.
-        if current_git_runtime()
-            .version()
-            .is_none_or(|version| version < GitVersion::MAINTENANCE_IS_NEEDED)
-        {
+        if version.is_none_or(|version| version < GitVersion::MAINTENANCE_IS_NEEDED) {
             return Ok(false);
         }
         Ok(self.is_needed(Some("gc"))?.status.code() == Some(0))
@@ -129,6 +139,25 @@ impl GixRepo {
         }
         result
     }
+}
+
+/// Every GitComet command includes `-c maintenance.auto=false`. Ignore the
+/// command scope and use the last configured value, including conditional includes.
+fn maintenance_auto_from_git(mut cmd: std::process::Command) -> Result<Option<bool>> {
+    cmd.args([
+        "config",
+        "--show-scope",
+        "--type=bool",
+        "--get-all",
+        "maintenance.auto",
+    ]);
+    let output = run_git_metadata_capture(cmd, "git config maintenance.auto")?;
+    Ok(String::from_utf8_lossy(&output)
+        .lines()
+        .rev()
+        .filter_map(|line| line.split_once('\t'))
+        .find(|(scope, _)| *scope != "command")
+        .map(|(_, value)| value == "true"))
 }
 
 /// Whether at least `threshold` commits reachable from HEAD are outside the
@@ -333,6 +362,24 @@ fn sampled_loose_bytes(objects: &Path) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maintenance_auto_ignores_the_command_override_and_uses_the_last_setting() {
+        use crate::test_support::{git_success, init_test_repo};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init_test_repo(root);
+        let setting = || {
+            let mut cmd = crate::util::git_workdir_cmd_for(root);
+            gitcomet_core::test_support::git_fixture::apply_isolated_git_config_env(&mut cmd);
+            maintenance_auto_from_git(cmd).unwrap()
+        };
+        assert_eq!(setting(), None);
+        git_success(root, &["config", "maintenance.auto", "off"]);
+        assert_eq!(setting(), Some(false));
+        git_success(root, &["config", "--add", "maintenance.auto", "yes"]);
+        assert_eq!(setting(), Some(true));
+    }
 
     #[test]
     fn meter_follows_the_new_pack_against_the_expected_size() {

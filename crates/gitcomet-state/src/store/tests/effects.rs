@@ -6,13 +6,19 @@ use gitcomet_core::services::MergeOptions;
 static MERGETOOL_TRACE_TEST_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
 
+impl From<std::sync::mpsc::Sender<Msg>> for StoreWorkerSender {
+    fn from(tx: std::sync::mpsc::Sender<Msg>) -> Self {
+        Self::for_test_msg_sender(tx)
+    }
+}
+
 pub(super) fn schedule_effect_with_state_for_test(
     executor: &super::executor::TaskExecutor,
     session_persist_executor: &super::executor::TaskExecutor,
     backend: &Arc<dyn GitBackend>,
     repos: &mut RepositoryRuntimes,
     state: AppState,
-    msg_tx: std::sync::mpsc::Sender<Msg>,
+    msg_tx: impl Into<StoreWorkerSender>,
     effect: Effect,
 ) {
     // Each invocation represents an independent effect fixture, as when its
@@ -22,8 +28,6 @@ pub(super) fn schedule_effect_with_state_for_test(
     }
     repos.bind_test_state(&state);
     let thread_state = Arc::new(std::sync::RwLock::new(Arc::new(state)));
-    let msg_tx = super::worker_channel::StoreWorkerSender::for_test_msg_sender(msg_tx);
-
     let mut interactive = super::executor::interactive_queue();
     let repo_load_executor = super::executor::TaskExecutor::new(1);
     let metadata_executor = super::executor::TaskExecutor::new(1);
@@ -49,7 +53,7 @@ pub(super) fn schedule_effect_with_state_for_test(
         &thread_state,
         backend,
         repos,
-        msg_tx,
+        msg_tx.into(),
         effect,
     );
     // Helper-owned workers must exit before the test can finish: detached

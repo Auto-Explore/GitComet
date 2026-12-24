@@ -23,6 +23,7 @@ use super::worker_channel::StoreWorkerSender;
 use gitcomet_core::panic::payload_message;
 
 mod activation;
+mod agent;
 pub(super) use activation::{ActivationContext, CheckedActivation};
 mod ignore_rules;
 mod monitor;
@@ -481,7 +482,8 @@ impl RepoMonitorManager {
         context: ActivationContext,
     ) -> bool {
         self.handles.get(&repo_id).is_some_and(|handle| {
-            handle.monitor_enabled.load(Ordering::Relaxed)
+            gitcomet_core::wsl::routing_location(&handle.workdir).is_none()
+                && handle.monitor_enabled.load(Ordering::Relaxed)
                 && !handle.join.is_finished()
                 && handle.coverage.get().disabled_reason().is_none()
                 && handle
@@ -542,7 +544,10 @@ impl RepoMonitorManager {
         {
             self.stop(repo_id);
         }
-        if self.disabled || WatchDisabledReason::for_path(&workdir).is_some() {
+        if self.disabled
+            || (WatchDisabledReason::for_path(&workdir).is_some()
+                && agent::launcher(&workdir).is_none())
+        {
             return;
         }
         let std::collections::hash_map::Entry::Vacant(entry) = self.handles.entry(repo_id) else {
@@ -746,6 +751,17 @@ fn spawn_monitor(
         thread::Builder::new()
             .name("gitcomet-watch".into())
             .spawn(move || {
+                if gitcomet_core::wsl::routing_location(&workdir).is_some() {
+                    agent::watch(
+                        &workdir,
+                        repo_id,
+                        msg_tx,
+                        active_repo_id,
+                        monitor_enabled,
+                        config,
+                    );
+                    return;
+                }
                 repo_monitor_thread(
                     repo_id,
                     workdir,

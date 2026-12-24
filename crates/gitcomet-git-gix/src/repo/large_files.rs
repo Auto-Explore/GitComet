@@ -603,7 +603,7 @@ impl super::GixRepo {
         if !self.committed_pointer_scan(repo).annex {
             return None;
         }
-        let full = self.spec.workdir.join(path);
+        let full = crate::util::worktree_file_path(&self.spec.workdir, path);
         let metadata = std::fs::symlink_metadata(&full).ok()?;
         if !metadata.is_file()
             || read_pointer_candidate(&full)
@@ -818,6 +818,37 @@ impl super::GixRepo {
         ))
     }
 
+    // gix on Windows sees the host's system and global filters. Query both
+    // keys in one call to the Git that will actually run the filter.
+    fn wsl_lfs_filter_configured(&self, cancellation: &CancellationToken) -> Result<bool> {
+        let mut cmd = self.git_workdir_cmd();
+        cmd.args([
+            "config",
+            "--null",
+            "--get-regexp",
+            r"^filter\.lfs\.(process|clean)$",
+        ]);
+        let label = "git config (LFS filters)";
+        let out = crate::util::run_git_background_output(cmd, label, cancellation)?;
+        if out.status.code() == Some(1) {
+            return Ok(false);
+        }
+        if !out.status.success() {
+            return Err(crate::util::git_command_failed_error(label, out));
+        }
+        // A later empty value disables an inherited filter.
+        let mut process = false;
+        let mut clean = false;
+        for (key, value) in super::config::config_entries(&out.stdout) {
+            match key {
+                b"filter.lfs.process" => process = !value.is_empty(),
+                b"filter.lfs.clean" => clean = !value.is_empty(),
+                _ => {}
+            }
+        }
+        Ok(process || clean)
+    }
+
     pub(super) fn large_file_support_impl(
         &self,
         cancellation: &CancellationToken,
@@ -830,7 +861,11 @@ impl super::GixRepo {
         let storage_dir = lfs_storage_dir(&repo);
         cancellation.check_cancelled()?;
         let mut lfs = LfsRepoInfo {
-            filter_configured: lfs_filter_configured(&config),
+            filter_configured: if self.wsl_location().is_some() {
+                self.wsl_lfs_filter_configured(cancellation)?
+            } else {
+                lfs_filter_configured(&config)
+            },
             has_local_store: storage_dir.join("objects").is_dir(),
             storage_dir,
             ..LfsRepoInfo::default()

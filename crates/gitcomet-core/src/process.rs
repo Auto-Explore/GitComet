@@ -304,6 +304,22 @@ fn notify_probe_settled() {
     settled.notify_all();
 }
 
+/// A fixed monotonic time budget for repeated waits on a subprocess or pipe.
+/// A short OS wait may take substantially longer than requested.
+pub struct Deadline(Instant);
+
+impl Deadline {
+    pub fn after(timeout: Duration) -> Self {
+        Self(Instant::now() + timeout)
+    }
+
+    pub fn remaining(&self) -> Option<Duration> {
+        self.0
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+    }
+}
+
 /// The settled runtime, waiting for a probe someone else started if one is
 /// running. The browser starts one before GPUI and its first window exist, so
 /// that a window can open its repositories without first waiting for
@@ -313,7 +329,7 @@ fn notify_probe_settled() {
 /// `None` while nothing is known yet: no probe ran, the running one was
 /// abandoned (the executable preference changed), or `timeout` passed first.
 pub fn wait_for_git_runtime_probe(timeout: Duration) -> Option<GitRuntimeState> {
-    let deadline = Instant::now() + timeout;
+    let deadline = Deadline::after(timeout);
     let (lock, settled) = probe_settled_signal();
     let mut guard = lock.lock().unwrap_or_else(|err| err.into_inner());
     loop {
@@ -326,7 +342,7 @@ pub fn wait_for_git_runtime_probe(timeout: Duration) -> Option<GitRuntimeState> 
                     .then(|| slot.state.clone());
             }
         }
-        let remaining = deadline.checked_duration_since(Instant::now())?;
+        let remaining = deadline.remaining()?;
         guard = settled
             .wait_timeout(guard, remaining)
             .unwrap_or_else(|err| err.into_inner())
@@ -416,8 +432,21 @@ pub fn normalize_git_executable_path(path: PathBuf) -> PathBuf {
 
 pub(crate) fn git_command_for_preference(preference: &GitExecutablePreference) -> Command {
     let mut command = background_command(preference.command_program());
+    push_git_safety_flags(&mut command);
+    if let GitExecutablePreference::Custom(path) = preference
+        && let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        prepend_command_path(&mut command, parent);
+    }
+    command
+}
+
+/// What every Git command gets, wherever Git runs: no `ext::` transport, no
+/// automatic maintenance, and English messages.
+pub fn push_git_safety_flags(command: &mut Command) {
     // Repository config must not enable `ext::`, which runs an arbitrary
-    // command. Set in the one constructor so no call site can forget it.
+    // command. Every Git constructor sets it, so no call site can forget it.
     command.arg("-c").arg("protocol.ext.allow=never");
     // No gc/repack behind a command: GitComet recommends maintenance and runs
     // it only when asked. An explicit `git maintenance run` ignores this.
@@ -431,13 +460,6 @@ pub(crate) fn git_command_for_preference(preference: &GitExecutablePreference) -
             None => command.env_remove(name),
         };
     }
-    if let GitExecutablePreference::Custom(path) = preference
-        && let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        prepend_command_path(&mut command, parent);
-    }
-    command
 }
 
 /// Environment changes that make Git print English in a UTF-8 charset, given

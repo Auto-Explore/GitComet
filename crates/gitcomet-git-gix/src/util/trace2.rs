@@ -62,7 +62,7 @@ impl Trace2Monitor {
 pub(super) fn command_is_known_hook_free(cmd: &Command) -> bool {
     // Explicit custom executables may be wrappers that run their own hooks,
     // even if their file name happens to be git.exe.
-    if cmd.get_program() != "git" {
+    if gitcomet_core::wsl::git_program_of(cmd) != "git" {
         return false;
     }
     let Some((subcommand, mut args)) = git_subcommand(cmd, true) else {
@@ -87,7 +87,7 @@ pub(super) fn git_subcommand(
     cmd: &Command,
     strict: bool,
 ) -> Option<(&str, std::process::CommandArgs<'_>)> {
-    let mut args = cmd.get_args();
+    let mut args = gitcomet_core::wsl::git_args(cmd);
     while let Some(arg) = args.next() {
         match arg.to_str()? {
             "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" => {

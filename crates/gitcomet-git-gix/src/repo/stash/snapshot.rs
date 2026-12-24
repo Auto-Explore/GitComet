@@ -142,7 +142,8 @@ impl GixRepo {
             let key = path_bytes(path)?;
             let entry = index.entry_by_path(key.as_slice().into());
             if entry.is_some_and(|e| e.mode == gix::index::entry::Mode::COMMIT)
-                || fs::symlink_metadata(self.spec.workdir.join(path)).is_ok_and(|m| m.is_dir())
+                || fs::symlink_metadata(crate::util::worktree_file_path(&self.spec.workdir, path))
+                    .is_ok_and(|m| m.is_dir())
             {
                 nested.push(path.clone());
                 continue;

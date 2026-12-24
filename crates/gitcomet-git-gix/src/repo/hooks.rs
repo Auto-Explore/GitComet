@@ -41,8 +41,13 @@ pub(super) fn is_hook_program(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
 }
 
+/// In a WSL repository Git skips a hook without its executable bit, which
+/// only the distribution can see.
 #[cfg(not(unix))]
 pub(super) fn is_hook_program(path: &Path) -> bool {
+    if let Some(executable) = gitcomet_core::wsl::is_executable_in_distro(path) {
+        return executable;
+    }
     path.exists() || path.with_extension("exe").exists()
 }
 

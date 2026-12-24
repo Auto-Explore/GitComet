@@ -145,6 +145,18 @@ pub fn git_dir_for_workdir(workdir: &Path) -> PathBuf {
     }
 }
 
+/// `relative` as Git spells a repository path, with `/` between its parts.
+/// A path cut out of an absolute Windows path has `\` there instead, which
+/// Git inside a WSL distribution reads as part of a file name.
+pub fn git_relative_path(relative: &Path) -> PathBuf {
+    match relative.to_str() {
+        Some(text) if cfg!(windows) && text.contains('\\') => {
+            PathBuf::from(text.replace('\\', "/"))
+        }
+        _ => relative.to_path_buf(),
+    }
+}
+
 /// Canonicalize a path when it exists, otherwise keep the original path unchanged.
 pub fn canonicalize_or_original(path: PathBuf) -> PathBuf {
     strip_windows_verbatim_prefix(std::fs::canonicalize(&path).unwrap_or(path))
@@ -244,6 +256,18 @@ mod tests {
     use std::fs;
     use std::path::Path;
     use tempfile::tempdir;
+
+    #[test]
+    fn a_path_cut_from_an_absolute_one_is_spelled_like_git_spells_it() {
+        let root = Path::new(if cfg!(windows) { r"C:\repo" } else { "/repo" });
+        let file = root.join("folder").join("nested").join("file.txt");
+        let relative = super::git_relative_path(file.strip_prefix(root).unwrap());
+        assert_eq!(relative.as_os_str(), "folder/nested/file.txt");
+        assert_eq!(
+            super::git_relative_path(Path::new("already/git")).as_os_str(),
+            "already/git"
+        );
+    }
 
     /// Git refuses these names everywhere (`core.protectNTFS` is on by default
     /// on every platform; HFS+ ignores some code points). A Linux build can

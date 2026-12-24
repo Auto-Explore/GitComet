@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+  "crates/gitcomet-agent",
   "crates/gitcomet",
   "crates/gitcomet-app",
   "crates/gitcomet-base",
@@ -237,6 +238,7 @@ same-file = "1.0.6"
 semver = "1.0.28"
 sha2 = "0.11.3"
 schemars = "1.2.3"
+bitcode = { version = "=0.6.9", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 signal-hook = "0.4.6"
@@ -467,6 +469,12 @@ opt-level = 2
 [profile.dev.package.encoding_rs]
 opt-level = 2
 
+# gix-blame 0.21's debug-only consistency check tokenizes both entire
+# blobs for every visited commit, even if their object IDs are equal.
+# Keep the release traversal cost in local builds of both app and agent.
+[profile.dev.package.gix-blame]
+debug-assertions = false
+
 [profile.dev.package.chardetng]
 opt-level = 2
 
@@ -495,6 +503,10 @@ overflow-checks = true
 # Overrides the inherited dev dependency debug info.
 [profile.ci-test.package."*"]
 debug = 0
+
+# Keep upstream's consistency checks in CI.
+[profile.ci-test.package.gix-blame]
+debug-assertions = true
 
 [profile.ci-test.package.gitcomet-ui-gpui]
 opt-level = 0

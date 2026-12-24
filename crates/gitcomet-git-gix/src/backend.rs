@@ -92,10 +92,13 @@ impl GixBackend {
             cancellation.check_cancelled()?;
         }
 
+        crate::util::check_wsl_git(workdir)?;
         crate::repo::bare::recover_before_open(workdir, cancellation)?;
-        let workdir = strip_windows_verbatim_prefix(workdir.canonicalize().map_err(|error| {
-            Error::from(error).with_context("canonicalize repository", Some(workdir))
-        })?);
+        let workdir = strip_windows_verbatim_prefix(
+            gitcomet_core::wsl::canonicalize_directory(workdir).map_err(|error| {
+                Error::from(error).with_context("canonicalize repository", Some(workdir))
+            })?,
+        );
         if let Some(cancellation) = cancellation {
             cancellation.check_cancelled()?;
         }
@@ -130,7 +133,9 @@ fn locate_repository(workdir: &Path) -> Result<(gix::Repository, RepositoryLocat
         .map_err(|error| crate::open::map_open_error(error, "repository settings", workdir))?;
     let location = location_for(
         &repo,
-        strip_windows_verbatim_prefix(repo.common_dir().canonicalize()?),
+        strip_windows_verbatim_prefix(gitcomet_core::wsl::canonicalize_directory(
+            repo.common_dir(),
+        )?),
     );
     Ok((repo, location))
 }
@@ -168,9 +173,11 @@ impl GitBackend for GixBackend {
         cancellation.check_cancelled()?;
         // A missing folder must stay an I/O error: gix reports it as "not a
         // repository", the same as a folder that is there without one.
-        let workdir = strip_windows_verbatim_prefix(workdir.canonicalize().map_err(|error| {
-            Error::from(error).with_context("canonicalize repository", Some(workdir))
-        })?);
+        let workdir = strip_windows_verbatim_prefix(
+            gitcomet_core::wsl::canonicalize_directory(workdir).map_err(|error| {
+                Error::from(error).with_context("canonicalize repository", Some(workdir))
+            })?,
+        );
         let repo = crate::open::open_worktree_repo(&workdir).map_err(|error| {
             crate::open::map_open_error(error, "repository tab tracking", &workdir)
         })?;
@@ -182,7 +189,9 @@ impl GitBackend for GixBackend {
     }
 
     fn open_for_settings(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>> {
-        let workdir = strip_windows_verbatim_prefix(workdir.canonicalize()?);
+        crate::util::check_wsl_git(workdir)?;
+        let workdir =
+            strip_windows_verbatim_prefix(gitcomet_core::wsl::canonicalize_directory(workdir)?);
         let repo = crate::open::open_worktree_repo(&workdir)
             .map_err(|error| crate::open::map_open_error(error, "repository settings", &workdir))?;
         let _discovery = crate::repo::bare::discovery_lock(repo.common_dir())?;

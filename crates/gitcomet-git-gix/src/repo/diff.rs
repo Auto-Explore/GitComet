@@ -127,15 +127,14 @@ impl GixRepo {
     /// Whether `path` is a file in the working tree that the index does not
     /// hold.
     fn is_untracked_worktree_file(&self, path: &Path) -> bool {
-        if !std::fs::symlink_metadata(self.spec.workdir.join(path))
+        if !std::fs::symlink_metadata(crate::util::worktree_file_path(&self.spec.workdir, path))
             .is_ok_and(|metadata| !metadata.is_dir())
         {
             return false;
         }
-        let Ok(key) = gix::path::into_bstr(path) else {
+        let Ok(key) = self.index_path_key(path) else {
             return false;
         };
-        let key = gix::path::to_unix_separators_on_windows(key);
         self.repo()
             .index_or_empty()
             .is_ok_and(|index| index.entry_by_path(key.as_ref()).is_none())
@@ -757,12 +756,7 @@ impl GixRepo {
             converted = worktree_encoding_to_git(repo, &index, path, &full, &attributes)?;
             gix::filter::plumbing::pipeline::convert::ToGitOutcome::Buffer(&converted)
         } else {
-            let file = std::fs::File::open(&full).map_err(Error::from)?;
-            pipeline.convert_to_git(file, path, &index).map_err(|e| {
-                Error::new(ErrorKind::Backend(format!(
-                    "gix worktree-to-git conversion: {e}"
-                )))
-            })?
+            worktree_file_to_git(&mut pipeline, path, &full, &index)?
         };
 
         let mut tmp_file =
@@ -845,7 +839,7 @@ impl GixRepo {
         };
         match target {
             DiffTarget::WorkingTree { path, area, .. } => {
-                if self.spec.workdir.join(path).is_dir() {
+                if crate::util::worktree_file_path(&self.spec.workdir, path).is_dir() {
                     return Ok(None);
                 }
 
@@ -1154,7 +1148,7 @@ impl GixRepo {
                 let full_path = if path.is_absolute() {
                     path.clone()
                 } else {
-                    self.spec.workdir.join(path)
+                    crate::util::worktree_file_path(&self.spec.workdir, path)
                 };
                 if std::fs::metadata(&full_path).is_ok_and(|m| m.is_dir()) {
                     return Ok(None);
@@ -1288,7 +1282,7 @@ impl GixRepo {
         let full_path = if path.is_absolute() {
             path.to_path_buf()
         } else {
-            self.spec.workdir.join(path)
+            crate::util::worktree_file_path(&self.spec.workdir, path)
         };
         if std::fs::symlink_metadata(&full_path).is_ok_and(|m| m.is_dir()) {
             return Ok(None);
@@ -1753,7 +1747,7 @@ fn read_worktree_image_file_bytes_cancellable(
     let full = if path.is_absolute() {
         path.to_path_buf()
     } else {
-        workdir.join(path)
+        crate::util::worktree_file_path(workdir, path)
     };
     let metadata = match std::fs::symlink_metadata(&full) {
         Ok(metadata) if metadata.is_file() => metadata,
@@ -1909,8 +1903,20 @@ fn gix_revision_path_entry_optional<'repo>(
         Err(_) => return Ok(None),
     };
 
-    let Some(entry) = tree
-        .lookup_entry_by_path(path)
+    // Windows Path::components would split a literal backslash in a Git
+    // name and select an unrelated nested file from the old tree.
+    let lookup = if cfg!(windows)
+        && let Some(raw) = path.to_str().filter(|s| s.contains('\\'))
+        && repo
+            .workdir()
+            .and_then(gitcomet_core::wsl::routing_location)
+            .is_some()
+    {
+        tree.lookup_entry(raw.split('/').map(str::as_bytes))
+    } else {
+        tree.lookup_entry_by_path(path)
+    };
+    let Some(entry) = lookup
         .map_err(|e| Error::new(ErrorKind::Backend(format!("gix lookup_entry_by_path: {e}"))))?
     else {
         return Ok(None);
@@ -2042,11 +2048,52 @@ enum WorktreeEntry {
     Symlink { target: Vec<u8> },
 }
 
+#[cfg(all(test, windows))]
+#[test]
+fn only_a_single_letter_before_a_colon_reads_as_a_drive() {
+    assert!(reads_as_drive_relative(Path::new("a:b.txt")));
+    assert!(!reads_as_drive_relative(Path::new("foo:bar.txt")));
+    assert!(!reads_as_drive_relative(Path::new("dir/a:b.txt")));
+}
+
+/// The working-tree file at `full` in its Git form, through `pipeline`.
+fn worktree_file_to_git<'a>(
+    pipeline: &'a mut gix::filter::Pipeline<'_>,
+    path: &Path,
+    full: &Path,
+    index: &gix::index::State,
+) -> Result<gix::filter::plumbing::pipeline::convert::ToGitOutcome<'a, std::fs::File>> {
+    let file = std::fs::File::open(full).map_err(Error::from)?;
+    match pipeline.convert_to_git(file, path, index) {
+        Ok(outcome) => Ok(outcome),
+        // A Linux name such as `a:b.txt` (WSL) reads on Windows as a
+        // drive-relative path, which gix's attribute lookup refuses: the
+        // file is shown as it is on disk.
+        Err(_) if reads_as_drive_relative(path) => Ok(
+            gix::filter::plumbing::pipeline::convert::ToGitOutcome::Unchanged(
+                std::fs::File::open(full).map_err(Error::from)?,
+            ),
+        ),
+        Err(e) => Err(Error::new(ErrorKind::Backend(format!(
+            "gix worktree-to-git conversion: {e}"
+        )))),
+    }
+}
+
+/// A repository path whose first name, such as `a:b.txt`, Windows parses as
+/// a drive prefix. Only a Linux checkout (WSL) can hold such a name.
+fn reads_as_drive_relative(path: &Path) -> bool {
+    matches!(
+        path.components().next(),
+        Some(std::path::Component::Prefix(_))
+    )
+}
+
 fn worktree_entry_optional(workdir: &Path, path: &Path) -> Option<WorktreeEntry> {
     let full = if path.is_absolute() {
         path.to_path_buf()
     } else {
-        workdir.join(path)
+        crate::util::worktree_file_path(workdir, path)
     };
     let metadata = std::fs::symlink_metadata(&full).ok()?;
     if metadata.file_type().is_symlink() {

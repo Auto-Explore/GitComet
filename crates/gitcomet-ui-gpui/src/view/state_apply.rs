@@ -902,9 +902,7 @@ impl GitCometView {
         {
             self.resume_after_git_runtime_recovery();
         }
-        if git_runtime_changed {
-            self.maybe_warn_outdated_git(cx);
-        }
+        self.maybe_warn_outdated_git(git_runtime_changed, cx);
         for msg in follow_up_msgs {
             self.store.dispatch(msg);
         }

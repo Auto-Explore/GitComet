@@ -177,6 +177,14 @@ impl GitCometView {
 }
 
 fn initialize_repository_command(path: &std::path::Path) -> std::process::Command {
+    // A folder inside a WSL distribution is initialised by that
+    // distribution's Git: Windows Git would record its own file-mode and
+    // symlink findings in the new repository's config.
+    if gitcomet_core::wsl::routing_location(path).is_some()
+        && let Ok(command) = gitcomet_core::wsl::git_command_in(path, ["init", "--quiet"])
+    {
+        return command;
+    }
     let mut command = gitcomet_core::process::git_command();
     command.arg("-C").arg(path).args(["init", "--quiet"]);
     command

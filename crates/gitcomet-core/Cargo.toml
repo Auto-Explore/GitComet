@@ -16,6 +16,7 @@ test-support = ["gitcomet-base/test-support"]
 benchmarks = ["gitcomet-base/benchmarks", "dep:strsim"]
 
 [dependencies]
+bitcode = { workspace = true }
 uuid = { workspace = true }
 gitcomet-base = { workspace = true }
 chardetng = { workspace = true }
@@ -31,7 +32,7 @@ percent-encoding = { workspace = true }
 process-wrap = { workspace = true }
 regex = { workspace = true }
 rustc-hash = { workspace = true }
-serde = { workspace = true }
+serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true }
 smallvec = { workspace = true }
 strsim = { workspace = true, optional = true }
@@ -49,6 +50,9 @@ jiff = { workspace = true }
 # macOS compiles the freedesktop trash code for its tests only.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 jiff = { workspace = true }
+
+[build-dependencies]
+sha2 = { workspace = true }
 
 [dev-dependencies]
 filetime = { workspace = true }

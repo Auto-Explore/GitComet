@@ -154,6 +154,7 @@ GitComet started from frustration with existing tools on huge codebases like Chr
   - Worktrees, branching, and full history, without agent checkpoints and other tool refs ([docs](docs/hidden-refs.md))
   - Git Flow: set up, start, finish, update and integrate branches, with Undo, on repositories git-flow AVH or git-flow-next set up ([docs](docs/git-flow.md))
   - Bare repository browsing and conversion ([docs](docs/bare-repositories.md))
+  - Repositories inside WSL 2 open from the Windows build and use the distribution's own Git ([docs](docs/wsl-repositories.md))
   - Multi-repository workspaces and windows with [custom repository names](docs/repository-settings.md)
   - Inline and side-by-side diffs, line-level staging, and [Difftastic](docs/difftastic.md)
   - [Image diffs](docs/file-management.md#image-previews) with side-by-side, swipe and transparency views, zoom, pan and a checkerboard grid

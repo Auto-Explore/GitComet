@@ -389,7 +389,8 @@ impl GixRepo {
 
         let mut cmd1 = self.git_workdir_cmd();
         cmd1.arg("submodule").arg("deinit").arg("-f");
-        push_literal_paths(&mut cmd1, [submodule_script_path(path)]);
+        let script_path = submodule_script_path(path, &cmd1);
+        push_literal_paths(&mut cmd1, [script_path]);
         let out1 =
             run_git_with_output(cmd1, &format!("git submodule deinit -f {}", path.display()))?;
 
@@ -700,10 +701,8 @@ fn push_submodule_add_args(
     }
     // The label stays a human-readable summary; `--` is an argv concern only,
     // and credentials in the URL are masked because the label is displayed.
-    push_literal_paths(
-        cmd,
-        [std::ffi::OsStr::new(url), &*submodule_script_path(path)],
-    );
+    let script_path = submodule_script_path(path, cmd);
+    push_literal_paths(cmd, [std::ffi::OsStr::new(url), &*script_path]);
     command.push_str(&format!(" {} {}", redact_url_userinfo(url), path.display()));
     command
 }
@@ -797,7 +796,8 @@ fn update_submodule_recursive(
     }
 
     cmd.arg("submodule").arg("update").arg("--init");
-    push_literal_paths(&mut cmd, [submodule_script_path(relative_path)]);
+    let script_path = submodule_script_path(relative_path, &cmd);
+    push_literal_paths(&mut cmd, [script_path]);
     outputs.push(run_git_with_output(
         cmd,
         &format!("git submodule update --init -- {}", full_path.display()),
@@ -1721,7 +1721,9 @@ fn git_config_get_bool_global(trust_root: &Path, key: &str) -> Result<Option<boo
         .arg("--get")
         .arg(key);
 
-    let output = cmd.output().map_err(Error::from)?;
+    let output = crate::util::prepare_wsl_command(cmd)?
+        .output()
+        .map_err(Error::from)?;
 
     if output.status.success() {
         let value = bytes_to_text_preserving_utf8(&output.stdout);

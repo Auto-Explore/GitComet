@@ -54,11 +54,12 @@ fn native_path(root: &Path, flag: &str) -> Result<PathBuf> {
         bytes
     };
     let path = path_buf_from_git_bytes(bytes, "Git repository path")?;
-    canonical_path(&path)
+    let location = gitcomet_core::wsl::routing_location(root);
+    canonical_path(&crate::util::host_path(location.as_ref(), path))
 }
 
 pub(super) fn canonical_path(path: &Path) -> Result<PathBuf> {
-    path.canonicalize()
+    gitcomet_core::wsl::canonicalize_directory(path)
         .map(gitcomet_core::path_utils::strip_windows_verbatim_prefix)
         .map_err(Error::from)
 }
@@ -118,6 +119,23 @@ impl GixRepo {
 
     pub(super) fn require_working_tree(&self) -> Result<()> {
         if self.repository_mode_impl()? == RepositoryMode::Bare {
+            return Err(Error::new(ErrorKind::BareUnsupported));
+        }
+        Ok(())
+    }
+
+    /// [`Self::require_working_tree`] for a caller that just took `_lease`.
+    /// Acquiring it already checked conversion intent, generation and
+    /// topology. Use the validated mode without repeating those filesystem
+    /// reads over a WSL share.
+    pub(super) fn require_leased_working_tree(
+        &self,
+        _lease: &super::bare_lifecycle::OperationLease,
+    ) -> Result<()> {
+        if let Some(operation) = gitcomet_core::git_operation::current() {
+            operation.cancellation().check_cancelled()?;
+        }
+        if self.opened_topology.mode() == RepositoryMode::Bare {
             return Err(Error::new(ErrorKind::BareUnsupported));
         }
         Ok(())

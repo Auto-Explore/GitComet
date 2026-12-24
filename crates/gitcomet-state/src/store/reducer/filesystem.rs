@@ -4,6 +4,7 @@ use crate::msg::StatusEffect;
 use crate::store::reducer::prepared::ReducerInputs;
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileSource, FileStatusKind};
 use gitcomet_core::filesystem::{JournalMove, OperationId, OperationResult, PathChange};
+use gitcomet_core::path_utils::git_relative_path;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -44,7 +45,7 @@ fn path_after_change(root: &Path, change: &PathChange, path: &Path) -> Option<Pa
     {
         return change
             .retarget(&absolute)
-            .and_then(|next| next.strip_prefix(root).ok().map(Path::to_path_buf));
+            .and_then(|next| next.strip_prefix(root).ok().map(git_relative_path));
     }
     Some(path.to_path_buf())
 }
@@ -346,6 +347,19 @@ mod tests {
             .collect();
         state.repos.push(repo);
         state
+    }
+
+    /// `PathBuf` equality ignores the separator, and Git in a WSL
+    /// distribution reads `\` as part of a file name.
+    #[test]
+    fn a_retargeted_path_keeps_the_separators_git_uses() {
+        let root = Path::new(if cfg!(windows) { r"C:\repo" } else { "/repo" });
+        let change = PathChange {
+            old: Some(root.join("folder")),
+            new: Some(root.join("renamed")),
+        };
+        let path = path_after_change(root, &change, Path::new("folder/nested/file")).unwrap();
+        assert_eq!(path.as_os_str(), "renamed/nested/file");
     }
 
     #[test]

@@ -346,7 +346,7 @@ pub enum WatchWarning {
 }
 
 /// Why the file-system watcher is in a degraded state.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum RepoWatchDegradedReason {
     /// Some locations to watch could not be listed, so their changes can be missed.
     DiscoveryIncomplete,

@@ -5032,3 +5032,22 @@ fn a_malformed_diff_placement_keeps_the_rest_of_the_layout() {
     assert_eq!(loaded.diff_placement, None);
     assert_eq!(loaded.history_split_height, Some(300));
 }
+
+#[test]
+fn a_chosen_linux_git_is_saved_by_repository_and_forgotten_when_cleared() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let path = dir.path().join("session.json");
+    let repo = Path::new(r"\\wsl.localhost\Ubuntu\home\me\repo");
+    persist_wsl_git_program_to_path(repo, Some(" /opt/git/bin/git "), &path)
+        .expect("save the program");
+    let loaded = load_from_path(&path);
+    assert_eq!(
+        loaded.wsl_git_programs,
+        BTreeMap::from([(
+            repo.to_string_lossy().into_owned(),
+            "/opt/git/bin/git".into()
+        )])
+    );
+    persist_wsl_git_program_to_path(repo, Some("  "), &path).expect("clear the program");
+    assert!(load_from_path(&path).wsl_git_programs.is_empty());
+}

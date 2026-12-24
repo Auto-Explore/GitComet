@@ -717,14 +717,14 @@ pub(super) fn repo_monitor_thread(
     // Watching starts here: a change made during the setup walk is never
     // reported, so a tab left before this point must not count as unchanged.
     change_generation.fetch_add(1, Ordering::SeqCst);
-    let mut last_recovery = outcome.degraded().then(Instant::now);
+    let registered_at = Instant::now();
+    let mut last_recovery = outcome.degraded().then_some(registered_at);
     let mut debouncer = DebouncedChange::for_monitor(&config);
     #[cfg(test)]
     let mut drains = Vec::new();
-    let mut policy_dirty = false;
-    let mut index_dirty = false;
+    let (mut policy_dirty, mut index_dirty) = (false, false);
     let mut rebuild = None;
-    let mut idle_at = Instant::now() + config.idle_tick;
+    let mut idle_at = registered_at + config.idle_tick;
     let mut activation_refresh = super::activation::ActivationRefresh::default();
     let leased = Arc::clone(&config.leased);
     let lifetime = config.lifetime;

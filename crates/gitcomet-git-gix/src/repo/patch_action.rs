@@ -132,8 +132,9 @@ impl GixRepo {
                 .map_err(|error| Error::new(ErrorKind::Io(error.kind())))?;
             file.write_all(new.as_bytes())
                 .map_err(|error| Error::new(ErrorKind::Io(error.kind())))?;
-            let metadata = std::fs::metadata(self.spec.workdir.join(path))
-                .map_err(|error| Error::new(ErrorKind::Io(error.kind())))?;
+            let metadata =
+                std::fs::metadata(crate::util::worktree_file_path(&self.spec.workdir, path))
+                    .map_err(|error| Error::new(ErrorKind::Io(error.kind())))?;
             file.as_file()
                 .set_permissions(metadata.permissions())
                 .map_err(|error| Error::new(ErrorKind::Io(error.kind())))?;
@@ -197,7 +198,10 @@ impl GixRepo {
         // Unstaging moves lines between HEAD and the index; the worktree copy
         // plays no part in it, so it must not make the snapshot stale.
         if *area == DiffArea::Unstaged {
-            append_worktree_copy(&mut policy, &self.spec.workdir.join(path))?;
+            append_worktree_copy(
+                &mut policy,
+                &crate::util::worktree_file_path(&self.spec.workdir, path),
+            )?;
         }
         Ok(DiffActionSnapshot {
             diff: gitcomet_core::patch_action::parse_exact_diff(target.clone(), bytes)
