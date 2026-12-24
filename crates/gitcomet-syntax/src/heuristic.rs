@@ -111,6 +111,9 @@ pub(super) struct HeuristicBlockCommentSpec {
 pub(super) struct HeuristicCommentConfig {
     pub(super) line_comment: Option<&'static str>,
     pub(super) hash_comment: bool,
+    /// YAML opens a `#` comment only at the start of a line or after
+    /// whitespace: `docs#install` is one scalar.
+    pub(super) hash_comment_after_whitespace: bool,
     pub(super) block_comment: Option<HeuristicBlockCommentSpec>,
     pub(super) visual_basic_line_comment: bool,
     /// Haskell spells a comment `--`, but a run of dashes followed by a symbol
@@ -125,6 +128,7 @@ impl HeuristicCommentConfig {
         Self {
             line_comment: None,
             hash_comment: false,
+            hash_comment_after_whitespace: false,
             block_comment: None,
             visual_basic_line_comment: false,
             haskell_dashes_line_comment: false,
@@ -141,6 +145,14 @@ impl HeuristicCommentConfig {
         Self {
             hash_comment: true,
             ..Self::base()
+        }
+    }
+
+    /// `#` line comments that need whitespace or the line start before them.
+    const fn hash_after_whitespace() -> Self {
+        Self {
+            hash_comment_after_whitespace: true,
+            ..Self::hash()
         }
     }
 
@@ -368,7 +380,6 @@ pub(super) fn heuristic_comment_config(language: DiffSyntaxLanguage) -> Heuristi
         | DiffSyntaxLanguage::CoffeeScript
         | DiffSyntaxLanguage::Python
         | DiffSyntaxLanguage::Toml
-        | DiffSyntaxLanguage::Yaml
         | DiffSyntaxLanguage::Bash
         | DiffSyntaxLanguage::Fish
         | DiffSyntaxLanguage::Smali
@@ -382,6 +393,7 @@ pub(super) fn heuristic_comment_config(language: DiffSyntaxLanguage) -> Heuristi
         // block plain. The tree-sitter path has the real rule.
         | DiffSyntaxLanguage::Julia
         | DiffSyntaxLanguage::Perl => HeuristicCommentConfig::hash(),
+        DiffSyntaxLanguage::Yaml => HeuristicCommentConfig::hash_after_whitespace(),
         DiffSyntaxLanguage::PowerShell => {
             HeuristicCommentConfig::hash_block(HEURISTIC_POWERSHELL_BLOCK_COMMENT)
         }
@@ -515,7 +527,12 @@ fn line_comment_start_len(
         return Some(prefix.len());
     }
     if config.hash_comment && bytes.get(start) == Some(&b'#') {
-        return Some(1);
+        let opens = !config.hash_comment_after_whitespace
+            || start
+                .checked_sub(1)
+                .and_then(|before| bytes.get(before))
+                .is_none_or(|before| before.is_ascii_whitespace());
+        return opens.then_some(1);
     }
     None
 }
@@ -1245,11 +1262,23 @@ fn heuristic_allows_backtick_strings(language: DiffSyntaxLanguage) -> bool {
     )
 }
 
+/// The end of the mapping key that starts at `start`. A colon ends a key only
+/// before whitespace or the end of the line: `build:linux:` is one key, and
+/// `https://host` and `8080:80` are scalars with no key.
 fn yaml_heuristic_key_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let ends_a_key = |colon: usize| {
+        bytes
+            .get(colon + 1)
+            .is_none_or(|next| next.is_ascii_whitespace())
+    };
     let mut end = start;
-    while end < bytes.len()
-        && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'_' | b'-'))
-    {
+    while let Some(&byte) = bytes.get(end) {
+        let inside_the_key = byte.is_ascii_alphanumeric()
+            || matches!(byte, b'_' | b'-')
+            || (byte == b':' && end > start && !ends_a_key(end));
+        if !inside_the_key {
+            break;
+        }
         end += 1;
     }
     (end > start && bytes.get(end) == Some(&b':')).then_some(end)
@@ -1350,21 +1379,59 @@ fn yaml_heuristic_is_plain_number(bytes: &[u8]) -> bool {
     saw_digit
 }
 
-fn yaml_heuristic_emit_mapping_value_tokens(
+/// Whether a list item is one scalar. A mapping entry, a nested item, a flow
+/// collection and an anchored or tagged node have structure of their own.
+fn yaml_heuristic_item_is_scalar(item: &[u8]) -> bool {
+    let nested = item.first() == Some(&b'-') && item.get(1).is_none_or(u8::is_ascii_whitespace);
+    !nested
+        && !matches!(
+            item.first(),
+            Some(b'[' | b'{' | b'&' | b'*' | b'!' | b'?') | None
+        )
+        && !item.ends_with(b":")
+        && !item
+            .windows(2)
+            .any(|pair| pair[0] == b':' && pair[1].is_ascii_whitespace())
+}
+
+/// Emits a list item's dash, and its value when the item is one scalar.
+/// Returns where the line goes on.
+fn yaml_heuristic_emit_list_item_tokens(
     text: &str,
     bytes: &[u8],
-    colon_ix: usize,
+    dash_ix: usize,
     allow_backtick_strings: bool,
     tokens: &mut Vec<SyntaxToken>,
 ) -> usize {
-    let value_start = yaml_heuristic_value_start(bytes, colon_ix);
+    tokens.push(SyntaxToken {
+        range: dash_ix..dash_ix.saturating_add(1),
+        kind: SyntaxTokenKind::Punctuation,
+    });
+    let item_start = yaml_heuristic_value_start(bytes, dash_ix);
+    let item_end = yaml_heuristic_value_end(bytes, item_start);
+    if item_start < item_end && yaml_heuristic_item_is_scalar(&bytes[item_start..item_end]) {
+        yaml_heuristic_emit_value_tokens(text, bytes, dash_ix, allow_backtick_strings, tokens)
+    } else {
+        dash_ix.saturating_add(1)
+    }
+}
+
+/// Emits the value after a mapping colon or a list dash at `indicator_ix`.
+fn yaml_heuristic_emit_value_tokens(
+    text: &str,
+    bytes: &[u8],
+    indicator_ix: usize,
+    allow_backtick_strings: bool,
+    tokens: &mut Vec<SyntaxToken>,
+) -> usize {
+    let value_start = yaml_heuristic_value_start(bytes, indicator_ix);
     if value_start >= bytes.len() {
-        return colon_ix.saturating_add(1);
+        return indicator_ix.saturating_add(1);
     }
 
     let value_end = yaml_heuristic_value_end(bytes, value_start);
     if value_start >= value_end {
-        return value_end.max(colon_ix.saturating_add(1));
+        return value_end.max(indicator_ix.saturating_add(1));
     }
 
     let value_bytes = &bytes[value_start..value_end];
@@ -1490,11 +1557,13 @@ pub fn syntax_tokens_for_line_heuristic_into(
                     .get(i.saturating_add(1))
                     .is_some_and(|next| next.is_ascii_whitespace())
             {
-                tokens.push(SyntaxToken {
-                    range: i..i.saturating_add(1),
-                    kind: SyntaxTokenKind::Punctuation,
-                });
-                i = i.saturating_add(1);
+                i = yaml_heuristic_emit_list_item_tokens(
+                    text,
+                    bytes,
+                    i,
+                    allow_backtick_strings,
+                    tokens,
+                );
                 continue;
             }
 
@@ -1509,7 +1578,7 @@ pub fn syntax_tokens_for_line_heuristic_into(
                     range: key_end..key_end.saturating_add(1),
                     kind: SyntaxTokenKind::Punctuation,
                 });
-                i = yaml_heuristic_emit_mapping_value_tokens(
+                i = yaml_heuristic_emit_value_tokens(
                     text,
                     bytes,
                     key_end,
