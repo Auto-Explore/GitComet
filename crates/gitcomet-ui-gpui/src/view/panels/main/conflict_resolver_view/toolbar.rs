@@ -75,8 +75,13 @@ impl DiffRenderer {
     ) -> gpui::Div {
         let counts = self.merge_counts(theme, scale, cx);
         let base = self.merge_base_toggle(theme, scale, cx);
+        let layout = self.merge_layout_button(theme, scale, cx);
         let preview = self.conflict_preview_toggle(theme, cx);
-        controls.children(counts).children(base).children(preview)
+        controls
+            .children(counts)
+            .children(base)
+            .children(layout)
+            .children(preview)
     }
 
     /// Shows the base in a pane of its own, and hides it.
@@ -116,6 +121,41 @@ impl DiffRenderer {
         Some(toggle)
     }
 
+    /// Opens the ways to arrange the texts, and shows which one it is now.
+    fn merge_layout_button(
+        &self,
+        theme: AppTheme,
+        scale: crate::ui_scale::UiScale,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        let view = self.merge_view()?;
+        if self.is_conflict_rendered_preview_active() || !self.has_room_for_details(scale) {
+            return None;
+        }
+        let icon = svg_icon(
+            view.read(cx).layout().icon(),
+            theme.colors.foreground.secondary,
+            scale.px(14.0),
+        );
+        let invoker = "merge_layout";
+        let button = components::Button::new(invoker, "")
+            .style(components::ButtonStyle::Transparent)
+            .start_slot(icon)
+            .open(self.active_context_menu_invoker.as_deref() == Some(invoker))
+            .no_focus()
+            .tooltip("Arrange the texts")
+            .on_click(theme, cx, move |this, event, window, cx| {
+                let menu = PopoverKind::MergeLayoutMenu.invoked_by(invoker.into());
+                this.open_popover_at(menu, event.position(), window, cx);
+            });
+        Some(button)
+    }
+
+    /// Whether the header has room for more than what is left to do.
+    fn has_room_for_details(&self, scale: crate::ui_scale::UiScale) -> bool {
+        self.main_pane_content_width() >= scale.px(560.0)
+    }
+
     /// How many conflicts are left, and how many changes need no decision.
     fn merge_counts(
         &self,
@@ -127,9 +167,7 @@ impl DiffRenderer {
         let conflicts = (document.conflict_count() > 0)
             .then(|| self.merge_conflict_count(document, theme, scale, cx));
         let applied = document.applied_change_count();
-        // A narrow pane needs the room for what is left to do.
-        let has_room = self.main_pane_content_width() >= scale.px(560.0);
-        let applied = (applied > 0 && has_room).then(|| {
+        let applied = (applied > 0 && self.has_room_for_details(scale)).then(|| {
             let plain = StatusColorSet {
                 foreground: theme.colors.foreground.secondary,
                 background: theme.colors.surface.canvas,

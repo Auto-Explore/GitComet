@@ -91,7 +91,9 @@ impl MergeView {
         if moved.is_some() {
             self.scrolling.leader = moved;
         }
-        let leader = self.scrolling.leader.unwrap_or(Pane::Result);
+        let leader = self.scrolling.leader;
+        let leader = leader.filter(|pane| shown[pane.index()]);
+        let leader = leader.unwrap_or(Pane::Result);
         let top_of = |pane: Pane| -f64::from(offsets[pane.index()].y);
 
         let to_card = std::mem::take(&mut self.scrolling.reveal_card);

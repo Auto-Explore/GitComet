@@ -191,17 +191,7 @@ fn the_caret_and_the_selected_change_go_together(cx: &mut TestAppContext) {
     assert_eq!(selected(&mut merging), Some(1));
 
     // A decision above the caret moves its text, not the caret.
-    merging.update(|view, cx| {
-        let display = view.display.unwrap();
-        let auto_advance = false;
-        view.show_as(
-            MergeDisplay {
-                auto_advance,
-                ..display
-            },
-            cx,
-        );
-    });
+    merging.show_as(|display| display.auto_advance = false);
     merging.click("merge_take_local_0");
     merging.click("merge_take_remote_0");
     assert_eq!(caret_line(&mut merging), 16);

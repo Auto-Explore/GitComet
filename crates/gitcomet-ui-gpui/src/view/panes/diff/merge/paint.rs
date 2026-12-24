@@ -17,7 +17,7 @@ use std::ops::Range;
 
 /// How long the dashes around a decided change are, and the space between two.
 const DASH: f32 = 3.0;
-const LINE_WIDTH: Pixels = px(1.0);
+pub(super) const LINE_WIDTH: Pixels = px(1.0);
 /// The bar beside the selected change.
 const SELECTION_WIDTH: Pixels = px(3.0);
 
@@ -284,8 +284,10 @@ impl MergeView {
                 backdrop.numbers.extend(shaped);
             }
         }
-        for beside in row.panes.windows(2) {
-            self.join(beside[0], beside[1], numbers.width, &mut backdrop);
+        if row.is_joined {
+            for beside in row.panes.windows(2) {
+                self.join(beside[0], beside[1], numbers.width, &mut backdrop);
+            }
         }
         backdrop
     }
@@ -300,9 +302,6 @@ impl MergeView {
         let side = if left == Pane::Result { right } else { left };
         let edge = |pane: Pane| self.panes[pane.index()].scroll.bounds();
         let (start, end) = (edge(left).right(), edge(right).left() - numbers_width);
-        if end <= start {
-            return;
-        }
         let first = backdrop.bands.len();
         // Changes are in the same order everywhere, so those between the two
         // ranges pass through the view on their way from one to the other.
@@ -349,7 +348,7 @@ impl MergeView {
             for backdrop in backdrops {
                 window.with_content_mask(Some(clip_to(backdrop.frame)), |window| {
                     if let Some(bounds) = backdrop.editable {
-                        paint_editable(bounds, theme, window);
+                        paint_editable(bounds, backdrop.frame, theme, window);
                     }
                     for band in &backdrop.bands {
                         paint_band(band, theme, window);
@@ -378,10 +377,18 @@ pub(super) fn clip_to(bounds: Bounds<Pixels>) -> ContentMask<Pixels> {
     }
 }
 
-/// Set the pane that can be typed in apart from those that cannot.
-fn paint_editable(bounds: Bounds<Pixels>, theme: AppTheme, window: &mut Window) {
+/// Set the pane that can be typed in apart from those that cannot. It has a
+/// line towards each of its neighbours in the row that fills `frame`.
+fn paint_editable(
+    bounds: Bounds<Pixels>,
+    frame: Bounds<Pixels>,
+    theme: AppTheme,
+    window: &mut Window,
+) {
     window.paint_quad(PaintQuad::new(bounds).background(editable_tint(theme)));
-    for left in [bounds.left(), bounds.right() - LINE_WIDTH] {
+    let left = (bounds.left() > frame.left()).then_some(bounds.left());
+    let right = (bounds.right() < frame.right()).then_some(bounds.right() - LINE_WIDTH);
+    for left in left.into_iter().chain(right) {
         let edge = Bounds::new(
             point(left, bounds.top()),
             size(LINE_WIDTH, bounds.size.height),

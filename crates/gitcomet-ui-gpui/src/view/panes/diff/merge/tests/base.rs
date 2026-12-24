@@ -30,17 +30,8 @@ fn three(cx: &mut TestAppContext) -> Merging<'_> {
 }
 
 impl Merging<'_> {
-    fn show_base_pane(&mut self, base_pane: bool) {
-        self.update(|view, cx| {
-            let display = view.display.unwrap();
-            view.show_as(
-                MergeDisplay {
-                    base_pane,
-                    ..display
-                },
-                cx,
-            );
-        });
+    pub(super) fn show_base_pane(&mut self, base_pane: bool) {
+        self.show_as(|display| display.base_pane = base_pane);
     }
 
     /// The text of the open card. `None` when there is no card, or no text.

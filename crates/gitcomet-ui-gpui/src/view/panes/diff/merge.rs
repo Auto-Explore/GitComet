@@ -13,6 +13,7 @@ mod buttons;
 mod changes;
 mod clipboard;
 mod excerpt;
+mod header;
 mod layout;
 mod map;
 mod navigation;
@@ -46,6 +47,7 @@ use gpui::{
     AnyWindowHandle, App, Context, Entity, EventEmitter, FocusHandle, Pixels, Point, SharedString,
     Subscription,
 };
+pub(in crate::view) use layout::MergeLayout;
 use map::{ChangeMarks, PointedMark};
 pub(in crate::view) use navigation::MergeStep;
 pub(in crate::view) use outline::{ListedConflict, change_name};
@@ -125,6 +127,8 @@ pub(in crate::view) struct MergeDisplay {
     pub(in crate::view) auto_advance: bool,
     /// Show the base in a pane of its own, if there is one.
     pub(in crate::view) base_pane: bool,
+    /// How to arrange the panes. `None` does what fits the width.
+    pub(in crate::view) layout: Option<MergeLayout>,
 }
 
 pub(in crate::view) struct MergeView {
@@ -137,6 +141,8 @@ pub(in crate::view) struct MergeView {
     names: SideNames,
     theme: AppTheme,
     display: Option<MergeDisplay>,
+    /// How the panes are arranged now.
+    layout: MergeLayout,
     /// The change that keys and the toolbar act on.
     selected: Option<usize>,
     /// Where the caret of the result is, to tell when somebody moves it.
@@ -183,6 +189,7 @@ impl MergeView {
             names: SideNames::default(),
             theme,
             display: None,
+            layout: MergeLayout::default(),
             selected: None,
             caret: 0,
             hovered: None,
@@ -401,7 +408,7 @@ impl MergeView {
             self.recolour(cx);
         }
         if previous.is_some_and(|previous| previous.base_pane != display.base_pane) {
-            self.base_pane_toggled(cx);
+            self.panes_rearranged(cx);
         }
         cx.notify();
     }

@@ -1,7 +1,7 @@
 //! Measures the merge tool: the work on the whole file when a merge opens, and
 //! the frames after that.
 
-use super::{MergeDisplay, MergeView, Pane};
+use super::{MergeDisplay, MergeLayout, MergeView, Pane};
 use crate::theme::AppTheme;
 use crate::view::conflict_resolver::document::{
     MarkerStyle, MergeAction, MergeDocument, MergeSide,
@@ -52,6 +52,7 @@ impl MergeToolFixture {
                 tab_size: 4,
                 auto_advance: true,
                 base_pane: false,
+                layout: Some(MergeLayout::Columns),
             };
             view.show_as(display, cx);
             view

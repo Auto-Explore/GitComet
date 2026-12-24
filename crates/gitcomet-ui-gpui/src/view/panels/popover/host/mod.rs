@@ -1527,6 +1527,7 @@ impl PopoverHost {
                         | PopoverKind::LocalFileLinkMenu { .. }
                         | PopoverKind::DiffMenu
                         | PopoverKind::MergetoolSettingsMenu
+                        | PopoverKind::MergeLayoutMenu
                         | PopoverKind::DiffHunkMenu { .. }
                         | PopoverKind::DiffStructuralMenu { .. }
                         | PopoverKind::DiffEditorMenu { .. }

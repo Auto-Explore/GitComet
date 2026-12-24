@@ -175,6 +175,7 @@ impl DiffRenderer {
             tab_size: self.display_tab_width,
             auto_advance: self.merge_tool.auto_advance,
             base_pane: self.merge_tool.show_base,
+            layout: self.merge_tool.layout,
         };
         let names = self.merge_side_names();
         let handles: Vec<FocusHandle> = view.update(cx, |view, cx| {

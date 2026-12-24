@@ -177,6 +177,7 @@ fn repo_for_popover<'a>(
         | PopoverKind::DiffMenu
         | PopoverKind::DiffStructuralMenu { .. }
         | PopoverKind::MergetoolSettingsMenu
+        | PopoverKind::MergeLayoutMenu
         | PopoverKind::ChangeTrackingSettings
         | PopoverKind::UiScalePicker
         | PopoverKind::Hosted { .. }
@@ -504,6 +505,7 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::CommitShaLinkMenu { .. }
         | PopoverKind::DiffMenu
         | PopoverKind::MergetoolSettingsMenu
+        | PopoverKind::MergeLayoutMenu
         | PopoverKind::ChangeTrackingSettings
         | PopoverKind::UiScalePicker
         | PopoverKind::MergeMenu { .. }

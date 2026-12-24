@@ -9,6 +9,7 @@ use rustc_hash::FxHashMap;
 mod base;
 mod deciding;
 mod highlighting;
+mod layout;
 mod outline;
 mod reopening;
 mod scrolling;
@@ -77,6 +78,7 @@ impl<'a> Merging<'a> {
                     tab_size: 4,
                     auto_advance: true,
                     base_pane: false,
+                    layout: Some(MergeLayout::Columns),
                 },
                 cx,
             );
@@ -104,6 +106,15 @@ impl<'a> Merging<'a> {
                 let _ = window.draw(app);
             });
         }
+    }
+
+    /// Change how the merge is shown.
+    fn show_as(&mut self, change: impl FnOnce(&mut MergeDisplay)) {
+        self.update(|view, cx| {
+            let mut display = view.display.unwrap();
+            change(&mut display);
+            view.show_as(display, cx);
+        });
     }
 
     fn update<R>(&mut self, f: impl FnOnce(&mut MergeView, &mut Context<MergeView>) -> R) -> R {

@@ -412,6 +412,8 @@ pub(crate) enum PopoverKind {
     },
     DiffMenu,
     MergetoolSettingsMenu,
+    /// The ways to arrange the texts of a merge.
+    MergeLayoutMenu,
     DiffHunkMenu {
         repo_id: RepoId,
         src_ix: usize,

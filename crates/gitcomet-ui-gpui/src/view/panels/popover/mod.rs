@@ -720,6 +720,7 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::InteractiveRebaseActionMenu { .. }
             | PopoverKind::InteractiveRebaseAutosquashMenu
             | PopoverKind::MergetoolSettingsMenu
+            | PopoverKind::MergeLayoutMenu
             | PopoverKind::HistoryBranchFilter { .. }
             | PopoverKind::TextFormatMenu { .. }
             | PopoverKind::CommitFileSortMenu { .. }
@@ -1242,6 +1243,7 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::DiffMenu
         | PopoverKind::ExplorerSettingsMenu { .. }
         | PopoverKind::MergetoolSettingsMenu
+        | PopoverKind::MergeLayoutMenu
         | PopoverKind::HistoryBranchFilter { .. }
         | PopoverKind::HistoryAuthorFilter { .. }
         | PopoverKind::CommitFileSortMenu { .. }
@@ -1411,7 +1413,9 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::RepoTabMenu { .. } => Some(REPO_TAB_MENU_WIDTH),
         PopoverKind::RepoTabGroupMenu(_) => Some(NARROW_CONTEXT_MENU_WIDTH),
         PopoverKind::CommitFileSortMenu { .. } => Some(SORT_CONTEXT_MENU_WIDTH),
-        PopoverKind::FileListLayoutMenu { .. } => Some(NARROW_CONTEXT_MENU_WIDTH),
+        PopoverKind::FileListLayoutMenu { .. } | PopoverKind::MergeLayoutMenu => {
+            Some(NARROW_CONTEXT_MENU_WIDTH)
+        }
         PopoverKind::HistoryBranchFilter { .. }
         | PopoverKind::UiScalePicker
         | PopoverKind::DiffHunkMenu { .. } => Some(NARROW_CONTEXT_MENU_WIDTH),

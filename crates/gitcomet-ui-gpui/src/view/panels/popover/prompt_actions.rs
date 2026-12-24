@@ -350,19 +350,9 @@ impl PopoverHost {
                 },
                 cx,
             ),
-            PopoverKind::CommitShaLinkMenu {
-                repo_id,
-                commit_id,
-                edit_message,
-            } => self.context_menu_view(
-                PopoverKind::CommitShaLinkMenu {
-                    repo_id,
-                    commit_id,
-                    edit_message,
-                },
-                cx,
-            ),
-            kind @ PopoverKind::MergetoolSettingsMenu => self.context_menu_view(kind, cx),
+            kind @ (PopoverKind::CommitShaLinkMenu { .. }
+            | PopoverKind::MergetoolSettingsMenu
+            | PopoverKind::MergeLayoutMenu) => self.context_menu_view(kind, cx),
             PopoverKind::TerminalMenu {
                 repo_id,
                 session_seq,

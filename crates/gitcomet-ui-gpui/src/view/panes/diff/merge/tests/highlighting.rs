@@ -33,10 +33,7 @@ impl Merging<'_> {
     }
 
     fn show_in(&mut self, theme: AppTheme) {
-        self.update(|view, cx| {
-            let display = view.display.unwrap();
-            view.show_as(MergeDisplay { theme, ..display }, cx);
-        });
+        self.show_as(|display| display.theme = theme);
     }
 
     fn type_at(&mut self, offset: usize, text: &str) {

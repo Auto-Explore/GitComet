@@ -1,11 +1,56 @@
 //! Which panes stand beside each other, and how much of the height they get.
 
 use super::paint::Numbers;
+use super::render::{gutter_width, map_width};
 use super::scroll_map::PANES;
 use super::{MergeView, Pane};
+use crate::ui_scale::UiScale;
 use crate::view::components::{Scrollbar, content_header_height};
 use crate::view::conflict_resolver::document::MergeInput;
-use gpui::{App, Bounds, Context, Pixels, point, px};
+use gpui::{App, Bounds, Context, Pixels, Window, point, px};
+
+/// How many characters of a line every pane has room for, if there is a layout
+/// that allows it.
+const CHARACTERS: f32 = 40.0;
+
+/// How the panes of a merge are arranged.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(in crate::view) enum MergeLayout {
+    /// Local, Result and Remote beside each other, joined by connectors.
+    #[default]
+    Columns,
+    /// Local and Remote beside each other, and the result below them.
+    Stacked,
+}
+
+impl MergeLayout {
+    pub(in crate::view) const ALL: [Self; 2] = [Self::Columns, Self::Stacked];
+
+    pub(in crate::view) fn key(self) -> &'static str {
+        match self {
+            Self::Columns => "columns",
+            Self::Stacked => "stacked",
+        }
+    }
+
+    pub(in crate::view) fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|layout| layout.key() == key)
+    }
+
+    pub(in crate::view) fn label(self) -> &'static str {
+        match self {
+            Self::Columns => "Three columns",
+            Self::Stacked => "Result below",
+        }
+    }
+
+    pub(in crate::view) fn icon(self) -> &'static str {
+        match self {
+            Self::Columns => "icons/layout_columns.svg",
+            Self::Stacked => "icons/layout_stacked.svg",
+        }
+    }
+}
 
 /// Panes beside each other, below a header of their own.
 #[derive(Debug)]
@@ -14,18 +59,71 @@ pub(super) struct PaneRow {
     /// Its part of the height that the rows have together. A layout fills all
     /// of it only when the parts add up to one or more.
     pub(super) share: f32,
+    /// Whether connectors lead from one pane to the next, across a gutter that
+    /// has the buttons too. Else the buttons are on top of the lines.
+    pub(super) is_joined: bool,
 }
 
 const BASE: PaneRow = PaneRow {
     panes: &[Pane::Base],
     share: 35.0,
+    is_joined: false,
 };
 const TEXTS: PaneRow = PaneRow {
     panes: &[Pane::Local, Pane::Result, Pane::Remote],
     share: 65.0,
+    is_joined: true,
+};
+const SIDES: PaneRow = PaneRow {
+    panes: &[Pane::Local, Pane::Remote],
+    share: 40.0,
+    is_joined: false,
+};
+const SIDES_AND_BASE: PaneRow = PaneRow {
+    panes: &[Pane::Local, Pane::Base, Pane::Remote],
+    ..SIDES
+};
+const RESULT: PaneRow = PaneRow {
+    panes: &[Pane::Result],
+    share: 60.0,
+    is_joined: false,
 };
 
+/// The width of a digit, which is that of every character in a font for code.
+fn character_width(numbers: &Numbers, window: &Window, cx: &App) -> Pixels {
+    let size = crate::appearance::editor_size(window, cx);
+    let text_system = window.text_system();
+    let font = text_system.resolve_font(&gpui::font(numbers.font_family()));
+    let advance = text_system.advance(font, size, '0');
+    advance.map_or(size * 0.6, |advance| advance.width)
+}
+
 impl MergeView {
+    /// How the panes are arranged now.
+    pub(in crate::view) fn layout(&self) -> MergeLayout {
+        self.layout
+    }
+
+    /// Arrange the panes as people chose, or else as the width allows.
+    pub(super) fn fit_layout(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(display) = self.display else {
+            return;
+        };
+        let layout = display.layout.unwrap_or_else(|| {
+            let numbers = self.numbers(cx);
+            let text = character_width(&numbers, window, cx) * CHARACTERS + numbers.width;
+            let gutters = gutter_width(UiScale::current(cx)) * 2.0;
+            if display.width >= text * 3.0 + gutters + map_width(cx) {
+                MergeLayout::Columns
+            } else {
+                MergeLayout::Stacked
+            }
+        });
+        if std::mem::replace(&mut self.layout, layout) != layout {
+            self.panes_rearranged(cx);
+        }
+    }
+
     /// Whether the merge knows what the file said before both sides changed
     /// it.
     pub(in crate::view) fn has_base(&self) -> bool {
@@ -39,24 +137,25 @@ impl MergeView {
         self.has_base() && self.display.is_some_and(|display| display.base_pane)
     }
 
-    /// The pane of the base was opened or closed, so every pane has another
-    /// height now.
-    pub(super) fn base_pane_toggled(&mut self, cx: &mut Context<Self>) {
-        // Nobody has seen its colours yet.
+    /// Other panes are on screen now, or the same ones with another height.
+    pub(super) fn panes_rearranged(&mut self, cx: &mut Context<Self>) {
+        // Nobody may have seen the colours of the base yet.
         self.sync_syntax(Pane::Base, None, cx);
         // Keep the change in view that people are at.
         let seen = self
             .placement
             .changes_in(Pane::Result, &self.text_in_view(Pane::Result));
-        self.scrolling.reveal = self.selected.filter(|change| seen.contains(change));
+        let at = self.selected.filter(|change| seen.contains(change));
+        self.scrolling.reveal = self.scrolling.reveal.or(at);
     }
 
     /// The panes on screen, from the top row to the bottom one.
     pub(super) fn pane_rows(&self) -> &'static [PaneRow] {
-        if self.shows_base_pane() {
-            &[BASE, TEXTS]
-        } else {
-            &[TEXTS]
+        match (self.layout, self.shows_base_pane()) {
+            (MergeLayout::Columns, false) => &[TEXTS],
+            (MergeLayout::Columns, true) => &[BASE, TEXTS],
+            (MergeLayout::Stacked, false) => &[SIDES, RESULT],
+            (MergeLayout::Stacked, true) => &[SIDES_AND_BASE, RESULT],
         }
     }
 
@@ -70,7 +169,7 @@ impl MergeView {
     /// row but the first in it.
     pub(super) fn pane_height(&self, pane: Pane, body: Bounds<Pixels>, cx: &App) -> Pixels {
         let rows = self.pane_rows();
-        let header = content_header_height(crate::ui_scale::UiScale::current(cx));
+        let header = content_header_height(UiScale::current(cx));
         let shared = body.size.height - header * (rows.len() - 1) as f32;
         let total: f32 = rows.iter().map(|row| row.share).sum();
         let own = rows.iter().find(|row| row.panes.contains(&pane));

@@ -124,6 +124,7 @@ impl PopoverKind {
             | Self::TerminalMenu { .. }
             | Self::DiffMenu
             | Self::MergetoolSettingsMenu
+            | Self::MergeLayoutMenu
             | Self::DiffHunkMenu { .. }
             | Self::WebLinkMenu { .. }
             | Self::LocalFileLinkMenu { .. }

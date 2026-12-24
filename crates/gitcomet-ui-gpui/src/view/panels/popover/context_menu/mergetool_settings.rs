@@ -12,6 +12,7 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
         crate::session_ui::show_marker_map(cx),
         crate::appearance::current(cx).italic_comments,
     );
+    model.items.push(merge_layout::submenu(pane));
     model.items.extend(diff_placement::submenu(pane));
     model.items.push(ContextMenuItem::Separator);
     model.items.extend(ways_back(

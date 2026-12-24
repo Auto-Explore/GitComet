@@ -36,6 +36,7 @@ mod history_refs;
 mod large_file;
 mod local_file_link;
 mod merge;
+mod merge_layout;
 mod mergetool_settings;
 mod navigation;
 mod previous_commit_messages;
@@ -1037,7 +1038,6 @@ impl PopoverHost {
             PopoverKind::DiffStructuralMenu { .. } | PopoverKind::DiffEditorMenu { .. } => {
                 diff_editor::model(self, kind, cx)
             }
-            PopoverKind::MergeMenu { pane, change } => merge::model(self, *pane, *change, cx),
             PopoverKind::HistoryBranchFilter { repo_id } => {
                 Some(history_branch_filter::model(self, *repo_id))
             }
@@ -1045,7 +1045,6 @@ impl PopoverHost {
             PopoverKind::ExplorerSettingsMenu { repo_id } => {
                 Some(explorer_settings::model(self, *repo_id))
             }
-            PopoverKind::MergetoolSettingsMenu => Some(mergetool_settings::model(self, cx)),
             PopoverKind::TextFormatMenu { section } => {
                 Some(text_format_menu::model(self, *section, cx))
             }
@@ -1074,7 +1073,8 @@ impl PopoverHost {
                 session_seq,
                 context,
             } => Some(terminal::model(*repo_id, *session_seq, *context, cx)),
-            _ => None,
+            // The menus of a merge, or none.
+            _ => merge::model(self, kind, cx),
         }?;
         Some(self.decorate_context_menu(kind, model))
     }

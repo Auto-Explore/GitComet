@@ -2716,6 +2716,7 @@ fn persist_ui_settings_round_trips_diff_render_settings() {
             diff_show_line_numbers: Some(false),
             mergetool_show_line_numbers: Some(false),
             mergetool_show_base: Some(true),
+            mergetool_layout: Some("stacked".into()),
             ..UiSettings::default()
         },
         &path,
@@ -2728,6 +2729,7 @@ fn persist_ui_settings_round_trips_diff_render_settings() {
     assert_eq!(loaded.diff_show_line_numbers, Some(false));
     assert_eq!(loaded.mergetool_show_line_numbers, Some(false));
     assert_eq!(loaded.mergetool_show_base, Some(true));
+    assert_eq!(loaded.mergetool_layout.as_deref(), Some("stacked"));
 }
 
 #[test]

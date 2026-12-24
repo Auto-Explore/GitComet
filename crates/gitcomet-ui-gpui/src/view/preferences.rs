@@ -1,6 +1,7 @@
 pub(in crate::view) mod patch;
 
 use super::branch_sidebar::worktree_sort::WorktreeSort;
+use super::panes::diff::merge::MergeLayout;
 use super::*;
 use gitcomet_core::domain::HistoryMode;
 use gitcomet_state::model::GitLogTagFetchMode;
@@ -268,6 +269,8 @@ pub(super) struct MergeToolPreferences {
     pub(super) show_line_numbers: bool,
     /// Show the base in a pane of its own.
     pub(super) show_base: bool,
+    /// How to arrange the texts. `None` does what fits the window.
+    pub(super) layout: Option<MergeLayout>,
 }
 
 impl Default for MergeToolPreferences {
@@ -276,6 +279,7 @@ impl Default for MergeToolPreferences {
             auto_advance: true,
             show_line_numbers: true,
             show_base: false,
+            layout: None,
         }
     }
 }
@@ -616,6 +620,10 @@ impl UiPreferences {
                 auto_advance: session.mergetool_auto_advance.unwrap_or(true),
                 show_line_numbers: session.mergetool_show_line_numbers.unwrap_or(true),
                 show_base: session.mergetool_show_base.unwrap_or(false),
+                layout: session
+                    .mergetool_layout
+                    .as_deref()
+                    .and_then(MergeLayout::from_key),
             },
             history: HistoryPreferences {
                 branch_names: session
@@ -729,6 +737,19 @@ mod tests {
                 ..Default::default()
             });
             assert_eq!(preferences.history.branch_names, expected);
+        }
+    }
+
+    #[test]
+    fn an_unknown_layout_of_the_merge_tool_fits_the_window() {
+        let layouts = MergeLayout::ALL.map(|layout| (Some(layout.key()), Some(layout)));
+        let others = [None, Some("fit"), Some("future_layout")].map(|raw| (raw, None));
+        for (raw, expected) in layouts.into_iter().chain(others) {
+            let preferences = UiPreferences::from_session(&session::UiSession {
+                mergetool_layout: raw.map(str::to_owned),
+                ..Default::default()
+            });
+            assert_eq!(preferences.merge_tool.layout, expected);
         }
     }
 

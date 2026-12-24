@@ -153,6 +153,7 @@ pub(super) fn apply_ui_settings(
     apply_setting!(mergetool_collapse_unchanged);
     apply_setting!(mergetool_show_line_numbers);
     apply_setting!(mergetool_show_base);
+    apply_setting!(mergetool_layout);
     apply_setting!(diff_word_wrap);
     apply_setting!(diff_tab_size);
     apply_setting!(remote_markdown_image_policy);

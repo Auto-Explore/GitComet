@@ -1,7 +1,7 @@
 //! The buttons beside the changes, and what stands on their rows.
 
-use super::layout::PaneRow;
-use super::paint::{Numbers, clip_to};
+use super::layout::{MergeLayout, PaneRow};
+use super::paint::{LINE_WIDTH, Numbers, clip_to};
 use super::pane::GapKind;
 use super::{MergeView, Pane};
 use crate::kit::interaction::{ControlActivation, ControlInteractionExt as _};
@@ -30,13 +30,8 @@ fn side_id(side: MergeSide) -> &'static str {
     }
 }
 
-/// The arrow that points from a side to the result.
-pub(super) fn arrow_icon(side: MergeSide) -> &'static str {
-    match side {
-        MergeSide::Local => "icons/chevrons_right.svg",
-        MergeSide::Remote => "icons/chevrons_left.svg",
-    }
-}
+/// The space between the buttons of a change.
+const BUTTON_GAP: Pixels = px(4.0);
 
 /// Something drawn on top of the texts, and where in the window.
 type Placed = (Point<Pixels>, AnyElement);
@@ -106,6 +101,15 @@ fn undo_tooltip(side: MergeSide, change: &MergeChange, decision: &ChangeDecision
 }
 
 impl MergeView {
+    /// The arrow that points from a side to the result.
+    pub(super) fn arrow_icon(&self, side: MergeSide) -> &'static str {
+        match (self.layout(), side) {
+            (MergeLayout::Columns, MergeSide::Local) => "icons/chevrons_right.svg",
+            (MergeLayout::Columns, MergeSide::Remote) => "icons/chevrons_left.svg",
+            (MergeLayout::Stacked, _) => "icons/chevrons_down.svg",
+        }
+    }
+
     /// Lay out what belongs on top of the texts, for the changes in view.
     pub(super) fn prepaint_overlay(
         &mut self,
@@ -117,16 +121,8 @@ impl MergeView {
         rows.map(|row| {
             let frame = self.row_frame(row, numbers);
             let mut placed = Vec::new();
-            for beside in row.panes.windows(2) {
-                self.gutter_buttons(
-                    beside[0],
-                    beside[1],
-                    frame,
-                    numbers,
-                    window,
-                    cx,
-                    &mut placed,
-                );
+            for side in [MergeSide::Local, MergeSide::Remote] {
+                self.side_buttons(side, row, frame, numbers, window, cx, &mut placed);
             }
             self.result_labels(row, frame, numbers, window, cx, &mut placed);
             let elements = window.with_content_mask(Some(clip_to(frame)), |window| {
@@ -142,36 +138,63 @@ impl MergeView {
     }
 
     /// How large a button beside a change is: never taller than a line, so
-    /// those of neighbouring lines do not touch.
+    /// those of neighbouring lines do not touch. On the rows it leaves the
+    /// lines around a change to see.
     fn gutter_button_size(&self, cx: &App) -> gpui::Size<Pixels> {
         let scale = crate::ui_scale::UiScale::current(cx);
+        let room = match self.layout() {
+            MergeLayout::Columns => self.line_height(cx),
+            MergeLayout::Stacked => self.line_height(cx) - LINE_WIDTH * 2.0,
+        };
         size(
             scale.row_height(24.0, 28.0),
-            self.line_height(cx).min(scale.row_height(22.0, 26.0)),
+            room.min(scale.row_height(22.0, 26.0)),
         )
     }
 
-    /// The buttons between two panes, when one of them is the result.
-    fn gutter_buttons(
+    /// Where the buttons of a side start that are `width` wide together: next
+    /// to the side in the gutter, or else at the right end of its rows.
+    fn buttons_left(
         &self,
-        left: Pane,
-        right: Pane,
+        side: MergeSide,
+        row: &PaneRow,
+        numbers: &Numbers,
+        width: Pixels,
+        cx: &App,
+    ) -> Pixels {
+        let edges = |pane: Pane| self.panes[pane.index()].scroll.bounds();
+        let own = edges(Pane::of_side(side));
+        if !row.is_joined {
+            return own.right() - px(8.0) - width;
+        }
+        let result = edges(Pane::Result);
+        let gutter = match side {
+            MergeSide::Local => own.right()..result.left() - numbers.width,
+            MergeSide::Remote => result.right()..own.left() - numbers.width,
+        };
+        let both = self.gutter_button_size(cx).width * 2.0 + BUTTON_GAP;
+        let margin = ((gutter.end - gutter.start - both) / 2.0).max(px(0.0));
+        match side {
+            MergeSide::Local => gutter.start + margin,
+            MergeSide::Remote => gutter.end - margin - width,
+        }
+    }
+
+    /// The buttons of a side, if this row has its pane.
+    fn side_buttons(
+        &self,
+        side: MergeSide,
+        row: &PaneRow,
         frame: Bounds<Pixels>,
         numbers: &Numbers,
         window: &mut Window,
         cx: &mut Context<Self>,
         placed: &mut Vec<Placed>,
     ) {
-        let (side, pane) = match (left, right) {
-            (Pane::Local, Pane::Result) => (MergeSide::Local, left),
-            (Pane::Result, Pane::Remote) => (MergeSide::Remote, right),
-            _ => return,
-        };
-        let Some(document) = self.document.clone() else {
+        let pane = Pane::of_side(side);
+        let Some(document) = self.document.clone().filter(|_| row.panes.contains(&pane)) else {
             return;
         };
-        let edges = |pane: Pane| self.panes[pane.index()].scroll.bounds();
-        let gutter = edges(left).right()..edges(right).left() - numbers.width;
         let button = self.gutter_button_size(cx);
         let view = self.text_in_view(pane);
         // Two changes can stand so close that their buttons would overlap.
@@ -203,17 +226,10 @@ impl MergeView {
             let y = y.max(free);
             free = y + button.height;
 
-            let mut row = self.change_buttons(side, index, change, decision, cx);
-            let content = row.layout_as_root(AvailableSpace::min_size(), window, cx);
-            let space = gutter.end - gutter.start;
-            let whole = button.width * 2.0 + px(4.0);
-            let margin = ((space - whole) / 2.0).max(px(0.0));
-            // What belongs to one side only stands next to that side.
-            let x = match side {
-                MergeSide::Local => gutter.start + margin,
-                MergeSide::Remote => gutter.end - margin - content.width,
-            };
-            placed.push((point(x, y), row));
+            let mut buttons = self.change_buttons(side, index, change, decision, cx);
+            let content = buttons.layout_as_root(AvailableSpace::min_size(), window, cx);
+            let x = self.buttons_left(side, row, numbers, content.width, cx);
+            placed.push((point(x, y), buttons));
         }
     }
 
@@ -226,12 +242,18 @@ impl MergeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.theme;
-        let row = div().flex().items_center().gap(px(4.0));
+        let row = div().flex().items_center().gap(BUTTON_GAP);
         if decision.edited || decision.side(side) != SideState::Open {
-            let undo = self
+            let mut undo = self
                 .gutter_button("undo", side, index, "icons/undo.svg", cx)
                 .style(ButtonStyle::Transparent)
                 .tooltip(undo_tooltip(side, change, &decision));
+            if self.layout() == MergeLayout::Stacked {
+                // It is on top of the text there.
+                let background = theme.colors.editor.background;
+                let hovered = crate::theme::composite_over(background, theme.hover_overlay());
+                undo = undo.bg(background).hover_bg(hovered);
+            }
             return row
                 .child(self.sized(
                     undo.on_click(theme, cx, move |this, _, _, cx| {
@@ -255,7 +277,7 @@ impl MergeView {
             cx,
         );
         let take = self
-            .gutter_button("take", side, index, arrow_icon(side), cx)
+            .gutter_button("take", side, index, self.arrow_icon(side), cx)
             .style(ButtonStyle::Filled)
             .bg(theme.colors.accent.solid)
             .hover_bg(crate::theme::composite_over(
@@ -274,11 +296,12 @@ impl MergeView {
             }),
             cx,
         );
-        match side {
-            MergeSide::Local => row.child(ignore).child(take),
-            MergeSide::Remote => row.child(take).child(ignore),
+        // The arrow is on the side of the result.
+        if self.layout() == MergeLayout::Columns && side == MergeSide::Local {
+            row.child(ignore).child(take).into_any_element()
+        } else {
+            row.child(take).child(ignore).into_any_element()
         }
-        .into_any_element()
     }
 
     fn gutter_button(

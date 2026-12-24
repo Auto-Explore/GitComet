@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 mod base;
 mod conflict_list;
+mod layout;
 mod loading;
 mod marker_map;
 mod previews;

@@ -1,30 +1,26 @@
 //! Puts the panes, their headers and what is drawn around them on screen.
 
-use super::buttons::{arrow_icon, side_name};
 use super::layout::PaneRow;
 use super::paint::Numbers;
-use super::{MergeEvent, MergeView, Pane};
+use super::{MergeView, Pane};
 use crate::kit::MINIMAP_COLUMN_WIDTH_PX;
 use crate::theme::AppTheme;
 use crate::ui_scale::UiScale;
-use crate::view::components::{Button, ButtonStyle, Scrollbar};
-use crate::view::conflict_resolver::document::MergeSide;
-use crate::view::icons::svg_icon;
+use crate::view::components::Scrollbar;
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Div, MouseButton, MouseMoveEvent, Pixels, SharedString, Stateful, Window, canvas,
-    div, px,
+    App, Context, Div, MouseButton, MouseMoveEvent, Pixels, Stateful, Window, canvas, div, px,
 };
 
 /// The space between two panes, for the connectors and the buttons on them.
 const GUTTER_WIDTH: f32 = 74.0;
 
-fn gutter_width(scale: UiScale) -> Pixels {
+pub(super) fn gutter_width(scale: UiScale) -> Pixels {
     scale.px(GUTTER_WIDTH)
 }
 
 /// The space at the right, for the marker map or the scrollbar in its place.
-fn map_width(cx: &App) -> Pixels {
+pub(super) fn map_width(cx: &App) -> Pixels {
     if crate::session_ui::show_marker_map(cx) {
         px(MINIMAP_COLUMN_WIDTH_PX)
     } else {
@@ -32,156 +28,16 @@ fn map_width(cx: &App) -> Pixels {
     }
 }
 
+/// The line between two panes, or two headers, that touch.
+pub(super) fn divider(theme: AppTheme) -> Div {
+    div()
+        .flex_none()
+        .w(px(1.0))
+        .h_full()
+        .bg(theme.colors.stroke.subtle)
+}
+
 impl MergeView {
-    /// The header of a row of panes. `beside` is how much wider it is than they
-    /// are, for what stands at their right.
-    fn header(&self, row: &PaneRow, beside: Pixels, cx: &mut Context<Self>) -> Div {
-        let theme = self.theme;
-        let scale = UiScale::current(cx);
-        let header = div()
-            .flex()
-            .flex_none()
-            .w_full()
-            .h(crate::view::components::content_header_height(scale))
-            .border_b_1()
-            .border_color(theme.colors.stroke.subtle)
-            .bg(theme.colors.surface.panel)
-            .text_size(scale.ui_text(13.0));
-        if row.panes == [Pane::Base] {
-            self.base_header(header, beside, cx)
-        } else {
-            self.texts_header(header, beside, cx)
-        }
-    }
-
-    fn base_header(&self, header: Div, beside: Pixels, cx: &mut Context<Self>) -> Div {
-        let theme = self.theme;
-        let scale = UiScale::current(cx);
-        let color = theme.colors.foreground.secondary;
-        let icon = |path| svg_icon(path, color, scale.px(14.0)).flex_none();
-        let close = Button::new("merge_base_hide", "")
-            .style(ButtonStyle::Transparent)
-            .start_slot(icon("icons/generic_close.svg"))
-            .no_focus()
-            .tooltip("Hide the base")
-            .on_click(theme, cx, |_, _, _, cx| cx.emit(MergeEvent::HideBasePane));
-        header
-            .debug_selector(|| "merge_base_header".into())
-            .items_center()
-            .gap(scale.px(6.0))
-            .pl(scale.px(8.0))
-            .pr(scale.px(8.0) + beside)
-            .child(icon("icons/layers.svg"))
-            .child(title("merge_title_base", "Base".into(), theme))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .truncate()
-                    .text_color(color)
-                    .child("the version both sides started from, read-only"),
-            )
-            .child(close)
-    }
-
-    fn texts_header(&self, header: Div, beside: Pixels, cx: &mut Context<Self>) -> Div {
-        let theme = self.theme;
-        let scale = UiScale::current(cx);
-        let gutter = gutter_width(scale);
-        let cell = |grow: Pixels| {
-            div()
-                .flex()
-                .items_center()
-                .gap(scale.px(8.0))
-                .flex_grow(1.0)
-                .flex_shrink(1.0)
-                .flex_basis(grow)
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .h_full()
-                .px(scale.px(8.0))
-        };
-        header
-            .debug_selector(|| "merge_headers".into())
-            .child(
-                cell(gutter)
-                    .child(self.side_title(MergeSide::Local, cx))
-                    .child(div().flex_1())
-                    .child(self.take_all(MergeSide::Local, cx)),
-            )
-            .child(
-                cell(px(0.0))
-                    .child(title("merge_title_result", "Result".into(), theme))
-                    .child(hint("type anywhere to edit".into(), theme)),
-            )
-            .child(
-                cell(gutter + beside)
-                    .child(self.take_all(MergeSide::Remote, cx))
-                    .child(div().flex_1())
-                    .child(self.side_title(MergeSide::Remote, cx)),
-            )
-    }
-
-    /// The branch or commit a side comes from, and which side it is.
-    fn side_title(&self, side: MergeSide, cx: &App) -> Div {
-        let theme = self.theme;
-        let scale = UiScale::current(cx);
-        let selector = match side {
-            MergeSide::Local => "merge_title_local",
-            MergeSide::Remote => "merge_title_remote",
-        };
-        let icon = svg_icon(
-            "icons/git_branch.svg",
-            theme.colors.accent.foreground,
-            scale.px(14.0),
-        )
-        .flex_none();
-        let row = div()
-            .flex()
-            .items_center()
-            .min_w(px(0.0))
-            .gap(scale.px(6.0));
-        match self.names.of(side) {
-            Some(name) => row
-                .child(icon)
-                .child(title(selector, name.clone(), theme))
-                .child(hint(side_name(side).into(), theme)),
-            None => row
-                .child(icon)
-                .child(title(selector, side_name(side).into(), theme)),
-        }
-    }
-
-    /// Resolve every conflict that is left with one side.
-    fn take_all(&self, side: MergeSide, cx: &mut Context<Self>) -> Stateful<Div> {
-        let theme = self.theme;
-        let scale = UiScale::current(cx);
-        let name = side_name(side);
-        let is_done = self
-            .document
-            .as_ref()
-            .is_none_or(|document| document.open_conflict_count() == 0);
-        let icon = svg_icon(
-            arrow_icon(side),
-            theme.colors.foreground.secondary,
-            scale.px(14.0),
-        );
-        let id = match side {
-            MergeSide::Local => "merge_take_all_local",
-            MergeSide::Remote => "merge_take_all_remote",
-        };
-        let button = Button::new(id, "Take all")
-            .style(ButtonStyle::Transparent)
-            .no_focus()
-            .disabled_when(is_done, "No conflict is left to decide")
-            .tooltip(format!("Use {name} for every conflict that is left"));
-        let button = match side {
-            MergeSide::Local => button.end_slot(icon),
-            MergeSide::Remote => button.start_slot(icon),
-        };
-        button.on_click(theme, cx, move |this, _, _, cx| this.pick_all(side, cx))
-    }
-
     fn pane(&self, pane: Pane, numbers_width: Pixels, cx: &mut Context<Self>) -> Div {
         let theme = self.theme;
         let scroll = &self.panes[pane.index()].scroll;
@@ -256,9 +112,13 @@ impl MergeView {
             .min_h(px(0.0));
         let mut before = None;
         for &pane in row.panes {
-            if let Some(before) = before.replace(pane) {
-                panes = panes.child(self.gutter(before, cx));
-            }
+            panes = panes.children(before.replace(pane).map(|before| {
+                if row.is_joined {
+                    self.gutter(before, cx).into_any_element()
+                } else {
+                    divider(self.theme).into_any_element()
+                }
+            }));
             panes = panes.child(self.pane(pane, numbers.width, cx));
         }
         panes
@@ -408,25 +268,9 @@ impl MergeView {
     }
 }
 
-fn title(selector: &'static str, text: SharedString, theme: AppTheme) -> Div {
-    div()
-        .debug_selector(move || selector.into())
-        .min_w(px(0.0))
-        .truncate()
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(theme.colors.foreground.primary)
-        .child(text)
-}
-
-fn hint(text: SharedString, theme: AppTheme) -> Div {
-    div()
-        .flex_none()
-        .text_color(theme.colors.foreground.secondary)
-        .child(text)
-}
-
 impl Render for MergeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.fit_layout(window, cx);
         self.follow_heights(cx);
         // The card that had the keyboard is gone, so the result gets it.
         if self

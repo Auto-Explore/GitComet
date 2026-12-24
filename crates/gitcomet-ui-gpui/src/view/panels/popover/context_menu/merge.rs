@@ -1,13 +1,27 @@
-//! The menu of a right click in the merge tool: what to do with the change
-//! there, and with the selected text.
+//! The menus of the merge tool. That of a right click says what to do with the
+//! change there, and with the selected text.
 
 use super::*;
 use crate::kit::components::secondary_shortcut;
 use crate::view::conflict_resolver::document::{MergeAction, MergeDocument, MergeInput, MergeSide};
 use crate::view::panels::MergeMenuAction;
 use crate::view::panes::diff::merge::{MergeView, NO_BASE, Pane, change_name};
+use crate::view::preferences::patch::MergeSetting;
 
 pub(super) fn model(
+    host: &PopoverHost,
+    kind: &PopoverKind,
+    cx: &gpui::Context<PopoverHost>,
+) -> Option<ContextMenuModel> {
+    match kind {
+        PopoverKind::MergeMenu { pane, change } => change_menu(host, *pane, *change, cx),
+        PopoverKind::MergeLayoutMenu => Some(merge_layout::model(host.diff_renderer.read(cx))),
+        PopoverKind::MergetoolSettingsMenu => Some(mergetool_settings::model(host, cx)),
+        _ => None,
+    }
+}
+
+fn change_menu(
     host: &PopoverHost,
     pane: Pane,
     change: Option<usize>,
@@ -180,7 +194,7 @@ fn update_merge(
 }
 
 /// Do what an entry says. Returns whether the menu closes: it stays open to
-/// change more than one setting.
+/// switch more than one option on or off.
 pub(super) fn activate(
     host: &mut PopoverHost,
     action: MergeMenuAction,
@@ -211,7 +225,7 @@ pub(super) fn activate(
         MergeMenuAction::Set(setting) => {
             renderer.update(cx, |pane, cx| pane.change_merge_setting(setting, cx));
             cx.notify();
-            return false;
+            return matches!(setting, MergeSetting::Layout(_));
         }
     }
     true
