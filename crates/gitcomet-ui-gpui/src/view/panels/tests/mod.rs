@@ -11,6 +11,16 @@ pub(super) use std::path::Path;
 pub(super) use std::sync::Arc;
 pub(super) use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// A new folder no other test uses. The time in a name does not make it unique:
+/// on Windows two tests can read the same time.
+fn unique_workdir(label: &str) -> std::path::PathBuf {
+    tempfile::Builder::new()
+        .prefix(&format!("gitcomet_ui_test_{label}_"))
+        .tempdir()
+        .expect("create a test folder")
+        .keep()
+}
+
 /// Holds a test store's filesystem engine, so that store's editor saves queued
 /// meanwhile stay in flight until [`HeldEditorSaves::release`]. The UI thread
 /// must not read through the editor while held: that read takes the same lock.

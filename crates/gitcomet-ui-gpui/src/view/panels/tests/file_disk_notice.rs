@@ -4,19 +4,6 @@
 use super::*;
 use crate::view::panes::diff::DiskSurface;
 
-fn unique_workdir(label: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "gitcomet_ui_test_{}_{label}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    ));
-    let _ = std::fs::create_dir_all(&dir);
-    dir
-}
-
 /// A repo showing `file_rel` from the working tree as a full-content view:
 /// the editor when `edit`, the read-only preview otherwise.
 fn file_state(

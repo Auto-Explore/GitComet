@@ -8,19 +8,6 @@ const LINES: usize = 400;
 const REMOVED: usize = 20;
 const REMOVED_AT: usize = 100;
 
-fn unique_workdir(label: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "gitcomet_ui_test_{}_{label}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    ));
-    let _ = std::fs::create_dir_all(&dir);
-    dir
-}
-
 /// One long working-tree file, shown read-only, with an Edit toggle.
 struct Harness {
     view: gpui::Entity<super::super::GitCometView>,

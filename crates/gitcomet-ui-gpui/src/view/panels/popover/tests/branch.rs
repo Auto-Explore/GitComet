@@ -713,16 +713,11 @@ impl GitBackend for TrackingBackend {
 }
 
 fn unique_temp_dir(label: &str) -> PathBuf {
-    let suffix = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "gitcomet-ui-popover-{label}-{}-{suffix}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&path).expect("test workdir to be created");
-    path
+    tempfile::Builder::new()
+        .prefix(&format!("gitcomet-ui-popover-{label}-"))
+        .tempdir()
+        .expect("test workdir to be created")
+        .keep()
 }
 
 fn normalize_store_workdir(path: &Path) -> PathBuf {

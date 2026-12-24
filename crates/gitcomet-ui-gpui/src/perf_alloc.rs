@@ -3,23 +3,24 @@ use gitcomet_tree_sitter_alloc::{
     install_tracking_allocator as install_tree_sitter_tracking_allocator_impl,
     measure_allocations as measure_tree_sitter_allocations,
 };
-#[cfg(not(test))]
+#[cfg(any(not(test), windows))]
 use rustfs_mimalloc::MiMalloc;
 use serde_json::{Map, Value, json};
 use stats_alloc::{Region, Stats, StatsAlloc};
 
-#[cfg(not(test))]
+#[cfg(any(not(test), windows))]
 pub type PerfTrackingAllocator = StatsAlloc<MiMalloc>;
 
-#[cfg(not(test))]
+#[cfg(any(not(test), windows))]
 pub static TRACKING_MIMALLOC: PerfTrackingAllocator = StatsAlloc::new(MiMalloc);
 
 /// Test builds compile mimalloc without optimisation, which makes it slower
-/// than the system allocator.
-#[cfg(test)]
+/// than the system allocator. Windows keeps mimalloc: there the UI tests were
+/// not faster with the system's.
+#[cfg(all(test, not(windows)))]
 pub type PerfTrackingAllocator = StatsAlloc<std::alloc::System>;
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 pub static TRACKING_MIMALLOC: PerfTrackingAllocator = StatsAlloc::new(std::alloc::System);
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -170,6 +171,11 @@ impl From<TreeSitterAllocMetrics> for PerfAllocMetrics {
 
 /// Run an allocation assertion alone because the metrics count allocations
 /// from every thread in the process.
+///
+/// The test runner's own thread is still there. It allocates once, when it
+/// starts to wait for the test, and that can fall into the measurement. So a
+/// guard fails only when it fails in three processes in a row, which code that
+/// allocates always does.
 #[cfg(test)]
 pub(crate) fn in_allocation_test_process(full_name: &str, guard: impl FnOnce()) {
     const CHILD: &str = "GITCOMET_ALLOCATION_TEST_CHILD";
@@ -182,18 +188,22 @@ pub(crate) fn in_allocation_test_process(full_name: &str, guard: impl FnOnce()) 
         return;
     }
 
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
-        .env(CHILD, test_name)
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success() && stderr.lines().filter(|line| *line == completed).count() == 1,
-        "allocation guard {test_name} did not complete: {}\nstdout:\n{stdout}\nstderr:\n{stderr}",
-        output.status,
-    );
+    let mut failure = String::new();
+    for _ in 0..3 {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
+            .env(CHILD, test_name)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if output.status.success() && stderr.lines().filter(|line| *line == completed).count() == 1
+        {
+            return;
+        }
+        failure = format!("{}\nstdout:\n{stdout}\nstderr:\n{stderr}", output.status);
+    }
+    panic!("allocation guard {test_name} did not complete: {failure}");
 }
 
 #[cfg(test)]

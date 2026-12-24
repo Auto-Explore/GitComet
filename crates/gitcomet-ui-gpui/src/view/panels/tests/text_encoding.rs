@@ -8,19 +8,6 @@ use gitcomet_core::text_format::{
 };
 use std::path::PathBuf;
 
-fn unique_workdir(label: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "gitcomet_ui_test_{}_{label}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    ));
-    let _ = std::fs::create_dir_all(&dir);
-    dir
-}
-
 const FILE: &str = "menu.txt";
 
 /// A repo showing `FILE` from the working tree as a full-content view.
