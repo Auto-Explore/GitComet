@@ -7,16 +7,16 @@ use gitcomet_core::domain::RepositoryMode;
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 
-const REPO: RepoId = RepoId(1);
+pub(super) const REPO: RepoId = RepoId(1);
 
-struct Fixture {
-    dir: tempfile::TempDir,
-    view: Entity<GitCometView>,
-    ids: [CommitId; 3],
+pub(super) struct Fixture {
+    pub(super) dir: tempfile::TempDir,
+    pub(super) view: Entity<GitCometView>,
+    pub(super) ids: [CommitId; 3],
 }
 
 impl Fixture {
-    fn new(cx: &mut gpui::TestAppContext) -> (Self, &mut gpui::VisualTestContext) {
+    pub(super) fn new(cx: &mut gpui::TestAppContext) -> (Self, &mut gpui::VisualTestContext) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         git(root, &["init", "-q"]);
@@ -97,7 +97,10 @@ impl Fixture {
         });
     }
 
-    fn toasts(&self, cx: &mut gpui::VisualTestContext) -> Vec<(components::ToastKind, String)> {
+    pub(super) fn toasts(
+        &self,
+        cx: &mut gpui::VisualTestContext,
+    ) -> Vec<(components::ToastKind, String)> {
         cx.update(|_, app| {
             self.view
                 .read(app)
