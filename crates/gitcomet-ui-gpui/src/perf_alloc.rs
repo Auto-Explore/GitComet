@@ -4,24 +4,24 @@ use gitcomet_tree_sitter_alloc::{
     measure_allocations as measure_tree_sitter_allocations,
 };
 #[cfg(any(not(test), windows))]
-use rustfs_mimalloc::MiMalloc;
+use rustfs_mimalloc::MiMalloc as Allocator;
 use serde_json::{Map, Value, json};
-use stats_alloc::{Region, Stats, StatsAlloc};
-
-#[cfg(any(not(test), windows))]
-pub type PerfTrackingAllocator = StatsAlloc<MiMalloc>;
-
-#[cfg(any(not(test), windows))]
-pub static TRACKING_MIMALLOC: PerfTrackingAllocator = StatsAlloc::new(MiMalloc);
-
-/// Test builds compile mimalloc without optimisation, which makes it slower
-/// than the system allocator. Windows keeps mimalloc: there the UI tests were
-/// not faster with the system's.
+use stats_alloc::Stats;
+// Test builds compile mimalloc without optimisation, which makes it slower than
+// the system allocator. Windows keeps mimalloc: there the UI tests were not
+// faster with the system's.
 #[cfg(all(test, not(windows)))]
-pub type PerfTrackingAllocator = StatsAlloc<std::alloc::System>;
+use std::alloc::System as Allocator;
 
-#[cfg(all(test, not(windows)))]
-pub static TRACKING_MIMALLOC: PerfTrackingAllocator = StatsAlloc::new(std::alloc::System);
+#[cfg(not(test))]
+pub type PerfTrackingAllocator = stats_alloc::StatsAlloc<Allocator>;
+
+/// `StatsAlloc` always counts, and the tests' threads would compete for its
+/// counters on every allocation.
+#[cfg(test)]
+pub type PerfTrackingAllocator = gitcomet_tree_sitter_alloc::MeasuredAllocator<Allocator>;
+
+pub static TRACKING_MIMALLOC: PerfTrackingAllocator = PerfTrackingAllocator::new(Allocator);
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PerfAllocMetrics {
@@ -113,9 +113,9 @@ pub fn install_tree_sitter_tracking_allocator() {
 }
 
 pub fn measure_allocation_channels<T>(f: impl FnOnce() -> T) -> (T, PerfAllocChannels) {
-    let rust_region = Region::new(&TRACKING_MIMALLOC);
+    let before = current_alloc_metrics();
     let (value, tree_sitter) = measure_tree_sitter_allocations(f);
-    let rust = rust_region.change().into();
+    let rust = current_alloc_metrics().delta_since(before);
     (
         value,
         PerfAllocChannels {
