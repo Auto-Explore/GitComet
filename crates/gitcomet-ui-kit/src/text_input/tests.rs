@@ -1,4 +1,5 @@
 use super::highlight::*;
+use super::row_gaps::RowGaps;
 use super::shaping::*;
 use super::state::*;
 use super::wrap::*;
@@ -14,6 +15,7 @@ mod highlighting;
 mod key_reports;
 mod layout;
 mod line_starts;
+mod row_gaps;
 mod scrolling;
 mod selection_ime;
 

@@ -1,3 +1,4 @@
+use super::row_gaps::{LineGeometry, LineRuns, RowGaps};
 use super::shaping::with_alpha;
 use super::*;
 use palette::IntoColor;
@@ -486,6 +487,39 @@ pub(super) struct UndoSnapshot {
     pub(super) content: TextModelSnapshot,
     pub(super) selected_range: Range<usize>,
     pub(super) selection_reversed: bool,
+    pub(super) companion: Option<UndoCompanion>,
+}
+
+/// State a host keeps beside the text, such as which choices produced it.
+/// Undo and redo bring back what was set when their text was current. Two are
+/// equal when they are the same allocation.
+#[derive(Clone)]
+pub struct UndoCompanion(Arc<dyn std::any::Any + Send + Sync>);
+
+impl UndoCompanion {
+    pub fn new<T: std::any::Any + Send + Sync>(state: Arc<T>) -> Self {
+        Self(state)
+    }
+
+    pub fn downcast<T: std::any::Any + Send + Sync>(&self) -> Option<Arc<T>> {
+        Arc::clone(&self.0).downcast().ok()
+    }
+}
+
+impl PartialEq for UndoCompanion {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::addr_eq(Arc::as_ptr(&self.0), Arc::as_ptr(&other.0))
+    }
+}
+
+impl Eq for UndoCompanion {}
+
+impl std::fmt::Debug for UndoCompanion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("UndoCompanion")
+            .field(&Arc::as_ptr(&self.0).cast::<()>())
+            .finish()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -727,27 +761,26 @@ pub(super) struct PendingWrapJob {
 #[derive(Debug, Default)]
 pub(super) struct PlainLineLayouts {
     line_count: usize,
-    window_start: usize,
-    window: Vec<EditorLine>,
+    /// In line order, with a break where a fold hides lines.
+    window: Vec<(usize, EditorLine)>,
     /// The caret's line when it sits outside the visible window. Boxed so one
     /// stray line does not widen every `TextInputLayout`.
     stray: Option<(usize, Box<EditorLine>)>,
 }
 
 impl PlainLineLayouts {
-    pub(super) fn new(line_count: usize, window_start: usize, window_len: usize) -> Self {
+    pub(super) fn new(line_count: usize, window_len: usize) -> Self {
         Self {
             line_count,
-            window_start,
             window: Vec::with_capacity(window_len),
             stray: None,
         }
     }
 
-    /// Append the next shaped line of the visible window. Callers shape the
-    /// window in ascending line order, so position follows from `window_start`.
-    pub(super) fn push(&mut self, line: EditorLine) {
-        self.window.push(line);
+    /// Append the next shaped line of the visible window, in ascending order.
+    pub(super) fn push(&mut self, line_ix: usize, line: EditorLine) {
+        debug_assert!(self.window.last().is_none_or(|(last, _)| *last < line_ix));
+        self.window.push((line_ix, line));
     }
 
     pub(super) fn set_stray(&mut self, line_ix: usize, line: EditorLine) {
@@ -755,10 +788,8 @@ impl PlainLineLayouts {
     }
 
     pub(super) fn get(&self, line_ix: usize) -> Option<&EditorLine> {
-        if let Some(offset) = line_ix.checked_sub(self.window_start)
-            && let Some(line) = self.window.get(offset)
-        {
-            return Some(line);
+        if let Ok(index) = self.window.binary_search_by_key(&line_ix, |(ix, _)| *ix) {
+            return Some(&self.window[index].1);
         }
         self.stray
             .as_ref()
@@ -888,7 +919,9 @@ pub(super) struct LayoutState {
     pub(super) painted_scroll_offset: Option<Point<Pixels>>,
     /// Lines the last frame shaped as its visible window. A wrapped layout
     /// keeps empty placeholders for the rest, indistinguishable from empty lines.
-    pub(super) painted_line_range: Range<usize>,
+    pub(super) painted_lines: LineRuns,
+    /// Where the last paint placed every line, painted or not.
+    pub(super) geometry: Option<LineGeometry>,
     /// Bumped by every paint.
     pub(super) paint_seq: u64,
     pub(super) line_height: Pixels,
@@ -907,7 +940,8 @@ impl LayoutState {
             line_starts: None,
             bounds: None,
             painted_scroll_offset: None,
-            painted_line_range: 0..0,
+            painted_lines: LineRuns::default(),
+            geometry: None,
             paint_seq: 0,
             line_height: px(0.0),
             shape_font: None,
@@ -962,6 +996,8 @@ pub(super) struct SelectionState {
     pub(super) pending_text_edit_deltas: Vec<(Range<usize>, Range<usize>)>,
     pub(super) undo_stack: Vec<UndoSnapshot>,
     pub(super) redo_stack: Vec<UndoSnapshot>,
+    /// The host's state for the current text. An edit leaves none.
+    pub(super) companion: Option<UndoCompanion>,
 }
 
 impl SelectionState {
@@ -973,6 +1009,7 @@ impl SelectionState {
             pending_text_edit_deltas: Vec::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            companion: None,
         }
     }
 }
@@ -1168,6 +1205,7 @@ pub struct TextInput {
     pub(super) highlight: HighlightState,
     pub(super) layout: LayoutState,
     pub(super) wrap: WrapState,
+    pub(super) row_gaps: RowGaps,
     pub(super) content_width_cache: Option<ContentWidthCache>,
     pub(super) selection: SelectionState,
     pub(super) interaction: InteractionState,

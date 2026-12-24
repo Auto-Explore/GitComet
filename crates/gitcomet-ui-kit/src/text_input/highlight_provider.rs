@@ -1,6 +1,8 @@
 use super::highlight::*;
+use super::row_gaps::LineRuns;
 use super::shaping::*;
 use super::state::*;
+use super::wrap::byte_range_for_line_range;
 use super::*;
 
 /// The span of a highlight source that covers a live window.
@@ -138,6 +140,32 @@ impl TextInput {
             self.ensure_highlight_provider_poll(cx);
         }
         resolved.highlights
+    }
+
+    /// The highlights covering every run of `lines`.
+    pub(super) fn highlights_for_lines(
+        &mut self,
+        lines: &LineRuns,
+        line_starts: &LineStarts,
+        text_len: usize,
+        cx: &mut Context<Self>,
+    ) -> Arc<Vec<(Range<usize>, gpui::HighlightStyle)>> {
+        let mut ranges = lines
+            .iter()
+            .map(|run| byte_range_for_line_range(line_starts, text_len, run));
+        let mut highlights =
+            self.highlights_polling_provider(ranges.next().unwrap_or_default(), cx);
+        if self.highlight.provider.is_none() {
+            // A published vector covers the whole text already.
+            return highlights;
+        }
+        for range in ranges {
+            let more = self.highlights_polling_provider(range, cx);
+            let all = Arc::make_mut(&mut highlights);
+            all.extend(more.iter().cloned());
+            all.sort_by(|(a, _), (b, _)| a.start.cmp(&b.start).then(a.end.cmp(&b.end)));
+        }
+        highlights
     }
 
     fn resolve_current_highlight_source(

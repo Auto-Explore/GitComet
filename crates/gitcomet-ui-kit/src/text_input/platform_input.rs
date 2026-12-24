@@ -1,7 +1,6 @@
 use super::editing::{EditOrigin, EditSelection};
 use super::shaping::*;
 use super::state::*;
-use super::wrap::*;
 use super::*;
 
 impl TextInput {
@@ -173,7 +172,7 @@ impl EntityInputHandler for TextInput {
         let (line_ix, local_ix, y_offset) = match layout {
             TextInputLayout::Plain(lines) => {
                 let (line_ix, local_ix) = line_for_offset(starts, lines, offset);
-                (line_ix, local_ix, line_height * line_ix as f32)
+                (line_ix, local_ix, self.painted_line_top(line_ix))
             }
             TextInputLayout::TruncatedSingleLine(_) => (0, 0, Pixels::ZERO),
             TextInputLayout::Wrapped {
@@ -231,9 +230,7 @@ impl EntityInputHandler for TextInput {
         let line_height = self.effective_line_height(window);
         match layout {
             TextInputLayout::Plain(lines) => {
-                let mut line_ix = (local.y / line_height).floor() as isize;
-                line_ix = line_ix.clamp(0, lines.line_count().saturating_sub(1) as isize);
-                let line_ix = line_ix as usize;
+                let line_ix = self.painted_line_at(local.y);
                 let line = lines.get(line_ix)?;
                 let local_x = local.x + self.layout.scroll_x;
                 let idx = line.index_for_x(local_x).unwrap_or(line.len());
@@ -244,7 +241,7 @@ impl EntityInputHandler for TextInput {
                 truncated_line_source_offset_for_x(line, local.x).min(self.content.len()),
             )),
             TextInputLayout::Wrapped { lines, y_offsets } => {
-                let line_ix = wrapped_line_index_for_y(y_offsets, local.y);
+                let line_ix = self.painted_line_at(local.y);
                 let line_ix = line_ix.min(lines.len().saturating_sub(1));
                 let line = lines.get(line_ix)?;
                 let local_y = local.y - y_offsets.get(line_ix).copied().unwrap_or(Pixels::ZERO);

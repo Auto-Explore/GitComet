@@ -1,4 +1,5 @@
 use super::highlight::runs_for_line;
+use super::row_gaps::{LineGeometry, RowGap, RowGaps, WrappedOffsets};
 use super::shaping::*;
 use super::state::*;
 use super::wrap::*;
@@ -46,6 +47,9 @@ impl TextInput {
         if !self.multiline {
             return line_height;
         }
+        if !self.row_gaps.is_empty() {
+            return self.line_geometry(window).height();
+        }
         let rows = self
             .wrapped_height_rows()
             .unwrap_or_else(|| self.content.snapshot().line_count());
@@ -55,6 +59,63 @@ impl TextInput {
         }
         let gap = self.summary_gap(window);
         (height + gap).max(self.description_top(line_height, gap) + line_height * 3.0)
+    }
+
+    /// Hides lines behind folds and keeps space free between lines, for a
+    /// multiline input whose host draws there. In line order, without overlaps.
+    ///
+    /// They belong to the current text: an edit moves them with their lines and
+    /// [`set_text`](Self::set_text) drops them, until the host sets them again.
+    pub fn set_row_gaps(&mut self, gaps: Vec<RowGap>, cx: &mut Context<Self>) {
+        let gaps = RowGaps::new(gaps, self.content.snapshot().line_count());
+        if self.row_gaps == gaps {
+            return;
+        }
+        self.row_gaps = gaps;
+        self.wrap.invalidate_geometry();
+        cx.notify();
+    }
+
+    /// Where the lines of the current text sit. Wrapped text is placed by the
+    /// rows measured so far.
+    pub fn line_geometry(&self, window: &Window) -> LineGeometry {
+        self.line_geometry_for(
+            self.content.snapshot().line_count(),
+            self.effective_line_height(window),
+            window,
+        )
+    }
+
+    pub(super) fn line_geometry_for(
+        &self,
+        line_count: usize,
+        line_height: Pixels,
+        window: &Window,
+    ) -> LineGeometry {
+        let measured = self.multiline && self.soft_wrap && self.wrap.row_counts.len() == line_count;
+        let wrapped = measured.then(|| WrappedOffsets {
+            offsets: self
+                .wrap
+                .offsets(line_height, self.summary_gap(window), &self.row_gaps),
+            projection: self.wrap.projection().clone(),
+        });
+        LineGeometry::new(line_count, line_height, self.row_gaps.clone(), wrapped)
+    }
+
+    /// The top of `line` as last painted, from the top of the text.
+    pub(super) fn painted_line_top(&self, line: usize) -> Pixels {
+        self.layout
+            .geometry
+            .as_ref()
+            .map_or(Pixels::ZERO, |geometry| geometry.line_top(line))
+    }
+
+    /// The line last painted at `y`, from the top of the text.
+    pub(super) fn painted_line_at(&self, y: Pixels) -> usize {
+        self.layout
+            .geometry
+            .as_ref()
+            .map_or(0, |geometry| geometry.line_at(y))
     }
 
     /// How many rows a soft-wrapped multiline input is tall, from the wrap

@@ -1,3 +1,4 @@
+use super::row_gaps::RowGaps;
 use super::state::*;
 use super::wrap::*;
 use super::*;
@@ -812,7 +813,9 @@ fn wrap_estimates_do_not_replace_current_rows_on_small_or_large_documents(
                 );
                 if let Some(job) = input.wrap.pending_job {
                     let before = input.wrap_projection(count);
-                    let offsets = input.wrap.offsets(px(18.), Pixels::ZERO);
+                    let offsets = input
+                        .wrap
+                        .offsets(px(18.), Pixels::ZERO, &RowGaps::default());
                     input.complete_wrap_recompute_job(
                         job.sequence,
                         job.width_key,
@@ -824,7 +827,9 @@ fn wrap_estimates_do_not_replace_current_rows_on_small_or_large_documents(
                     let after = input.wrap_projection(count);
                     assert_ne!(after.generation(), before.generation());
                     assert_eq!(&after.line_starts()[..4], &[0, 7, 16, 19]);
-                    let measured = input.wrap.offsets(px(18.), Pixels::ZERO);
+                    let measured = input
+                        .wrap
+                        .offsets(px(18.), Pixels::ZERO, &RowGaps::default());
                     assert!(!Arc::ptr_eq(&offsets, &measured));
                     assert_eq!(measured[3], px(19. * 18.));
                 }
@@ -1264,7 +1269,9 @@ fn typing_within_a_row_reuses_measured_line_starts_and_pixel_offsets(
             let line_height = input.layout.line_height;
             (
                 input.wrap_projection(1),
-                input.wrap.offsets(line_height, Pixels::ZERO),
+                input
+                    .wrap
+                    .offsets(line_height, Pixels::ZERO, &RowGaps::default()),
             )
         })
     });
@@ -1277,7 +1284,9 @@ fn typing_within_a_row_reuses_measured_line_starts_and_pixel_offsets(
             assert_eq!(after.generation(), before.0.generation());
             assert!(std::ptr::eq(after.line_starts(), before.0.line_starts()));
             assert!(Arc::ptr_eq(
-                &input.wrap.offsets(input.layout.line_height, Pixels::ZERO),
+                &input
+                    .wrap
+                    .offsets(input.layout.line_height, Pixels::ZERO, &RowGaps::default()),
                 &before.1
             ));
         })
@@ -1290,7 +1299,9 @@ fn typing_within_a_row_reuses_measured_line_starts_and_pixel_offsets(
             assert!(after.total_rows() > before.0.total_rows());
             assert_ne!(after.generation(), before.0.generation());
             assert!(!Arc::ptr_eq(
-                &input.wrap.offsets(input.layout.line_height, Pixels::ZERO),
+                &input
+                    .wrap
+                    .offsets(input.layout.line_height, Pixels::ZERO, &RowGaps::default()),
                 &before.1
             ));
         })
@@ -1419,7 +1430,7 @@ fn unchanged_measured_rows_share_gutter_and_pixel_offsets_on_scroll() {
     wrap.row_counts = (0..100_000).map(|row| [3, 1, 2][row % 3]).collect();
     let projection = wrap.projection().clone();
     assert_eq!(projection.total_rows(), 200_001);
-    let visual = wrap.offsets(px(17.7), Pixels::ZERO);
+    let visual = wrap.offsets(px(17.7), Pixels::ZERO, &RowGaps::default());
     let mut y = px(0.);
     for (row, &height) in visual.iter().enumerate() {
         assert_eq!(height, y);
@@ -1430,9 +1441,12 @@ fn unchanged_measured_rows_share_gutter_and_pixel_offsets_on_scroll() {
             projection.line_starts(),
             wrap.projection().line_starts()
         ));
-        assert!(Arc::ptr_eq(&visual, &wrap.offsets(px(17.7), Pixels::ZERO)));
+        assert!(Arc::ptr_eq(
+            &visual,
+            &wrap.offsets(px(17.7), Pixels::ZERO, &RowGaps::default())
+        ));
     }
-    let resized = wrap.offsets(px(20.0), Pixels::ZERO);
+    let resized = wrap.offsets(px(20.0), Pixels::ZERO, &RowGaps::default());
     assert_ne!(visual[1], resized[1]);
     assert!(std::ptr::eq(
         projection.line_starts(),
@@ -1546,8 +1560,8 @@ fn scrolling_a_large_wrapped_document_retains_only_the_shaped_lines(cx: &mut gpu
             assert!(
                 input
                     .layout
-                    .painted_line_range
-                    .clone()
+                    .painted_lines
+                    .lines()
                     .all(|row| lines[row].len() == 1)
             );
         });

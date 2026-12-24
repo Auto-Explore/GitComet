@@ -1285,7 +1285,7 @@ fn windowed_and_whole_row_text_agree_including_an_unterminated_final_row() {
             starts: starts.as_slice(),
         };
         let row_count = snapshot.line_count();
-        let window = LineTextSource::window(&snapshot, 0..row_count, None);
+        let window = LineTextSource::window(&snapshot, 0..row_count);
 
         for row in 0..row_count {
             assert_eq!(
@@ -1295,21 +1295,15 @@ fn windowed_and_whole_row_text_agree_including_an_unterminated_final_row() {
             );
         }
 
-        // The caret's row is stored separately when it falls outside the
-        // window, and has to agree with the in-window rendering of the same
-        // row — otherwise scrolling the caret in and out changes its width.
+        // The caret's row is read by itself when it falls outside the window,
+        // and has to agree with the in-window rendering of the same row —
+        // otherwise scrolling the caret in and out changes its width.
         for row in 0..row_count {
-            let elsewhere = if row == 0 {
-                row_count.saturating_sub(1)
-            } else {
-                0
-            };
-            let stray_window =
-                LineTextSource::window(&snapshot, elsewhere..elsewhere + 1, Some(row));
+            let single = LineTextSource::window(&snapshot, row..row + 1);
             assert_eq!(
-                stray_window.line_text(row),
+                single.line_text(row),
                 whole.line_text(row),
-                "stray row {row} of {document:?}"
+                "row {row} of {document:?} by itself"
             );
         }
     }

@@ -111,6 +111,7 @@ mod line_starts;
 use line_starts::{LineStartLookup, LineStarts};
 mod platform_input;
 mod render;
+mod row_gaps;
 mod selection;
 mod shaping;
 #[cfg(any(test, feature = "test-support"))]
@@ -119,10 +120,12 @@ mod state;
 mod wrap;
 
 pub use editing::utf8_edit_delta_between_texts;
+pub use row_gaps::{LineGeometry, RowGap};
 pub use selection::{past_within_line, scrolled_since};
 pub use state::{
     HighlightProvider, HighlightProviderResult, TEXT_INPUT_FIELD_TEXT_INSET_PX, TextInput,
     TextInputChanged, TextInputChrome, TextInputFont, TextInputOptions, TextInputTab,
+    UndoCompanion,
 };
 pub use wrap::WrapProjection;
 

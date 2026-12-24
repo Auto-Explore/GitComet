@@ -1,3 +1,4 @@
+use super::row_gaps::RowGaps;
 use super::state::*;
 use super::wrap::line_display_columns;
 use super::*;
@@ -213,6 +214,9 @@ impl TextInput {
         }
         self.selection.undo_stack.clear();
         self.selection.redo_stack.clear();
+        self.selection.companion = None;
+        // They count the lines of the text just replaced.
+        self.row_gaps = RowGaps::default();
         self.show_cursor();
         self.invalidate_layout_caches();
         // Its line index belongs to the text just replaced.
@@ -389,12 +393,18 @@ impl TextInput {
         old: Range<usize>,
         new: Range<usize>,
     ) {
-        if self.content_width_cache.is_none() && !(self.multiline && self.soft_wrap) {
+        if self.content_width_cache.is_none()
+            && self.row_gaps.is_empty()
+            && !(self.multiline && self.soft_wrap)
+        {
             return;
         }
         let content = self.content.snapshot();
         let old_lines = Self::affected_lines(previous, old);
         let new_lines = Self::affected_lines(&content, new);
+        self.row_gaps = self
+            .row_gaps
+            .after_edit(&old_lines, &new_lines, content.line_count());
         self.mark_wrap_dirty_from_edit(old_lines.clone(), new_lines.clone());
         self.update_content_width_cache(&content, old_lines, new_lines);
     }
@@ -714,6 +724,7 @@ impl TextInput {
         let previous_selection = self.selection.range.clone();
         let previous_reversed = self.selection.reversed;
         let inserted = self.replace_content_range(range.clone(), new_text, cx);
+        self.selection.companion = None;
         self.shift_protected_ranges_for_edit(&range, &inserted);
         if origin != EditOrigin::Navigation {
             self.push_undo_snapshot(undo_snapshot);
@@ -854,7 +865,28 @@ impl TextInput {
             content: self.content.snapshot_without_caches(),
             selected_range: self.selection.range.clone(),
             selection_reversed: self.selection.reversed,
+            companion: self.selection.companion.clone(),
         }
+    }
+
+    /// Keep `companion` with the current text through undo and redo.
+    ///
+    /// An edit leaves the text without one, and undo or redo bring back the one
+    /// their text had. So a host that finds one it did not set just saw an undo
+    /// or a redo, and one that finds none saw an edit it has to describe.
+    pub fn set_undo_companion(&mut self, companion: UndoCompanion) {
+        self.selection.companion = Some(companion);
+    }
+
+    pub fn undo_companion(&self) -> Option<&UndoCompanion> {
+        self.selection.companion.as_ref()
+    }
+
+    /// Make the current text and companion a step undo stops at, before the
+    /// host sets another companion for the same text.
+    pub fn record_undo_step(&mut self) {
+        self.push_undo_snapshot(self.current_undo_snapshot());
+        self.selection.redo_stack.clear();
     }
 
     pub(super) fn push_undo_snapshot(&mut self, snapshot: UndoSnapshot) {
@@ -892,6 +924,7 @@ impl TextInput {
         // The spans described the buffer this snapshot just replaced; the owner
         // republishes them for the restored one.
         self.protected_ranges = Arc::from([]);
+        self.selection.companion = snapshot.companion;
         self.selection.range = snapshot.selected_range;
         self.selection.reversed = snapshot.selection_reversed;
         self.selection.marked_range = None;

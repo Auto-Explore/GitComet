@@ -1,5 +1,6 @@
 use super::drag::single_line_reveal_pad;
 use super::highlight::*;
+use super::row_gaps::{LineGeometry, LineRuns};
 use super::shaping::*;
 use super::state::*;
 use super::wrap::*;
@@ -71,7 +72,8 @@ pub(super) struct PrepaintState {
     line_starts: Option<LineStarts>,
     wrap_cache: Option<WrapCache>,
     scroll_x: Pixels,
-    visible_line_range: Range<usize>,
+    geometry: LineGeometry,
+    visible_lines: LineRuns,
     /// The host scroll offset this layout was positioned with.
     scroll_offset: Option<Point<Pixels>>,
     /// Whether any resolved highlight asks for a background. `ShapedLine::paint`
@@ -97,7 +99,8 @@ impl PrepaintState {
         input.layout.line_starts = self.line_starts.take();
         input.layout.bounds = Some(bounds);
         input.layout.painted_scroll_offset = self.scroll_offset;
-        input.layout.painted_line_range = self.visible_line_range.clone();
+        input.layout.geometry = Some(self.geometry.clone());
+        input.layout.painted_lines = std::mem::take(&mut self.visible_lines);
         input.layout.paint_seq = input.layout.paint_seq.wrapping_add(1);
         input.layout.line_height = line_height;
         input.layout.scroll_x = self.scroll_x;
@@ -229,22 +232,19 @@ impl Element for TextElement {
                 visible_vertical_window(bounds, input.interaction.vertical_scroll_handle.as_ref());
             let guard_rows = guard_rows(input.interaction.is_selecting, line_height);
 
+            let geometry = input.line_geometry_for(line_count, line_height, window);
+
             // Resolve highlights for the visible window in the buffer's own
             // coordinates, interpolating across any edits the highlight source
             // has not caught up with yet.
-            let highlights = if !has_content {
-                None
-            } else {
-                let byte_range = provider_prefetch_byte_range_for_visible_window(
-                    &line_starts,
-                    display_len,
-                    line_count,
-                    line_height,
+            let highlights = has_content.then(|| {
+                let lines = geometry.lines_between(
                     visible_top,
                     visible_bottom,
+                    TEXT_INPUT_PROVIDER_PREFETCH_GUARD_ROWS,
                 );
-                Some(input.highlights_polling_provider(byte_range, cx))
-            };
+                input.highlights_for_lines(&lines, &line_starts, display_len, cx)
+            });
             let highlight_slice = highlights.as_ref().map(|h| h.as_slice());
             let has_background_runs = highlight_slice.is_some_and(|highlights| {
                 highlights
@@ -316,7 +316,8 @@ impl Element for TextElement {
                         line_starts: Some(line_starts),
                         wrap_cache: None,
                         scroll_x: px(0.0),
-                        visible_line_range: 0..1,
+                        geometry,
+                        visible_lines: LineRuns::one(0..1),
                         scroll_offset,
                         has_background_runs,
                         guide_x,
@@ -328,71 +329,57 @@ impl Element for TextElement {
                 } else {
                     input.layout.scroll_x
                 };
-                let mut visible_line_range = if input.multiline {
-                    visible_plain_line_range(
-                        line_count,
-                        line_height,
-                        visible_top,
-                        visible_bottom,
-                        guard_rows,
-                    )
+                let mut visible_lines = if input.multiline {
+                    geometry.lines_between(visible_top, visible_bottom, guard_rows)
                 } else {
-                    0..line_count
+                    LineRuns::one(0..line_count)
                 };
-                if visible_line_range.is_empty() {
-                    visible_line_range = 0..line_count.min(1);
+                if visible_lines.is_empty() {
+                    visible_lines = LineRuns::one(0..line_count.min(1));
                 }
 
                 let cursor_line_ix = line_index_for_offset(&line_starts, cursor, line_count);
                 // The rows this frame will shape: the viewport, plus the caret's
                 // row when it has scrolled out of it. Every *text* read below
                 // goes through this, so shaping costs the viewport.
-                let line_source = match substitute_text.as_deref() {
+                let line_source = |rows: Range<usize>| match substitute_text.as_deref() {
                     Some(text) => LineTextSource::whole(text, &line_starts),
-                    None => LineTextSource::window(
-                        &content,
-                        visible_line_range.clone(),
-                        (cursor_line_ix < line_count).then_some(cursor_line_ix),
-                    ),
+                    None => LineTextSource::window(&content, rows),
                 };
-
-                let streamed_line_runs = input.streamed_highlight_runs_for_visible_window(
-                    &line_source,
-                    &line_starts,
-                    visible_line_range.clone(),
-                    &shape_style,
-                );
 
                 // Only the visible window is shaped, so only the visible window
                 // is stored: see `PlainLineLayouts`.
-                let mut lines = PlainLineLayouts::new(
-                    line_count,
-                    visible_line_range.start,
-                    visible_line_range.len(),
-                );
-                for line_ix in visible_line_range.clone() {
-                    let precomputed_runs = visible_window_runs_for_line_ix(
-                        streamed_line_runs.as_deref(),
-                        visible_line_range.start,
-                        line_ix,
-                    );
-                    let shaped = input.shape_plain_line_cached(
-                        LineShapeInput {
-                            line_ix,
-                            line_start: line_starts.line_start(line_ix).unwrap_or(0),
-                            line_text: &line_source.line_text(line_ix),
-                        },
-                        precomputed_runs,
+                let mut lines = PlainLineLayouts::new(line_count, visible_lines.len());
+                for rows in visible_lines.iter() {
+                    let line_source = line_source(rows.clone());
+                    let streamed_line_runs = input.streamed_highlight_runs_for_visible_window(
+                        &line_source,
+                        &line_starts,
+                        rows.clone(),
                         &shape_style,
-                        window,
                     );
-                    lines.push(shaped);
+                    for line_ix in rows.clone() {
+                        let precomputed_runs = visible_window_runs_for_line_ix(
+                            streamed_line_runs.as_deref(),
+                            rows.start,
+                            line_ix,
+                        );
+                        let shaped = input.shape_plain_line_cached(
+                            LineShapeInput {
+                                line_ix,
+                                line_start: line_starts.line_start(line_ix).unwrap_or(0),
+                                line_text: &line_source.line_text(line_ix),
+                            },
+                            precomputed_runs,
+                            &shape_style,
+                            window,
+                        );
+                        lines.push(line_ix, shaped);
+                    }
                 }
 
-                if cursor_line_ix < line_count
-                    && (cursor_line_ix < visible_line_range.start
-                        || cursor_line_ix >= visible_line_range.end)
-                {
+                if cursor_line_ix < line_count && !visible_lines.contains(cursor_line_ix) {
+                    let line_source = line_source(cursor_line_ix..cursor_line_ix + 1);
                     let shaped = input.shape_plain_line_cached(
                         LineShapeInput {
                             line_ix: cursor_line_ix,
@@ -438,15 +425,13 @@ impl Element for TextElement {
                         .map(|line| line.x_for_index(local_ix))
                         .unwrap_or(px(0.0))
                         - scroll_x;
-                    let origin = point(
-                        bounds.left() + x,
-                        bounds.top() + line_height * line_ix as f32,
-                    );
+                    let origin =
+                        point(bounds.left() + x, bounds.top() + geometry.line_top(line_ix));
                     let caret = caret_quad(origin, line_height, style_colors.cursor);
                     (Some(caret), Vec::new())
                 } else {
-                    let mut selections = Vec::with_capacity(visible_line_range.len().max(1));
-                    for ix in visible_line_range.clone() {
+                    let mut selections = Vec::with_capacity(visible_lines.len().max(1));
+                    for ix in visible_lines.lines() {
                         let Some(line) = lines.get(ix) else {
                             continue;
                         };
@@ -465,7 +450,7 @@ impl Element for TextElement {
 
                         let origin = point(
                             bounds.left() - scroll_x,
-                            bounds.top() + line_height * ix as f32,
+                            bounds.top() + geometry.line_top(ix),
                         );
                         for mut rect in line.selection_bounds(local_start..local_end, line_height) {
                             rect.origin += origin;
@@ -483,7 +468,8 @@ impl Element for TextElement {
                     line_starts: Some(line_starts),
                     wrap_cache: None,
                     scroll_x,
-                    visible_line_range,
+                    geometry,
+                    visible_lines,
                     scroll_offset,
                     has_background_runs,
                     guide_x,
@@ -520,23 +506,28 @@ impl Element for TextElement {
                 Some(text) => LineTextSource::whole(text, &line_starts),
                 None => LineTextSource::Document(&content),
             };
-            let mut visible_line_range;
+            let mut geometry;
+            let mut visible_lines;
             loop {
-                y_offsets = input.wrap.offsets(line_height, input.summary_gap(window));
-                visible_line_range = visible_wrapped_line_range(
-                    &y_offsets,
-                    line_height,
-                    visible_top,
-                    visible_bottom,
-                    guard_rows,
-                );
-                let streamed_line_runs = input.streamed_highlight_runs_for_visible_window(
-                    &wrapped_line_source,
-                    &line_starts,
-                    visible_line_range.clone(),
-                    &shape_style,
-                );
-                pending_lines.extend(visible_line_range.clone());
+                geometry = input.line_geometry_for(line_count, line_height, window);
+                y_offsets =
+                    input
+                        .wrap
+                        .offsets(line_height, input.summary_gap(window), &input.row_gaps);
+                visible_lines = geometry.lines_between(visible_top, visible_bottom, guard_rows);
+                let streamed_line_runs: SmallVec<[_; 1]> = visible_lines
+                    .iter()
+                    .map(|rows| {
+                        let runs = input.streamed_highlight_runs_for_visible_window(
+                            &wrapped_line_source,
+                            &line_starts,
+                            rows.clone(),
+                            &shape_style,
+                        );
+                        (rows, runs)
+                    })
+                    .collect();
+                pending_lines.extend(visible_lines.lines());
                 let mut rows_changed = false;
                 for line_ix in pending_lines.drain(..) {
                     if lines.is_shaped(line_ix) {
@@ -544,27 +535,22 @@ impl Element for TextElement {
                     }
                     let line_start = line_starts.line_start(line_ix).unwrap_or(0);
                     let line_text = wrapped_line_source.line_text(line_ix);
-                    let precomputed_runs = visible_line_range
-                        .contains(&line_ix)
-                        .then(|| {
-                            visible_window_runs_for_line_ix(
-                                streamed_line_runs.as_deref(),
-                                visible_line_range.start,
-                                line_ix,
-                            )
-                        })
-                        .flatten();
+                    let visible_run = streamed_line_runs
+                        .iter()
+                        .find(|(rows, _)| rows.contains(&line_ix));
+                    let precomputed_runs = visible_run.and_then(|(rows, runs)| {
+                        visible_window_runs_for_line_ix(runs.as_deref(), rows.start, line_ix)
+                    });
                     // Off-screen edits need the same font runs they would use
                     // on-screen; a provider's visible-window result need not
                     // include those bytes (bold text can also change wrapping).
-                    let offscreen_highlights = (!visible_line_range.contains(&line_ix)
-                        && input.highlight.provider.is_some())
-                    .then(|| {
-                        input.highlights_polling_provider(
-                            line_start..line_start + line_text.len(),
-                            cx,
-                        )
-                    });
+                    let offscreen_highlights =
+                        (visible_run.is_none() && input.highlight.provider.is_some()).then(|| {
+                            input.highlights_polling_provider(
+                                line_start..line_start + line_text.len(),
+                                cx,
+                            )
+                        });
                     let line_style = TextShapeStyle {
                         highlights: offscreen_highlights
                             .as_ref()
@@ -615,8 +601,8 @@ impl Element for TextElement {
                 let caret = caret_quad(origin, line_height, style_colors.cursor);
                 (Some(caret), Vec::new())
             } else {
-                let mut selections = Vec::with_capacity(visible_line_range.len().max(1));
-                for ix in visible_line_range.clone() {
+                let mut selections = Vec::with_capacity(visible_lines.len().max(1));
+                for ix in visible_lines.lines() {
                     let start = line_starts.line_start(ix).unwrap_or(0);
                     let next_start = line_starts.line_start(ix + 1).unwrap_or(display_len);
                     let line_len = lines[ix].len();
@@ -648,7 +634,8 @@ impl Element for TextElement {
                 line_starts: Some(line_starts),
                 wrap_cache,
                 scroll_x: px(0.0),
-                visible_line_range,
+                geometry,
+                visible_lines,
                 scroll_offset,
                 has_background_runs,
                 guide_x,
@@ -775,13 +762,13 @@ impl Element for TextElement {
         if let Some(layout) = prepaint.layout.as_ref() {
             match layout {
                 TextInputLayout::Plain(lines) => {
-                    for ix in prepaint.visible_line_range.clone() {
+                    for ix in prepaint.visible_lines.lines() {
                         let Some(line) = lines.get(ix) else {
                             continue;
                         };
                         let origin = point(
                             bounds.origin.x - prepaint.scroll_x,
-                            bounds.origin.y + line_height * ix as f32,
+                            bounds.origin.y + prepaint.geometry.line_top(ix),
                         );
                         if prepaint.has_background_runs {
                             let _ = line.paint_background(
@@ -824,7 +811,7 @@ impl Element for TextElement {
                 TextInputLayout::Wrapped {
                     lines, y_offsets, ..
                 } => {
-                    for ix in prepaint.visible_line_range.clone() {
+                    for ix in prepaint.visible_lines.lines() {
                         let Some(line) = lines.get(ix) else {
                             continue;
                         };

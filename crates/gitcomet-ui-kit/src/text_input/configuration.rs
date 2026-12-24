@@ -1,3 +1,4 @@
+use super::row_gaps::RowGaps;
 use super::state::*;
 use super::*;
 use palette::IntoColor as _;
@@ -57,6 +58,7 @@ impl TextInput {
             highlight: HighlightState::new(),
             layout: LayoutState::new(),
             wrap: WrapState::new(),
+            row_gaps: RowGaps::default(),
             content_width_cache: None,
             selection: SelectionState::new(),
             interaction: InteractionState::new(),

@@ -1,6 +1,5 @@
 use super::shaping::*;
 use super::state::*;
-use super::wrap::*;
 use super::*;
 use crate::text_selection::{SelectionUnit, UnitAnchor, is_word_char};
 use gitcomet_text::rope::Rope;
@@ -385,7 +384,7 @@ impl TextInput {
                 let (line_ix, local_ix) = line_for_offset(starts, lines, cursor);
                 let line = lines.get(line_ix)?;
                 let x = line.x_for_index(local_ix) - self.layout.scroll_x;
-                let y = line_height * line_ix as f32 + line_height / 2.0;
+                let y = self.painted_line_top(line_ix) + line_height / 2.0;
                 Some(point(bounds.left() + x, bounds.top() + y))
             }
             TextInputLayout::TruncatedSingleLine(line) => Some(point(
@@ -436,7 +435,14 @@ impl TextInput {
                 return Some(((summary_end + 1).min(self.content.len()), preferred_x));
             }
         }
-        let target = point(preferred_x, caret_point.y + line_height * direction);
+        let mut target = point(preferred_x, caret_point.y + line_height * direction);
+        if !self.row_gaps.is_empty()
+            && let (Some(bounds), Some(geometry)) =
+                (self.current_text_bounds(), self.layout.geometry.as_ref())
+        {
+            let y = geometry.skip_gaps(target.y - bounds.top(), direction > 0.0);
+            target.y = bounds.top() + y;
+        }
         Some((self.index_for_position(target), preferred_x))
     }
 
@@ -493,7 +499,7 @@ impl TextInput {
         match layout {
             TextInputLayout::Plain(lines) => {
                 let (line_ix, _) = line_for_offset(starts, lines, cursor);
-                let top = line_height * line_ix as f32;
+                let top = self.painted_line_top(line_ix);
                 let bottom = top + line_height;
                 Some((top, bottom))
             }
@@ -747,7 +753,7 @@ impl TextInput {
         let (font, font_size) = self.layout.shape_font.clone()?;
         let line_start = self.layout.line_starts.as_ref()?.line_start(line_ix)?;
         let snapshot = self.content.snapshot();
-        let source = LineTextSource::window(&snapshot, line_ix..line_ix + 1, None);
+        let source = LineTextSource::window(&snapshot, line_ix..line_ix + 1);
         let line_text = source.line_text(line_ix);
         // Bold or italic highlights move glyphs.
         let highlights =
@@ -782,10 +788,9 @@ impl TextInput {
         else {
             return self.index_for_position(position);
         };
-        let line_ix = ((position.y - bounds.top()) / self.layout.line_height)
-            .floor()
-            .clamp(0.0, starts.line_count().saturating_sub(1) as f32)
-            as usize;
+        let line_ix = self
+            .painted_line_at(position.y - bounds.top())
+            .min(starts.line_count().saturating_sub(1));
         let Some(line) = self.plain_line_in_view(line_ix, window, cx) else {
             return self.index_for_position(position);
         };
@@ -1248,7 +1253,7 @@ impl TextInput {
                     return false;
                 }
 
-                let row_top = bounds.top() + line_height * end_line_ix as f32;
+                let row_top = bounds.top() + self.painted_line_top(end_line_ix);
                 if position.y < row_top || position.y > row_top + line_height {
                     return false;
                 }
@@ -1326,7 +1331,7 @@ impl TextInput {
                 let line = lines.get(line_ix)?;
                 Some(point(
                     bounds.left() + line.x_for_index(local_ix) - self.layout.scroll_x,
-                    bounds.top() + line_height * line_ix as f32,
+                    bounds.top() + self.painted_line_top(line_ix),
                 ))
             }
             TextInputLayout::TruncatedSingleLine(line) => Some(point(
@@ -1565,10 +1570,7 @@ impl TextInput {
 
         Some(match layout {
             TextInputLayout::Plain(lines) => {
-                let ratio = f32::from(position.y - bounds.top()) / f32::from(line_height);
-                let mut line_ix = ratio.floor() as isize;
-                line_ix = line_ix.clamp(0, lines.line_count().saturating_sub(1) as isize);
-                let line_ix = line_ix as usize;
+                let line_ix = self.painted_line_at(position.y - bounds.top());
                 let local_x = position.x - bounds.left() + self.layout.scroll_x;
                 // A row that was never shaped was never on screen to be hit;
                 // fall back to its start offset.
@@ -1588,9 +1590,9 @@ impl TextInput {
             }
             TextInputLayout::Wrapped { lines, y_offsets } => {
                 let local_y = position.y - bounds.top();
-                let line_ix = wrapped_line_index_for_y(y_offsets, local_y);
+                let line_ix = self.painted_line_at(local_y);
                 let line_ix = line_ix.min(lines.len().saturating_sub(1));
-                if require_shaped && !self.layout.painted_line_range.contains(&line_ix) {
+                if require_shaped && !self.layout.painted_lines.contains(line_ix) {
                     return None;
                 }
                 let local_x = position.x - bounds.left();
@@ -1655,10 +1657,7 @@ impl TextInput {
 
         match layout {
             TextInputLayout::Plain(lines) => {
-                let ratio = f32::from(position.y - bounds.top()) / f32::from(line_height);
-                let mut line_ix = ratio.floor() as isize;
-                line_ix = line_ix.clamp(0, lines.line_count().saturating_sub(1) as isize);
-                let line_ix = line_ix as usize;
+                let line_ix = self.painted_line_at(position.y - bounds.top());
                 let local_x = position.x - bounds.left() + self.layout.scroll_x;
                 // A row that was never shaped was never on screen to be hit;
                 // fall back to its start offset.
@@ -1675,7 +1674,7 @@ impl TextInput {
             }
             TextInputLayout::Wrapped { lines, y_offsets } => {
                 let local_y = position.y - bounds.top();
-                let line_ix = wrapped_line_index_for_y(y_offsets, local_y);
+                let line_ix = self.painted_line_at(local_y);
                 let line_ix = line_ix.min(lines.len().saturating_sub(1));
                 let local_x = position.x - bounds.left();
                 let local_y_in_line =

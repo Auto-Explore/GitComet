@@ -239,9 +239,6 @@ pub(super) enum LineTextSource<'a> {
         rows: Range<usize>,
         text: String,
         starts: Vec<usize>,
-        /// The caret's row, when it sits outside `rows` and still has to be
-        /// shaped to place the caret.
-        stray: Option<(usize, String)>,
     },
 }
 
@@ -256,13 +253,12 @@ impl<'a> LineTextSource<'a> {
 }
 
 impl LineTextSource<'_> {
-    /// Copy out `rows` (and `extra`, if it falls outside them) from `snapshot`.
+    /// Copy out `rows` from `snapshot`.
     ///
     /// Cost is proportional to the rows taken, not to the document.
     pub(super) fn window(
         snapshot: &crate::text_model::TextModelSnapshot,
         rows: Range<usize>,
-        extra: Option<usize>,
     ) -> Self {
         let mut text = String::new();
         let mut starts = Vec::with_capacity(rows.len() + 1);
@@ -280,24 +276,7 @@ impl LineTextSource<'_> {
         }
         starts.push(text.len());
 
-        // The caret's row, when it is outside the window. Stored already
-        // stripped: the windowed rows lose their `\r` to `line_text_for_index`
-        // and the `Whole` variant strips it too, but `line_text` only excludes
-        // the `\n`. Leaving it on would make the caret's row shape one column
-        // wider than the identical row shapes in-viewport, so scrolling the
-        // caret in and out would move it.
-        let stray = extra.filter(|row| !rows.contains(row)).map(|row| {
-            let text = snapshot.line_text(row);
-            let text = text.strip_suffix('\r').unwrap_or(text.as_ref());
-            (row, text.to_owned())
-        });
-
-        Self::Window {
-            rows,
-            text,
-            starts,
-            stray,
-        }
+        Self::Window { rows, text, starts }
     }
 
     /// Text of `line_ix`, excluding its terminator. Empty for rows outside the
@@ -322,17 +301,7 @@ impl LineTextSource<'_> {
                 rope.line_start(line_ix),
                 rope.line_start(line_ix + 1),
             )),
-            Self::Window {
-                rows,
-                text,
-                starts,
-                stray,
-            } => {
-                if let Some((stray_row, stray_text)) = stray
-                    && *stray_row == line_ix
-                {
-                    return Cow::Borrowed(stray_text);
-                }
+            Self::Window { rows, text, starts } => {
                 if !rows.contains(&line_ix) {
                     return Cow::Borrowed("");
                 }
