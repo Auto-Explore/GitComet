@@ -83,6 +83,39 @@ pub(crate) fn fixture() -> Fixture {
     }
 }
 
+impl Fixture {
+    /// Another one in the same state. Copying files is much cheaper than the
+    /// Git processes that made them, above all on Windows.
+    fn copy(&self) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        copy_files(self._dir.path(), dir.path());
+        let remote = dir.path().join("origin.git");
+        let repo = dir.path().join("repo");
+        run_git(
+            &repo,
+            &["remote", "set-url", "origin", remote.to_str().unwrap()],
+        );
+        Self {
+            _dir: dir,
+            repo,
+            remote,
+        }
+    }
+}
+
+fn copy_files(from: &Path, to: &Path) {
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            fs::create_dir(&target).unwrap();
+            copy_files(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
 pub(crate) fn commit(repo: &Path, file: &str, contents: &str, message: &str) {
     fs::write(repo.join(file), contents).unwrap();
     run_git(repo, &["add", "."]);
@@ -307,6 +340,15 @@ fn feature_finish_fast_forwards_one_commit_and_merges_two() {
 
 #[test]
 fn feature_finish_runs_every_merge_method() {
+    let started = fixture();
+    topic(
+        &started.repo,
+        "feature/x",
+        "develop",
+        &[("f1.txt", "1\n"), ("f2.txt", "2\n")],
+    );
+    let [tip, develop, tree] =
+        revisions(&started.repo, ["feature/x", "develop", "feature/x^{tree}"]);
     for method in [
         MergeMethod::MergeCommit,
         MergeMethod::MergeCommitUnlessSingle,
@@ -314,17 +356,8 @@ fn feature_finish_runs_every_merge_method() {
         MergeMethod::FastForwardOnly,
         MergeMethod::Squash,
     ] {
-        let fixture = fixture();
+        let fixture = started.copy();
         let repo = &fixture.repo;
-        topic(
-            repo,
-            "feature/x",
-            "develop",
-            &[("f1.txt", "1\n"), ("f2.txt", "2\n")],
-        );
-        let tip = rev(repo, "feature/x");
-        let develop = rev(repo, "develop");
-        let tree = rev(repo, "feature/x^{tree}");
 
         completed(finish(repo, "feature/x", |options| options.method = method));
 
@@ -1052,23 +1085,22 @@ fn finish_cut_off_after_any_step_completes(method: MergeMethod) {
         options.push = true;
         options.method = method;
     };
+    let started = fixture();
+    let repo = &started.repo;
+    topic(repo, "release/1.4", "develop", &[("r.txt", "1.4\n")]);
+    let plan = preview(open(repo).as_ref(), "release/1.4", options).1;
     // One save before the first step, and at most two in each: one
     // before its change, one after it.
-    let mut most_saves = None;
+    let most = plan.expect("the plan has no blockers").steps.len() * 2 + 1;
+    let [main, develop, tip] = revisions(repo, ["main", "develop", "release/1.4"]);
     let mut last_outcome = String::new();
     for saves in 1.. {
-        let fixture = fixture();
-        let repo = &fixture.repo;
-        topic(repo, "release/1.4", "develop", &[("r.txt", "1.4\n")]);
-        let most = *most_saves.get_or_insert_with(|| {
-            let plan = preview(open(repo).as_ref(), "release/1.4", options).1;
-            plan.expect("the plan has no blockers").steps.len() * 2 + 1
-        });
         assert!(
             saves <= most,
             "{method:?} never finished within {most} saves; last outcome: {last_outcome}"
         );
-        let [main, develop, tip] = revisions(repo, ["main", "develop", "release/1.4"]);
+        let fixture = started.copy();
+        let repo = &fixture.repo;
         let cut = CutOff {
             inner: open(repo),
             saves: AtomicUsize::new(saves),
