@@ -62,24 +62,45 @@ fn classify_git_form(bytes: &[u8]) -> Option<Classified> {
     classify_bytes(bytes, false).or_else(|| classify_bytes(bytes, true))
 }
 
+/// Drop the git-annex filter driver from this handle's in-memory config (never
+/// the file on disk). Background reads use it: git-annex's clean filter hashes
+/// whole files and writes its keys database, and `git status` does not run it
+/// for status either, reporting stale annexed files as modified instead.
+pub(super) fn strip_annex_filter(repo: &mut gix::Repository) -> Result<()> {
+    remove_filters(repo, is_annex_filter)
+}
+
+/// [`strip_annex_filter`], and drop every driver the repository's own config
+/// names too, in its includes and worktree config as well: a read the user did
+/// not ask for must not run a program that came with a shared repository.
 pub(super) fn restrict_passive_filters(repo: &mut gix::Repository) -> Result<()> {
-    let restricted = repo
+    remove_filters(repo, |filter| {
+        is_annex_filter(filter)
+            || filter.meta().source.kind() == gix::config::source::Kind::Repository
+    })
+}
+
+fn is_annex_filter(filter: &gix::config::file::SectionRef<'_>) -> bool {
+    filter.header().subsection_name() == Some(ANNEX_FILTER_DRIVER.into())
+}
+
+fn remove_filters(
+    repo: &mut gix::Repository,
+    remove: impl Fn(&gix::config::file::SectionRef<'_>) -> bool,
+) -> Result<()> {
+    let removed = repo
         .config_snapshot()
         .plumbing()
         .sections_and_ids_by_name("filter")
         .into_iter()
         .flatten()
-        .filter_map(|(section, id)| {
-            (section.meta().source.kind() == gix::config::source::Kind::Repository
-                || section.header().subsection_name() == Some(ANNEX_FILTER_DRIVER.into()))
-            .then_some(id)
-        })
+        .filter_map(|(section, id)| remove(&section).then_some(id))
         .collect::<Vec<_>>();
-    if restricted.is_empty() {
+    if removed.is_empty() {
         return Ok(());
     }
     let mut config = repo.config_snapshot_mut();
-    for id in restricted {
+    for id in removed {
         config.remove_section_by_id(id);
     }
     config
