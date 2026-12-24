@@ -3,6 +3,7 @@
 use super::*;
 use gitcomet_core::domain::{CommitDetails, FileStatusKind};
 use gitcomet_core::squash::FirstParentPosition;
+use gitcomet_state::model::BareModeConversionState;
 
 /// Whether and how the shown commit's message can be edited, worked out
 /// once per render.
@@ -23,9 +24,16 @@ pub(in crate::view) fn commit_reword_availability(
     repo: &RepoState,
     details: &CommitDetails,
 ) -> CommitRewordAvailability {
-    if repo.is_bare() && !repo.reword.in_place {
+    // The reducer drops what arrives during a bare-mode conversion before
+    // recording the request, which would leave the submitted editor waiting.
+    // A bare repository has no working tree for a rebase.
+    let converting = matches!(
+        repo.bare_mode_conversion,
+        BareModeConversionState::Converting | BareModeConversionState::Reopening
+    );
+    if converting || (repo.is_bare() && !repo.reword.in_place) {
         return CommitRewordAvailability {
-            blocker: Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE),
+            blocker: repo.worktree_unavailable_reason(),
             published_on: None,
         };
     }

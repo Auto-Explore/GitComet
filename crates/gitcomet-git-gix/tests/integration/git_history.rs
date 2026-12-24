@@ -127,6 +127,47 @@ fn rewording_in_place_takes_an_older_merge_and_an_older_root() {
     assert_eq!(rev_parse(&repo, "HEAD"), head);
 }
 
+/// As in a rebase: empty commits stay, and a detached HEAD moves without the
+/// branch it came from.
+#[test]
+fn rewording_in_place_keeps_empty_commits_and_the_branch_a_detached_head_left() {
+    if !git_is_at_least(GitVersion::HISTORY_REWORD) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    init_repo(&repo);
+    commit_file(&repo, "a", "base\n", "Base");
+    run_git(&repo, &["commit", "--allow-empty", "-m", "Empty target"]);
+    let target = rev_parse(&repo, "HEAD");
+    commit_file(&repo, "a", "later\n", "Later");
+    run_git(
+        &repo,
+        &["commit", "--allow-empty", "-m", "Empty descendant"],
+    );
+    let branch = git_stdout(&repo, &["branch", "--show-current"]);
+    let tip = rev_parse(&repo, "HEAD");
+    let before = trees_and_authors(&repo);
+    run_git(&repo, &["checkout", "--detach"]);
+
+    let outcome = open_backend(&repo)
+        .reword_commit_with_output(&commit_id(&target), "New empty message")
+        .unwrap();
+
+    assert!(
+        outcome.output.command.starts_with("git history reword"),
+        "{}",
+        outcome.output.command
+    );
+    assert_eq!(
+        git_stdout(&repo, &["log", "--format=%s"]),
+        "Empty descendant\nLater\nNew empty message\nBase"
+    );
+    assert_eq!(trees_and_authors(&repo), before);
+    assert_eq!(git_stdout(&repo, &["branch", "--show-current"]), "");
+    assert_eq!(rev_parse(&repo, &branch), tip);
+}
+
 #[test]
 fn rewording_in_place_needs_no_working_tree() {
     if !git_is_at_least(GitVersion::HISTORY_REWORD) {
@@ -229,15 +270,17 @@ fn rewording_a_commit_in_a_legacy_encoding_keeps_its_author() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
     let (_root, _a, _b, _c, d) = linear_repo(&repo);
-    // "Иван" and "Привет" in KOI8-R.
+    // "Šimon" and "Œuvre" in ISO-8859-15, one of the few encodings that the
+    // Git of a bare Fedora image converts. ISO-8859-1 has neither letter, and
+    // it is what Git takes the bytes for once their encoding is dropped.
     let mut commit = format!(
         "tree {}\nparent {d}\nauthor ",
         rev_parse(&repo, "HEAD^{tree}")
     )
     .into_bytes();
-    commit.extend(b"\xe9\xd7\xc1\xce <ivan@example.com> 1600000000 +0000\n");
+    commit.extend(b"\xa6imon <simon@example.com> 1600000000 +0000\n");
     commit.extend(b"committer You <you@example.com> 1600000000 +0000\n");
-    commit.extend(b"encoding KOI8-R\n\n\xf0\xd2\xc9\xd7\xc5\xd4\n");
+    commit.extend(b"encoding ISO-8859-15\n\n\xbcuvre\n");
     let mut child = git_cmd(&repo)
         .args(["hash-object", "-t", "commit", "-w", "--stdin"])
         .stdin(Stdio::piped())
@@ -250,17 +293,17 @@ fn rewording_a_commit_in_a_legacy_encoding_keeps_its_author() {
     let target = String::from_utf8(output.stdout).unwrap().trim().to_string();
     run_git(&repo, &["reset", "--soft", &target]);
     commit_file(&repo, "later.txt", "later\n", "Later");
-    assert_eq!(message(&repo, "HEAD^"), "Привет");
+    assert_eq!(message(&repo, "HEAD^"), "Œuvre");
     let before = trees_and_authors(&repo);
-    assert!(before.contains("Иван"), "{before}");
+    assert!(before.contains("Šimon"), "{before}");
 
     let backend = open_backend(&repo);
     assert!(backend.can_reword_in_place());
     backend
-        .reword_commit_with_output(&commit_id(&target), "До свидания")
+        .reword_commit_with_output(&commit_id(&target), "À bientôt")
         .unwrap();
 
-    assert_eq!(message(&repo, "HEAD^"), "До свидания");
+    assert_eq!(message(&repo, "HEAD^"), "À bientôt");
     assert_eq!(trees_and_authors(&repo), before);
 }
 

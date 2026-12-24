@@ -54,6 +54,7 @@ impl GixRepo {
         // It never copies notes, and always tidies the message.
         signs_like_rebase
             && config.string("notes.rewriteRef").is_none()
+            && std::env::var_os("GIT_NOTES_REWRITE_REF").is_none()
             && config
                 .string("commit.cleanup")
                 .is_none_or(|mode| mode.as_slice() != b"verbatim")
@@ -85,7 +86,7 @@ impl GixRepo {
         base: &str,
         entries: &[InteractiveRebaseEntry],
     ) -> Option<CommandOutput> {
-        let (tip, message) = squash_only_plan(entries)?;
+        let (folded, message) = squash_only_plan(entries)?;
         if !self.git_history_replaces_rebase(GitVersion::HISTORY_SQUASH)
             || self.operation_in_progress_label().ok()?.is_some()
         {
@@ -93,10 +94,12 @@ impl GixRepo {
         }
 
         // The plan must be the branch as it is now, on the base it has now.
+        // Git gets the commits found here, not the plan's names for them.
         let repo = self.reopen_repo().ok()?;
         let base = peel_commit(&repo, base).ok()?.id;
         let mut parent = base;
-        for entry in entries {
+        let mut tip = base;
+        for (index, entry) in entries.iter().enumerate() {
             let commit = peel_commit(&repo, &entry.commit_id).ok()?;
             let mut parents = commit.parent_ids().map(|id| id.detach());
             if (parents.next(), parents.next()) != (Some(parent), None)
@@ -105,16 +108,19 @@ impl GixRepo {
                 return None;
             }
             parent = commit.id;
+            if index == folded {
+                tip = parent;
+            }
         }
         if gix_head_id_or_none(&repo).ok()? != Some(parent) {
             return None;
         }
 
-        let base = base.to_string();
+        let (base, tip) = (base.to_string(), tip.to_string());
         let label = format!(
             "git history squash {}..{}",
             short_commit_id(&base),
-            short_commit_id(tip)
+            short_commit_id(&tip)
         );
         self.run_git_history(["squash", &format!("{base}..{tip}")], &label, message)
             .ok()
@@ -164,22 +170,21 @@ fn keeps_author_and_parents(repo: &gix::Repository, commit: &gix::Commit<'_>) ->
             .is_ok_and(|shallow| shallow.0.binary_search(&commit.id).is_err())
 }
 
-/// The youngest commit a plan squashes into its first one, and the message that
-/// one gets, when the plan does nothing else.
-fn squash_only_plan(entries: &[InteractiveRebaseEntry]) -> Option<(&str, &str)> {
+/// How many of the commits after its first one a plan squashes into it, and the
+/// message that one gets, when the plan does nothing else.
+fn squash_only_plan(entries: &[InteractiveRebaseEntry]) -> Option<(usize, &str)> {
     let (first, rest) = entries.split_first()?;
     let message = first.new_message.as_deref()?;
     let folded = rest
         .iter()
         .take_while(|entry| entry.action == InteractiveRebaseAction::Fixup)
         .count();
-    let (fixups, picks) = rest.split_at(folded);
-    let tip = fixups.last()?;
     (first.action == InteractiveRebaseAction::Reword
-        && picks
+        && folded > 0
+        && rest[folded..]
             .iter()
             .all(|entry| entry.action == InteractiveRebaseAction::Pick))
-    .then_some((tip.commit_id.as_str(), message))
+    .then_some((folded, message))
 }
 
 /// A `GIT_EDITOR` that replaces the file Git opens with the one at `path`. Git
@@ -214,9 +219,9 @@ mod tests {
                 })
                 .collect()
         };
-        for (actions, tip) in [
-            (vec![Reword, Fixup], Some("1")),
-            (vec![Reword, Fixup, Fixup, Pick, Pick], Some("2")),
+        for (actions, folded) in [
+            (vec![Reword, Fixup], Some(1)),
+            (vec![Reword, Fixup, Fixup, Pick, Pick], Some(2)),
             (vec![], None),
             (vec![Reword], None),
             (vec![Reword, Pick], None),
@@ -230,7 +235,7 @@ mod tests {
             let plan = plan(&actions);
             assert_eq!(
                 squash_only_plan(&plan),
-                tip.map(|tip| (tip, "New")),
+                folded.map(|folded| (folded, "New")),
                 "{actions:?}"
             );
         }

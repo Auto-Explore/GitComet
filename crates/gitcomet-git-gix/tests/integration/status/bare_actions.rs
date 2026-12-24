@@ -313,6 +313,8 @@ fn bare_head_rewrites_refuse_occupied_branches_even_for_missing_linked_paths() {
         for result in [
             repo.reset_with_output(oldest.as_ref(), ResetMode::Soft),
             repo.squash_commits_with_output(&oldest, &head, "blocked"),
+            repo.reword_commit_with_output(&oldest, "blocked")
+                .map(|outcome| outcome.output),
         ] {
             let error = result.unwrap_err();
             assert!(

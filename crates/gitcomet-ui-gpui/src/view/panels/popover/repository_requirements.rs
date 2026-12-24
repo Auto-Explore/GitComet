@@ -198,6 +198,17 @@ impl PopoverHost {
         }
     }
 
+    /// The repository whose working tree a message edit needs: only one where
+    /// the edit takes a rebase.
+    fn reword_repository(&self, repo_id: RepoId) -> Option<RepoId> {
+        self.state
+            .repos
+            .iter()
+            .find(|repo| repo.id == repo_id)
+            .is_some_and(|repo| !repo.reword.in_place)
+            .then_some(repo_id)
+    }
+
     fn app_menu_working_tree_repository(&self, action: &AppMenuAction) -> Option<RepoId> {
         match action {
             AppMenuAction::ApplyPatch { repo_id } => *repo_id,
@@ -265,7 +276,6 @@ impl PopoverHost {
             | ContextMenuAction::CheckoutCommit { repo_id, .. }
             | ContextMenuAction::CherryPickCommit { repo_id, .. }
             | ContextMenuAction::RevertCommit { repo_id, .. }
-            | ContextMenuAction::EditCommitMessage { repo_id, .. }
             | ContextMenuAction::StageStatusFolder { repo_id, .. }
             | ContextMenuAction::ApplyFileChange { repo_id, .. }
             | ContextMenuAction::CheckoutBranch { repo_id, .. }
@@ -299,6 +309,7 @@ impl PopoverHost {
             ContextMenuAction::RunLargeFileCommand { repo_id, command } => {
                 command.repository_requirement().needs_working_tree().then_some(*repo_id)
             }
+            ContextMenuAction::EditCommitMessage { repo_id, .. } => self.reword_repository(*repo_id),
             ContextMenuAction::Stash { repo_id, .. } => return self.stash_repository(*repo_id).err(),
             ContextMenuAction::OpenPopover { kind } => return self.popover_unavailable_reason(kind),
             ContextMenuAction::RunExtensionCommand { id, repo_id } => self
