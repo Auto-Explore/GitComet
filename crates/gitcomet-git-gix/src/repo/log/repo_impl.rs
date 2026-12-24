@@ -1,5 +1,23 @@
+use super::follow::{FollowedCommit, Name, Span};
 use super::*;
 use crate::util::push_literal_paths;
+use std::time::Duration;
+
+/// How long the first page of a file's history waits for Git to tell what the
+/// file was renamed from. Most repositories answer within this time.
+const FIRST_PAGE_RENAME_WAIT: Duration = Duration::from_millis(100);
+
+/// Without the diff of a root commit, `git log --follow` drops the commit.
+const SHOW_ROOT: [&str; 2] = ["-c", "log.showRoot=true"];
+
+/// Rows of a file's history.
+struct FollowedRows {
+    commits: Vec<Commit>,
+    /// Nothing older is left to find.
+    complete: bool,
+    /// What the commits did to the file, unless Git read the rows.
+    followed: Vec<FollowedCommit>,
+}
 
 impl GixRepo {
     pub(super) fn log_page_cache_key(
@@ -449,22 +467,19 @@ impl GixRepo {
             }
         }
 
-        let mut cmd = self.git_workdir_cmd();
-        cmd.arg("-c")
-            .arg("core.quotePath=false")
-            .arg("log")
-            .arg("--follow")
-            .arg("--no-show-signature")
-            .arg("--name-status")
-            .arg("-M")
-            // Record separator (0x1e) before each commit hash so records can be
-            // split unambiguously from the name-status lines that follow.
-            .arg("--format=%x1e%H");
-        // From the commit the key names, should `HEAD` move meanwhile.
-        cmd.args(key.head_oid.map(|id| id.to_string()));
-        push_literal_paths(&mut cmd, [path]);
-        let output = run_git_capture(cmd, "git log --follow --name-status")?;
-        let names = Arc::new(super::FollowedNames::parse(&output));
+        let walked = match key.head_oid {
+            Some(head) => {
+                self.followed_commits(path, head, &Span::ALL, &CancellationToken::new())?
+            }
+            None => None,
+        };
+        let names = match walked
+            .and_then(|followed| super::FollowedNames::from_commits(&followed.commits))
+        {
+            Some(names) => names,
+            None => self.followed_names_from_git(path, key.head_oid)?,
+        };
+        let names = Arc::new(names);
 
         let mut cache = cache.lock().expect("followed names cache");
         cache.retain(|(cached, _)| cached != &key);
@@ -484,6 +499,30 @@ impl GixRepo {
             cache.remove(0);
         }
         Ok(names)
+    }
+
+    fn followed_names_from_git(
+        &self,
+        path: &Path,
+        head: Option<gix::ObjectId>,
+    ) -> Result<super::FollowedNames> {
+        let mut cmd = self.git_workdir_cmd();
+        cmd.arg("-c")
+            .arg("core.quotePath=false")
+            .args(SHOW_ROOT)
+            .arg("log")
+            .arg("--follow")
+            .arg("--no-show-signature")
+            .arg("--name-status")
+            .arg("-M")
+            // Record separator (0x1e) before each commit hash so records can be
+            // split unambiguously from the name-status lines that follow.
+            .arg("--format=%x1e%H");
+        // From the commit the key names, should `HEAD` move meanwhile.
+        cmd.args(head.map(|id| id.to_string()));
+        push_literal_paths(&mut cmd, [path]);
+        let output = run_git_capture(cmd, "git log --follow --name-status")?;
+        Ok(super::FollowedNames::parse(&output))
     }
 
     /// Interpret one `--name-status` line (`<status>\t<path>[\t<path2>]`) as the
@@ -596,29 +635,59 @@ impl GixRepo {
         Ok(renames)
     }
 
-    /// `path`'s history followed from `from`, or from `HEAD`.
-    pub(super) fn log_follow_commits(
+    /// `span` of `path`'s history followed from `from`. Where Git reads it, the
+    /// rows start at the first and `from` may be missing for `HEAD`.
+    fn log_follow_commits(
         &self,
         path: &Path,
         from: Option<gix::ObjectId>,
-        max_count: Option<usize>,
+        span: &Span,
         cancellation: &CancellationToken,
-    ) -> Result<Vec<Commit>> {
+    ) -> Result<FollowedRows> {
+        if let Some(from) = from
+            && let Some(followed) = self.followed_commits(path, from, span, cancellation)?
+            && let Some(commits) = self.followed_rows(&followed.commits, cancellation)?
+        {
+            return Ok(FollowedRows {
+                commits,
+                complete: followed.complete,
+                followed: followed.commits,
+            });
+        }
+        let mut cmd = self.git_log_rows_cmd();
+        cmd.arg("--follow");
+        if span.max_count != usize::MAX {
+            cmd.arg(format!("-n{}", span.max_count));
+        }
+        cmd.args(from.map(|id| id.to_string()));
+        push_literal_paths(&mut cmd, [path]);
+        let commits = self.git_log_rows(cmd, "git log --follow", cancellation)?;
+        Ok(FollowedRows {
+            complete: commits.len() < span.max_count,
+            commits,
+            followed: Vec::new(),
+        })
+    }
+
+    pub(super) fn git_log_rows_cmd(&self) -> std::process::Command {
         let mut cmd = self.git_workdir_cmd();
-        cmd.arg("log")
-            .arg("--follow")
+        cmd.args(SHOW_ROOT)
+            .args(["log", "--encoding=UTF-8"])
             // `log.showSignature=true` would print the signature check ahead
             // of each record, inside its hash field.
             .arg("--no-show-signature")
             .arg("--date=unix")
             .arg("--pretty=format:%H%x1f%P%x1f%an%x1f%ct%x1f%s%x1e");
-        if let Some(max_count) = max_count {
-            cmd.arg(format!("-n{max_count}"));
-        }
-        cmd.args(from.map(|id| id.to_string()));
-        push_literal_paths(&mut cmd, [path]);
+        cmd
+    }
 
-        run_git_parsed_stdout_cancellable(cmd, "git log --follow", false, cancellation, |stdout| {
+    pub(super) fn git_log_rows(
+        &self,
+        cmd: std::process::Command,
+        label: &str,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<Commit>> {
+        run_git_parsed_stdout_cancellable(cmd, label, false, cancellation, |stdout| {
             parse_git_log_pretty_records_from_reader(stdout).map(|page| page.commits)
         })
     }
@@ -1132,25 +1201,53 @@ impl GixRepo {
         cancellation.check_cancelled()?;
         let path = source.as_deref().unwrap_or(path);
 
-        // Only the first page is bounded. `git log --follow` does not combine
-        // reliably with `--skip` across renames. A cursor needs a complete walk.
         let check = |commit| {
             cancellation.check_cancelled()?;
             Ok(commit)
         };
         let Some(cursor) = cursor else {
-            // One past the limit tells the page whether more follow.
-            let commits =
-                self.log_follow_commits(path, None, limit.checked_add(1), cancellation)?;
-            return paginate_commits(commits.into_iter().map(check), limit, None).map(Arc::new);
+            // Without a commit to start from, Git reads the page or says why not.
+            let head = self.log_file_follow_cache_key(path).ok();
+            let head = head.and_then(|key| key.head_oid);
+            // One past the limit tells the page whether more follow. A slow
+            // answer about a rename must not hold back the rows before it, but
+            // an unbounded page is every row.
+            let span = Span {
+                max_count: limit.saturating_add(1),
+                rename_wait: (limit != usize::MAX).then_some(FIRST_PAGE_RENAME_WAIT),
+                ..Span::ALL
+            };
+            let rows = self.log_follow_commits(path, head, &span, cancellation)?;
+            let mut page = paginate_commits(rows.commits.into_iter().map(check), limit, None)?;
+            let last = page.commits.last().filter(|_| !rows.complete);
+            page.next_cursor = last.map(|last| LogCursor {
+                last_seen: last.id.clone(),
+                resume_from: None,
+                // The file's name in that row, for a walk to start there.
+                resume_token: rows
+                    .followed
+                    .get(page.commits.len() - 1)
+                    .and_then(|row| std::str::from_utf8(row.change.name()).ok())
+                    .map(Arc::from),
+            });
+            return Ok(Arc::new(page));
         };
 
         let key = self.log_file_follow_cache_key(path)?;
-        let commits = if let Some(commits) = self.cached_log_file_follow_commits(&key) {
+        // A list read for one cursor starts at its row, so it may lack another's.
+        let cached = self
+            .cached_log_file_follow_commits(&key)
+            .filter(|commits| commits.iter().any(|commit| commit.id == cursor.last_seen));
+        let commits = if let Some(commits) = cached {
             commits
         } else {
-            let commits =
-                Arc::new(self.log_follow_commits(path, key.head_oid, None, cancellation)?);
+            let first = cursor.resume_token.as_deref().and_then(|name| {
+                let row = gix::ObjectId::from_hex(cursor.last_seen.as_ref().as_bytes()).ok()?;
+                Some((row, Name::from(name.as_bytes())))
+            });
+            let span = Span { first, ..Span::ALL };
+            let rows = self.log_follow_commits(path, key.head_oid, &span, cancellation)?;
+            let commits = Arc::new(rows.commits);
             self.store_log_file_follow_commits(key, Arc::clone(&commits), cancellation)?;
             commits
         };

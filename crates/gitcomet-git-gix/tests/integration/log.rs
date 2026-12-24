@@ -9,6 +9,7 @@ use gitcomet_git_gix::GixBackend;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 mod authors;
+mod file_history;
 mod focus;
 mod incremental;
 mod ref_filter;
@@ -1899,10 +1900,8 @@ fn log_file_page_follows_renames() {
     let backend = GixBackend;
     let opened = backend.open(repo).unwrap();
 
-    let page = opened
-        .log_file_page(Path::new("docs/new name.txt"), 10, None)
-        .unwrap();
-    let summaries: Vec<&str> = page.commits.iter().map(|c| &*c.summary).collect();
+    let commits = file_history::whole_history(&*opened, "docs/new name.txt", 10);
+    let summaries: Vec<&str> = commits.iter().map(|c| &*c.summary).collect();
 
     assert_eq!(
         summaries,

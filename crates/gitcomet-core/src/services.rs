@@ -1005,6 +1005,8 @@ pub trait GitRepository: Send + Sync {
     }
 
     /// One rename-following page for a specific file-history opening.
+    /// The first may end before `limit` with a cursor, where finding the file's
+    /// older name takes long.
     /// Backends with long walks should also check cancellation during the walk.
     fn log_file_page_cancellable(
         &self,
