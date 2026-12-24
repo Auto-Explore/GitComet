@@ -1397,7 +1397,7 @@ class CacheTests(unittest.TestCase):
         # A miss costs these lanes a cold compile and, on the default branch, the pack as well. windows-arm64
         # had the short limit: it passed every test in an hour and was cancelled while uploading its reports.
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/cross-platform-tests.yml").read_text(encoding="utf-8")
-        long_lanes = re.search(r"^    timeout-minutes: \$\{\{ inputs\.execution-samples > 1 && 180 \|\| \((.+)\) && 90 \|\| 60 \}\}$",
+        long_lanes = re.search(r"^    timeout-minutes: \$\{\{ inputs\.execution-samples > 1 && 180 \|\| \((.+)\) && 120 \|\| 90 \}\}$",
                                workflow, re.MULTILINE)
         expected = {context.removesuffix("-workspace-ci-test") for context in cache.COMPILED_BUDGETS_MIB}
         expected.add("macos26-arm64")
