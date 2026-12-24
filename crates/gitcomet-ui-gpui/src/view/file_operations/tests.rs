@@ -32,12 +32,14 @@ fn draw(cx: &mut gpui::VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// Feeds store results to the view and renders until `done` holds.
+/// Feeds store results to the view and renders until `done` holds. GPUI's
+/// clock moves along, because a close that finds the store busy retries on it.
 fn pump_until(
     root: &gpui::Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
     mut done: impl FnMut(&GitCometView, &gpui::App) -> bool,
 ) -> bool {
+    const STEP: std::time::Duration = std::time::Duration::from_millis(5);
     for _ in 0..400 {
         cx.update(|_, app| root.update(app, |root, cx| sync_store_snapshot(root, cx)));
         cx.run_until_parked();
@@ -45,7 +47,8 @@ fn pump_until(
         if cx.update(|_, app| done(root.read(app), app)) {
             return true;
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(STEP);
+        cx.executor().advance_clock(STEP);
     }
     false
 }
