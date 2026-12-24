@@ -214,7 +214,10 @@ fn file_history(action: &super::FileHistoryAction) -> MsgClass<'_> {
 
 fn fetch(message: &FetchMsg) -> MsgClass<'_> {
     match message {
-        FetchMsg::All { .. } | FetchMsg::Remote { .. } | FetchMsg::Refspecs { .. } => GIT,
+        FetchMsg::All { .. }
+        | FetchMsg::AllAndPrune { .. }
+        | FetchMsg::Remote { .. }
+        | FetchMsg::Refspecs { .. } => GIT,
     }
 }
 
@@ -469,7 +472,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::SafePushAfterCommit { .. } => GIT,
         Msg::Fetch(message) => fetch(message),
         Msg::GitFlow(message) => git_flow(message),
-        Msg::PruneMergedBranches { .. } => GIT,
+        Msg::CleanUpBranches { .. } => GIT,
         Msg::PruneLocalTags { .. } => GIT,
         Msg::StartRepoMaintenance { .. } => GIT,
         Msg::SnoozeRepoMaintenance { .. } => PLAIN,

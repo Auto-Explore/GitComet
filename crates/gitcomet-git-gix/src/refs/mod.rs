@@ -113,6 +113,8 @@ impl<'r> Reference<'r> {
     }
 }
 
+type SymbolicChain = smallvec::SmallVec<[gix::refs::FullName; 5]>;
+
 pub(crate) struct RefsView<'r> {
     repo: &'r gix::Repository,
     common: Option<Arc<reftable::Stack>>,
@@ -162,18 +164,14 @@ pub(crate) fn view_cancellable<'r>(
     })
 }
 
+const WORKTREE_PREFIXES: [&[u8]; 3] = [b"refs/worktree/", b"refs/bisect/", b"refs/rewritten/"];
+
 fn per_worktree(name: &[u8]) -> bool {
     (!name.is_empty()
         && name
             .iter()
             .all(|b| b.is_ascii_uppercase() || matches!(*b, b'_' | b'-')))
-        || [
-            b"refs/worktree/".as_slice(),
-            b"refs/bisect/",
-            b"refs/rewritten/",
-        ]
-        .iter()
-        .any(|p| name.starts_with(p))
+        || WORKTREE_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
 impl<'r> RefsView<'r> {
@@ -295,7 +293,22 @@ impl<'r> RefsView<'r> {
     }
 
     fn resolve_exact(&self, name: &[u8]) -> Result<Option<(gix::ObjectId, Option<gix::ObjectId>)>> {
-        let mut seen = smallvec::SmallVec::<[gix::refs::FullName; 5]>::new();
+        self.resolve_chain(name, &mut SymbolicChain::new())
+    }
+
+    pub fn head_referents(&self) -> Result<SymbolicChain> {
+        let mut names = SymbolicChain::new();
+        if self.resolve_chain(b"HEAD", &mut names)?.is_none() && names.is_empty() {
+            return Err(failure("HEAD is missing"));
+        }
+        Ok(names)
+    }
+
+    fn resolve_chain(
+        &self,
+        name: &[u8],
+        seen: &mut SymbolicChain,
+    ) -> Result<Option<(gix::ObjectId, Option<gix::ObjectId>)>> {
         for _ in 0..5 {
             let current = seen.last().map_or(name, |target| target.as_bstr().as_ref());
             match self.find_exact(current)? {
@@ -491,6 +504,30 @@ impl<'r> RefsView<'r> {
     pub fn tags(&self) -> Result<RefIter<'_, 'r>> {
         self.iter(b"refs/tags/")
     }
+    pub fn has_worktree_refs(&self) -> Result<bool> {
+        if let Some(private) = &self.private {
+            return Ok(private
+                .refs
+                .keys()
+                .any(|name| !matches!(name.as_slice(), b"HEAD" | b"ORIG_HEAD")));
+        }
+        for prefix in WORKTREE_PREFIXES {
+            if self.prefixed(prefix)?.next().transpose()?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn is_worktree_metadata(&self, dir: &std::ffi::OsStr, file: &std::ffi::OsStr) -> bool {
+        match &self.private {
+            Some(stack) => {
+                (dir == "refs" && file == "heads")
+                    || (dir == "reftable" && stack.contains_file(file))
+            }
+            None => dir == "logs" && file == "HEAD",
+        }
+    }
 
     pub fn reflog(&self, name: &str, limit: Option<usize>) -> Result<Vec<gix::refs::log::Line>> {
         if self.common.is_some() {
@@ -623,6 +660,12 @@ impl<'r> Iterator for RefIter<'_, 'r> {
 /// backends keep a `HEAD` file and a `refs` directory there for that test.
 pub(crate) fn is_git_directory(dir: &std::path::Path) -> bool {
     dir.join("HEAD").is_file() && dir.join("refs").is_dir() && dir.join("objects").is_dir()
+}
+
+pub(crate) fn is_worktree_registration(dir: &std::path::Path) -> bool {
+    ["HEAD", "gitdir"].iter().all(|name| {
+        std::fs::symlink_metadata(dir.join(name)).is_ok_and(|file| file.is_file() && file.len() > 0)
+    })
 }
 
 pub(crate) fn head_oid(repo: &gix::Repository) -> Result<Option<gix::ObjectId>> {

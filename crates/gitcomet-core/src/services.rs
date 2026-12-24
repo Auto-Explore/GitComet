@@ -1619,6 +1619,56 @@ pub trait GitRepository: Send + Sync {
             "force branch deletion is not implemented for this backend",
         )))
     }
+
+    /// The branches [`crate::branch_cleanup`] can offer. Of a worktree only
+    /// what blocks it without opening it is known.
+    fn cleanup_candidates(
+        &self,
+        _request: &crate::branch_cleanup::CleanupRequest,
+        _cancellation: &CancellationToken,
+    ) -> Result<Vec<crate::branch_cleanup::CleanupBranch>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "listing branches to clean up is not implemented for this backend",
+        )))
+    }
+
+    /// The one worktree that has `name` checked out, this one included. Fails
+    /// when several have it or a Git operation is using it.
+    fn branch_worktree(&self, _name: &str) -> Result<Option<PathBuf>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "finding a branch's worktree is not implemented for this backend",
+        )))
+    }
+
+    fn check_cleanup_worktree(
+        &self,
+        _branch: &str,
+        _tip: &CommitId,
+        _path: &Path,
+        _cancellation: &CancellationToken,
+    ) -> Result<Option<crate::branch_cleanup::CleanupBlocker>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "verifying a worktree for cleanup is not implemented for this backend",
+        )))
+    }
+
+    fn remove_cleanup_worktree(
+        &self,
+        _selection: &crate::branch_cleanup::CleanupSelection<'_>,
+    ) -> Result<()> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "removing a verified worktree is not implemented for this backend",
+        )))
+    }
+
+    fn delete_cleanup_branch(
+        &self,
+        _selection: &crate::branch_cleanup::CleanupSelection<'_>,
+    ) -> Result<Result<()>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "deleting a branch at a commit is not implemented for this backend",
+        )))
+    }
     fn checkout_branch(&self, name: &str) -> Result<()>;
     fn checkout_remote_branch(
         &self,
@@ -1925,11 +1975,6 @@ pub trait GitRepository: Send + Sync {
     fn delete_tag_with_output(&self, _name: &str) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "git tag deletion is not implemented for this backend",
-        )))
-    }
-    fn prune_merged_branches_with_output(&self) -> Result<CommandOutput> {
-        Err(Error::new(ErrorKind::Unsupported(
-            "pruning merged branches is not implemented for this backend",
         )))
     }
     /// The shared git directory (the main `.git` of a linked worktree),

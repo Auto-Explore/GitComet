@@ -342,14 +342,14 @@ pub(crate) fn repo_command_replay_msg_for_test(
 
 pub(super) fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Option<Msg> {
     Some(match command {
-        RepoCommandKind::FetchAll => Msg::Fetch(FetchMsg::All { repo_id }),
+        RepoCommandKind::FetchAll { prune: true } => Msg::Fetch(FetchMsg::AllAndPrune { repo_id }),
+        RepoCommandKind::FetchAll { prune: false } => Msg::Fetch(FetchMsg::All { repo_id }),
         RepoCommandKind::FetchRemote { remote } => Msg::Fetch(FetchMsg::Remote { repo_id, remote }),
         RepoCommandKind::FetchRefspecs { remote, refspecs } => Msg::Fetch(FetchMsg::Refspecs {
             repo_id,
             remote,
             refspecs,
         }),
-        RepoCommandKind::PruneMergedBranches => Msg::PruneMergedBranches { repo_id },
         RepoCommandKind::PruneLocalTags => Msg::PruneLocalTags { repo_id },
         RepoCommandKind::RunMaintenance => Msg::StartRepoMaintenance { repo_id },
         RepoCommandKind::Pull { mode } => Msg::Pull { repo_id, mode },
@@ -619,11 +619,8 @@ pub(super) fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKi
         // persisted reword messages) on disk; continue it with the staged
         // auth like the cherry-pick commands above.
         RepoCommandKind::InteractiveRebase { .. } => Msg::RebaseContinue { repo_id },
-        // Writes `.gitignore` on the local filesystem, so it never fails for
-        // want of credentials — and this replay path exists only to re-run a
-        // command after an auth prompt. Retaining `patterns` would make a replay
-        // possible; there is just nothing here that an auth prompt could fix.
-        RepoCommandKind::AppendGitignorePatterns { .. }
+        RepoCommandKind::CleanUpBranches { .. }
+        | RepoCommandKind::AppendGitignorePatterns { .. }
         | RepoCommandKind::AppendGitattributesRule { .. } => return None,
         RepoCommandKind::GitFlow(command) => return command.retry_msg(repo_id),
         // Network LFS/annex commands fail for want of credentials like fetch.
@@ -1006,7 +1003,7 @@ pub(super) fn repo_command_finished(
             )
         });
     }
-    let cleanup = command.worktree_cleanup(result.is_ok());
+    let cleanups = command.worktree_cleanup(result.is_ok());
     let force_remove_prompt = worktree_removal::force_prompt(
         state
             .force_remove_worktree_prompt_generation
@@ -1073,7 +1070,7 @@ pub(super) fn repo_command_finished(
         inputs, repos, state, repo_id,
     ));
 
-    if let Some(cleanup) = cleanup {
+    for cleanup in cleanups {
         repo_management::apply_worktree_cleanup(inputs, repos, state, cleanup, &mut effects);
     }
 

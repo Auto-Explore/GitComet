@@ -1,3 +1,4 @@
+use gitcomet_core::branch_cleanup::{BranchCleanupChoice, BranchCleanupOutcome};
 use gitcomet_core::domain::{CommitId, Upstream};
 use gitcomet_core::git_flow::plan::WorktreeCleanup;
 use gitcomet_core::services::{
@@ -97,7 +98,9 @@ pub(crate) enum SubmodulePushCheck {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RepoCommandKind {
-    FetchAll,
+    FetchAll {
+        prune: bool,
+    },
     FetchRemote {
         remote: String,
     },
@@ -106,7 +109,11 @@ pub enum RepoCommandKind {
         remote: String,
         refspecs: Vec<String>,
     },
-    PruneMergedBranches,
+    CleanUpBranches {
+        choice: BranchCleanupChoice,
+        /// What became of each target, once it ran.
+        outcomes: Vec<BranchCleanupOutcome>,
+    },
     PruneLocalTags,
     /// `git maintenance run --auto`, started by the user.
     RunMaintenance,
@@ -324,6 +331,11 @@ pub enum RepoCommandKind {
 }
 
 impl RepoCommandKind {
+    pub(crate) fn clean_up_branches(choice: BranchCleanupChoice) -> Self {
+        let outcomes = Vec::new();
+        Self::CleanUpBranches { choice, outcomes }
+    }
+
     /// Whether the push runs the unpushed-submodule check first, and where.
     pub(crate) fn submodule_push_check(&self) -> SubmodulePushCheck {
         use super::GitFlowCommandKind as Flow;
@@ -356,10 +368,10 @@ impl RepoCommandKind {
                 | BranchOp::SetUpstream { .. }
                 | BranchOp::UnsetUpstream { .. },
             )
-            | Self::FetchAll
+            | Self::FetchAll { .. }
             | Self::FetchRemote { .. }
             | Self::FetchRefspecs { .. }
-            | Self::PruneMergedBranches
+            | Self::CleanUpBranches { .. }
             | Self::PruneLocalTags
             | Self::RunMaintenance
             | Self::Pull { .. }
@@ -436,7 +448,7 @@ impl RepoCommandKind {
 
     /// A fetch that reached every remote, so automatic fetch may count it.
     pub(crate) fn fetches_every_remote(&self) -> bool {
-        matches!(self, Self::FetchAll)
+        matches!(self, Self::FetchAll { .. })
     }
 
     pub(crate) fn blocks_auto_fetch(&self) -> bool {
@@ -444,6 +456,7 @@ impl RepoCommandKind {
             || matches!(
                 self,
                 Self::RunMaintenance
+                    | Self::CleanUpBranches { .. }
                     | Self::PruneLocalTags
                     | Self::Push
                     | Self::PushWithTags { .. }
@@ -467,10 +480,10 @@ impl RepoCommandKind {
     pub fn repository_requirement(&self) -> gitcomet_core::domain::RepositoryRequirement {
         use gitcomet_core::domain::RepositoryRequirement::{Repository, WorkingTree};
         match self {
-            Self::FetchAll
+            Self::FetchAll { .. }
             | Self::FetchRemote { .. }
             | Self::FetchRefspecs { .. }
-            | Self::PruneMergedBranches
+            | Self::CleanUpBranches { .. }
             | Self::PruneLocalTags
             | Self::RunMaintenance
             | Self::Push
@@ -581,10 +594,10 @@ impl RepoCommandKind {
             | Self::ChangeSubmodulePointer { .. }
             | Self::RemoveSubmodule { .. }
             | Self::ApplyWorktreePatch { .. } => true,
-            Self::FetchAll
+            Self::FetchAll { .. }
             | Self::FetchRemote { .. }
             | Self::FetchRefspecs { .. }
-            | Self::PruneMergedBranches
+            | Self::CleanUpBranches { .. }
             | Self::PruneLocalTags
             | Self::RunMaintenance
             | Self::Push
@@ -625,7 +638,9 @@ impl RepoCommandKind {
     pub(crate) fn requires_exclusive_worktree_access(&self) -> bool {
         match self {
             Self::BranchOp(BranchOp::FastForward(_)) => true,
-            Self::RemoveWorktree { .. } | Self::ForceRemoveWorktree { .. } => true,
+            Self::RemoveWorktree { .. }
+            | Self::ForceRemoveWorktree { .. }
+            | Self::CleanUpBranches { .. } => true,
             // Continue reads the remaining steps from disk after taking the gate.
             Self::GitFlow(super::GitFlowCommandKind::Continue { .. }) => true,
             Self::GitFlow(command) => command.worktree_cleanup().is_some(),
@@ -633,17 +648,24 @@ impl RepoCommandKind {
         }
     }
 
-    pub(crate) fn worktree_cleanup(&self, succeeded: bool) -> Option<WorktreeCleanup> {
+    /// What the command did to worktrees that may be open as tabs. A clean-up
+    /// of branches that failed halfway still reports what it removed.
+    pub(crate) fn worktree_cleanup(&self, succeeded: bool) -> Vec<WorktreeCleanup> {
         match self {
             Self::RemoveWorktree { path, .. } | Self::ForceRemoveWorktree { path, .. }
                 if succeeded =>
             {
-                Some(WorktreeCleanup::Removed(path.clone()))
+                vec![WorktreeCleanup::Removed(path.clone())]
             }
             Self::GitFlow(command) if succeeded || command.finished_locally().is_some() => {
-                command.worktree_cleanup()
+                command.worktree_cleanup().into_iter().collect()
             }
-            _ => None,
+            Self::CleanUpBranches { outcomes, .. } => outcomes
+                .iter()
+                .filter_map(|outcome| outcome.removed_worktree.clone())
+                .map(WorktreeCleanup::Removed)
+                .collect(),
+            _ => Vec::new(),
         }
     }
 
@@ -678,10 +700,9 @@ impl RepoCommandKind {
     /// wait minutes on the network or a credential prompt, let them through.
     pub(crate) fn holds_mutation_gate(&self) -> bool {
         match self {
-            Self::FetchAll
+            Self::FetchAll { .. }
             | Self::FetchRemote { .. }
             | Self::FetchRefspecs { .. }
-            | Self::PruneMergedBranches
             | Self::Push
             | Self::PushWithTags { .. }
             | Self::PushAfterCommit { .. }
@@ -743,7 +764,8 @@ impl RepoCommandKind {
             | Self::StageHunk
             | Self::UnstageHunk
             | Self::LargeFile { .. }
-            | Self::GitFlow(_) => true,
+            | Self::GitFlow(_)
+            | Self::CleanUpBranches { .. } => true,
         }
     }
 
@@ -751,24 +773,27 @@ impl RepoCommandKind {
     pub(crate) fn fetches_objects(&self) -> bool {
         matches!(
             self,
-            Self::FetchAll
+            Self::FetchAll { .. }
                 | Self::FetchRemote { .. }
                 | Self::FetchRefspecs { .. }
-                | Self::PruneMergedBranches
                 | Self::Pull { .. }
                 | Self::PullBranch { .. }
         ) || matches!(self, Self::BranchOp(op) if op.fetches())
     }
 
-    /// Commands long enough to deserve a progress card with git's meters.
+    /// Commands long enough to deserve a progress card, with git's meters
+    /// where it has any, and a way to stop them.
     pub(crate) fn shows_progress(&self) -> bool {
-        self.fetches_objects() || matches!(self, Self::RunMaintenance)
+        self.fetches_objects()
+            || matches!(self, Self::RunMaintenance | Self::CleanUpBranches { .. })
     }
 
     pub(crate) fn hook_activity_label(&self) -> &'static str {
         match self {
-            Self::FetchAll | Self::FetchRemote { .. } | Self::FetchRefspecs { .. } => "Fetch",
-            Self::PruneMergedBranches => "Prune branches",
+            Self::FetchAll { .. } | Self::FetchRemote { .. } | Self::FetchRefspecs { .. } => {
+                "Fetch"
+            }
+            Self::CleanUpBranches { .. } => "Clean up branches",
             Self::PruneLocalTags => "Prune tags",
             Self::RunMaintenance => "Maintenance",
             Self::Pull { .. } | Self::PullBranch { .. } => "Pull",
@@ -830,7 +855,7 @@ mod tests {
 
     #[test]
     fn only_fetch_all_counts_as_fetching_every_remote() {
-        assert!(RepoCommandKind::FetchAll.fetches_every_remote());
+        assert!(RepoCommandKind::FetchAll { prune: false }.fetches_every_remote());
         assert!(
             !RepoCommandKind::FetchRemote {
                 remote: "origin".to_string()

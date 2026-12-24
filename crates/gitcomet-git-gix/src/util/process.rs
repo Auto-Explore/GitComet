@@ -738,10 +738,13 @@ impl AskpassContext {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
 enum CommandMode {
     Standard,
     Metadata,
     FlowHook,
+    /// Once started, neither silence nor a cancellation ends it.
+    Uncancellable,
 }
 
 fn run_command_with_timeout_auth_activity(
@@ -763,7 +766,9 @@ fn run_command_with_timeout_auth_activity(
     )?;
     let liveness = LivenessClock::new();
     let activity = match mode {
-        CommandMode::Standard | CommandMode::FlowHook => operation.as_ref(),
+        CommandMode::Standard | CommandMode::FlowHook | CommandMode::Uncancellable => {
+            operation.as_ref()
+        }
         CommandMode::Metadata => None,
     };
     let trace2 = Trace2Monitor::start(&mut cmd, activity, &liveness);
@@ -805,7 +810,10 @@ fn run_command_with_timeout_auth_activity(
         timeout,
         &liveness,
         cancellation,
-        operation.as_ref().map(GitOperationContext::cancellation),
+        operation
+            .as_ref()
+            .filter(|_| mode != CommandMode::Uncancellable)
+            .map(GitOperationContext::cancellation),
         || stdout_handle.is_finished() && stderr_handle.is_finished(),
     )?;
 
@@ -1049,7 +1057,7 @@ where
     )
 }
 
-pub(super) fn run_git_parsed_stdout_maybe_cancellable<T, F>(
+pub(crate) fn run_git_parsed_stdout_maybe_cancellable<T, F>(
     mut cmd: Command,
     label: &str,
     allow_exit_code_one: bool,
@@ -1256,6 +1264,21 @@ pub(crate) fn run_git_with_output(cmd: Command, label: &str) -> Result<CommandOu
 /// the user cancels it, never on silence.
 pub(crate) fn run_git_with_output_until_done(cmd: Command, label: &str) -> Result<CommandOutput> {
     run_git_with_output_and_timeout(cmd, label, Duration::MAX)
+}
+
+/// For a command that would leave its work half done, such as deleting a
+/// folder. It can be cancelled only before it starts.
+pub(crate) fn run_git_with_output_uncancellable(
+    cmd: Command,
+    label: &str,
+) -> Result<CommandOutput> {
+    let mode = CommandMode::Uncancellable;
+    let output =
+        run_command_with_timeout_auth_activity(cmd, label, Duration::MAX, None, false, mode)?;
+    if !output.status.success() {
+        return Err(git_command_failed_error(label, output));
+    }
+    Ok(command_output(label, &output))
 }
 
 /// [`run_git_with_output`] for work that can rightly take hours, such as a

@@ -101,6 +101,22 @@ fn external_diff_entry(
     }
 }
 
+/// The clean-up of local branches, one entry for every menu that offers it.
+fn clean_up_branches_entry(
+    repo_id: RepoId,
+    disabled_reason: Option<&'static str>,
+) -> ContextMenuItem {
+    ContextMenuItem::Entry {
+        label: "Clean up branches".into(),
+        icon: Some("icons/broom.svg".into()),
+        shortcut: None,
+        disabled_reason: disabled_reason.map(Into::into),
+        action: Box::new(ContextMenuAction::OpenPopover {
+            kind: PopoverKind::clean_up_branches(repo_id),
+        }),
+    }
+}
+
 fn file_history_entry(repo_id: RepoId, path: &std::path::Path) -> ContextMenuItem {
     ContextMenuItem::Entry {
         label: "File history".into(),

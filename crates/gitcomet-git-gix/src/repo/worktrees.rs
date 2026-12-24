@@ -1,7 +1,7 @@
 use super::GixRepo;
 use crate::util::{
     git_workdir_cmd_for, path_buf_from_git_bytes, run_git_capture_bytes_cancellable,
-    run_git_with_output, validate_ref_like_arg,
+    run_git_with_output, run_git_with_output_uncancellable, validate_ref_like_arg,
 };
 use gitcomet_core::domain::{CommitId, Worktree};
 use gitcomet_core::error::{Error, ErrorKind};
@@ -171,7 +171,7 @@ impl GixRepo {
         label: &str,
         path: &Path,
     ) -> Result<CommandOutput> {
-        run_git_with_output(cmd, label).or_else(|error| {
+        run_git_with_output_uncancellable(cmd, label).or_else(|error| {
             // Only a removal Git ran and refused: a Git that could not start
             // or timed out has not said the worktree is beyond removing.
             matches!(error.kind(), ErrorKind::Git(_))
@@ -384,7 +384,7 @@ fn plain_directory(metadata: &std::fs::Metadata) -> bool {
 /// `path` and `reference` are typed by the user, so `--` keeps a value that
 /// starts with `-` out of the option parser, and the reference is checked the
 /// way every other ref argument in this crate is.
-fn push_worktree_args(
+pub(super) fn push_worktree_args(
     cmd: &mut Command,
     args: &[&str],
     path: &Path,

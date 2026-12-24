@@ -1063,7 +1063,7 @@ fn cancelled_action_uses_its_inner_log_refresh_without_an_extra_head_query() {
             true,
             InternalMsg::RepoCommandFinished {
                 repo_id: RepoId(1),
-                command: RepoCommandKind::FetchAll,
+                command: RepoCommandKind::FetchAll { prune: false },
                 result: Err(cancelled()),
             },
         ),
@@ -1074,7 +1074,7 @@ fn cancelled_action_uses_its_inner_log_refresh_without_an_extra_head_query() {
             true,
             InternalMsg::RepoCommandFinished {
                 repo_id: RepoId(1),
-                command: RepoCommandKind::FetchAll,
+                command: RepoCommandKind::FetchAll { prune: false },
                 result: Err(cancelled()),
             },
         ),

@@ -1006,7 +1006,7 @@ fn submit_auth_prompt_host_verification_replays_repo_command_and_stages_confirma
         output: Some("Host key verification failed".to_string()),
         operation: AuthRetryOperation::RepoCommand {
             repo_id,
-            command: RepoCommandKind::FetchAll,
+            command: RepoCommandKind::FetchAll { prune: false },
         },
     });
 
@@ -1190,7 +1190,7 @@ fn submit_auth_prompt_replays_expected_repo_command_mappings() {
         effects
     };
 
-    let fetch_effects = replay_case(RepoCommandKind::FetchAll);
+    let fetch_effects = replay_case(RepoCommandKind::FetchAll { prune: false });
     assert!(matches!(
         fetch_effects.as_slice(),
         [Effect::RepoCommand(RepoCommandEffect::FetchAll {

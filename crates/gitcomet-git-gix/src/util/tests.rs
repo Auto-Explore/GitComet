@@ -1740,6 +1740,25 @@ fn operation_registry_cancellation_stops_the_attached_process() {
     }
 }
 
+#[test]
+fn an_uncancellable_command_is_cancelled_only_before_it_starts() {
+    // Its first output shows that the command runs.
+    let operation = GitOperationContext::new("synthetic", |id, event| {
+        if matches!(event, GitOperationEvent::Output { .. }) {
+            git_operation::cancel(id);
+        }
+    });
+    let _scope = git_operation::attach(&operation);
+
+    let command = shell_command("echo started; sleep 1");
+    let running = run_git_with_output_uncancellable(command, "git synthetic");
+    assert!(operation.is_cancelled());
+    assert!(running.is_ok(), "{running:?}");
+
+    let next = run_git_with_output_uncancellable(sleep_command(1), "git synthetic");
+    assert!(matches!(next.unwrap_err().kind(), ErrorKind::Cancelled));
+}
+
 /// Spawn a member of `group_id` that exits immediately and is never
 /// reaped, reproducing the orphan a container init such as
 /// `tail -f /dev/null` adopts and then leaves as a permanent zombie.

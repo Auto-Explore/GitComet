@@ -278,12 +278,40 @@ pub(super) fn start_queued_large_file_commands(
     effects
 }
 
+pub(super) fn fetch(
+    repos: &RepositoryRuntimes,
+    state: &mut AppState,
+    message: crate::msg::FetchMsg,
+) -> Vec<Effect> {
+    use crate::msg::FetchMsg;
+    match message {
+        FetchMsg::All { repo_id } => fetch_all(repos, state, repo_id),
+        FetchMsg::AllAndPrune { repo_id } => fetch_every_remote(repos, state, repo_id, true),
+        FetchMsg::Remote { repo_id, remote } => fetch_remote(repos, state, repo_id, remote),
+        FetchMsg::Refspecs {
+            repo_id,
+            remote,
+            refspecs,
+        } => fetch_refspecs(repos, state, repo_id, remote, refspecs),
+    }
+}
+
 pub(super) fn fetch_all(
     repos: &RepositoryRuntimes,
     state: &mut AppState,
     repo_id: RepoId,
 ) -> Vec<Effect> {
     let prune = state.remote_settings.prune_deleted_remote_branches_on_fetch;
+    fetch_every_remote(repos, state, repo_id, prune)
+}
+
+/// `prune` also drops the remote branches the remotes no longer have.
+pub(super) fn fetch_every_remote(
+    repos: &RepositoryRuntimes,
+    state: &mut AppState,
+    repo_id: RepoId,
+    prune: bool,
+) -> Vec<Effect> {
     bump_in_flight(repos, state, repo_id, InFlightKind::Pull);
     vec![Effect::RepoCommand(RepoCommandEffect::FetchAll {
         repo_id,
@@ -324,15 +352,17 @@ pub(super) fn fetch_refspecs(
     })]
 }
 
-pub(super) fn prune_merged_branches(
+pub(super) fn clean_up_branches(
     repos: &RepositoryRuntimes,
     state: &mut AppState,
     repo_id: RepoId,
+    choice: gitcomet_core::branch_cleanup::BranchCleanupChoice,
 ) -> Vec<Effect> {
     bump_in_flight(repos, state, repo_id, InFlightKind::Pull);
-    vec![Effect::RepoCommand(
-        RepoCommandEffect::PruneMergedBranches { repo_id },
-    )]
+    vec![Effect::RepoCommand(RepoCommandEffect::CleanUpBranches {
+        repo_id,
+        choice,
+    })]
 }
 
 pub(super) fn prune_local_tags(
@@ -894,10 +924,10 @@ fn command_may_change_large_file_support(command: &RepoCommandKind) -> bool {
         | RepoCommandKind::AddRemote { .. }
         | RepoCommandKind::RemoveRemote { .. }
         | RepoCommandKind::SetRemoteUrl { .. } => true,
-        RepoCommandKind::FetchAll
+        RepoCommandKind::FetchAll { .. }
         | RepoCommandKind::FetchRemote { .. }
         | RepoCommandKind::FetchRefspecs { .. }
-        | RepoCommandKind::PruneMergedBranches
+        | RepoCommandKind::CleanUpBranches { .. }
         | RepoCommandKind::PruneLocalTags
         | RepoCommandKind::Push
         | RepoCommandKind::PushWithTags { .. }
@@ -981,10 +1011,10 @@ fn tracks_local_actions_in_flight(command: &RepoCommandKind) -> bool {
         | RepoCommandKind::UnstageHunk
         | RepoCommandKind::ApplyWorktreePatch { .. } => true,
         // Counted as a pull, a push or a worktree operation, or not at all.
-        RepoCommandKind::FetchAll
+        RepoCommandKind::FetchAll { .. }
         | RepoCommandKind::FetchRemote { .. }
         | RepoCommandKind::FetchRefspecs { .. }
-        | RepoCommandKind::PruneMergedBranches
+        | RepoCommandKind::CleanUpBranches { .. }
         | RepoCommandKind::PruneLocalTags
         | RepoCommandKind::RunMaintenance
         | RepoCommandKind::Pull { .. }
@@ -1255,10 +1285,10 @@ pub(super) fn repo_command_finished(
         repo_state.set_remote_branches(Loadable::Loading);
     }
     match &command {
-        RepoCommandKind::FetchAll
+        RepoCommandKind::FetchAll { .. }
         | RepoCommandKind::FetchRemote { .. }
         | RepoCommandKind::FetchRefspecs { .. }
-        | RepoCommandKind::PruneMergedBranches
+        | RepoCommandKind::CleanUpBranches { .. }
         | RepoCommandKind::PruneLocalTags
         | RepoCommandKind::BranchOp(BranchOp::FastForward(_)) => {
             repo_state.pull_in_flight = repo_state.pull_in_flight.saturating_sub(1);
@@ -1443,12 +1473,16 @@ fn refresh_worktrees_after_command(
     succeeded: bool,
 ) -> Vec<Effect> {
     let mut effects = Vec::new();
-    let refresh_worktrees = matches!(
-        command,
+    let refresh_worktrees = match command {
         RepoCommandKind::AddWorktree { .. }
-            | RepoCommandKind::RemoveWorktree { .. }
-            | RepoCommandKind::ForceRemoveWorktree { .. }
-    ) && succeeded;
+        | RepoCommandKind::RemoveWorktree { .. }
+        | RepoCommandKind::ForceRemoveWorktree { .. } => succeeded,
+        RepoCommandKind::CleanUpBranches { choice, .. } => choice
+            .targets
+            .iter()
+            .any(|target| target.worktree.is_some()),
+        _ => false,
+    };
     let linked = command.fast_forward_worktree();
     if (refresh_worktrees || linked.is_some())
         && let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id)

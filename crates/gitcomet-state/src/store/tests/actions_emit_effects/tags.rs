@@ -115,7 +115,7 @@ fn fetch_completion_reloads_remote_refs_and_loaded_tag_metadata() {
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
             repo_id,
-            command: RepoCommandKind::FetchAll,
+            command: RepoCommandKind::FetchAll { prune: false },
             result: Ok(CommandOutput::empty_success("git fetch --all --prune")),
         }),
     );

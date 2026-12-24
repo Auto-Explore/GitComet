@@ -42,6 +42,25 @@ fn expiring_toasts_fade_out_then_leave(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
     assert!(leaving(cx).is_empty(), "and is removed");
 }
+
+#[gpui::test]
+fn the_branch_cleanup_summary_stays_until_closed(cx: &mut gpui::TestAppContext) {
+    let host = cx.update(|app| {
+        app.new(|cx| {
+            let mut host = ToastHost::new(None);
+            crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
+                host.push_success_toast("Fetched".into(), Vec::new(), false, cx);
+                host.push_success_toast("Deleted 1 branch".into(), Vec::new(), true, cx);
+            });
+            host
+        })
+    });
+    cx.executor().advance_clock(Duration::from_secs(3600));
+    cx.run_until_parked();
+    cx.executor().advance_clock(toast_fade_out_duration());
+    cx.run_until_parked();
+    assert_eq!(cx.update(|app| host.read(app).toasts.len()), 1);
+}
 use crate::theme::with_alpha;
 use gitcomet_state::model::{CloneProgressMeter, CloneProgressStage};
 use palette::IntoColor;
@@ -614,6 +633,7 @@ fn a_multi_line_success_summary_shows_its_first_line_as_the_title(cx: &mut gpui:
         host.push_success_toast(
             "Git Flow: Finished feature/x\n• Check out develop\n• Delete feature/x".to_owned(),
             Vec::new(),
+            false,
             cx,
         );
         host

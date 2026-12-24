@@ -2,6 +2,7 @@ use super::*;
 use crate::model::{CloneOpStatus, CloneProgressStage, DiagnosticKind, Loadable, RepoState};
 use crate::msg::StatusEffect;
 use crate::msg::{Effect, RepoActionKind, RepoCommandKind};
+use gitcomet_core::branch_cleanup::{BranchCleanupChoice, BranchCleanupTarget};
 use gitcomet_core::domain::{
     Branch, Commit, CommitDetails, CommitId, DiffArea, DiffTarget, LogCursor, LogPage, LogScope,
     ReflogEntry, Remote, RemoteBranch, RepoSpec, RepoStatus, StashEntry,
@@ -16,6 +17,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
+
+/// A clean-up of these branches, chosen from a list read just now.
+pub(in crate::store) fn chosen_branches(targets: &[BranchCleanupTarget]) -> BranchCleanupChoice {
+    BranchCleanupChoice {
+        listed_at: SystemTime::now(),
+        targets: targets.to_vec(),
+    }
+}
 
 fn stash_entry(index: usize) -> StashEntry {
     StashEntry {

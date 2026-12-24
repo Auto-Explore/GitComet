@@ -1790,20 +1790,10 @@ fn reduce_inner(
                 None => actions_emit_effects::safe_push_after_commit(state, repo_id, context),
             }
         }
-        Msg::Fetch(crate::msg::FetchMsg::All { repo_id }) => {
-            actions_emit_effects::fetch_all(repos, state, repo_id)
-        }
-        Msg::Fetch(crate::msg::FetchMsg::Remote { repo_id, remote }) => {
-            actions_emit_effects::fetch_remote(repos, state, repo_id, remote)
-        }
-        Msg::Fetch(crate::msg::FetchMsg::Refspecs {
-            repo_id,
-            remote,
-            refspecs,
-        }) => actions_emit_effects::fetch_refspecs(repos, state, repo_id, remote, refspecs),
+        Msg::Fetch(message) => actions_emit_effects::fetch(repos, state, message),
         Msg::GitFlow(message) => git_flow::reduce_msg(inputs, id_alloc, repos, state, message),
-        Msg::PruneMergedBranches { repo_id } => {
-            actions_emit_effects::prune_merged_branches(repos, state, repo_id)
+        Msg::CleanUpBranches { repo_id, choice } => {
+            actions_emit_effects::clean_up_branches(repos, state, repo_id, choice)
         }
         Msg::PruneLocalTags { repo_id } => {
             actions_emit_effects::prune_local_tags(repos, state, repo_id)

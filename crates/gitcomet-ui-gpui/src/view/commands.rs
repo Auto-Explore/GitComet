@@ -43,7 +43,7 @@ commands! {
     FastForwardBranch => "fast-forward-branch",
     PushBranch => "push-branch",
     Rebase => "rebase",
-    PruneMergedBranches => "prune-merged-branches",
+    CleanUpBranches => "clean-up-branches",
     SetUpGitFlow => "set-up-git-flow",
     GitFlowSettings => "git-flow-settings",
     StartGitFlowBranch => "start-git-flow-branch",
@@ -184,7 +184,7 @@ impl Command {
             | Self::RenameBranch
             | Self::FastForwardBranch
             | Self::PushBranch
-            | Self::PruneMergedBranches
+            | Self::CleanUpBranches
             // The badge's menu opens in a bare repository; its entries say why they are off.
             | Self::GitFlowNextAction
             // Bare git-annex repositories pull through git-annex; `Needs::Pull` decides.

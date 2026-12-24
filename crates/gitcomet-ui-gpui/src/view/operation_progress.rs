@@ -1,4 +1,5 @@
-//! The progress card for long git operations: fetch, pull and maintenance.
+//! The progress card for long git operations: fetch, pull, maintenance and
+//! cleaning up branches.
 use gitcomet_core::git_operation::GitOperationId;
 use gitcomet_core::git_progress::{GitProgressMeter, parse_progress_detail};
 use gitcomet_state::model::{GitHookOperation, GitHookOperationStatus, RepoId};
@@ -130,7 +131,7 @@ impl OperationProgress {
         match self.label.as_str() {
             "Fetch" => "Fetching…".to_string(),
             "Pull" => "Pulling…".to_string(),
-            "Prune branches" => "Fetching and pruning branches…".to_string(),
+            "Clean up branches" => "Cleaning up branches…".to_string(),
             "Maintenance" => "Optimizing repository…".to_string(),
             label => format!("{label}…"),
         }

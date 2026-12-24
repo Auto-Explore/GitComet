@@ -36,34 +36,56 @@ fn worktree_branch_hold(
     repo: &gix::Repository,
     branch_ref_name: &str,
 ) -> Result<Option<BranchHold>> {
-    let head_name = crate::refs::head_name(repo).map_err(|e| {
-        Error::new(ErrorKind::Backend(format!("gix head_name: {e}"))).with_source(e)
-    })?;
-    if head_name.is_some_and(|name| name.as_bstr() == branch_ref_name) {
-        return Ok(Some(BranchHold::Head));
-    }
+    let branch = branch_ref_name
+        .strip_prefix("refs/heads/")
+        .unwrap_or(branch_ref_name);
+    Ok(branches_held_by(repo)?
+        .into_iter()
+        .find_map(|(name, hold)| (name == branch).then_some(hold)))
+}
+
+/// The local branches `repo`'s worktree holds, the one checked out first.
+fn branches_held_by(repo: &gix::Repository) -> Result<Vec<(String, BranchHold)>> {
+    let short = |name: &[u8]| {
+        name.strip_prefix(b"refs/heads/")
+            .map(|name| name.to_str_lossy().into_owned())
+    };
+    let mut held: Vec<(String, BranchHold)> = crate::refs::view(repo)?
+        .head_referents()?
+        .into_iter()
+        .filter_map(|name| short(name.as_bstr()))
+        .map(|name| (name, BranchHold::Head))
+        .collect();
     let git_dir = repo.git_dir();
-    let state_names = |path: &str, expected: &str| -> Result<bool> {
+    let lines = |path: &str| -> Result<Vec<Vec<u8>>> {
         match fs::read(git_dir.join(path)) {
-            Ok(data) => Ok(data.lines().any(|line| line == expected.as_bytes())),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Ok(data) => Ok(data.lines().map(<[u8]>::to_vec).collect()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(error) => Err(error.into()),
         }
     };
     // Rebase --update-refs reserves additional branches while HEAD is detached.
-    let held = state_names("rebase-merge/head-name", branch_ref_name)?
-        || state_names("rebase-apply/head-name", branch_ref_name)?
-        || state_names("rebase-merge/update-refs", branch_ref_name)?
-        || state_names(
-            "BISECT_START",
-            branch_ref_name
-                .strip_prefix("refs/heads/")
-                .unwrap_or(branch_ref_name),
-        )?;
-    Ok(held.then_some(BranchHold::Operation))
+    for path in [
+        "rebase-merge/head-name",
+        "rebase-apply/head-name",
+        "rebase-merge/update-refs",
+    ] {
+        let names = lines(path)?;
+        held.extend(
+            names
+                .iter()
+                .filter_map(|name| Some((short(name)?, BranchHold::Operation))),
+        );
+    }
+    held.extend(lines("BISECT_START")?.into_iter().map(|name| {
+        let name = name.to_str_lossy().into_owned();
+        (name, BranchHold::Operation)
+    }));
+    Ok(held)
 }
 
 /// The worktree holding a local branch, straight from worktree metadata.
+#[derive(Clone)]
 enum WorktreeHoldingBranch {
     /// Working directory; validate with `validated_worktree` before use.
     Workdir(PathBuf),
@@ -91,55 +113,95 @@ fn find_branch_holder(
     branch: &str,
     require_unique: bool,
 ) -> Result<Option<WorktreeHoldingBranch>> {
-    // `worktrees()` only lists linked worktrees, so start from the owner repo to
-    // include the main worktree even when GitComet is opened from a linked one.
-    let owner_repo = repo
-        .main_repo()
-        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix main_repo: {e}"))))?;
-    let branch_ref_name = local_branch_ref_name(branch);
-    let holds_branch = |repo: &gix::Repository| match worktree_branch_hold(repo, &branch_ref_name)?
-    {
-        Some(BranchHold::Operation) if require_unique => Err(Error::new(ErrorKind::Backend(
-            format!("Finish the Git operation using {branch} first."),
-        ))),
-        hold => Ok(hold.is_some()),
-    };
-    let mut holder = None;
-    if let Some(workdir) = owner_repo.workdir()
-        && holds_branch(&owner_repo)?
-    {
-        holder = Some(WorktreeHoldingBranch::Workdir(workdir.to_path_buf()));
-        if !require_unique {
-            return Ok(holder);
+    let holders = branch_holders(repo)?.remove(branch).unwrap_or_default();
+    if require_unique {
+        if holders.iter().any(|holder| !holder.checked_out) {
+            return Err(Error::new(ErrorKind::Backend(format!(
+                "Finish the Git operation using {branch} first."
+            ))));
+        }
+        if holders.len() > 1 {
+            return Err(Error::new(ErrorKind::Backend(
+                "Checked out in multiple worktrees.".into(),
+            )));
         }
     }
+    Ok(holders.into_iter().next().map(|holder| holder.worktree))
+}
 
-    let worktrees = owner_repo
+/// One worktree with a local branch checked out, or in a rebase or bisect.
+struct BranchHolder {
+    worktree: WorktreeHoldingBranch,
+    main: bool,
+    locked: bool,
+    checked_out: bool,
+    in_operation: bool,
+}
+
+/// Every local branch some worktree holds, by its short name, with its
+/// holders: the main worktree first.
+fn branch_holders(repo: &gix::Repository) -> Result<FxHashMap<String, Vec<BranchHolder>>> {
+    // `worktrees()` only lists linked worktrees, so start from the owner repo to
+    // include the main worktree even when GitComet is opened from a linked one.
+    let owner = repo
+        .main_repo()
+        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix main_repo: {e}"))))?;
+    let mut holders: FxHashMap<String, Vec<BranchHolder>> = FxHashMap::default();
+    let mut add = |repo: &gix::Repository, worktree: WorktreeHoldingBranch, main, locked| {
+        // A bisect can hold the branch that is also checked out.
+        let mut held: FxHashMap<String, (bool, bool)> = FxHashMap::default();
+        for (name, hold) in branches_held_by(repo)? {
+            let (checked_out, in_operation) = held.entry(name).or_default();
+            match hold {
+                BranchHold::Head => *checked_out = true,
+                BranchHold::Operation => *in_operation = true,
+            }
+        }
+        for (name, (checked_out, in_operation)) in held {
+            holders.entry(name).or_default().push(BranchHolder {
+                worktree: worktree.clone(),
+                main,
+                locked,
+                checked_out,
+                in_operation,
+            });
+        }
+        Ok::<(), Error>(())
+    };
+    if let Some(workdir) = owner.workdir() {
+        let worktree = WorktreeHoldingBranch::Workdir(workdir.to_path_buf());
+        add(&owner, worktree, true, false)?;
+    }
+    let worktrees = owner
         .worktrees()
         .map_err(|e| Error::new(ErrorKind::Backend(format!("gix worktrees: {e}"))))?;
     for proxy in worktrees {
+        let locked = proxy.is_locked();
         let worktree = match proxy.base() {
             Ok(workdir) => WorktreeHoldingBranch::Workdir(workdir),
             Err(_) => WorktreeHoldingBranch::Unresolved(proxy.git_dir().to_path_buf()),
         };
-        let linked_repo = proxy
+        let linked = proxy
             .into_repo_with_possibly_inaccessible_worktree()
             .map_err(|e| {
                 Error::new(ErrorKind::Backend(format!("gix open linked worktree: {e}")))
             })?;
-        if holds_branch(&linked_repo)? {
-            if !require_unique {
-                return Ok(Some(worktree));
-            }
-            if holder.replace(worktree).is_some() {
-                return Err(Error::new(ErrorKind::Backend(
-                    "Checked out in multiple worktrees.".into(),
-                )));
-            }
-        }
+        add(&linked, worktree, false, locked)?;
     }
+    Ok(holders)
+}
 
-    Ok(holder)
+/// Who has a local branch checked out, or in a rebase or bisect.
+pub(super) enum HeldBranch {
+    /// This worktree or the main one.
+    Here,
+    Linked {
+        /// Its working directory, or its private git dir when that is unknown.
+        path: PathBuf,
+        locked: bool,
+        in_operation: bool,
+        several: bool,
+    },
 }
 
 fn cannot_force_update_branch_error(command: &str, branch: &str, worktree: &Path) -> Error {
@@ -156,28 +218,44 @@ fn cannot_force_update_branch_error(command: &str, branch: &str, worktree: &Path
     )))
 }
 
-/// Delete `refs/heads/<name>` and its config; the caller checked no worktree holds it.
 fn delete_local_branch_ref_and_config(repo: &gix::Repository, name: &str) -> Result<()> {
-    let ref_name = local_branch_ref_name(name);
-    if !crate::refs::delete_named(repo, &ref_name)? {
+    if !crate::refs::delete_named(repo, &local_branch_ref_name(name))? {
         return Err(delete_branch_force_error(format!(
             "error: branch '{name}' not found"
         )));
     }
-    delete_local_branch_config_section(repo, name)
+    edit_local_config_with_policy(repo, LocalConfigEditPolicy::BestEffortCleanup, |config| {
+        Ok(remove_branch_section(config, name))
+    })
 }
 
-fn delete_local_branch_config_section(repo: &gix::Repository, branch: &str) -> Result<()> {
-    edit_local_config(repo, |config| {
-        let mut removed = false;
-        while config
-            .remove_section("branch", Some(branch.into()))
+pub(super) fn remove_cleanup_settings(repo: &gix::Repository, name: &str) -> Result<()> {
+    edit_local_config_strict(repo, |config| {
+        if crate::refs::view(repo)?
+            .find_exact(local_branch_ref_name(name))?
             .is_some()
         {
-            removed = true;
+            return Err(crate::refs::failure(
+                "a branch with that name was recreated",
+            ));
         }
-        removed
+        let mut removed = remove_branch_section(config, name);
+        for key in gitcomet_core::git_flow::branch_keys::branch_keys(name) {
+            removed |= super::git_flow::remove_values(config, &key);
+        }
+        Ok(removed)
     })
+}
+
+fn remove_branch_section(config: &mut gix::config::File, branch: &str) -> bool {
+    let mut removed = false;
+    while config
+        .remove_section("branch", Some(branch.into()))
+        .is_some()
+    {
+        removed = true;
+    }
+    removed
 }
 
 /// Drop `branch.<name>.remote` and `.merge` so the branch tracks nothing.
@@ -656,6 +734,49 @@ impl GixRepo {
             .transpose()
     }
 
+    pub(super) fn branch_worktree_impl(&self, name: &str) -> Result<Option<PathBuf>> {
+        validate_ref_like_arg(name, "branch name")?;
+        let holder = self.unique_branch_holder(&self.reopen_repo()?, name)?;
+        Ok(holder.map(|(path, _)| path))
+    }
+
+    /// Every local branch some worktree holds, by its short name.
+    pub(super) fn held_branches(
+        &self,
+        repo: &gix::Repository,
+    ) -> Result<FxHashMap<String, HeldBranch>> {
+        let is_here = |holder: &BranchHolder| {
+            holder.main
+                || matches!(
+                    &holder.worktree,
+                    WorktreeHoldingBranch::Workdir(path) if self.is_own_workdir(path)
+                )
+        };
+        let mut held = FxHashMap::default();
+        for (name, holders) in branch_holders(repo)? {
+            let Some(first) = holders.first() else {
+                continue;
+            };
+            let branch = if holders.iter().any(is_here) {
+                HeldBranch::Here
+            } else {
+                HeldBranch::Linked {
+                    path: match &first.worktree {
+                        WorktreeHoldingBranch::Workdir(path) => {
+                            canonicalize_or_original(path.clone())
+                        }
+                        WorktreeHoldingBranch::Unresolved(git_dir) => git_dir.clone(),
+                    },
+                    locked: first.locked,
+                    in_operation: first.in_operation,
+                    several: holders.len() > 1,
+                }
+            };
+            held.insert(name, branch);
+        }
+        Ok(held)
+    }
+
     pub(super) fn rename_branch_force_impl(&self, old_name: &str, new_name: &str) -> Result<()> {
         validate_ref_like_arg(old_name, "branch name")?;
         validate_ref_like_arg(new_name, "branch name")?;
@@ -773,7 +894,7 @@ impl GixRepo {
         }
     }
 
-    pub(super) fn delete_branch_force_impl(&self, name: &str) -> Result<()> {
+    pub(super) fn delete_unheld_branch(&self, name: &str) -> Result<()> {
         validate_ref_like_arg(name, "branch name")?;
 
         let repo = self.reopen_repo()?;

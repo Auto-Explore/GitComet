@@ -397,7 +397,6 @@ impl PopoverHost {
             | ContextMenuAction::LoadLfsLocks { .. }
             | ContextMenuAction::FetchAll { .. }
             | ContextMenuAction::FetchRemote { .. }
-            | ContextMenuAction::PruneMergedBranches { .. }
             | ContextMenuAction::PruneLocalTags { .. }
             | ContextMenuAction::FetchTags { .. }
             | ContextMenuAction::LoadStashes { .. }
@@ -489,6 +488,7 @@ fn repo_popover_needs_working_tree(kind: &RepoPopoverKind) -> bool {
         }
         RepoPopoverKind::RepositoryModeMenu
         | RepoPopoverKind::DisableBareModeConfirm
+        | RepoPopoverKind::CleanUpBranches
         | RepoPopoverKind::Remote(_)
         | RepoPopoverKind::Worktree(_)
         | RepoPopoverKind::Submodule(

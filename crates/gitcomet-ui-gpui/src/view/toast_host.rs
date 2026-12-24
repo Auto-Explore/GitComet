@@ -396,11 +396,13 @@ impl ToastHost {
         );
     }
 
-    /// A command's success, with the buttons it offers.
+    /// A command's success, with the buttons it offers. It expires unless it
+    /// is to stay `until_closed`.
     pub(super) fn push_success_toast(
         &mut self,
         message: String,
         actions: Vec<ToastAction>,
+        until_closed: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         let kind = components::ToastKind::Success;
@@ -419,7 +421,7 @@ impl ToastHost {
             message,
             actions,
             ToastDismissBehavior::Remove,
-            toast_ttl(kind),
+            toast_ttl(kind).filter(|_| !until_closed),
             cx,
         );
     }

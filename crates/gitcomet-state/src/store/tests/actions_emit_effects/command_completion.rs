@@ -435,17 +435,21 @@ fn repo_operations_emit_effects() {
         })]
     ));
 
-    let prune_branches = reduce(
+    let clean_up_branches = reduce(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::PruneMergedBranches { repo_id: RepoId(1) },
+        Msg::CleanUpBranches {
+            repo_id: RepoId(1),
+            choice: chosen_branches(&[]),
+        },
     );
     assert!(matches!(
-        prune_branches.as_slice(),
-        [Effect::RepoCommand(
-            RepoCommandEffect::PruneMergedBranches { repo_id: RepoId(1) }
-        )]
+        clean_up_branches.as_slice(),
+        [Effect::RepoCommand(RepoCommandEffect::CleanUpBranches {
+            repo_id: RepoId(1),
+            ..
+        })]
     ));
 
     let prune_tags = reduce(
@@ -1769,7 +1773,7 @@ fn feedback_waits_unbounded_until_acknowledged_and_keeps_newer_entries() {
             },
             Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
                 repo_id,
-                command: RepoCommandKind::FetchAll,
+                command: RepoCommandKind::FetchAll { prune: false },
                 result: Err(Error::new(ErrorKind::Backend(format!("offline {ix}")))),
             }),
         ] {
