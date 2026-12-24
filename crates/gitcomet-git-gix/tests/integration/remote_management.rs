@@ -580,17 +580,10 @@ fn delete_remote_branches_keeps_tracking_refs_when_the_batch_deletes_nothing() {
     let hooks = remote_repo.join("hooks");
     fs::create_dir_all(&hooks).expect("create remote hooks dir");
     let hook = hooks.join("pre-receive");
-    fs::write(
+    gitcomet_core::test_support::script::write_executable(
         &hook,
         "#!/bin/sh\necho 'branch deletion is not allowed' >&2\nexit 1\n",
-    )
-    .expect("write pre-receive hook");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))
-            .expect("make pre-receive hook executable");
-    }
+    );
 
     let backend = GixBackend;
     let opened = backend.open(&work_repo).expect("open work repo");

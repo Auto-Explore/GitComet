@@ -166,6 +166,8 @@ fn conflict_resolver_output_scrolls_independently_of_the_columns(cx: &mut gpui::
         .y
     });
 
+    // A wheel notch rather than one row: every step draws a full frame.
+    const STEP: f32 = 100.0;
     // Walk the base column the length of the file. The output must not budge,
     // and the other two columns must track the base exactly.
     let column_max = cx.update(|_window, app| {
@@ -178,9 +180,9 @@ fn conflict_resolver_output_scrolls_independently_of_the_columns(cx: &mut gpui::
         )
         .height
     });
-    let mut row = 0.0f32;
-    while px(row * 20.0) < column_max {
-        let target = point(px(0.0), px(-row * 20.0));
+    let mut top = 0.0f32;
+    while px(top) < column_max {
+        let target = point(px(0.0), px(-top));
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 this.diff_renderer.update(cx, |pane, cx| {
@@ -195,7 +197,7 @@ fn conflict_resolver_output_scrolls_independently_of_the_columns(cx: &mut gpui::
         let snapshot = read_conflict_scroll_snapshot(cx, &view);
         assert!(
             (f32::from(snapshot.output) - f32::from(parked_output)).abs() < 0.5,
-            "scrolling the base column to row {row} moved the resolved output from \
+            "scrolling the base column to {top}px moved the resolved output from \
              {parked_output:?} to {:?}",
             snapshot.output,
         );
@@ -204,7 +206,7 @@ fn conflict_resolver_output_scrolls_independently_of_the_columns(cx: &mut gpui::
                 && (f32::from(snapshot.theirs) - f32::from(snapshot.base)).abs() < 0.5,
             "the aligned columns share one row space and must stay together: {snapshot:?}",
         );
-        row += 1.0;
+        top += STEP;
     }
 
     // And the reverse: scrolling the output leaves the columns alone.
@@ -219,9 +221,9 @@ fn conflict_resolver_output_scrolls_independently_of_the_columns(cx: &mut gpui::
         )
         .height
     });
-    let mut row = 0.0f32;
-    while px(row * 20.0) < output_max {
-        let target = point(px(0.0), px(-row * 20.0));
+    let mut top = 0.0f32;
+    while px(top) < output_max {
+        let target = point(px(0.0), px(-top));
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 this.diff_renderer.update(cx, |pane, cx| {
@@ -236,11 +238,11 @@ fn conflict_resolver_output_scrolls_independently_of_the_columns(cx: &mut gpui::
         let snapshot = read_conflict_scroll_snapshot(cx, &view);
         assert!(
             (f32::from(snapshot.base) - f32::from(parked_columns)).abs() < 0.5,
-            "scrolling the resolved output to row {row} moved the base column from \
+            "scrolling the resolved output to {top}px moved the base column from \
              {parked_columns:?} to {:?}",
             snapshot.base,
         );
-        row += 1.0;
+        top += STEP;
     }
 
     std::fs::remove_dir_all(&workdir).expect("cleanup resolver independence fixture");

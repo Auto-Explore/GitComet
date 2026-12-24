@@ -407,7 +407,7 @@ fn seed_worktree_repo(
         std::env::temp_dir().join("gitcomet-app-test-repo"),
     ));
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
@@ -431,7 +431,7 @@ fn seed_worktree_repo(
 }
 
 #[gpui::test]
-fn review_regression_cold_start_honors_new_window_browser_target_when_workspaces_restore(
+fn cold_start_honors_new_window_browser_target_when_workspaces_restore(
     cx: &mut gpui::TestAppContext,
 ) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
@@ -462,9 +462,7 @@ fn review_regression_cold_start_honors_new_window_browser_target_when_workspaces
 }
 
 #[gpui::test]
-fn review_regression_startup_path_uses_the_last_activated_restored_workspace(
-    cx: &mut gpui::TestAppContext,
-) {
+fn startup_path_uses_the_last_activated_restored_workspace(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let mut older = session::Workspace::new(vec![
         std::env::temp_dir().join("gitcomet-startup-older-workspace"),
@@ -501,9 +499,7 @@ fn review_regression_startup_path_uses_the_last_activated_restored_workspace(
 }
 
 #[gpui::test]
-fn review_regression_startup_routing_does_not_depend_on_native_focus(
-    cx: &mut gpui::TestAppContext,
-) {
+fn startup_routing_does_not_depend_on_native_focus(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let launch = normal_empty_launch_config(None);
@@ -574,9 +570,7 @@ fn review_regression_startup_routing_does_not_depend_on_native_focus(
 }
 
 #[gpui::test]
-fn review_regression_followup_startup_path_is_routed_when_no_workspace_restores(
-    cx: &mut gpui::TestAppContext,
-) {
+fn startup_path_is_routed_when_no_workspace_restores(cx: &mut gpui::TestAppContext) {
     let (opened_tx, opened_rx) = mpsc::channel();
     let backend: Arc<dyn GitBackend> = Arc::new(RecordingOpenBackend { opened: opened_tx });
     let requested = std::env::temp_dir().join("gitcomet-fresh-start-requested-repository");
@@ -598,15 +592,13 @@ fn review_regression_followup_startup_path_is_routed_when_no_workspace_restores(
     );
 
     let opened = opened_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("a fresh launch must dispatch its requested repository");
     assert_eq!(opened, requested);
 }
 
 #[gpui::test]
-fn review_regression_manual_and_picker_opens_use_the_initiating_window(
-    cx: &mut gpui::TestAppContext,
-) {
+fn manual_and_picker_opens_use_the_initiating_window(cx: &mut gpui::TestAppContext) {
     let (opened_tx, opened_rx) = mpsc::channel();
     let backend: Arc<dyn GitBackend> = Arc::new(RecordingOpenBackend { opened: opened_tx });
     let path = std::env::temp_dir().join("gitcomet-app-wide-owned-repository");
@@ -659,7 +651,7 @@ fn review_regression_manual_and_picker_opens_use_the_initiating_window(
 
     assert_eq!(
         opened_rx
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(30))
             .expect("open in the second window"),
         path
     );
@@ -681,9 +673,7 @@ fn review_regression_manual_and_picker_opens_use_the_initiating_window(
 }
 
 #[gpui::test]
-fn review_regression_followup_restoring_multiple_workspaces_runs_startup_hooks_once(
-    cx: &mut gpui::TestAppContext,
-) {
+fn restoring_multiple_workspaces_runs_startup_hooks_once(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let workspaces = (0..3)
         .map(|index| {
@@ -733,7 +723,7 @@ fn review_regression_followup_restoring_multiple_workspaces_runs_startup_hooks_o
 }
 
 #[gpui::test]
-fn pr530_browser_request_handler_closes_its_receiver_on_shutdown(cx: &mut gpui::TestAppContext) {
+fn browser_request_handler_closes_its_receiver_on_shutdown(cx: &mut gpui::TestAppContext) {
     let app = cx.new_app();
     let (requests, received) = smol::channel::unbounded();
     app.update(|app| register_browser_open_request_handler(app, Arc::new(TestBackend), received));
@@ -747,7 +737,7 @@ fn pr530_browser_request_handler_closes_its_receiver_on_shutdown(cx: &mut gpui::
 }
 
 #[gpui::test]
-fn pr530_closing_last_main_window_with_settings_keeps_workspace_restorable(
+fn closing_last_main_window_with_settings_keeps_workspace_restorable(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.update(|app| {
@@ -825,7 +815,7 @@ fn macos_closing_last_window_keeps_its_workspace_for_launch_and_dock(
         || cx.update(reopen_restorable_workspaces),
     );
     assert!(reopened);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         cx.run_until_parked();
         let owner = cx.update(|app| {
@@ -848,9 +838,7 @@ fn macos_closing_last_window_keeps_its_workspace_for_launch_and_dock(
 }
 
 #[gpui::test]
-fn review_regression_restoring_overlapping_workspaces_keeps_both_windows(
-    cx: &mut gpui::TestAppContext,
-) {
+fn restoring_overlapping_workspaces_keeps_both_windows(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let shared = std::env::temp_dir().join("gitcomet-restored-shared");
     let other = std::env::temp_dir().join("gitcomet-restored-other");
@@ -875,7 +863,7 @@ fn review_regression_restoring_overlapping_workspaces_keeps_both_windows(
             })
         },
     );
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         cx.run_until_parked();
         let restored = cx.update(|app| {
@@ -917,7 +905,7 @@ fn review_regression_restoring_overlapping_workspaces_keeps_both_windows(
 }
 
 #[gpui::test]
-fn review_regression_native_picker_keeps_its_initiating_window(cx: &mut gpui::TestAppContext) {
+fn native_picker_keeps_its_initiating_window(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let launch = normal_empty_launch_config(None);
@@ -945,9 +933,7 @@ fn review_regression_native_picker_keeps_its_initiating_window(cx: &mut gpui::Te
 }
 
 #[gpui::test]
-fn review_regression_folder_drop_reuses_only_the_destination_windows_tab(
-    cx: &mut gpui::TestAppContext,
-) {
+fn folder_drop_reuses_only_the_destination_windows_tab(cx: &mut gpui::TestAppContext) {
     let (opened_tx, opened_rx) = mpsc::channel();
     let (result_tx, result_rx) = mpsc::channel();
     let backend: Arc<dyn GitBackend> = Arc::new(ControlledOpenBackend {
@@ -977,7 +963,7 @@ fn review_regression_folder_drop_reuses_only_the_destination_windows_tab(
         cx.run_until_parked();
     }
     assert_eq!(
-        opened_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        opened_rx.recv_timeout(Duration::from_secs(30)).unwrap(),
         path
     );
     assert_eq!(store.snapshot().repos.len(), 1);
@@ -992,7 +978,7 @@ fn review_regression_folder_drop_reuses_only_the_destination_windows_tab(
         );
     });
     result_tx.send(true).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         second
             .update(cx, |view, _, cx| {
@@ -1032,9 +1018,7 @@ fn review_regression_folder_drop_reuses_only_the_destination_windows_tab(
 }
 
 #[gpui::test]
-fn review_regression_forwarded_open_falls_back_to_the_last_focused_normal_window(
-    cx: &mut gpui::TestAppContext,
-) {
+fn forwarded_open_falls_back_to_the_last_focused_normal_window(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
 
@@ -1079,9 +1063,7 @@ fn review_regression_forwarded_open_falls_back_to_the_last_focused_normal_window
 }
 
 #[gpui::test]
-fn review_regression_recovering_a_saved_workspace_keeps_overlapping_repositories(
-    cx: &mut gpui::TestAppContext,
-) {
+fn recovering_a_saved_workspace_keeps_overlapping_repositories(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let duplicate_path = std::env::temp_dir().join("gitcomet-app-test-repo");
     let mut saved = session::Workspace::new(vec![duplicate_path.clone()]);
@@ -1130,9 +1112,7 @@ fn review_regression_recovering_a_saved_workspace_keeps_overlapping_repositories
 }
 
 #[gpui::test]
-fn review_regression_move_to_a_saved_workspace_with_the_same_repository(
-    cx: &mut gpui::TestAppContext,
-) {
+fn move_to_a_saved_workspace_with_the_same_repository(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let path = std::env::temp_dir().join("gitcomet-app-test-repo");
     let mut saved = session::Workspace::new(vec![path.clone()]);
@@ -1193,9 +1173,7 @@ fn review_regression_move_to_a_saved_workspace_with_the_same_repository(
 /// workspace restorable; closing one of several windows still hides it.
 #[cfg(not(target_os = "macos"))]
 #[gpui::test]
-fn review_regression_closing_the_last_window_keeps_its_workspace_restorable(
-    cx: &mut gpui::TestAppContext,
-) {
+fn closing_the_last_window_keeps_its_workspace_restorable(cx: &mut gpui::TestAppContext) {
     let first = cx.add_window(|_, _| gpui::Empty);
     let last = cx.add_window(|_, _| gpui::Empty);
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
@@ -1234,7 +1212,7 @@ fn review_regression_closing_the_last_window_keeps_its_workspace_restorable(
 /// A stale registry entry must not prevent reopening a distinct workspace,
 /// even when that workspace contains the same repository as the source.
 #[gpui::test]
-fn review_regression_move_noop_check_ignores_closed_windows(cx: &mut gpui::TestAppContext) {
+fn move_noop_check_ignores_closed_windows(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let path = std::env::temp_dir().join("gitcomet-app-test-repo");
     let mut saved = session::Workspace::new(vec![path.clone()]);
@@ -1286,9 +1264,7 @@ fn review_regression_move_noop_check_ignores_closed_windows(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
-fn review_regression_forwarded_opens_activate_the_application_after_routing(
-    cx: &mut gpui::TestAppContext,
-) {
+fn forwarded_opens_activate_the_application_after_routing(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     cx.update(|app| {
         crate::workspaces::initialize_for_test(app, Vec::new());
@@ -1414,11 +1390,11 @@ fn check_provisional_drop_window_locality(cx: &mut gpui::TestAppContext, succeed
         if validating {
             assert_eq!(
                 opened_rx
-                    .recv_timeout(Duration::from_secs(3))
+                    .recv_timeout(Duration::from_secs(30))
                     .expect("start validation"),
                 dropped
             );
-            let deadline = Instant::now() + Duration::from_secs(3);
+            let deadline = Instant::now() + Duration::from_secs(30);
             loop {
                 let snapshot = store.snapshot();
                 if snapshot
@@ -1546,7 +1522,7 @@ fn check_provisional_drop_window_locality(cx: &mut gpui::TestAppContext, succeed
     }
 
     result_tx.send(succeeds).expect("finish validation");
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let snapshot = store.snapshot();
         let finished = if succeeds {
@@ -1597,23 +1573,17 @@ fn check_provisional_drop_window_locality(cx: &mut gpui::TestAppContext, succeed
 }
 
 #[gpui::test]
-fn review_regression_provisional_drop_stays_window_local_until_validation_succeeds(
-    cx: &mut gpui::TestAppContext,
-) {
+fn provisional_drop_stays_window_local_until_validation_succeeds(cx: &mut gpui::TestAppContext) {
     check_provisional_drop_window_locality(cx, true);
 }
 
 #[gpui::test]
-fn review_regression_failed_provisional_drop_does_not_remove_another_windows_copy(
-    cx: &mut gpui::TestAppContext,
-) {
+fn failed_provisional_drop_does_not_remove_another_windows_copy(cx: &mut gpui::TestAppContext) {
     check_provisional_drop_window_locality(cx, false);
 }
 
 #[gpui::test]
-fn review_regression_pending_new_window_opens_allow_the_same_repository(
-    cx: &mut gpui::TestAppContext,
-) {
+fn pending_new_window_opens_allow_the_same_repository(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let path = std::env::temp_dir().join("gitcomet-pending-new-window-owner");
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
@@ -1644,7 +1614,7 @@ fn review_regression_pending_new_window_opens_allow_the_same_repository(
 }
 
 #[gpui::test]
-fn review_regression_confirmed_failed_open_releases_pending_path(cx: &mut gpui::TestAppContext) {
+fn failed_open_releases_pending_path(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(NotARepositoryBackend);
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
@@ -1675,7 +1645,7 @@ fn review_regression_confirmed_failed_open_releases_pending_path(cx: &mut gpui::
         );
     });
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
@@ -1703,9 +1673,7 @@ fn review_regression_confirmed_failed_open_releases_pending_path(cx: &mut gpui::
 }
 
 #[gpui::test]
-fn review_regression_confirmed_existing_window_open_waits_for_git_recovery(
-    cx: &mut gpui::TestAppContext,
-) {
+fn existing_window_open_waits_for_git_recovery(cx: &mut gpui::TestAppContext) {
     use gitcomet_core::process::{
         GitExecutableAvailability, GitExecutablePreference, GitRuntimeState,
     };
@@ -1754,7 +1722,7 @@ fn review_regression_confirmed_existing_window_open_waits_for_git_recovery(
         },
     }));
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
@@ -1788,9 +1756,7 @@ fn review_regression_confirmed_existing_window_open_waits_for_git_recovery(
 }
 
 #[gpui::test]
-fn review_regression_lifecycle_cold_start_activates_a_requested_inactive_saved_tab(
-    cx: &mut gpui::TestAppContext,
-) {
+fn cold_start_activates_a_requested_inactive_saved_tab(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let initially_active = std::env::temp_dir().join("gitcomet-cold-start-initially-active");
     let requested = std::env::temp_dir().join("gitcomet-cold-start-requested-inactive");
@@ -1840,7 +1806,7 @@ fn review_regression_lifecycle_cold_start_activates_a_requested_inactive_saved_t
     let mut window_cx = gpui::VisualTestContext::from_window(window.into(), cx);
     crate::view::test_support::drain_store_worker(&view, &mut window_cx);
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let active = loop {
         cx.update(|app| {
             for entry in gitcomet_window_entries(app) {
@@ -1878,9 +1844,7 @@ fn review_regression_lifecycle_cold_start_activates_a_requested_inactive_saved_t
 }
 
 #[gpui::test]
-fn review_regression_closing_immediately_flushes_the_current_workspace_layout(
-    cx: &mut gpui::TestAppContext,
-) {
+fn closing_immediately_flushes_the_current_workspace_layout(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     cx.update(|app| {
         crate::workspaces::initialize_for_test(app, Vec::new());
@@ -1924,7 +1888,7 @@ fn review_regression_closing_immediately_flushes_the_current_workspace_layout(
 }
 
 #[gpui::test]
-fn review_regression_colliding_restored_window_frames_are_cascaded(cx: &mut gpui::TestAppContext) {
+fn colliding_restored_window_frames_are_cascaded(cx: &mut gpui::TestAppContext) {
     let placement = session::PortableWindowPlacement {
         normal_frame: Some(session::SavedWindowFrame {
             x: 120,
@@ -3420,7 +3384,7 @@ fn deleting_a_workspace_closes_its_window_when_another_window_remains(
     let alpha_id = alpha.id;
     let (view, cx, window_id) = empty_window_for_adoption(cx, vec![alpha.clone()]);
     cx.update(|_window, app| view.update(app, |view, cx| view.adopt_workspace(alpha, cx)));
-    cx.run_until_parked();
+    crate::view::test_support::drain_store_worker(&view, cx);
     cx.cx.update(open_new_empty_window);
     cx.run_until_parked();
     let other = cx.cx.update(|app| {
@@ -3471,8 +3435,9 @@ fn deleting_the_last_windows_workspace_returns_it_to_home(cx: &mut gpui::TestApp
     cx.cx
         .update(|app| crate::workspaces::set_workspace_name(app, workspace_id, "Alpha"));
 
+    crate::view::test_support::drain_store_worker(&view, cx);
     cx.cx.update(|app| delete_workspace(app, workspace_id));
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         cx.update(|window, app| {
             view.update(app, |view, cx| {
@@ -3571,7 +3536,7 @@ fn moving_the_last_repository_out_of_a_customized_workspace_keeps_the_window(
         });
     });
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         cx.cx.update(|app| {
             for entry in gitcomet_window_entries(app) {
@@ -3648,7 +3613,7 @@ fn moving_the_only_repository_to_a_new_window_closes_the_source(cx: &mut gpui::T
         });
     });
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         cx.cx.update(|app| {
             for entry in gitcomet_window_entries(app) {
@@ -3693,9 +3658,7 @@ fn moving_the_only_repository_to_a_new_window_closes_the_source(cx: &mut gpui::T
 }
 
 #[gpui::test]
-fn review_regression_confirmed_final_tab_move_reserves_durable_target_first(
-    cx: &mut gpui::TestAppContext,
-) {
+fn final_tab_move_reserves_durable_target_first(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
@@ -3863,7 +3826,7 @@ fn ctrl_tab_shortcuts_cycle_repository_tabs_in_the_main_window(cx: &mut gpui::Te
         active_repo: repos.first().cloned(),
     });
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let repo_ids = loop {
         cx.update(|window, app| {
             view.update(app, |this, cx| {

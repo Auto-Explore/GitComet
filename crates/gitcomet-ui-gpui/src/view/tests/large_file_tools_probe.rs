@@ -339,7 +339,7 @@ fn large_file_probe_window_close_cancels_even_while_view_is_retained(
     });
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(2))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     assert_eq!(
         store.snapshot().large_file_tools,
@@ -359,7 +359,7 @@ fn large_file_probe_drop_cancels_the_owned_request(cx: &mut gpui::TestAppContext
     ));
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(2))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     let window = cx.add_window(|window, cx| GitCometView::new(store, events, None, window, cx));
     cx.update_window(window.into(), |_, window, cx| {

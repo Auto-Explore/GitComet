@@ -141,6 +141,15 @@ fn ran(fixture: &Fixture, cx: &mut gpui::VisualTestContext) -> Vec<String> {
     fixture.tracking.actions()
 }
 
+/// The repository is told to do exactly `action`. The store hands it to a
+/// worker, which can still be about to start once the store itself is idle.
+#[track_caller]
+fn assert_runs(fixture: &Fixture, action: &str, cx: &mut gpui::VisualTestContext) {
+    crate::view::test_support::drain_store_worker(&fixture.view, cx);
+    super::branch::wait_until(action, || !fixture.tracking.actions().is_empty());
+    assert_eq!(ran(fixture, cx), [action]);
+}
+
 fn toasts(
     fixture: &Fixture,
     cx: &mut gpui::VisualTestContext,
@@ -173,7 +182,7 @@ fn a_confirmed_abort_runs_at_once_when_no_extension_hooks_it(cx: &mut gpui::Test
     click(cx, "merge_abort_go");
 
     assert!(!is_open(&fixture.view, cx));
-    assert_eq!(ran(&fixture, cx), ["merge-abort"]);
+    assert_runs(&fixture, "merge-abort", cx);
 }
 
 #[gpui::test]
@@ -186,7 +195,7 @@ fn a_confirmed_sequencer_abort_aborts_the_sequencer(cx: &mut gpui::TestAppContex
     open_abort_confirmation(&fixture, cx);
     click(cx, "cherry_pick_abort_go");
 
-    assert_eq!(ran(&fixture, cx), ["sequencer-abort"]);
+    assert_runs(&fixture, "sequencer-abort", cx);
 }
 
 #[gpui::test]
@@ -208,7 +217,7 @@ fn the_confirmation_waits_for_the_hooks_task_then_aborts_and_closes(cx: &mut gpu
 
     work_stops(cx);
     assert!(!is_open(&fixture.view, cx));
-    assert_eq!(ran(&fixture, cx), ["merge-abort"]);
+    assert_runs(&fixture, "merge-abort", cx);
 }
 
 #[gpui::test]
@@ -228,7 +237,7 @@ fn the_abort_runs_once_the_wait_bound_passes_though_the_work_has_not_stopped(
         .advance_clock(std::time::Duration::from_millis(1));
     cx.run_until_parked();
     assert!(!is_open(&fixture.view, cx));
-    assert_eq!(ran(&fixture, cx), ["merge-abort"]);
+    assert_runs(&fixture, "merge-abort", cx);
 }
 
 #[gpui::test]
@@ -238,7 +247,7 @@ fn a_hooks_task_runs_to_its_end_after_the_wait_bound_gave_up_on_it(cx: &mut gpui
     click(cx, "merge_abort_go");
     cx.executor().advance_clock(ABORT_HOOK_WAIT);
     cx.run_until_parked();
-    assert_eq!(ran(&fixture, cx), ["merge-abort"]);
+    assert_runs(&fixture, "merge-abort", cx);
     assert_eq!(FINISHED.get(), 0);
 
     work_stops(cx);
@@ -286,7 +295,7 @@ fn cancelling_the_waiting_confirmation_cancels_the_abort_and_a_new_one_asks_agai
     click(cx, "merge_abort_go");
     assert_eq!(hook_calls().len(), 2);
     work_stops(cx);
-    assert_eq!(ran(&fixture, cx), ["merge-abort"]);
+    assert_runs(&fixture, "merge-abort", cx);
 }
 
 #[gpui::test]

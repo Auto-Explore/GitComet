@@ -32,9 +32,9 @@ impl RepoActivationCallCounts {
         )
     }
 
-    fn has_activation_refresh_calls(&self) -> bool {
+    fn has_every_activation_refresh_call(&self) -> bool {
         let (status, log, branches, remote_branches) = self.refresh_call_counts();
-        status > 0 || log > 0 || branches > 0 || remote_branches > 0
+        status > 0 && log > 0 && branches > 0 && remote_branches > 0
     }
 }
 
@@ -315,7 +315,7 @@ fn active_ready_repo_state(repo_id: RepoId, workdir: PathBuf) -> AppState {
 }
 
 fn wait_for_monitor_failure_count(kind: monitor_impl::MonitorFailureKind, expected_at_least: u64) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let count = monitor_impl::monitor_failure_count(kind);
         if count >= expected_at_least {
@@ -330,9 +330,9 @@ fn wait_for_monitor_failure_count(kind: monitor_impl::MonitorFailureKind, expect
 }
 
 fn wait_for_activation_refresh_calls(calls: &RepoActivationCallCounts) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
-        if calls.has_activation_refresh_calls() {
+        if calls.has_every_activation_refresh_call() {
             return;
         }
         assert!(
@@ -626,7 +626,7 @@ fn repo_monitor_manager_reports_running_enabled_monitors() {
         .send(())
         .expect("test monitor release signal should send");
     exited_rx
-        .recv_timeout(std::time::Duration::from_secs(1))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .expect("test monitor thread should exit after release");
 }
 
@@ -1018,14 +1018,10 @@ fn repo_monitor_stop_does_not_wait_for_monitor_thread_to_exit() {
     let monitor_enabled =
         monitors.insert_blocked_monitor_for_test(RepoId(7), release_rx, exited_tx);
 
-    let started = std::time::Instant::now();
+    // The monitor thread stays blocked until the release below, so a stop
+    // that joined it would never return. No wall-clock bound is needed.
     monitors.stop(RepoId(7));
-    let elapsed = started.elapsed();
 
-    assert!(
-        elapsed < std::time::Duration::from_millis(100),
-        "repo monitor stop waited for async join: {elapsed:?}"
-    );
     assert!(!monitor_enabled.load(std::sync::atomic::Ordering::Relaxed));
     assert!(
         exited_rx.try_recv().is_err(),
@@ -1036,7 +1032,7 @@ fn repo_monitor_stop_does_not_wait_for_monitor_thread_to_exit() {
         .send(())
         .expect("test monitor release signal should send");
     exited_rx
-        .recv_timeout(std::time::Duration::from_secs(1))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .expect("test monitor thread should exit after release");
 }
 
@@ -1081,7 +1077,8 @@ fn reducer_effect_handling_does_not_wait_for_stopped_repo_monitor() {
     let (exited_tx, exited_rx) = std::sync::mpsc::channel();
     repo_monitors.insert_blocked_monitor_for_test(old_repo_id, release_rx, exited_tx);
 
-    let started = std::time::Instant::now();
+    // The monitor thread stays blocked until the release below, so effect
+    // handling that joined it would never return. No wall-clock bound is needed.
     super::super::WorkerLoopContext {
         dispatch_epoch: None,
         commit_identity: &crate::store::EMPTY_TEST_COMMIT_IDENTITY,
@@ -1112,18 +1109,16 @@ fn reducer_effect_handling_does_not_wait_for_stopped_repo_monitor() {
         auto_fetch_inputs: &mut None,
     }
     .handle_effects(&mut repos, std::iter::empty::<Effect>());
-    let elapsed = started.elapsed();
-
     assert!(
-        elapsed < std::time::Duration::from_millis(100),
-        "effect handling waited for monitor join: {elapsed:?}"
+        exited_rx.try_recv().is_err(),
+        "monitor thread should still be blocked until the test releases it"
     );
 
     release_tx
         .send(())
         .expect("test monitor release signal should send");
     exited_rx
-        .recv_timeout(std::time::Duration::from_secs(1))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .expect("test monitor thread should exit after release");
 }
 
@@ -1419,7 +1414,7 @@ fn repo_monitor_manager_reports_unchanged_since_inactive_once() {
         .send(())
         .expect("test monitor release signal should send");
     exited_rx
-        .recv_timeout(std::time::Duration::from_secs(1))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .expect("test monitor thread should exit after release");
 }
 
@@ -1438,10 +1433,10 @@ fn repo_monitor_manager_never_reuses_a_dead_monitor() {
         .send(())
         .expect("test monitor release signal should send");
     exited_rx
-        .recv_timeout(std::time::Duration::from_secs(1))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .expect("test monitor thread should exit after release");
     // The exit signal precedes the thread's end by a few instructions.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         monitors.mark_inactive(RepoId(7));
         if !monitors.unchanged_since_inactive(RepoId(7)) {

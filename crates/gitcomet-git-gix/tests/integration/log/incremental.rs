@@ -251,7 +251,16 @@ fn next(state: &mut u64) -> u64 {
 /// `git log --date-order` is the oracle after each change.
 #[test]
 fn an_index_kept_across_random_changes_matches_git_after_each() {
-    for seed in 1..=6u64 {
+    random_changes_match_git(1..=3);
+}
+
+#[test]
+fn an_index_kept_across_more_random_changes_matches_git_after_each() {
+    random_changes_match_git(4..=6);
+}
+
+fn random_changes_match_git(seeds: std::ops::RangeInclusive<u64>) {
+    for seed in seeds {
         let mut rng = seed;
         let mut fixture = Fixture::new();
         // Even times move forward; odd times are free for commits dated back.

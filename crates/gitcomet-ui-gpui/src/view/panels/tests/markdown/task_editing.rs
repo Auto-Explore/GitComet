@@ -77,7 +77,7 @@ fn toggling_a_task_invalidates_the_file_preview(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
 
     let saved_path = fixture.workdir.join("docs/preview.md");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let saved = {
             // Saves briefly park the original before installing the new file.

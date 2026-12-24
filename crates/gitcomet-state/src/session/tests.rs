@@ -279,7 +279,7 @@ fn assert_session_writer_waits_for_shared_lock(
     });
 
     started_rx
-        .recv_timeout(std::time::Duration::from_secs(1))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .expect("writer thread started");
     assert!(
         done_rx

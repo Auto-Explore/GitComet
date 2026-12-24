@@ -13,6 +13,7 @@
 //! are therefore written once, before parser threads exist, rather than being
 //! swapped underneath concurrent C reads.
 
+use std::alloc::{GlobalAlloc, Layout};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Mutex, Once};
@@ -158,6 +159,60 @@ pub fn measure_allocations<T>(f: impl FnOnce() -> T) -> (T, AllocMetrics) {
     std::hint::black_box(&value);
     let after = current_metrics();
     (value, after.delta_since(before))
+}
+
+/// A global allocator for test binaries that counts only while
+/// [`measure_allocations`] runs. With counters that are always on, every thread
+/// of a parallel test run would write to them on every allocation.
+#[derive(Debug)]
+pub struct MeasuredAllocator<A> {
+    inner: A,
+    counters: AllocCounters,
+}
+
+impl<A> MeasuredAllocator<A> {
+    pub const fn new(inner: A) -> Self {
+        Self {
+            inner,
+            counters: AllocCounters::new(),
+        }
+    }
+
+    pub fn stats(&self) -> AllocMetrics {
+        self.counters.snapshot()
+    }
+}
+
+// SAFETY: every call goes to `inner` unchanged. Counting neither allocates nor
+// touches the block.
+unsafe impl<A: GlobalAlloc> GlobalAlloc for &MeasuredAllocator<A> {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if measurement_enabled() {
+            self.counters.record_alloc(layout.size());
+        }
+        unsafe { self.inner.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        if measurement_enabled() {
+            self.counters.record_alloc(layout.size());
+        }
+        unsafe { self.inner.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if measurement_enabled() {
+            self.counters.record_realloc(layout.size(), new_size);
+        }
+        unsafe { self.inner.realloc(ptr, layout, new_size) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        if measurement_enabled() {
+            self.counters.record_dealloc(layout.size());
+        }
+        unsafe { self.inner.dealloc(ptr, layout) }
+    }
 }
 
 #[derive(Debug)]
@@ -401,6 +456,43 @@ mod tests {
             HOOK_INSTALL_COUNT.load(Ordering::SeqCst),
             1,
             "all runtime installer calls must resolve through the constructor's one hook write"
+        );
+    }
+
+    #[test]
+    fn measured_allocator_counts_only_during_a_measurement() {
+        let allocator = MeasuredAllocator::new(std::alloc::System);
+        let use_allocator = || {
+            let layout = Layout::from_size_align(64, 8).unwrap();
+            unsafe {
+                let block = (&allocator).alloc(layout);
+                let block = (&allocator).realloc(block, layout, 96);
+                (&allocator).dealloc(block, Layout::from_size_align(96, 8).unwrap());
+                let zeroed = (&allocator).alloc_zeroed(layout);
+                assert_eq!(*zeroed, 0);
+                (&allocator).dealloc(zeroed, layout);
+            }
+        };
+
+        {
+            // Keeps other tests from measuring at the same time.
+            let _lock = MEASUREMENT_LOCK.lock().unwrap();
+            use_allocator();
+        }
+        assert!(allocator.stats().is_zero());
+
+        measure_allocations(use_allocator);
+        assert_eq!(
+            allocator.stats(),
+            AllocMetrics {
+                alloc_ops: 2,
+                dealloc_ops: 2,
+                realloc_ops: 1,
+                alloc_bytes: 160,
+                dealloc_bytes: 160,
+                realloc_bytes_delta: 32,
+                net_alloc_bytes: 0,
+            }
         );
     }
 

@@ -519,7 +519,8 @@ fn opening_start_asks_for_the_facts_of_its_start_point(cx: &mut gpui::TestAppCon
             })
         })
     };
-    for _ in 0..300 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         cx.run_until_parked();
         if asked(cx) {
             return;

@@ -179,8 +179,17 @@ fn scroll_to_second(cx: &mut VisualTestContext, view: &Entity<GitCometView>, int
     });
     redraw(cx);
     settle(view, cx);
-    let (top, second) = wait_for_stream(cx, view);
-    assert_eq!(top - second, into);
+    wait_for_place(cx, view, into);
+}
+
+/// Waits until the window shows the second file from `into` below its heading.
+/// Back shows the heading first, and the place in the file once its rows are
+/// measured.
+fn wait_for_place(cx: &mut VisualTestContext, view: &Entity<GitCometView>, into: Pixels) {
+    let store = cx.update(|_, app| view.read(app).store.clone());
+    draw_until(cx, view, &store, "the place in the second file", |cx| {
+        stream_position(cx, view).is_some_and(|(top, second)| top - second == into)
+    });
 }
 
 #[gpui::test]
@@ -198,8 +207,7 @@ fn returning_from_edit_finds_the_same_line_in_the_loaded_stream(cx: &mut TestApp
     );
     assert!(cx.update(|_, app| view.read(app).active_repo().unwrap().diff_state.edit_mode));
     step(&view, cx, false);
-    let (top, second) = wait_for_stream(cx, &view);
-    assert_eq!(top - second, into);
+    wait_for_place(cx, &view, into);
 }
 
 #[gpui::test]
@@ -281,6 +289,10 @@ fn back_with_stream_enabled_resolves_the_source_line_in_the_new_layout(cx: &mut 
     });
     settle(&view, cx);
     step(&view, cx, false);
+    let store = cx.update(|_, app| view.read(app).store.clone());
+    draw_until(cx, &view, &store, "the place in the first file", |cx| {
+        stream_position(cx, &view).is_some_and(|(top, _)| top > px(0.))
+    });
     let (top, _) = wait_for_stream(cx, &view);
     let row = (top / pitch).floor() as usize;
     cx.update(|_, app| {
@@ -367,8 +379,7 @@ fn exit_editing_resumes_the_stream_without_a_history_command(cx: &mut TestAppCon
         },
     );
     dispatch(&view, cx, Msg::ExitDiffEditMode { repo_id: REPO });
-    let (top, second) = wait_for_stream(cx, &view);
-    assert_eq!(top - second, into);
+    wait_for_place(cx, &view, into);
 }
 
 #[gpui::test]
@@ -456,20 +467,22 @@ fn preview_search_reveals_its_match_after_back(cx: &mut TestAppContext) {
             .base_handle
             .clone()
     });
-    let wait = |cx: &mut VisualTestContext| {
+    let wait = |cx: &mut VisualTestContext, y: Pixels| {
         draw_until(cx, &view, &store, "long file preview", |cx| {
-            cx.update(|_, app| renderer.read(app).is_file_preview_active())
-                && scroll.max_offset().y > px(5000.)
+            cx.update(|_, app| {
+                let pane = renderer.read(app);
+                pane.is_file_preview_active() && matches!(pane.worktree_preview, Loadable::Ready(_))
+            }) && scroll.max_offset().y > px(5000.)
+                && scroll.offset().y == y
         });
     };
-    wait(cx);
+    wait(cx, px(0.));
     scroll.set_offset(point(px(0.), px(-1247.)));
     redraw(cx);
     select(cx, &view, "b.rs");
     wait_for_file(cx, &view, "b.rs");
     step(&view, cx, false);
-    wait(cx);
-    assert_eq!(scroll.offset().y, px(-1247.));
+    wait(cx, px(-1247.));
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             pane.diff_search_active = true;
@@ -563,8 +576,7 @@ fn forward_keeps_a_stream_position_when_the_latest_viewed_report_is_unpublished(
     step(&view, cx, false);
     assert_eq!(selected(&store.snapshot()), None);
     step(&view, cx, true);
-    let (top, second) = wait_for_stream(cx, &view);
-    assert_eq!(top - second, into);
+    wait_for_place(cx, &view, into);
 }
 
 #[gpui::test]

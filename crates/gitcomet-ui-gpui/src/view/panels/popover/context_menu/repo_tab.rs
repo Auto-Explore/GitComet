@@ -589,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn review_regression_move_entries_wait_for_external_drop_validation() {
+    fn move_entries_wait_for_external_drop_validation() {
         use gitcomet_core::services::{GitBackend, GitRepository};
         use std::sync::{Arc, Mutex, mpsc};
         use std::time::{Duration, Instant};
@@ -619,7 +619,7 @@ mod tests {
             release: Mutex::new(wait),
         }));
         store.dispatch(Msg::OpenRepoFromExternalDrop(workdir.clone()));
-        started.recv_timeout(Duration::from_secs(3)).unwrap();
+        started.recv_timeout(Duration::from_secs(30)).unwrap();
         let provisional = store.snapshot();
         let repo_id = provisional.repos[0].id;
         let mut target = session::Workspace::new(Vec::new());
@@ -645,7 +645,7 @@ mod tests {
         };
         check(&provisional, true);
         release.send(()).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let state = store.snapshot();
             if !state.repos[0].is_provisional_external_drop_open() {

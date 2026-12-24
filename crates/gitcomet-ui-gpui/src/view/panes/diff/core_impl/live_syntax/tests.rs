@@ -66,7 +66,7 @@ fn a_completed_chunk_wakes_the_waiting_drain_without_a_timer() {
         Some(PreparedSyntaxLineTokensRequest::Pending)
     );
     sends
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .expect("the chunk completes");
     assert!(
         wakes.0.load(Ordering::SeqCst) >= 1,

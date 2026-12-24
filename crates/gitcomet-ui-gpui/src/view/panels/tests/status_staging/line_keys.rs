@@ -70,7 +70,7 @@ fn wait_for_stage_advance(
     case: &str,
 ) {
     let diff = diff_renderer(cx, view);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         wait_for(cx, view, store, case, |repo| {
             !repo.diff_state.diff_reload_in_flight && repo.local_actions_in_flight == 0

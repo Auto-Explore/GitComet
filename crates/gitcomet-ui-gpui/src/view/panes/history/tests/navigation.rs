@@ -791,7 +791,7 @@ impl NavigationFixture {
     fn settled_selection(&self, cx: &mut gpui::VisualTestContext) -> Option<CommitId> {
         self.store
             .barrier_for_test()
-            .recv_timeout(Duration::from_secs(2))
+            .recv_timeout(Duration::from_secs(30))
             .unwrap();
         sync_view_with_store(cx, &self.root);
         self.selected()
@@ -1891,7 +1891,7 @@ fn wait_for_older_page(cx: &mut gpui::VisualTestContext, fixture: &NavigationFix
     fixture
         .store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(2))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
 }
 

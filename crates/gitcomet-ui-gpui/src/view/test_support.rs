@@ -24,12 +24,17 @@ pub(in crate::view) fn terminal_instance(
 }
 
 impl GitCometView {
+    /// Opens a window and lets its store finish the startup work, so that a
+    /// test can close it: see [`drain_store_worker`].
     pub(crate) fn open_test_window(
         cx: &mut gpui::TestAppContext,
         store: AppStore,
         events: smol::channel::Receiver<StoreEvent>,
     ) -> (Entity<Self>, &mut gpui::VisualTestContext) {
-        cx.add_window_view(|window, cx| Self::new(store, events, None, window, cx))
+        let (view, cx) =
+            cx.add_window_view(|window, cx| Self::new(store, events, None, window, cx));
+        drain_store_worker(&view, cx);
+        (view, cx)
     }
 }
 
@@ -163,7 +168,7 @@ fn fixture_repository_survives_refresh_after_its_lifetime_changes() {
     });
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     let retained = store
         .repository(repo_id, lifetime)
@@ -443,37 +448,45 @@ pub(crate) fn scheduled_frames_show(
     cx.debug_bounds(selector).is_some()
 }
 
-/// Blocks until the store worker has reduced every message dispatched so far.
+/// Blocks until the store worker has reduced every message dispatched so far,
+/// and those it sent itself while handling their effects, such as the failure
+/// of an action whose repository has no backend.
 ///
 /// GPUI's test executor does not drive the worker thread, so a snapshot read
 /// right after a dispatch may predate it. A plain message sent now is reduced
 /// strictly after everything already queued (only control messages overtake,
 /// and only internal ones), so its acknowledgment covers every earlier
-/// dispatch without changing preferences.
-/// Messages the worker itself sends while handling a command's effects can
-/// still land later; wait on their own state when a test depends on them.
+/// dispatch without changing preferences. The worker's own messages were
+/// queued by then, so a second one covers them.
+/// What a task on another thread sends can still land later; wait on its own
+/// state when a test depends on it.
+///
+/// Call this before a test closes a window, deletes its workspace or quits.
+/// The app puts that off while the store is busy, and tries again on GPUI's
+/// clock, which stands still in tests.
 pub(crate) fn drain_store_worker(
     view: &gpui::Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
 ) {
     let store = cx.update(|_window, app| view.read(app).store.clone());
-    let barrier = store.barrier_for_test();
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    loop {
-        redraw(cx);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    for _ in 0..2 {
         cx.run_until_parked();
-        match barrier.try_recv() {
-            Ok(_) => return,
-            Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                panic!("store worker stopped before its barrier")
+        let barrier = store.barrier_for_test();
+        loop {
+            match barrier.recv_timeout(Duration::from_millis(10)) {
+                Ok(_) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!("store worker stopped before its barrier")
+                }
             }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the store worker did not acknowledge its barrier"
+            );
+            cx.run_until_parked();
         }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the store worker did not acknowledge its barrier"
-        );
-        std::thread::sleep(Duration::from_millis(10));
     }
 }
 

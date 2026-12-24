@@ -590,7 +590,7 @@ fn debug_selector(prefix: &str, ix: usize) -> &'static str {
 }
 
 fn wait_for_repo_count(store: &AppStore, expected: usize) -> Arc<gitcomet_state::model::AppState> {
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let state = store.snapshot();
         if state.repos.len() == expected {
@@ -607,7 +607,7 @@ fn wait_for_repo_count(store: &AppStore, expected: usize) -> Arc<gitcomet_state:
 }
 
 fn wait_for_repo_open(store: &AppStore, repo_id: RepoId) {
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let state = store.snapshot();
         if state
@@ -633,7 +633,7 @@ fn wait_for_sidebar_loads_to_settle(
     view: &gpui::Entity<crate::view::GitCometView>,
     repo_id: RepoId,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         sync_view_for_tests(cx, view);
 
@@ -682,7 +682,7 @@ fn publish_worktrees_for_test(store: &AppStore, repo_id: RepoId, worktrees: Vec<
 }
 
 fn wait_until(description: &str, ready: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if ready() {
             return;
@@ -702,7 +702,7 @@ fn seed_worktree_repo(
 ) {
     store.dispatch(Msg::OpenRepo(path));
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
@@ -751,7 +751,7 @@ fn wait_for_debug_index(
     prefix: &str,
     max_ix: usize,
 ) -> usize {
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         sync_view_for_tests(cx, view);
 
@@ -827,7 +827,7 @@ fn restore_session_and_draw(
         .map(repo_tab_selector)
         .collect::<Vec<_>>();
 
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         sync_view_for_tests(cx, &view);
 

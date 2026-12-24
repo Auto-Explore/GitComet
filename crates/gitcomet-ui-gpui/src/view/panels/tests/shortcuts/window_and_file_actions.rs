@@ -1336,88 +1336,96 @@ fn ctrl_shortcuts_do_not_crash_without_diff_target(cx: &mut gpui::TestAppContext
     );
 }
 
+/// The Open in Code Editor command starts the configured editor on the active
+/// repository's folder.
+#[cfg(unix)]
 #[gpui::test]
-fn ctrl_e_opens_file_in_code_editor(cx: &mut gpui::TestAppContext) {
+fn open_in_code_editor_launches_the_configured_editor_on_the_repository(
+    cx: &mut gpui::TestAppContext,
+) {
     let _external_editor_guard = crate::external_editor::configured_setting_override_test_guard();
+    let dir = crate::test_support::canonical_tempdir();
+    let workdir = dir.path().join("repo");
+    std::fs::create_dir(&workdir).expect("should create the repository folder");
+    // The stand-in editor records the path it was started on. It is a shell
+    // one-liner rather than a script file, which a concurrent fork could keep
+    // open for writing while it is executed.
+    let opened = dir.path().join("opened");
     crate::external_editor::set_configured_setting_override(Some(
         gitcomet_state::session::ExternalCodeEditorSetting::Custom {
-            executable: std::path::PathBuf::from("/usr/bin/true"),
-            arguments: None,
+            executable: std::path::PathBuf::from("/bin/sh"),
+            arguments: Some(format!(
+                r#"-c 'printf %s "$1" > "$0.tmp" && mv "$0.tmp" "$0"' "{}""#,
+                opened.display()
+            )),
         },
     ));
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
-
-    let repo_id = RepoId(70620);
-    let commit_id = CommitId("abcdef00112233cc".into());
-    let workdir = std::env::temp_dir().join(format!(
-        "gitcomet_ui_test_{}_ctrl_e_code_editor",
-        std::process::id()
-    ));
-
-    // Create the actual workdir and file so that path.exists() passes
-    std::fs::create_dir_all(&workdir).expect("should create temp workdir");
     let path = std::path::PathBuf::from("src/lib.rs");
-    let full_path = workdir.join(&path);
-    if let Some(parent) = full_path.parent() {
-        std::fs::create_dir_all(parent).expect("should create parent dir");
-    }
-    std::fs::write(&full_path, "// test file").expect("should write test file");
-
     let repo = simple_worktree_repo(
-        repo_id,
+        RepoId(70620),
         &workdir,
-        &commit_id,
+        &CommitId("abcdef00112233cc".into()),
         std::slice::from_ref(&path),
         &path,
     );
-
     apply_state(cx, &view, app_state_with_active_repo(repo));
-    bind_app_keys_and_global_diff_fallback_for_test(cx);
-    focus_diff_panel(cx, &view);
 
-    // Should not panic; Ctrl+E opens the current file in the code editor
-    cx.simulate_keystrokes("ctrl-e");
-    draw_and_drain_test_window(cx);
+    cx.update(|_window, app| {
+        view.update(app, |view, cx| {
+            view.open_active_repo_in_external_code_editor(cx)
+        });
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !opened.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the editor was not started"
+        );
+        draw_and_drain_test_window(cx);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(
+        std::fs::read_to_string(&opened).unwrap(),
+        workdir.to_str().unwrap()
+    );
+    let toasts = cx.update(|_, app| view.read(app).toast_host.read(app).toasts_for_tests(app));
+    assert!(toasts.is_empty(), "{toasts:?}");
 }
 
+/// Without a configured editor the command says so instead of launching.
 #[gpui::test]
-fn ctrl_e_is_ignored_when_no_editor_configured(cx: &mut gpui::TestAppContext) {
+fn open_in_code_editor_without_a_configured_editor_reports_it(cx: &mut gpui::TestAppContext) {
     let _external_editor_guard = crate::external_editor::configured_setting_override_test_guard();
+    crate::external_editor::set_configured_setting_override(None);
+    let dir = crate::test_support::canonical_tempdir();
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
-
-    let repo_id = RepoId(70621);
-    let commit_id = CommitId("abcdef00112233dd".into());
-    let workdir = std::env::temp_dir().join(format!(
-        "gitcomet_ui_test_{}_ctrl_e_no_editor",
-        std::process::id()
-    ));
-
-    std::fs::create_dir_all(&workdir).expect("should create temp workdir");
     let path = std::path::PathBuf::from("src/lib.rs");
-    let full_path = workdir.join(&path);
-    if let Some(parent) = full_path.parent() {
-        std::fs::create_dir_all(parent).expect("should create parent dir");
-    }
-    std::fs::write(&full_path, "// test file").expect("should write test file");
-
     let repo = simple_worktree_repo(
-        repo_id,
-        &workdir,
-        &commit_id,
+        RepoId(70621),
+        dir.path(),
+        &CommitId("abcdef00112233dd".into()),
         std::slice::from_ref(&path),
         &path,
     );
-
     apply_state(cx, &view, app_state_with_active_repo(repo));
-    bind_app_keys_and_global_diff_fallback_for_test(cx);
-    focus_diff_panel(cx, &view);
 
-    cx.simulate_keystrokes("ctrl-e");
+    cx.update(|_window, app| {
+        view.update(app, |view, cx| {
+            view.open_active_repo_in_external_code_editor(cx)
+        });
+    });
     draw_and_drain_test_window(cx);
+    let toasts = cx.update(|_, app| view.read(app).toast_host.read(app).toasts_for_tests(app));
+    assert!(
+        toasts.iter().any(|(_, text)| text
+            == "Failed to open in code editor: External code editor is not configured"),
+        "{toasts:?}"
+    );
 }
 
 #[gpui::test]

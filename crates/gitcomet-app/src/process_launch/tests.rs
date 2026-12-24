@@ -394,7 +394,7 @@ fn a_lost_acknowledgement_still_hands_off_startup() {
     let mut client = UnixStream::connect(startup.endpoint()).unwrap();
     client.write_all(READY).unwrap();
     drop(client);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !startup
         .poll()
         .expect("READY arrived, so the browser owns the session")

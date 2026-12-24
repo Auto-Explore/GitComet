@@ -704,7 +704,7 @@ mod worktree_uncommitted {
         view: &gpui::Entity<super::super::super::GitCometView>,
         repo_id: RepoId,
     ) -> Option<std::path::PathBuf> {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             let selected = cx.update(|_window, app| {
                 let snapshot = view.read(app).store.snapshot();

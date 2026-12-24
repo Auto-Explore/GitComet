@@ -139,7 +139,7 @@ fn cached_line_renderer_matches_uncached_many_small_blocks() {
 // -----------------------------------------------------------------------
 
 #[test]
-fn merge_identity() {
+fn merging_three_identical_sides_is_clean_and_unchanged() {
     let text = "line1\nline2\nline3\n";
     let result = merge_file(text, text, text, &default_opts());
     assert!(result.is_clean());

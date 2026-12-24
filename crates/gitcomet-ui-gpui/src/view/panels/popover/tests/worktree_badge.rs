@@ -1175,9 +1175,7 @@ impl GitBackend for RecordingOpenBackend {
 /// Picking a worktree opens it in the invoking window even when another
 /// workspace already contains it.
 #[gpui::test]
-fn review_regression_picking_a_worktree_open_elsewhere_uses_the_invoking_window(
-    cx: &mut gpui::TestAppContext,
-) {
+fn picking_a_worktree_open_elsewhere_uses_the_invoking_window(cx: &mut gpui::TestAppContext) {
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let feature = std::env::temp_dir().join("ws/feature");
 
@@ -1222,7 +1220,7 @@ fn review_regression_picking_a_worktree_open_elsewhere_uses_the_invoking_window(
 
     assert_eq!(
         opened_rx
-            .recv_timeout(std::time::Duration::from_secs(3))
+            .recv_timeout(std::time::Duration::from_secs(30))
             .expect("open in the invoking window"),
         feature
     );

@@ -196,7 +196,7 @@ fn automatic_fetch_preferences_reach_every_window_and_preserve_pruning(
     for store in [&first_store, &second_store] {
         store
             .barrier_for_test()
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(30))
             .expect("remote preferences reduced");
         let snapshot = store.snapshot();
         assert!(snapshot.remote_settings.auto_fetch.enabled);
@@ -217,7 +217,7 @@ fn automatic_fetch_preferences_reach_every_window_and_preserve_pruning(
     for store in [&first_store, &second_store] {
         store
             .barrier_for_test()
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(30))
             .expect("disabled preference reduced");
         let snapshot = store.snapshot();
         assert!(!snapshot.remote_settings.auto_fetch.enabled);

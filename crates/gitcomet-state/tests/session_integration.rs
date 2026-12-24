@@ -94,7 +94,10 @@ fn profile_paths_work_when_an_application_runs_from_a_deps_directory() {
     let deps = directory.path().join("deps");
     fs::create_dir(&deps).unwrap();
     let executable = deps.join(format!("profile-probe{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(std::env::current_exe().unwrap(), &executable).unwrap();
+    gitcomet_core::test_support::script::copy_executable(
+        &std::env::current_exe().unwrap(),
+        &executable,
+    );
     let profile = directory.path().join("profile");
     let mut command = Command::new(executable);
     command

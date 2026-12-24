@@ -89,7 +89,7 @@ impl ScenarioApp {
             .map(|store| {
                 store
                     .shutdown_for_test()
-                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .recv_timeout(std::time::Duration::from_secs(30))
             })
             .unwrap_or(Ok(()));
         self.finished = true;
@@ -139,7 +139,7 @@ fn wait_for(
     ready: impl Fn(&RepoState) -> bool,
 ) -> Arc<AppState> {
     crate::view::test_support::drain_store_worker(view, cx);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let snapshot = store.snapshot();
         let is_ready = ready(&snapshot.repos[0]);
@@ -148,7 +148,7 @@ fn wait_for(
                 crate::view::test_support::push_test_state(this, Arc::clone(&snapshot), cx)
             });
         });
-        draw_and_drain_test_window(cx);
+        cx.run_until_parked();
         if is_ready {
             return snapshot;
         }
@@ -176,11 +176,13 @@ fn wait_for(
 
 fn click(cx: &mut gpui::VisualTestContext, selector: &str) {
     let selector = Box::leak(selector.to_string().into_boxed_str());
+    // The first frame with a file's content has no change map yet. The next one
+    // does, and that moves the buttons.
+    draw_and_drain_test_window(cx);
     let bounds = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("missing {selector}"));
     cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
-    draw_and_drain_test_window(cx);
     cx.simulate_click(bounds.center(), Modifiers::default());
     draw_and_drain_test_window(cx);
 }

@@ -317,13 +317,16 @@ fn wait_for(
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let done = cx.update(|_, app| {
-            let state = view.read(app).store.snapshot();
+            let store = view.read(app).store.clone();
+            // Read the state to show after the check: a call that the check
+            // sees can be newer than a state read before it.
+            let done = ready(&store.snapshot());
             view.update(app, |this, cx| {
                 // The panels fixture helper also replaces the store snapshot;
                 // doing that here could erase a newer worker result.
-                crate::view::test_support::push_test_state(this, Arc::clone(&state), cx)
+                crate::view::test_support::push_test_state(this, store.snapshot(), cx)
             });
-            ready(&state)
+            done
         });
         cx.run_until_parked();
         crate::view::test_support::redraw(cx);

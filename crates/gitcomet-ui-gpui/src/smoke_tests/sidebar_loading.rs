@@ -27,7 +27,7 @@ fn worktrees_section_shows_spinner_while_removing_worktree(cx: &mut gpui::TestAp
     });
 
     let selector = worktrees_spinner_selector(repo_id);
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         sync_view_for_tests(cx, &_view);
 
@@ -68,7 +68,7 @@ fn submodules_section_shows_spinner_while_loading(cx: &mut gpui::TestAppContext)
     wait_for_debug_index(cx, &_view, "submodules_section", 64);
 
     let selector = submodules_spinner_selector(repo_id);
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         sync_view_for_tests(cx, &_view);
 
@@ -125,7 +125,7 @@ fn stash_section_shows_spinner_while_loading(cx: &mut gpui::TestAppContext) {
     wait_for_debug_index(cx, &_view, "stash_section", 64);
 
     let selector = stash_spinner_selector(repo_id);
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         sync_view_for_tests(cx, &_view);
 

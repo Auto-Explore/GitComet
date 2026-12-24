@@ -60,6 +60,10 @@ fn tracking_lazy_tabs_reconcile_selection_pull_and_other_window_checkout() {
     for (store, events) in [(&store, &events), (&other, &other_events)] {
         wait_for_store(store, events, |state| {
             behind_count(state, &clone) == Some(3)
+                && state
+                    .repos
+                    .iter()
+                    .any(|repo| repo.spec.workdir == clone && !repo.tracking_is_stale())
         });
         let state = store.snapshot();
         let repo = state
@@ -73,7 +77,6 @@ fn tracking_lazy_tabs_reconcile_selection_pull_and_other_window_checkout() {
         assert!(matches!(repo.history_state.log, Loadable::NotLoaded));
         assert!(matches!(repo.status, Loadable::NotLoaded));
         assert!(repo.feedback.diagnostics.is_empty());
-        assert!(!repo.tracking_is_stale());
     }
     assert_eq!(git(&clone, &["rev-parse", "HEAD"]), first);
     let repo_id = store

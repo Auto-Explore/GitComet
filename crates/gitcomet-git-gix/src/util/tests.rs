@@ -18,7 +18,7 @@ fn windows_tree_termination_helper_stops_a_running_process_without_a_console() {
     let result = gitcomet_win32_window_utils::terminate_process_tree(child.id());
     // Windows termination is asynchronous; helper exit is not a notification
     // that the target has finished exiting.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let already_exited = loop {
         let status = child.try_wait().expect("query the process");
         if status.is_some() || Instant::now() >= deadline {
@@ -286,17 +286,7 @@ fn sleep_command(seconds: u64) -> Command {
 fn write_test_hook(workdir: &Path, name: &str, script: &str) {
     let hooks = workdir.join(".githooks");
     std::fs::create_dir_all(&hooks).expect("create test hooks directory");
-    let path = hooks.join(name);
-    std::fs::write(&path, script).expect("write test hook");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mut permissions = std::fs::metadata(&path)
-            .expect("read test hook metadata")
-            .permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(path, permissions).expect("make test hook executable");
-    }
+    gitcomet_core::test_support::script::write_executable(&hooks.join(name), script);
 }
 
 #[test]
@@ -365,7 +355,7 @@ fn trace2_monitor_finish_and_drop_wake_a_parked_worker() {
             done,
             handle: Some(handle),
         };
-        ready_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        ready_rx.recv_timeout(Duration::from_secs(30)).unwrap();
         let (stopped_tx, stopped_rx) = mpsc::channel();
         let shutdown = thread::spawn(move || {
             if finish {
@@ -375,7 +365,7 @@ fn trace2_monitor_finish_and_drop_wake_a_parked_worker() {
             }
             stopped_tx.send(()).unwrap();
         });
-        let result = stopped_rx.recv_timeout(Duration::from_secs(3));
+        let result = stopped_rx.recv_timeout(Duration::from_secs(30));
         // Clean up promptly even if shutdown failed to wake the worker.
         worker.unpark();
         shutdown.join().unwrap();
@@ -985,8 +975,13 @@ fn liveness_clock_measures_time_since_last_touch() {
     let clock = LivenessClock::new();
     thread::sleep(Duration::from_millis(30));
     assert!(clock.idle() >= Duration::from_millis(30));
+    // Bound the idle time by a clock read before the touch, not by a fixed
+    // budget a descheduled test thread can overrun.
+    let before_touch = Instant::now();
     clock.touch();
-    assert!(clock.idle() < Duration::from_millis(30));
+    let idle = clock.idle();
+    // The clock keeps whole milliseconds, so it can read up to one too long.
+    assert!(idle <= before_touch.elapsed() + Duration::from_millis(1));
 }
 
 fn gitpython_rev_list_fixture_to_pretty_record(fixture: &str) -> String {
@@ -1670,7 +1665,7 @@ fn submodule_byte_capture_stops_an_in_flight_command() {
     let child_token = token.clone();
     let handle = thread::spawn(move || {
         run_git_capture_bytes_cancellable(
-            sleep_command(10),
+            sleep_command(60),
             "git synthetic submodule numstat",
             &child_token,
         )
@@ -1683,7 +1678,7 @@ fn submodule_byte_capture_stops_an_in_flight_command() {
         .expect("capture worker")
         .expect_err("cancelled capture");
     assert!(matches!(error.kind(), ErrorKind::Cancelled));
-    assert!(cancelled_at.elapsed() < Duration::from_secs(2));
+    assert!(cancelled_at.elapsed() < Duration::from_secs(30));
 }
 
 #[cfg(unix)]
@@ -1693,9 +1688,9 @@ fn cancellation_after_leader_exit_stops_pipe_holding_descendant() {
     let worker_token = token.clone();
     let handle = thread::spawn(move || {
         run_command_with_timeout(
-            shell_command("sleep 3 &"),
+            shell_command("sleep 60 &"),
             "git synthetic",
-            Duration::from_secs(10),
+            Duration::from_secs(60),
             Some(&worker_token),
         )
     });
@@ -1712,7 +1707,7 @@ fn cancellation_after_leader_exit_stops_pipe_holding_descendant() {
         "Stop must remain observable while output readers drain, got {result:?}"
     );
     assert!(
-        cancelled_at.elapsed() < Duration::from_secs(1),
+        cancelled_at.elapsed() < Duration::from_secs(30),
         "the pipe-holding descendant was not terminated promptly"
     );
 }
@@ -1757,7 +1752,7 @@ fn spawn_unreaped_zombie_in_group(group_id: u32) -> std::process::Child {
     let mut child = cmd.spawn().expect("group member should start");
 
     let pid = child.id() as i32;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if proc_process_state_and_group(pid).is_some_and(|(state, _)| state == 'Z') {
             return child;

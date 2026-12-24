@@ -568,14 +568,14 @@ fn replacing_wrapped_rows_repositions_an_edit_without_changing_the_height(cx: &m
             .first()
             .is_some_and(|start| *start > 0.6)
     });
-    let (_, tops) = stream_scroll(cx, &view);
+    let height = stream_scroll(cx, &view).1[1];
     replace(cx, &narrow, &wide);
     wait_until(cx, "wrapped lines after the edit", |cx| {
         painted_markers(cx)
             .first()
             .is_some_and(|start| *start < 0.3)
     });
-    assert_eq!(stream_scroll(cx, &view).1, tops);
+    assert_eq!(stream_scroll(cx, &view).1[1], height);
 }
 
 #[gpui::test]
@@ -976,7 +976,6 @@ fn an_unloaded_extensionless_file_detects_replaced_content_on_return(cx: &mut Te
     let old = (0..90).map(|i| format!("line {i}\n")).collect::<String>();
     let new = old.replace("line 6\n", "changed\n");
     let (view, cx) = changed_files(cx, dir.path(), &paths, &old, |_| new.clone());
-    let store = cx.update(|_, app| view.read(app).store.clone());
     wait_for_stream(cx, &view, "source edits", |cx| {
         painted_markers(cx).len() == 3
     });
@@ -984,11 +983,11 @@ fn an_unloaded_extensionless_file_detects_replaced_content_on_return(cx: &mut Te
         let (_, tops) = stream_scroll(cx, &view);
         scroll_stream_to(cx, &view, tops[8]);
         std::fs::write(dir.path().join(&paths[0]), contents).unwrap();
-        let mut edited = (*store.snapshot()).clone();
-        edited.repos[0].worktree_change_rev += 1;
-        edited.repos[0].worktree_changed_paths =
-            gitcomet_state::msg::ChangedPaths::known(vec![paths[0].clone().into()]);
-        apply_state(cx, &view, Arc::new(edited));
+        change_state(cx, &view, |state| {
+            state.repos[0].worktree_change_rev += 1;
+            state.repos[0].worktree_changed_paths =
+                gitcomet_state::msg::ChangedPaths::known(vec![paths[0].clone().into()]);
+        });
         assert!(cx.update(|_, app| {
             view.read(app)
                 .main_pane

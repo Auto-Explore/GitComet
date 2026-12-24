@@ -3,7 +3,7 @@ use crate::msg::PersistenceEffect;
 use crate::store::repository_runtime::RepositoryRuntimes;
 
 #[test]
-fn pr530_restore_preserves_repositories_opened_while_waiting_for_git() {
+fn restore_preserves_repositories_opened_while_waiting_for_git() {
     for external_drop in [false, true] {
         let mut repos = RepositoryRuntimes::default();
         let id_alloc = AtomicU64::new(1);

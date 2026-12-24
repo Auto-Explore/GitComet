@@ -872,32 +872,31 @@ fn dragging_a_repo_tab_to_the_edge_scrolls_the_strip(cx: &mut gpui::TestAppConte
     );
 
     // Park the pointer just inside the strip's trailing edge and let frames run
-    // without moving it again.
+    // without moving it again. Scrolling has to keep re-picking the drop
+    // target, or the tab would land back where it started however far the
+    // strip travelled.
     let parked = gpui::point(strip.right() - px(38.0), start.y);
     cx.simulate_mouse_move(parked, Some(MouseButton::Left), Modifiers::default());
-    for _ in 0..12 {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let scrolled_right = loop {
         std::thread::sleep(Duration::from_millis(10));
         sync_view_for_tests(cx, &view);
-    }
-
-    let (scrolled_right, _) = repo_tab_scroll(cx, &view);
-    assert!(
-        scrolled_right > px(0.0),
-        "expected a tab held at the trailing edge to scroll the strip, got {scrolled_right:?}"
-    );
-
-    // Scrolling has to keep re-picking the drop target, or the tab would land
-    // back where it started however far the strip travelled.
-    let position = store_for_test
-        .snapshot()
-        .repos
-        .iter()
-        .position(|repo| repo.id == dragged)
-        .expect("expected the dragged repo to still be open");
-    assert!(
-        position > 0,
-        "expected the tabs scrolling under a parked drag to move it along, still at {position}"
-    );
+        let (scrolled, _) = repo_tab_scroll(cx, &view);
+        let position = store_for_test
+            .snapshot()
+            .repos
+            .iter()
+            .position(|repo| repo.id == dragged)
+            .expect("expected the dragged repo to still be open");
+        if scrolled > px(0.0) && position > 0 {
+            break scrolled;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "expected a tab held at the trailing edge to scroll the strip and move along, \
+             got {scrolled:?} with the tab at {position}"
+        );
+    };
 
     // Holding at the opposite edge winds it back.
     let parked_left = gpui::point(strip.left() + px(4.0), start.y);
@@ -1105,7 +1104,7 @@ fn repo_tab_label_text_selector(repo_id: RepoId) -> &'static str {
 }
 
 fn wait_for_repo_order(store: &AppStore, expected: &[RepoId]) {
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let state = store.snapshot();
         let got = state.repos.iter().map(|r| r.id).collect::<Vec<_>>();

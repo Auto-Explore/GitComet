@@ -4,19 +4,6 @@
 use super::*;
 use crate::view::panes::diff::DiskSurface;
 
-fn unique_workdir(label: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "gitcomet_ui_test_{}_{label}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    ));
-    let _ = std::fs::create_dir_all(&dir);
-    dir
-}
-
 /// A repo showing `file_rel` from the working tree as a full-content view:
 /// the editor when `edit`, the read-only preview otherwise.
 fn file_state(
@@ -657,9 +644,7 @@ async fn auto_save_flush_keeps_edits_unwritten_while_the_notice_is_up(
 }
 
 #[gpui::test]
-async fn review_regression_auto_saved_repo_move_preserves_disk_conflicts(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn auto_saved_repo_move_preserves_disk_conflicts(cx: &mut gpui::TestAppContext) {
     let (h, cx) = Harness::open(cx, "disk_notice_repo_move", 981, "fn main() {}\n", true);
     h.update_pane(cx, |pane, cx| {
         pane.auto_save_file_edits = true;
@@ -718,7 +703,7 @@ async fn review_regression_auto_saved_repo_move_preserves_disk_conflicts(
 }
 
 #[gpui::test]
-async fn review_regression_auto_saved_repo_move_keeps_stashed_edits_for_explicit_resolution(
+async fn auto_saved_repo_move_keeps_stashed_edits_for_explicit_resolution(
     cx: &mut gpui::TestAppContext,
 ) {
     let (h, cx) = Harness::open(
@@ -778,9 +763,7 @@ async fn review_regression_auto_saved_repo_move_keeps_stashed_edits_for_explicit
 }
 
 #[gpui::test]
-async fn review_regression_auto_saved_repo_move_waits_for_a_nonconflicting_write(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn auto_saved_repo_move_waits_for_a_nonconflicting_write(cx: &mut gpui::TestAppContext) {
     let (h, cx) = Harness::open(
         cx,
         "disk_notice_safe_repo_move",

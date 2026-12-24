@@ -232,8 +232,9 @@ fn the_heading_menu_discards_only_its_file_even_inside_a_multi_selection(
     assert!(cx.debug_bounds("context_menu_stage").is_some());
     choose_heading_action(cx, "context_menu_discard_changes");
     choose_heading_action(cx, "discard_changes_go");
+    // Git replaces the file by removing it first, so a read can miss it.
     super::wait_until(cx, "second file discarded", |_| {
-        std::fs::read_to_string(dir.path().join(&paths[1])).unwrap() == "base\n"
+        std::fs::read_to_string(dir.path().join(&paths[1])).is_ok_and(|text| text == "base\n")
     });
     assert_eq!(
         std::fs::read_to_string(dir.path().join(&paths[0])).unwrap(),

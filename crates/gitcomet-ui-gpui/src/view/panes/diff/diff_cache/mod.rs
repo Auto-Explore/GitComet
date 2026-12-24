@@ -34,7 +34,7 @@ pub(in crate::view) use self::patch_diff::{
     PagedPatchDiffRows, PagedPatchSplitRows, PatchInlineVisibleMap,
 };
 
-const PREPARED_SYNTAX_DOCUMENT_CACHE_MAX_ENTRIES: usize = 256;
+pub(in crate::view) const PREPARED_SYNTAX_DOCUMENT_CACHE_MAX_ENTRIES: usize = 256;
 
 // One initial read plus three retries, for row builds and syntax documents
 // alike. A locked or briefly missing source usually clears without the file

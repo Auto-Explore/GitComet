@@ -144,8 +144,7 @@ fn browse_uses_the_pre_rename_path_and_back_returns_to_the_stream(cx: &mut TestA
         (150, "committed 150"),
     );
     step(&view, cx, false);
-    let (top, second) = wait_for_stream(cx, &view);
-    assert_eq!(top - second, into);
+    wait_for_place(cx, &view, into);
     assert!(
         cx.debug_bounds("annotate_resize_handle").is_some(),
         "Back restores the Blame column"
@@ -169,8 +168,7 @@ fn browsing_a_second_visible_file_keeps_its_blame_on_back(cx: &mut TestAppContex
     click_annotation(cx, &view, AnnotArea::BrowseIcon, 14.);
     expect_preview(cx, &view, revision(&dir, "HEAD^^"), "b.rs", (150, "b 150"));
     step(&view, cx, false);
-    let (top, second) = wait_for_stream(cx, &view);
-    assert_eq!(top - second, into);
+    wait_for_place(cx, &view, into);
     assert!(
         cx.debug_bounds("annotate_resize_handle").is_some(),
         "Back restores the second file's Blame column"

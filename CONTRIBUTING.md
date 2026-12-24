@@ -53,7 +53,7 @@ repository lifetimes, and document ownership.
 - `crates/gitcomet-http`: the HTTP client behind GPUI's `HttpClient`: reqwest on its own tokio runtime, with no GitComet dependency so downstream products share it.
 - `crates/gitcomet-diagrams`: offline Mermaid recognition and rendering, independent of GPUI.
 - `crates/gitcomet-fonts`: bundled font assets shared by diagram rendering and the UI kit.
-- `crates/gitcomet-tree-sitter-alloc`: installs the allocator hooks used by tree-sitter.
+- `crates/gitcomet-tree-sitter-alloc`: installs the allocator hooks used by tree-sitter, and has the allocator with which the UI tests measure memory.
 - `crates/gitcomet-perf`: performance measurement records (sidecars) written by benchmarks and probes, and the `perf_budget_report` binary that checks them against budgets.
 - `crates/gitcomet-ui-kit`: GPUI foundations reusable without the app: runtime policy (`ui_runtime`, installed live by the app at launch, deterministic otherwise), appearance, UI scale, themes, fonts, interaction primitives, keyboard focus order (`focus_order`), text inputs, tooltips, icons, client-side window chrome (frame, title-bar geometry and drag, resize edges, window controls), and components (buttons, pickers, menus, settings rows, navigation tabs, interstitials). Builds on `gitcomet-base`, with no dependency on core, state, the application, or the UI host.
 - `crates/gitcomet-ui-terminal`: the embedded terminal widget: an alacritty backend on a PTY and the GPUI viewport that paints it, selects text and forwards input. Terminal tabs, sessions, shutdown prompts and preferences stay in the UI host.
