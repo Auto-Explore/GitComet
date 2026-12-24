@@ -65,8 +65,9 @@ impl SystemDetails {
             total_memory_bytes: None,
         }
     }
-    /// Call on a background worker. No process enumeration, utilization sampling,
-    /// external diagnostic commands, or sleeps are needed for these static fields.
+    /// Call on a background worker, or once the process is about to end. No process
+    /// enumeration, utilization sampling, external diagnostic commands, or sleeps
+    /// are needed for these static fields.
     pub fn collect_once() -> Self {
         static DETAILS: OnceLock<SystemDetails> = OnceLock::new();
         DETAILS
@@ -171,6 +172,16 @@ impl EnvironmentSnapshot {
             graphics: BTreeMap::new(),
         }
     }
+
+    /// Fills in the system details. The UI publishes them only after its first
+    /// window has opened, so a session that fails before that collects its own.
+    pub fn with_system_details(self) -> Self {
+        Self {
+            system: SystemDetails::collect_once(),
+            ..self
+        }
+    }
+
     /// Settings, the clipboard, UI probes, and issue bodies all use these rows.
     pub fn sections(&self) -> Vec<EnvironmentSection> {
         let system = &self.system;

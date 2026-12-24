@@ -101,9 +101,52 @@ fn fatal_panic_keeps_the_payload_and_stays_dismissed() {
             .issue_url
             .contains(&crash.snapshot.session_token().unwrap().to_string())
     );
+    // The child opened no window, so the UI never published its system details.
+    let environment = EnvironmentSnapshot::default().with_system_details();
+    let environment: String =
+        gitcomet_core::url_encoding::encode_component(&environment.summary()).collect();
+    assert!(crash.issue_url.contains(&environment));
+    assert!(!crash.issue_url.contains("Kernel%3A%20Unavailable"));
     assert_eq!(take_report(&dir).unwrap().snapshot, crash.snapshot);
     crash.snapshot.acknowledge().unwrap();
     assert!(take_report(&dir).is_none());
+}
+
+/// A graphics driver can crash the process while the first window opens. The
+/// next launch then has only what the session had already written.
+#[test]
+fn a_session_records_its_system_before_any_window_opens() {
+    const CHILD: &str = "GITCOMET_SESSION_SYSTEM_TEST_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        begin_session().unwrap();
+        let path = environment_path(&crash_dir().unwrap(), current_session_token());
+        let expected = EnvironmentSnapshot::default().with_system_details();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<EnvironmentSnapshot>(&bytes).ok())
+            .is_none_or(|recorded| recorded != expected)
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the session never recorded its system details"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        return;
+    }
+
+    let profile = tempdir().unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "crashlog::tests::a_session_records_its_system_before_any_window_opens",
+        ])
+        .env(CHILD, "1")
+        .env("GITCOMET_PROFILE_ROOT", profile.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
 }
 
 const PRIVATE_CAPTURE_CHILD: &str = "GITCOMET_PRIVATE_CAPTURE_TEST_CHILD";

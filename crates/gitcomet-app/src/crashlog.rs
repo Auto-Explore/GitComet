@@ -318,6 +318,7 @@ fn start_environment_writer(dir: PathBuf) -> std::io::Result<()> {
                 for next in updates.try_iter() {
                     snapshot = next;
                 }
+                let snapshot = snapshot.with_system_details();
                 let _lifecycle = SESSION_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
                 if !SESSION_ACTIVE.load(Ordering::SeqCst) {
                     break;
