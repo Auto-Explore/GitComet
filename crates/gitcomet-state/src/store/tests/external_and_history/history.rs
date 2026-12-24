@@ -94,7 +94,7 @@ fn refresh_depth_preserves_direct_and_promoted_loads() {
         for queued in [false, true] {
             let history = commits_named("c", count + 200);
             let mut state = paginated_repo_state(&history[..count]);
-            state.repos[0].history_state.history_author_filter = Some("alice".into());
+            state.repos[0].history_state.history_author_filter = Some(by_name("alice"));
             let pending = queued
                 .then(|| history_message(&mut state, Msg::LoadMoreHistory { repo_id: RepoId(1) }));
             let mut effects = refresh_history(&mut state);
@@ -105,7 +105,7 @@ fn refresh_depth_preserves_direct_and_promoted_loads() {
             let retained = count + if queued { 200 } else { 0 };
             assert_eq!(log_effect(&effects).1, retained);
             assert!(effects.iter().any(
-                |e| matches!(e, Effect::LoadLog { author: Some(author), .. } if author == "alice")
+                |e| matches!(e, Effect::LoadLog { author: Some(author), .. } if *author == by_name("alice"))
             ));
             answer_log(&mut state, &effects, &history);
             assert!(

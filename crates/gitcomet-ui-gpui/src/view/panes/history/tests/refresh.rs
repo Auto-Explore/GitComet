@@ -2,7 +2,7 @@ use super::*;
 
 mod window;
 use crate::view::lane_colors::LaneFocus;
-use gitcomet_core::domain::{LogPage, WorktreeDirtySummary};
+use gitcomet_core::domain::{HistoryAuthorFilter, LogPage, WorktreeDirtySummary};
 use gitcomet_core::services::{CancellationToken, HistoryReadRequest, HistoryReadResult};
 
 pub(in super::super) fn mount(
@@ -1011,6 +1011,67 @@ fn the_previous_authors_first_commit_is_not_head_while_the_log_reloads(
     assert!(draw(cx, &state));
 }
 
+/// The remembered address is there from the first load, before Git has said who
+/// the user is. Each step changes only that answer.
+#[gpui::test]
+fn the_author_header_says_my_commits_while_the_address_is_the_users(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::commit_identity::{CommitAuthors, CommitIdentity, CommitIdentityState};
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits(15), None)));
+    // Wide enough for the author column.
+    cx.simulate_resize(gpui::size(px(1800.0), px(900.0)));
+    state.repos[0].history_state.history_author_filter = Some(HistoryAuthorFilter::Email(
+        "dev@a-long-department-name.example.com".into(),
+    ));
+    state.repos[0].history_state.log_rev += 1;
+    // The cached pane repaints only when it notifies.
+    let notified = std::rc::Rc::new(std::cell::Cell::new(false));
+    let _observer = cx.update(|_, app| {
+        let history = view.read(app).main_pane.read(app).history_view.clone();
+        let notified = notified.clone();
+        app.observe(&history, move |_, _| notified.set(true))
+    });
+    let mut show = |user: Option<&str>| {
+        if let Some(email) = user {
+            let user = CommitIdentityState::Known(CommitIdentity {
+                name: "Dev".into(),
+                email: email.into(),
+            });
+            state.repos[0].commit_authors = Some(Arc::new(CommitAuthors {
+                author: user.clone(),
+                committer: user,
+                picked: None,
+                amended: None,
+            }));
+            state.repos[0].commit_authors_rev += 1;
+        }
+        let next = Arc::new(state.clone());
+        store.replace_snapshot_for_test(next.clone());
+        cx.run_until_parked();
+        notified.set(false);
+        cx.update(|_, app| {
+            let model = view.read(app).ui_model.clone();
+            model.update(app, |model, cx| model.set_state(next, cx));
+        });
+        cx.run_until_parked();
+        assert!(notified.get(), "{user:?}");
+        // An address wider than the column is cut and leaves the chevron.
+        let cell = cx.debug_bounds("history_author_header_cell").unwrap();
+        let control = cx.debug_bounds("history_author_filter_header").unwrap();
+        assert!(control.right() <= cell.right(), "{control:?} in {cell:?}");
+        [
+            "history_author_filter_label:My commits",
+            "history_author_filter_label:dev@a-long-department-name.example.com",
+        ]
+        .map(|label| cx.debug_bounds(label).is_some())
+    };
+    assert_eq!(show(None), [false, true]);
+    assert_eq!(
+        show(Some("Dev@a-long-department-name.example.com")),
+        [true, false]
+    );
+    assert_eq!(show(Some("new@example.com")), [false, true]);
+}
+
 #[gpui::test]
 fn an_author_filtered_worktree_waits_for_the_branch_table_before_changing_scope(
     cx: &mut gpui::TestAppContext,
@@ -1018,7 +1079,7 @@ fn an_author_filtered_worktree_waits_for_the_branch_table_before_changing_scope(
     let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits(15), None)));
     let repo = &mut state.repos[0];
     repo.history_state.history_scope = LogScope::FirstParent;
-    repo.history_state.history_author_filter = Some("author".to_string());
+    repo.history_state.history_author_filter = Some(HistoryAuthorFilter::Name("author".into()));
     repo.head_branch = Loadable::Ready("main".into());
     repo.head_branch_rev += 1;
     repo.branches = Loadable::Loading;
@@ -1078,7 +1139,7 @@ fn reveal_author_filtered_tip(cx: &mut gpui::TestAppContext, indexed: bool) {
         install_index(&mut state, index);
     }
     let repo = &mut state.repos[0];
-    repo.history_state.history_author_filter = Some("author".to_string());
+    repo.history_state.history_author_filter = Some(HistoryAuthorFilter::Name("author".into()));
     repo.head_branch = Loadable::Ready("main".into());
     repo.head_branch_rev += 1;
     repo.branches = Loadable::Ready(Arc::new(vec![branch("main", hidden_tip.as_ref())]));
@@ -1141,9 +1202,8 @@ fn reveal_author_filtered_tip(cx: &mut gpui::TestAppContext, indexed: bool) {
         assert_eq!(
             store.snapshot().repos[0]
                 .history_state
-                .history_author_filter
-                .as_deref(),
-            Some("author"),
+                .history_author_filter,
+            Some(HistoryAuthorFilter::Name("author".into())),
             "a missing reference must leave the filter alone"
         );
         cx.update(|_, app| assert!(history.read(app).pending_history_reveal.is_none()));
@@ -2851,7 +2911,8 @@ fn history_initial_skeleton_is_decorative_and_old_query_timers_are_cancelled(
             "decorations must not invent an indexed extent"
         );
     });
-    state.repos[0].history_state.history_author_filter = Some("another author".to_owned());
+    state.repos[0].history_state.history_author_filter =
+        Some(HistoryAuthorFilter::Name("another author".into()));
     state.repos[0].history_state.log_rev += 1;
     store.replace_snapshot_for_test(Arc::new(state.clone()));
     set_history_view_state_for_tests(cx, &view, Arc::new(state.clone()));

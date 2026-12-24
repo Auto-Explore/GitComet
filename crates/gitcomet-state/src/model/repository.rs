@@ -801,6 +801,16 @@ impl RepoState {
         self.recent_commit_messages_rev = self.recent_commit_messages_rev.wrapping_add(1);
     }
 
+    /// The email a new commit would be from. `None` while it is not known,
+    /// which an empty one counts as.
+    pub fn user_email(&self) -> Option<&str> {
+        use gitcomet_core::commit_identity::CommitIdentityState;
+        match &self.commit_authors.as_deref()?.author {
+            CommitIdentityState::Known(user) if !user.email.is_empty() => Some(&user.email),
+            CommitIdentityState::Known(_) | CommitIdentityState::Missing { .. } => None,
+        }
+    }
+
     pub(crate) fn set_commit_authors(
         &mut self,
         authors: Option<gitcomet_core::commit_identity::CommitAuthors>,

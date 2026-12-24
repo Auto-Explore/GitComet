@@ -727,8 +727,7 @@ fn open_repo_with_mode(
         repo_state.history_state.history_author_filter = session_preferences
             .repo_history_author_filters
             .get(&workdir_key)
-            .cloned()
-            .flatten();
+            .cloned();
         repo_state.history_state.history_focus = session_preferences
             .repo_history_focus
             .get(&workdir_key)
@@ -826,8 +825,7 @@ pub(super) fn restore_session(
             repo_state.history_state.history_author_filter = session_preferences
                 .repo_history_author_filters
                 .get(&workdir_key)
-                .cloned()
-                .flatten();
+                .cloned();
             repo_state.history_state.history_focus = session_preferences
                 .repo_history_focus
                 .get(&workdir_key)

@@ -16,7 +16,7 @@ enum RowIdentity {
 
 #[derive(Default)]
 pub(in crate::view) struct HistoryLoading {
-    query: Option<(RepoId, LogScope, Option<String>)>,
+    query: Option<(RepoId, LogScope, Option<HistoryAuthorFilter>)>,
     presentation: usize,
     missing: HashMap<RowIdentity, Instant>,
     rows: HashMap<usize, Instant>,

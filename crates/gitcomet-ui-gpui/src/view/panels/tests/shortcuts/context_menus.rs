@@ -819,7 +819,9 @@ fn history_author_filter_applies_the_selected_author(cx: &mut gpui::TestAppConte
                 .iter()
                 .find(|repo| repo.id == repo_id)
                 .and_then(|repo| repo.history_state.history_author_filter.clone())
-                == Some("Bob".to_string())
+                == Some(gitcomet_core::domain::HistoryAuthorFilter::Name(
+                    "Bob".into(),
+                ))
         })
     });
 
@@ -867,9 +869,67 @@ fn history_author_filter_applies_free_form_text(cx: &mut gpui::TestAppContext) {
                 .iter()
                 .find(|repo| repo.id == repo_id)
                 .and_then(|repo| repo.history_state.history_author_filter.clone())
-                == Some("car".to_string())
+                == Some(gitcomet_core::domain::HistoryAuthorFilter::Name(
+                    "car".into(),
+                ))
         })
     });
+}
+
+/// Enter on typed text: a name, as part of one finds the person, unless the
+/// text leaves only **Only my commits**.
+#[gpui::test]
+fn history_author_filter_enter_applies_only_my_commits_when_it_is_the_only_row(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::commit_identity::{CommitAuthors, CommitIdentity, CommitIdentityState};
+    use gitcomet_core::domain::HistoryAuthorFilter;
+
+    for (author, expected) in [
+        ("Bob", HistoryAuthorFilter::Email("dev@example.com".into())),
+        ("Amy", HistoryAuthorFilter::Name("my".into())),
+    ] {
+        let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+        let store_for_assert = store.clone();
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            window.activate();
+            super::super::super::GitCometView::new(store, events, None, window, cx)
+        });
+        let repo_id = RepoId(719);
+        let mut repo = author_filter_repo_with_authors(repo_id, &[author]);
+        let user = CommitIdentityState::Known(CommitIdentity {
+            name: "Dev".into(),
+            email: "dev@example.com".into(),
+        });
+        repo.commit_authors = Some(Arc::new(CommitAuthors {
+            author: user.clone(),
+            committer: user,
+            picked: None,
+            amended: None,
+        }));
+        repo.commit_authors_rev = 1;
+        apply_state(cx, &view, app_state_with_active_repo(repo));
+        cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
+        open_popover_for_test(cx, &view, PopoverKind::HistoryAuthorFilter { repo_id });
+        draw_and_drain_test_window(cx);
+        cx.simulate_keystrokes("m y");
+        draw_and_drain_test_window(cx);
+        cx.simulate_keystrokes("enter");
+
+        wait_until(cx, "the author filter to be applied", |_| {
+            store_for_assert.snapshot().repos[0]
+                .history_state
+                .history_author_filter
+                .is_some()
+        });
+        assert_eq!(
+            store_for_assert.snapshot().repos[0]
+                .history_state
+                .history_author_filter,
+            Some(expected),
+            "{author}"
+        );
+    }
 }
 
 /// Typing narrows the list without moving the selection, so the index can end up
@@ -917,7 +977,9 @@ fn history_author_filter_enter_applies_the_row_the_list_highlights(cx: &mut gpui
                 .iter()
                 .find(|repo| repo.id == repo_id)
                 .and_then(|repo| repo.history_state.history_author_filter.clone())
-                == Some("boberta".to_string())
+                == Some(gitcomet_core::domain::HistoryAuthorFilter::Name(
+                    "boberta".into(),
+                ))
         })
     });
 }

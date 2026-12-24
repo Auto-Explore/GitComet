@@ -1,9 +1,11 @@
 use super::*;
+use gitcomet_core::domain::HistoryAuthorFilter;
 use gitcomet_state::history_filter::HistoryFilterMsg;
 use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
 const ALL_AUTHORS_LABEL: &str = "All authors";
+const ONLY_MINE_LABEL: &str = "Only my commits";
 
 /// What decides the author list: the repository, its loaded log and author
 /// catalog revisions, and the history walk. [`suggestions`] rebuilds the list
@@ -30,13 +32,6 @@ impl AuthorListKey {
 pub(super) struct SuggestionCache {
     key: AuthorListKey,
     names: Arc<[SharedString]>,
-}
-
-/// What activating a row does: clear the filter, or filter to one author.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) enum AuthorTarget {
-    All,
-    Author(SharedString),
 }
 
 /// Author names from the loaded log commits: trimmed, non-empty, deduplicated
@@ -127,7 +122,7 @@ pub(super) fn suggestions(this: &mut PopoverHost, repo_id: RepoId) -> Arc<[Share
     authors
 }
 
-/// Every row the dropdown can offer, and the target each one applies.
+/// Every row the dropdown can offer, and the filter each one applies.
 /// `items` and `targets` are index-aligned, so a `PickerPrompt` selection index
 /// (which is the original, pre-filter index) reads straight out of `targets`.
 ///
@@ -136,31 +131,38 @@ pub(super) fn suggestions(this: &mut PopoverHost, repo_id: RepoId) -> Arc<[Share
 /// author twice per keystroke and give the two passes a chance to disagree.
 pub(super) struct AuthorRows {
     pub(super) items: Vec<components::PickerPromptItem>,
-    pub(super) targets: Vec<AuthorTarget>,
+    /// The filter each row sets; `None` shows everyone.
+    pub(super) targets: Vec<Option<HistoryAuthorFilter>>,
     pub(super) marked_index: Option<usize>,
 }
 
-pub(super) fn rows(authors: &[SharedString], current: Option<&str>) -> AuthorRows {
+/// `user_email` is the user's own, when known.
+pub(super) fn rows(
+    authors: &[SharedString],
+    user_email: Option<&str>,
+    current: Option<&HistoryAuthorFilter>,
+) -> AuthorRows {
     // "All authors" is always offered; `PickerPrompt` drops it from the
     // rendered rows when it does not match the query, and the navigation
     // targets are derived from that same layout.
-    let mut items = Vec::with_capacity(authors.len() + 1);
-    let mut targets = Vec::with_capacity(authors.len() + 1);
-    items.push(components::PickerPromptItem::from(SharedString::from(
-        ALL_AUTHORS_LABEL,
-    )));
-    targets.push(AuthorTarget::All);
-    let mut marked_index = current.is_none().then_some(0);
-
-    for author in authors {
-        if marked_index.is_none()
-            && current.is_some_and(|current| current.eq_ignore_ascii_case(author))
-        {
-            marked_index = Some(items.len());
-        }
-        items.push(components::PickerPromptItem::from(author.clone()));
-        targets.push(AuthorTarget::Author(author.clone()));
+    let mut items = Vec::with_capacity(authors.len() + 2);
+    let mut targets = Vec::with_capacity(authors.len() + 2);
+    items.push(components::PickerPromptItem::plain(ALL_AUTHORS_LABEL));
+    targets.push(None);
+    if let Some(email) = user_email {
+        items.push(only_mine_item(email));
+        targets.push(Some(HistoryAuthorFilter::Email(email.to_owned())));
     }
+    for author in authors {
+        items.push(components::PickerPromptItem::from(author.clone()));
+        targets.push(Some(HistoryAuthorFilter::Name(author.to_string())));
+    }
+    let marked_index = targets
+        .iter()
+        .position(|target| match (target.as_ref(), current) {
+            (Some(target), Some(current)) => target.is_same_choice(current),
+            (target, current) => target == current,
+        });
 
     AuthorRows {
         items,
@@ -169,8 +171,22 @@ pub(super) fn rows(authors: &[SharedString], current: Option<&str>) -> AuthorRow
     }
 }
 
-/// Digests what the rows are built from: the author list's key, and the active
-/// filter that marks a row.
+/// Found by its label alone, so that typing a name does not find the address.
+fn only_mine_item(email: &str) -> components::PickerPromptItem {
+    use components::{PickerPromptItemPart, TextTruncationProfile};
+    components::PickerPromptItem::from_parts([
+        PickerPromptItemPart::new(ONLY_MINE_LABEL).flexible(false),
+        PickerPromptItemPart::separator("  "),
+        PickerPromptItemPart::separator(email.to_owned())
+            .dim()
+            .flexible(true)
+            .tooltip(true)
+            .profile(TextTruncationProfile::Middle),
+    ])
+}
+
+/// Digests what the rows are built from: the author list's key, the user's own
+/// email, and the active filter that marks a row.
 fn rows_signature(this: &PopoverHost, repo_id: RepoId) -> u64 {
     use std::hash::Hash;
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
@@ -178,33 +194,32 @@ fn rows_signature(this: &PopoverHost, repo_id: RepoId) -> u64 {
         repo_id.hash(hasher);
         if let Some(repo) = repo {
             AuthorListKey::of(repo).hash(hasher);
+            repo.commit_authors_rev.hash(hasher);
             repo.history_state.history_author_filter.hash(hasher);
         }
     })
 }
 
-/// The rows for `query`, built once per change to the author list or the
-/// active filter, though the popover redraws on every blink of its search box.
+/// The rows for `query`, built once per change to the author list, the user's
+/// own email or the active filter, though the popover redraws on every blink of
+/// its search box.
 /// The panel and the arrow keys both read them from here.
 pub(super) fn cached(
     this: &mut PopoverHost,
     repo_id: RepoId,
     query: &str,
-) -> std::rc::Rc<super::rows_cache::CachedRows<AuthorTarget>> {
+) -> std::rc::Rc<super::rows_cache::CachedRows<Option<HistoryAuthorFilter>>> {
     let key = super::rows_cache::RowsCacheKey::new(
         super::rows_cache::RowsCacheOwner::AuthorFilter,
         rows_signature(this, repo_id),
         query,
     );
     let authors = suggestions(this, repo_id);
-    let current = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(|repo| repo.history_state.history_author_filter.clone());
+    let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
+    let user_email = repo.and_then(RepoState::user_email);
+    let current = repo.and_then(|repo| repo.history_state.history_author_filter.as_ref());
     super::rows_cache::get_or_build(&this.history_author_rows_cache, key, |_now| {
-        let rows = rows(&authors, current.as_deref());
+        let rows = rows(&authors, user_email, current);
         (rows.items, rows.targets, rows.marked_index)
     })
 }
@@ -227,25 +242,35 @@ pub(super) fn nav_targets(
     this: &mut PopoverHost,
     repo_id: RepoId,
     query: &str,
-) -> std::rc::Rc<super::rows_cache::CachedRows<AuthorTarget>> {
+) -> std::rc::Rc<super::rows_cache::CachedRows<Option<HistoryAuthorFilter>>> {
     #[cfg(test)]
     NAV_TARGET_BUILDS.with(|count| count.set(count.get() + 1));
     cached(this, repo_id, query)
 }
 
+/// What Enter applies when no row is highlighted. Author discovery runs in the
+/// background and a name matches in part, so any typed text is a useful name,
+/// unless **Only my commits** is all it leaves in the list.
+pub(super) fn typed_target(
+    this: &mut PopoverHost,
+    repo_id: RepoId,
+    query: &str,
+) -> HistoryAuthorFilter {
+    let rows = cached(this, repo_id, query);
+    if let [only] = rows.layout.item_indices[..]
+        && let Some(mine @ HistoryAuthorFilter::Email(_)) = &rows.payloads[only]
+    {
+        return mine.clone();
+    }
+    HistoryAuthorFilter::Name(query.to_owned())
+}
+
 pub(super) fn apply(
     this: &mut PopoverHost,
     repo_id: RepoId,
-    target: AuthorTarget,
+    author: Option<HistoryAuthorFilter>,
     cx: &mut gpui::Context<PopoverHost>,
 ) {
-    let author = match target {
-        AuthorTarget::All => None,
-        AuthorTarget::Author(name) => {
-            let name = name.trim();
-            (!name.is_empty()).then(|| name.to_owned())
-        }
-    };
     this.store
         .dispatch(HistoryFilterMsg::SetAuthorFilter { repo_id, author });
     this.close_popover(cx);

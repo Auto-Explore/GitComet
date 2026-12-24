@@ -262,6 +262,27 @@ impl HistoryFocus {
     }
 }
 
+/// Whose commits the history shows, ignoring ASCII case.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub enum HistoryAuthorFilter {
+    /// Authors whose name contains this.
+    Name(String),
+    /// The author with this whole email, whatever name they used.
+    Email(String),
+}
+
+impl HistoryAuthorFilter {
+    /// Whether both keep the same commits. ASCII case never matters to either.
+    pub fn is_same_choice(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Name(a), Self::Name(b)) | (Self::Email(a), Self::Email(b)) => {
+                a.eq_ignore_ascii_case(b)
+            }
+            _ => false,
+        }
+    }
+}
+
 /// The set of refs the history is focused on, empty when it is not focused.
 ///
 /// Focus is a set rather than a single ref because the gesture is a per-ref

@@ -171,6 +171,10 @@ fn commit_details_for(id: &CommitId, message: &str) -> gitcomet_core::domain::Co
     }
 }
 
+fn by_name(name: &str) -> gitcomet_core::domain::HistoryAuthorFilter {
+    gitcomet_core::domain::HistoryAuthorFilter::Name(name.to_owned())
+}
+
 fn expect_log_reply(
     repo_state: &mut RepoState,
     scope: LogScope,
@@ -182,7 +186,7 @@ fn expect_log_reply(
         .loads_in_flight
         .request_log(crate::model::PendingLogLoad {
             walk: scope.into(),
-            author: author.map(str::to_owned),
+            author: author.map(by_name),
             focus: Default::default(),
             limit: 200,
             cursor,
@@ -1965,14 +1969,14 @@ fn author_filter_change_starts_its_load_while_a_walk_is_in_flight() {
         &mut state,
         Msg::HistoryFilter(HistoryFilterMsg::SetAuthorFilter {
             repo_id: RepoId(1),
-            author: Some("alice".to_string()),
+            author: Some(by_name("alice")),
         }),
     );
 
     assert!(
         effects.iter().any(|effect| matches!(
             effect,
-            Effect::LoadLog { author: Some(author), cursor: None, .. } if author == "alice"
+            Effect::LoadLog { author: Some(author), cursor: None, .. } if *author == by_name("alice")
         )),
         "expected the filter change to start its load immediately, got {effects:?}"
     );
@@ -2001,7 +2005,7 @@ fn cancelled_log_reply_is_not_reported_as_an_error() {
 
     let scope = state.repos[0].history_state.history_scope;
     let seq = expect_log_reply(&mut state.repos[0], scope, Some("alice"), None);
-    state.repos[0].history_state.history_author_filter = Some("alice".to_string());
+    state.repos[0].history_state.history_author_filter = Some(by_name("alice"));
     state.repos[0].set_log(Loadable::Loading);
 
     let effects = reduce(
@@ -2048,7 +2052,7 @@ fn log_chunks_replace_the_page_progressively() {
 
     let scope = state.repos[0].history_state.history_scope;
     let seq = expect_log_reply(&mut state.repos[0], scope, Some("alice"), None);
-    state.repos[0].history_state.history_author_filter = Some("alice".to_string());
+    state.repos[0].history_state.history_author_filter = Some(by_name("alice"));
     state.repos[0].set_log(Loadable::Loading);
 
     let commit = |id: &str| Commit {
@@ -2158,7 +2162,7 @@ fn superseded_log_chunks_are_ignored() {
         .loads_in_flight
         .request_log(crate::model::PendingLogLoad {
             walk: scope.into(),
-            author: Some("bob".to_string()),
+            author: Some(by_name("bob")),
             focus: Default::default(),
             limit: 200,
             cursor: None,
