@@ -496,6 +496,12 @@ overflow-checks = true
 [profile.ci-test.package."*"]
 debug = 0
 
+# A crate that build scripts or proc macros share with the program compiles once
+# only if both copies have the same settings. The profile's codegen units do not
+# reach build dependencies, which compiled about 150 crates a second time.
+[profile.ci-test.build-override]
+codegen-units = 256
+
 [profile.ci-test.package.gitcomet-ui-gpui]
 opt-level = 0
 
@@ -521,6 +527,9 @@ split-debuginfo = "off"
 lto = "off"
 codegen-units = 256
 incremental = false
+
+[profile.ci-bench.build-override]
+codegen-units = 256
 
 [profile.release]
 lto = "fat"
