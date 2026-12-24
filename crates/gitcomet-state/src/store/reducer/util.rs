@@ -1402,6 +1402,7 @@ fn failure_label(
         RepoCommandKind::DeleteRemoteTag { .. } => "Delete remote tag",
         RepoCommandKind::Reset { .. } => "Reset",
         RepoCommandKind::SquashCommits { .. } => "Squash",
+        RepoCommandKind::RewriteCommit { rewrite, .. } => rewrite.label(),
         RepoCommandKind::RewordCommit { .. } => "Edit commit message",
         RepoCommandKind::Rebase { .. } => "Rebase",
         RepoCommandKind::RebaseContinue | RepoCommandKind::RebaseAbort => {
@@ -1666,6 +1667,14 @@ fn summarize_command(
         }
         RepoCommandKind::SquashCommits { count, .. } => {
             format!("Squash {count} commits: Completed")
+        }
+        RepoCommandKind::RewriteCommit { rewrite, .. } => {
+            let state = if sequencer_paused(output) {
+                "Paused at a conflict"
+            } else {
+                "Completed"
+            };
+            format!("{}: {state}", rewrite.label())
         }
         RepoCommandKind::RewordCommit { .. } => "Edit commit message: Completed".to_string(),
         RepoCommandKind::Rebase { onto } => format!("Rebase onto {onto}: Completed"),

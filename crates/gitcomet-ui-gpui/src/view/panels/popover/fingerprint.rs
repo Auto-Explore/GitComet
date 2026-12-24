@@ -259,6 +259,7 @@ fn repo_for_popover<'a>(
         | PopoverKind::AddToGitignorePrompt { repo_id, .. }
         | PopoverKind::StageConflictMarkersConfirm { repo_id, .. }
         | PopoverKind::PullReconcilePrompt { repo_id }
+        | PopoverKind::CommitRewriteConfirm { repo_id, .. }
         | PopoverKind::RebaseOntoConfirm { repo_id, .. }
         | PopoverKind::PreviousCommitMessagesMenu { repo_id }
         | PopoverKind::DiffHunkMenu { repo_id, .. }
@@ -466,6 +467,8 @@ fn hash_repo_for_popover<H: Hasher>(
             history_rewrite_disabled_reason(repo).hash(hasher);
         }
 
+        PopoverKind::CommitRewriteConfirm { .. } => hash_commit_rewrite(repo, hasher),
+
         // The buttons follow the repo's busy state.
         PopoverKind::ApplyFileChangeConfirm { .. }
         | PopoverKind::InteractiveCherryPickConfirm { .. } => {
@@ -556,6 +559,22 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::SubmoduleCheckoutConfirm(_)
         | PopoverKind::SubmoduleLeaveBehindConfirm(_) => {}
     }
+}
+
+/// Everything `RepoState::commit_rewrite_plan` and
+/// `commit_rewrite_disabled_reason` read, so the dialog's button and its count
+/// of later commits follow a change made while it is open.
+fn hash_commit_rewrite<H: Hasher>(repo: &RepoState, hasher: &mut H) {
+    history_rewrite_disabled_reason(repo).hash(hasher);
+    repo.history_state.log_rev.hash(hasher);
+    repo.history_state.indexed.rev.hash(hasher);
+    repo.history_state.selected_commit_rev.hash(hasher);
+    repo.head_branch_rev.hash(hasher);
+    repo.detached_head_commit.hash(hasher);
+    repo.branches_rev.hash(hasher);
+    repo.upstream_divergence_rev.hash(hasher);
+    repo.worktree_status_cache_rev().hash(hasher);
+    repo.staged_status_cache_rev().hash(hasher);
 }
 
 fn hash_repo_popover_kind<H: Hasher>(repo: &RepoState, kind: &RepoPopoverKind, hasher: &mut H) {

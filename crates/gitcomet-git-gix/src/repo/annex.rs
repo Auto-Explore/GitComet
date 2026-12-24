@@ -1041,9 +1041,9 @@ impl super::GixRepo {
     }
 
     /// Right after git-annex (re)builds an adjusted branch, HEAD is its own
-    /// adjustment commit on top of `refs/basis/<branch>`. Amending it folds the
-    /// change into the adjustment, which git-annex never propagates.
-    pub(super) fn refuse_amending_annex_adjustment(&self) -> Result<()> {
+    /// adjustment commit on top of `refs/basis/<branch>`. Rewriting it changes
+    /// the adjustment, which git-annex never propagates.
+    pub(super) fn refuse_changing_annex_adjustment(&self, commit: gix::ObjectId) -> Result<()> {
         let repo = self.repo();
         let Ok(refs) = crate::refs::view(&repo) else {
             return Ok(());
@@ -1051,7 +1051,7 @@ impl super::GixRepo {
         // An unborn HEAD has no parent to compare with the basis.
         let Ok(crate::refs::HeadState::Symbolic {
             name: head,
-            id: Some(head_id),
+            id: Some(_),
         }) = refs.head_state()
         else {
             return Ok(());
@@ -1067,12 +1067,12 @@ impl super::GixRepo {
             .and_then(|mut basis| basis.peel_to_id().ok())
             .map(|id| id.detach());
         let parent = repo
-            .find_commit(head_id)
+            .find_commit(commit)
             .ok()
             .and_then(|commit| commit.parent_ids().next().map(|id| id.detach()));
         if basis.is_some() && basis == parent {
             return Err(backend(
-                "HEAD is git-annex's adjusted branch commit; git-annex would never carry an amended version of it to the base branch. Make a new commit instead.",
+                "This is git-annex's adjusted branch commit; git-annex would never carry a changed version of it to the base branch. Make a new commit instead.",
             ));
         }
         Ok(())

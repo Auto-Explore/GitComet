@@ -29,9 +29,15 @@ fn reword_error(message: &str) -> Error {
     Error::new(ErrorKind::Backend(format!("reword: {message}")))
 }
 
+fn replay_error(message: &str) -> Error {
+    Error::new(ErrorKind::Backend(format!(
+        "cannot replay the history: {message}"
+    )))
+}
+
 /// Keep the original failure classification and captured output, including
 /// authentication, while making recovery failures visible in the command log.
-fn reword_error_with_diagnostic(error: Error, diagnostic: &str) -> Error {
+fn error_with_diagnostic(error: Error, diagnostic: &str) -> Error {
     match error.kind() {
         ErrorKind::Git(failure) => {
             let detail = format!(
@@ -53,8 +59,18 @@ fn reword_error_with_diagnostic(error: Error, diagnostic: &str) -> Error {
             }
             Error::new(ErrorKind::Git(combined)).with_source(error)
         }
-        _ => reword_error(&format!("{error}\n{diagnostic}")).with_source(error),
+        _ => Error::new(ErrorKind::Backend(format!("{error}\n{diagnostic}"))).with_source(error),
     }
+}
+
+/// Whether the paused rebase started from `original_head` onto `onto`.
+pub(super) fn rebase_state_matches(git_dir: &Path, original_head: &str, onto: &str) -> bool {
+    let state = git_dir.join("rebase-merge");
+    [("orig-head", original_head), ("onto", onto)]
+        .iter()
+        .all(|(name, expected)| {
+            fs::read_to_string(state.join(name)).is_ok_and(|actual| actual.trim() == *expected)
+        })
 }
 
 /// Kept inside Git's own rebase state, so aborting or completing the rebase
@@ -70,13 +86,7 @@ struct RewordCommitOwner {
 
 impl RewordCommitOwner {
     fn matches_rebase(&self, git_dir: &Path) -> bool {
-        let state = git_dir.join("rebase-merge");
-        [("orig-head", &self.original_head), ("onto", &self.parent)]
-            .iter()
-            .all(|(name, expected)| {
-                fs::read_to_string(state.join(name))
-                    .is_ok_and(|actual| actual.trim() == expected.as_str())
-            })
+        rebase_state_matches(git_dir, &self.original_head, &self.parent)
     }
 
     fn persist(&self, git_dir: &Path) -> Result<()> {
@@ -208,10 +218,10 @@ fn reword_stop_resumes_after_auth(error: &Error) -> bool {
 }
 
 /// The number of first-parent steps from `head` down to `target`, and
-/// `target`'s parent. Rewording replays that range with a flattening
+/// `target`'s parent. A rewrite replays that range with a flattening
 /// `git rebase -i`, so every commit on it must have exactly one parent,
 /// `target` included.
-fn reword_first_parent_distance(
+pub(super) fn first_parent_distance(
     repo: &gix::Repository,
     head: gix::ObjectId,
     target: gix::ObjectId,
@@ -226,24 +236,24 @@ fn reword_first_parent_distance(
         if current == target {
             return match (first, second) {
                 (Some(parent), None) => Ok((distance, parent)),
-                (None, _) => Err(reword_error(&format!(
-                    "{short} is the root commit; only HEAD can be reworded there"
+                (None, _) => Err(replay_error(&format!(
+                    "{short} is the root commit, so there is nothing to replay it on"
                 ))),
-                (Some(_), Some(_)) => Err(reword_error(&format!(
-                    "{short} is a merge commit; rewording it would flatten the merge"
+                (Some(_), Some(_)) => Err(replay_error(&format!(
+                    "{short} is a merge commit; replaying it would flatten the merge"
                 ))),
             };
         }
         match (first, second) {
             (Some(parent), None) => current = parent,
             (None, _) => {
-                return Err(reword_error(&format!(
+                return Err(replay_error(&format!(
                     "{short} is not on the current branch's first-parent history"
                 )));
             }
             (Some(_), Some(_)) => {
-                return Err(reword_error(&format!(
-                    "a merge commit lies between {short} and HEAD; rewording it would \
+                return Err(replay_error(&format!(
+                    "a merge commit lies between {short} and HEAD; replaying it would \
                      flatten the merge"
                 )));
             }
@@ -497,7 +507,7 @@ impl GixRepo {
             }
             _ => return Err(git_command_failed_error(label, output)),
         }
-        let (distance, parent) = reword_first_parent_distance(&repo, head, target, short)?;
+        let (distance, parent) = first_parent_distance(&repo, head, target, short)?;
 
         // The rebase replays the whole listed range, so the plan must cover
         // it exactly: a pick for every descendant, a reword for the target.
@@ -675,21 +685,21 @@ impl GixRepo {
                     output.stderr.trim()
                 ));
                 return Err(if paused {
-                    self.rollback_reword_rebase(error)
+                    self.roll_back_rebase(error)
                 } else {
                     error
                 });
             }
             Err(error) if paused && reword_stop_resumes_after_auth(&error) => {
                 if let Err(persist_error) = owner.persist(repo.path()) {
-                    return Err(self.rollback_reword_rebase(reword_error_with_diagnostic(
+                    return Err(self.roll_back_rebase(error_with_diagnostic(
                         error,
                         &format!("{persist_error}; the message edit cannot be resumed safely"),
                     )));
                 }
                 return Err(error);
             }
-            Err(error) if paused => return Err(self.rollback_reword_rebase(error)),
+            Err(error) if paused => return Err(self.roll_back_rebase(error)),
             Err(error) => return Err(error),
         };
         let rewritten_id = self.reworded_commit_id(owner.distance, identity, &owner.message);
@@ -714,16 +724,16 @@ impl GixRepo {
         .then(|| CommitId(reworded.id.to_string().into()))
     }
 
-    fn rollback_reword_rebase(&self, error: Error) -> Error {
-        match self.abort_reword_rebase() {
+    pub(super) fn roll_back_rebase(&self, error: Error) -> Error {
+        match self.abort_rebase() {
             Ok(()) => error,
             Err(cleanup) => {
-                reword_error_with_diagnostic(error, &format!("Rollback also failed: {cleanup}"))
+                error_with_diagnostic(error, &format!("Rollback also failed: {cleanup}"))
             }
         }
     }
 
-    fn abort_reword_rebase(&self) -> Result<()> {
+    fn abort_rebase(&self) -> Result<()> {
         let mut cmd = self.git_workdir_cmd();
         cmd.arg("rebase").arg("--abort");
         run_git_with_output(cmd, "git rebase --abort").map(|_| ())
@@ -740,7 +750,7 @@ impl GixRepo {
         message: &str,
         identity: &RewordCommitIdentity,
     ) -> Result<RewordCommitOutcome> {
-        self.refuse_amending_annex_adjustment()?;
+        self.refuse_changing_annex_adjustment(identity.original)?;
         let label = "git commit --amend --only";
         let comment_char = comment_char_override(
             &configured_comment_prefixes(&self.repo()),

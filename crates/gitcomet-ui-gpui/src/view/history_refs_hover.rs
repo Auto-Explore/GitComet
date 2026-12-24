@@ -388,6 +388,19 @@ impl HistoryRefsHoverHost {
         self.set_item_menu_open(true, cx);
         let root_view = self.root_view.clone();
         let _ = root_view.update(cx, |root, cx| {
+            // As a right-click on the row does: the menu acts on the selected
+            // commit, and the details show it.
+            let history = root.main_pane.read(cx).history_view.clone();
+            history.update(cx, |history, cx| {
+                history.cancel_history_find_navigation();
+                history.select_history_commit(
+                    repo_id,
+                    commit_id,
+                    gitcomet_state::msg::CommitSelectMode::PreserveIfSelected,
+                    None,
+                );
+                cx.notify();
+            });
             root.popover_host.update(cx, |host, cx| {
                 host.open_popover_at(kind.invoked_by(invoker), position, window, cx)
             });

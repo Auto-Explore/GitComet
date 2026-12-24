@@ -14,9 +14,9 @@ use gitcomet_core::process::GitRuntimeState;
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::GitRepository;
 use gitcomet_core::services::{
-    CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome, ConflictSide, ForcePushLease,
-    GitHooks, InteractiveRebaseEntry, MergeFastForward, PullMode, RemoteUrlKind, ResetMode,
-    SafePushAfterCommitContext, SafePushAfterCommitDecision, SafePushAfterCommitTarget,
+    CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome, CommitRewrite, ConflictSide,
+    ForcePushLease, GitHooks, InteractiveRebaseEntry, MergeFastForward, PullMode, RemoteUrlKind,
+    ResetMode, SafePushAfterCommitContext, SafePushAfterCommitDecision, SafePushAfterCommitTarget,
     SequencerState, SubmoduleTrustDecision, SubmoduleTrustTarget, WorktreeCheckout,
 };
 use gitcomet_core::signing_tools::SigningToolsState;
@@ -1269,6 +1269,15 @@ pub enum Msg {
         expected_head: CommitId,
         message: String,
         count: usize,
+    },
+    /// Folds `commit_id` into the commit before it, or drops it, and replays
+    /// the commits after it. Does nothing when HEAD is no longer
+    /// `expected_head`.
+    RewriteCommit {
+        repo_id: RepoId,
+        commit_id: CommitId,
+        expected_head: CommitId,
+        rewrite: CommitRewrite,
     },
     /// Replaces the message of `commit_id`: HEAD, or a commit on HEAD's
     /// linear first-parent history. The backend re-validates the target.

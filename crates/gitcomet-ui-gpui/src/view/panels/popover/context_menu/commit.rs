@@ -1,7 +1,8 @@
+use super::super::commit_rewrite_confirm;
 use super::*;
 use crate::view::branch_ops::commit_actions;
 use gitcomet_core::permalink;
-use gitcomet_core::services::{InteractiveRebaseAction, InteractiveRebaseEntry};
+use gitcomet_core::services::{CommitRewrite, InteractiveRebaseAction, InteractiveRebaseEntry};
 
 type InteractiveRebaseSourceColor = (String, u8);
 type MultiCherryPickPlan = (
@@ -16,7 +17,7 @@ fn multi_cherry_pick_plan(
 ) -> Option<MultiCherryPickPlan> {
     let repo = this.active_repo().filter(|repo| repo.id == repo_id)?;
     let selection = &repo.history_state.multi_selection;
-    if !(selection.is_multi() && selection.contains(commit_id)) {
+    if !selection.is_multi_with(commit_id) {
         return None;
     }
     let lanes = crate::view::lane_colors::BranchLaneColors::for_repo(repo);
@@ -128,25 +129,81 @@ fn push_up_to_entry(
     )
 }
 
+fn merge_submenu(
+    repo_id: RepoId,
+    commit_id: &CommitId,
+    short: &str,
+    current_branch: &str,
+    blocker: Option<&'static str>,
+) -> ContextMenuItem {
+    let mut merge = Vec::new();
+    for (label, shortcut, fast_forward) in [
+        (
+            format!("Merge {short} into {current_branch}"),
+            "M",
+            MergeFastForward::Allow,
+        ),
+        (
+            format!("Merge {short} (no fast-forward) into {current_branch}"),
+            "N",
+            MergeFastForward::Never,
+        ),
+    ] {
+        merge.push(ContextMenuItem::Entry {
+            label: label.into(),
+            icon: Some("icons/swap.svg".into()),
+            shortcut: Some(shortcut.into()),
+            disabled_reason: blocker.map(Into::into),
+            action: Box::new(ContextMenuAction::OpenPopover {
+                kind: PopoverKind::MergeCommitConfirm {
+                    repo_id,
+                    commit_id: commit_id.clone(),
+                    fast_forward,
+                },
+            }),
+        });
+    }
+    ContextMenuItem::submenu("Merge", "icons/git_merge.svg", ContextMenuModel::new(merge))
+}
+
+/// Folding or dropping this one commit. Empty for a selection of several.
+fn rewrite_items(repo: &RepoState, commit_id: &CommitId) -> Vec<ContextMenuItem> {
+    let selection = &repo.history_state.multi_selection;
+    let Some(expected_head) = repo
+        .head_commit_id()
+        .filter(|_| !selection.is_multi_with(commit_id))
+    else {
+        return Vec::new();
+    };
+    [
+        (
+            CommitRewrite::Fold,
+            "Fold into previous commit",
+            "icons/arrow_down.svg",
+            "F",
+        ),
+        (CommitRewrite::Drop, "Drop commit", "icons/trash.svg", "X"),
+    ]
+    .map(|(rewrite, label, icon, shortcut)| ContextMenuItem::Entry {
+        label: label.into(),
+        icon: Some(icon.into()),
+        shortcut: Some(shortcut.into()),
+        disabled_reason: commit_rewrite_confirm::disabled_reason(repo, commit_id, rewrite)
+            .map(Into::into),
+        action: Box::new(ContextMenuAction::OpenPopover {
+            kind: PopoverKind::CommitRewriteConfirm {
+                repo_id: repo.id,
+                commit_id: commit_id.clone(),
+                expected_head: expected_head.clone(),
+                rewrite,
+            },
+        }),
+    })
+    .into()
+}
+
 fn commit_summary(repo: &RepoState, id: &CommitId) -> Option<String> {
-    let history = &repo.history_state;
-    let commit = history
-        .indexed
-        .range_index
-        .as_ref()
-        .and_then(|index| {
-            history
-                .indexed
-                .commit(&index.snapshot, index.position(id.as_ref())?)
-        })
-        .or_else(|| {
-            history
-                .log
-                .ready()?
-                .commits
-                .iter()
-                .find(|commit| commit.id == *id)
-        })?;
+    let commit = repo.loaded_commit(id)?;
     Some(format!("{} — {}", commit.author, commit.summary))
 }
 
@@ -247,7 +304,7 @@ fn model_with_header(
     // range may end at HEAD or sit anywhere in the chain.
     let squash_plan = repo.and_then(|repo| {
         let selection = &repo.history_state.multi_selection;
-        if !(selection.is_multi() && selection.contains(commit_id)) {
+        if !selection.is_multi_with(commit_id) {
             return None;
         }
         repo.history_squash_plan()
@@ -414,6 +471,7 @@ fn model_with_header(
         .unwrap_or_default();
     items.extend(actions.push.map(|offer| push_up_to_entry(repo_id, offer)));
     let current_branch = super::super::merge_commit_confirm::merge_commit_destination_label(repo);
+    let mut rebase_items = Vec::new();
     if !is_head_commit {
         let target_label: SharedString = first_branch.as_deref().unwrap_or(&short).into();
         let onto_ref = first_branch.unwrap_or_else(|| sha.clone());
@@ -446,10 +504,17 @@ fn model_with_header(
                 base: sha.clone(),
             }),
         };
+        rebase_items.extend([rebase, interactive]);
+    }
+    // They act on the commit selected in the history, and on one commit only.
+    if include_header && let Some(repo) = repo {
+        rebase_items.extend(rewrite_items(repo, commit_id));
+    }
+    if !rebase_items.is_empty() {
         items.push(ContextMenuItem::submenu(
             "Rebase",
             "icons/arrow_up.svg",
-            ContextMenuModel::new(vec![rebase, interactive]),
+            ContextMenuModel::new(rebase_items),
         ));
     }
 
@@ -460,38 +525,12 @@ fn model_with_header(
     .or(actions
         .in_head
         .then_some("This commit is already part of the current history."));
-    let mut merge = Vec::new();
-    for (label, shortcut, fast_forward) in [
-        (
-            format!("Merge {short} into {current_branch}"),
-            "M",
-            MergeFastForward::Allow,
-        ),
-        (
-            format!("Merge {short} (no fast-forward) into {current_branch}"),
-            "N",
-            MergeFastForward::Never,
-        ),
-    ] {
-        merge.push(ContextMenuItem::Entry {
-            label: label.into(),
-            icon: Some("icons/swap.svg".into()),
-            shortcut: Some(shortcut.into()),
-            disabled_reason: merge_blocker.map(Into::into),
-            action: Box::new(ContextMenuAction::OpenPopover {
-                kind: PopoverKind::MergeCommitConfirm {
-                    repo_id,
-                    commit_id: commit_id.clone(),
-                    fast_forward,
-                },
-            }),
-        });
-    }
-
-    items.push(ContextMenuItem::submenu(
-        "Merge",
-        "icons/git_merge.svg",
-        ContextMenuModel::new(merge),
+    items.push(merge_submenu(
+        repo_id,
+        commit_id,
+        &short,
+        &current_branch,
+        merge_blocker,
     ));
     items.push(ContextMenuItem::Separator);
     items.push(super::reset_submenu(repo_id, &sha));

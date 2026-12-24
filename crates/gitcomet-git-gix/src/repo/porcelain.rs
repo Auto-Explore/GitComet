@@ -1292,7 +1292,9 @@ impl GixRepo {
         let mut cmd = self.git_workdir_cmd();
         cmd.arg("commit");
         if amend {
-            self.refuse_amending_annex_adjustment()?;
+            if let Some(head) = super::history::gix_head_id_or_none(&self.repo())? {
+                self.refuse_changing_annex_adjustment(head)?;
+            }
             cmd.arg("--amend");
         }
         if let Some(identity) = identity {

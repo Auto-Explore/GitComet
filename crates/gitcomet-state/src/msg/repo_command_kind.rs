@@ -1,8 +1,9 @@
 use gitcomet_core::domain::{CommitId, Upstream};
 use gitcomet_core::git_flow::plan::WorktreeCleanup;
 use gitcomet_core::services::{
-    ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry, MergeFastForward, PullMode,
-    RemoteUrlKind, ResetMode, SafePushAfterCommitTarget, SubmoduleTrustTarget, WorktreeCheckout,
+    CommitRewrite, ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry,
+    MergeFastForward, PullMode, RemoteUrlKind, ResetMode, SafePushAfterCommitTarget,
+    SubmoduleTrustTarget, WorktreeCheckout,
 };
 use std::path::PathBuf;
 
@@ -164,6 +165,11 @@ pub enum RepoCommandKind {
         expected_head: CommitId,
         message: String,
         count: usize,
+    },
+    RewriteCommit {
+        commit_id: CommitId,
+        expected_head: CommitId,
+        rewrite: CommitRewrite,
     },
     RewordCommit {
         request_id: crate::model::RewordRequestId,
@@ -371,6 +377,7 @@ impl RepoCommandKind {
             | Self::DeleteRemoteBranches { .. }
             | Self::Reset { .. }
             | Self::SquashCommits { .. }
+            | Self::RewriteCommit { .. }
             | Self::RewordCommit { .. }
             | Self::Rebase { .. }
             | Self::RebaseContinue
@@ -420,6 +427,7 @@ impl RepoCommandKind {
                     | Self::SquashRef { .. }
                     | Self::Reset { .. }
                     | Self::SquashCommits { .. }
+                    | Self::RewriteCommit { .. }
                     | Self::RewordCommit { .. }
                     | Self::Rebase { .. }
                     | Self::RebaseContinue
@@ -507,6 +515,7 @@ impl RepoCommandKind {
             | Self::RebaseContinue
             | Self::RebaseAbort
             | Self::InteractiveRebase { .. }
+            | Self::RewriteCommit { .. }
             | Self::RewordCommit { .. }
             | Self::InteractiveCherryPick { .. }
             | Self::CherryPick { .. }
@@ -557,6 +566,7 @@ impl RepoCommandKind {
             | Self::SquashRef { .. }
             | Self::Reset { .. }
             | Self::SquashCommits { .. }
+            | Self::RewriteCommit { .. }
             | Self::RewordCommit { .. }
             | Self::Rebase { .. }
             | Self::RebaseContinue
@@ -705,6 +715,7 @@ impl RepoCommandKind {
             | Self::SquashRef { .. }
             | Self::Reset { .. }
             | Self::SquashCommits { .. }
+            | Self::RewriteCommit { .. }
             | Self::RewordCommit { .. }
             | Self::Rebase { .. }
             | Self::RebaseContinue
@@ -774,6 +785,7 @@ impl RepoCommandKind {
             Self::Pull { .. } | Self::PullBranch { .. } => "Pull",
             Self::MergeRef { .. } => "Merge",
             Self::SquashRef { .. } | Self::SquashCommits { .. } => "Squash",
+            Self::RewriteCommit { rewrite, .. } => rewrite.label(),
             Self::RewordCommit { .. } => "Edit commit message",
             Self::Push | Self::PushAfterCommit { .. } | Self::PushSubmodules { .. } => "Push",
             Self::PushWithTags { push } => push.request.mode.label(),

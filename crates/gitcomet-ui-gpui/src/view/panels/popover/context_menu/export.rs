@@ -24,7 +24,9 @@ impl Drop for PendingCommitCopy {
 
 fn selected_commits<'a>(repo: &'a RepoState, clicked: &CommitId) -> Option<&'a [CommitId]> {
     let selection = &repo.history_state.multi_selection;
-    (selection.is_multi() && selection.contains(clicked)).then_some(selection.commits.as_slice())
+    selection
+        .is_multi_with(clicked)
+        .then_some(selection.commits.as_slice())
 }
 
 pub(super) fn submenu(

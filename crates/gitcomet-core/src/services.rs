@@ -555,6 +555,25 @@ pub struct CommitOperationOutcome {
     pub post_head: Option<CommitId>,
 }
 
+/// A rewrite of one commit on the current branch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum CommitRewrite {
+    /// Add the commit's changes to the one before it, whose message stays.
+    Fold,
+    /// Leave the commit and its changes out.
+    Drop,
+}
+
+impl CommitRewrite {
+    /// What the action is called in the command log and in notifications.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fold => "Fold commit",
+            Self::Drop => "Drop commit",
+        }
+    }
+}
+
 /// What [`GitRepository::reword_commit_with_output`] did.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RewordCommitOutcome {
@@ -1826,6 +1845,21 @@ pub trait GitRepository: Send + Sync {
     ) -> Result<RewordCommitOutcome> {
         Err(Error::new(ErrorKind::Unsupported(
             "rewording a commit is not implemented for this backend",
+        )))
+    }
+    /// Folds or drops `commit_id`, which must be on HEAD's linear first-parent
+    /// history, and replays the commits after it. Refuses when HEAD is no
+    /// longer `expected_head`. A drop that conflicts stays paused and returns
+    /// Git's non-zero exit code; every other failure leaves the branch, the
+    /// index and the files as they were.
+    fn rewrite_commit_with_output(
+        &self,
+        _commit_id: &CommitId,
+        _expected_head: &CommitId,
+        _rewrite: CommitRewrite,
+    ) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "folding or dropping a commit is not implemented for this backend",
         )))
     }
     /// Continue a paused message edit only when its persisted rebase belongs

@@ -22,27 +22,29 @@ pub(in crate::view) const OPEN_REPO_REASON: &str = "Open a repository first.";
 pub(in crate::view) const ENCODING_READ_ONLY: &str =
     "This file is read-only because the editor cannot write its encoding.";
 
-pub(in crate::view) fn history_rewrite_disabled_reason(repo: &RepoState) -> Option<&'static str> {
-    if !repo.history_rewrite_busy() {
-        None
-    } else if repo.local_actions_in_flight > 0 {
-        Some("Wait for the current Git operation to finish.")
-    } else {
-        Some("Finish or abort the current Git operation first.")
-    }
-}
+pub(in crate::view) use gitcomet_state::model::{
+    file_status_unavailable_reason, history_rewrite_disabled_reason,
+};
 
-pub(in crate::view) fn file_status_unavailable_reason(repo: &RepoState) -> &'static str {
-    if matches!(repo.status, Loadable::Error(_))
-        || (repo.staged_status_entries().is_none()
-            && matches!(repo.staged_status, Loadable::Error(_)))
-        || (repo.worktree_status_entries().is_none()
-            && matches!(repo.worktree_status, Loadable::Error(_)))
-    {
-        "File status could not be loaded. Refresh the repository."
-    } else {
-        "Wait for file status to load."
-    }
+/// A warning sign beside a sentence that wraps.
+pub(in crate::view) fn warning_note(
+    theme: AppTheme,
+    ui_scale: crate::ui_scale::UiScale,
+    text: impl Into<SharedString>,
+) -> gpui::Div {
+    let color = theme.colors.status.warning.foreground;
+    div()
+        .flex()
+        .items_start()
+        .gap_1()
+        .text_size(theme.ui_text(12.0))
+        .text_color(color)
+        .child(
+            svg_icon("icons/warning.svg", color, ui_scale.px(12.0))
+                .flex_none()
+                .mt(ui_scale.px(2.0)),
+        )
+        .child(div().flex_1().min_w(px(0.0)).child(text.into()))
 }
 
 /// Why an action waits on repository data that has not loaded.

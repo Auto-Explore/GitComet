@@ -195,6 +195,7 @@ fn sequencer_effect_repo(effect: &Effect) -> Option<RepoId> {
         Effect::RepoCommand(RepoCommandEffect::MergeRef { repo_id, .. })
         | Effect::RepoCommand(RepoCommandEffect::SquashRef { repo_id, .. })
         | Effect::RepoCommand(RepoCommandEffect::SquashCommits { repo_id, .. })
+        | Effect::RepoCommand(RepoCommandEffect::RewriteCommit { repo_id, .. })
         | Effect::RepoCommand(RepoCommandEffect::RewordCommit { repo_id, .. })
         | Effect::RepoCommand(RepoCommandEffect::Reset { repo_id, .. })
         | Effect::RepoCommand(RepoCommandEffect::Rebase { repo_id, .. })
@@ -1939,6 +1940,19 @@ fn reduce_inner(
             expected_head,
             message,
             count,
+        ),
+        Msg::RewriteCommit {
+            repo_id,
+            commit_id,
+            expected_head,
+            rewrite,
+        } => actions_emit_effects::rewrite_commit(
+            inputs,
+            state,
+            repo_id,
+            commit_id,
+            expected_head,
+            rewrite,
         ),
         Msg::RewordCommit {
             repo_id,

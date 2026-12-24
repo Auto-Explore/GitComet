@@ -7,9 +7,9 @@ use gitcomet_core::domain::{DiffTarget, SubmodulePointer};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
-    CommandOutput, ConflictSide, ForcePushLease, GitBackend, GitHooks, GitRepository,
-    InteractiveRebaseEntry, MergeFastForward, MergeOptions, PullFetchScope, PullMode,
-    RemoteUrlKind, ResetMode, SafePushAfterCommitContext, SafePushAfterCommitTarget,
+    CommandOutput, CommitRewrite, ConflictSide, ForcePushLease, GitBackend, GitHooks,
+    GitRepository, InteractiveRebaseEntry, MergeFastForward, MergeOptions, PullFetchScope,
+    PullMode, RemoteUrlKind, ResetMode, SafePushAfterCommitContext, SafePushAfterCommitTarget,
     SubmoduleTrustTarget, TagKind, TagSigning, WorktreeCheckout,
 };
 use gitcomet_core::submodule_push::{
@@ -196,6 +196,7 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
             let subject = message_subject(message).unwrap_or_else(|| "No commit message".into());
             format!("{} · {subject}", short_commit_id(commit_id.as_ref()))
         }
+        RepoCommandKind::RewriteCommit { commit_id, .. } => short_commit_id(commit_id.as_ref()),
         RepoCommandKind::Rebase { onto } => format!("Current branch onto {onto}"),
         RepoCommandKind::RebaseContinue => "Current rebase".to_string(),
         RepoCommandKind::RebaseAbort => "Current rebase".to_string(),
@@ -1953,6 +1954,28 @@ fn schedule_squash_commits(
     });
 }
 
+fn schedule_rewrite_commit(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    commit_id: gitcomet_core::domain::CommitId,
+    expected_head: gitcomet_core::domain::CommitId,
+    rewrite: CommitRewrite,
+    auth: Option<StagedGitAuth>,
+) {
+    let command = RepoCommandKind::RewriteCommit {
+        commit_id: commit_id.clone(),
+        expected_head: expected_head.clone(),
+        rewrite,
+    };
+    schedule_repo_command(executor, repos, msg_tx, repo_id, command, move |repo| {
+        run_with_git_auth(auth, || {
+            repo.rewrite_commit_with_output(&commit_id, &expected_head, rewrite)
+        })
+    });
+}
+
 fn schedule_reword_commit(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
@@ -3224,6 +3247,22 @@ pub(super) fn schedule(
             expected_head,
             message,
             count,
+        ),
+        RepoCommandEffect::RewriteCommit {
+            repo_id,
+            commit_id,
+            expected_head,
+            rewrite,
+            auth,
+        } => schedule_rewrite_commit(
+            executor,
+            repos,
+            msg_tx,
+            repo_id,
+            commit_id,
+            expected_head,
+            rewrite,
+            auth,
         ),
         RepoCommandEffect::RewordCommit {
             repo_id,

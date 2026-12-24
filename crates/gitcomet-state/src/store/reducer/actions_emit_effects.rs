@@ -21,8 +21,8 @@ use gitcomet_core::conflict_session::{ConflictRegionResolution, ConflictResolver
 use gitcomet_core::domain::{CommitId, DiffTarget, FileConflictKind};
 use gitcomet_core::error::Error;
 use gitcomet_core::services::{
-    CheckoutRemoteBranchMode, CommandOutput, GitHooks, InteractiveRebaseEntry, PullMode,
-    SafePushAfterCommitTarget,
+    CheckoutRemoteBranchMode, CommandOutput, CommitRewrite, GitHooks, InteractiveRebaseEntry,
+    PullMode, SafePushAfterCommitTarget,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -584,6 +584,45 @@ pub(super) fn squash_commits(
     }]
 }
 
+pub(super) fn rewrite_commit(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    commit_id: gitcomet_core::domain::CommitId,
+    expected_head: gitcomet_core::domain::CommitId,
+    rewrite: CommitRewrite,
+) -> Vec<Effect> {
+    let Some(repo) = state.repos.iter().find(|repo| repo.id == repo_id) else {
+        return Vec::new();
+    };
+    // The history may have changed since the dialog opened.
+    let head = repo.head_commit_id();
+    let refusal = if head.as_ref() != Some(&expected_head) {
+        Some("HEAD has moved since you chose the commit, so nothing was changed.")
+    } else {
+        let position = repo.find_first_parent_position(&commit_id, head.as_ref());
+        repo.commit_rewrite_disabled_reason(&commit_id, rewrite, position)
+    };
+    if let Some(refusal) = refusal {
+        let label = rewrite.label();
+        super::util::push_notification(
+            inputs,
+            state,
+            crate::model::AppNotificationKind::Warning,
+            format!("{label}: {refusal}"),
+        );
+        return Vec::new();
+    }
+    super::begin_local_action(state, repo_id);
+    vec![Effect::RepoCommand(RepoCommandEffect::RewriteCommit {
+        repo_id,
+        commit_id,
+        expected_head,
+        rewrite,
+        auth: None,
+    })]
+}
+
 pub(super) fn load_interactive_rebase_setup(
     state: &mut AppState,
     repo_id: RepoId,
@@ -881,6 +920,7 @@ fn command_may_change_large_file_support(command: &RepoCommandKind) -> bool {
         | RepoCommandKind::Rebase { .. }
         | RepoCommandKind::RebaseContinue
         | RepoCommandKind::RebaseAbort
+        | RepoCommandKind::RewriteCommit { .. }
         | RepoCommandKind::InteractiveRebase { .. }
         | RepoCommandKind::InteractiveCherryPick { .. }
         | RepoCommandKind::CherryPick { .. }
@@ -947,6 +987,7 @@ fn tracks_local_actions_in_flight(command: &RepoCommandKind) -> bool {
         | RepoCommandKind::Rebase { .. }
         | RepoCommandKind::RebaseContinue
         | RepoCommandKind::RebaseAbort
+        | RepoCommandKind::RewriteCommit { .. }
         | RepoCommandKind::InteractiveRebase { .. }
         | RepoCommandKind::InteractiveCherryPick { .. }
         | RepoCommandKind::CherryPick { .. }
@@ -1020,6 +1061,7 @@ pub(super) fn command_touches_sequencer_state(command: &RepoCommandKind) -> bool
             | RepoCommandKind::Rebase { .. }
             | RepoCommandKind::RebaseContinue
             | RepoCommandKind::RebaseAbort
+            | RepoCommandKind::RewriteCommit { .. }
             | RepoCommandKind::InteractiveRebase { .. }
             | RepoCommandKind::InteractiveCherryPick { .. }
             | RepoCommandKind::CherryPick { .. }
@@ -1047,6 +1089,7 @@ fn command_clears_pending_force_push_lease(command: &RepoCommandKind) -> bool {
             | RepoCommandKind::Rebase { .. }
             | RepoCommandKind::RebaseContinue
             | RepoCommandKind::RebaseAbort
+            | RepoCommandKind::RewriteCommit { .. }
             | RepoCommandKind::InteractiveRebase { .. }
             | RepoCommandKind::InteractiveCherryPick { .. }
             | RepoCommandKind::CherryPick { .. }
@@ -1065,6 +1108,7 @@ pub(super) fn command_clears_diff_selection(command: &RepoCommandKind) -> bool {
             | RepoCommandKind::Rebase { .. }
             | RepoCommandKind::RebaseContinue
             | RepoCommandKind::RebaseAbort
+            | RepoCommandKind::RewriteCommit { .. }
             | RepoCommandKind::InteractiveRebase { .. }
             | RepoCommandKind::InteractiveCherryPick { .. }
             | RepoCommandKind::CherryPick { .. }
@@ -1326,6 +1370,7 @@ pub(super) fn repo_command_finished(
             if matches!(
                 &command,
                 RepoCommandKind::SquashCommits { .. }
+                    | RepoCommandKind::RewriteCommit { .. }
                     | RepoCommandKind::InteractiveRebase { .. }
                     | RepoCommandKind::InteractiveCherryPick { .. }
             ) {

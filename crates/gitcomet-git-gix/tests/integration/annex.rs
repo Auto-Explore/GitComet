@@ -528,6 +528,48 @@ fn amending_the_adjustment_commit_is_refused() {
     );
 }
 
+/// Its reverse adjustment would be lost the same way.
+#[test]
+fn the_adjustment_commit_is_neither_dropped_nor_folded_nor_folded_into() {
+    use gitcomet_core::services::CommitRewrite::{Drop, Fold};
+    require_annex!();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = init_annex_repo(dir.path());
+    run_git(&repo, &["annex", "sync", "--no-commit", "--no-content"]);
+    run(
+        &repo,
+        LargeFileCommand::AnnexAdjust {
+            mode: AnnexAdjustMode::Unlock,
+        },
+    )
+    .unwrap();
+    let head = || CommitId(git_stdout(&repo, &["rev-parse", "HEAD"]).into());
+    let refused = |commit: &CommitId, rewrite| {
+        let before = head();
+        let error = open(&repo)
+            .rewrite_commit_with_output(commit, &before, rewrite)
+            .expect_err("git-annex would lose the change");
+        assert!(error.to_string().contains("adjusted branch"), "{error}");
+        assert_eq!(head(), before);
+    };
+    let adjustment = head();
+    refused(&adjustment, Drop);
+    refused(&adjustment, Fold);
+
+    fs::write(repo.join("notes.txt"), "one\n").unwrap();
+    run_git(&repo, &["add", "notes.txt"]);
+    open(&repo).commit_with_outcome("one").unwrap();
+    let own = head();
+    refused(&adjustment, Drop);
+    refused(&own, Fold);
+
+    // The user's own commit can still go.
+    open(&repo)
+        .rewrite_commit_with_output(&own, &own, Drop)
+        .unwrap();
+    assert_eq!(head(), adjustment);
+}
+
 #[test]
 fn sync_never_commits_and_describe_trust_apply() {
     require_annex!();
