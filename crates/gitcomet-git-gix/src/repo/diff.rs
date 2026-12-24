@@ -37,6 +37,15 @@ const MAX_IMAGE_DIFF_SIDE_BYTES: u64 = 1024;
 
 const IN_PROCESS_BLOB_READ_MAX_BYTES: u64 = super::large_files::LARGE_FILE_TEXT_DIFF_MAX_BYTES;
 
+/// Which filters may bring a worktree file into the form Git stores.
+#[derive(Clone, Copy)]
+enum WorktreeFilters {
+    /// The user's own; see [`super::large_files::restrict_passive_filters`].
+    Own,
+    /// Those the repository's config names as well, as `git diff` runs them.
+    Configured,
+}
+
 /// Keep the size check, cache identity and read on the same resolved object.
 struct PreviewBlob {
     repo: gix::Repository,
@@ -74,6 +83,7 @@ impl GixRepo {
         self.cached_git_normalized_worktree_file_source_cancellable(
             repo,
             path,
+            WorktreeFilters::Own,
             &CancellationToken::new(),
         )
     }
@@ -590,6 +600,7 @@ impl GixRepo {
         &self,
         repo: &gix::Repository,
         path: &Path,
+        filters: WorktreeFilters,
         cancellation: &CancellationToken,
     ) -> Result<Option<FileDiffTextSource>> {
         cancellation.check_cancelled()?;
@@ -605,7 +616,12 @@ impl GixRepo {
             }
             None => {}
         }
-        self.cached_git_normalized_worktree_file_source_cancellable(repo, path, cancellation)
+        self.cached_git_normalized_worktree_file_source_cancellable(
+            repo,
+            path,
+            filters,
+            cancellation,
+        )
     }
 
     /// Symlinks skip the filter pipeline: git stores the link text verbatim.
@@ -652,7 +668,12 @@ impl GixRepo {
                 ))
             }
             Some(WorktreeEntry::Symlink { .. }) => self
-                .cached_git_normalized_worktree_file_source_cancellable(repo, path, cancellation),
+                .cached_git_normalized_worktree_file_source_cancellable(
+                    repo,
+                    path,
+                    WorktreeFilters::Own,
+                    cancellation,
+                ),
             None => Ok(None),
         }
     }
@@ -673,13 +694,24 @@ impl GixRepo {
             Some(WorktreeEntry::Regular(_))
         );
         let Some(conversion) = conversion.filter(|_| regular) else {
-            return self.file_diff_source_from_worktree_path_optional(repo, path, cancellation);
+            return self.file_diff_source_from_worktree_path_optional(
+                repo,
+                path,
+                WorktreeFilters::Own,
+                cancellation,
+            );
         };
         if stored_converted {
             return self.converted_worktree_source(path, conversion, None, cancellation);
         }
-        let Some(git_form) =
-            self.file_diff_source_from_worktree_path_optional(repo, path, cancellation)?
+        // Textconv runs what the repository's config names, so its filter runs
+        // as well: only Git's form tells whether textconv shows another text.
+        let Some(git_form) = self.file_diff_source_from_worktree_path_optional(
+            repo,
+            path,
+            WorktreeFilters::Configured,
+            cancellation,
+        )?
         else {
             return Ok(None);
         };
@@ -688,10 +720,11 @@ impl GixRepo {
         Ok(Some(converted.unwrap_or(git_form)))
     }
 
-    pub(super) fn cached_git_normalized_worktree_file_source_cancellable(
+    fn cached_git_normalized_worktree_file_source_cancellable(
         &self,
         repo: &gix::Repository,
         path: &Path,
+        filters: WorktreeFilters,
         cancellation: &CancellationToken,
     ) -> Result<Option<FileDiffTextSource>> {
         cancellation.check_cancelled()?;
@@ -702,6 +735,13 @@ impl GixRepo {
             }
             None => return Ok(None),
         };
+
+        let mut read_repo = repo.clone();
+        match filters {
+            WorktreeFilters::Own => super::large_files::restrict_passive_filters(&mut read_repo)?,
+            WorktreeFilters::Configured => super::large_files::strip_annex_filter(&mut read_repo)?,
+        }
+        let repo = &read_repo;
 
         // Memo: the whole filter + copy + hash + compare pass below only ever
         // rediscovers the same cache file when nothing changed, and a diff
@@ -731,11 +771,6 @@ impl GixRepo {
                 hit.identity,
             )));
         }
-
-        // Only a miss runs filters; the fingerprint above never hashes annex's.
-        let mut read_repo = repo.clone();
-        super::large_files::strip_annex_filter(&mut read_repo);
-        let repo = &read_repo;
 
         // Record the identity before verification and check it again afterwards.
         let file_stamp =

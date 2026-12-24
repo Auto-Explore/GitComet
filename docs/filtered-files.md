@@ -38,4 +38,6 @@ When preparing an external diff, GitComet checks the source of the active filter
 
 For the diff pane, GitComet runs the commands your Git config names, as `git diff` would. A stored version is converted once each time its diff is opened. The working file is converted again whenever the diff reloads.
 
+The file list, the changed line counts and the diff of a file without a textconv command skip filters that the repository's own config names. A file with such a filter can be listed as changed when only its timestamp is new. Filters in your user or system config still run.
+
 Converted text is written to a private temporary file. GitComet deletes it when the diff that shows it closes, and does not write Git's `refs/notes/textconv` cache.
