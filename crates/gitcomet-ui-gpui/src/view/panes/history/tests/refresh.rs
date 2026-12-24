@@ -48,6 +48,14 @@ pub(in super::super) fn mount(
                 && history.history_scroll.0.borrow().last_item_size.is_some()
         })
     });
+    // The first frames ask for the sidebar's data, whose loads fail here. The
+    // worker sends itself each failure, which the second barrier covers.
+    for _ in 0..2 {
+        store_for_test
+            .barrier_for_test()
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap();
+    }
     (view, cx, state, store_for_test)
 }
 
