@@ -148,6 +148,7 @@ pub(super) fn loaded(
         shelf.preview = None;
     }
     shelf.rev = shelf.rev.wrapping_add(1);
+    repo.branch_sidebar_rev = repo.branch_sidebar_rev.wrapping_add(1);
     Vec::new()
 }
 
