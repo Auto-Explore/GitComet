@@ -99,6 +99,13 @@ impl GitCometView {
     }
 
     fn workspace_layout(&self, layout: LayoutSettings, cx: &gpui::App) -> session::WorkspaceLayout {
+        let mut dock = self.dock_layout.clone();
+        dock.dock_mut(session::DockSide::Left).size = layout.sidebar_width;
+        dock.dock_mut(session::DockSide::Right).size = layout.details_width;
+        dock.dock_mut(session::DockSide::Bottom).size = ui_scale::stored_design_units(Some(
+            self.ui_scale()
+                .design_units_from_pixels(self.terminal_panel_height),
+        ));
         let main = self.main_pane.read(cx);
         let history_split_height = ui_scale::stored_design_units(main.history_split_height());
         session::WorkspaceLayout {
@@ -111,6 +118,7 @@ impl GitCometView {
             history_split_height,
             side_panels: self.repositories.side_panels.read(cx).layouts.clone(),
             external_diff_window: main.external_diff_placement().cloned(),
+            dock: Some(dock),
         }
     }
 

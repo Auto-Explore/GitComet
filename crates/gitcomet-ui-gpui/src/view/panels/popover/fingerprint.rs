@@ -179,6 +179,7 @@ fn repo_for_popover<'a>(
         | PopoverKind::MergetoolSettingsMenu
         | PopoverKind::ChangeTrackingSettings
         | PopoverKind::UiScalePicker
+        | PopoverKind::DockMenu(_)
         | PopoverKind::Hosted { .. }
         | PopoverKind::ErrorDetails { .. }
         | PopoverKind::KeyboardShortcuts
@@ -505,6 +506,7 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::MergetoolSettingsMenu
         | PopoverKind::ChangeTrackingSettings
         | PopoverKind::UiScalePicker
+        | PopoverKind::DockMenu(_)
         | PopoverKind::ConflictResolverInputRowMenu { .. }
         | PopoverKind::ConflictResolverChunkMenu { .. }
         | PopoverKind::ConflictResolverOutputMenu { .. }

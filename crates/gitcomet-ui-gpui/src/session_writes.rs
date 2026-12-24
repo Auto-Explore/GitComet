@@ -1,4 +1,4 @@
-use gitcomet_state::session::{self, UiSettings, Workspace};
+use gitcomet_state::session::{self, NamedLayouts, UiSettings, Workspace};
 use gitcomet_state::store::{AppStore, UiSettingsWrites};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -68,6 +68,18 @@ pub(crate) fn persist_workspaces(workspaces: &[Workspace]) -> io::Result<()> {
     when_live(|| session::persist_workspaces(workspaces))
 }
 
+/// Changes the saved layouts on disk and returns them. `None` when no file
+/// backs them.
+pub(crate) fn update_named_layouts<R>(
+    change: impl FnOnce(&mut NamedLayouts) -> R,
+) -> Option<io::Result<(NamedLayouts, R)>> {
+    if live() {
+        session::update_named_layouts(change)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn persist_pinned_repo(workdir: &Path) -> io::Result<()> {
     when_live(|| session::persist_pinned_repo(workdir))
 }
@@ -128,6 +140,9 @@ mod tests {
         persist_font_fallback_families(vec!["Fallback Sans".to_string()]).unwrap();
         persist_mergetool_window_size(900, 700).unwrap();
         persist_workspaces(&[]).unwrap();
+        update_named_layouts(|layouts| layouts.hint_seen = true)
+            .transpose()
+            .unwrap();
         remove_recent_repo(store, Path::new(RECENT_REPO));
         remove_pinned_repo(Path::new(UNPINNED_REPO)).unwrap();
         persist_pinned_repo(Path::new(PINNED_REPO)).unwrap();
@@ -255,6 +270,7 @@ mod tests {
             seeded,
             "a test runtime must not write the session file"
         );
+        assert!(!session::load_named_layouts().hint_seen);
 
         with_override(UiRuntime::live(), || write_everything(&store));
         AppStore::flush_session_updates();
@@ -264,6 +280,7 @@ mod tests {
         assert_eq!(loaded.italic_comments, Some(true));
         assert_eq!(loaded.font_fallback_families, vec!["Fallback Sans"]);
         assert_eq!(loaded.mergetool_window_width, Some(900));
+        assert!(session::load_named_layouts().hint_seen);
         assert_eq!(loaded.pinned_repos, vec![PathBuf::from(PINNED_REPO)]);
         assert!(loaded.recent_repos.is_empty());
     }

@@ -627,7 +627,7 @@ impl GitCometView {
         }
         self.active_context_menu_invoker = next.clone();
 
-        let sidebar_pane = self.sidebar_pane.clone();
+        let sidebar_panes = self.sidebar_panes();
         let diff_renderer =
             (self.diff_window(cx) == self.window_handle).then(|| self.diff_renderer.clone());
         let main_pane = self.main_pane.clone();
@@ -637,9 +637,11 @@ impl GitCometView {
         let bottom_status_bar = self.bottom_status_bar.clone();
 
         cx.defer(move |cx| {
-            sidebar_pane.update(cx, |pane, cx| {
-                pane.set_active_context_menu_invoker(next.clone(), cx);
-            });
+            for pane in sidebar_panes {
+                pane.update(cx, |pane, cx| {
+                    pane.set_active_context_menu_invoker(next.clone(), cx);
+                });
+            }
             if let Some(diff) = diff_renderer {
                 diff.update(cx, |pane, cx| {
                     pane.set_active_context_menu_invoker(next.clone(), cx)
@@ -732,6 +734,7 @@ impl GitCometView {
             persisted_workspace_active_repository,
             initial_window_placement,
             workspace_theme_key,
+            dock_layout: saved_dock_layout,
             entry_denials,
             mut startup_repo_bootstrap_pending,
             startup_repo_open_failure_revision,
@@ -774,6 +777,17 @@ impl GitCometView {
         let restored_sidebar_width = ui_preferences.window.sidebar_width;
         let restored_details_width = ui_preferences.window.details_width;
         let restored_sidebar_collapsed = ui_preferences.window.sidebar_collapsed;
+        // The saved layout, else today's window with the sidebar as it was.
+        // Details always opens, as it did before layouts were saved.
+        let mut initial_dock_layout =
+            saved_dock_layout.unwrap_or_else(super::dock::DockLayout::factory);
+        initial_dock_layout
+            .dock_mut(super::dock::DockSide::Left)
+            .hidden = restored_sidebar_collapsed;
+        initial_dock_layout
+            .dock_mut(super::dock::DockSide::Right)
+            .hidden = false;
+        let initial_terminal_height = initial_dock_layout.dock(super::dock::DockSide::Bottom).size;
         let _ = crate::theme::ensure_user_themes_dir_exists();
         let theme_mode = ui_preferences.appearance.theme_mode.clone();
         let workspace_theme_mode = workspace_theme_key.as_deref().and_then(ThemeMode::from_key);
@@ -1342,7 +1356,10 @@ impl GitCometView {
             file_list_sort,
             terminal_preferences,
             terminal_sessions: FxHashMap::default(),
-            terminal_panel_height: px(TERMINAL_PANEL_DEFAULT_HEIGHT_PX),
+            terminal_panel_height: initial_terminal_height
+                .map_or(px(TERMINAL_PANEL_DEFAULT_HEIGHT_PX), |height| {
+                    scale.px(height as f32)
+                }),
             terminal_panel_resize: None,
             next_terminal_session_seq: 1,
             reflog_pane,
@@ -1379,6 +1396,18 @@ impl GitCometView {
             external_drag_drop_pending: false,
             hover_resize_edge: None,
             frame_decorations: None,
+            dock_layout: initial_dock_layout,
+            dock_hosts: Default::default(),
+            dock_zoomed: None,
+            dock_focus_side: super::dock::DockSide::Left,
+            named_layouts: if crate::ui_runtime::current().persists_session() {
+                session::load_named_layouts()
+            } else {
+                Default::default()
+            },
+            dock_popped_out: std::collections::BTreeMap::new(),
+            dock_present: Default::default(),
+            bottom_panel_fill: false,
             sidebar_collapsed: restored_sidebar_collapsed,
             sidebar_collapsed_popover: None,
             sidebar_collapsed_popover_closing: None,
@@ -1541,7 +1570,9 @@ impl GitCometView {
             }
         }
         self.title_bar.update(cx, |_bar, cx| cx.notify());
-        self.sidebar_pane.update(cx, |_pane, cx| cx.notify());
+        for pane in self.sidebar_panes() {
+            pane.update(cx, |_pane, cx| cx.notify());
+        }
         self.diff_renderer
             .update(cx, |pane, cx| pane.invalidate_font_metrics(cx));
         self.details_pane.update(cx, |_pane, cx| cx.notify());
@@ -1788,24 +1819,34 @@ impl GitCometView {
         if self.state.active_repo != Some(repo_id) {
             return;
         }
-        self.set_sidebar_collapsed(false, cx);
         // The tab lists commits the History view shows. Shown before the tab
         // is selected, since changing the view may select a sidebar tab of
         // its own.
         self.show_history_view(window, cx);
-        self.sidebar_pane.update(cx, |sidebar, cx| {
-            sidebar.open_file_history(
-                self.store.clone(),
-                self.ui_model.clone(),
-                repo_id,
-                path,
-                window,
-                cx,
-            );
+        let store = Arc::clone(&self.store);
+        let ui_model = self.ui_model.clone();
+        let history = self.sidebar_pane.update(cx, |pane, cx| {
+            pane.ensure_file_history(store, ui_model, window, cx)
         });
+        history.update(cx, |pane, cx| pane.open(repo_id, path, window, cx));
+        // The tab may live in another dock, or in a window of its own: show
+        // it where it is, and leave the other docks as they are.
+        let panel = super::dock::PanelId::from(super::dock::panel_ids::FILE_HISTORY);
+        if let Some(popped) = self.dock_popped_out.get(&panel) {
+            let _ = popped.window.update(cx, |_, window, _| window.activate());
+        } else {
+            self.update_dock_layout(|layout| layout.show_panel(&panel), cx);
+        }
+        if let Some(pane) = self.dock_sidebar_pane_for(super::dock::panel_ids::FILE_HISTORY, cx) {
+            pane.update(cx, |pane, cx| pane.show_file_history(window, cx));
+        }
     }
 
     pub(super) fn set_sidebar_collapsed(&mut self, collapsed: bool, cx: &mut gpui::Context<Self>) {
+        // The left dock's hidden flag is this collapse; keep them one.
+        self.dock_layout
+            .set_dock_hidden(super::dock::DockSide::Left, collapsed);
+        self.end_maximize_when_hiding(super::dock::DockSide::Left, collapsed, cx);
         if self.sidebar_collapsed == collapsed {
             return;
         }
@@ -1978,7 +2019,24 @@ impl GitCometView {
         }
     }
 
+    /// The status bar's toggles hide a dock without a layout command; hiding
+    /// the maximized one still ends the maximize, as the commands do.
+    fn end_maximize_when_hiding(
+        &mut self,
+        side: super::dock::DockSide,
+        hidden: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if hidden && self.dock_zoomed == Some(side) {
+            self.dock_zoomed = None;
+            cx.notify();
+        }
+    }
+
     pub(super) fn set_details_collapsed(&mut self, collapsed: bool, cx: &mut gpui::Context<Self>) {
+        self.dock_layout
+            .set_dock_hidden(super::dock::DockSide::Right, collapsed);
+        self.end_maximize_when_hiding(super::dock::DockSide::Right, collapsed, cx);
         if self.details_collapsed == collapsed {
             return;
         }
@@ -2728,10 +2786,8 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if self.sidebar_pane.read(cx).contains_focus(window, cx) {
-            return self
-                .sidebar_pane
-                .update(cx, |pane, cx| pane.step_search(forward, window, cx));
+        if let Some(pane) = self.focused_sidebar_pane(window, cx) {
+            return pane.update(cx, |pane, cx| pane.step_search(forward, window, cx));
         }
         if self.details_pane.read(cx).contains_focus(window, cx) {
             return self

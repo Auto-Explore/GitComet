@@ -127,6 +127,20 @@ fn card_left_corner_caps(radius: Pixels, color: gpui::Rgba) -> AnyElement {
         .into_any_element()
 }
 
+/// What the dock layout draws around the main area this frame.
+struct DockFrame {
+    left: Option<AnyElement>,
+    right: Option<AnyElement>,
+    bottom: Option<AnyElement>,
+    bottom_resize_handle: Option<AnyElement>,
+    /// Where a dragged panel or section can land.
+    drop_overlay: Option<AnyElement>,
+    /// The left column shows: its dock, or the rail while it is collapsed.
+    shows_left: bool,
+    left_rail: bool,
+    shows_right: bool,
+}
+
 impl GitCometView {
     pub(super) fn splash_backdrop_base(&self) -> gpui::Background {
         if self.theme.is_dark {
@@ -734,12 +748,11 @@ impl GitCometView {
     fn repository_card(
         &self,
         main_content: AnyElement,
-        details_tabs: Option<AnyElement>,
-        bottom_panel: Option<AnyElement>,
-        bottom_panel_resize_handle: Option<AnyElement>,
+        docks: DockFrame,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Div {
         let theme = self.theme;
+        let right_dock = docks.right;
         let scaled_px = crate::ui_scale::scaler(self.ui_scale_percent);
         div()
             .flex_1()
@@ -763,7 +776,7 @@ impl GitCometView {
                     .min_w(px(0.0))
                     .min_h(px(0.0))
                     .overflow_hidden()
-                    .map(|d| match (bottom_panel, bottom_panel_resize_handle) {
+                    .map(|d| match (docks.bottom, docks.bottom_resize_handle) {
                         (Some(bottom_panel), Some(resize_handle)) => d
                             .flex()
                             .flex_col()
@@ -773,44 +786,42 @@ impl GitCometView {
                         _ => d.child(main_content),
                     }),
             )
-            .child(
-                div()
-                    .id("details_pane")
-                    .debug_selector(|| "details_pane".to_string())
-                    .relative()
-                    .w(self.details_render_width)
-                    .min_h(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .when(self.details_collapsed, |d| {
-                        // The resize handle is hidden while collapsed, so
-                        // keep a hairline between main and the strip.
-                        d.border_l_1().border_color(theme.colors.stroke.default)
-                    })
-                    .when(!self.details_collapsed, |d| match details_tabs {
-                        None => d.child(
-                            div()
-                                .flex_1()
-                                .min_h(px(0.0))
-                                .child(stable_cached_fill_view(self.details_pane.clone())),
-                        ),
-                        Some(content) => d.child(content),
-                    }),
-            )
-            .child(
-                // Keep the full resize hit target without reserving a
-                // visible strip between the main and details panes.
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right(
-                        (self.details_render_width - self.pane_resize_handle_width() / 2.0)
-                            .max(px(0.0)),
-                    )
-                    .child(self.pane_resize_handle("pane_resize_details", SidePane::Details, cx)),
-            )
+            .when(docks.shows_right, |card| {
+                card.child(
+                    div()
+                        .id("details_pane")
+                        .debug_selector(|| "details_pane".to_string())
+                        .relative()
+                        .w(self.details_render_width)
+                        .min_h(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .when(self.details_collapsed, |d| {
+                            // The resize handle is hidden while collapsed, so
+                            // keep a hairline between main and the strip.
+                            d.border_l_1().border_color(theme.colors.stroke.default)
+                        })
+                        .when_some(right_dock, |d, dock| d.child(dock)),
+                )
+                .child(
+                    // Keep the full resize hit target without reserving a
+                    // visible strip between the main and details panes.
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right(
+                            (self.details_render_width - self.pane_resize_handle_width() / 2.0)
+                                .max(px(0.0)),
+                        )
+                        .child(self.pane_resize_handle(
+                            "pane_resize_details",
+                            SidePane::Details,
+                            cx,
+                        )),
+                )
+            })
             .child(card_left_corner_caps(
                 px((main_content_card_radius(theme) - 1.0).max(0.0)),
                 theme.colors.surface.chrome,
@@ -821,9 +832,7 @@ impl GitCometView {
         &mut self,
         mut row: super::side_panels::PanelRow,
         main_content: AnyElement,
-        details_tabs: Option<AnyElement>,
-        bottom_panel: Option<AnyElement>,
-        bottom_panel_resize_handle: Option<AnyElement>,
+        mut docks: DockFrame,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let theme = self.theme;
@@ -847,6 +856,10 @@ impl GitCometView {
 
         self.set_canvas_width(row.canvas_width, cx);
         let main_content = row.wrap_canvas(main_content);
+        let left_dock = docks.left.take();
+        let shows_left = docks.shows_left;
+        let left_rail = self.sidebar_collapsed && docks.left_rail;
+        let drop_overlay = docks.drop_overlay.take();
         div()
             .relative()
             .flex()
@@ -855,49 +868,58 @@ impl GitCometView {
             .min_h(px(0.0))
             .bg(theme.colors.surface.chrome)
             .children(row.left_edge)
-            .child(
-                div()
-                    .id("sidebar_pane")
-                    .debug_selector(|| "sidebar_pane".to_string())
-                    .relative()
-                    .w(self.sidebar_render_width)
-                    .min_h(px(0.0))
-                    .bg(if self.sidebar_collapsed {
-                        theme.colors.surface.chrome
-                    } else {
-                        theme.colors.sidebar.background
-                    })
-                    .flex_none()
-                    .overflow_hidden()
-                    .when(!self.sidebar_collapsed, |d| {
-                        let content = div().w(self.sidebar_width).h_full();
-                        d.child(content.child(stable_cached_fill_view(self.sidebar_pane.clone())))
-                    })
-                    .when(self.sidebar_collapsed, |d| {
-                        d.child(self.collapsed_sidebar_rail(theme, cx))
-                    }),
-            )
-            .child(self.repository_card(
-                main_content,
-                details_tabs,
-                bottom_panel,
-                bottom_panel_resize_handle,
-                cx,
-            ))
+            .when(shows_left, |d| {
+                d.child(
+                    div()
+                        .id("sidebar_pane")
+                        .debug_selector(|| "sidebar_pane".to_string())
+                        .relative()
+                        .w(self.sidebar_render_width)
+                        .min_h(px(0.0))
+                        .bg(if self.sidebar_collapsed {
+                            theme.colors.surface.chrome
+                        } else {
+                            theme.colors.sidebar.background
+                        })
+                        .flex_none()
+                        .overflow_hidden()
+                        .when_some(left_dock, |d, dock| {
+                            d.child(
+                                div()
+                                    .w(self.sidebar_width)
+                                    .h_full()
+                                    .flex()
+                                    .flex_col()
+                                    .child(dock),
+                            )
+                        })
+                        .when(left_rail, |d| {
+                            d.child(self.collapsed_sidebar_rail(theme, cx))
+                        }),
+                )
+            })
+            .child(self.repository_card(main_content, docks, cx))
             .children(row.right_edge)
             .children(row.edge_dividers)
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom(scaled_px(CONTENT_CARD_BOTTOM_MARGIN_PX))
-                    .left(
-                        (row.left_offset + self.sidebar_render_width
-                            - self.pane_resize_handle_width() / 2.0)
-                            .max(px(0.0)),
-                    )
-                    .child(self.pane_resize_handle("pane_resize_sidebar", SidePane::Sidebar, cx)),
-            )
+            .when(shows_left, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom(scaled_px(CONTENT_CARD_BOTTOM_MARGIN_PX))
+                        .left(
+                            (row.left_offset + self.sidebar_render_width
+                                - self.pane_resize_handle_width() / 2.0)
+                                .max(px(0.0)),
+                        )
+                        .child(self.pane_resize_handle(
+                            "pane_resize_sidebar",
+                            SidePane::Sidebar,
+                            cx,
+                        )),
+                )
+            })
+            .children(drop_overlay)
             // Scrim only while open (not during fade-out).
             .when(popover_open.is_some(), |d| {
                 d.when(row.left_offset > px(0.), |d| {
@@ -988,14 +1010,59 @@ impl GitCometView {
         }
 
         if renders_full_chrome(self.view_mode) {
-            // Terminal and/or reflog — see `render_bottom_panel` for which.
-            let bottom_panel = self.render_bottom_panel(theme, window, cx);
+            // The docks, drawn from the layout. The factory layout draws
+            // today's sidebar, details pane and bottom panel.
+            use super::dock::DockSide;
+            self.dock_hosts.begin_frame();
+            self.sync_dock_presence(cx);
+            self.sync_dock_section_hosts(cx);
+            if self.active_repo_id().is_some() {
+                self.maybe_show_dock_hint(cx);
+            }
+            let zoomed = self
+                .dock_zoomed
+                .and_then(|side| Some((side, self.render_dock(side, true, window, cx)?)));
+            let left_rail = self.dock_left_has_rail();
+            let left_dock = (zoomed.is_none() && !self.sidebar_collapsed)
+                .then(|| self.render_dock(DockSide::Left, false, window, cx))
+                .flatten();
+            let show_left =
+                zoomed.is_none() && (left_dock.is_some() || (self.sidebar_collapsed && left_rail));
+            let right_dock = (zoomed.is_none() && !self.details_collapsed)
+                .then(|| self.render_dock(DockSide::Right, false, window, cx))
+                .flatten();
+            let show_right = zoomed.is_none()
+                && (right_dock.is_some()
+                    || (self.details_collapsed && self.dock_has_content(DockSide::Right, cx)));
+            self.dock_present.set_columns_shown(show_left, show_right);
+            let bottom_panel = (zoomed.is_none()
+                && !self.dock_layout.dock(DockSide::Bottom).hidden)
+                .then(|| self.render_dock(DockSide::Bottom, false, window, cx))
+                .flatten();
             let bottom_panel_resize_handle = bottom_panel
                 .is_some()
                 .then(|| self.terminal_panel_resize_handle(theme, cx));
+            let drop_overlay = self.render_dock_drop_overlay(cx);
+            if self.dock_hosts.end_frame(&self.dock_layout) {
+                self.schedule_sidebar_data_request(cx);
+            }
             self.sync_diff_side_panel(cx);
+            let maximized = zoomed.is_some();
             let main_content = self.repository_main_content(cx);
-            let details_tabs = self.details_tab_content(cx);
+            let main_content = match zoomed {
+                Some((_, dock)) => dock,
+                None => main_content,
+            };
+            let docks = DockFrame {
+                left: left_dock,
+                right: right_dock,
+                bottom: bottom_panel,
+                bottom_resize_handle: bottom_panel_resize_handle,
+                drop_overlay,
+                shows_left: show_left,
+                left_rail,
+                shows_right: show_right,
+            };
             let content = div()
                 .flex()
                 .flex_col()
@@ -1006,16 +1073,14 @@ impl GitCometView {
                     self.action_bar.clone(),
                     action_bar_height(cx),
                 ))
-                .child(self.with_side_panels(cx, move |root, row, cx| {
-                    root.repository_row(
-                        row,
-                        main_content,
-                        details_tabs,
-                        bottom_panel,
-                        bottom_panel_resize_handle,
-                        cx,
-                    )
-                }))
+                .child(if maximized {
+                    // The maximized dock takes the side panels' room as well.
+                    self.repository_row(Default::default(), main_content, docks, cx)
+                } else {
+                    self.with_side_panels(cx, move |root, row, cx| {
+                        root.repository_row(row, main_content, docks, cx)
+                    })
+                })
                 .child(stable_cached_fixed_height_view(
                     self.bottom_status_bar.clone(),
                     bottom_status_bar_height(cx),

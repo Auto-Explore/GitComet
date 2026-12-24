@@ -24,6 +24,7 @@ pub(super) mod diff_actions;
 mod diff_editor;
 mod diff_hunk;
 mod diff_placement;
+mod dock_menu;
 mod explorer_operations;
 mod explorer_settings;
 mod export;
@@ -1104,6 +1105,7 @@ impl PopoverHost {
             }
             PopoverKind::ChangeTrackingSettings => Some(change_tracking_settings::model(self)),
             PopoverKind::UiScalePicker => Some(ui_scale_picker::model(cx)),
+            PopoverKind::DockMenu(menu) => Some(dock_menu::model(menu)),
             PopoverKind::InteractiveRebaseActionMenu {
                 ix,
                 can_squash,
@@ -1140,10 +1142,15 @@ impl PopoverHost {
         let model = self
             .gate_bare_menu(model)
             .with_extension_entries(self.menu.extension_items.clone());
-        // A section header's menu ends with hiding the section.
+        // A section header's menu ends with hiding the section. A built-in
+        // section's leads to its layout menu before that.
         let section = crate::view::panes::hidden_sections::section_of_menu(kind, &self.state.repos);
         match section {
-            Some(section) => model.with_hide_section(section.key, &section.title),
+            Some(section) => match SidebarSection::for_storage_key(&section.key) {
+                Some(builtin) => dock_menu::with_layout_entry(model, builtin.dock_section()),
+                None => model,
+            }
+            .with_hide_section(section.key, &section.title),
             None => model,
         }
     }
