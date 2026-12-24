@@ -90,6 +90,30 @@ fn html_preformatted_code_preserves_spaces_entities_and_literal_tags() {
 }
 
 #[test]
+fn html_preformatted_block_with_a_close_tag_in_an_attribute_keeps_its_body() {
+    for source in [
+        "<pre title=\"</pre>\">code</pre>\n",
+        "<pre title=\"</pre>\n</pre>\">code</pre>\n",
+        "<pre title='</PRE>\nα</pre>'>code</pre>\n",
+        "<div>\n<pre title=\"</pre>\">code</pre>\n</div>\n",
+    ] {
+        let doc = parse(source);
+        assert_eq!(row_texts(&doc), ["code"], "{source:?}");
+        assert_eq!(code_rows(&doc).len(), 1, "{source:?}");
+    }
+}
+
+#[test]
+fn html_preformatted_block_with_an_unclosed_quote_does_not_panic() {
+    for source in [
+        "<pre class=\"x></pre>\n",
+        "<pre class=\"x>\n\ncode\n</pre>\n",
+    ] {
+        parse(source);
+    }
+}
+
+#[test]
 fn html_code_entity_newlines_keep_physical_source_lines_and_diff_hints() {
     let source = "<pre><code>one&#10;two\nthree\nfour</code></pre>\n";
     let doc = parse(source);

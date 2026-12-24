@@ -372,22 +372,37 @@ fn html_tag_end(html: &str, start: usize) -> usize {
             .find("-->")
             .map_or(html.len(), |end| start + 4 + end + 3);
     }
-    let bytes = html.as_bytes();
-    let mut quote = None;
-    let mut after_equals = false;
-    for (ix, &byte) in bytes.iter().enumerate().skip(start + 1) {
-        match quote {
-            Some(open) if byte == open => quote = None,
-            Some(_) => {}
-            None if byte == b'>' => return ix + 1,
-            None if after_equals && matches!(byte, b'"' | b'\'') => quote = Some(byte),
-            None => {}
+    HtmlTagScanner::default()
+        .scan(&html[start..])
+        .map_or(html.len(), |end| start + end)
+}
+
+/// A non-comment tag can cross Markdown events, even inside a quoted value.
+#[derive(Default)]
+pub(crate) struct HtmlTagScanner {
+    quote: Option<u8>,
+    after_equals: bool,
+}
+
+impl HtmlTagScanner {
+    /// Return the offset just past the unquoted `>` in this fragment.
+    pub(crate) fn scan(&mut self, fragment: &str) -> Option<usize> {
+        for (ix, byte) in fragment.bytes().enumerate() {
+            match self.quote {
+                Some(open) if byte == open => self.quote = None,
+                Some(_) => {}
+                None if byte == b'>' => return Some(ix + 1),
+                None if self.after_equals && matches!(byte, b'"' | b'\'') => {
+                    self.quote = Some(byte)
+                }
+                None => {}
+            }
+            if !byte.is_ascii_whitespace() {
+                self.after_equals = byte == b'=';
+            }
         }
-        if !byte.is_ascii_whitespace() {
-            after_equals = byte == b'=';
-        }
+        None
     }
-    html.len()
 }
 
 fn is_single_html_tag(trimmed: &str) -> bool {
