@@ -53,6 +53,14 @@ fn block_bytes(block: &HistoryRange) -> usize {
             bytes = bytes.saturating_add(parent.as_ref().len() + 2 * std::mem::size_of::<usize>());
         }
     }
+    for preview in block.body_previews.iter().flatten() {
+        bytes = bytes.saturating_add(
+            std::mem::size_of::<Option<Arc<str>>>()
+                + preview
+                    .as_ref()
+                    .map_or(0, |text| text.len() + 2 * std::mem::size_of::<usize>()),
+        );
+    }
     bytes
 }
 
@@ -254,7 +262,12 @@ impl GixRepo {
         cancellation: &CancellationToken,
     ) -> Result<Arc<HistoryRange>> {
         self.read_shared_history_range_with(index, rows.clone(), cancellation, || {
-            self.decode_history_range(index, rows, cancellation)
+            self.decode_history_range(
+                index,
+                rows,
+                super::log::HistoryRangeContent::WithBodyPreviews,
+                cancellation,
+            )
         })
     }
 
@@ -485,6 +498,7 @@ mod tests {
         for generation in 0..3 {
             for start in (0..8192).step_by(256) {
                 let block = Arc::new(HistoryRange {
+                    body_previews: None,
                     snapshot: index.snapshot.clone(),
                     start,
                     commits: vec![commit.clone(); 256],
@@ -510,6 +524,7 @@ mod tests {
             let mut commit = commit.clone();
             commit.summary = "x".repeat(1024 * 1024).into();
             let block = Arc::new(HistoryRange {
+                body_previews: None,
                 snapshot: index.snapshot.clone(),
                 start: 0,
                 commits: vec![commit; 8],

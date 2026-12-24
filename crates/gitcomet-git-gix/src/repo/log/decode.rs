@@ -147,6 +147,40 @@ pub(crate) fn commit_from_decoded<'a>(
     }))
 }
 
+/// The most of a commit's message a History row shows after its summary.
+const BODY_PREVIEW_MAX_CHARS: usize = 300;
+
+/// What a History row shows after a commit's summary: the rest of its
+/// message, after the first line the summary takes, without Git's final
+/// trailer block (sign-offs, co-authors, cherry-pick notes), on one line and
+/// cut to a readable length. `None` when nothing is left.
+/// It is built in `scratch`, which a caller reading many commits keeps, so
+/// each preview allocates once.
+pub(crate) fn body_preview(message: &[u8], scratch: &mut String) -> Option<Arc<str>> {
+    let rest = &message[message.iter().position(|&byte| byte == b'\n')? + 1..];
+    let body = gix::objs::commit::message::BodyRef::from_bytes(rest)
+        .without_trailer()
+        .to_str_lossy();
+    scratch.clear();
+    let mut room = BODY_PREVIEW_MAX_CHARS;
+    for word in body.split_whitespace() {
+        let separator = usize::from(!scratch.is_empty());
+        let len = word.chars().count();
+        if separator + len > room {
+            if room > separator {
+                scratch.extend(std::iter::repeat_n(' ', separator));
+                scratch.extend(word.chars().take(room - separator));
+            }
+            scratch.push('…');
+            return Some(Arc::from(scratch.as_str()));
+        }
+        scratch.extend(std::iter::repeat_n(' ', separator));
+        scratch.push_str(word);
+        room -= separator + len;
+    }
+    (!scratch.is_empty()).then(|| Arc::from(scratch.as_str()))
+}
+
 #[derive(Default)]
 pub(crate) struct CommitDecodeState {
     decode_buf: Vec<u8>,
@@ -208,6 +242,88 @@ impl NextCommitIdCache {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    fn preview(message: &str) -> Option<String> {
+        body_preview(message.as_bytes(), &mut String::new()).map(|preview| preview.to_string())
+    }
+
+    #[test]
+    fn a_body_preview_is_the_message_after_its_first_line() {
+        assert_eq!(preview("subject"), None);
+        assert_eq!(preview("subject\n"), None);
+        assert_eq!(preview("subject\n\n  \n"), None);
+        assert_eq!(
+            preview("subject\n\nFirst paragraph.\n\nSecond\tparagraph,\r\n  wrapped.\n"),
+            Some("First paragraph. Second paragraph, wrapped.".into())
+        );
+        assert_eq!(
+            preview("a subject wrapped\nonto a second line\n\nand a body\n"),
+            Some("onto a second line and a body".into()),
+            "the summary takes only the first line, so the rest of a wrapped subject leads"
+        );
+    }
+
+    #[test]
+    fn a_body_preview_leaves_out_the_final_trailer_block() {
+        assert_eq!(
+            preview(
+                "subject\n\nWhy it changed.\n\n\
+                 Signed-off-by: A <a@example.com>\n\
+                 Co-authored-by: B <b@example.com>\n\
+                 Change-Id: I0123\n"
+            ),
+            Some("Why it changed.".into())
+        );
+        assert_eq!(
+            preview(
+                "subject\n\nWhy it changed.\n\n\
+                 (cherry picked from commit 0123456789abcdef0123456789abcdef01234567)\n"
+            ),
+            Some("Why it changed.".into())
+        );
+        assert_eq!(
+            preview("subject\n\nSigned-off-by: A <a@example.com>\n"),
+            None,
+            "a body of trailers alone shows nothing"
+        );
+        assert_eq!(
+            preview("subject\n\nNote: kept, since prose follows.\n\nThe end.\n"),
+            Some("Note: kept, since prose follows. The end.".into()),
+            "a key-value line above the last paragraph is prose"
+        );
+    }
+
+    #[test]
+    fn a_long_body_preview_is_cut_with_an_ellipsis() {
+        let word = "x".repeat(70);
+        let body = [word.as_str(); 5].join(" ");
+        let cut = preview(&format!("subject\n\n{body}\n")).unwrap();
+        assert_eq!(cut.chars().count(), BODY_PREVIEW_MAX_CHARS + 1);
+        assert!(cut.ends_with(" xxxxxxxxxxxxxxxx…"), "{cut}");
+
+        let word = "x".repeat(99);
+        let exact = [word.as_str(); 3].join(" ");
+        assert_eq!(
+            preview(&format!("subject\n\n{exact} y\n")).as_deref(),
+            Some(format!("{exact}…").as_str()),
+            "no space is left dangling before the ellipsis"
+        );
+
+        let wide = "ä".repeat(BODY_PREVIEW_MAX_CHARS);
+        assert_eq!(
+            preview(&format!("subject\n\n{wide}\n")).as_deref(),
+            Some(wide.as_str()),
+            "the limit counts characters, not bytes"
+        );
+    }
+
+    #[test]
+    fn a_body_preview_reads_invalid_utf8_lossily() {
+        assert_eq!(
+            body_preview(b"subject\n\nbad \xff byte\n", &mut String::new()).as_deref(),
+            Some("bad \u{fffd} byte")
+        );
+    }
 
     const COMMIT: &[u8] = b"tree 0000000000000000000000000000000000000000\nauthor Alice <alice@example.com> 1600000000 +0000\ncommitter Alice <alice@example.com> 1600000000 +0000\n\npacked commit\n";
 
