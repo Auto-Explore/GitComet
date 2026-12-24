@@ -10,6 +10,7 @@ mod chrome;
 mod commit_message;
 mod editing_history;
 mod focus_events;
+mod folds;
 mod hard_wrap;
 mod highlighting;
 mod key_reports;

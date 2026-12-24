@@ -84,8 +84,8 @@ impl TextInput {
     }
 
     pub fn select_all_text(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.move_to(0, cx);
-        self.select_to(self.content.len(), window, cx);
+        // The folded lines at the ends too.
+        self.set_selected_range(0..self.content.len(), false, window, cx);
     }
 
     pub(super) fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
@@ -1008,6 +1008,7 @@ impl TextInput {
 
     pub(super) fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         let offset = self.clamp_to_char_boundary(offset);
+        let offset = self.outside_folds(offset, offset >= self.cursor_offset());
         self.selection.range = offset..offset;
         self.selection.reversed = false;
         self.interaction.vertical_motion_x = None;
@@ -1031,6 +1032,7 @@ impl TextInput {
     /// `replace_text_in_range`, and paint no highlight.
     pub(super) fn extend_selection_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         let offset = self.clamp_to_char_boundary(offset);
+        let offset = self.outside_folds(offset, offset >= self.cursor_offset());
         if self.selection.reversed {
             self.selection.range.start = offset;
         } else {

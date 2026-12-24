@@ -96,7 +96,7 @@ fn geometry_matches_a_walk_down_the_text() {
                 projection: wrap.projection().clone(),
             }
         });
-        let geometry = LineGeometry::new(line_count, line_height, placed, wrapped);
+        let geometry = LineGeometry::new(line_count, line_height, placed.clone(), wrapped);
         let walked = walk(&rows, line_height, &gaps);
         let context = format!("case {case}: {rows:?} {gaps:?}");
 
@@ -120,6 +120,14 @@ fn geometry_matches_a_walk_down_the_text() {
         let shown: Vec<usize> = (0..line_count)
             .filter(|&line| walked.lines[line].is_some())
             .collect();
+        for line in 0..line_count {
+            let below = shown.iter().copied().find(|&shown| shown >= line);
+            let above = shown.iter().copied().rfind(|&shown| shown <= line);
+            let from = below.unwrap_or(line_count);
+            assert_eq!(placed.shown_from(line), from, "{context} line {line}");
+            assert_eq!(placed.shown_up_to(line), above, "{context} line {line}");
+            assert_eq!(placed.hides(line), above != Some(line), "{context} {line}");
+        }
         if shown.is_empty() {
             continue;
         }

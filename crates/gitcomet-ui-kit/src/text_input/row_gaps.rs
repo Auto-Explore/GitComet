@@ -118,9 +118,31 @@ impl RowGaps {
         count.checked_sub(1).map(|index| &self.0[index])
     }
 
+    /// The lines of the fold that hides `line`.
+    pub(super) fn fold_at(&self, line: usize) -> Option<Range<usize>> {
+        let gap = self.at_or_above(line)?.gap;
+        (line < gap.end()).then(|| gap.line..gap.end())
+    }
+
     pub(super) fn hides(&self, line: usize) -> bool {
-        self.at_or_above(line)
-            .is_some_and(|placed| line < placed.gap.end())
+        self.fold_at(line).is_some()
+    }
+
+    /// The first shown line from `line` on. One past the last line when all of
+    /// them are hidden.
+    pub(super) fn shown_from(&self, mut line: usize) -> usize {
+        while let Some(fold) = self.fold_at(line) {
+            line = fold.end;
+        }
+        line
+    }
+
+    /// The last shown line up to `line`.
+    pub(super) fn shown_up_to(&self, mut line: usize) -> Option<usize> {
+        while let Some(fold) = self.fold_at(line) {
+            line = fold.start.checked_sub(1)?;
+        }
+        Some(line)
     }
 
     /// `lines` without the hidden ones.
@@ -323,27 +345,10 @@ impl LineGeometry {
     /// `line`, or for a hidden one the last shown line above its fold, or the
     /// first below when there is none.
     fn shown_line_near(&self, line: usize) -> usize {
-        let mut above = line;
-        while let Some(placed) = self.gaps.at_or_above(above)
-            && above < placed.gap.end()
-        {
-            let Some(next) = placed.gap.line.checked_sub(1) else {
-                return self.first_shown_line();
-            };
-            above = next;
-        }
-        above
-    }
-
-    fn first_shown_line(&self) -> usize {
-        let mut line = 0;
-        for placed in self.gaps.0.iter() {
-            if placed.gap.line > line {
-                break;
-            }
-            line = placed.gap.end();
-        }
-        line.min(self.line_count.saturating_sub(1))
+        self.gaps.shown_up_to(line).unwrap_or_else(|| {
+            let below = self.gaps.shown_from(line);
+            below.min(self.line_count.saturating_sub(1))
+        })
     }
 
     fn plain_gap_top(&self, placed: &PlacedGap) -> Pixels {

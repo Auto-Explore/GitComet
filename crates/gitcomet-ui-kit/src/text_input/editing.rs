@@ -484,7 +484,10 @@ impl TextInput {
                 cx.notify();
                 return;
             }
-            self.extend_selection_to(self.previous_boundary(self.cursor_offset()), cx)
+            let target = self.previous_boundary(self.cursor_offset());
+            if !self.select_to_delete(target, cx) {
+                return;
+            }
         }
         self.replace_text_in_range(None, "", window, cx)
     }
@@ -493,8 +496,10 @@ impl TextInput {
         if self.read_only {
             return;
         }
-        if self.selection.range.is_empty() {
-            self.extend_selection_to(self.next_boundary(self.cursor_offset()), cx)
+        if self.selection.range.is_empty()
+            && !self.select_to_delete(self.next_boundary(self.cursor_offset()), cx)
+        {
+            return;
         }
         self.replace_text_in_range(None, "", window, cx)
     }
@@ -508,8 +513,10 @@ impl TextInput {
         if self.read_only {
             return;
         }
-        if self.selection.range.is_empty() {
-            self.extend_selection_to(self.previous_word_start(self.cursor_offset()), cx)
+        if self.selection.range.is_empty()
+            && !self.select_to_delete(self.previous_word_start(self.cursor_offset()), cx)
+        {
+            return;
         }
         self.replace_text_in_range(None, "", window, cx)
     }
@@ -523,8 +530,10 @@ impl TextInput {
         if self.read_only {
             return;
         }
-        if self.selection.range.is_empty() {
-            self.extend_selection_to(self.next_word_end(self.cursor_offset()), cx)
+        if self.selection.range.is_empty()
+            && !self.select_to_delete(self.next_word_end(self.cursor_offset()), cx)
+        {
+            return;
         }
         self.replace_text_in_range(None, "", window, cx)
     }
@@ -550,7 +559,9 @@ impl TextInput {
             } else {
                 self.previous_boundary(cursor)
             };
-            self.extend_selection_to(target, cx)
+            if !self.select_to_delete(target, cx) {
+                return;
+            }
         }
         self.replace_text_in_range(None, "", window, cx)
     }
@@ -575,7 +586,9 @@ impl TextInput {
             } else {
                 self.next_boundary(cursor)
             };
-            self.extend_selection_to(target, cx)
+            if !self.select_to_delete(target, cx) {
+                return;
+            }
         }
         self.replace_text_in_range(None, "", window, cx)
     }
@@ -772,6 +785,7 @@ impl TextInput {
                 self.selection.reversed = false;
             }
         }
+        self.leave_folds();
         self.interaction.vertical_motion_x = None;
         self.show_cursor();
         if matches!(selection, EditSelection::Composition(_)) {
@@ -930,6 +944,7 @@ impl TextInput {
         self.selection.companion = snapshot.companion;
         self.selection.range = snapshot.selected_range;
         self.selection.reversed = snapshot.selection_reversed;
+        self.leave_folds();
         self.selection.marked_range = None;
         if !self.selection.range.is_empty() {
             self.selection_owner.adopt(window, cx);

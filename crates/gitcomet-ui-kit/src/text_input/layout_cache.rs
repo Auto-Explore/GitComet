@@ -72,6 +72,7 @@ impl TextInput {
             return;
         }
         self.row_gaps = gaps;
+        self.leave_folds();
         self.wrap.invalidate_geometry();
         cx.notify();
     }

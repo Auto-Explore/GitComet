@@ -103,6 +103,7 @@ mod commit_message;
 mod configuration;
 mod editing;
 mod element;
+mod folds;
 mod hard_wrap;
 mod highlight;
 mod highlight_provider;

@@ -59,7 +59,7 @@ impl TextInput {
                 self.normalize_commit_insert(&mut range, &mut new_text);
             }
         }
-        if self.edit_alters_protected_range(&range, new_text.as_str()) {
+        if self.edit_alters_protected_range(&range, new_text.as_str()) || self.cuts_fold(&range) {
             return;
         }
 
@@ -143,7 +143,7 @@ impl EntityInputHandler for TextInput {
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .or(self.selection.marked_range.clone())
             .unwrap_or(self.selection.range.clone());
-        if self.edit_alters_protected_range(&range, new_text.as_str()) {
+        if self.edit_alters_protected_range(&range, new_text.as_str()) || self.cuts_fold(&range) {
             return;
         }
 
