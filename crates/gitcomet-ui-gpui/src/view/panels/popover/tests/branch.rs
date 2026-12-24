@@ -1032,6 +1032,7 @@ fn open_checkout_remote_collision_prompt(
                 host.create_branch_input
                     .update(cx, |input, cx| input.set_text("main", cx));
                 host.submit_checkout_remote_branch(cx);
+                assert!(!host.is_open(), "an open dialog would hold back the prompt");
             });
         });
     });
