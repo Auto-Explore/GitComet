@@ -57,7 +57,7 @@ fn reflog_column(ui_scale: UiScale, design_px: f32) -> Pixels {
 pub(in super::super) struct ReflogPanelState {
     query_input: Entity<components::TextInput>,
     _query_input_subscription: gpui::Subscription,
-    selected: Option<SharedString>,
+    selected: Option<ReflogEntryIdentity>,
     column_widths: ReflogColumnWidths,
     column_resize: Option<ReflogColumnResizeState>,
     table_width: Option<Pixels>,
@@ -73,6 +73,29 @@ pub(in super::super) struct ReflogPanelState {
     /// first build. The rows are rebuilt only when this changes — everything
     /// else that repaints the panel (hover, selection, theme) reuses them.
     rows_key: Option<(u64, u64)>,
+}
+
+/// What stays with a reflog entry when newer ones arrive above it. Its
+/// `HEAD@{n}` selector does not: every move of HEAD renumbers the list.
+#[derive(Clone, PartialEq)]
+struct ReflogEntryIdentity {
+    new_id: CommitId,
+    time: Option<SystemTime>,
+    message: Arc<str>,
+}
+
+impl ReflogEntryIdentity {
+    fn of(entry: &ReflogEntry) -> Self {
+        Self {
+            new_id: entry.new_id.clone(),
+            time: entry.time,
+            message: Arc::clone(&entry.message),
+        }
+    }
+
+    fn is(&self, entry: &ReflogEntry) -> bool {
+        self.new_id == entry.new_id && self.time == entry.time && self.message == entry.message
+    }
 }
 
 /// Everything the pane needs that isn't the store or the state model. Grouped
@@ -190,10 +213,11 @@ impl ReflogPaneView {
 
     /// Re-requests the reflog for any open panel whose data was dropped.
     ///
-    /// `reload_repo` resets `reflog` to `NotLoaded` on every repo reload (a
-    /// commit, a checkout, an external change), and the only other dispatch is
-    /// on open — so without this an open panel sits on "Loading…" forever after
-    /// the first such reload. Safe to run on every snapshot: `load_reflog`
+    /// Reload Repository and a cancelled load reset `reflog` to `NotLoaded`,
+    /// and the only other dispatch is on open — so without this an open panel
+    /// sits on "Loading…" forever after one. A move of HEAD needs nothing
+    /// here: the store reads a loaded reflog again and keeps its rows
+    /// meanwhile. Safe to run on every snapshot: `load_reflog`
     /// latches the state to `Loading` immediately and `loads_in_flight`
     /// coalesces duplicates, so this cannot loop. `Error` is deliberately not
     /// retried — a repo with an unborn HEAD would spin.
@@ -416,7 +440,7 @@ impl ReflogPaneView {
 
         let mut rows = Vec::with_capacity(entries.len());
         for entry in &entries {
-            let is_selected = selected.as_deref() == Some(entry.selector.as_ref());
+            let is_selected = selected.as_ref().is_some_and(|selected| selected.is(entry));
             rows.push(this.render_reflog_row(
                 theme,
                 ui_scale,
@@ -446,7 +470,8 @@ impl ReflogPaneView {
         let sha = entry.new_id.as_ref();
         let short_sha: SharedString = sha.get(0..8).unwrap_or(sha).to_owned().into();
         let selector: SharedString = SharedString::from(entry.selector.as_ref());
-        let selector_for_selection = selector.clone();
+        let identity = ReflogEntryIdentity::of(entry);
+        let identity_for_menu = identity.clone();
         let date = self.reflog_entry_date_display(entry.time, now);
         let message = selectable_reflog_text(
             "reflog_message",
@@ -460,7 +485,6 @@ impl ReflogPaneView {
         let date = selectable_reflog_text("reflog_date", repo_id, entry, date.into(), window, cx);
         let panel = &self.panels[&repo_id];
         let widths = panel.column_widths.fitted(panel.table_width, ui_scale);
-        let target = entry.new_id.clone();
         let target_for_menu = entry.new_id.clone();
         let selector_for_menu = selector.clone();
 
@@ -553,12 +577,12 @@ impl ReflogPaneView {
                 controls::ControlActivation::Composite,
                 cx.listener(move |this, _e: &gpui::ClickEvent, _window, cx| {
                     if let Some(panel) = this.panels.get_mut(&repo_id) {
-                        panel.selected = Some(selector_for_selection.clone());
+                        panel.selected = Some(identity.clone());
                     }
                     this.store.dispatch(Msg::SelectCommit {
                         request_id: None,
                         repo_id,
-                        commit_id: target.clone(),
+                        commit_id: identity.new_id.clone(),
                     });
                     cx.notify();
                 }),
@@ -568,7 +592,7 @@ impl ReflogPaneView {
                 cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     if let Some(panel) = this.panels.get_mut(&repo_id) {
-                        panel.selected = Some(selector_for_menu.clone());
+                        panel.selected = Some(identity_for_menu.clone());
                     }
                     this.open_popover_at(
                         PopoverKind::ReflogEntryMenu {

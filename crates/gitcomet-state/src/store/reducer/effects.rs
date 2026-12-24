@@ -1,6 +1,6 @@
 use super::util::{
-    EffectAccumulator, apply_selected_diff_load_plan_state, diff_reload_effects, error_loadable,
-    push_diagnostic, push_notification, selected_diff_load_plan,
+    EffectAccumulator, REFLOG_LIMIT, apply_selected_diff_load_plan_state, diff_reload_effects,
+    error_loadable, push_diagnostic, push_notification, selected_diff_load_plan,
 };
 use crate::model::{
     AppNotificationKind, AppState, CommitMultiSelection, ComparisonSource, ConflictFileLoadMode,
@@ -1295,8 +1295,6 @@ pub(super) fn ensure_sidebar_data(
 
 /// Stash entries the stash list loads.
 const STASH_LIST_LIMIT: usize = 50;
-/// Reflog entries the reflog view loads.
-const REFLOG_LIMIT: usize = 200;
 
 /// Marks a lane loading and requests its load, once the repository is open.
 fn request_open_repo_lane<T>(
@@ -2981,9 +2979,14 @@ pub(super) fn reflog_loaded(
 ) -> Vec<Effect> {
     let mut effects = Vec::new();
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
+        // The panel's own request left the reflog `Loading`. A refresh keeps
+        // what was there, and its failure stays in the panel: a repository
+        // with no commits would otherwise report one on every refresh.
+        let asked_for = repo_state.reflog.is_loading();
         let next = match result {
             Ok(v) => Loadable::Ready(v),
-            Err(e) => error_loadable(inputs, repo_state, &e),
+            Err(e) if asked_for => error_loadable(inputs, repo_state, &e),
+            Err(e) => Loadable::Error(e.to_string()),
         };
         repo_state.set_reflog(next);
         if repo_state.loads_in_flight.finish(LoadKind::Reflog) {

@@ -25,6 +25,8 @@ use std::time::SystemTime;
 
 /// Default page size for log fetches.
 pub(super) const DEFAULT_LOG_PAGE_SIZE: usize = 200;
+/// Reflog entries the reflog view loads.
+pub(super) const REFLOG_LIMIT: usize = 200;
 
 /// Replace pending demand with the selection and current viewport. Attempts are
 /// memoized only when started, so scrolling never marks skipped commits done.
@@ -139,8 +141,9 @@ pub(super) fn set_commit_signature_targets(
         .collect()
 }
 const DIFF_RELOAD_MAX_EFFECTS: usize = 3;
-const PRIMARY_REFRESH_MAX_EFFECTS: usize = 5;
-const FULL_REFRESH_MAX_EFFECTS: usize = 8;
+const PRIMARY_REFRESH_MAX_EFFECTS: usize = 6;
+const BRANCH_REFRESH_MAX_EFFECTS: usize = 7;
+const FULL_REFRESH_MAX_EFFECTS: usize = 9;
 const BACKGROUND_METADATA_MAX_EFFECTS: usize = 4;
 
 pub(super) trait EffectAccumulator {
@@ -838,7 +841,32 @@ pub(super) fn request_log_effect(
     })
 }
 
+/// The reflog records every move of HEAD, so a loaded one goes stale with
+/// the log. Its rows stay until the new ones arrive, and one nobody asked for
+/// stays unloaded.
+fn append_reflog_refresh_effect(repo_state: &mut RepoState, effects: &mut impl EffectAccumulator) {
+    if matches!(repo_state.reflog, Loadable::NotLoaded) {
+        return;
+    }
+    if repo_state.loads_in_flight.request(LoadKind::Reflog) {
+        effects.push_effect(Effect::LoadReflog {
+            repo_id: repo_state.id,
+            limit: REFLOG_LIMIT,
+        });
+    }
+}
+
 pub(super) fn append_refresh_primary_effects(
+    repo_state: &mut RepoState,
+    effects: &mut impl EffectAccumulator,
+) {
+    append_primary_pane_refresh_effects(repo_state, effects);
+    // Last: the executor runs loads in order, and a load already in flight
+    // would refuse the batch the panes on screen refresh through.
+    append_reflog_refresh_effect(repo_state, effects);
+}
+
+fn append_primary_pane_refresh_effects(
     repo_state: &mut RepoState,
     effects: &mut impl EffectAccumulator,
 ) {
@@ -917,7 +945,7 @@ pub(super) fn append_refresh_full_effects(
 /// Updating another branch or publishing a commit leaves this checkout alone.
 /// A linked checkout that actually moved gets its own full refresh.
 pub(super) fn refresh_branch_effects(repo_state: &mut RepoState) -> Vec<Effect> {
-    let mut effects = Vec::with_capacity(6);
+    let mut effects = Vec::with_capacity(BRANCH_REFRESH_MAX_EFFECTS);
     append_tracking_refresh_effects(repo_state, &mut effects);
     append_history_and_branch_effects(repo_state, &mut effects);
     effects
@@ -966,6 +994,7 @@ fn append_history_and_branch_effects(
             repo_id,
         }));
     }
+    append_reflog_refresh_effect(repo_state, effects);
 }
 
 pub(super) fn append_auto_background_metadata_effects(
