@@ -969,6 +969,22 @@ means of two on Linux (1,529,207 commits):
 
 What is left with filters is mostly Git's look for renames.
 
+Git writes no filters unless told to, and then only for new commits. Once the
+newest layer of the graph has them it keeps to that, `git gc` included. So when
+[repository maintenance](../crates/gitcomet-git-gix/src/repo/maintenance.rs)
+writes the graph, because 5,000 commits or more are outside it, a second step
+gives filters to all of its layers. It leaves them out where
+`commitGraph.changedPaths` is `false` or they would go unread. Stopping that step
+keeps the graph of the first. Times and Git's private memory on the same machine:
+
+| Repository (commits) | Graph | Filters, once | Graph and filters later | Size of the graph |
+| --- | ---: | ---: | ---: | ---: |
+| ripgrep (2,382) | 0.0 s, 1 MB | 0.1 s, 4 MB | 0.0 s | 0.1 → 0.2 MB |
+| tmux (13,188) | 0.1 s, 5 MB | 0.7 s, 57 MB | 0.1 s | 0.8 → 0.9 MB |
+| cargo (24,269) | 0.3 s, 9 MB | 2.6 s, 51 MB | 0.3 s | 1.5 → 1.9 MB |
+| git.git (86,832) | 1.1 s, 27 MB | 9.5 s, 169 MB | 1.1 s | 5.2 → 6.0 MB |
+| Linux (1,529,207) | 25 s, 510 MB | 238 s, 708 MB | 26 s | 92 → 113 MB |
+
 The rows are the same in all of these, and for every path of ripgrep and jq and
 several hundred more elsewhere. Git 2.56.0 and 2.56.1 alone gave other rows for
 12 of 240 files, because they follow a name into each parent of a merge.
