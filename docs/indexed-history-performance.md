@@ -911,3 +911,66 @@ general path over mixed histories.
 | --- | ---: | ---: |
 | `HEAD`, 1,792,921 rows | 178-190 ms | 50-51 ms |
 | All branches, 1,922,916 rows | 206-212 ms | 88-95 ms |
+
+## File history from the changed-path filters (2026-12-24)
+
+A file's history was `git log --follow`. It compares the trees of every commit,
+whatever the commit-graph holds, because the path it looks for may change on the
+way. Git 2.56 also looks for renames between each merge and its parents on every
+such walk; 2.98 made that `--follow=merges`.
+
+[The walk](../crates/gitcomet-git-gix/src/repo/log/follow.rs) runs in process
+and visits commits in Git's order, equal and odd committer times included. The
+path is fixed between two renames, so the commit-graph's
+[changed-path filters](../crates/gitcomet-git-gix/src/repo/log/changed_paths.rs)
+rule out most commits. The rest cost two lookups by name, split over the decode
+threads. Each lookup remembers what a tree held for every directory on the path,
+since most commits leave all but one of them alone.
+
+Where a commit adds the name, `git log --follow -n1` at that commit says what it
+was renamed or copied from. Git compares the file with every file of the parent
+for that: 5-25 ms in most repositories and seconds in Linux. The first page waits
+100 ms for the answer. After that it ends there with a cursor, and the store asks
+for the rest as it does for any long history.
+
+Git reads the whole history itself where commits are not as recorded (shallow
+clones, replacements, grafts), where trees are missing, for submodules and
+directories, and after any failure of the walk.
+
+Times for all rows, summed over files sampled from every path a repository ever
+had. Each pair is `git log --follow` before and the walk now, on two cores of a
+2.1 GHz Xeon with a warm disk cache, Git 2.98.0 and a release build with thin LTO.
+
+| Repository (files) | No commit-graph | Commit-graph | With filters |
+| --- | ---: | ---: | ---: |
+| ripgrep (120) | 5.7 → 4.5 s | 2.8 → 2.7 s | 2.8 → 1.6 s |
+| tmux (60) | 14.6 → 12.7 s | 10.1 → 9.2 s | 10.8 → 1.6 s |
+| cargo (60) | 24.0 → 18.0 s | 10.3 → 8.4 s | 11.1 → 2.5 s |
+| libgit2 (60) | 21.9 → 18.3 s | 13.0 → 11.6 s | 12.7 → 6.3 s |
+| git.git (24) | 78.2 → 53.5 s | 47.9 → 36.5 s | 49.6 → 3.6 s |
+
+Without filters part of the gain comes from the second core: the walk uses up to
+1.6 times the processor time of `git log`, and on a busy machine it can be slower.
+
+Single files, first 200 rows / all rows. Medians of three runs on git.git and
+means of two on Linux (1,529,207 commits):
+
+| File | Before | Commit-graph | With filters |
+| --- | ---: | ---: | ---: |
+| git.git `refs/reftable-backend.c` | 2.1 / 2.1 s | 0.35 / 1.4 s | 0.14 / 0.30 s |
+| git.git `t/t4013-diff-various.sh` | 3.1 / 3.1 s | 2.1 / 2.1 s | 0.24 / 0.24 s |
+| git.git `builtin/log.c` | 0.53 / 1.9 s | 0.40 / 1.1 s | 0.05 / 0.16 s |
+| git.git `Makefile` | 0.15 / 1.3 s | 0.16 / 1.0 s | 0.04 / 0.21 s |
+| Linux `include/linux/rsc_table.h` | 36 / 36 s | 1.2 / 24 s | 0.2 / 5.0 s |
+| Linux `kernel/sched/core.c` | 2.0 / 20 s | 1.0 / 9.3 s | 0.2 / 2.1 s |
+| Linux `mm/zswap.c` | 4.4 / 27 s | 2.3 / 10 s | 0.4 / 3.9 s |
+| Linux `MAINTAINERS` | 0.18 / 14 s | 0.13 / 7.2 s | 0.09 / 2.1 s |
+| Linux `drivers/gpu/drm/amd/display/dc/core/dc.c` | 3.5 / 31 s | 2.1 / 18 s | 0.2 / 3.8 s |
+
+What is left with filters is mostly Git's look for renames.
+
+The rows are the same in all of these, and for every path of ripgrep and jq and
+several hundred more elsewhere. Git 2.56.0 and 2.56.1 alone gave other rows for
+12 of 240 files, because they follow a name into each parent of a merge.
+[Tests](../crates/gitcomet-git-gix/tests/integration/log/file_history.rs) compare
+the walk with Git over a mixed history, with each kind of graph.
