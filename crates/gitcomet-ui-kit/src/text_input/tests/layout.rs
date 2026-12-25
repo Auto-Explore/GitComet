@@ -631,6 +631,36 @@ fn line_display_columns_expands_tabs_to_tab_stops() {
     }
 }
 
+/// A rope hands out its text in chunks that end in the middle of a row.
+#[test]
+fn a_whole_text_is_measured_like_its_rows() {
+    let row = |at: usize| match at % 6 {
+        0 => "\n".to_string(),
+        1 => format!("\tlet row_{at} = \t{at};\r\n"),
+        2 => "äö🙂 ".repeat(at % 90) + "\n",
+        3 => "x".repeat(at * 7 % 1_500) + "\n",
+        _ => format!("row {at}\n"),
+    };
+    for last in ["", "\tthe end"] {
+        let text = (0..900).map(row).collect::<String>() + last;
+        let mut text = TextModel::from(text);
+        // Chunks that are not cut like those of a new text.
+        for at in (0..40).map(|edit| edit * 997) {
+            let at = text.clamp_to_char_boundary(at);
+            text.replace_range(at..at, "\ta\n");
+        }
+        let content = text.snapshot();
+        let rows = (0..content.line_count()).map(|row| content.line_range_with_terminator(row));
+        let units: Vec<usize> = rows
+            .map(|row| content_width_units(&content.slice(row), 4))
+            .collect();
+        let cache = ContentWidthCache::of(&content, 4);
+        assert!(cache.line_units == units);
+        assert_eq!(cache.max_units(), units.iter().copied().max().unwrap());
+        assert_eq!(cache.unit_counts.values().sum::<usize>(), units.len());
+    }
+}
+
 #[gpui::test]
 fn content_width_cache_updates_only_edited_lines(cx: &mut gpui::TestAppContext) {
     use crate::text_input::element::content_width;
@@ -728,6 +758,24 @@ fn maintaining_the_content_width_cache_does_not_flatten_the_document(
                 !snapshot.is_line_index_built(),
                 "an edit must not build a document-sized line-start index"
             );
+        });
+    });
+}
+
+/// Nor must a new text that takes the place of the old one: both may be long.
+#[gpui::test]
+fn another_text_does_not_flatten_the_document(cx: &mut gpui::TestAppContext) {
+    let (input, cx) = cx.add_window_view(|_, cx| TextInput::new(Default::default(), cx));
+    let text = "a line with some content\n".repeat(500);
+    cx.update(|_window, app| {
+        input.update(app, |input, cx| {
+            input.set_text(&text, cx);
+            let before = input.text_snapshot();
+            input.set_text(text.clone() + "the end", cx);
+            for text in [before, input.text_snapshot()] {
+                assert!(!text.is_materialized());
+                assert!(!text.is_line_index_built());
+            }
         });
     });
 }

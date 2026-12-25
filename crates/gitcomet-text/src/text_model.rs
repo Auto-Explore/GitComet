@@ -317,8 +317,8 @@ impl TextModelSnapshot {
     /// [`TextModelSnapshot::line_range`], which stops before it.
     /// Two descents, not six: only the row *starts* are wanted, so this seeks
     /// them directly instead of asking [`TextModelSnapshot::line_range`] twice
-    /// and discarding the row lengths it measures on the way. This is the inner
-    /// loop of the content-width cache, which runs once per row.
+    /// and discarding the row lengths it measures on the way. The content-width
+    /// cache asks for every row that an edit touched.
     pub fn line_range_with_terminator(&self, row: usize) -> Range<usize> {
         let Ok(row) = u32::try_from(row) else {
             let end = self.len();

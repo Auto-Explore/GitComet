@@ -1,6 +1,6 @@
 use super::row_gaps::RowGaps;
 use super::state::*;
-use super::wrap::{line_display_columns, wrap_columns_for_width};
+use super::wrap::wrap_columns_for_width;
 use super::*;
 use gitcomet_text::rope::Rope;
 use std::borrow::Cow;
@@ -21,6 +21,9 @@ pub(super) enum EditOrigin {
     Navigation,
 }
 
+/// The bytes of a text that were replaced, and where their replacement is.
+type EditDelta = (Range<usize>, Range<usize>);
+
 /// The single replaced span between two texts, as `(old_range, new_range)`.
 ///
 /// Both ranges share a start and land on character boundaries, so the pair is
@@ -40,7 +43,7 @@ pub fn utf8_edit_delta_between_texts(
 fn edit_delta_between_snapshots(
     old: &TextModelSnapshot,
     new: &TextModelSnapshot,
-) -> Option<(Range<usize>, Range<usize>)> {
+) -> Option<EditDelta> {
     edit_delta(&old.rope(), &new.rope())
 }
 
@@ -83,7 +86,10 @@ impl ChunkedText for Rope {
     }
 }
 
-fn edit_delta<T: ChunkedText + ?Sized>(old: &T, new: &T) -> Option<(Range<usize>, Range<usize>)> {
+fn edit_delta(
+    old: &(impl ChunkedText + ?Sized),
+    new: &(impl ChunkedText + ?Sized),
+) -> Option<EditDelta> {
     let (old_len, new_len) = (old.len(), new.len());
     let mut prefix = common_len(old.chunks(), new.chunks(), false);
     if prefix == old_len && old_len == new_len {
@@ -194,14 +200,15 @@ impl TextInput {
     }
 
     fn update_text(&mut self, text: SharedString, preserve_append: bool, cx: &mut Context<Self>) {
-        if self.content.as_ref() == text.as_ref() {
-            return;
-        }
-        let preserve_selection = preserve_append && text.starts_with(self.content.as_ref());
-        self.probe_action = 0;
         // Computed before the overwrite so highlights already on screen can ride
-        // along; the equality check above keeps this O(n) scan off the hot path.
-        let text_edit_delta = utf8_edit_delta_between_texts(self.content.as_ref(), text.as_ref());
+        // along. The texts are compared chunk by chunk: both may be long, and
+        // nothing needs the old one in a single piece.
+        let edit = edit_delta(&self.content.snapshot().rope(), text.as_ref());
+        let Some((replaced, inserted)) = edit else {
+            return;
+        };
+        let preserve_selection = preserve_append && replaced.start == self.content.len();
+        self.probe_action = 0;
         self.content.set_text(text.as_ref());
         self.emit_content_changed(cx);
         self.protected_ranges = Arc::from([]);
@@ -225,9 +232,7 @@ impl TextInput {
             self.request_wrap_recompute();
         }
         self.selection.pending_text_edit_deltas.clear();
-        if let Some((replaced, inserted)) = text_edit_delta {
-            self.note_text_edit_for_highlights(&replaced, &inserted);
-        }
+        self.note_text_edit_for_highlights(&replaced, &inserted);
         cx.notify();
     }
 
@@ -319,19 +324,6 @@ impl TextInput {
             .collect();
     }
 
-    /// Width of one row, in the max of byte length and display columns.
-    ///
-    /// Reads just that row out of the rope, so maintaining the cache after an
-    /// edit costs O(log n) per touched row rather than a whole-document scan.
-    fn content_width_line_units(
-        content: &TextModelSnapshot,
-        line_ix: usize,
-        tab_size: usize,
-    ) -> usize {
-        let line = content.slice(content.line_range_with_terminator(line_ix));
-        line.len().max(line_display_columns(&line, tab_size))
-    }
-
     fn affected_lines(content: &TextModelSnapshot, byte_range: Range<usize>) -> Range<usize> {
         let line_count = content.line_count().max(1);
         let start = content.row_for_offset(byte_range.start);
@@ -341,16 +333,7 @@ impl TextInput {
 
     pub(super) fn rebuild_content_width_cache(&mut self) {
         let content = self.content.snapshot();
-        let tab_size = self.tab_size;
-        let line_count = content.line_count().max(1);
-        let mut cache = ContentWidthCache::default();
-        cache.line_units.reserve(line_count);
-        for line_ix in 0..line_count {
-            let units = Self::content_width_line_units(&content, line_ix, tab_size);
-            cache.line_units.push(units);
-            *cache.unit_counts.entry(units).or_default() += 1;
-        }
-        self.content_width_cache = Some(cache);
+        self.content_width_cache = Some(ContentWidthCache::of(&content, self.tab_size));
     }
 
     pub(super) fn rebuild_content_width_cache_if_present(&mut self) {
@@ -425,8 +408,11 @@ impl TextInput {
         let Some(cache) = self.content_width_cache.as_mut() else {
             return;
         };
+        // Reads just these rows out of the rope, so an edit costs O(log n) per
+        // touched row rather than a whole-document scan.
         let replacement_units = new_affected
-            .map(|line_ix| Self::content_width_line_units(content, line_ix, tab_size))
+            .map(|line_ix| content.slice(content.line_range_with_terminator(line_ix)))
+            .map(|line| content_width_units(&line, tab_size))
             .collect::<Vec<_>>();
         for &units in cache
             .line_units

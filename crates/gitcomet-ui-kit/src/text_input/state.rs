@@ -1,5 +1,6 @@
 use super::row_gaps::{LineGeometry, LineRuns, RowGaps};
 use super::shaping::with_alpha;
+use super::wrap::line_display_columns;
 use super::*;
 use palette::IntoColor;
 
@@ -1163,7 +1164,43 @@ pub(super) struct ContentWidthCache {
     pub(super) unit_counts: BTreeMap<usize, usize>,
 }
 
+/// Width of one row, in the max of byte length and display columns.
+pub(super) fn content_width_units(line: &str, tab_size: usize) -> usize {
+    line.len().max(line_display_columns(line, tab_size))
+}
+
 impl ContentWidthCache {
+    /// The widths of all rows. Reads the text from its start to its end, which
+    /// takes a fraction of the time of looking for one row after the other.
+    pub(super) fn of(content: &TextModelSnapshot, tab_size: usize) -> Self {
+        let mut line_units = Vec::with_capacity(content.line_count());
+        let mut unit_counts = BTreeMap::new();
+        let mut push = |line: &str| {
+            let units = content_width_units(line, tab_size);
+            line_units.push(units);
+            *unit_counts.entry(units).or_default() += 1;
+        };
+        // The start of a row that goes on in the next chunk.
+        let mut open = String::new();
+        let text = content.rope();
+        for part in text.chunks().flat_map(|chunk| chunk.split_inclusive('\n')) {
+            if open.is_empty() && part.ends_with('\n') {
+                push(part);
+                continue;
+            }
+            open.push_str(part);
+            if part.ends_with('\n') {
+                push(&open);
+                open.clear();
+            }
+        }
+        push(&open);
+        Self {
+            line_units,
+            unit_counts,
+        }
+    }
+
     pub(super) fn max_units(&self) -> usize {
         self.unit_counts
             .last_key_value()
