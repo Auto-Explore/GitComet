@@ -5,7 +5,6 @@ disallowed-methods = [
     { path = "gpui::App::set_global", reason = "gitcomet_ui_kit::globals says which writes subscribers hear of; store state with its set or update" },
     { path = "gpui::App::global_mut", reason = "gitcomet_ui_kit::globals says which writes subscribers hear of; store state with its set or update" },
     { path = "gpui::App::default_global", reason = "gitcomet_ui_kit::globals says which writes subscribers hear of; store state with its set or update" },
-    { path = "gpui::App::clear_globals", reason = "remove silent state with gitcomet_ui_kit::globals::remove; observed state stays so subscribers do too" },
     { path = "gpui::App::remove_global", reason = "remove silent state with gitcomet_ui_kit::globals::remove; observed state stays so subscribers do too" },
     { path = "gpui::App::observe_global", reason = "subscribe to an observed global's changes with gitcomet_ui_kit::globals::subscribe" },
     { path = "gpui::Context::observe_global", reason = "subscribe to an observed global's changes with gitcomet_ui_kit::globals::subscribe" },

@@ -4,13 +4,15 @@ use super::*;
 #[cfg(target_os = "linux")]
 use crate::linux_gui_env::LinuxDisplay;
 
+type WaitingWork = Box<dyn FnOnce(&mut App)>;
+
 /// Windows asked for that do not exist yet. GPUI creates a window after the
 /// update that asks for it, so until then nothing can find it.
 #[derive(Default)]
 struct OpeningWindows {
     count: usize,
     /// What waits for them, in the order it was asked for.
-    waiting: Vec<Box<dyn FnOnce(&mut App)>>,
+    waiting: Vec<WaitingWork>,
 }
 gitcomet_ui_kit::global_state!(OpeningWindows);
 

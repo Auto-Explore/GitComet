@@ -219,10 +219,7 @@ mod tests {
                     let cell = Bounds::new(point(px(10.0), px(10.0)), size(px(40.0), px(28.0)));
                     let node = Bounds::new(point(px(22.0), px(16.0)), size(px(16.0), px(16.0)));
                     let mask = Bounds::new(point(px(0.0), mask_top), size(px(200.0), px(200.0)));
-                    let mask = gpui::ContentMask {
-                        bounds: mask,
-                        ..Default::default()
-                    };
+                    let mask = gpui::ContentMask { bounds: mask };
                     window.with_content_mask(Some(mask), |window| {
                         paint_selection_glow(
                             AppTheme::gitcomet_dark(),

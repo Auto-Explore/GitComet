@@ -1680,7 +1680,6 @@ fn paint_history_ref_chips(layout: &HistoryRefsPaintLayout, window: &mut Window,
     window.with_content_mask(
         Some(ContentMask {
             bounds: layout.content_bounds,
-            ..Default::default()
         }),
         |window| {
             for chip in &layout.chips {
@@ -2317,7 +2316,6 @@ pub(super) fn history_commit_row_canvas(
                 window.with_content_mask(
                     Some(ContentMask {
                         bounds: branch_content_bounds,
-                        ..Default::default()
                     }),
                     |window| {
                         let _ = shaped.paint(
@@ -2379,7 +2377,6 @@ pub(super) fn history_commit_row_canvas(
                 window.with_content_mask(
                     Some(ContentMask {
                         bounds: graph_bounds,
-                        ..Default::default()
                     }),
                     |window| {
                         window.paint_layer(|window| {
@@ -2451,7 +2448,6 @@ pub(super) fn history_commit_row_canvas(
                 window.with_content_mask(
                     Some(ContentMask {
                         bounds: summary_text_bounds,
-                        ..Default::default()
                     }),
                     |window| {
                         let _ = shaped.paint(
@@ -2577,7 +2573,6 @@ pub(super) fn history_commit_row_canvas(
                 window.with_content_mask(
                     Some(ContentMask {
                         bounds: author_text_bounds,
-                        ..Default::default()
                     }),
                     |window| {
                         let _ = shaped.paint(
@@ -2616,7 +2611,6 @@ pub(super) fn history_commit_row_canvas(
                 window.with_content_mask(
                     Some(ContentMask {
                         bounds: date_text_bounds,
-                        ..Default::default()
                     }),
                     |window| {
                         let _ = shaped.paint(
@@ -2654,7 +2648,6 @@ pub(super) fn history_commit_row_canvas(
                 window.with_content_mask(
                     Some(ContentMask {
                         bounds: sha_text_bounds,
-                        ..Default::default()
                     }),
                     |window| {
                         let _ = shaped.paint(

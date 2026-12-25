@@ -67,7 +67,6 @@ fn content_mask(bounds: Bounds<f64>, dpr: f32) -> gpui::ContentMask<Pixels> {
         bounds: bounds
             .inset(MASK_INSET_DEVICE_PX)
             .map(|p| px(p as f32 / dpr)),
-        ..Default::default()
     }
 }
 
