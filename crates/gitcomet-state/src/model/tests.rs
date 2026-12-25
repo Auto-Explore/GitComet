@@ -1116,20 +1116,6 @@ fn set_conflict_file_load_mode_bumps_conflict_rev_only_on_change() {
 }
 
 #[test]
-fn set_conflict_hide_resolved_bumps_conflict_rev_only_on_change() {
-    let mut repo = new_repo();
-    let before = repo.conflict_state.conflict_rev;
-    repo.set_conflict_hide_resolved(true);
-    assert!(repo.conflict_state.conflict_hide_resolved);
-    assert_eq!(repo.conflict_state.conflict_rev, before + 1);
-    repo.set_conflict_hide_resolved(true);
-    assert_eq!(repo.conflict_state.conflict_rev, before + 1);
-    repo.set_conflict_hide_resolved(false);
-    assert!(!repo.conflict_state.conflict_hide_resolved);
-    assert_eq!(repo.conflict_state.conflict_rev, before + 2);
-}
-
-#[test]
 fn bump_diff_state_rev_increments() {
     let mut repo = new_repo();
     let before = repo.diff_state.diff_state_rev;
@@ -1568,7 +1554,6 @@ fn grouped_state_defaults_are_initialized() {
         Loadable::NotLoaded
     ));
     assert!(repo.conflict_state.conflict_session.is_none());
-    assert!(!repo.conflict_state.conflict_hide_resolved);
     assert!(repo.detached_head_commit.is_none());
     assert_eq!(repo.sidebar_data_request, SidebarDataRequest::default());
 }

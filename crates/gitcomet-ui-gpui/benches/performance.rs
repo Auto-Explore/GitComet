@@ -84,7 +84,6 @@ exact_filtered_target!(bench_merge_tool_selected => bench_merge_tool);
 exact_filtered_target!(bench_frame_timing_selected => bench_frame_timing);
 exact_filtered_target!(bench_keyboard_selected => bench_keyboard);
 exact_filtered_target!(bench_staging_selected => bench_staging);
-exact_filtered_target!(bench_undo_redo_selected => bench_undo_redo);
 exact_filtered_target!(bench_git_ops_selected => bench_git_ops);
 exact_filtered_target!(
     bench_large_file_diff_scroll_selected => bench_large_file_diff_scroll,
@@ -241,7 +240,6 @@ criterion_group! {
         bench_frame_timing_selected,
         bench_keyboard_selected,
         bench_staging_selected,
-        bench_undo_redo_selected,
         bench_git_ops_selected,
         bench_large_file_diff_scroll_selected,
         bench_file_diff_replacement_alignment_selected,

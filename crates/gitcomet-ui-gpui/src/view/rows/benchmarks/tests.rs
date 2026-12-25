@@ -2490,51 +2490,6 @@ fn staging_interleaved_fixture_reports_expected_metrics() {
 }
 
 // ---------------------------------------------------------------------------
-// Undo/redo fixture tests
-// ---------------------------------------------------------------------------
-
-#[test]
-fn undo_redo_deep_stack_fixture_reports_expected_metrics() {
-    let fixture = UndoRedoFixture::deep_stack(50);
-    let (hash, metrics) = fixture.run_with_metrics();
-
-    assert_ne!(hash, 0);
-    assert_eq!(metrics.region_count, 50);
-    // One ConflictSetRegionChoice dispatch per region.
-    assert_eq!(metrics.apply_dispatches, 50);
-    // No reset or replay in deep-stack scenario.
-    assert_eq!(metrics.reset_dispatches, 0);
-    assert_eq!(metrics.replay_dispatches, 0);
-    // Each dispatch bumps conflict_rev once.
-    assert_eq!(metrics.conflict_rev_delta, 50);
-}
-
-#[test]
-fn undo_redo_undo_replay_fixture_reports_expected_metrics() {
-    let fixture = UndoRedoFixture::undo_replay(30);
-    let (hash, metrics) = fixture.run_with_metrics();
-
-    assert_ne!(hash, 0);
-    assert_eq!(metrics.region_count, 30);
-    // 30 initial apply dispatches.
-    assert_eq!(metrics.apply_dispatches, 30);
-    // 1 ConflictResetResolutions dispatch.
-    assert_eq!(metrics.reset_dispatches, 1);
-    // 30 replay dispatches.
-    assert_eq!(metrics.replay_dispatches, 30);
-    // 30 apply + 1 reset + 30 replay = 61 conflict_rev bumps.
-    assert_eq!(metrics.conflict_rev_delta, 61);
-}
-
-#[test]
-fn undo_redo_deep_stack_is_deterministic() {
-    let fixture = UndoRedoFixture::deep_stack(20);
-    let (hash1, _) = fixture.run_with_metrics();
-    let (hash2, _) = fixture.run_with_metrics();
-    assert_eq!(hash1, hash2);
-}
-
-// ---------------------------------------------------------------------------
 // File fuzzy find fixture tests
 // ---------------------------------------------------------------------------
 

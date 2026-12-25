@@ -46,10 +46,7 @@ use reducer::fill_select_diff_inline;
 use reducer::prepared::PreparedReduction;
 #[cfg(any(test, feature = "benchmarks"))]
 use reducer::reduce;
-use reducer::{
-    fill_path_action_inline, fill_set_active_repo_inline, reduce_prepared,
-    reset_conflict_resolutions_inline, set_conflict_region_choice_inline,
-};
+use reducer::{fill_path_action_inline, fill_set_active_repo_inline, reduce_prepared};
 use repo_monitor::RepoMonitorManager;
 use repository_runtime::RepositoryRuntimes;
 use send_diagnostics::try_send_state_changed_or_log;
@@ -1238,29 +1235,6 @@ impl AppStore {
                             effects
                         });
                     }
-                    Msg::ConflictSetRegionChoice {
-                        repo_id,
-                        path,
-                        region_index,
-                        choice,
-                    } => {
-                        worker_ctx.reduce_and_handle(&mut repos, &id_alloc, |app_state, _, _| {
-                            set_conflict_region_choice_inline(
-                                app_state,
-                                repo_id,
-                                path,
-                                region_index,
-                                choice,
-                            );
-                            Vec::<crate::msg::Effect>::new()
-                        });
-                    }
-                    Msg::ConflictResetResolutions { repo_id, path } => {
-                        worker_ctx.reduce_and_handle(&mut repos, &id_alloc, |app_state, _, _| {
-                            reset_conflict_resolutions_inline(app_state, repo_id, path);
-                            Vec::<crate::msg::Effect>::new()
-                        });
-                    }
                     Msg::RepoActivated { repo_id } => {
                         worker_ctx.refresh_activated_repo(&mut repos, &id_alloc, repo_id);
                     }
@@ -1586,28 +1560,6 @@ pub(crate) fn with_path_action_inline_for_bench<T>(
     let mut effects = reducer::PathActionEffects::new();
     fill_path_action_inline(state, repo_id, effect, &mut effects);
     f(state, &effects)
-}
-
-#[cfg(feature = "benchmarks")]
-#[inline]
-pub(crate) fn set_conflict_region_choice_inline_for_bench(
-    state: &mut AppState,
-    repo_id: RepoId,
-    path: crate::msg::RepoPath,
-    region_index: usize,
-    choice: crate::msg::ConflictRegionChoice,
-) {
-    set_conflict_region_choice_inline(state, repo_id, path, region_index, choice);
-}
-
-#[cfg(feature = "benchmarks")]
-#[inline]
-pub(crate) fn reset_conflict_resolutions_inline_for_bench(
-    state: &mut AppState,
-    repo_id: RepoId,
-    path: crate::msg::RepoPath,
-) {
-    reset_conflict_resolutions_inline(state, repo_id, path);
 }
 
 #[cfg(test)]

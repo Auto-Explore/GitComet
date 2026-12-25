@@ -44,9 +44,9 @@ pub(crate) use gitcomet_ui_gpui::benchmarks::{
     TextInputWrapIncrementalTabsFixture, TextInputWrapIncrementalTabsMetrics,
     TextModelBulkLoadLargeFixture, TextModelBulkLoadLargeMetrics, TextModelFragmentedEditFixture,
     TextModelFragmentedEditsMetrics, TextModelSnapshotCloneCostFixture,
-    TextModelSnapshotCloneCostMetrics, UndoRedoFixture, UndoRedoMetrics,
-    WindowResizeLayoutExtremeFixture, WindowResizeLayoutExtremeMetrics, WindowResizeLayoutFixture,
-    WindowResizeLayoutMetrics, WorktreePreviewRenderFixture, WorktreePreviewRenderMetrics,
+    TextModelSnapshotCloneCostMetrics, WindowResizeLayoutExtremeFixture,
+    WindowResizeLayoutExtremeMetrics, WindowResizeLayoutFixture, WindowResizeLayoutMetrics,
+    WorktreePreviewRenderFixture, WorktreePreviewRenderMetrics,
 };
 use gitcomet_ui_gpui::perf_alloc::{
     PerfAllocChannels, install_tree_sitter_tracking_allocator, measure_allocation_channels,
@@ -1127,29 +1127,6 @@ pub(crate) fn emit_staging_sidecar(case_name: &str, metrics: &StagingMetrics) {
         json!(metrics.unstage_effect_count),
     );
     emit_sidecar_metrics(&format!("staging/{case_name}"), payload);
-}
-
-pub(crate) fn emit_undo_redo_sidecar(case_name: &str, metrics: &UndoRedoMetrics) {
-    let mut payload = Map::new();
-    payload.insert("region_count".to_string(), json!(metrics.region_count));
-    payload.insert(
-        "apply_dispatches".to_string(),
-        json!(metrics.apply_dispatches),
-    );
-    payload.insert(
-        "reset_dispatches".to_string(),
-        json!(metrics.reset_dispatches),
-    );
-    payload.insert(
-        "replay_dispatches".to_string(),
-        json!(metrics.replay_dispatches),
-    );
-    payload.insert(
-        "conflict_rev_delta".to_string(),
-        json!(metrics.conflict_rev_delta),
-    );
-    payload.insert("total_effects".to_string(), json!(metrics.total_effects));
-    emit_sidecar_metrics(&format!("undo_redo/{case_name}"), payload);
 }
 
 pub(crate) fn emit_diff_scroll_sidecar(bench: &str, metrics: &LargeFileDiffScrollMetrics) {

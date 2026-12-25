@@ -1784,7 +1784,7 @@ fn save_cached_resolver_during_reload(
     let mut loading_state = store.snapshot().as_ref().clone();
     let conflict = &mut loading_state.repos[0].conflict_state;
     conflict.conflict_file = Loadable::Loading;
-    conflict.session_pending_restore = conflict.conflict_session.take();
+    conflict.conflict_session = None;
     conflict.conflict_rev = conflict.conflict_rev.wrapping_add(1);
     super::shortcuts::apply_state(cx, &view, Arc::new(loading_state));
     draw_and_drain_test_window(cx);

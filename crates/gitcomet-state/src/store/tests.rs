@@ -230,7 +230,6 @@ mod bare_mode;
 mod commit_authors;
 mod commit_signatures;
 mod conflict_session;
-mod conflict_telemetry;
 mod diff_selection;
 mod diff_sessions;
 mod effects;

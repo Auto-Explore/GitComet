@@ -1454,50 +1454,6 @@ fn structural_budgets_include_staging_targets() {
 }
 
 #[test]
-fn timing_budgets_include_undo_redo_targets() {
-    let labels: Vec<&str> = PERF_BUDGETS.iter().map(|spec| spec.label).collect();
-    assert!(labels.contains(&"undo_redo/conflict_resolution_deep_stack"));
-    assert!(labels.contains(&"undo_redo/conflict_resolution_undo_replay_50_steps"));
-}
-
-#[test]
-fn structural_budgets_include_undo_redo_targets() {
-    let specs = STRUCTURAL_BUDGETS
-        .iter()
-        .map(|spec| (spec.bench, spec.metric))
-        .collect::<Vec<_>>();
-    assert!(specs.contains(&("undo_redo/conflict_resolution_deep_stack", "region_count")));
-    assert!(specs.contains(&(
-        "undo_redo/conflict_resolution_deep_stack",
-        "apply_dispatches"
-    )));
-    assert!(specs.contains(&(
-        "undo_redo/conflict_resolution_deep_stack",
-        "conflict_rev_delta"
-    )));
-    assert!(specs.contains(&(
-        "undo_redo/conflict_resolution_undo_replay_50_steps",
-        "region_count"
-    )));
-    assert!(specs.contains(&(
-        "undo_redo/conflict_resolution_undo_replay_50_steps",
-        "apply_dispatches"
-    )));
-    assert!(specs.contains(&(
-        "undo_redo/conflict_resolution_undo_replay_50_steps",
-        "reset_dispatches"
-    )));
-    assert!(specs.contains(&(
-        "undo_redo/conflict_resolution_undo_replay_50_steps",
-        "replay_dispatches"
-    )));
-    assert!(specs.contains(&(
-        "undo_redo/conflict_resolution_undo_replay_50_steps",
-        "conflict_rev_delta"
-    )));
-}
-
-#[test]
 fn timing_budgets_include_clipboard_targets() {
     let labels: Vec<&str> = PERF_BUDGETS.iter().map(|spec| spec.label).collect();
     assert!(labels.contains(&"clipboard/copy_10k_lines_from_diff"));

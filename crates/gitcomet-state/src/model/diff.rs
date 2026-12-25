@@ -453,11 +453,6 @@ pub struct ConflictState {
     pub conflict_file_load_mode: ConflictFileLoadMode,
     pub conflict_file: Loadable<Option<ConflictFile>>,
     pub conflict_session: Option<ConflictSession>,
-    /// Session stashed across a same-path conflict reload so
-    /// `conflict_file_loaded` can restore resolutions (and skip the on-open
-    /// autosolve). Cleared on path switch and consumed on load completion.
-    pub session_pending_restore: Option<ConflictSession>,
-    pub conflict_hide_resolved: bool,
     pub conflict_rev: u64,
 }
 
@@ -520,8 +515,6 @@ impl Default for ConflictState {
             conflict_file_load_mode: ConflictFileLoadMode::CurrentOnly,
             conflict_file: Loadable::NotLoaded,
             conflict_session: None,
-            session_pending_restore: None,
-            conflict_hide_resolved: false,
             conflict_rev: 0,
         }
     }
@@ -695,16 +688,9 @@ impl RepoState {
         }
         self.set_conflict_file_load_mode(mode);
         self.set_conflict_file(Loadable::Loading);
-        if !same_path {
-            self.conflict_state.session_pending_restore = None;
-        }
-        if let Some(session) = self.conflict_state.conflict_session.take() {
-            if same_path {
-                self.conflict_state.session_pending_restore = Some(session);
-            }
+        if self.conflict_state.conflict_session.take().is_some() {
             self.bump_conflict_rev();
         }
-        self.set_conflict_hide_resolved(false);
         self.conflict_state.load_request
     }
 
@@ -728,14 +714,6 @@ impl RepoState {
 
     pub(crate) fn set_conflict_session(&mut self, v: Option<ConflictSession>) {
         self.conflict_state.conflict_session = v;
-        self.conflict_state.conflict_rev = self.conflict_state.conflict_rev.wrapping_add(1);
-    }
-
-    pub(crate) fn set_conflict_hide_resolved(&mut self, v: bool) {
-        if self.conflict_state.conflict_hide_resolved == v {
-            return;
-        }
-        self.conflict_state.conflict_hide_resolved = v;
         self.conflict_state.conflict_rev = self.conflict_state.conflict_rev.wrapping_add(1);
     }
 

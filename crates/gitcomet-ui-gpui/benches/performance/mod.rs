@@ -70,7 +70,6 @@ mod text_input_wrap_incremental_tabs;
 mod text_model_bulk_load_large;
 mod text_model_fragmented_edits;
 mod text_model_snapshot_clone_cost;
-mod undo_redo;
 mod window_resize_layout;
 mod window_resize_layout_extreme_scale;
 mod worktree_preview_render;
@@ -146,7 +145,6 @@ pub(crate) use text_input_wrap_incremental_tabs::bench_text_input_wrap_increment
 pub(crate) use text_model_bulk_load_large::bench_text_model_bulk_load_large;
 pub(crate) use text_model_fragmented_edits::bench_text_model_fragmented_edits;
 pub(crate) use text_model_snapshot_clone_cost::bench_text_model_snapshot_clone_cost;
-pub(crate) use undo_redo::bench_undo_redo;
 pub(crate) use window_resize_layout::bench_window_resize_layout;
 pub(crate) use window_resize_layout_extreme_scale::bench_window_resize_layout_extreme_scale;
 pub(crate) use worktree_preview_render::bench_worktree_preview_render;

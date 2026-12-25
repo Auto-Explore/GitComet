@@ -24,9 +24,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use super::RepoPathList;
 use super::repo_command_kind::RepoCommandKind;
 use super::repo_external_change::RepoExternalChange;
-use super::{RepoPath, RepoPathList};
 
 /// A repository's remotes, read with the SSH config that resolves their host
 /// aliases to the hosts their web pages are on.
@@ -235,60 +235,6 @@ pub enum CommitSelectMode {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ConflictAutosolveMode {
-    Safe,
-    Regex,
-    History,
-}
-
-impl ConflictAutosolveMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Safe => "safe",
-            Self::Regex => "regex",
-            Self::History => "history",
-        }
-    }
-}
-
-/// A KDiff3-style source choice applied in bulk. The blocks it reaches depend
-/// on the [`ConflictBulkScope`] it is dispatched with.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ConflictBulkChoice {
-    Base,
-    Ours,
-    Theirs,
-    Both,
-}
-
-/// Which blocks a bulk choice reaches, mirroring KDiff3's `chooseGlobal`
-/// `bConflictsOnly` / `bWhiteSpaceOnly` pair.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum ConflictBulkScope {
-    /// "Choose A/B/C Everywhere": every merge-plan delta, including the ones
-    /// the planner already selected automatically.
-    #[default]
-    AllDeltas,
-    /// "Choose A/B/C for All Unsolved Whitespace Conflicts": only blocks still
-    /// unresolved and classified as whitespace-only, skipping hand-edited ones.
-    UnsolvedWhitespace,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ConflictRegionChoice {
-    Base,
-    Ours,
-    Theirs,
-    Both,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ConflictRegionResolutionUpdate {
-    pub region_index: usize,
-    pub resolution: gitcomet_core::conflict_session::ConflictRegionResolution,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WorktreeSaveOutcome {
     WriteFailed,
     Written,
@@ -325,8 +271,6 @@ pub enum WorktreeSaveBaseline {
     Absent,
     Present(Arc<[u8]>),
 }
-
-pub use gitcomet_core::conflict_session::ConflictAutosolveStats;
 
 /// A watcher report (carried by [`Msg::RepoWatchReport`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1383,120 +1327,6 @@ pub enum Msg {
     LaunchMergetool {
         repo_id: RepoId,
         merge: super::MergetoolRequest,
-    },
-    RecordConflictAutosolveTelemetry {
-        repo_id: RepoId,
-        path: Option<PathBuf>,
-        mode: ConflictAutosolveMode,
-        total_conflicts_before: usize,
-        total_conflicts_after: usize,
-        unresolved_before: usize,
-        unresolved_after: usize,
-        stats: ConflictAutosolveStats,
-    },
-    ConflictSetHideResolved {
-        repo_id: RepoId,
-        path: RepoPath,
-        hide_resolved: bool,
-    },
-    ConflictApplyBulkChoice {
-        repo_id: RepoId,
-        path: RepoPath,
-        choice: ConflictBulkChoice,
-        scope: ConflictBulkScope,
-    },
-    ConflictSetRegionChoice {
-        repo_id: RepoId,
-        path: RepoPath,
-        region_index: usize,
-        choice: ConflictRegionChoice,
-    },
-    /// Toggle one merge source, appending it after already-selected sources.
-    ConflictToggleRegionSource {
-        repo_id: RepoId,
-        path: RepoPath,
-        origin: Arc<super::ConflictRegionOrigin>,
-        region_index: usize,
-        source: gitcomet_core::merge::MergeSource,
-    },
-    /// Replace a region's complete ordered source selection.
-    ConflictReplaceRegionSelection {
-        repo_id: RepoId,
-        path: RepoPath,
-        origin: Arc<super::ConflictRegionOrigin>,
-        region_index: usize,
-        selection: gitcomet_core::merge::OrderedSelection,
-    },
-    /// Toggle one source on a semantic merge-plan block. Unlike region
-    /// actions, this also addresses automatically selected deltas that do not
-    /// render conflict markers.
-    ConflictTogglePlanBlockSource {
-        repo_id: RepoId,
-        path: RepoPath,
-        origin: Arc<super::ConflictPlanOrigin>,
-        block_id: gitcomet_core::merge::MergeBlockId,
-        source: gitcomet_core::merge::MergeSource,
-    },
-    /// Replace a semantic merge-plan block's complete ordered selection.
-    ConflictReplacePlanBlockSelection {
-        repo_id: RepoId,
-        path: RepoPath,
-        origin: Arc<super::ConflictPlanOrigin>,
-        block_id: gitcomet_core::merge::MergeBlockId,
-        selection: gitcomet_core::merge::OrderedSelection,
-    },
-    ConflictSyncRegionResolutions {
-        repo_id: RepoId,
-        path: RepoPath,
-        origin: Arc<super::ConflictRegionOrigin>,
-        updates: Vec<ConflictRegionResolutionUpdate>,
-    },
-    ConflictApplyAutosolve {
-        repo_id: RepoId,
-        path: RepoPath,
-        mode: ConflictAutosolveMode,
-        whitespace_normalize: bool,
-    },
-    ConflictResetResolutions {
-        repo_id: RepoId,
-        path: RepoPath,
-    },
-    /// Split: rewrite one in-memory conflict block into 2–3 blocks
-    /// at block-local line boundaries.
-    ConflictSplitRegion {
-        repo_id: RepoId,
-        path: RepoPath,
-        region_index: usize,
-        boundaries: gitcomet_core::conflict_session::ConflictRegionSplitBoundaries,
-        /// Resolver revision from which the region index and boundaries were
-        /// calculated. Stale requests are rejected before editing the session.
-        expected_conflict_rev: u64,
-    },
-    /// KDiff3 manual diff help: pin one line range per source so the planner
-    /// must align them, then replan the file around that constraint.
-    ConflictAddManualAlignment {
-        repo_id: RepoId,
-        path: RepoPath,
-        alignment: gitcomet_core::merge::ManualAlignment,
-        /// Resolver revision the pinned ranges were read from. Stale requests
-        /// are rejected before replanning.
-        expected_conflict_rev: u64,
-    },
-    /// Drop every manual alignment and replan from the automatic one.
-    ConflictClearManualAlignments {
-        repo_id: RepoId,
-        path: RepoPath,
-        expected_conflict_rev: u64,
-    },
-    /// Join: merge conflict blocks `region_index` and `region_index + 1`,
-    /// absorbing the context between them into every side.
-    ConflictJoinRegions {
-        repo_id: RepoId,
-        path: RepoPath,
-        region_index: usize,
-        /// Resolver revision captured when the menu entry was built. The
-        /// reducer rejects stale actions atomically after region indices move.
-        expected_conflict_rev: u64,
     },
     Stash {
         repo_id: RepoId,

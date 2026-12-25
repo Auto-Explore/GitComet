@@ -1110,7 +1110,6 @@ fn load_requests_set_loading_and_emit_effects() {
             ConflictPayload::Text("ours".to_string().into()),
             ConflictPayload::Text("theirs".to_string().into()),
         )));
-        repo.set_conflict_hide_resolved(true);
     }
 
     let effects = load_conflict_file(
@@ -1137,7 +1136,6 @@ fn load_requests_set_loading_and_emit_effects() {
         );
         assert!(repo.conflict_state.conflict_file.is_loading());
         assert!(repo.conflict_state.conflict_session.is_none());
-        assert!(!repo.conflict_state.conflict_hide_resolved);
     }
 
     let effects = load_file_history(&mut state, repo_id, history_path.clone(), 25);
@@ -2635,7 +2633,6 @@ fn status_loaded_clears_resolved_conflicts_and_preserves_unresolved_ones() {
             ConflictPayload::Text("ours\n".to_string().into()),
             ConflictPayload::Text("theirs\n".to_string().into()),
         )));
-        repo.set_conflict_hide_resolved(true);
     }
     mark_pending(&mut state, repo_id, LoadKind::WorktreeStatus);
     let effects = status_loaded(
@@ -2658,7 +2655,6 @@ fn status_loaded_clears_resolved_conflicts_and_preserves_unresolved_ones() {
             Loadable::NotLoaded
         ));
         assert!(repo.conflict_state.conflict_session.is_none());
-        assert!(!repo.conflict_state.conflict_hide_resolved);
     }
 
     {
@@ -2674,7 +2670,6 @@ fn status_loaded_clears_resolved_conflicts_and_preserves_unresolved_ones() {
             ConflictPayload::Text("ours\n".to_string().into()),
             ConflictPayload::Text("theirs\n".to_string().into()),
         )));
-        repo.set_conflict_hide_resolved(true);
     }
     let unresolved = conflicted_status(&path, FileConflictKind::BothModified);
     assert!(
@@ -2690,7 +2685,6 @@ fn status_loaded_clears_resolved_conflicts_and_preserves_unresolved_ones() {
         let repo = repo_mut(&mut state, repo_id);
         assert_eq!(repo.conflict_state.conflict_file_path.as_ref(), Some(&path));
         assert!(repo.conflict_state.conflict_session.is_some());
-        assert!(repo.conflict_state.conflict_hide_resolved);
     }
 
     assert!(

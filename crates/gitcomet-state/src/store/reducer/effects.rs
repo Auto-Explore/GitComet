@@ -2709,9 +2709,7 @@ pub(super) fn clear_resolved_conflict_context(repo_state: &mut crate::model::Rep
     repo_state.set_conflict_file_path(None);
     repo_state.set_conflict_file_load_mode(ConflictFileLoadMode::CurrentOnly);
     repo_state.set_conflict_file(Loadable::NotLoaded);
-    repo_state.conflict_state.session_pending_restore = None;
     repo_state.set_conflict_session(None);
-    repo_state.set_conflict_hide_resolved(false);
 }
 
 pub(super) fn head_branch_loaded(

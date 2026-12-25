@@ -54,19 +54,6 @@ impl Msg {
                 ..
             }
             | Self::CompareWithWorkingTree { repo_id, .. }
-            | Self::ConflictAddManualAlignment { repo_id, .. }
-            | Self::ConflictApplyAutosolve { repo_id, .. }
-            | Self::ConflictApplyBulkChoice { repo_id, .. }
-            | Self::ConflictClearManualAlignments { repo_id, .. }
-            | Self::ConflictJoinRegions { repo_id, .. }
-            | Self::ConflictReplacePlanBlockSelection { repo_id, .. }
-            | Self::ConflictReplaceRegionSelection { repo_id, .. }
-            | Self::ConflictResetResolutions { repo_id, .. }
-            | Self::ConflictSetRegionChoice { repo_id, .. }
-            | Self::ConflictSplitRegion { repo_id, .. }
-            | Self::ConflictSyncRegionResolutions { repo_id, .. }
-            | Self::ConflictTogglePlanBlockSource { repo_id, .. }
-            | Self::ConflictToggleRegionSource { repo_id, .. }
             | Self::CreateBranchAndCheckout { repo_id, .. }
             | Self::DiscardWorktreeChangesPath { repo_id, .. }
             | Self::DiscardWorktreeChangesPaths { repo_id, .. }
@@ -223,9 +210,7 @@ impl Msg {
             | Self::DeleteRemoteTag { repo_id, .. }
             | Self::AddRemote { repo_id, .. }
             | Self::RemoveRemote { repo_id, .. }
-            | Self::SetRemoteUrl { repo_id, .. }
-            | Self::RecordConflictAutosolveTelemetry { repo_id, .. }
-            | Self::ConflictSetHideResolved { repo_id, .. } => Some((*repo_id, Repository)),
+            | Self::SetRemoteUrl { repo_id, .. } => Some((*repo_id, Repository)),
             Self::HistoryFilter(message) => Some((message.repo_id(), Repository)),
             Self::CompareWithOptions { repo_id, to, .. } => Some((
                 *repo_id,
