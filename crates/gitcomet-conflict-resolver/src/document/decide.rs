@@ -46,6 +46,12 @@ pub struct MergeEdit {
 }
 
 impl MergeEdit {
+    /// What makes the whole of `result` read `text`.
+    pub fn between(result: &Rope, text: String) -> Self {
+        let range = 0..result.len();
+        Self { range, text }.trimmed(result)
+    }
+
     /// The same edit without the text at both ends that is there already.
     fn trimmed(mut self, result: &Rope) -> Self {
         let replaced = result.text_for_range(self.range.clone());
@@ -236,8 +242,7 @@ impl MergeDocument {
         actions: impl IntoIterator<Item = (usize, MergeAction)>,
         result: &Rope,
     ) -> Option<MergeEdit> {
-        debug_assert_eq!(result.len(), self.state.len);
-        let decided: Vec<_> = actions
+        let decided = actions
             .into_iter()
             .filter_map(|(index, action)| {
                 let origin = self.change(index)?.origin;
@@ -245,6 +250,16 @@ impl MergeDocument {
                 Some((index, decision, text))
             })
             .collect();
+        self.apply(decided, result)
+    }
+
+    /// Give changes, in order, other decisions and the texts that follow.
+    pub(super) fn apply(
+        &mut self,
+        decided: Vec<(usize, ChangeDecision, DecidedText)>,
+        result: &Rope,
+    ) -> Option<MergeEdit> {
+        debug_assert_eq!(result.len(), self.state.len);
         let (first, last) = (decided.first()?.0, decided.last()?.0);
 
         let (mut position, _) = self.state.record(first)?;

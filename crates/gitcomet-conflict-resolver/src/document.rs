@@ -9,19 +9,24 @@
 //! sides that were applied, unless the text was typed or merged from both.
 
 mod adopt;
+mod align;
 mod build;
 mod decide;
 mod edit;
 mod inputs;
 mod output;
+mod recompare;
+mod regroup;
 mod simple;
 
+pub use align::MarkedLines;
 pub use decide::{MergeAction, MergeEdit};
 pub use inputs::{InputText, MergeInputs};
 pub use output::{MarkerStyle, has_conflict_markers};
 pub use simple::{SimpleMerges, SimpleRule};
 
 use gitcomet_core::conflict_session::AutosolveRule;
+use gitcomet_core::merge::ManualAlignmentList;
 use gitcomet_text::rope::{Point, Rope};
 use gpui_sum_tree::{Bias, ContextLessSummary, Dimension, Dimensions, Item, SumTree};
 use std::ops::Range;
@@ -51,6 +56,10 @@ pub enum MergeInput {
     Base,
     Local,
     Remote,
+}
+
+impl MergeInput {
+    pub const ALL: [Self; 3] = [Self::Base, Self::Local, Self::Remote];
 }
 
 impl From<MergeSide> for MergeInput {
@@ -345,15 +354,22 @@ pub struct MergeState {
     records: SumTree<ChangeRecord>,
     /// Bytes in the whole result.
     len: usize,
+    /// See [`MergeDocument::compared`].
+    compared: Arc<[MergeChange]>,
+    /// The lines that were put beside each other by hand for that comparison.
+    alignments: Arc<ManualAlignmentList>,
 }
 
 impl MergeState {
     fn new(changes: Vec<MergeChange>, records: Vec<ChangeRecord>, len: usize) -> Self {
         debug_assert_eq!(changes.len(), records.len());
+        let changes: Arc<[_]> = changes.into();
         Self {
-            changes: changes.into(),
+            compared: Arc::clone(&changes),
+            changes,
             records: SumTree::from_iter(records, ()),
             len,
+            alignments: Arc::default(),
         }
     }
 
@@ -408,6 +424,12 @@ impl MergeDocument {
     /// again.
     pub fn restore(&mut self, state: MergeState) {
         self.state = state;
+    }
+
+    /// The changes as the inputs were compared last, before some were split or
+    /// joined.
+    pub fn compared(&self) -> &Arc<[MergeChange]> {
+        &self.state.compared
     }
 
     pub fn changes(&self) -> &Arc<[MergeChange]> {

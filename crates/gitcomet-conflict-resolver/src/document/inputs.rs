@@ -134,6 +134,15 @@ impl MergeInputs {
         }
     }
 
+    /// The input to read lines from that are the same in all of them.
+    pub(super) fn unchanged(&self) -> MergeInput {
+        if self.base.is_some() {
+            MergeInput::Base
+        } else {
+            MergeInput::Local
+        }
+    }
+
     pub fn side(&self, side: MergeSide) -> &InputText {
         match side {
             MergeSide::Local => &self.local,

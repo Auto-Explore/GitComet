@@ -8,7 +8,7 @@ use gitcomet_core::conflict_session::{
     AutosolveRule, ConflictRegionResolution, ConflictSession, ParsedConflictBlockRanges,
     ParsedConflictSegmentRanges, parse_conflict_marker_ranges,
 };
-use gitcomet_core::merge::{AlignedRow, MergePlan, MergeSource};
+use gitcomet_core::merge::{AlignedRow, ManualAlignmentList, MergePlan, MergeSource};
 use gitcomet_core::text_format::{LineEnding, LineEndingStats};
 use gitcomet_core::text_utils::{LineEndingDetectionMode, detect_line_ending_from_texts};
 use rustc_hash::FxHashMap;
@@ -18,10 +18,10 @@ use std::sync::Arc;
 
 /// The lines a stretch of the merge covers in every input.
 #[derive(Clone, Debug, Default)]
-struct InputLines {
-    base: Range<usize>,
-    local: Range<usize>,
-    remote: Range<usize>,
+pub(super) struct InputLines {
+    pub(super) base: Range<usize>,
+    pub(super) local: Range<usize>,
+    pub(super) remote: Range<usize>,
 }
 
 impl InputLines {
@@ -50,7 +50,7 @@ impl InputLines {
         }
     }
 
-    fn change(&self, origin: ChangeOrigin, whitespace_only: bool) -> MergeChange {
+    pub(super) fn change(&self, origin: ChangeOrigin, whitespace_only: bool) -> MergeChange {
         MergeChange {
             origin,
             base: self.base.clone(),
@@ -61,7 +61,7 @@ impl InputLines {
     }
 
     /// Who changed these lines, going by what they say.
-    fn origin(&self, inputs: &MergeInputs) -> ChangeOrigin {
+    pub(super) fn origin(&self, inputs: &MergeInputs) -> ChangeOrigin {
         let local = inputs.side(MergeSide::Local).slice(&self.local);
         let remote = inputs.side(MergeSide::Remote).slice(&self.remote);
         if local.lines().eq(remote.lines()) {
@@ -82,9 +82,9 @@ impl InputLines {
 }
 
 /// A block of the plan, or the part of one with a single origin.
-struct Part<'plan> {
-    change: MergeChange,
-    decision: ChangeDecision,
+pub(super) struct Part<'plan> {
+    pub(super) change: MergeChange,
+    pub(super) decision: ChangeDecision,
     /// The text of an edited part.
     text: Option<Cow<'plan, str>>,
     /// Whether nothing tells its lines from those of the part above.
@@ -92,7 +92,11 @@ struct Part<'plan> {
 }
 
 impl<'plan> Part<'plan> {
-    fn new(change: MergeChange, decision: ChangeDecision, text: Option<Cow<'plan, str>>) -> Self {
+    pub(super) fn new(
+        change: MergeChange,
+        decision: ChangeDecision,
+        text: Option<Cow<'plan, str>>,
+    ) -> Self {
         Self {
             change,
             decision,
@@ -101,12 +105,12 @@ impl<'plan> Part<'plan> {
         }
     }
 
-    fn open_conflict(change: MergeChange) -> Self {
+    pub(super) fn open_conflict(change: MergeChange) -> Self {
         Self::new(change, ChangeDecision::default(), None)
     }
 
     /// Lines the merge took without asking.
-    fn automatic(change: MergeChange) -> Self {
+    pub(super) fn automatic(change: MergeChange) -> Self {
         let rule = match change.origin {
             ChangeOrigin::Local => AutosolveRule::OnlyOursChanged,
             ChangeOrigin::Remote => AutosolveRule::OnlyTheirsChanged,
@@ -139,7 +143,7 @@ impl<'plan> Part<'plan> {
 }
 
 /// Collects the result text and the changes in it, from top to bottom.
-struct Builder<'a> {
+pub(super) struct Builder<'a> {
     inputs: &'a MergeInputs,
     text: String,
     /// Where the unchanged text after the last change starts.
@@ -149,7 +153,7 @@ struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    fn new(inputs: &'a MergeInputs, capacity: usize) -> Self {
+    pub(super) fn new(inputs: &'a MergeInputs, capacity: usize) -> Self {
         Self {
             inputs,
             text: String::with_capacity(capacity),
@@ -160,16 +164,30 @@ impl<'a> Builder<'a> {
     }
 
     fn push_unchanged(&mut self, lines: &InputLines) {
-        let input = if self.inputs.text(MergeInput::Base).is_some() {
-            MergeInput::Base
-        } else {
-            MergeInput::Local
-        };
+        let input = self.inputs.unchanged();
         let lines = match input {
             MergeInput::Base => &lines.base,
             _ => &lines.local,
         };
         self.inputs.push_lines(input, lines, &mut self.text);
+    }
+
+    /// Add text that belongs to no change.
+    pub(super) fn push_text(&mut self, text: &str) {
+        self.text.push_str(text);
+    }
+
+    /// Let what comes next start on a line of its own.
+    pub(super) fn end_line(&mut self) {
+        if self.text.is_empty() || self.text.ends_with('\n') {
+            return;
+        }
+        let newline = self.inputs.line_ending();
+        if self.gap_start == self.text.len() {
+            resize_last_piece(&mut self.records, newline.len(), 0);
+            self.gap_start += newline.len();
+        }
+        self.text.push_str(newline);
     }
 
     /// Add parts with no unchanged line between them.
@@ -193,7 +211,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn push_change(&mut self, part: &Part<'_>) {
+    pub(super) fn push_change(&mut self, part: &Part<'_>) {
         let change = &part.change;
         let start = self.text.len();
         match &part.text {
@@ -210,19 +228,37 @@ impl<'a> Builder<'a> {
         self.gap_start = self.text.len();
     }
 
-    /// The state and the text. `last_is_given` keeps the end of a text that
-    /// was not made from the inputs as it is.
-    fn finish(mut self, last_is_given: bool) -> (MergeState, String) {
-        let last_line = self.text.lines().next_back().unwrap_or_default();
-        if !last_is_given && !self.inputs.ends_with_newline(last_line) {
-            let newline = trailing_newline(&self.text).len();
-            if self.gap_start == self.text.len() {
-                resize_last_piece(&mut self.records, 0, newline);
-            }
-            self.text.truncate(self.text.len() - newline);
+    /// End the text the way `other` ends, with a newline or without one.
+    pub(super) fn end_like(&mut self, other: &str) {
+        if other.ends_with('\n') {
+            self.end_line();
+        } else {
+            self.cut_newline();
         }
+    }
+
+    fn cut_newline(&mut self) {
+        let newline = trailing_newline(&self.text).len();
+        if self.gap_start == self.text.len() {
+            resize_last_piece(&mut self.records, 0, newline);
+            self.gap_start -= newline;
+        }
+        self.text.truncate(self.text.len() - newline);
+    }
+
+    pub(super) fn finish(self) -> (MergeState, String) {
         let state = MergeState::new(self.changes, self.records, self.text.len());
         (state, self.text)
+    }
+
+    /// The state and the text, which ends the way its last line does in the
+    /// inputs.
+    fn finish_from_inputs(mut self) -> (MergeState, String) {
+        let last_line = self.text.lines().next_back().unwrap_or_default();
+        if !self.inputs.ends_with_newline(last_line) {
+            self.cut_newline();
+        }
+        self.finish()
     }
 }
 
@@ -266,7 +302,13 @@ impl MergeDocument {
             })
             .collect();
         let line_ending = line_ending.unwrap_or(plan.line_ending);
-        Some(Self::from_plan(plan, &rules, line_ending))
+        let alignments = &session.manual_alignments;
+        Some(Self::from_aligned_plan(
+            plan,
+            alignments,
+            &rules,
+            line_ending,
+        ))
     }
 
     /// The document of a plan without any decision by a person, and the text
@@ -274,6 +316,15 @@ impl MergeDocument {
     /// by the index of its block.
     pub fn from_plan(
         plan: &MergePlan,
+        rules: &FxHashMap<usize, AutosolveRule>,
+        line_ending: &'static str,
+    ) -> (Self, String) {
+        Self::from_aligned_plan(plan, &ManualAlignmentList::new(), rules, line_ending)
+    }
+
+    fn from_aligned_plan(
+        plan: &MergePlan,
+        alignments: &ManualAlignmentList,
         rules: &FxHashMap<usize, AutosolveRule>,
         line_ending: &'static str,
     ) -> (Self, String) {
@@ -290,7 +341,11 @@ impl MergeDocument {
             let blocks = index..index + run.len();
             index = blocks.end;
             if run.iter().any(|block| block.is_delta) {
-                builder.push_adjacent(&parts_of(plan, blocks, &inputs, &mut lines, rules));
+                let mut parts = parts_of(plan, blocks, &inputs, &mut lines, rules);
+                for part in &mut parts {
+                    part.is_tied &= !starts_at_alignment(&part.change, alignments);
+                }
+                builder.push_adjacent(&parts);
             } else {
                 for block in run {
                     let rows = &plan.rows[block.rows.clone()];
@@ -303,9 +358,17 @@ impl MergeDocument {
             .blocks
             .last()
             .is_some_and(|block| block.manual_content.is_some());
-        let (state, text) = builder.finish(last_is_given);
-        let inputs = Arc::new(inputs);
-        (Self { inputs, state }, text)
+        let (state, text) = if last_is_given {
+            builder.finish()
+        } else {
+            builder.finish_from_inputs()
+        };
+        let mut document = Self {
+            inputs: Arc::new(inputs),
+            state,
+        };
+        document.state.alignments = Arc::new(alignments.clone());
+        (document, text)
     }
 
     /// The document of a file with conflict markers whose inputs are not loaded
@@ -354,10 +417,20 @@ impl MergeDocument {
                 }
             }
         }
-        let (state, text) = builder.finish(false);
+        let (state, text) = builder.finish_from_inputs();
         let inputs = Arc::new(inputs);
         (Self { inputs, state }, text)
     }
+}
+
+/// Whether lines that were aligned by hand start or end where a change starts.
+/// They say themselves which of the lines around them stand for which.
+fn starts_at_alignment(change: &MergeChange, alignments: &ManualAlignmentList) -> bool {
+    let start = [&change.base, &change.local, &change.remote].map(|lines| lines.start);
+    alignments.iter().any(|entry| {
+        let lines = [&entry.base, &entry.local, &entry.remote];
+        lines.map(|lines| lines.start) == start || lines.map(|lines| lines.end) == start
+    })
 }
 
 /// The parts of `blocks`, which have no unchanged line between them. `lines`

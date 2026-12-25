@@ -267,14 +267,20 @@ fn a_stale_alignment_entry_constrains_nothing() {
     let (base, local, remote) = ("one\ntwo\n", "one\nlocal\n", "one\nremote\n");
     let options = MergeOptions::default();
 
-    let mut alignments = ManualAlignmentList::new();
-    assert!(alignments.insert(ManualAlignment::new(40..41, 40..41, 40..41)));
-
-    assert_eq!(
-        build_merge_plan_with_alignments(Some(base), local, remote, &options, &alignments).rows,
-        build_merge_plan(base, local, remote, &options).rows,
-        "an entry recorded against text that has since changed is ignored"
-    );
+    // One text that is shorter now is enough.
+    for entry in [
+        ManualAlignment::new(40..41, 0..1, 0..1),
+        ManualAlignment::new(0..1, 40..41, 0..1),
+        ManualAlignment::new(0..1, 0..1, 40..41),
+    ] {
+        let mut alignments = ManualAlignmentList::new();
+        assert!(alignments.insert(entry.clone()));
+        assert_eq!(
+            build_merge_plan_with_alignments(Some(base), local, remote, &options, &alignments).rows,
+            build_merge_plan(base, local, remote, &options).rows,
+            "{entry:?} was recorded against text that has since changed"
+        );
+    }
 }
 
 #[test]

@@ -1083,6 +1083,23 @@ impl ConflictSession {
         )
     }
 
+    /// Build a default full-text session with `alignments` between the lines
+    /// of its stages.
+    pub fn from_aligned_stage_inputs(
+        path: PathBuf,
+        conflict_kind: FileConflictKind,
+        base: ConflictPayload,
+        ours: ConflictPayload,
+        theirs: ConflictPayload,
+        alignments: ManualAlignmentList,
+    ) -> Self {
+        let mut session =
+            Self::new_with_optional_current(path, conflict_kind, base, ours, theirs, None);
+        session.manual_alignments = alignments;
+        session.rebuild_merge_plan(&MergeOptions::default());
+        session
+    }
+
     /// Build a default full-text stage session while retaining a loaded
     /// worktree payload.
     pub fn from_stage_inputs_with_current(

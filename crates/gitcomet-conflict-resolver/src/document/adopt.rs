@@ -114,7 +114,7 @@ impl<'a> ExistingText<'a> {
 }
 
 /// Where lines of the fresh text are in the existing one.
-struct LineMap(Vec<(Range<usize>, Range<usize>)>);
+pub(super) struct LineMap(pub(super) Vec<(Range<usize>, Range<usize>)>);
 
 impl LineMap {
     /// The difference that covers or touches the boundary above `line`.
@@ -131,7 +131,7 @@ impl LineMap {
 
     /// Where a change that starts at `line` starts. Lines that somebody put
     /// right above it are part of it when `wide`.
-    fn start(&self, line: usize, wide: bool) -> usize {
+    pub(super) fn start(&self, line: usize, wide: bool) -> usize {
         match self.at(line) {
             Err(line) => line,
             Ok((fresh, existing)) if !wide && line == fresh.end => existing.end,
@@ -140,7 +140,7 @@ impl LineMap {
     }
 
     /// Where a change that ends above `line` ends.
-    fn end(&self, line: usize, wide: bool) -> usize {
+    pub(super) fn end(&self, line: usize, wide: bool) -> usize {
         match self.at(line) {
             Err(line) => line,
             Ok((fresh, existing)) if !wide && line == fresh.start => existing.start,
@@ -274,9 +274,9 @@ impl MergeDocument {
 
         let (records, text) = adopted.finish();
         let state = MergeState {
-            changes: Arc::clone(&self.state.changes),
             records: SumTree::from_iter(records, ()),
             len: text.len(),
+            ..self.state.clone()
         };
         let inputs = Arc::clone(&self.inputs);
         (Self { inputs, state }, text)
@@ -466,7 +466,7 @@ impl MergeDocument {
             return false;
         };
         // A seeded hash: the keys come from files anybody may have written.
-        let known: HashSet<&str> = [MergeInput::Base, MergeInput::Local, MergeInput::Remote]
+        let known: HashSet<&str> = MergeInput::ALL
             .into_iter()
             .filter_map(|input| Some((input, self.inputs.text(input)?)))
             .flat_map(|(input, text)| {

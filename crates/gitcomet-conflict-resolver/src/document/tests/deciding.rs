@@ -1,4 +1,22 @@
 use super::*;
+
+#[test]
+fn an_edit_between_two_texts_leaves_what_they_share() {
+    for (before, after, range, text) in [
+        ("a\nb\nc\n", "a\nX\nc\n", 2..3, "X"),
+        ("same\n", "same\n", 0..0, ""),
+        ("a\n", "a\na\n", 2..2, "a\n"),
+        // They start with the same byte.
+        ("é", "è", 0..2, "è"),
+    ] {
+        let edit = MergeEdit::between(&Rope::from(before), after.to_string());
+        let mut result = before.to_string();
+        result.replace_range(edit.range.clone(), &edit.text);
+        assert_eq!(result, after);
+        assert_eq!(edit.range.len(), range.len(), "{before:?} {after:?}");
+        assert_eq!(edit.text, text, "{before:?} {after:?}");
+    }
+}
 use SideState::{Applied, Ignored, Open};
 
 fn conflict() -> Editing {

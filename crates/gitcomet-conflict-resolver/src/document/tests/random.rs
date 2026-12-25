@@ -2,6 +2,7 @@
 //! again.
 
 use super::*;
+use gitcomet_core::merge::ManualAlignmentList;
 
 struct Rng(u64);
 
@@ -59,6 +60,12 @@ impl Rng {
         let local = self.changed(&base);
         let remote = self.changed(&base);
         ((!self.one_in(5)).then_some(base), local, remote)
+    }
+
+    /// Some lines of a text that has `count`.
+    fn lines(&mut self, count: usize) -> Range<usize> {
+        let start = self.below(count);
+        start..(start + 1 + self.below(3)).min(count)
     }
 
     fn action(&mut self) -> MergeAction {
@@ -230,5 +237,154 @@ fn a_saved_file_opens_as_it_was() {
             editing.document.open_conflict_count(),
             "seed {seed}"
         );
+    }
+}
+
+/// Decide, type, split and join a few times.
+fn edit(editing: &mut Editing, rng: &mut Rng) {
+    for _ in 0..rng.below(10) {
+        let count = editing.document.changes().len();
+        let index = rng.below(count);
+        match rng.below(4) {
+            0 if count > 0 => {
+                let input = MergeInput::ALL[rng.below(3)];
+                let own = editing.document.change(index).unwrap().lines(input);
+                let lines = rng.lines(own.len());
+                editing.split(index, input, own.start + lines.start..own.start + lines.end);
+            }
+            1 if count > 0 => {
+                let end = (index + 2 + rng.below(2)).min(count);
+                editing.join(index..end);
+            }
+            2 if count > 0 => {
+                let action = rng.action();
+                editing.act(index, action);
+            }
+            _ => {
+                let end = editing.result.len();
+                let offset = editing.result.clip_offset(rng.below(end + 1), Bias::Left);
+                let typed = ["typed", "\n", "typed\n"][rng.below(3)];
+                editing.type_at(offset..offset, typed);
+            }
+        }
+    }
+}
+
+/// The inputs are the same between the changes, and those are in order.
+fn check_changes(document: &MergeDocument, seed: u64) {
+    let inputs = document.inputs();
+    let end = MergeInput::ALL.map(|input| inputs.text(input).map_or(0, InputText::line_count));
+    let mut above = [0; 3];
+    let ends = document.changes().iter().map(|change| {
+        let of = |input| change.lines(input);
+        (
+            MergeInput::ALL.map(|input| of(input).start),
+            MergeInput::ALL.map(|input| of(input).end),
+        )
+    });
+    for (start, next) in ends.chain([(end, end)]) {
+        let unchanged = MergeInput::ALL.map(|input| {
+            let lines = above[input as usize]..start[input as usize];
+            assert!(lines.start <= lines.end, "seed {seed}");
+            let text = inputs.text(input);
+            text.map(|text| text.slice(&lines).lines().collect::<Vec<_>>())
+        });
+        let [base, local, remote] = unchanged;
+        assert_eq!(local, remote, "seed {seed}");
+        assert!(base.is_none() || base == local, "seed {seed}");
+        above = next;
+    }
+}
+
+#[test]
+fn split_and_joined_changes_fit_their_text() {
+    for seed in 0..4_000 {
+        let mut rng = Rng::new(seed);
+        let mut editing = editing(&mut rng);
+        edit(&mut editing, &mut rng);
+        check_changes(&editing.document, seed);
+    }
+}
+
+/// An alignment of lines chosen at random, if they can be beside each other.
+fn alignment(document: &MergeDocument, rng: &mut Rng) -> Option<ManualAlignmentList> {
+    let mut marked = MergeInput::ALL.map(|input| {
+        let count = document.inputs().text(input)?.line_count();
+        (count > 0).then(|| rng.lines(count))
+    });
+    if rng.one_in(2) {
+        marked[rng.below(3)] = None;
+    }
+    let mut alignments = ManualAlignmentList::new();
+    let alignment = document.alignment_of(&marked);
+    alignments.insert(alignment).then_some(alignments)
+}
+
+#[test]
+fn a_new_comparison_is_taken_over_as_a_whole() {
+    for seed in 0..4_000 {
+        let mut rng = Rng::new(seed);
+        let editing = editing(&mut rng);
+        let Some(alignments) = alignment(&editing.document, &mut rng) else {
+            continue;
+        };
+        let (other, fresh) = editing.document.compared_with(alignments).unwrap();
+        let aligned = editing
+            .document
+            .with_changes_of(&other, &fresh, &editing.result);
+        let aligned = Editing::from(aligned);
+        assert_eq!(aligned.text(), fresh, "seed {seed}");
+        assert_eq!(aligned.document.changes(), other.changes(), "seed {seed}");
+        let decisions = |document: &MergeDocument| {
+            let count = document.changes().len();
+            (0..count)
+                .map(|index| document.decision(index))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            decisions(&aligned.document),
+            decisions(&other),
+            "seed {seed}"
+        );
+    }
+}
+
+#[test]
+fn a_new_comparison_keeps_what_was_done_elsewhere() {
+    // In the last two, changes that were split and joined pair other lines than
+    // the comparison did.
+    for seed in (0..4_000).chain([4_396, 5_244]) {
+        let mut rng = Rng::new(seed);
+        let mut editing = editing(&mut rng);
+        edit(&mut editing, &mut rng);
+        let Some(alignments) = alignment(&editing.document, &mut rng) else {
+            continue;
+        };
+        let (other, fresh) = editing.document.compared_with(alignments).unwrap();
+        let aligned = editing
+            .document
+            .with_changes_of(&other, &fresh, &editing.result);
+        let aligned = Editing::from(aligned);
+        check_changes(&aligned.document, seed);
+        let of = |editing: &Editing| {
+            let changes = editing.document.changes().iter().enumerate();
+            changes
+                .map(|(index, change)| {
+                    let decision = editing.document.decision(index).unwrap();
+                    (change.clone(), (decision, editing.change_text(index)))
+                })
+                .collect::<Vec<_>>()
+        };
+        let (before, after) = (of(&editing), of(&aligned));
+        let started = editing.document.compared();
+        for (change, now) in &after {
+            let own = before.iter().find(|(own, _)| own == change);
+            let is_new = other.changes().contains(change) && !started.contains(change);
+            match own {
+                Some((_, was)) if !is_new => assert_eq!(was, now, "seed {seed}: {change:?}"),
+                // It was split or joined before, or was not there.
+                _ => assert!(other.changes().contains(change), "seed {seed}: {change:?}"),
+            }
+        }
     }
 }

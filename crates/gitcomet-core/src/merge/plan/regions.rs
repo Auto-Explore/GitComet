@@ -98,7 +98,7 @@ pub(super) fn sections(lines: SourceLines<'_, '_>, entries: &[ManualAlignment]) 
         };
         if !fits(&pinned.a, next.a.end, whole.a.end)
             || !fits(&pinned.b, next.b.end, whole.b.end)
-            || (lines.three_way && !fits(&pinned.c, next.c.end, whole.c.end))
+            || !fits(&pinned.c, next.c.end, whole.c.end)
         {
             continue;
         }

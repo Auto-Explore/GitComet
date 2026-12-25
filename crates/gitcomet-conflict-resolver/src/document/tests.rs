@@ -6,10 +6,12 @@ use gitcomet_core::text_utils::common_affix_len;
 use rustc_hash::FxHashMap;
 
 mod adopting;
+mod aligning;
 mod deciding;
 mod inputs;
 mod opening;
 mod random;
+mod regrouping;
 mod simple;
 mod typing;
 
@@ -73,6 +75,25 @@ impl Editing {
 
     fn act(&mut self, index: usize, action: MergeAction) -> &mut Self {
         if let Some(edit) = self.document.decide(index, action, &self.result) {
+            self.result.replace(edit.range, &edit.text);
+        }
+        self.check();
+        self
+    }
+
+    /// Give lines of an input a change of their own, and say which one it is.
+    fn split(&mut self, index: usize, input: MergeInput, lines: Range<usize>) -> Option<usize> {
+        let split = self.document.split(index, input, &lines, &self.result);
+        let index = split.map(|(index, edit)| {
+            self.result.replace(edit.range, &edit.text);
+            index
+        });
+        self.check();
+        index
+    }
+
+    fn join(&mut self, changes: Range<usize>) -> &mut Self {
+        if let Some(edit) = self.document.join(changes, &self.result) {
             self.result.replace(edit.range, &edit.text);
         }
         self.check();
