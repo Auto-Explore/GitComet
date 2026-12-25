@@ -133,7 +133,7 @@ fn a_wide_details_header_widens_the_window_with_the_sidebar_collapsed(
     cx.run_until_parked();
     cx.update(|_, app| view.update(app, |view, cx| view.set_sidebar_collapsed(true, cx)));
     cx.run_until_parked();
-    cx.simulate_resize(gpui::size(px(500.0), px(450.0)));
+    cx.simulate_floating_resize(gpui::size(px(500.0), px(450.0)));
     for _ in 0..3 {
         test_support::redraw(cx);
     }
