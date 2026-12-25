@@ -5,7 +5,7 @@ use gpui::InputHandler;
 #[gpui::test]
 fn ime_reports_utf16_preedit_and_sends_only_committed_text(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     cx.update(|window, app| {
         let focus = app.focus_handle();

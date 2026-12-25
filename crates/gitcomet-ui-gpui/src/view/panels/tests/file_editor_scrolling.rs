@@ -152,7 +152,7 @@ fn file_editor_horizontal_scrollbar_works_for_all_text_file_types(
                 .set_offset(point(px(0.0), px(-100.0)));
         });
         draw_editor_frame(cx);
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: viewport.center(),
             delta: gpui::ScrollDelta::Pixels(point(px(-80.0), px(0.0))),
             ..Default::default()
@@ -183,7 +183,7 @@ fn file_editor_horizontal_scrollbar_works_for_all_text_file_types(
         });
         // A horizontal-only gesture must not turn into vertical motion in wrap mode.
         let offset = cx.update(|_window, app| diff_renderer.read(app).file_editor_scroll.offset());
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: viewport.center(),
             delta: gpui::ScrollDelta::Pixels(point(px(-80.0), px(0.0))),
             ..Default::default()
@@ -336,7 +336,7 @@ fn holding_a_drag_selection_past_the_file_editor_scrolls_it(test_cx: &mut gpui::
     for (case, (filename, wrap)) in cases.into_iter().enumerate() {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = test_cx.add_window_view(|window, cx| {
-            window.activate();
+            window.activate_window();
             crate::view::GitCometView::new(store, events, None, window, cx)
         });
         let repo_id = gitcomet_state::model::RepoId(1150 + case as u64);

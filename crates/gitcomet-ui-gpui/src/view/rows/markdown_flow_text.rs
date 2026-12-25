@@ -154,7 +154,7 @@ impl MarkdownFlowText {
             MarkdownFlowPaintPhase::Selection,
         );
         for rect in rects {
-            window.paint_quad(PaintQuad::new(rect).background(color));
+            window.paint_quad(gpui::fill(rect, color));
         }
     }
 
@@ -167,7 +167,7 @@ impl MarkdownFlowText {
         );
         for (range, color) in self.run_backgrounds.iter() {
             for rect in markdown_flow_range_rects(layout, range.start, range.end) {
-                window.paint_quad(PaintQuad::new(rect).background(*color));
+                window.paint_quad(gpui::fill(rect, *color));
             }
         }
     }
@@ -225,8 +225,7 @@ pub(in crate::view) fn markdown_flow_range_rects(
     };
     let bounds = layout.bounds();
     let origin = bounds.origin;
-    let rects = line.selection_bounds(start..end, layout.line_height());
-    rects
+    gitcomet_ui_kit::text_layout::selection_bounds(&line, start..end, layout.line_height())
         .into_iter()
         .map(|mut rect| {
             rect.origin += origin;
@@ -267,14 +266,6 @@ pub(super) fn markdown_flow_row_is_near_viewport(bounds: Bounds<Pixels>, window:
     bounds.bottom() >= -margin && bounds.top() <= height + margin
 }
 
-impl gpui::IntoElement for MarkdownFlowText {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl gpui::Element for MarkdownFlowText {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -302,8 +293,6 @@ impl gpui::Element for MarkdownFlowText {
             &text_style.font_family,
             &self.font_overrides,
         );
-        // Keep a default run even for empty cells and code lines: Parley adds
-        // a direction marker whose glyphs still need a source style.
         let runs =
             crate::text_runs::text_runs_for_highlights(&self.text, &text_style, &self.highlights);
         let mut inner = gpui::StyledText::new(self.text.clone())
@@ -311,9 +300,6 @@ impl gpui::Element for MarkdownFlowText {
             .with_font_family_overrides(self.font_overrides.iter().cloned());
         self.layout = Some(inner.layout().clone());
         let layout = inner.request_layout(id, inspector_id, window, cx);
-        // This element owns range painting and hit testing. Its StyledText must
-        // retain its own measurement instead of joining the parent's paragraph.
-        window.mark_layout_as_atomic(layout.0);
         self.inner = Some(inner);
         layout
     }

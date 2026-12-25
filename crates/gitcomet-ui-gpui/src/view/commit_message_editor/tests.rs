@@ -32,7 +32,7 @@ fn editor_and_readout(
     &mut gpui::VisualTestContext,
 ) {
     let (host, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         let editor = cx.new(|cx| {
             CommitMessageEditor::new(
                 components::TextInputChrome::None,
@@ -305,8 +305,8 @@ fn text_past_the_limits_is_tinted_and_the_body_has_a_ruler(cx: &mut gpui::TestAp
             theme.colors.foreground.secondary,
             0.4,
         );
-        let warning = Some(warning.into_color());
-        let danger = Some(theme.colors.status.danger.foreground.into_color());
+        let warning = Some(warning.into());
+        let danger = Some(theme.colors.status.danger.foreground.into());
         let input = editor.input().clone();
         assert_eq!(
             colors(&input, summary.len() + 1 + body.len(), app),

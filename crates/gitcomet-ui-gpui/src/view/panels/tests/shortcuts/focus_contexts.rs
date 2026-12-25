@@ -795,7 +795,7 @@ fn authentication_prompt_waits_while_the_commit_message_is_being_typed(
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
         // Typing reaches only an active window.
-        cx.update(|window, _app| window.activate());
+        cx.update(|window, _app| window.activate_window());
         cx.run_until_parked();
         let repo_id = RepoId(7062);
         let commit_id = CommitId("1111222233338888".into());

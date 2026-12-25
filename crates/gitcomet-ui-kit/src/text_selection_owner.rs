@@ -67,7 +67,7 @@ impl SelectionOwnerToken {
         // skip while one is in flight. Outside a press (every Shift+Arrow)
         // re-adopting changes nothing.
         let already_owner = cx
-            .try_read_global::<TextSelectionOwners>()
+            .try_global::<TextSelectionOwners>()
             .is_some_and(|owners| {
                 !owners.press_pending && owners.owner_by_window.get(&window_id) == Some(&self.0)
             });
@@ -87,7 +87,7 @@ impl SelectionOwnerToken {
     /// and must never adopt while doing so. Minted tokens are always >= 1, so
     /// the default never matches.
     pub fn is_stale(self, cx: &App) -> bool {
-        !cx.try_read_global::<TextSelectionOwners>()
+        !cx.try_global::<TextSelectionOwners>()
             .is_some_and(|owners| owners.owner_by_window.values().any(|&t| t == self.0))
     }
 }
@@ -107,7 +107,7 @@ pub fn observe<T: 'static>(
 pub fn preserve(cx: &mut App) {
     // Recorded even with no selection anywhere: focus reads the same flag.
     let already = cx
-        .try_read_global::<TextSelectionOwners>()
+        .try_global::<TextSelectionOwners>()
         .is_some_and(|owners| owners.press_preserved);
     if already {
         return;
@@ -122,7 +122,7 @@ pub fn preserve(cx: &mut App) {
 pub fn set_overlay_open(window: &Window, open: bool, cx: &mut App) {
     let window_id = window.window_handle().window_id();
     let current = cx
-        .try_read_global::<TextSelectionOwners>()
+        .try_global::<TextSelectionOwners>()
         .is_some_and(|owners| owners.overlay_open.contains(&window_id));
     if current == open {
         return;
@@ -140,7 +140,7 @@ pub fn set_overlay_open(window: &Window, open: bool, cx: &mut App) {
 /// purpose (one press at a time); the overlay state is per window.
 pub fn press_keeps_focus(window: &Window, cx: &App) -> bool {
     let window_id = window.window_handle().window_id();
-    cx.try_read_global::<TextSelectionOwners>()
+    cx.try_global::<TextSelectionOwners>()
         .is_some_and(|owners| owners.press_preserved || owners.overlay_open.contains(&window_id))
 }
 
@@ -149,7 +149,7 @@ pub fn press_keeps_focus(window: &Window, cx: &App) -> bool {
 /// calls it in production; tests use it to stage a press.
 pub fn release_for_press(window: &Window, cx: &mut App) {
     let window_id = window.window_handle().window_id();
-    let (token_at_press, needs_reset) = match cx.try_read_global::<TextSelectionOwners>() {
+    let (token_at_press, needs_reset) = match cx.try_global::<TextSelectionOwners>() {
         Some(owners) => (
             owners.owner_by_window.get(&window_id).copied(),
             owners.press_preserved,
@@ -165,7 +165,7 @@ pub fn release_for_press(window: &Window, cx: &mut App) {
     // them per observer callback. Pruned here, not in `adopt`: that is on the
     // keystroke path.
     let stale_windows: Vec<WindowId> = cx
-        .try_read_global::<TextSelectionOwners>()
+        .try_global::<TextSelectionOwners>()
         .filter(|owners| owners.owner_by_window.len() + owners.overlay_open.len() > 1)
         .map(|owners| {
             let live: FxHashSet<WindowId> = cx
@@ -238,7 +238,7 @@ mod tests {
     use super::*;
 
     fn owner_for(window_id: WindowId, cx: &App) -> Option<u64> {
-        cx.try_read_global::<TextSelectionOwners>()
+        cx.try_global::<TextSelectionOwners>()
             .and_then(|owners| owners.owner_by_window.get(&window_id).copied())
     }
 
@@ -408,7 +408,7 @@ mod tests {
         cx.update(|window, app| {
             release_for_press(window, app);
             assert!(
-                app.try_read_global::<TextSelectionOwners>().is_none(),
+                app.try_global::<TextSelectionOwners>().is_none(),
                 "an app with no selection anywhere must not allocate or notify per press"
             );
         });

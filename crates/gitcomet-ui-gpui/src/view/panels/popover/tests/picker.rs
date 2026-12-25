@@ -2475,7 +2475,7 @@ fn repo_picker_reorders_names_without_changing_the_selected_checkout(
 }
 
 fn open_repo_picker(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);

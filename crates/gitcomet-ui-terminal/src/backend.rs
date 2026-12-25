@@ -15,7 +15,6 @@ use alacritty_terminal::term::{
 use alacritty_terminal::tty;
 use gitcomet_ui_kit::theme::AppTheme;
 use gpui::{Bounds, Pixels, SharedString, TextRun, px};
-use palette::IntoColor;
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -570,7 +569,7 @@ pub(super) fn alacritty_cell_style(
     }
 
     if flags.contains(Flags::DIM) {
-        fg.alpha *= 0.7;
+        fg.a *= 0.7;
     }
 
     // Determine default-ness from the *effective* background, i.e. after the
@@ -635,12 +634,12 @@ fn color_to_rgba(
             NamedColor::BrightForeground => palette.foreground,
             NamedColor::DimForeground => palette.foreground,
         },
-        Color::Spec(rgb) => gpui::Rgba::new(
-            rgb.r as f32 / 255.0,
-            rgb.g as f32 / 255.0,
-            rgb.b as f32 / 255.0,
-            1.0,
-        ),
+        Color::Spec(rgb) => gpui::Rgba {
+            r: rgb.r as f32 / 255.0,
+            g: rgb.g as f32 / 255.0,
+            b: rgb.b as f32 / 255.0,
+            a: 1.0,
+        },
         Color::Indexed(i) => get_color_at_index(i, palette),
     }
 }
@@ -675,11 +674,21 @@ fn get_color_at_index(index: u8, palette: &TerminalAnsiPalette) -> gpui::Rgba {
                     (c * 40 + 55) as f32 / 255.0
                 }
             };
-            gpui::Rgba::new(cube_level(r), cube_level(g), cube_level(b), 1.0)
+            gpui::Rgba {
+                r: cube_level(r),
+                g: cube_level(g),
+                b: cube_level(b),
+                a: 1.0,
+            }
         }
         232..=255 => {
             let v = (f32::from(index - 232) * 10.0 + 8.0) / 255.0;
-            gpui::Rgba::new(v, v, v, 1.0)
+            gpui::Rgba {
+                r: v,
+                g: v,
+                b: v,
+                a: 1.0,
+            }
         }
     }
 }
@@ -918,7 +927,7 @@ pub(super) fn terminal_text_run(
     len: usize,
 ) -> TextRun {
     let mut text_style = base_style.clone();
-    text_style.color = style.fg.into_color();
+    text_style.color = style.fg.into();
     if style.bold {
         text_style.font_weight = gpui::FontWeight::BOLD;
     }
@@ -928,7 +937,7 @@ pub(super) fn terminal_text_run(
     if style.underline {
         text_style.underline = Some(gpui::UnderlineStyle {
             thickness: px(1.0),
-            color: Some(style.fg.into_color()),
+            color: Some(style.fg.into()),
             ..Default::default()
         });
     }
@@ -939,7 +948,6 @@ pub(super) fn terminal_text_run(
         background_color: None,
         underline: text_style.underline,
         strikethrough: None,
-        letter_spacing: text_style.letter_spacing,
     }
 }
 

@@ -525,7 +525,7 @@ fn repo_tab_groups_match_the_inactive_sidebar_tabs(cx: &mut gpui::TestAppContext
 fn activate_with_reduced_motion(cx: &mut gpui::VisualTestContext) {
     cx.update(|window, app| {
         app.set_reduce_motion(true);
-        window.activate();
+        window.activate_window();
     });
     cx.run_until_parked();
     cx.update(|window, _| assert!(window.is_window_active()));
@@ -706,7 +706,7 @@ fn grouped_repo_tabs_leave_room_for_the_whole_branch_before_ellipsizing(
         let run = window.text_style().to_run(branch.len());
         window
             .text_system()
-            .shape_line(branch.into(), px(13.0), &[run])
+            .shape_line(branch.into(), px(13.0), &[run], None)
             .width
     });
     assert!(
@@ -828,7 +828,7 @@ fn folding_a_distant_repo_tab_group_keeps_the_manual_scroll_position(
     publish_tabs(&view, state, cx);
     test_support::redraw(cx);
     let viewport = cx.update(|_, app| test_support::repo_tab_strip_viewport(view.read(app), app));
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: viewport.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-5000.0))),
         ..Default::default()
@@ -922,7 +922,7 @@ fn repo_tab_group_keyboard_disclosure_and_context_menu(cx: &mut gpui::TestAppCon
     for (key, expanded) in [("enter", true), ("space", false)] {
         cx.simulate_keystrokes(key);
         cx.simulate_event(gpui::KeyUpEvent {
-            keystroke: gpui::Keystroke::parse(key).unwrap(),
+            keystroke: gitcomet_ui_kit::modifiers::parse_keystroke(key).unwrap(),
         });
         test_support::redraw(cx);
         assert_eq!(cx.debug_bounds("repo_tab_3").is_some(), expanded, "{key}");
@@ -971,7 +971,7 @@ fn repo_tab_group_menu_edits_the_originating_workspace_even_in_a_short_settings_
             .unwrap()
     });
     let mut settings_cx = gpui::VisualTestContext::from_window(*settings.deref(), cx);
-    settings_cx.update(|window, _| window.activate());
+    settings_cx.update(|window, _| window.activate_window());
     settings_cx.simulate_resize(gpui::size(px(660.), px(460.)));
     test_support::redraw(&mut settings_cx);
     test_support::click_with(
@@ -1133,7 +1133,7 @@ fn repo_tab_close_group_keeps_every_checkout_and_both_actions_in_a_long_list(
     let list = cx.debug_bounds("repo_group_close_list").unwrap();
     let last = cx.debug_bounds("repo_group_close_tab_24").unwrap();
     assert!(last.bottom() > list.bottom());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: list.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-5000.0))),
         ..Default::default()

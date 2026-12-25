@@ -43,7 +43,6 @@ fn paint_image(window: &mut Window, bounds: Bounds<Pixels>, image: Arc<RenderIma
         bounds,
         bounds,
         gpui::Corners::default(),
-        0.0,
         image,
         frame,
         false,
@@ -62,15 +61,13 @@ impl Painting {
         window.with_content_mask(Some(mask), |window| {
             match self.backdrop {
                 Backdrop::Canvas => {}
-                Backdrop::White => {
-                    window.paint_quad(gpui::PaintQuad::new(image).background(gpui::white()))
-                }
+                Backdrop::White => window.paint_quad(gpui::fill(image, gpui::white())),
                 Backdrop::Grid => {
                     let light = theme.colors.surface.raised;
                     let pattern =
                         gpui::checkerboard(theme.colors.stroke.default, GRID_SQUARE * dpr);
-                    window.paint_quad(gpui::PaintQuad::new(image).background(light));
-                    window.paint_quad(gpui::PaintQuad::new(image).background(pattern));
+                    window.paint_quad(gpui::fill(image, light));
+                    window.paint_quad(gpui::fill(image, pattern));
                 }
             }
             if self.tiles.iter().all(Option::is_none) {
@@ -372,13 +369,15 @@ impl Group {
                     cx.stop_propagation();
                 }),
             )
-            .on_scroll_wheel(cx.listener(
-                move |this, event: &gpui::ScrollWheelEvent, window, cx| {
+            .on_scroll(
+                cx.listener(move |this, event: &gpui::ScrollEvent, window, cx| {
                     // Zooming is the capture-phase listener's.
                     if gitcomet_ui_kit::zoom_wheel::is_zoom_wheel(&event.modifiers) {
                         return;
                     }
-                    let delta = event.delta.pixel_delta(window.line_height());
+                    let delta = event
+                        .delta
+                        .pixel_delta(window.line_height(), window.viewport_size());
                     let dpr = f64::from(window.scale_factor());
                     let delta = (
                         f64::from(f32::from(delta.x)) * dpr,
@@ -387,8 +386,8 @@ impl Group {
                     if this.pan(index, delta, cx) {
                         cx.stop_propagation();
                     }
-                },
-            ))
+                }),
+            )
             .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
                 let modifiers = &event.keystroke.modifiers;
                 if modifiers.control || modifiers.platform || modifiers.alt {

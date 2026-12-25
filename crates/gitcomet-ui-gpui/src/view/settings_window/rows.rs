@@ -135,10 +135,11 @@ impl SettingsWindowView {
             .flex_none()
             .max_h(max_height)
             .track_scroll(scroll)
-            .on_scroll_wheel({
+            .on_scroll({
                 let scroll = scroll.clone();
                 move |event, _, cx| {
-                    let delta_y = event.delta.pixel_delta(row_height).y;
+                    let viewport = scroll.0.borrow().base_handle.bounds().size;
+                    let delta_y = event.delta.pixel_delta(row_height, viewport).y;
                     if uniform_list_should_stop_scroll_propagation(&scroll, delta_y) {
                         cx.stop_propagation();
                     }

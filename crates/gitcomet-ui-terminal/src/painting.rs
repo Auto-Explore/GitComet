@@ -1,8 +1,7 @@
 use super::*;
 use gitcomet_ui_kit::theme::{AppTheme, with_alpha};
 use gpui::{
-    App, Bounds, PaintQuad, Pixels, Point, ShapedLine, SharedString, TextRun, Window, point, px,
-    size,
+    App, Bounds, Pixels, Point, ShapedLine, SharedString, TextRun, Window, point, px, size,
 };
 use rustc_hash::FxHasher;
 use std::hash::Hash;
@@ -26,6 +25,7 @@ pub(super) fn shape_terminal_grid_line(
 ) -> gpui::ShapedLine {
     use alacritty_terminal::term::cell::Flags;
 
+    // Each drawn cell's first byte in `text`, and its column.
     let mut source = Vec::new();
     let mut offset = 0;
     for cell in cells
@@ -44,86 +44,44 @@ pub(super) fn shape_terminal_grid_line(
                     .zerowidth()
                     .map_or(0, |chars| chars.iter().map(|ch| ch.len_utf8()).sum())
         };
-        source.push((
-            offset,
-            offset + len,
-            cell.point.column.0,
-            cell.point.column.0
-                + if cell.cell.flags.contains(Flags::WIDE_CHAR) {
-                    2
-                } else {
-                    1
-                },
-        ));
+        source.push((offset, cell.point.column.0));
         offset += len;
     }
     debug_assert_eq!(offset, text.len(), "terminal text and cell source agree");
 
-    let ascii = text.is_ascii();
-    let mut shaped = window.text_system().shape_line(text, font_size, runs);
-    let mut layout = (**shaped).clone();
-    let native = &layout.platform_layout;
-    let mut run_starts = Vec::with_capacity(runs.len() + 1);
-    run_starts.push(0);
-    for run in runs {
-        run_starts.push(run_starts.last().copied().unwrap_or(0) + run.len);
-    }
-    // Plain output usually has one glyph per ASCII cell. Avoid a native
-    // hit test and caret lookup for every glyph in that case. Split font
-    // fragments and ligatures retain the general cluster-aware mapping.
-    let mut seen_runs = vec![false; runs.len()];
-    let ascii_grid = ascii
-        && source.len() == offset
-        && layout.paint_fragments.iter().all(|fragment| {
-            let unique = !seen_runs[fragment.source_run];
-            seen_runs[fragment.source_run] = true;
-            unique && fragment.glyphs.len() == runs[fragment.source_run].len
-        })
-        && seen_runs.into_iter().all(|seen| seen);
-    for fragment in &mut layout.paint_fragments {
-        let glyphs = Arc::make_mut(&mut fragment.glyphs);
-        for (glyph_index, glyph) in glyphs.iter_mut().enumerate() {
-            if ascii_grid {
-                let cell = &source[run_starts[fragment.source_run] + glyph_index];
-                glyph.position.x = cell_width * cell.2 as f32;
-                continue;
-            }
-            let index = native
-                .byte_index_from_pixel_point(point(glyph.position.x + px(0.001), px(0.5)), px(1.0))
-                .unwrap_or_else(|index| index);
-            let count = source.partition_point(|cell| cell.0 <= index);
-            let Some(cell) = count.checked_sub(1).map(|index| &source[index]) else {
-                continue;
-            };
-            let origin = native
-                .caret_bounds(
-                    gpui::CaretPosition::attached_to_next_cluster(cell.0),
-                    px(1.0),
-                )
-                .map_or(glyph.position.x, |bounds| bounds.origin.x);
-            glyph.position.x = cell_width * cell.2 as f32 + glyph.position.x - origin;
+    // Plain output has one cell a byte, which needs no search for the cell or
+    // for where the text system put it.
+    let ascii_grid = text.is_ascii() && source.len() == offset;
+    let mut shaped = window.text_system().shape_line(text, font_size, runs, None);
+    let native = Arc::clone(&shaped);
+    let place = |glyph: &gpui::ShapedGlyph| {
+        let mut glyph = glyph.clone();
+        if ascii_grid {
+            glyph.position.x = cell_width * source[glyph.index].1 as f32;
+            return glyph;
         }
-        let start = run_starts[fragment.source_run];
-        let end = run_starts[fragment.source_run + 1];
-        let first = source.partition_point(|cell| cell.1 <= start);
-        let last = source.partition_point(|cell| cell.0 < end);
-        let columns =
-            source[first..last]
-                .iter()
-                .fold(None, |range: Option<(usize, usize)>, cell| {
-                    Some(range.map_or((cell.2, cell.3), |(start, end)| {
-                        (start.min(cell.2), end.max(cell.3))
-                    }))
-                });
-        if let Some((start, end)) = columns {
-            fragment.x_range = cell_width * start as f32..cell_width * end as f32;
+        let after = source.partition_point(|cell| cell.0 <= glyph.index);
+        if let Some(&(start, column)) = after.checked_sub(1).map(|ix| &source[ix]) {
+            // A cluster's marks keep their place around its first glyph.
+            glyph.position.x += cell_width * column as f32 - native.x_for_index(start);
         }
-    }
-    layout.width = cell_width * cols as f32;
-    if let Some(line) = layout.visual_lines.first_mut() {
-        line.advance_width = layout.width;
-    }
-    *shaped = Arc::new(layout);
+        glyph
+    };
+    *shaped = Arc::new(gpui::LineLayout {
+        font_size: native.font_size,
+        width: cell_width * cols as f32,
+        ascent: native.ascent,
+        descent: native.descent,
+        runs: native
+            .runs
+            .iter()
+            .map(|run| gpui::ShapedRun {
+                font_id: run.font_id,
+                glyphs: run.glyphs.iter().map(place).collect(),
+            })
+            .collect(),
+        len: native.len,
+    });
     shaped
 }
 
@@ -162,15 +120,15 @@ pub(super) fn paint_terminal_canvas_state(
     window: &mut Window,
     cx: &mut App,
 ) {
-    window.paint_quad(PaintQuad::new(paint_state.bounds).background(paint_state.terminal_bg));
+    window.paint_quad(gpui::fill(paint_state.bounds, paint_state.terminal_bg));
     for (origin, rect_size, color) in paint_state.background_rects {
-        window.paint_quad(PaintQuad::new(Bounds::new(origin, rect_size)).background(color));
+        window.paint_quad(gpui::fill(Bounds::new(origin, rect_size), color));
     }
     for rect in paint_state.selection_rects {
-        window.paint_quad(PaintQuad::new(rect).background(with_alpha(
-            theme.colors.accent.foreground,
-            TERMINAL_SELECTION_ALPHA,
-        )));
+        window.paint_quad(gpui::fill(
+            rect,
+            with_alpha(theme.colors.accent.foreground, TERMINAL_SELECTION_ALPHA),
+        ));
     }
     for (line, origin, line_height) in paint_state.lines {
         let _ = line.paint(origin, line_height, gpui::TextAlign::Left, None, window, cx);
@@ -205,9 +163,7 @@ pub(super) fn paint_terminal_cursor(
         TerminalCursorShape::Beam => {
             let caret = terminal_caret_bounds(cursor.bounds);
             window.paint_quad(
-                PaintQuad::new(caret)
-                    .background(cursor_color)
-                    .corner_radii(px(TERMINAL_CARET_RADIUS_PX)),
+                gpui::fill(caret, cursor_color).corner_radii(px(TERMINAL_CARET_RADIUS_PX)),
             );
         }
         TerminalCursorShape::Underline => {
@@ -216,10 +172,10 @@ pub(super) fn paint_terminal_cursor(
                 point(cursor.bounds.left(), cursor.bounds.bottom() - height),
                 size(cursor.bounds.size.width.max(px(1.0)), height),
             );
-            window.paint_quad(PaintQuad::new(underline).background(cursor_color));
+            window.paint_quad(gpui::fill(underline, cursor_color));
         }
         TerminalCursorShape::Block => {
-            window.paint_quad(PaintQuad::new(cursor.bounds).background(cursor_color));
+            window.paint_quad(gpui::fill(cursor.bounds, cursor_color));
         }
         TerminalCursorShape::Hollow => {
             let thickness = px(1.0)
@@ -243,7 +199,7 @@ pub(super) fn paint_terminal_cursor(
                 size(thickness, cursor.bounds.size.height),
             );
             for edge in [top, bottom, left, right] {
-                window.paint_quad(PaintQuad::new(edge).background(cursor_color));
+                window.paint_quad(gpui::fill(edge, cursor_color));
             }
         }
         TerminalCursorShape::Hidden => {}
@@ -270,6 +226,7 @@ pub(super) fn terminal_cursor_width(
             color: base_style.color,
             ..Default::default()
         }],
+        None,
     );
     shaped.width.max(cell_width).ceil()
 }

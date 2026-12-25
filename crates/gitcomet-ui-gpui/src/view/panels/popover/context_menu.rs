@@ -1103,7 +1103,7 @@ impl PopoverHost {
                 Some(text_format_menu::model(self, *section, cx))
             }
             PopoverKind::ChangeTrackingSettings => Some(change_tracking_settings::model(self)),
-            PopoverKind::UiScalePicker => Some(ui_scale_picker::model(cx)),
+            PopoverKind::UiScalePicker => Some(ui_scale_picker::model(self.window_id, cx)),
             PopoverKind::InteractiveRebaseActionMenu {
                 ix,
                 can_squash,
@@ -1723,6 +1723,7 @@ impl PopoverHost {
             .or(default_tooltip)
             .or_else(|| disabled.then_some("There are no actions for this selection.".into()));
         let has_tooltip = tooltip_text.is_some();
+        self.refresh_menu_row_tooltip(depth, ix, tooltip_text.as_ref(), cx);
         let move_model = menu_model.clone();
         let activate_model = menu_model.clone();
         entry
@@ -1747,12 +1748,9 @@ impl PopoverHost {
                     });
                 }
             }))
-            .on_hover_region(
-                move |_, _| Some(tooltip_text.clone()),
-                cx.listener(move |this, hovered, window, cx| {
-                    this.menu_row_hover_changed(depth, ix, hovered, window, cx);
-                }),
-            )
+            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                this.menu_row_hover_changed(depth, ix, *hovered, tooltip_text.clone(), window, cx);
+            }))
             .on_menu_activate(
                 disabled,
                 cx.listener(move |this, _: &ClickEvent, window, cx| {

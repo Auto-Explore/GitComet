@@ -338,14 +338,11 @@ impl Render for ResizeDragGhost {
 pub(in crate::view) trait ResizeDividerDrag:
     gpui::StatefulInteractiveElement + Sized
 {
-    /// Starts a divider drag with an invisible preview. The move handler must
-    /// notify the views it resizes: gpui's default redraws every cached view
-    /// on each pointer move, including the panes the divider does not move.
+    /// Starts a divider drag with an invisible preview.
     fn on_resize_drag<T: 'static>(self, handle: T) -> Self {
         self.on_drag(handle, |_handle, _offset, _window, cx| {
-            gpui::context::AppContextEntity::new(cx, |_cx| ResizeDragGhost)
+            gpui::AppContext::new(cx, |_cx| ResizeDragGhost)
         })
-        .drag_move_refresh(gpui::DragMoveRefresh::Preview)
     }
 }
 

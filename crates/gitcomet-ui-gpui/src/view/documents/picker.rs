@@ -172,7 +172,7 @@ impl DocumentPicker {
             input.set_text("", cx);
         });
         window.focus(&focus, cx);
-        gpui::context::AppContextEntity::notify(cx, self.status_bar);
+        gpui::App::notify(cx, self.status_bar);
         cx.notify();
     }
 
@@ -187,7 +187,7 @@ impl DocumentPicker {
         } else {
             window.blur(cx);
         }
-        gpui::context::AppContextEntity::notify(cx, self.status_bar);
+        gpui::App::notify(cx, self.status_bar);
         cx.notify();
     }
 

@@ -326,7 +326,7 @@ fn stash_split_scroll_keeps_the_columns_together_and_offscreen_rows_paged(
     let before_scroll = sibling_renders(cx);
     for column in [&right, &left, &right] {
         let before = column.offset().y;
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: column.bounds().center(),
             delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
             modifiers: gpui::Modifiers::default(),
@@ -490,7 +490,7 @@ fn stash_and_main_diff_scroll_timing(cx: &mut gpui::TestAppContext) {
                 let before = scroll.offset().y;
                 let start = Instant::now();
                 let (_, allocs) = crate::perf_alloc::measure_allocations(|| {
-                    cx.simulate_event(gpui::ScrollWheelEvent {
+                    cx.simulate_event(gpui::ScrollEvent {
                         position,
                         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-120.))),
                         modifiers: gpui::Modifiers::default(),

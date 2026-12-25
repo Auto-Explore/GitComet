@@ -37,7 +37,7 @@ fn open_window(
 ) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     push_state(&view, one_repo_state(None), cx);
     (view, cx)
 }

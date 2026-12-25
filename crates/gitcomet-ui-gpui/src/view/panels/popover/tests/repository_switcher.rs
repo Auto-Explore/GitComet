@@ -158,7 +158,7 @@ fn repository_switcher_selecting_recent_repo_opens_it_subprocess(cx: &mut gpui::
             this.toggle_repository_switcher(window, cx);
         });
         let _ = window.draw(app);
-        window.activate();
+        window.activate_window();
     });
 
     let item_bounds = cx
@@ -244,7 +244,7 @@ fn repository_switcher_removes_a_recent_repo_subprocess(cx: &mut gpui::TestAppCo
             this.toggle_repository_switcher(window, cx);
         });
         let _ = window.draw(app);
-        window.activate();
+        window.activate_window();
     });
 
     // The remove button only appears once its row is hovered.

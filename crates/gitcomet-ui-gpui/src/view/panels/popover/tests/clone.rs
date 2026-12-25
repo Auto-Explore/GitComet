@@ -424,7 +424,7 @@ fn clone_repo_browse_opens_at_the_typed_parent_folder(cx: &mut gpui::TestAppCont
 fn clone_repo_popover_takes_tab_after_the_window_is_reactivated(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         GitCometView::new(store, events, None, window, cx)
     });
     cx.update(|window, app| {
@@ -447,7 +447,7 @@ fn clone_repo_popover_takes_tab_after_the_window_is_reactivated(cx: &mut gpui::T
 
     for (key, expect_first) in [("tab", true), ("shift-tab", false)] {
         cx.deactivate_window();
-        cx.update(|window, _| window.activate());
+        cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         cx.update(|window, app| {
             let _ = window.draw(app);

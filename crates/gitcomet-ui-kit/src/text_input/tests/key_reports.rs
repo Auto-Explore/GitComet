@@ -4,7 +4,7 @@ fn single_line_input(
     cx: &mut gpui::TestAppContext,
 ) -> (Entity<TextInput>, &mut gpui::VisualTestContext) {
     cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         let input = TextInput::new(TextInputOptions::default(), cx);
         window.focus(&input.focus_handle, cx);
         input

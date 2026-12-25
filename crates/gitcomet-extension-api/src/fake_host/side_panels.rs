@@ -3,7 +3,7 @@ use crate::{
     ContributionId, HostError, RepositoryHandle, SidePanelHandle, SidePanelOwner,
     SidePanelPlacement, SidePanelRequest, ViewTarget, side_panels::SidePanelImpl,
 };
-use gitcomet_ui_kit::gpui::{AnyView, App, AsEntityId as _};
+use gitcomet_ui_kit::gpui::{AnyView, App};
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
 

@@ -1962,7 +1962,7 @@ fn a_code_block_does_not_swallow_the_page_scroll(cx: &mut gpui::TestAppContext) 
         .expect("the code shell should be drawn")
         .center();
     cx.simulate_mouse_move(over_block, None, gpui::Modifiers::default());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: over_block,
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-160.0))),
         ..Default::default()
@@ -2049,7 +2049,7 @@ fn markdown_preview_code_blocks_scroll_independently(cx: &mut gpui::TestAppConte
     // well past the window.
     let over_first = shell(cx, first_rows[0]).center();
     cx.simulate_mouse_move(over_first, None, gpui::Modifiers::default());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: over_first,
         delta: gpui::ScrollDelta::Pixels(point(px(-120.0), px(0.0))),
         ..Default::default()
@@ -3269,7 +3269,7 @@ fn markdown_preview_real_frame_benchmark(cx: &mut gpui::TestAppContext) {
     let mut wheel_ms = Vec::new();
     for frame in 0..FRAMES {
         let started = Instant::now();
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: first_text.center(),
             delta: gpui::ScrollDelta::Pixels(point(
                 px(0.0),

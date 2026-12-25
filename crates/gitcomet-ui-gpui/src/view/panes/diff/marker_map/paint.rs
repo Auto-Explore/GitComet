@@ -4,7 +4,7 @@ use crate::view::conflict_resolver::MergeMarkerKind;
 use gpui::{Bounds, PaintQuad, Pixels, Rgba, point, px, size};
 
 fn rect(x: Pixels, y: Pixels, width: f32, height: f32, color: Rgba) -> PaintQuad {
-    PaintQuad::new(Bounds::new(point(x, y), size(px(width), px(height)))).background(color)
+    gpui::fill(Bounds::new(point(x, y), size(px(width), px(height))), color)
 }
 
 struct Palette {
@@ -20,7 +20,7 @@ impl Palette {
     fn new(theme: AppTheme) -> Self {
         let colors = theme.colors;
         let tint = |mut color: Rgba, alpha| {
-            color.alpha = alpha;
+            color.a = alpha;
             color
         };
         Self {
@@ -93,9 +93,9 @@ impl<V: MapView> Guide<'_, V> {
         let theme = self.view.map_theme();
         let colors = theme.colors;
         let x = map.bounds.center().x;
-        draw(PaintQuad::new(map.bounds).background(colors.surface.panel));
+        draw(gpui::fill(map.bounds, colors.surface.panel));
         let mut divider = colors.foreground.primary;
-        divider.alpha = 0.22;
+        divider.a = 0.22;
         let boundaries = self.view.map_sections(map.start, map.end());
         let mut previous = map.track.top() - px(4.);
         for ix in boundaries {
@@ -111,7 +111,7 @@ impl<V: MapView> Guide<'_, V> {
                         DiffChangeSide::Added => colors.diff.added.foreground,
                         DiffChangeSide::Removed => colors.diff.removed.foreground,
                     };
-                    color.alpha = 0.3;
+                    color.a = 0.3;
                     draw(rect(x - px(6.), top, 12., (bottom - top).into(), color));
                 }
             }
@@ -126,12 +126,11 @@ impl<V: MapView> Guide<'_, V> {
         }
 
         let mut outline = colors.foreground.primary;
-        outline.alpha = if theme.is_dark { 0.6 } else { 0.5 };
+        outline.a = if theme.is_dark { 0.6 } else { 0.5 };
         let mut shade = outline;
-        shade.alpha = if theme.is_dark { 0.1 } else { 0.07 };
+        shade.a = if theme.is_dark { 0.1 } else { 0.07 };
         draw(
-            PaintQuad::new(map.frame(self.top))
-                .background(shade)
+            gpui::fill(map.frame(self.top), shade)
                 .border_widths(1.)
                 .border_color(outline),
         );
@@ -154,7 +153,7 @@ impl<V: MapView> Guide<'_, V> {
             }
             let cy = map.edge(below);
             let mut arrow = colors.foreground.primary;
-            arrow.alpha = 0.3;
+            arrow.a = 0.3;
             let edit = self.edge_edit(below);
             let center = if edit.is_some() { x - px(4.) } else { x };
             for step in -2i32..=2 {

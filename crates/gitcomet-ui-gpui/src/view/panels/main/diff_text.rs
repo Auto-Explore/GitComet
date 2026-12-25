@@ -533,14 +533,12 @@ impl DiffRenderer {
         let split_dragging = self.diff_split_resize.is_some();
         div()
             .id(id)
-            .group(id)
             .w(handle_w)
             .h_full()
             .cursor(CursorStyle::ResizeLeftRight)
             .child(components::resize_grip(
                 theme,
                 ui_scale_percent,
-                id,
                 components::ResizeGripAxis::Vertical,
                 split_dragging,
                 Some(theme.colors.stroke.default),

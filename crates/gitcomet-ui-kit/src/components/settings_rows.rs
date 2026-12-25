@@ -783,7 +783,6 @@ mod option_row_tests {
 mod toggle_row_tests {
     use super::*;
     use crate::test_support::{assert_color_close, painted_control_quads, redraw, solid_color};
-    use palette::IntoColor;
 
     struct Toggles {
         theme: AppTheme,
@@ -864,7 +863,7 @@ mod toggle_row_tests {
             theme,
             scale,
         );
-        let text = |row: &mut Stateful<Div>| row.style().text.color.map(|c| c.into_color());
+        let text = |row: &mut Stateful<Div>| row.style().text.color.map(|c| c.into());
 
         assert_eq!(disabled.style().opacity, None);
         assert_color_close(text(&mut live), Some(theme.colors.foreground.primary));

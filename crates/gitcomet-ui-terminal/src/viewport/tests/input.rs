@@ -1,9 +1,9 @@
 use super::*;
 use alacritty_terminal::{event_loop::Msg, vte::ansi::Processor};
-use gpui::{Keystroke, Modifiers, ScrollDelta, ScrollWheelEvent, TouchPhase};
+use gpui::{Keystroke, Modifiers, ScrollDelta, ScrollEvent, TouchPhase};
 
-fn wheel(lines: f32) -> ScrollWheelEvent {
-    ScrollWheelEvent {
+fn wheel(lines: f32) -> ScrollEvent {
+    ScrollEvent {
         position: test_cell_pos(0, 0),
         delta: ScrollDelta::Lines(point(0.0, lines)),
         modifiers: Modifiers::default(),

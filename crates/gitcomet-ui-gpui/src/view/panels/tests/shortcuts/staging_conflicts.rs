@@ -1503,7 +1503,7 @@ fn keys_on_a_read_only_view_of_a_conflicted_file_act_on_that_view(cx: &mut gpui:
     };
     let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
     let press = |cx: &mut gpui::VisualTestContext, chord: &str| -> bool {
-        let keystroke = gpui::Keystroke::parse(chord).expect("valid chord");
+        let keystroke = gitcomet_ui_kit::modifiers::parse_keystroke(chord).expect("valid chord");
         cx.update(|window, app| {
             diff_renderer.update(app, |pane, cx| {
                 pane.handle_diff_shortcut(&keystroke, window, cx)

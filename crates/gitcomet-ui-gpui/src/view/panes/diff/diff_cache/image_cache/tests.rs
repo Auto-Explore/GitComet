@@ -127,7 +127,7 @@ fn oriented_raster_fixture(format: gpui::ImageFormat) -> Vec<u8> {
     let mut encoded = Vec::new();
     let exif = rotate_90_exif();
     match format {
-        gpui::ImageFormat::Jpeg => {
+        gpui::ImageFormat::JPEG => {
             let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut encoded);
             encoder.set_exif_metadata(exif).expect("JPEG EXIF metadata");
             encoder
@@ -139,7 +139,7 @@ fn oriented_raster_fixture(format: gpui::ImageFormat) -> Vec<u8> {
                 )
                 .expect("encode oriented JPEG");
         }
-        gpui::ImageFormat::Png => {
+        gpui::ImageFormat::PNG => {
             let mut encoder = image::codecs::png::PngEncoder::new(&mut encoded);
             encoder.set_exif_metadata(exif).expect("PNG EXIF metadata");
             encoder
@@ -151,8 +151,8 @@ fn oriented_raster_fixture(format: gpui::ImageFormat) -> Vec<u8> {
                 )
                 .expect("encode oriented PNG");
         }
-        gpui::ImageFormat::Tiff => return oriented_tiff_fixture(),
-        gpui::ImageFormat::Webp => {
+        gpui::ImageFormat::TIFF => return oriented_tiff_fixture(),
+        gpui::ImageFormat::WEBP => {
             let mut encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut encoded);
             encoder.set_exif_metadata(exif).expect("WebP EXIF metadata");
             encoder
@@ -304,7 +304,7 @@ fn raster_preview_png_uploads_transparent_edge_with_extended_bgra() {
         .write_to(&mut encoded, image::ImageFormat::Png)
         .expect("encode png");
 
-    let render = render_raster_image_diff_preview(gpui::ImageFormat::Png, &encoded.into_inner())
+    let render = render_raster_image_diff_preview(&gpui::ImageFormat::PNG, &encoded.into_inner())
         .expect("render image");
 
     assert_eq!(render_pixel_bgra(&render, 0, 0), [30, 20, 10, 255]);
@@ -335,7 +335,7 @@ fn raster_preview_gif_preserves_frames_delays_and_transparent_edge_color() {
         .expect("encode GIF frames");
 
     let render =
-        render_raster_image_diff_preview(gpui::ImageFormat::Gif, &encoded).expect("render GIF");
+        render_raster_image_diff_preview(&gpui::ImageFormat::GIF, &encoded).expect("render GIF");
 
     assert_eq!(render.frame_count(), 2);
     assert_eq!(render.delay(0).numer_denom_ms(), (40, 1));
@@ -483,7 +483,7 @@ fn raster_preview_gif_caps_retained_frame_count() {
         )
         .expect("encode many-frame GIF");
 
-    let render = render_raster_image_diff_preview(gpui::ImageFormat::Gif, &encoded)
+    let render = render_raster_image_diff_preview(&gpui::ImageFormat::GIF, &encoded)
         .expect("render capped GIF");
 
     assert_eq!(
@@ -507,7 +507,7 @@ fn conflict_raster_preview_keeps_only_a_512px_first_frame() {
         .encode_frames(frames)
         .expect("encode conflict GIF");
 
-    let render = render_raster_conflict_preview(gpui::ImageFormat::Gif, &encoded)
+    let render = render_raster_conflict_preview(&gpui::ImageFormat::GIF, &encoded)
         .expect("render conflict GIF");
     assert_eq!(render.frame_count(), 1);
     assert_eq!(render.size(0).width.0, 512);
@@ -563,13 +563,13 @@ fn file_animation_state_follows_delays_and_resets_for_new_sources() {
 #[test]
 fn static_raster_previews_apply_metadata_orientation() {
     for format in [
-        gpui::ImageFormat::Jpeg,
-        gpui::ImageFormat::Png,
-        gpui::ImageFormat::Tiff,
-        gpui::ImageFormat::Webp,
+        gpui::ImageFormat::JPEG,
+        gpui::ImageFormat::PNG,
+        gpui::ImageFormat::TIFF,
+        gpui::ImageFormat::WEBP,
     ] {
         let encoded = oriented_raster_fixture(format);
-        let render = render_raster_image_diff_preview(format, &encoded)
+        let render = render_raster_image_diff_preview(&format, &encoded)
             .unwrap_or_else(|| panic!("render oriented {format:?}"));
         let size = render.size(0);
 
@@ -661,7 +661,7 @@ fn decode_file_image_diff_preview_side_clamps_large_png_to_preview_bounds() {
         .expect("encode png");
 
     let preview =
-        decode_file_image_diff_preview_side(gpui::ImageFormat::Png, &encoded.into_inner());
+        decode_file_image_diff_preview_side(&gpui::ImageFormat::PNG, &encoded.into_inner());
     let render = preview.render.expect("preview render image");
     let size = render.size(0);
     assert_eq!(size.width.0, IMAGE_DIFF_RASTER_PREVIEW_MAX_EDGE_PX as i32);
@@ -675,7 +675,7 @@ fn decode_file_image_diff_preview_side_clamps_large_png_to_preview_bounds() {
 #[test]
 fn decode_file_image_diff_preview_side_rasterizes_svg_without_path_fallback() {
     let svg = solid_rect_svg(4096, 2048);
-    let preview = decode_file_image_diff_preview_side(gpui::ImageFormat::Svg, &svg);
+    let preview = decode_file_image_diff_preview_side(&gpui::ImageFormat::SVG, &svg);
     let render = preview.render.expect("svg render image");
     let size = render.size(0);
     assert_eq!(size.width.0, IMAGE_DIFF_SVG_PREVIEW_MAX_EDGE_PX as i32);
@@ -716,7 +716,7 @@ fn svg_preview_preserves_the_color_of_a_translucent_pixel() {
 #[test]
 fn decode_file_image_diff_preview_side_upscales_small_svg_to_target_width() {
     let svg = solid_rect_svg(32, 16);
-    let preview = decode_file_image_diff_preview_side(gpui::ImageFormat::Svg, &svg);
+    let preview = decode_file_image_diff_preview_side(&gpui::ImageFormat::SVG, &svg);
     let render = preview.render.expect("svg render image");
     let size = render.size(0);
     assert_eq!(size.width.0, IMAGE_DIFF_SVG_PREVIEW_TARGET_WIDTH_PX as i32);
@@ -729,7 +729,7 @@ fn decode_file_image_diff_preview_side_upscales_small_svg_to_target_width() {
 
 #[test]
 fn decode_file_image_diff_preview_side_keeps_svg_path_fallback_for_invalid_svg() {
-    let preview = decode_file_image_diff_preview_side(gpui::ImageFormat::Svg, b"<not-valid-svg>");
+    let preview = decode_file_image_diff_preview_side(&gpui::ImageFormat::SVG, b"<not-valid-svg>");
     assert!(preview.render.is_none());
     assert!(preview.cached_path.is_some());
     assert!(preview.cached_path.unwrap().exists());
@@ -841,31 +841,31 @@ fn build_file_image_diff_cache_rebuild_uses_fallback_paths_for_invalid_distinct_
 fn image_format_for_path_detects_known_extensions_case_insensitively() {
     assert_eq!(
         image_format_for_path(Path::new("x.PNG")),
-        Some(gpui::ImageFormat::Png)
+        Some(gpui::ImageFormat::PNG)
     );
     assert_eq!(
         image_format_for_path(Path::new("x.JpEg")),
-        Some(gpui::ImageFormat::Jpeg)
+        Some(gpui::ImageFormat::JPEG)
     );
     assert_eq!(
         image_format_for_path(Path::new("x.GiF")),
-        Some(gpui::ImageFormat::Gif)
+        Some(gpui::ImageFormat::GIF)
     );
     assert_eq!(
         image_format_for_path(Path::new("x.webp")),
-        Some(gpui::ImageFormat::Webp)
+        Some(gpui::ImageFormat::WEBP)
     );
     assert_eq!(
         image_format_for_path(Path::new("x.BMP")),
-        Some(gpui::ImageFormat::Bmp)
+        Some(gpui::ImageFormat::BMP)
     );
     assert_eq!(
         image_format_for_path(Path::new("x.TiFf")),
-        Some(gpui::ImageFormat::Tiff)
+        Some(gpui::ImageFormat::TIFF)
     );
     assert_eq!(
         image_format_for_path(Path::new("x.ICO")),
-        Some(gpui::ImageFormat::Ico)
+        Some(gpui::ImageFormat::ICO)
     );
 }
 
@@ -880,8 +880,8 @@ fn decode_file_image_diff_bytes_keeps_non_svg_bytes() {
     let bytes = [1_u8, 2, 3, 4, 5];
     let mut svg_path = None;
     let image =
-        decode_file_image_diff_bytes(gpui::ImageFormat::Png, &bytes, Some(&mut svg_path)).unwrap();
-    assert_eq!(image.format(), gpui::ImageFormat::Png);
+        decode_file_image_diff_bytes(gpui::ImageFormat::PNG, &bytes, Some(&mut svg_path)).unwrap();
+    assert_eq!(image.format(), gpui::ImageFormat::PNG);
     assert_eq!(image.bytes(), bytes);
     assert!(svg_path.is_none());
 }
@@ -892,7 +892,7 @@ fn decode_file_image_diff_bytes_uses_cached_svg_file_for_valid_svg() {
 <rect width="16" height="16" fill="#00aaff"/>
 </svg>"##;
     let mut svg_path = None;
-    let image = decode_file_image_diff_bytes(gpui::ImageFormat::Svg, svg, Some(&mut svg_path));
+    let image = decode_file_image_diff_bytes(gpui::ImageFormat::SVG, svg, Some(&mut svg_path));
     assert!(image.is_none());
     let svg_path = svg_path.expect("svg should produce a cached file path");
     assert!(svg_path.exists());
@@ -903,7 +903,7 @@ fn decode_file_image_diff_bytes_uses_cached_svg_file_for_valid_svg() {
 fn decode_file_image_diff_bytes_keeps_svg_path_fallback_for_invalid_svg() {
     let mut svg_path = None;
     let image = decode_file_image_diff_bytes(
-        gpui::ImageFormat::Svg,
+        gpui::ImageFormat::SVG,
         b"<not-valid-svg>",
         Some(&mut svg_path),
     );

@@ -1,5 +1,4 @@
 use super::*;
-use gitcomet_ui_kit::text_layout::TextLayoutExt as _;
 
 #[derive(Clone, Copy)]
 pub(in crate::view) struct DiffTextHit {

@@ -36,14 +36,21 @@ fn brand_asset(path: &str) -> Option<&'static [u8]> {
     Some(branded.unwrap_or(default))
 }
 
-/// The window icon (X11 and Wayland), decoded once.
-pub(crate) fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
-    static ICON: std::sync::OnceLock<Option<std::sync::Arc<image::RgbaImage>>> =
+/// The window icon (X11), decoded once.
+pub(crate) fn window_icon() -> Option<std::sync::Arc<gpui::BgraImage>> {
+    static ICON: std::sync::OnceLock<Option<std::sync::Arc<gpui::BgraImage>>> =
         std::sync::OnceLock::new();
     ICON.get_or_init(|| {
         let png = brand_asset("brand/window-icon.png")?;
         let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?;
-        Some(std::sync::Arc::new(image.into_rgba8()))
+        let mut pixels = image.into_rgba8();
+        for pixel in pixels.pixels_mut() {
+            pixel.0.swap(0, 2);
+        }
+        let (width, height) = pixels.dimensions();
+        gpui::BgraImage::from_bgra(width, height, pixels.into_raw())
+            .ok()
+            .map(std::sync::Arc::new)
     })
     .clone()
 }

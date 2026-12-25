@@ -413,7 +413,7 @@ fn ui_font_dropdown_wheel_scrolls_inner_list_before_outer_window(cx: &mut gpui::
     );
 
     settings_cx.simulate_mouse_move(list_bounds.center(), None, Modifiers::default());
-    settings_cx.simulate_event(ScrollWheelEvent {
+    settings_cx.simulate_event(ScrollEvent {
         position: list_bounds.center(),
         delta: ScrollDelta::Pixels(point(px(-120.0), px(0.0))),
         ..Default::default()
@@ -442,7 +442,7 @@ fn ui_font_dropdown_wheel_scrolls_inner_list_before_outer_window(cx: &mut gpui::
     );
 
     settings_cx.simulate_mouse_move(list_bounds.center(), None, Modifiers::default());
-    settings_cx.simulate_event(ScrollWheelEvent {
+    settings_cx.simulate_event(ScrollEvent {
         position: list_bounds.center(),
         delta: ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
         ..Default::default()
@@ -502,7 +502,7 @@ fn ui_font_dropdown_wheel_scrolls_inner_list_before_outer_window(cx: &mut gpui::
         .expect("settings window should remain readable");
 
     settings_cx.simulate_mouse_move(list_bounds.center(), None, Modifiers::default());
-    settings_cx.simulate_event(ScrollWheelEvent {
+    settings_cx.simulate_event(ScrollEvent {
         position: list_bounds.center(),
         delta: ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
         ..Default::default()

@@ -5,8 +5,8 @@ use super::{
 use gitcomet_state::model::RepoId;
 use gitcomet_state::msg::RepoTabSource;
 use gpui::{
-    Bounds, Context, Div, DragMoveEvent, Pixels, Stateful, StatefulInteractiveElement as _, Window,
-    context::AppContextEntity as _, point, px,
+    AppContext as _, Bounds, Context, Div, DragMoveEvent, Pixels, Stateful,
+    StatefulInteractiveElement as _, Window, point, px,
 };
 use std::cell::Cell;
 use std::rc::Rc;

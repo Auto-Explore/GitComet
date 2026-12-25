@@ -321,7 +321,7 @@ fn the_shortcut_opens_the_next_action_menu_with_nothing_focused(cx: &mut gpui::T
     cx.update(|window, app| {
         app.clear_key_bindings();
         crate::app::install_app_shortcuts_for_test(app, Arc::new(TestBackend));
-        window.activate();
+        window.activate_window();
     });
 
     cx.simulate_keystrokes(if cfg!(target_os = "macos") {

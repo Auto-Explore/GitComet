@@ -182,7 +182,7 @@ fn settings_hosted_dialog_keeps_tab_inside(cx: &mut gpui::TestAppContext) {
         crate::app::bind_text_input_keys_for_test(app);
     });
     let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     crate::view::test_support::redraw(cx);
     let nav = "settings_window_nav_extension_com.example.review/review-settings";
     let center = cx.debug_bounds(nav).unwrap().center();
@@ -216,7 +216,7 @@ fn settings_hosted_dialog_keeps_tab_inside(cx: &mut gpui::TestAppContext) {
     assert_eq!(visited[5], visited[1], "Shift-Tab wraps");
 
     cx.deactivate_window();
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     crate::view::test_support::redraw(cx);
     cx.update(|window, app| assert!(window.focused(app).is_none(), "deactivation clears focus"));

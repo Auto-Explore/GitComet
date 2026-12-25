@@ -1332,11 +1332,11 @@ impl PopoverHost {
                 }
             }
             ContextMenuAction::CopyText { subject, text } => {
-                window.activate();
+                window.activate_window();
                 self.copy_text(text, crate::clipboard::CopySource::ContextMenu, subject, cx);
             }
             ContextMenuAction::CopyCommitSha { kind, commit_id } => {
-                window.activate();
+                window.activate_window();
                 kind.copy(&commit_id, self.window_id, cx);
             }
             ContextMenuAction::LoadRemoteMarkdownImage { url } => {
@@ -1364,7 +1364,7 @@ impl PopoverHost {
                 );
             }
             ContextMenuAction::CopyDiffSelection { text } => {
-                window.activate();
+                window.activate_window();
                 crate::clipboard::copy_selected_text(
                     self.window_id,
                     Some(text),
@@ -1373,7 +1373,7 @@ impl PopoverHost {
                 );
             }
             ContextMenuAction::CopyDiffText { visible_ix, region } => {
-                window.activate();
+                window.activate_window();
                 let selection = self
                     .diff_renderer
                     .read(cx)
@@ -1390,7 +1390,7 @@ impl PopoverHost {
                 session_seq,
                 command,
             } => {
-                window.activate();
+                window.activate_window();
                 let dispatched = self
                     .root_view
                     .update(cx, |root, cx| {

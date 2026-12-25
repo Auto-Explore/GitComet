@@ -7,7 +7,6 @@ use gpui::{
     BoxShadow, CursorStyle, Div, Refineable, Rgba, SharedString, Stateful, StyleRefinement, point,
     px,
 };
-use palette::IntoColor;
 
 pub const REMOVE_BUTTON_HOVER_ALPHA: f32 = 0.18;
 pub const REMOVE_BUTTON_PRESSED_ALPHA: f32 = 0.26;
@@ -214,7 +213,7 @@ impl InteractionStyle {
             .as_ref()
             .and_then(|fill| fill.color())
             .and_then(|background| background.as_solid())
-            .map(|color| color.into_color())
+            .map(|color| color.into())
             .or(resting)
     }
 
@@ -232,7 +231,7 @@ impl InteractionStyle {
     /// Geometry and text/border refinements are retained.
     pub fn on_surface(mut self, surface: Rgba) -> Self {
         assert!(
-            surface.alpha >= 1.0,
+            surface.a >= 1.0,
             "on_surface requires an opaque backing; use unflattened overlays for transparent controls"
         );
         self.resting = Some(
@@ -247,7 +246,7 @@ impl InteractionStyle {
                 .and_then(|fill| fill.color())
                 .and_then(|background| background.as_solid())
             {
-                style.background = Some(composite_over(surface, fill.into_color()).into());
+                style.background = Some(composite_over(surface, fill.into()).into());
             }
         }
         self
@@ -354,18 +353,18 @@ impl InteractionStyle {
             )]);
         }
         if state.disabled {
-            return control
+            let control = control
                 .aria_disabled(true)
                 .tab_stop(false)
                 .cursor(CursorStyle::Arrow)
                 .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                })
-                .on_mouse_up_all(|_, phase, hitbox, window, cx| {
-                    if phase == gpui::DispatchPhase::Bubble && hitbox.is_hovered(window) {
-                        cx.stop_propagation();
-                    }
+                });
+            return gpui::MouseButton::all()
+                .into_iter()
+                .fold(control, |control, button| {
+                    control.on_mouse_up(button, |_, _, cx| cx.stop_propagation())
                 });
         }
 
@@ -373,15 +372,13 @@ impl InteractionStyle {
         // GPUI's focus-visible ends when the pointer moves; the kit's lasts
         // until a press.
         control = if crate::window_focus::keyboard_focus_shown() {
-            control.focus_style(move |_| focus)
+            control.focus(move |_| focus)
         } else {
-            control.focus_visible_style(move |_| focus)
+            control.focus_visible(move |_| focus)
         };
-        control = control.on_mouse_down_all(|_, phase, _, window, _| {
-            if phase == gpui::DispatchPhase::Capture {
-                crate::window_focus::pointer_pressed(window);
-            }
-        });
+        control = control
+            .capture_any_mouse_down(|_, window, _| crate::window_focus::pointer_pressed(window))
+            .on_mouse_down_out(|_, window, _| crate::window_focus::pointer_pressed(window));
         if !self.pointer_feedback {
             return control.cursor(CursorStyle::Arrow);
         }
@@ -391,12 +388,12 @@ impl InteractionStyle {
         control
             .cursor(CursorStyle::PointingHand)
             .when(self.hover_feedback, |control| {
-                control.hover_style(move |mut style| {
+                control.hover(move |mut style| {
                     style.refine(&hover);
                     style
                 })
             })
-            .active_style(move |mut style| {
+            .active(move |mut style| {
                 style.refine(&pressed);
                 style
             })
@@ -533,9 +530,9 @@ fn is_activation_key(stroke: &gpui::Keystroke) -> bool {
     !stroke.modifiers.modified() && matches!(stroke.key.as_str(), "enter" | "space")
 }
 
-impl<E: gpui::Element + InteractiveElement> crate::hold::HoldExt for Stateful<E> {
+impl<E: gpui::Element + InteractiveElement + ParentElement> crate::hold::HoldExt for Stateful<E> {
     fn on_hold(
-        mut self,
+        self,
         gesture: &crate::hold::HoldGesture,
         handler: impl Fn(gpui::Point<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static,
     ) -> impl IntoElement<Element = Self::Element> {
@@ -547,26 +544,42 @@ impl<E: gpui::Element + InteractiveElement> crate::hold::HoldExt for Stateful<E>
             return self;
         }
         let action = std::rc::Rc::new(crate::hold::HoldAction::new(gesture, handler));
-        let rendered = action.clone();
-        self.interactivity().on_prepaint(move |layout, window, _| {
-            rendered.bind(layout.bounds, window);
-        });
         let pressed = action.clone();
-        self.on_mouse_down_all(move |event, phase, hitbox, window, cx| {
-            if phase == gpui::DispatchPhase::Capture
-                && event.button == gpui::MouseButton::Left
-                && hitbox.is_hovered(window)
-            {
+        self.capture_any_mouse_down(move |event, _, cx| {
+            if event.button == gpui::MouseButton::Left {
                 pressed.on_press_capture(cx);
             }
         })
-        .on_mouse_move_all(move |event, phase, hitbox, window, cx| {
-            if phase == gpui::DispatchPhase::Capture
-                && (!hitbox.is_hovered(window) || !hitbox.bounds.contains(&event.position))
-            {
-                crate::click::HoldPress::leave(&action, window, cx);
-            }
-        })
+        .child(
+            gpui::canvas(
+                {
+                    let action = action.clone();
+                    move |bounds, window, _| {
+                        action.bind(bounds, window);
+                        window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
+                    }
+                },
+                move |_, hitbox, window, _| {
+                    window.on_mouse_event(
+                        move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+                            if phase == gpui::DispatchPhase::Capture
+                                && (!hitbox.is_hovered(window)
+                                    || !hitbox.bounds.contains(&event.position))
+                            {
+                                crate::click::HoldPress::leave(&action, window, cx);
+                            }
+                        },
+                    );
+                    window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                        if phase == gpui::DispatchPhase::Capture {
+                            crate::click::HoldPress::other_button_released(event, window, cx);
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
     }
 }
 

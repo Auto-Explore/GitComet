@@ -2,7 +2,7 @@ use super::*;
 use crate::view::test_support::{self, TestBackend};
 
 fn scroll(cx: &mut gpui::VisualTestContext, position: Point<Pixels>, delta: Point<Pixels>) {
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position,
         delta: gpui::ScrollDelta::Pixels(delta),
         modifiers: Default::default(),
@@ -1500,7 +1500,7 @@ fn sticky_groups_navigate_at_edges_and_toggle_at_their_natural_position(
     for keypress in ["enter", "space"] {
         cx.simulate_keystrokes(keypress);
         cx.simulate_event(gpui::KeyUpEvent {
-            keystroke: gpui::Keystroke::parse(keypress).unwrap(),
+            keystroke: gitcomet_ui_kit::modifiers::parse_keystroke(keypress).unwrap(),
         });
         test_support::redraw(cx);
         cx.update(|_, app| {

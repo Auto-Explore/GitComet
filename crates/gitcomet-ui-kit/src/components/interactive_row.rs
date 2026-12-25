@@ -4,7 +4,6 @@ use crate::interaction::{focus_outline, interaction_outline};
 use crate::theme::{AppTheme, composite_over, layer_over};
 use gpui::prelude::*;
 use gpui::{Div, Rgba, Stateful, StyleRefinement, px};
-use palette::IntoColor;
 
 pub type InteractiveRowState = InteractionState;
 
@@ -64,7 +63,7 @@ impl InteractiveRowStyle {
     /// wash greys out a light theme's selection.
     pub fn selection_fill(&self, selected: Rgba) -> Rgba {
         self.tint.map_or(selected, |tint| {
-            layer_over(selected, crate::theme::with_alpha(tint, tint.alpha * 0.5))
+            layer_over(selected, crate::theme::with_alpha(tint, tint.a * 0.5))
         })
     }
 
@@ -131,7 +130,7 @@ impl InteractiveRowStyle {
                 let color = row
                     .text_style()
                     .color
-                    .map_or(self.theme.colors.foreground.primary, IntoColor::into_color);
+                    .map_or(self.theme.colors.foreground.primary, Into::into);
                 row.text_color(interaction.color(color, state))
             });
         interaction.apply(row, state)
@@ -150,7 +149,7 @@ impl InteractiveRowExt for Stateful<Div> {
             gpui::canvas(
                 |_, _, _| {},
                 move |bounds, _, window, _| {
-                    window.paint_quad(gpui::PaintQuad::new(bounds).background(color));
+                    window.paint_quad(gpui::fill(bounds, color));
                 },
             )
             .absolute()
@@ -227,7 +226,7 @@ mod tests {
         for theme in [dark_theme(), AppTheme::gitcomet_light()] {
             let style = InteractiveRowStyle::new(theme, theme.colors.surface.panel);
             let disabled = InteractiveRowState::default().disabled(true);
-            let text = |row: &mut Stateful<Div>| row.style().text.color.map(|c| c.into_color());
+            let text = |row: &mut Stateful<Div>| row.style().text.color.map(|c| c.into());
             let mut row = gpui::div().id("row").interactive_row(style, disabled);
             assert_color_close(
                 text(&mut row),

@@ -171,7 +171,7 @@ fn tooltip_is_retracted_after_row_removal(
                 ui_model.update(app, |model, cx| model.set_state(Arc::new(next), cx));
             });
         }
-        Removal::Wheel | Removal::CachedWheel => cx.simulate_event(gpui::ScrollWheelEvent {
+        Removal::Wheel | Removal::CachedWheel => cx.simulate_event(gpui::ScrollEvent {
             position: hover,
             delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-600.0))),
             ..Default::default()

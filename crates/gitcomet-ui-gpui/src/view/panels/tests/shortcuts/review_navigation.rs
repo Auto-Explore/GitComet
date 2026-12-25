@@ -36,7 +36,7 @@ fn prepare(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) {
     bind_app_keys_and_global_diff_fallback_for_test(cx);
     cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
     cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         let root = view.read(app);
         let details = root.details_pane.clone();
         let history = root.main_pane.read(app).history_view.clone();

@@ -132,14 +132,15 @@ impl Viewport {
     /// which it is at an edge too, so it does not scroll something else.
     pub(super) fn wheel_pan(
         &mut self,
-        event: &gpui::ScrollWheelEvent,
+        event: &gpui::ScrollEvent,
         vertical: bool,
         line_height: gpui::Pixels,
     ) -> bool {
         if gitcomet_ui_kit::zoom_wheel::is_zoom_wheel(&event.modifiers) {
             return false;
         }
-        let delta = event.delta.pixel_delta(line_height);
+        let page = gpui::size(gpui::px(self.size.0), gpui::px(self.size.1));
+        let delta = event.delta.pixel_delta(line_height, page);
         let (dx, dy) = if event.modifiers.shift && delta.x == gpui::px(0.0) {
             (f32::from(delta.y), 0.0)
         } else {
@@ -174,11 +175,7 @@ impl Viewport {
         self.clamp();
     }
     /// Ctrl/Cmd+scroll at `pointer`; whether it took a zoom step.
-    pub(super) fn wheel_zoom(
-        &mut self,
-        event: &gpui::ScrollWheelEvent,
-        pointer: (f32, f32),
-    ) -> bool {
+    pub(super) fn wheel_zoom(&mut self, event: &gpui::ScrollEvent, pointer: (f32, f32)) -> bool {
         let Some(step) = self.zoom_wheel.step(event) else {
             return false;
         };

@@ -42,10 +42,10 @@ impl WindowUiScales {
 }
 
 /// The scale of the window being drawn or handling an event; the default
-/// outside any window update.
+/// before there is one.
 pub fn current(cx: &App) -> AppUiScale {
     let default = default_scale(cx);
-    cx.current_window_id()
+    crate::current_window::id(cx)
         .and_then(|id| window_override(cx, id))
         .map_or(default, |percent| AppUiScale {
             percent,
@@ -55,9 +55,7 @@ pub fn current(cx: &App) -> AppUiScale {
 
 /// The default UI scale.
 pub fn default_scale(cx: &App) -> AppUiScale {
-    cx.try_read_global::<AppUiScale>()
-        .copied()
-        .unwrap_or_default()
+    cx.try_global::<AppUiScale>().copied().unwrap_or_default()
 }
 
 /// The default UI scale, initialized once per app from the stored percent.
@@ -80,13 +78,13 @@ pub fn set_default(cx: &mut App, percent: u32) -> AppUiScale {
 
 /// The zoom window `id` set for itself (or its leader did), if any.
 pub fn window_override(cx: &App, id: WindowId) -> Option<u32> {
-    let scales = cx.try_read_global::<WindowUiScales>()?;
+    let scales = cx.try_global::<WindowUiScales>()?;
     scales.overrides.get(&scales.leader(id)).copied()
 }
 
 /// The default UI scale percent, where the context cannot be mutated.
 pub fn default_percent(cx: &App) -> u32 {
-    cx.try_read_global::<AppUiScale>()
+    cx.try_global::<AppUiScale>()
         .map_or(DEFAULT_UI_SCALE_PERCENT, |scale| scale.percent)
 }
 
@@ -121,7 +119,7 @@ pub fn follow_window(cx: &mut App, follower: WindowId, leader: WindowId) {
 
 /// Drops a closed window's zoom.
 pub fn forget_window(cx: &mut App, id: WindowId) {
-    if let Some(scales) = cx.try_read_global::<WindowUiScales>()
+    if let Some(scales) = cx.try_global::<WindowUiScales>()
         && (scales.overrides.contains_key(&id) || scales.leaders.contains_key(&id))
     {
         crate::globals::update::<WindowUiScales, _>(cx, |scales| {

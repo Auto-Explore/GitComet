@@ -42,7 +42,7 @@ fn sparse<'a>(
     );
     let pane = diff_renderer(cx, &view);
     cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         pane.update(app, |pane, cx| {
             pane.set_diff_view_mode(DiffViewMode::Split, cx)
         });

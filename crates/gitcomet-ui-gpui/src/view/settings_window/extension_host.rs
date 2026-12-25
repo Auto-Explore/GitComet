@@ -342,10 +342,11 @@ impl WindowHostImpl for SettingsHost {
     fn open_workspace(
         &self,
         paths: Vec<std::path::PathBuf>,
+        opened: gitcomet_extension_api::OnWorkspaceOpened,
         cx: &mut App,
-    ) -> Result<WindowHost, HostError> {
+    ) -> Result<(), HostError> {
         self.live()?;
-        crate::app::open_extension_workspace(paths, cx)
+        crate::app::open_extension_workspace(paths, opened, cx)
     }
     fn dispatch(&self, _: Msg, _: &mut App) -> Result<(), HostError> {
         self.unsupported()

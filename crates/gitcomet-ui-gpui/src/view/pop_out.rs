@@ -9,6 +9,7 @@ use gitcomet_extension_api::{
     HostError, OnWindowClosed, PopOutWindow, WindowContent, host::PopOutImpl,
 };
 use gpui::{DisplayId, WindowBounds, WindowOptions};
+use std::cell::Cell;
 use std::rc::Rc;
 
 const POP_OUT_DEFAULT_WIDTH_PX: f32 = 960.0;
@@ -115,17 +116,42 @@ pub(in crate::view) fn open(
     on_closed: OnWindowClosed,
     cx: &mut App,
 ) -> Result<PopOutWindow, HostError> {
-    let handle = open_window(
+    if !cx.windows().iter().any(|window| window.window_id() == main) {
+        return Err(HostError::Unsupported);
+    }
+    let state = Rc::new(Cell::new(HostedState::Opening));
+    let opened = state.clone();
+    // Whichever comes first: the window closes, or it never opens.
+    let on_closed = Rc::new(Cell::new(Some(on_closed)));
+    let not_opened = on_closed.clone();
+    open_window(
         main,
         title,
         true,
         None,
         content,
-        Box::new(move |_, _, cx| on_closed(cx)),
+        Box::new(move |_, _, cx| {
+            if let Some(on_closed) = on_closed.take() {
+                on_closed(cx);
+            }
+        }),
+        move |window, cx| match (window, opened.get()) {
+            (Some(window), HostedState::Opening) => opened.set(HostedState::Open(window)),
+            (Some(window), _) => close(window, cx),
+            (None, _) => {
+                opened.set(HostedState::Closed);
+                if let Some(on_closed) = not_opened.take() {
+                    on_closed(cx);
+                }
+            }
+        },
         cx,
-    )
-    .ok_or(HostError::Unsupported)?;
-    Ok(PopOutWindow::new(Rc::new(HostedPopOut { handle })))
+    );
+    Ok(PopOutWindow::new(Rc::new(HostedPopOut { state })))
+}
+
+fn close(window: gpui::AnyWindowHandle, cx: &mut App) {
+    let _ = window.update(cx, |_, window, _| window.remove_window());
 }
 
 fn window_options(
@@ -154,8 +180,8 @@ fn window_options(
 
 /// Opens `content` in a window of its own that follows window `main`'s zoom
 /// and theme and closes with it. `focus` gives it the keyboard where the
-/// platform lets a window open without it. `on_closed` runs once, however
-/// it closes.
+/// platform lets a window open without it. `opened` gets the window, or
+/// `None` when it could not open. `on_closed` runs once, however it closes.
 pub(in crate::view) fn open_window(
     main: gpui::WindowId,
     title: SharedString,
@@ -163,8 +189,9 @@ pub(in crate::view) fn open_window(
     placement: Option<&session::PortableWindowPlacement>,
     content: WindowContent,
     on_closed: OnPopOutClosed,
+    opened: impl FnOnce(Option<gpui::AnyWindowHandle>, &mut App) + 'static,
     cx: &mut App,
-) -> Option<gpui::AnyWindowHandle> {
+) {
     let percent = crate::ui_scale::percent_for_window(cx, main);
     let default_size = crate::ui_scale::design_size_from_percent(
         POP_OUT_DEFAULT_WIDTH_PX,
@@ -210,7 +237,7 @@ pub(in crate::view) fn open_window(
     )
     .into();
     let options = window_options(title.clone(), bounds, display_id, min_size, focus);
-    let handle = crate::app::open_placed_window(cx, options, move |window, cx| {
+    let build = move |window: &mut Window, cx: &mut App| {
         // Renders at its main window's zoom and theme, and changes with them.
         crate::ui_scale::follow_window(cx, window.window_handle().window_id(), main);
         crate::theme::follow_window_theme(cx, window.window_handle().window_id(), main);
@@ -242,24 +269,43 @@ pub(in crate::view) fn open_window(
             true
         });
         view
-    })
-    .ok()?;
-    Some(handle.into())
+    };
+    crate::app::open_placed_window(cx, options, build, move |window, cx| {
+        let window = window.ok().map(gpui::AnyWindowHandle::from);
+        let main_is_open = cx.windows().iter().any(|open| open.window_id() == main);
+        // It follows the main window's closing from when it was built on.
+        if let Some(window) = window.filter(|_| !main_is_open) {
+            close(window, cx);
+        }
+        opened(window.filter(|_| main_is_open), cx);
+    });
+}
+
+#[derive(Clone, Copy)]
+enum HostedState {
+    /// Asked for, and closed at once if its owner closes it before it opens.
+    Opening,
+    Open(gpui::AnyWindowHandle),
+    Closed,
 }
 
 struct HostedPopOut {
-    handle: gpui::AnyWindowHandle,
+    state: Rc<Cell<HostedState>>,
 }
 
 impl PopOutImpl for HostedPopOut {
     fn close(&self, cx: &mut App) {
-        let _ = self
-            .handle
-            .update(cx, |_, window, _| window.remove_window());
+        if let HostedState::Open(window) = self.state.replace(HostedState::Closed) {
+            close(window, cx);
+        }
     }
 
     fn is_open(&self, cx: &App) -> bool {
-        cx.windows().contains(&self.handle)
+        match self.state.get() {
+            HostedState::Opening => true,
+            HostedState::Open(window) => cx.windows().contains(&window),
+            HostedState::Closed => false,
+        }
     }
 }
 

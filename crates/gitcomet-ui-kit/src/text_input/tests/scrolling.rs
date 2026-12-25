@@ -18,7 +18,7 @@ fn fixture(
 ) -> (Entity<ScrollableField>, &mut gpui::VisualTestContext) {
     crate::test_support::use_real_text_backend(cx);
     cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         let scroll = ScrollHandle::new();
         let input = cx.new(|cx| {
             let mut input = TextInput::new(

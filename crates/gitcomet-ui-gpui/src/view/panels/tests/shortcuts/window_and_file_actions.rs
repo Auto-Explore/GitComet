@@ -577,7 +577,7 @@ fn history_horizontal_wheel_does_not_scroll_vertically(cx: &mut gpui::TestAppCon
             .offset()
     });
     cx.simulate_mouse_move(position, None, Modifiers::default());
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position,
         delta: ScrollDelta::Pixels(point(px(-120.0), px(0.0))),
         ..Default::default()
@@ -600,7 +600,7 @@ fn history_horizontal_wheel_does_not_scroll_vertically(cx: &mut gpui::TestAppCon
         "expected horizontal-only wheel scroll not to move history vertically"
     );
 
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position,
         delta: ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
         ..Default::default()
@@ -640,7 +640,7 @@ fn macos_ui_scale_uses_command_keys_instead_of_scroll(cx: &mut gpui::TestAppCont
     cx.update(|window, app| {
         app.clear_key_bindings();
         crate::app::install_app_shortcuts_for_test(app, Arc::new(TestBackend));
-        window.activate();
+        window.activate_window();
     });
     focus_detached_window_focus(cx);
     draw_and_drain_test_window(cx);
@@ -654,7 +654,7 @@ fn macos_ui_scale_uses_command_keys_instead_of_scroll(cx: &mut gpui::TestAppCont
                 ScrollDelta::Lines(point(0.0, 1.0)),
                 ScrollDelta::Lines(point(0.0, -1.0)),
             ] {
-                cx.simulate_event(ScrollWheelEvent {
+                cx.simulate_event(ScrollEvent {
                     position,
                     delta,
                     modifiers: Modifiers {
@@ -712,7 +712,7 @@ fn ui_scale_ctrl_scroll_wheel_changes_zoom(cx: &mut gpui::TestAppContext) {
 
     let position = point(px(320.0), px(240.0));
     cx.simulate_mouse_move(position, None, Modifiers::default());
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position,
         delta: ScrollDelta::Pixels(point(px(0.0), px(120.0))),
         modifiers: Modifiers {
@@ -729,7 +729,7 @@ fn ui_scale_ctrl_scroll_wheel_changes_zoom(cx: &mut gpui::TestAppContext) {
         "expected Ctrl/Cmd + wheel up to step the UI zoom to the next preset"
     );
 
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position,
         delta: ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
         modifiers: Modifiers {
@@ -758,7 +758,7 @@ fn ui_scale_smooth_ctrl_scroll_steps_once_per_40_px(cx: &mut gpui::TestAppContex
 
     let position = point(px(320.0), px(240.0));
     let wheel = |cx: &mut gpui::VisualTestContext, dy: f32, touch_phase| {
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position,
             delta: ScrollDelta::Pixels(point(px(0.0), px(dy))),
             modifiers: Modifiers {

@@ -179,7 +179,7 @@ fn refresh_click_that_focuses_the_window_refreshes_once(cx: &mut gpui::TestAppCo
         .center();
 
     cx.deactivate_window();
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     cx.simulate_click(button, Default::default());
 
     store

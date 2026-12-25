@@ -460,7 +460,7 @@ impl GitCometView {
         self.terminal_sessions_changed(cx);
         self.activate_repo(repo_id, cx);
         self.focus_terminal_view(repo_id, window, cx);
-        window.activate();
+        window.activate_window();
         cx.notify();
     }
 
@@ -715,7 +715,7 @@ impl GitCometView {
         };
         self.activate_repo(repo_id, cx);
         self.select_terminal_tab(repo_id, index, window, cx);
-        window.activate();
+        window.activate_window();
     }
 
     /// Focuses the repository's active terminal tab and brings the terminal
@@ -971,7 +971,7 @@ impl GitCometView {
                 window.remove_window();
                 if self.view_mode != GitCometViewMode::Normal {
                     // A focused tool ends with its window, Settings or not.
-                    cx.quit();
+                    crate::app::quit(cx);
                 }
             }
             TerminalShutdownAction::DeleteWorkspace { workspace_id } => {
@@ -1490,14 +1490,12 @@ impl GitCometView {
     ) -> AnyElement {
         gpui::div()
             .id("terminal_panel_resize")
-            .group("terminal_panel_resize")
             .h(px(TERMINAL_PANEL_RESIZE_HANDLE_PX))
             .w_full()
             .cursor(CursorStyle::ResizeUpDown)
             .child(components::resize_grip(
                 theme,
                 self.ui_scale_percent,
-                "terminal_panel_resize",
                 components::ResizeGripAxis::Horizontal,
                 self.terminal_panel_resize.is_some(),
                 Some(theme.colors.stroke.default),

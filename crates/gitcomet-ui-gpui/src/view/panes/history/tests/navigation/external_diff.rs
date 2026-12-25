@@ -595,7 +595,7 @@ fn file_history_from_the_external_diff_menu_opens_in_the_main_window(
         });
     });
     let mut external = drawn(handle, cx);
-    external.update(|window, _| window.activate());
+    external.update(|window, _| window.activate_window());
     assert_eq!(cx.cx.update(|app| app.active_window()), Some(handle));
     let item = external
         .debug_bounds("context_menu_file_history")

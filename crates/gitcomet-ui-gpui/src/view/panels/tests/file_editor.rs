@@ -4,7 +4,6 @@ use crate::view::panes::diff::{
     file_editor_provider_binding_key,
 };
 use gitcomet_core::services::GitBackend;
-use palette::IntoColor;
 use std::path::PathBuf;
 
 #[path = "file_editor_scrolling.rs"]

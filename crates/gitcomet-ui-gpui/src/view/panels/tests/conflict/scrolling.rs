@@ -1050,7 +1050,7 @@ fn conflict_resolver_two_way_scroll_sync_matrix_covers_all_modes_and_axes(
     });
     draw_and_drain_test_window(cx);
 
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: right_bounds.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-160.0))),
         ..Default::default()

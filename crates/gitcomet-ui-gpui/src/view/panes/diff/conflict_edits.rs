@@ -428,7 +428,7 @@ impl DiffRenderer {
         } else {
             self.conflict_edits.focused = FocusedSave::Idle;
             self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_SUCCESS);
-            cx.quit();
+            crate::app::quit(cx);
         }
         true
     }

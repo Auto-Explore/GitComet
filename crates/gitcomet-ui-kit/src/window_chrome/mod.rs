@@ -264,7 +264,7 @@ pub fn titlebar_control_button(
                             // Hovering anywhere in the hitbox recolors the
                             // glyph itself — deliberately no background plate.
                             crate::icons::svg_icon(icon_path, idle_color, icon_size)
-                                .group_hover_style(id, move |s| s.text_color(hover_color)),
+                                .group_hover(id, move |s| s.text_color(hover_color)),
                         ),
                 ),
         )

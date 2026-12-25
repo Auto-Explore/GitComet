@@ -1,4 +1,5 @@
 use super::*;
+use gpui::WrapAffinity;
 
 #[derive(Clone, Debug)]
 struct TabExpansion {
@@ -11,7 +12,7 @@ struct TabExpansion {
 /// all editor offsets continue to address the original source bytes.
 #[derive(Clone, Debug, Default)]
 pub(super) struct EditorLine {
-    shaped: Option<Arc<gpui::ShapedText>>,
+    shaped: Option<Arc<gpui::WrappedLine>>,
     tabs: Option<Arc<[TabExpansion]>>,
     source_len: usize,
     #[cfg(test)]
@@ -84,9 +85,13 @@ impl EditorLine {
         let shaped = window
             .text_system()
             .shape_text(display, font_size, runs, wrap_width, None)
-            .expect("editor runs cover the shaped source line");
-        line.width = shaped.width();
-        line.shaped = Some(Arc::new(shaped));
+            .expect("editor runs cover the shaped source line")
+            .into_iter()
+            .next();
+        line.width = shaped
+            .as_ref()
+            .map_or(Pixels::ZERO, |shaped| shaped.content_width());
+        line.shaped = shaped.map(Arc::new);
         line
     }
 
@@ -127,16 +132,18 @@ impl EditorLine {
     }
 
     pub(super) fn line_count(&self) -> usize {
-        self.shaped.as_ref().map_or(1, |line| line.line_count())
+        self.shaped.as_ref().map_or(1, |line| line.row_count())
     }
 
     pub(super) fn row_end_indices(&self) -> Vec<usize> {
         self.shaped.as_ref().map_or_else(
             || vec![0],
             |line| {
-                line.visual_lines()
+                line.wrap_boundaries()
                     .iter()
-                    .map(|row| self.source_offset(row.text_range.end, false))
+                    .map(|at| line.runs()[at.run_ix].glyphs[at.glyph_ix].index)
+                    .chain([line.len()])
+                    .map(|end| self.source_offset(end, false))
                     .collect()
             },
         )
@@ -150,7 +157,7 @@ impl EditorLine {
     pub(super) fn index_for_x(&self, x: Pixels) -> Option<usize> {
         self.shaped
             .as_ref()?
-            .byte_index_for_pixel_point(point(x, px(0.5)), px(1.0))
+            .index_for_position(point(x, px(0.5)), px(1.0))
             .ok()
             .map(|index| self.source_offset(index, false))
     }
@@ -168,9 +175,10 @@ impl EditorLine {
         if index > self.source_len {
             return None;
         }
-        self.shaped
-            .as_ref()?
-            .visual_position_for_byte_index(self.display_offset(index), line_height)
+        // A caret at a soft wrap belongs to the row that follows it.
+        let line = self.shaped.as_ref()?;
+        line.placed(line_height, TextAlign::Left, line.width())
+            .position_for_index(self.display_offset(index), WrapAffinity::Downstream)
     }
 
     pub(super) fn closest_index_for_position(
@@ -181,7 +189,7 @@ impl EditorLine {
         let Some(line) = &self.shaped else {
             return Err(0);
         };
-        line.closest_byte_index_for_pixel_point(position, line_height)
+        line.closest_index_for_position(position, line_height)
             .map(|index| self.source_offset(index, true))
             .map_err(|index| self.source_offset(index, true))
     }
@@ -192,11 +200,11 @@ impl EditorLine {
         line_height: Pixels,
     ) -> Vec<Bounds<Pixels>> {
         self.shaped.as_ref().map_or_else(Vec::new, |line| {
-            line.selection_bounds(
+            crate::text_layout::selection_bounds(
+                line,
                 self.display_offset(range.start)..self.display_offset(range.end),
                 line_height,
             )
-            .into_vec()
         })
     }
 

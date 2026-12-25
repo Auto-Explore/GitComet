@@ -44,7 +44,6 @@ fn expiring_toasts_fade_out_then_leave(cx: &mut gpui::TestAppContext) {
 }
 use crate::theme::with_alpha;
 use gitcomet_state::model::{CloneProgressMeter, CloneProgressStage};
-use palette::IntoColor;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -564,7 +563,7 @@ fn toast_inputs_follow_their_window_theme(cx: &mut gpui::TestAppContext) {
         cx.update(|_, app| {
             assert_eq!(
                 toast_input.read(app).debug_text_color(),
-                theme.colors.foreground.primary.into_color()
+                theme.colors.foreground.primary.into()
             );
         });
     }
@@ -639,7 +638,7 @@ fn a_multi_line_success_summary_shows_its_first_line_as_the_title(cx: &mut gpui:
         input.read(app).debug_text_color()
     });
     let theme = cx.update(|_, app| AppTheme::current(app));
-    assert_eq!(detail_color, theme.colors.foreground.secondary.into_color());
+    assert_eq!(detail_color, theme.colors.foreground.secondary.into());
     assert!(
         cx.debug_bounds(format!("toast_title_{id}").leak())
             .is_some()

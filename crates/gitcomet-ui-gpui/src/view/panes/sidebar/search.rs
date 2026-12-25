@@ -1166,7 +1166,7 @@ mod tests {
     fn sidebar_files_search_shares_options_and_clears_on_close(cx: &mut gpui::TestAppContext) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = cx.add_window_view(|window, cx| {
-            window.activate();
+            window.activate_window();
             GitCometView::new(store, events, None, window, cx)
         });
         let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
@@ -1275,7 +1275,7 @@ mod tests {
     ) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = cx.add_window_view(|window, cx| {
-            window.activate();
+            window.activate_window();
             GitCometView::new(store, events, None, window, cx)
         });
         let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
@@ -1598,7 +1598,7 @@ mod tests {
     ) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = cx.add_window_view(|window, cx| {
-            window.activate();
+            window.activate_window();
             GitCometView::new(store, events, None, window, cx)
         });
         let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());

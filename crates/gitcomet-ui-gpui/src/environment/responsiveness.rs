@@ -34,13 +34,14 @@ impl History {
 
 fn reported_stall(incident: &HangIncident) -> Option<(&'static str, Duration)> {
     match incident.trigger {
-        HangTrigger::Budget => Some(("combined foreground work", incident.snapshot.occupancy())),
-        HangTrigger::Threshold => {
+        HangTrigger::LateFrame => Some(("combined foreground work", incident.snapshot.occupancy())),
+        HangTrigger::Threshold | HangTrigger::BlockingWork => {
             let cause = incident.contributors.first()?;
             let label = match cause {
                 ForegroundEvent::Action(_) => "action handler",
                 ForegroundEvent::Input(_) => "input dispatch",
                 ForegroundEvent::Draw(_) => "window draw",
+                ForegroundEvent::View(_) => "view draw",
                 ForegroundEvent::Present(_) => "frame submission",
                 ForegroundEvent::TaskPoll(_) | ForegroundEvent::SmallPolls(_) => "foreground task",
             };
@@ -63,7 +64,7 @@ fn retain_incident(
 }
 
 pub(super) fn is_started(cx: &App) -> bool {
-    cx.try_read_global::<RecentInteractions>().is_some()
+    cx.try_global::<RecentInteractions>().is_some()
 }
 
 pub(super) fn initialize(cx: &mut App) {
@@ -121,7 +122,7 @@ pub(super) fn append_summary(summary: &mut String, window: &Window, cx: &mut App
     }
     let records = {
         let mut history = cx
-            .try_read_global::<RecentInteractions>()
+            .try_global::<RecentInteractions>()
             .expect("RecentInteractions global")
             .history
             .lock()

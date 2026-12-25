@@ -435,7 +435,7 @@ pub(super) fn layer(
             .max_h(content_max_h)
             .track_scroll(&scroll)
             .overflow_y_scroll()
-            .on_scroll_wheel(move |_e, _w, _cx| latch_on_wheel.borrow_mut().latch()),
+            .on_scroll(move |_e, _w, _cx| latch_on_wheel.borrow_mut().latch()),
     )
     .child(list);
     let arrows = this.picker_row_menu_arrows.clone();

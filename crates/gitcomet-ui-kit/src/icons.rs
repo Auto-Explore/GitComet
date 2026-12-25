@@ -14,7 +14,7 @@ pub const NO_UPSTREAM_ICON_PATH: &str = "icons/cloud_unlinked.svg";
 
 pub fn svg_icon(
     path: impl Into<gpui::SharedString>,
-    color: impl palette::IntoColor<gpui::Hsla>,
+    color: impl Into<gpui::Hsla>,
     size: impl Into<gpui::AbsoluteLength>,
 ) -> gpui::Svg {
     gpui::svg()
@@ -72,7 +72,7 @@ pub fn svg_pulse(
             .repeat()
             .with_easing(gpui::pulsating_between(PULSE_FAINTEST, 1.0))
             .with_max_fps(SPINNER_MAX_FPS),
-        move |icon, shown| icon.text_color(crate::theme::with_alpha(color, color.alpha * shown)),
+        move |icon, shown| icon.text_color(crate::theme::with_alpha(color, color.a * shown)),
     )
     .into_any_element()
 }

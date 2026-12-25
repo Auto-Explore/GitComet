@@ -87,7 +87,7 @@ fn first_face(ui_family: Option<&str>) -> &'static [u8] {
 }
 
 pub fn register_ui_face(ui_family: Option<&str>, cx: &mut App) -> Result<()> {
-    if cx.try_read_global::<DeferredFonts>().is_some() {
+    if cx.try_global::<DeferredFonts>().is_some() {
         return Ok(());
     }
     let first = first_face(ui_family);
@@ -100,12 +100,12 @@ pub fn register_ui_face(ui_family: Option<&str>, cx: &mut App) -> Result<()> {
 }
 
 pub fn has_deferred_fonts(cx: &App) -> bool {
-    cx.try_read_global::<DeferredFonts>()
+    cx.try_global::<DeferredFonts>()
         .is_some_and(|pending| !pending.0.is_empty())
 }
 
 pub fn register_after_first_frame(cx: &mut App) -> Result<()> {
-    let Some(pending) = cx.try_read_global::<DeferredFonts>() else {
+    let Some(pending) = cx.try_global::<DeferredFonts>() else {
         return Ok(());
     };
     if pending.0.is_empty() {
@@ -174,7 +174,7 @@ mod tests {
         cx.update(|cx| {
             register_ui_face(Some("Fira Code"), cx).unwrap();
             let pending = &cx
-                .try_read_global::<DeferredFonts>()
+                .try_global::<DeferredFonts>()
                 .expect("DeferredFonts global")
                 .0;
             assert_eq!(pending.len(), ui_font_bytes().count() - 1);
@@ -185,7 +185,7 @@ mod tests {
             );
             register_ui_face(Some("Lilex"), cx).unwrap();
             assert_eq!(
-                cx.try_read_global::<DeferredFonts>()
+                cx.try_global::<DeferredFonts>()
                     .expect("DeferredFonts global")
                     .0
                     .len(),
@@ -208,7 +208,7 @@ mod tests {
             crate::globals::set(cx, DeferredFonts(vec![b"invalid font"]));
             assert!(register_after_first_frame(cx).is_err());
             assert_eq!(
-                cx.try_read_global::<DeferredFonts>()
+                cx.try_global::<DeferredFonts>()
                     .expect("DeferredFonts global")
                     .0,
                 [b"invalid font".as_slice()]

@@ -84,7 +84,7 @@ fn hidden_ref_settings_reach_the_store_and_rules_apply_only_on_enter(
     );
 
     settings_cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         let _ = window.draw(app);
     });
     settings_cx.simulate_keystrokes("enter");

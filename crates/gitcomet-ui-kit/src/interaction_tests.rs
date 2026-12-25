@@ -140,7 +140,8 @@ impl Render for Fixture {
                                 gpui::canvas(
                                     |_, _, _| (),
                                     move |bounds, _, window, _| {
-                                        window.paint_quad(gpui::PaintQuad::new(bounds).background(
+                                        window.paint_quad(gpui::fill(
+                                            bounds,
                                             paint.background(theme.colors.surface.chrome, window),
                                         ));
                                     },
@@ -924,7 +925,7 @@ fn focused_actions_consume_activation_keys_before_parent_shortcuts(cx: &mut Test
             cx.update(|window, app| {
                 window.dispatch_event(
                     gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
-                        keystroke: gpui::Keystroke::parse(key).unwrap(),
+                        keystroke: crate::modifiers::parse_keystroke(key).unwrap(),
                     }),
                     app,
                 );
@@ -976,14 +977,9 @@ fn menu_activation_requires_a_completed_click_on_the_same_entry(cx: &mut TestApp
 fn canvas_decorations_follow_the_whole_row_through_hover_press_and_rerender(
     cx: &mut TestAppContext,
 ) {
-    use palette::IntoColor;
     fn assert_matching_fill(cx: &mut VisualTestContext) {
-        let row: gpui::Rgba = paint(cx, "subject")[0].0.as_solid().unwrap().into_color();
-        let mask: gpui::Rgba = paint(cx, "painted_mask")[0]
-            .0
-            .as_solid()
-            .unwrap()
-            .into_color();
+        let row: gpui::Rgba = paint(cx, "subject")[0].0.as_solid().unwrap().into();
+        let mask: gpui::Rgba = paint(cx, "painted_mask")[0].0.as_solid().unwrap().into();
         for (a, b) in [
             (row.red, mask.red),
             (row.green, mask.green),

@@ -2437,7 +2437,7 @@ fn the_stage_button_leaves_a_detached_diff_behind(cx: &mut gpui::TestAppContext)
                 .is_some(),
             "the diff has a window of its own"
         );
-        window.activate();
+        window.activate_window();
         window.window_handle()
     });
     draw_and_drain_test_window(cx);

@@ -126,7 +126,7 @@ fn window_blur_stops_text_input_until_deliberately_refocused(cx: &mut gpui::Test
     crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
         for multiline in [false, true] {
             let (input, cx) = cx.add_window_view(|window, cx| {
-                window.activate();
+                window.activate_window();
                 cx.observe_window_activation(window, |_input, window, cx| {
                     crate::window_focus::reset_on_deactivation(window, cx);
                 })
@@ -180,7 +180,7 @@ fn window_blur_stops_text_input_until_deliberately_refocused(cx: &mut gpui::Test
                     assert_eq!(input.selection.range, 1..4);
                     assert_eq!(input.selection.undo_stack.len(), undo_len);
                 });
-                window.activate();
+                window.activate_window();
             });
             cx.run_until_parked();
             crate::test_support::refresh_and_draw(cx);
@@ -220,7 +220,7 @@ fn idle_caret_stops_blinking_until_the_next_edit(cx: &mut gpui::TestAppContext) 
     use super::render::{CURSOR_BLINK_INTERVAL, CURSOR_BLINK_TIMEOUT};
     crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
         let (input, cx) = cx.add_window_view(|window, cx| {
-            window.activate();
+            window.activate_window();
             TextInput::new(TextInputOptions::default(), cx)
         });
         cx.update(|window, app| {
@@ -266,7 +266,7 @@ fn idle_caret_stops_blinking_until_the_next_edit(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn control_blur_cancels_caret_and_drag_without_losing_selection(cx: &mut gpui::TestAppContext) {
     let (input, cx) = multiline_input(cx);
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     cx.update(|window, app| {
         input.update(app, |input, cx| {

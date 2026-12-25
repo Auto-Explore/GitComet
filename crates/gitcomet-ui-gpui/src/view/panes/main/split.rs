@@ -148,7 +148,6 @@ impl MainPaneView {
         div()
             .id("main_split_divider")
             .debug_selector(|| "main_split_divider".to_string())
-            .group("main_split_divider")
             .h(px(DIVIDER_HEIGHT_PX))
             .w_full()
             .flex_none()
@@ -156,7 +155,6 @@ impl MainPaneView {
             .child(components::resize_grip(
                 theme,
                 scale,
-                "main_split_divider",
                 components::ResizeGripAxis::Horizontal,
                 self.split.resize.is_some(),
                 // The diff panel's edge: clearer than its own header rules.

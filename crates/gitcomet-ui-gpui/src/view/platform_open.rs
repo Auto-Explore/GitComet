@@ -3,7 +3,7 @@
     reason = "launches the platform's open helpers"
 )]
 
-use gpui::context::AppContextTask as _;
+use gpui::AppContext as _;
 use std::io;
 use std::path::Path;
 

@@ -714,7 +714,7 @@ fn the_search_field_keeps_its_arrow_and_space_keys(cx: &mut gpui::TestAppContext
     let (_store, _view, pane, cx) = open_with_state(cx, keyboard_fixture());
     focus_sidebar(cx, &pane);
     cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         app.clear_key_bindings();
         crate::app::bind_app_keys_for_test(app);
         crate::app::bind_text_input_keys_for_test(app);

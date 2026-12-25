@@ -47,7 +47,7 @@ fn mount_navigation(
         app.clear_key_bindings();
         crate::app::bind_app_keys_for_test(app);
         crate::app::bind_text_input_keys_for_test(app);
-        window.activate();
+        window.activate_window();
         let focus = history.read(app).history_panel_focus_handle.clone();
         window.focus(&focus, app);
         let _ = window.draw(app);

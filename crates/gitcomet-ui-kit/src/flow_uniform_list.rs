@@ -5,8 +5,8 @@
 //! vertical scroll.
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hitbox,
-    InspectorElementId, InteractiveElement, Interactivity, IntoElement, ItemSize, LayoutId,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
+    Hitbox, InspectorElementId, InteractiveElement, Interactivity, IntoElement, ItemSize, LayoutId,
     ListHorizontalSizingBehavior, Overflow, Pixels, StatefulInteractiveElement, StyleRefinement,
     Styled, UniformListDecoration, UniformListScrollHandle, Window, point, px, size,
 };
@@ -228,7 +228,7 @@ impl Element for FlowUniformList {
                 );
                 scroll_offset.y = Pixels::ZERO;
                 let rows = render_rows(visible_range.clone(), window, cx);
-                window.with_content_mask(Some(style.scroll_mask(bounds, rem_size)), |window| {
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
                     let row_width = if unconstrained_width {
                         viewport.size.width + scroll_offset.x.abs()
                     } else {
@@ -303,14 +303,6 @@ impl Element for FlowUniformList {
                 }
             },
         )
-    }
-}
-
-impl IntoElement for FlowUniformList {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

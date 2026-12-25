@@ -1082,7 +1082,7 @@ fn a_view_kept_across_refresh_file_in_a_stacked_file_keeps_its_entity_and_focus(
         followed.decorated(FILES[0])
     });
     followed.cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         app.bind_keys([
             gpui::KeyBinding::new("left", crate::kit::Left, Some("TextInput")),
             gpui::KeyBinding::new("right", crate::kit::Right, Some("TextInput")),

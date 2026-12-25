@@ -448,7 +448,7 @@ async fn alt_e_toggles_the_editor_and_ctrl_s_saves_and_exits_while_it_has_focus(
 
     let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
     let press = |cx: &mut gpui::VisualTestContext, chord: &str| -> bool {
-        let keystroke = gpui::Keystroke::parse(chord).expect("valid chord");
+        let keystroke = gitcomet_ui_kit::modifiers::parse_keystroke(chord).expect("valid chord");
         cx.update(|window, app| {
             diff_renderer.update(app, |pane, cx| {
                 pane.handle_diff_shortcut(&keystroke, window, cx)

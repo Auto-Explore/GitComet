@@ -21,14 +21,14 @@ fn image_preview_svg_conflict_keeps_encoded_fallback(cx: &mut gpui::TestAppConte
         <defs><filter id="blur"><feGaussianBlur stdDeviation="2"/></filter></defs>
         <rect width="1100" height="300" fill="#c86432" filter="url(#blur)"/>
     </svg>"##;
-    let source = Source::new(gpui::ImageFormat::Svg, svg, 128 * 1024 * 1024).unwrap();
+    let source = Source::new(gpui::ImageFormat::SVG, svg, 128 * 1024 * 1024).unwrap();
     let decoded = source.decode(0, &AtomicU64::new(0), 0).unwrap().unwrap();
     assert!(
         decoded.for_output((4400, 1200)).is_err(),
         "400% exceeds the SVG detail limit"
     );
     let encoded = Arc::new(gpui::Image::from_bytes(
-        gpui::ImageFormat::Png,
+        gpui::ImageFormat::PNG,
         crate::view::diff_utils::rasterize_svg_preview_png(svg).unwrap(),
     ));
     let expected = image::load_from_memory(encoded.bytes()).unwrap().to_rgba8();

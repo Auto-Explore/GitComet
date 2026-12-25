@@ -1220,9 +1220,7 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
         let main_resting = crate::test_support::painted_control_quads(cx, main_badge);
         assert!(
             main_resting.iter().any(|(bg, _)| bg.as_solid()
-                == Some(palette::IntoColor::into_color(
-                    worktree_badge_palette(theme).active_bg
-                ))),
+                == Some(Into::into(worktree_badge_palette(theme).active_bg))),
             "open workspace must retain its resting fill"
         );
         let closed_resting = crate::test_support::painted_control_quads(cx, feature_badge_selector);

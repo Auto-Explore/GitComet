@@ -117,7 +117,7 @@ fn history_author_filter_focuses_its_search_box_and_narrows_the_list(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
 
@@ -373,7 +373,7 @@ fn diff_search_secondary_f_selects_existing_query(cx: &mut gpui::TestAppContext)
 fn diff_search_input_accepts_spaces_without_staging_file(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
 
@@ -422,7 +422,7 @@ fn diff_search_input_accepts_spaces_without_staging_file(cx: &mut gpui::TestAppC
 fn diff_search_close_clears_query_and_input(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
 
@@ -884,7 +884,7 @@ fn mount_two_hunk_diff(
 fn diff_header_search_icon_opens_and_closes_the_search(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
     mount_two_hunk_diff(cx, &view, RepoId(70942), "diff_header_search_icon");
@@ -1067,7 +1067,7 @@ fn diff_search_arrow_buttons_are_disabled_without_matches(cx: &mut gpui::TestApp
 fn diff_search_shift_enter_inserts_a_newline(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
     open_diff_search_on_two_hunk_diff(cx, &view, RepoId(70943), "diff_search_shift_enter");
@@ -1849,7 +1849,7 @@ fn commit_message_text_input_secondary_f_without_visible_diff_filters_details_fi
     apply_state(cx, &view, app_state_with_active_repo(repo));
     focus_commit_message_input(cx, &view);
     cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         crate::app::bind_app_keys_for_test(app);
         let _ = window.draw(app);
     });

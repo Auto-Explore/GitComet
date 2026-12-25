@@ -410,7 +410,7 @@ async fn file_editor_search_selects_the_current_match_and_washes_the_rest(
             .colors
             .editor
             .search_match_background
-            .into_color();
+            .into();
         let highlights = diff_renderer.update(app, |pane, cx| {
             pane.file_editor_input.update(cx, |input, _| {
                 input.debug_effective_highlights_for_range(0..contents.len())
@@ -668,7 +668,7 @@ async fn file_editor_search_scrolls_sideways_to_a_match_far_along_a_line(
 async fn ctrl_f_and_escape_walk_in_and_out_of_the_editor(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         super::super::GitCometView::new(store, events, None, window, cx)
     });
 
@@ -782,7 +782,7 @@ async fn recent_repository_shortcut_does_not_select_the_file_editor(cx: &mut gpu
             });
         });
         let _ = window.draw(app);
-        window.activate();
+        window.activate_window();
     });
     assert_eq!(editor_selected_range(&view, cx), 6..6);
 

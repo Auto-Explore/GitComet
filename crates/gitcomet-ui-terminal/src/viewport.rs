@@ -23,7 +23,6 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ShapedLine, WeakEntity, Window, div,
     point, px, size,
 };
-use palette::IntoColor;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug)]
@@ -900,12 +899,16 @@ impl TerminalViewportView {
 
     pub(super) fn handle_scroll_wheel(
         &mut self,
-        event: &gpui::ScrollWheelEvent,
+        event: &gpui::ScrollEvent,
         window: &Window,
         cx: &mut gpui::Context<Self>,
     ) {
         let metrics = self.terminal_layout_snapshot(window, cx).metrics;
-        let Some((delta_y, step_rows)) = terminal_scroll_wheel_delta(event, metrics.line_height)
+        let page = self
+            .viewport_bounds
+            .map_or_else(|| window.viewport_size(), |bounds| bounds.size);
+        let Some((delta_y, step_rows)) =
+            terminal_scroll_wheel_delta(event, metrics.line_height, page)
         else {
             return;
         };
@@ -1720,7 +1723,7 @@ impl Render for TerminalViewportView {
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
                 this.handle_key_down(&e.keystroke, window, cx);
             }))
-            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, window, cx| {
+            .on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, window, cx| {
                 this.handle_scroll_wheel(e, window, cx);
             }))
             .child(
@@ -1803,7 +1806,7 @@ fn terminal_text_style(theme: AppTheme, window: &Window, cx: &mut gpui::App) -> 
     )
     .into();
     style.font_style = gpui::FontStyle::Normal;
-    style.color = terminal_default_foreground(theme).into_color();
+    style.color = terminal_default_foreground(theme).into();
     style.white_space = gpui::WhiteSpace::Nowrap;
     style.text_overflow = None;
     style
@@ -1906,10 +1909,11 @@ pub(super) fn trim_terminal_copy(text: &str) -> String {
 }
 
 fn terminal_scroll_wheel_delta(
-    event: &gpui::ScrollWheelEvent,
+    event: &gpui::ScrollEvent,
     line_height: Pixels,
+    page: gpui::Size<Pixels>,
 ) -> Option<(Pixels, usize)> {
-    let delta = event.delta.pixel_delta(line_height).y;
+    let delta = event.delta.pixel_delta(line_height, page).y;
     if delta.abs() < px(1.0) {
         return None;
     }

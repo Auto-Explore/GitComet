@@ -88,7 +88,7 @@ fn assert_scroll_hover_clears(cx: &mut gpui::TestAppContext, worktree: bool) {
     assert!(!highlighted(cx));
     cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
     assert!(highlighted(cx));
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: at,
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), -row.size.height * 30.0)),
         ..Default::default()

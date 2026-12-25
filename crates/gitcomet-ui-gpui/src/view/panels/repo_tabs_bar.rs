@@ -184,7 +184,7 @@ fn repo_tab_text_width(label: SharedString, can_emphasize: bool, window: &mut Wi
     }
     window
         .text_system()
-        .shape_line(label, px(REPO_TAB_FONT_SIZE_PX), &[run])
+        .shape_line(label, px(REPO_TAB_FONT_SIZE_PX), &[run], None)
         .width
 }
 
@@ -324,7 +324,6 @@ impl RepoTabSlide {
             let viewport = self.scroll.viewport();
             let left = group.content_left(&self.scroll);
             paint.clip = Some(gpui::ContentMask {
-                fade_out: Default::default(),
                 bounds: Bounds::new(
                     point(left, viewport.top()),
                     gpui::size((viewport.right() - left).max(px(0.0)), viewport.size.height),
@@ -332,14 +331,6 @@ impl RepoTabSlide {
             });
         }
         paint
-    }
-}
-
-impl IntoElement for RepoTabSlide {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 
@@ -433,7 +424,13 @@ impl Element for RepoTabSlide {
             },
         );
 
-        let paint = self.group_layout(bounds, &mut offset_x);
+        let mut paint = self.group_layout(bounds, &mut offset_x);
+        if self.drag.is_some() {
+            // A deferred element leaves the strip's own mask behind.
+            paint.clip = Some(gpui::ContentMask {
+                bounds: self.scroll.viewport(),
+            });
+        }
         window.with_content_mask(paint.clip, |window| {
             window.with_element_offset(point(offset_x, px(0.0)), |window| {
                 child.prepaint(window, cx);
@@ -452,14 +449,12 @@ impl Element for RepoTabSlide {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if let Some(band) = prepaint.band {
-            window.paint_quad(
-                gpui::PaintQuad::new(band)
-                    .background(self.band)
-                    .corner_radii(px(5.0)),
-            );
-        }
-        window.with_content_mask(prepaint.clip, |window| child.paint(window, cx));
+        window.with_content_mask(prepaint.clip, |window| {
+            if let Some(band) = prepaint.band {
+                window.paint_quad(gpui::fill(band, self.band).corner_radii(px(5.0)));
+            }
+            child.paint(window, cx);
+        });
     }
 }
 
@@ -1730,7 +1725,7 @@ impl RepoTabsBarView {
                     .when(menu_open, |header| {
                         header.bg(theme.colors.interaction.hover_background)
                     })
-                    .group_hover_style("repo_tab_header", move |header| {
+                    .group_hover("repo_tab_header", move |header| {
                         header.bg(theme.colors.interaction.hover_background)
                     })
                     .text_color(theme.colors.foreground.primary)
@@ -1903,12 +1898,7 @@ impl RepoTabsBarView {
                     .is_some_and(|paths| !paths.paths().is_empty())
             })
             .on_drop(
-                cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
-                    if let Some(transfer) = window.take_file_drop() {
-                        transfer
-                            .completion
-                            .complete(Some(gpui::FileTransferOperation::Copy));
-                    }
+                cx.listener(|this, paths: &gpui::ExternalPaths, _window, cx| {
                     this.set_external_folder_drag_active(false, cx);
                     let paths = paths.clone();
                     let _ = this.root_view.update(cx, |root, cx| {
@@ -1993,13 +1983,7 @@ impl RepoTabsBarView {
             drag,
         };
         if drag.is_some() {
-            gpui::deferred(slide)
-                .priority(1)
-                .content_mask(gpui::ContentMask {
-                    fade_out: Default::default(),
-                    bounds: self.tab_scroll.viewport(),
-                })
-                .into_any_element()
+            gpui::deferred(slide).priority(1).into_any_element()
         } else {
             slide.into_any_element()
         }

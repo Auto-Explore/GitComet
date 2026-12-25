@@ -182,17 +182,11 @@ gix-quote = "0.10.2"
 gix-validate = "0.13.2"
 hmac = "0.13.0"
 glob = "0.3.4"
-gpui = { package = "gpui-ce", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }
-gpui_platform = { package = "gpui_ce_platform", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c", features = ["font-kit"] }
-gpui_wgpu = { package = "gpui_ce_wgpu", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }
-gpui_parley = { package = "gpui_ce_parley", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c", default-features = false }
-# The portable glyph rasterizer the kit's test text backend paints with.
-gpui_render = { package = "gpui_ce_render", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c", features = ["swash"] }
-gpui_shared_string = { package = "gpui_ce_shared_string", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }
-gpui_sum_tree = { package = "gpui_ce_sum_tree", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }
-# Already in the graph through gpui_platform; the app builds the Windows
-# platform itself to opt out of accessibility.
-gpui_windows = { package = "gpui_ce_windows", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "9b5c8f975d1888f4d4c343af726f7a463d027bba" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "9b5c8f975d1888f4d4c343af726f7a463d027bba", features = ["font-kit", "wayland", "x11"] }
+gpui_renderer_wgpu = { git = "https://github.com/zed-industries/gpui", rev = "9b5c8f975d1888f4d4c343af726f7a463d027bba" }
+gpui_shared_string = { git = "https://github.com/zed-industries/gpui", rev = "9b5c8f975d1888f4d4c343af726f7a463d027bba" }
+gpui_sum_tree = { git = "https://github.com/zed-industries/gpui", rev = "9b5c8f975d1888f4d4c343af726f7a463d027bba" }
 hashbrown = "0.17.2"
 http = "1.6.0"
 image = "0.25.10"
@@ -442,10 +436,10 @@ debug = "line-tables-only"
 
 # Keep application code quick to rebuild while optimizing the layout/render
 # dependencies. Windows measurements and reproduction: scripts/profiling/README.md.
-[profile.dev.package.gpui-ce]
+[profile.dev.package.gpui]
 opt-level = 2
 
-[profile.dev.package.gpui_ce_windows]
+[profile.dev.package.gpui_platform_windows]
 opt-level = 2
 
 [profile.dev.package.taffy]
@@ -499,10 +493,10 @@ debug = 0
 [profile.ci-test.package.gitcomet-ui-gpui]
 opt-level = 0
 
-[profile.ci-test.package.gpui-ce]
+[profile.ci-test.package.gpui]
 opt-level = 1
 
-[profile.ci-test.package.gpui_ce_windows]
+[profile.ci-test.package.gpui_platform_windows]
 opt-level = 1
 
 [profile.ci-test.package.taffy]

@@ -309,11 +309,11 @@ impl DiagramCache {
 pub(super) struct AppDiagramCache(pub(super) Arc<DiagramCache>);
 gitcomet_ui_kit::global_state!(AppDiagramCache);
 pub(super) fn cache(cx: &mut App) -> Arc<DiagramCache> {
-    if cx.try_read_global::<AppDiagramCache>().is_none() {
+    if cx.try_global::<AppDiagramCache>().is_none() {
         gitcomet_ui_kit::globals::set(cx, AppDiagramCache(Arc::new(DiagramCache::default())));
     }
     let cache = cx
-        .try_read_global::<AppDiagramCache>()
+        .try_global::<AppDiagramCache>()
         .expect("AppDiagramCache global")
         .0
         .clone();

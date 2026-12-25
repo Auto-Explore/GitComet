@@ -1,5 +1,5 @@
 use super::*;
-use gpui::context::AppContextEntity as _;
+use gpui::AppContext as _;
 
 #[test]
 fn selected_gpu_specs_cover_hardware_software_missing_and_partial() {
@@ -96,7 +96,7 @@ fn refresh_keeps_each_live_window_and_removes_closed_windows(cx: &mut gpui::Test
     cx.update(|window, cx| {
         refresh_current(window, cx);
         assert_eq!(
-            cx.try_read_global::<Environment>()
+            cx.try_global::<Environment>()
                 .expect("Environment global")
                 .0
                 .graphics
@@ -110,7 +110,7 @@ fn refresh_keeps_each_live_window_and_removes_closed_windows(cx: &mut gpui::Test
     cx.run_until_parked();
     cx.update(|_, cx| {
         assert_eq!(
-            cx.try_read_global::<Environment>()
+            cx.try_global::<Environment>()
                 .expect("Environment global")
                 .0
                 .graphics

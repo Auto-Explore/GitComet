@@ -922,7 +922,7 @@ fn authentication_prompt_focuses_first_input_before_typing(cx: &mut gpui::TestAp
     for kind in AUTH_PROMPT_KINDS {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = GitCometView::open_test_window(cx, store, events);
-        cx.update(|window, _app| window.activate());
+        cx.update(|window, _app| window.activate_window());
         cx.run_until_parked();
 
         apply_notification_snapshot(cx, &view, &auth_pull_state(kind));
@@ -959,7 +959,7 @@ fn authentication_prompt_tabs_between_its_fields_and_buttons(cx: &mut gpui::Test
         let (view, cx) = GitCometView::open_test_window(cx, store, events);
         cx.update(|window, app| {
             crate::app::bind_text_input_keys_for_test(app);
-            window.activate();
+            window.activate_window();
         });
         cx.run_until_parked();
         let mut state = auth_pull_state(kind);
@@ -1047,7 +1047,7 @@ fn authentication_prompt_preserves_user_focus_on_redraw_and_unrelated_snapshot(
     for kind in AUTH_PROMPT_KINDS {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = GitCometView::open_test_window(cx, store, events);
-        cx.update(|window, _app| window.activate());
+        cx.update(|window, _app| window.activate_window());
         cx.run_until_parked();
         let mut state = auth_pull_state(kind);
         apply_notification_snapshot(cx, &view, &state);
@@ -1088,7 +1088,7 @@ fn validating_authentication_prompt_preserves_focus_and_rejection_refocuses_inpu
     for kind in AUTH_PROMPT_KINDS {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = GitCometView::open_test_window(cx, store, events);
-        cx.update(|window, _app| window.activate());
+        cx.update(|window, _app| window.activate_window());
         cx.run_until_parked();
         let mut state = auth_pull_state(kind);
         let mut prompt = state.auth_prompt.take().unwrap();
@@ -1144,7 +1144,7 @@ fn dismissed_authentication_prompt_returns_focus_it_took(cx: &mut gpui::TestAppC
     for kind in AUTH_PROMPT_KINDS {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = GitCometView::open_test_window(cx, store, events);
-        cx.update(|window, _app| window.activate());
+        cx.update(|window, _app| window.activate_window());
         cx.run_until_parked();
         let mut state = auth_pull_state(kind);
         let prompt = state.auth_prompt.take();

@@ -225,7 +225,12 @@ fn file_row_interactions_support_translucent_canvases() {
     for base_theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
         for alpha in [0.0, 0.5, 1.0] {
             let mut theme = base_theme;
-            theme.colors.surface.canvas = gpui::Rgba::new(0.2, 0.4, 0.6, alpha);
+            theme.colors.surface.canvas = gpui::Rgba {
+                r: 0.2,
+                g: 0.4,
+                b: 0.6,
+                a: alpha,
+            };
             let canvas = composite_over(
                 base_theme.colors.surface.canvas,
                 theme.colors.surface.canvas,

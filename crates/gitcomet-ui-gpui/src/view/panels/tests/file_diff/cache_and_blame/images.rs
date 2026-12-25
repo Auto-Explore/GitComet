@@ -623,7 +623,7 @@ fn image_preview_controls_and_wheel_take_precedence_over_window_zoom(
         crate::ui_scale::current(app).percent
     });
     draw_and_drain_test_window(cx);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: bounds.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(60.0))),
         modifiers: gpui::Modifiers {
@@ -637,7 +637,7 @@ fn image_preview_controls_and_wheel_take_precedence_over_window_zoom(
         let pane = view.read(app).diff_renderer.read(app);
         assert_eq!(pane.image_preview_group.read(app).zoom_label(), "125%");
     });
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: gpui::point(px(5.0), px(5.0)),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(60.0))),
         modifiers: gpui::Modifiers {

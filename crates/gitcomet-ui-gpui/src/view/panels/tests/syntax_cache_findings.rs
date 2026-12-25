@@ -5,7 +5,6 @@ use crate::view::panes::diff::diff_cache::PREPARED_SYNTAX_DOCUMENT_CACHE_MAX_ENT
 use crate::view::panes::diff::input::DiffPaneInput;
 use gitcomet_core::domain::{Diff, DiffArea, FileDiffText, FileDiffTextSource, FileStatusKind};
 use gitcomet_state::model::{Loadable, RepoId};
-use palette::IntoColor;
 use std::path::{Path, PathBuf};
 
 pub(super) type View = gpui::Entity<super::super::GitCometView>;
@@ -169,7 +168,7 @@ fn comment_continuation_coloured(
         rows::clear_diff_paint_log_for_tests();
         let _ = window.draw(app);
         let pane = view.read(app).diff_renderer.read(app);
-        let comment: Option<gpui::Hsla> = Some(pane.theme.syntax.comment.into_color());
+        let comment: Option<gpui::Hsla> = Some(pane.theme.syntax.comment.into());
         let records = rows::diff_paint_log_for_tests();
         let side = |region: DiffTextRegion| {
             let continuation: Vec<_> = records

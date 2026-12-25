@@ -381,7 +381,7 @@ fn dragging_stays_within_the_scrollbar_range() {
 #[test]
 fn a_plain_wheel_pans_where_the_diagram_overflows() {
     use gitcomet_ui_kit::ScrollbarAxis::{Horizontal, Vertical};
-    let wheel = |dx: f32, dy: f32, shift: bool| gpui::ScrollWheelEvent {
+    let wheel = |dx: f32, dy: f32, shift: bool| gpui::ScrollEvent {
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(dx), px(dy))),
         modifiers: gpui::Modifiers {
             shift,
@@ -414,7 +414,7 @@ fn a_plain_wheel_pans_where_the_diagram_overflows() {
     );
     assert_eq!(view.scrolled(Vertical), 0.0);
     assert!(!view.wheel_pan(
-        &gpui::ScrollWheelEvent {
+        &gpui::ScrollEvent {
             modifiers: gpui::Modifiers {
                 control: true,
                 ..Default::default()
@@ -553,7 +553,7 @@ fn wheel_scrolls_the_document_and_drag_capture_survives_outside_release(
 ) {
     let (view, state, cx) = open_interaction_harness(cx);
     let bounds = cx.debug_bounds("diagram_viewport").unwrap();
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: bounds.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-60.0))),
         modifiers: Default::default(),
@@ -595,7 +595,7 @@ fn smooth_ctrl_scroll_steps_the_diagram_zoom_once_per_40_px(cx: &mut gpui::TestA
     let (_view, state, cx) = open_interaction_harness(cx);
     let center = cx.debug_bounds("diagram_viewport").unwrap().center();
     let wheel = |cx: &mut gpui::VisualTestContext, dy: f32| {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: center,
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(dy))),
             modifiers: gpui::Modifiers {
@@ -658,7 +658,7 @@ fn a_zoomed_pane_requests_only_the_rows_inside_it(cx: &mut gpui::TestAppContext)
     gitcomet_ui_kit::test_support::redraw(cx);
     let center = cx.debug_bounds("diagram_viewport").unwrap().center();
     for _ in 0..4 {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: center,
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(40.0))),
             modifiers: gpui::Modifiers {
@@ -716,7 +716,7 @@ fn ctrl_scroll_keeps_the_point_under_the_pointer(cx: &mut gpui::TestAppContext) 
         })
     };
     let before = under_pointer(cx);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: pointer,
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(40.0))),
         modifiers: gpui::Modifiers {
@@ -798,7 +798,7 @@ fn side_by_side_diagrams_settle_on_a_large_screen(cx: &mut gpui::TestAppContext)
     cx.simulate_resize(gpui::size(px(2560.0), px(1440.0)));
     let rasterized = |cx: &mut gpui::VisualTestContext| {
         cx.update(|_, app| {
-            app.try_read_global::<AppDiagramCache>()
+            app.try_global::<AppDiagramCache>()
                 .expect("AppDiagramCache global")
                 .0
                 .rasterizations
@@ -896,7 +896,7 @@ fn a_sideways_swipe_pans_a_wide_diagram(cx: &mut gpui::TestAppContext) {
     }
     let center = cx.debug_bounds("diagram_viewport").unwrap().center();
     cx.simulate_mouse_move(center, None, gpui::Modifiers::default());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: center,
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(-120.0), px(0.0))),
         modifiers: gpui::Modifiers::default(),
@@ -1101,17 +1101,16 @@ fn embedded_diagram_uses_preview_code_and_markdown_source_fallback(cx: &mut gpui
             });
             cx.run_until_parked();
             let ready = cx.update(|_, app| {
-                app.try_read_global::<AppDiagramCache>()
-                    .is_some_and(|cache| {
-                        cache
-                            .0
-                            .inner
-                            .lock()
-                            .unwrap()
-                            .entries
-                            .peek(&DiagramKey::new(DiagramKind::Mermaid, source.clone()))
-                            .is_some_and(|result| result.is_ok() == success)
-                    })
+                app.try_global::<AppDiagramCache>().is_some_and(|cache| {
+                    cache
+                        .0
+                        .inner
+                        .lock()
+                        .unwrap()
+                        .entries
+                        .peek(&DiagramKey::new(DiagramKind::Mermaid, source.clone()))
+                        .is_some_and(|result| result.is_ok() == success)
+                })
             });
             if ready && cx.debug_bounds("diagram_loading").is_none() {
                 cx.update(|window, app| {
@@ -1130,7 +1129,7 @@ fn embedded_diagram_uses_preview_code_and_markdown_source_fallback(cx: &mut gpui
     wait(cx, source.clone(), true);
     let bounds = cx.debug_bounds("diagram_viewport").unwrap();
     let facts = cx.update(|_, app| {
-        app.try_read_global::<AppDiagramCache>()
+        app.try_global::<AppDiagramCache>()
             .expect("AppDiagramCache global")
             .0
             .scene_facts(&DiagramKey::new(DiagramKind::Mermaid, source.clone()))
@@ -1146,7 +1145,7 @@ fn embedded_diagram_uses_preview_code_and_markdown_source_fallback(cx: &mut gpui
     assert_eq!(f32::from(bounds.size.height), full_height(scene_height));
     assert!(f32::from(bounds.size.height) < COLLAPSED_HEIGHT);
     assert!(cx.debug_bounds("diagram_block_height_toggle").is_none());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: bounds.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(60.0))),
         modifiers: gpui::Modifiers {
@@ -1163,7 +1162,7 @@ fn embedded_diagram_uses_preview_code_and_markdown_source_fallback(cx: &mut gpui
         cx.run_until_parked();
         let ready = cx.update(|_, app| {
             let cache = &app
-                .try_read_global::<AppDiagramCache>()
+                .try_global::<AppDiagramCache>()
                 .expect("AppDiagramCache global")
                 .0;
             assert_eq!(cache.preparations.load(Ordering::Relaxed), 1);

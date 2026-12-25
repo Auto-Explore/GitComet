@@ -116,7 +116,7 @@ fn workspace_tab_groups_can_be_renamed_and_reset_without_changing_shared_names(
     let mut settings = gpui::VisualTestContext::from_window(*handle.deref(), cx);
     settings.simulate_resize(size(px(SETTINGS_WINDOW_MIN_WIDTH_PX), px(1400.)));
     settings.update(|window, app| {
-        window.activate();
+        window.activate_window();
         let _ = window.draw(app);
     });
     let click = |settings: &mut gpui::VisualTestContext, selector| {
@@ -200,7 +200,7 @@ fn saved_tab_group_names_remain_editable_after_the_last_checkout_closes(
     let (view, cx) = cx.add_window_view(SettingsWindowView::new);
     cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.)));
     view.update_in(cx, |view, window, cx| {
-        window.activate();
+        window.activate_window();
         view.select_category(SettingsCategory::Workspaces, cx);
         view.select_workspace(id, cx);
     });

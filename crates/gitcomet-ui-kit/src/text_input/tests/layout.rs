@@ -151,7 +151,7 @@ fn final_cr_without_lf_matches_crlf_selection_geometry(cx: &mut gpui::TestAppCon
         // Activation is delivered asynchronously by the test platform; finish
         // that lifecycle before asking the platform input handler to edit.
         cx.update(|window, app| {
-            window.activate();
+            window.activate_window();
             input.update(app, |input, cx| input.set_text("final\r", cx));
         });
         cx.run_until_parked();
@@ -1089,11 +1089,11 @@ fn focused_truncated_line_hit_testing_snaps_both_ellipsis_segments_to_hidden_bou
         let runs_five = vec![style.clone().to_run("…aaaaa…".len())];
         let width_four = window
             .text_system()
-            .shape_line("…aaaa…".into(), font_size, &runs_four)
+            .shape_line("…aaaa…".into(), font_size, &runs_four, None)
             .width;
         let width_five = window
             .text_system()
-            .shape_line("…aaaaa…".into(), font_size, &runs_five)
+            .shape_line("…aaaaa…".into(), font_size, &runs_five, None)
             .width;
         let max_width = width_four + (width_five - width_four) / 2.0;
 

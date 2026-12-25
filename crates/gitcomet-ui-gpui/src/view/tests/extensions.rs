@@ -349,13 +349,13 @@ async fn hosts_restart_into_the_executable_an_extension_names(cx: &mut gpui::Tes
     cx.run_until_parked();
     cx.update(|_, app| {
         assert!(
-            !app.try_read_global::<crate::app::PendingRestart>()
+            !app.try_global::<crate::app::PendingRestart>()
                 .is_some_and(crate::app::PendingRestart::is_pending),
             "a refused restart asks for nothing"
         );
         host.request_restart(installed.clone(), app).unwrap();
         assert!(
-            !app.try_read_global::<crate::app::PendingRestart>()
+            !app.try_global::<crate::app::PendingRestart>()
                 .is_some_and(crate::app::PendingRestart::is_pending),
             "nothing quits inside the calling update"
         );
@@ -705,7 +705,7 @@ fn commands_reach_the_palette_key_bindings_and_menus(cx: &mut gpui::TestAppConte
         view.update(app, |this, cx| {
             test_support::push_test_state(this, state_with_repo(RepoId(1), &repo), cx)
         });
-        window.activate();
+        window.activate_window();
     });
     test_support::redraw(cx);
 

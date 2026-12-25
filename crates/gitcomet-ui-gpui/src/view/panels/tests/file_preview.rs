@@ -1,5 +1,4 @@
 use super::*;
-use palette::IntoColor;
 
 #[gpui::test]
 fn worktree_preview_ready_rows_preserve_trailing_empty_line(cx: &mut gpui::TestAppContext) {
@@ -1443,7 +1442,7 @@ fn untracked_json_file_preview_keeps_underscored_string_value_highlighted(
         &view,
         "JSON preview string value syntax render",
         |pane| {
-            let string_color = pane.theme.syntax.string.into_color();
+            let string_color = pane.theme.syntax.string.into();
             pane.is_file_preview_active()
                 && pane.worktree_preview_path.as_ref() == Some(&preview_abs_path)
                 && pane.worktree_preview_syntax_language == Some(rows::DiffSyntaxLanguage::Json)
@@ -2646,7 +2645,7 @@ fn large_file_preview_renders_plain_text_then_upgrades_after_background_syntax(
                         styled.highlights.iter().any(|(range, style)| {
                             range.start == 0
                                 && range.end == comment_line.len()
-                                && style.color == Some(pane.theme.syntax.comment.into_color())
+                                && style.color == Some(pane.theme.syntax.comment.into())
                         })
                     })
         },
@@ -2676,7 +2675,7 @@ fn large_file_preview_renders_plain_text_then_upgrades_after_background_syntax(
             styled.highlights.iter().any(|(range, style)| {
                 range.start == 0
                     && range.end == comment_line.len()
-                    && style.color == Some(pane.theme.syntax.comment.into_color())
+                    && style.color == Some(pane.theme.syntax.comment.into())
             }),
             "multiline comment row should upgrade to comment highlighting after background parsing"
         );
@@ -2977,8 +2976,8 @@ fn file_preview_search_marks_the_current_match_differently_from_the_rest(
     let (plain_wash, current_wash) = cx.update(|_window, app| {
         let theme = view.read(app).diff_renderer.read(app).theme;
         (
-            theme.colors.editor.search_match_background.into_color(),
-            theme.colors.editor.selection_background.into_color(),
+            theme.colors.editor.search_match_background.into(),
+            theme.colors.editor.selection_background.into(),
         )
     });
 
@@ -3643,7 +3642,7 @@ fn preview_rows_coloured_unlike_a_fresh_parse(pane: &DiffRenderer, text: &str) -
 }
 
 fn assert_preview_coloured_as_after_insert(pane: &DiffRenderer) {
-    let comment = pane.theme.syntax.comment.into_color();
+    let comment = pane.theme.syntax.comment.into();
     let row_14 = pane
         .worktree_preview_segments_cache_get(13)
         .expect("row 14 should be painted");

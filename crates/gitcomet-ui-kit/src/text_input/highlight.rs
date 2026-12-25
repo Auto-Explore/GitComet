@@ -337,7 +337,7 @@ pub(super) fn text_run_for_style(
         underline = style.underline;
         strikethrough = style.strikethrough;
         if let Some(fade_out) = style.fade_out {
-            color.alpha *= (1.0 - fade_out).clamp(0.0, 1.0);
+            color.a *= (1.0 - fade_out).clamp(0.0, 1.0);
         }
     }
 
@@ -348,7 +348,6 @@ pub(super) fn text_run_for_style(
         background_color,
         underline,
         strikethrough,
-        letter_spacing: None,
     }
 }
 

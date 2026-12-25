@@ -13,7 +13,7 @@ fn automatic_fetch_blur_repaints_validation_without_another_input_event(
         settings.commit_auto_fetch_interval(cx);
     });
     settings.update_in(cx, |settings, window, cx| {
-        window.activate();
+        window.activate_window();
         window.focus(
             &settings.auto_fetch_interval_input.read(cx).focus_handle(),
             cx,
@@ -92,7 +92,7 @@ fn automatic_fetch_interval_commits_on_enter_or_blur_and_rejects_invalid_values(
         .expect("edit interval");
     settings_cx.run_until_parked();
     settings_cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         let _ = window.draw(app);
     });
     settings

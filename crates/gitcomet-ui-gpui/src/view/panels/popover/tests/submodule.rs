@@ -37,7 +37,7 @@ fn backing_out_of_submodule_trust_restores_the_add_form(cx: &mut gpui::TestAppCo
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         view.update(app, |this, cx| {
             crate::view::test_support::push_test_state(this, state, cx);
         });
@@ -379,7 +379,7 @@ fn a_push_stopped_for_unpushed_submodules_opens_its_prompt(cx: &mut gpui::TestAp
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         view.update(app, |this, cx| {
             crate::view::test_support::push_test_state(this, state, cx);
         });
@@ -441,7 +441,7 @@ fn a_discard_stopped_by_the_submodule_guard_opens_its_prompt(cx: &mut gpui::Test
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         view.update(app, |this, cx| {
             crate::view::test_support::push_test_state(this, state, cx);
         });
@@ -535,7 +535,7 @@ fn the_checkout_prompt_buttons_fit_its_dialog_at_double_zoom(cx: &mut gpui::Test
             ..AppState::test_default()
         });
         cx.update(|window, app| {
-            window.activate();
+            window.activate_window();
             view.update(app, |this, cx| {
                 crate::view::test_support::push_test_state(this, state, cx);
             });

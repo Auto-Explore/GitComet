@@ -109,7 +109,7 @@ impl SegmentedMeasure {
                 let run = self.style.to_run(segment.label.len());
                 let label = window
                     .text_system()
-                    .shape_line(segment.label.clone(), font_size, &[run])
+                    .shape_line(segment.label.clone(), font_size, &[run], None)
                     .width
                     .ceil();
                 let collapsible = !segment.selected && segment.icon;
@@ -212,7 +212,6 @@ impl SegmentedControl {
             style.font_features = font.features.clone();
             style.font_fallbacks = font.fallbacks.clone();
             style.font_weight = font.weight;
-            style.font_width = font.width;
             style.font_style = font.style;
         }
         SegmentedMeasure {

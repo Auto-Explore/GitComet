@@ -191,7 +191,7 @@ impl HistoryView {
             )
             .h_full()
             .track_scroll(&self.history_scroll)
-            .on_scroll_wheel(cx.listener(Self::history_wheel));
+            .on_scroll(cx.listener(Self::history_wheel));
             let list = restrict_scroll_to_vertical_axis(list);
             div()
                 .id("history_main_scroll_container")
@@ -1197,7 +1197,6 @@ impl HistoryView {
             div()
                 .id(id)
                 .debug_selector(move || id.to_string())
-                .group(id)
                 .absolute()
                 .w(handle_w)
                 .top_0()
@@ -1206,7 +1205,6 @@ impl HistoryView {
                 .child(components::resize_grip(
                     theme,
                     ui_scale_percent,
-                    id,
                     components::ResizeGripAxis::Vertical,
                     dragging,
                     Some(theme.colors.stroke.subtle),

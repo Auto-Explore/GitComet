@@ -673,7 +673,7 @@ fn the_editor_chord_in_a_focused_file_opens_the_panes_editor(cx: &mut gpui::Test
     cx.update(|window, app| {
         let section = renderers_of(&view, app)[1].clone();
         for chord in ["ctrl-e", "cmd-e"] {
-            let key = gpui::Keystroke::parse(chord).unwrap();
+            let key = gitcomet_ui_kit::modifiers::parse_keystroke(chord).unwrap();
             let handled = section.update(app, |pane, cx| {
                 pane.extension_editor_available = true;
                 pane.handle_diff_shortcut(&key, window, cx)

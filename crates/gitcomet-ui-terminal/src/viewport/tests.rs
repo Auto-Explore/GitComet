@@ -936,7 +936,7 @@ fn a_window_theme_change_rebuilds_the_cached_layout_and_rows(cx: &mut gpui::Test
             })
         });
         let palette = TerminalAnsiPalette::from_theme(theme);
-        let text: gpui::Hsla = palette.foreground.into_color();
+        let text: gpui::Hsla = palette.foreground.into();
         assert_eq!(paint(cx), (palette.background, text));
     }
 }

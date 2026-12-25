@@ -9,7 +9,7 @@ impl SettingsWindowView {
         theme: AppTheme,
         cx: &mut gpui::Context<Self>,
     ) -> Stateful<gpui::Div> {
-        let Some(session) = cx.try_read_global::<RendererSession>().cloned() else {
+        let Some(session) = cx.try_global::<RendererSession>().cloned() else {
             return card;
         };
         let state = session.0.borrow();
@@ -94,7 +94,7 @@ impl SettingsWindowView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(session) = cx.try_read_global::<RendererSession>().cloned() else {
+        let Some(session) = cx.try_global::<RendererSession>().cloned() else {
             return;
         };
         {

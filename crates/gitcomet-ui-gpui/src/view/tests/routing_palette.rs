@@ -13,7 +13,9 @@ fn status_section_shortcuts_leave_modified_app_and_text_chords_alone() {
         "delete",
     ] {
         assert!(
-            is_status_section_shortcut(&gpui::Keystroke::parse(chord).unwrap()),
+            is_status_section_shortcut(
+                &gitcomet_ui_kit::modifiers::parse_keystroke(chord).unwrap()
+            ),
             "{chord}"
         );
     }
@@ -30,7 +32,9 @@ fn status_section_shortcuts_leave_modified_app_and_text_chords_alone() {
         "secondary-f",
     ] {
         assert!(
-            !is_status_section_shortcut(&gpui::Keystroke::parse(chord).unwrap()),
+            !is_status_section_shortcut(
+                &gitcomet_ui_kit::modifiers::parse_keystroke(chord).unwrap()
+            ),
             "{chord}"
         );
     }
@@ -54,8 +58,10 @@ fn backspace_removes_only_on_macos() {
 
 #[test]
 fn recent_repository_shortcut_is_not_a_diff_select_all_candidate() {
-    let recent = gpui::Keystroke::parse("secondary-shift-a").expect("valid shortcut");
-    let select_all = gpui::Keystroke::parse("secondary-a").expect("valid shortcut");
+    let recent =
+        gitcomet_ui_kit::modifiers::parse_keystroke("secondary-shift-a").expect("valid shortcut");
+    let select_all =
+        gitcomet_ui_kit::modifiers::parse_keystroke("secondary-a").expect("valid shortcut");
 
     assert!(
         !is_diff_shortcut_candidate(&recent),
@@ -721,7 +727,7 @@ fn composed_characters_take_priority_over_repository_shortcuts(cx: &mut gpui::Te
         });
     });
     // Windows sends AltGr+B as Ctrl+Alt+B carrying the character it typed.
-    let mut altgr = gpui::Keystroke::parse("secondary-alt-b").unwrap();
+    let mut altgr = gitcomet_ui_kit::modifiers::parse_keystroke("secondary-alt-b").unwrap();
     altgr.key_char = Some("β".into());
     let press_altgr = |cx: &mut gpui::VisualTestContext| {
         cx.simulate_event(gpui::KeyDownEvent {
@@ -877,7 +883,7 @@ fn shortcut_dialog_only_mounts_rows_near_the_viewport(cx: &mut gpui::TestAppCont
         "mounted {mounted} shortcut rows for one viewport"
     );
     let first_row = cx.debug_bounds("shortcut_help_row_1").unwrap();
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: first_row.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-20_000.0))),
         ..Default::default()
@@ -897,7 +903,7 @@ fn shortcut_dialog_only_mounts_rows_near_the_viewport(cx: &mut gpui::TestAppCont
     let dialog = cx.debug_bounds("keyboard_shortcuts_dialog").unwrap();
     let position = point(dialog.right() - px(80.0), dialog.center().y);
     for delta in [20_000.0, -20_000.0] {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position,
             delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(delta))),
             ..Default::default()
@@ -1484,7 +1490,7 @@ fn focused_mergetool_keeps_titlebar_actions_without_repo_tabs_or_command_palette
 fn window_deactivation_clears_live_pointer_feedback(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (_view, cx) = GitCometView::open_test_window(cx, store, events);
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     test_support::redraw(cx);
     cx.simulate_mouse_down(
         point(px(300.0), px(300.0)),

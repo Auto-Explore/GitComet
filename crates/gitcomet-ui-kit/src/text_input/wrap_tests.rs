@@ -126,7 +126,7 @@ fn typing_fifty_edits_in_a_four_mib_document_keeps_snapshots_lazy(cx: &mut gpui:
 
 impl WrappedInputView {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        window.activate();
+        window.activate_window();
         let scroll = ScrollHandle::new();
         let input = cx.new(|cx| {
             let mut input = TextInput::new(
@@ -1178,7 +1178,7 @@ fn mount_cached_gutter(
 ) {
     crate::test_support::use_real_text_backend(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         let input = cx.new(|cx| {
             TextInput::new(
                 TextInputOptions {

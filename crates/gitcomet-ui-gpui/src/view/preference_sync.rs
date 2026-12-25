@@ -7,7 +7,7 @@ struct TabGrouping(bool);
 gitcomet_ui_kit::global_state!(TabGrouping);
 
 pub(super) fn current_tab_grouping(cx: &App) -> Option<bool> {
-    cx.try_read_global::<TabGrouping>().map(|setting| setting.0)
+    cx.try_global::<TabGrouping>().map(|setting| setting.0)
 }
 
 pub(super) fn publish_tab_grouping(enabled: bool, cx: &mut App) {
@@ -1329,7 +1329,7 @@ impl GitCometView {
             }
             PreferenceChange::GroupWorktreeTabs => {
                 let enabled = cx
-                    .try_read_global::<TabGrouping>()
+                    .try_global::<TabGrouping>()
                     .expect("TabGrouping global")
                     .0;
                 self.update_ui_preferences(cx, move |preferences| {

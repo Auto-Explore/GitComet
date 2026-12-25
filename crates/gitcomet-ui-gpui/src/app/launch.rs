@@ -3,6 +3,9 @@
 use super::readiness::{ReadyCallback, StartupReadiness};
 use super::*;
 use crate::launch_guard::FatalPanicObserver;
+use gitcomet_core::startup_exit::StartupExitReason;
+use std::cell::Cell;
+use std::rc::Rc;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FocusedMergetoolConfig {
@@ -82,7 +85,7 @@ gitcomet_ui_kit::global_state!(GitCometBackendGlobal);
 pub(crate) fn repository_settings(
     cx: &App,
 ) -> Option<gitcomet_state::store::repository_settings::RepositorySettings> {
-    let backend = &cx.try_read_global::<GitCometBackendGlobal>()?.0;
+    let backend = &cx.try_global::<GitCometBackendGlobal>()?.0;
     Some(gitcomet_state::store::repository_settings::RepositorySettings::shared(backend.clone()))
 }
 
@@ -584,7 +587,10 @@ pub(super) fn run_windowed_app(
     let http_stage = gitcomet_core::startup_trace::span("http_client");
     let application = application
         .with_assets(GitCometAssets::with_extensions(extensions.assets()))
-        .with_http_client(crate::http::client());
+        .with_http_client(crate::http::client())
+        // The handler below quits after the last window. GPUI's own check
+        // would also quit when the next window is still being opened.
+        .with_quit_mode(gpui::QuitMode::Explicit);
     drop(http_stage);
 
     #[cfg(target_os = "macos")]
@@ -602,18 +608,25 @@ pub(super) fn run_windowed_app(
     if launch.view_config.view_mode == GitCometViewMode::Normal {
         let reopen_backend = Arc::clone(&backend);
         application.on_reopen(move |cx: &mut App| {
-            if cx.windows().is_empty() {
+            if cx.windows().is_empty() && !windows_are_opening(cx) {
                 if !reopen_restorable_workspaces(cx) {
                     let reopen_launch = normal_empty_launch_config(None);
-                    open_gitcomet_window(cx, Arc::clone(&reopen_backend), &reopen_launch);
+                    open_gitcomet_window(
+                        cx,
+                        Arc::clone(&reopen_backend),
+                        &reopen_launch,
+                        |_, _| {},
+                    );
                 }
                 cx.activate(true);
             }
         });
     }
 
+    let event_loop_failed = Rc::new(Cell::new(None));
+    let loop_failure = Rc::clone(&event_loop_failed);
     gitcomet_core::startup_trace::mark("event_loop_start");
-    let handle = application.run(move |cx: &mut App| {
+    application.run(move |cx: &mut App| {
         gitcomet_core::startup_trace::mark("event_loop_callback");
         if let Some(exit) = launch.startup_exit.clone() {
             gitcomet_ui_kit::globals::set(cx, gitcomet_extension_api::host::RecoveredExit(exit));
@@ -639,18 +652,20 @@ pub(super) fn run_windowed_app(
         cx.on_app_quit(move |cx| {
             flush_open_workspace_environments(cx);
             crate::workspaces::flush_to_disk(cx);
-            if cx.event_loop_error().is_none()
+            let failure = event_loop_failure(cx);
+            if failure.is_none()
                 && let Some(on_shutdown) = on_shutdown.as_ref()
             {
                 on_shutdown();
             }
+            loop_failure.set(failure);
             async {}
         })
         .detach();
         if quit_when_all_windows_closed {
             cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
-                    cx.quit();
+                if cx.windows().is_empty() && !windows_are_opening(cx) {
+                    quit(cx);
                 }
             })
             .detach();
@@ -687,17 +702,34 @@ pub(super) fn run_windowed_app(
         readiness.watch(cx);
         let resume = move |cx: &mut App| {
             let _stage = gitcomet_core::startup_trace::span("open_initial_windows");
-            open_initial_gitcomet_windows(cx, Arc::clone(&backend), &launch);
-            crate::view::scenario_driver::start_if_requested(cx);
-            cx.activate(true);
-            readiness.observe(cx);
+            open_initial_gitcomet_windows(cx, Arc::clone(&backend), &launch, move |cx| {
+                crate::view::scenario_driver::start_if_requested(cx);
+                cx.activate(true);
+                readiness.observe(cx);
+            });
         };
         run_startup_workflows(cx, launch_is_normal, resume);
     });
-    match handle.event_loop_error() {
-        Some(error) => Err(UiLaunchError::from_event_loop(error)),
+    match event_loop_failed.get() {
+        Some(reason) => Err(UiLaunchError::from_event_loop(reason)),
         None => Ok(()),
     }
+}
+
+/// Why the event loop ended without GitComet quitting. When a display
+/// server goes away, GPUI logs the error and returns as it does after a quit.
+/// macOS and Windows may end an app themselves, so only Linux is judged.
+fn event_loop_failure(cx: &App) -> Option<StartupExitReason> {
+    let quit = cx
+        .try_global::<CleanShutdownTracker>()
+        .is_some_and(|tracker| tracker.requested.load(Ordering::SeqCst));
+    if quit || !cfg!(any(target_os = "linux", target_os = "freebsd")) {
+        return None;
+    }
+    Some(match cx.compositor_name() {
+        "X11" => StartupExitReason::X11EventLoopError,
+        _ => StartupExitReason::WaylandEventLoopError,
+    })
 }
 
 fn run_startup_workflows(
@@ -729,13 +761,15 @@ fn run_startup_workflows(
     next(cx);
 }
 
+/// Opens what a launch starts with, then runs `opened`.
 pub(super) fn open_initial_gitcomet_windows(
     cx: &mut App,
     backend: Arc<dyn GitBackend>,
     launch: &WindowLaunchConfig,
+    opened: impl FnOnce(&mut App) + 'static,
 ) {
     if launch.view_config.view_mode != GitCometViewMode::Normal {
-        open_gitcomet_window(cx, backend, launch);
+        open_gitcomet_window(cx, backend, launch, |_, cx| opened(cx));
         return;
     }
 
@@ -748,6 +782,7 @@ pub(super) fn open_initial_gitcomet_windows(
         backend,
         launch,
         all_workspaces,
+        opened,
     );
 }
 
@@ -759,6 +794,7 @@ pub(super) fn open_initial_gitcomet_windows_after_workspace_initialization(
     backend: Arc<dyn GitBackend>,
     launch: &WindowLaunchConfig,
     all_workspaces: Vec<session::Workspace>,
+    opened: impl FnOnce(&mut App) + 'static,
 ) {
     let mut restorable_workspaces: Vec<_> = all_workspaces
         .into_iter()
@@ -773,67 +809,64 @@ pub(super) fn open_initial_gitcomet_windows_after_workspace_initialization(
     let restored_any_repository = restorable_workspaces
         .iter()
         .any(|workspace| !workspace.repositories.is_empty());
-    let startup_window = if !restored_any_workspace {
-        let mut initial_launch = launch.clone();
-        initial_launch.view_config.workspace = WorkspaceBootstrap::Empty;
-        Some(open_gitcomet_window(
-            cx,
-            Arc::clone(&backend),
-            &initial_launch,
-        ))
-    } else {
-        let startup_crash_report = launch.view_config.startup_crash_report.clone();
-        let final_workspace_index = restorable_workspaces.len().saturating_sub(1);
-        let mut startup_window = None;
-        for (index, workspace) in restorable_workspaces.into_iter().enumerate() {
-            let report = (index == final_workspace_index)
-                .then(|| startup_crash_report.clone())
-                .flatten();
-            let workspace_launch = launch_config_for_workspace(launch, workspace, report);
-            startup_window = Some(open_gitcomet_window(
-                cx,
-                Arc::clone(&backend),
-                &workspace_launch,
-            ));
+    // The most recently active workspace opens last, and becomes the window
+    // that startup continues in.
+    let startup_launch = match restorable_workspaces.pop() {
+        Some(workspace) => launch_config_for_workspace(
+            launch,
+            workspace,
+            launch.view_config.startup_crash_report.clone(),
+        ),
+        None => {
+            let mut initial_launch = launch.clone();
+            initial_launch.view_config.workspace = WorkspaceBootstrap::Empty;
+            initial_launch
         }
-        // Activation is asynchronous on Linux. Keep the last-activated
-        // workspace's handle as the routing target until focus catches up.
-        if let Some(window) = startup_window {
-            activate_gitcomet_window(cx, window.into());
-        }
-        startup_window
     };
-
-    if let Some(path) = requested_repository {
-        handle_browser_open_request_with_window(
-            cx,
-            backend,
-            BrowserOpenRequest {
-                path: Some(path),
-                // With no restored repository, the startup window is the
-                // natural destination even when future forwarded opens are
-                // configured to create new windows.
-                target: if restored_any_repository {
-                    launch.browser_open_target
-                } else {
-                    BrowserOpenTarget::ExistingWindow
-                },
-            },
-            startup_window.map(|window| window.window_id()),
-        );
+    for workspace in restorable_workspaces {
+        let workspace_launch = launch_config_for_workspace(launch, workspace, None);
+        open_gitcomet_window(cx, Arc::clone(&backend), &workspace_launch, |_, _| {});
     }
 
-    run_process_startup_hooks_once(cx, startup_window.map(|window| window.window_id()));
+    let browser_open_target = launch.browser_open_target;
+    let startup_backend = Arc::clone(&backend);
+    open_gitcomet_window(cx, backend, &startup_launch, move |window, cx| {
+        // Activation is asynchronous on Linux. Keep the last-activated
+        // workspace's handle as the routing target until focus catches up.
+        if restored_any_workspace {
+            activate_gitcomet_window(cx, window.into());
+        }
+        if let Some(path) = requested_repository {
+            handle_browser_open_request_with_window(
+                cx,
+                startup_backend,
+                BrowserOpenRequest {
+                    path: Some(path),
+                    // With no restored repository, the startup window is the
+                    // natural destination even when future forwarded opens are
+                    // configured to create new windows.
+                    target: if restored_any_repository {
+                        browser_open_target
+                    } else {
+                        BrowserOpenTarget::ExistingWindow
+                    },
+                },
+                Some(window.window_id()),
+            );
+        }
+        run_process_startup_hooks_once(cx, Some(window.window_id()));
+        opened(cx);
+    });
 }
 
 /// A Dock click with no windows brings back the workspaces a launch would
-/// restore. False when it opened none.
+/// restore. False when it opens none.
 #[cfg(target_os = "macos")]
 pub(super) fn reopen_restorable_workspaces(cx: &mut App) -> bool {
     for workspace_id in crate::workspaces::restorable_closed_workspace_ids(cx) {
-        let _ = activate_or_open_workspace(cx, workspace_id);
+        activate_or_open_workspace(cx, workspace_id, |_, _| {});
     }
-    !cx.windows().is_empty()
+    windows_are_opening(cx)
 }
 
 pub(super) fn should_quit_when_all_windows_closed(launch: &WindowLaunchConfig) -> bool {
@@ -876,11 +909,13 @@ fn after_first_window_submission(
     });
 }
 
+/// Opens a main window and then hands it to `opened`.
 pub(super) fn open_gitcomet_window(
     cx: &mut App,
     backend: Arc<dyn GitBackend>,
     launch: &WindowLaunchConfig,
-) -> gpui::WindowHandle<GitCometView> {
+    opened: impl FnOnce(gpui::WindowHandle<GitCometView>, &mut App) + 'static,
+) {
     clear_clean_shutdown_request(cx);
     let ui_session = crate::session_writes::load_for_window(cx);
     {
@@ -963,57 +998,60 @@ pub(super) fn open_gitcomet_window(
         cx,
     );
 
-    let window = crate::ui_probe::time_section("open main window", || {
-        let _stage = gitcomet_core::startup_trace::span("open_window");
-        open_placed_window(
-            cx,
-            with_window_appearance(WindowOptions {
-                window_bounds: Some(window_bounds),
-                window_min_size: Some(min_size),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(window_title.into()),
-                    appears_transparent: true,
-                    traffic_light_position: Some(
-                        crate::kit::window_chrome::macos_traffic_light_position(),
-                    ),
-                }),
-                app_id: Some(app_id),
-                display_id,
-                icon: crate::assets::window_icon(),
-                is_movable: true,
-                app_owns_titlebar_drag: true,
-                is_resizable: true,
-                ..Default::default()
+    let timings = (
+        crate::ui_probe::section("open main window"),
+        gitcomet_core::startup_trace::span("open_window"),
+    );
+    open_placed_window(
+        cx,
+        with_window_appearance(WindowOptions {
+            window_bounds: Some(window_bounds),
+            window_min_size: Some(min_size),
+            titlebar: Some(TitlebarOptions {
+                title: Some(window_title.into()),
+                appears_transparent: true,
+                traffic_light_position: Some(
+                    crate::kit::window_chrome::macos_traffic_light_position(),
+                ),
             }),
-            move |window, cx| {
-                let _stage = gitcomet_core::startup_trace::span("window_view_init");
-                if crate::bundled_fonts::has_deferred_fonts(cx)
-                    || crate::startup_probe::waiting_for_first_presentation()
-                {
-                    after_first_window_submission(window, cx.foreground_journal().collector());
-                }
-                ui_scale::apply_to_window(window, ui_scale_percent);
-                window.on_window_should_close(cx, |window, cx| {
-                    close_window_or_warn(window, cx);
-                    false
-                });
-                cx.new(|cx| GitCometView::new_with_bootstrap(store, events, bootstrap, window, cx))
-            },
-        )
-    })
-    .unwrap_or_else(|err| panic!("{}", window_open_failure_message(&err)));
+            app_id: Some(app_id),
+            display_id,
+            icon: crate::assets::window_icon(),
+            is_movable: true,
+            app_owns_titlebar_drag: true,
+            is_resizable: true,
+            ..Default::default()
+        }),
+        move |window, cx| {
+            let _stage = gitcomet_core::startup_trace::span("window_view_init");
+            if crate::bundled_fonts::has_deferred_fonts(cx)
+                || crate::startup_probe::waiting_for_first_presentation()
+            {
+                after_first_window_submission(window, cx.foreground_journal().collector());
+            }
+            ui_scale::apply_to_window(window, ui_scale_percent);
+            window.on_window_should_close(cx, |window, cx| {
+                close_window_or_warn(window, cx);
+                false
+            });
+            cx.new(|cx| GitCometView::new_with_bootstrap(store, events, bootstrap, window, cx))
+        },
+        move |window, cx| {
+            drop(timings);
+            let window =
+                window.unwrap_or_else(|err| panic!("{}", window_open_failure_message(&err)));
+            if let Some(readiness) = cx.try_global::<StartupReadiness>().cloned() {
+                readiness.observe(cx);
+            }
 
-    if let Some(readiness) = cx.try_read_global::<StartupReadiness>().cloned() {
-        readiness.observe(cx);
-    }
-
-    #[cfg(target_os = "macos")]
-    refresh_macos_app_menus(cx);
-    if let Ok(view) = window.update(cx, |_, _, cx| cx.entity()) {
-        crate::view::extension_host::window_opened(&view, cx);
-    }
-
-    window
+            #[cfg(target_os = "macos")]
+            refresh_macos_app_menus(cx);
+            if let Ok(view) = window.update(cx, |_, _, cx| cx.entity()) {
+                crate::view::extension_host::window_opened(&view, cx);
+            }
+            opened(window, cx);
+        },
+    );
 }
 
 pub(super) fn window_open_failure_message(err: &anyhow::Error) -> String {
@@ -1043,30 +1081,11 @@ pub(crate) fn with_window_appearance(mut options: WindowOptions) -> WindowOption
         Ok(value) if value.trim().eq_ignore_ascii_case("transparent") => true,
         _ => !native_frame && !cfg!(any(target_os = "macos", target_os = "windows")),
     };
-    #[cfg(target_os = "macos")]
-    {
-        options.macos_window_background = if transparent {
-            gpui::MacosWindowBackground::Transparent
-        } else {
-            gpui::MacosWindowBackground::Opaque
-        };
-    }
-    #[cfg(target_os = "windows")]
-    {
-        options.windows_window_background = if transparent {
-            gpui::WindowsWindowBackground::Transparent
-        } else {
-            gpui::WindowsWindowBackground::Opaque
-        };
-    }
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    {
-        options.linux_window_background = if transparent {
-            gpui::LinuxWindowBackground::Transparent
-        } else {
-            gpui::LinuxWindowBackground::Opaque
-        };
-    }
+    options.window_background = if transparent {
+        gpui::WindowBackgroundAppearance::Transparent
+    } else {
+        gpui::WindowBackgroundAppearance::Opaque
+    };
     options
 }
 
@@ -1128,11 +1147,10 @@ pub(crate) fn set_window_ui_scale_percent(cx: &mut App, window_id: WindowId, per
     }
 }
 
-/// The window a zoom shortcut acts on: the one dispatching it, else the
-/// focused one (the macOS menu bar dispatches outside any window).
+/// The window a zoom shortcut acts on: the focused one, which is also the one
+/// that dispatches it, unless the macOS menu bar does.
 pub(crate) fn zoom_target_window(cx: &App) -> Option<WindowId> {
-    cx.current_window_id()
-        .or_else(|| cx.active_window().map(|window| window.window_id()))
+    cx.active_window().map(|window| window.window_id())
 }
 
 #[cfg(target_os = "macos")]
@@ -1167,20 +1185,25 @@ pub(crate) fn ensure_graphics_device_available(
     Ok(())
 }
 
-/// Opens a fresh workspace on behalf of an extension. The returned handle is
-/// weak and the normal repository entry gates apply to each path.
+/// Opens a fresh workspace on behalf of an extension and hands `opened` its
+/// host. That handle is weak, and the normal repository entry gates apply to
+/// each path.
 pub(crate) fn open_extension_workspace(
     paths: Vec<PathBuf>,
+    opened: gitcomet_extension_api::OnWorkspaceOpened,
     cx: &mut App,
-) -> Result<gitcomet_extension_api::WindowHost, gitcomet_extension_api::HostError> {
+) -> Result<(), gitcomet_extension_api::HostError> {
     let backend = cx
-        .try_read_global::<GitCometBackendGlobal>()
+        .try_global::<GitCometBackendGlobal>()
         .ok_or(gitcomet_extension_api::HostError::Unsupported)?
         .0
         .clone();
     let launch = normal_empty_launch_config(None);
-    let window = open_gitcomet_window(cx, backend, &launch);
-    window
-        .update(cx, |view, _, _| view.extension_open_repositories(paths))
-        .map_err(|_| gitcomet_extension_api::HostError::WindowClosed)?
+    open_gitcomet_window(cx, backend, &launch, move |window, cx| {
+        let host = window
+            .update(cx, |view, _, _| view.extension_open_repositories(paths))
+            .unwrap_or(Err(gitcomet_extension_api::HostError::WindowClosed));
+        opened(host, cx);
+    });
+    Ok(())
 }

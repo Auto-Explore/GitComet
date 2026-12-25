@@ -809,14 +809,6 @@ struct HostedOverLayer {
     views: Vec<OverView>,
 }
 
-impl IntoElement for HostedOverLayer {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for HostedOverLayer {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -950,14 +942,6 @@ fn hosted_region(side: Option<DiffLineSide>) -> DiffTextRegion {
 struct HostedLineEndSlot {
     end: Rc<HostedLineEnd>,
     views: AnyElement,
-}
-
-impl IntoElement for HostedLineEndSlot {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for HostedLineEndSlot {

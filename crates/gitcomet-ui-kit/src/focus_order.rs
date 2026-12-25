@@ -77,7 +77,7 @@ pub(crate) struct TabEntry(pub Direction);
 fn notify_tab_entry(direction: Direction, window: &mut Window, cx: &mut App) {
     let entry = TabEntry(direction);
     if let Some(field) = window.focused(cx)
-        && window.is_action_available_in(&entry, &field)
+        && window.is_action_available_in(&entry, &field, cx)
     {
         field.dispatch_action(&entry, window, cx);
     }
@@ -100,12 +100,12 @@ crate::global_state!(Installed);
 /// while the pointer moves, until its next press. Call once at launch, beside
 /// binding [`key_bindings`]; later calls do nothing.
 pub fn install(cx: &mut App) {
-    if cx.try_read_global::<Installed>().is_some() {
+    if cx.try_global::<Installed>().is_some() {
         return;
     }
     crate::globals::set(cx, Installed);
-    cx.on_action(|_: &FocusNext, cx| move_focus_in_current_window(Direction::Next, cx));
-    cx.on_action(|_: &FocusPrevious, cx| move_focus_in_current_window(Direction::Previous, cx));
+    cx.on_action(|_: &FocusNext, cx| move_focus_in_active_window(Direction::Next, cx));
+    cx.on_action(|_: &FocusPrevious, cx| move_focus_in_active_window(Direction::Previous, cx));
     crate::window_focus::observe_tab_navigation(cx).detach();
     crate::window_focus::observe_key_presses(cx).detach();
 }
@@ -160,7 +160,7 @@ impl WeakTabScope {
 /// shown: to its first or last field, or to the form itself when it has none,
 /// so that keys stay off what it covers.
 fn enter_shown_modal(direction: Direction, window: &mut Window, cx: &mut App) -> bool {
-    let top = cx.try_read_global::<ModalScopes>().and_then(|scopes| {
+    let top = cx.try_global::<ModalScopes>().and_then(|scopes| {
         scopes
             .0
             .iter()
@@ -180,21 +180,15 @@ fn enter_shown_modal(direction: Direction, window: &mut Window, cx: &mut App) ->
 
 /// App-level actions see no window, and the one dispatching is borrowed
 /// until they return, so the move waits for it.
-fn move_focus_in_current_window(direction: Direction, cx: &mut App) {
-    let Some(window_id) = cx.current_window_id() else {
+fn move_focus_in_active_window(direction: Direction, cx: &mut App) {
+    let Some(window) = cx.active_window() else {
         cx.propagate();
         return;
     };
     cx.defer(move |cx| {
-        let window = cx
-            .windows()
-            .into_iter()
-            .find(|window| window.window_id() == window_id);
-        if let Some(window) = window {
-            let _ = window.update(cx, |_, window, cx| {
-                move_focus_from_outside_forms(direction, window, cx)
-            });
-        }
+        let _ = window.update(cx, |_, window, cx| {
+            move_focus_from_outside_forms(direction, window, cx)
+        });
     });
 }
 

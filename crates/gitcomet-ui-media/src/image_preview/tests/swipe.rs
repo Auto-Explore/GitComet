@@ -380,7 +380,7 @@ fn an_overlay_reports_detail_errors_for_the_passive_side_and_recovers(
 ) {
     let (group, window) = swipe_window(cx, 2, true);
     let filtered = super::Source::new(
-        gpui::ImageFormat::Svg,
+        gpui::ImageFormat::SVG,
         super::OFFSET_SVG.as_bytes(),
         1024 * 1024,
     )

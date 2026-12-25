@@ -37,7 +37,7 @@ fn leaving_a_detached_editor_flushes_only_auto_saved_edits_and_clears_input_focu
     });
     let mut external = gpui::VisualTestContext::from_window(handle, cx);
     external.update(|window, app| {
-        window.activate();
+        window.activate_window();
         let _ = window.draw(app);
     });
     external.run_until_parked();
@@ -61,7 +61,7 @@ fn leaving_a_detached_editor_flushes_only_auto_saved_edits_and_clears_input_focu
         "original"
     );
     external.update(|window, app| {
-        window.activate();
+        window.activate_window();
         pane.update(app, |pane, _| pane.auto_save_file_edits = true);
         window.focus(&input, app);
     });

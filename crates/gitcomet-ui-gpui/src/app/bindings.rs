@@ -18,7 +18,7 @@ pub(super) fn install_app_actions(cx: &mut App, backend: Arc<dyn GitBackend>) {
 
     cx.on_action(
         |action: &crate::view::command_shortcuts::RunBuiltinCommand, cx| {
-            let Some(origin) = shortcut_window(cx) else {
+            let Some(origin) = cx.active_window() else {
                 return;
             };
             let Some(owner) = shortcut_owner(origin, cx) else {
@@ -39,8 +39,7 @@ pub(super) fn install_app_actions(cx: &mut App, backend: Arc<dyn GitBackend>) {
         let backend = Arc::clone(&new_window_backend);
         cx.defer(move |cx| {
             let launch = normal_empty_launch_config(None);
-            open_gitcomet_window(cx, backend, &launch);
-            cx.activate(true);
+            open_gitcomet_window(cx, backend, &launch, |_, cx| cx.activate(true));
         });
     });
 
@@ -167,9 +166,11 @@ pub(super) fn install_app_actions(cx: &mut App, backend: Arc<dyn GitBackend>) {
     cx.on_window_closed(ui_scale::forget_window).detach();
     cx.on_window_closed(crate::theme::forget_window_theme)
         .detach();
-    cx.on_action(|_: &Hide, cx| cx.defer(|cx| cx.hide()));
-    cx.on_action(|_: &HideOthers, cx| cx.defer(|cx| cx.hide_other_apps()));
-    cx.on_action(|_: &ShowAll, cx| cx.defer(|cx| cx.unhide_other_apps()));
+    cx.on_action(|_: &Hide, cx| cx.defer(|cx| set_app_visibility(AppVisibility::Hide, cx)));
+    cx.on_action(|_: &HideOthers, cx| {
+        cx.defer(|cx| set_app_visibility(AppVisibility::HideOthers, cx))
+    });
+    cx.on_action(|_: &ShowAll, cx| cx.defer(|cx| set_app_visibility(AppVisibility::ShowAll, cx)));
     cx.on_action(|_: &Quit, cx| cx.defer(quit_app_or_warn));
 }
 
@@ -223,7 +224,7 @@ fn defer_global_diff_navigation(
     navigate: impl FnOnce(&mut GitCometView, gpui::AnyWindowHandle, &mut gpui::Context<GitCometView>)
     + 'static,
 ) {
-    let Some(origin) = shortcut_window(cx) else {
+    let Some(origin) = cx.active_window() else {
         return;
     };
     let Some(owner) = shortcut_owner(origin, cx) else {
@@ -235,18 +236,8 @@ fn defer_global_diff_navigation(
     });
 }
 
-fn shortcut_window(cx: &App) -> Option<gpui::AnyWindowHandle> {
-    match cx.current_window_id() {
-        Some(id) => cx
-            .windows()
-            .into_iter()
-            .find(|window| window.window_id() == id),
-        None => cx.active_window(),
-    }
-}
-
 fn shortcut_owner(origin: gpui::AnyWindowHandle, cx: &App) -> Option<&GitCometWindowEntry> {
-    cx.try_read_global::<GitCometWindowRegistry>()?
+    cx.try_global::<GitCometWindowRegistry>()?
         .normal_window_owner(origin.window_id())
 }
 
@@ -339,32 +330,32 @@ pub(crate) fn install_global_diff_shortcut_fallback_for_test(cx: &mut App) {
 
 pub(super) fn bind_app_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("secondary-n", NewWindow, None),
-        KeyBinding::new("secondary-shift-n", NewWindow, None),
-        KeyBinding::new("secondary-,", OpenSettings, None),
-        KeyBinding::new("secondary-o", OpenRepository, None),
-        KeyBinding::new("secondary-shift-o", SwitchRepository, None),
-        KeyBinding::new("secondary-shift-a", SwitchRepository, None),
-        KeyBinding::new("secondary-shift-r", OpenWorkspace, None),
-        KeyBinding::new("secondary-f", OpenActiveViewSearch, None),
-        KeyBinding::new("secondary-p", ToggleCommandPalette, None),
-        KeyBinding::new("secondary-shift-p", ToggleCommandPalette, None),
-        KeyBinding::new("secondary-g", crate::view::ToggleRevealCommit, None),
-        KeyBinding::new("secondary-shift-l", LocateFileInExplorer, None),
-        KeyBinding::new("secondary-k", OpenRemoteInBrowser, None),
-        KeyBinding::new("secondary-w", Close, None),
-        KeyBinding::new("secondary-shift-w", CloseWindow, None),
-        KeyBinding::new("secondary-pageup", PreviousRepository, None),
-        KeyBinding::new("secondary-pagedown", NextRepository, None),
+        key_binding("secondary-n", NewWindow, None, cx),
+        key_binding("secondary-shift-n", NewWindow, None, cx),
+        key_binding("secondary-,", OpenSettings, None, cx),
+        key_binding("secondary-o", OpenRepository, None, cx),
+        key_binding("secondary-shift-o", SwitchRepository, None, cx),
+        key_binding("secondary-shift-a", SwitchRepository, None, cx),
+        key_binding("secondary-shift-r", OpenWorkspace, None, cx),
+        key_binding("secondary-f", OpenActiveViewSearch, None, cx),
+        key_binding("secondary-p", ToggleCommandPalette, None, cx),
+        key_binding("secondary-shift-p", ToggleCommandPalette, None, cx),
+        key_binding("secondary-g", crate::view::ToggleRevealCommit, None, cx),
+        key_binding("secondary-shift-l", LocateFileInExplorer, None, cx),
+        key_binding("secondary-k", OpenRemoteInBrowser, None, cx),
+        key_binding("secondary-w", Close, None, cx),
+        key_binding("secondary-shift-w", CloseWindow, None, cx),
+        key_binding("secondary-pageup", PreviousRepository, None, cx),
+        key_binding("secondary-pagedown", NextRepository, None, cx),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-shift-tab", PreviousRepository, None),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-tab", NextRepository, None),
-        KeyBinding::new("secondary-+", IncreaseUiScale, None),
-        KeyBinding::new("secondary-=", IncreaseUiScale, None),
-        KeyBinding::new("secondary--", DecreaseUiScale, None),
-        KeyBinding::new("secondary-0", ResetUiScale, None),
-        KeyBinding::new("secondary-q", Quit, None),
+        key_binding("secondary-+", IncreaseUiScale, None, cx),
+        key_binding("secondary-=", IncreaseUiScale, None, cx),
+        key_binding("secondary--", DecreaseUiScale, None, cx),
+        key_binding("secondary-0", ResetUiScale, None, cx),
+        key_binding("secondary-q", Quit, None, cx),
         KeyBinding::new("f1", DiffPrevFile, None),
         KeyBinding::new("f6", crate::view::FocusNextReviewPane, None),
         KeyBinding::new("shift-f6", crate::view::FocusPreviousReviewPane, None),
@@ -407,12 +398,13 @@ pub(super) fn refresh_external_editor_key_binding(cx: &mut App) {
 
 pub(super) fn refresh_external_editor_key_binding_for_configured(cx: &mut App, configured: bool) {
     if configured {
-        cx.bind_keys([KeyBinding::new("secondary-shift-e", OpenInCodeEditor, None)]);
+        cx.bind_keys([key_binding("secondary-shift-e", OpenInCodeEditor, None, cx)]);
     } else {
-        cx.bind_keys([KeyBinding::new(
+        cx.bind_keys([key_binding(
             "secondary-shift-e",
             Unbind(OpenInCodeEditor.name().into()),
             None,
+            cx,
         )]);
     }
 }
@@ -510,11 +502,17 @@ pub(super) fn bind_text_input_keys(cx: &mut App) {
             HistoryFindPrevious,
             Some("HistoryFind > TextInput"),
         ),
-        KeyBinding::new("secondary-enter", TextInputCommitSubmit, Some("TextInput")),
-        KeyBinding::new(
+        key_binding(
+            "secondary-enter",
+            TextInputCommitSubmit,
+            Some("TextInput"),
+            cx,
+        ),
+        key_binding(
             "secondary-shift-enter",
             TextInputCommitAndPushSubmit,
             Some("TextInput"),
+            cx,
         ),
         KeyBinding::new("f1", TextInputDiffPrevFile, Some("TextInput")),
         KeyBinding::new("f4", TextInputDiffNextFile, Some("TextInput")),
@@ -621,6 +619,6 @@ pub(super) fn bind_terminal_keys(cx: &mut App) {
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-shift-v", TerminalPaste, Some("Terminal")),
         #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("secondary-shift-a", TerminalSelectAll, Some("Terminal")),
+        key_binding("secondary-shift-a", TerminalSelectAll, Some("Terminal"), cx),
     ]);
 }

@@ -3,7 +3,7 @@ use gpui::{MouseButton, Pixels, Point};
 use std::time::Duration;
 
 fn activate(cx: &mut VisualTestContext) {
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
 }
 

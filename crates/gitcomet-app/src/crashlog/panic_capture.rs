@@ -1,27 +1,56 @@
 use super::session::{self, CrashCause};
-use gitcomet_core::panic::{Containment, note_contained, payload_message};
+use gitcomet_core::panic::{ContainedPanic, Containment, note_contained, payload_message};
 use gitcomet_core::startup_exit::{
     PanicCapture, PanicCaptureId, SessionToken, capture_private_panic, current_session_token,
 };
 use std::any::Any;
 use std::backtrace::Backtrace;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fmt::Write;
 use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 
 const MAX_OBSERVATION_BYTES: usize = 4 * 1024;
 
+/// What Rust panics with, right before it aborts the process, when an earlier
+/// panic reached a function that cannot unwind.
+const CANNOT_UNWIND: &str = "panic in a function that cannot unwind";
+
 thread_local! {
     /// The id a private capture was given for the newest panic the hook saw
     /// on this thread, until a confirmation takes it.
     static OBSERVED: Cell<Option<PanicCaptureId>> = const { Cell::new(None) };
+    /// What that panic said, for the panic that may follow it.
+    static MESSAGE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
+/// Records a panic that may still be caught. One that left a callback of the
+/// operating system, which cannot unwind, is confirmed: nothing after the hook
+/// can report it.
 pub(super) fn observe(info: &PanicHookInfo<'_>) {
     let Containment::Report { escaped } = note_contained(info) else {
         return;
     };
+    let aborting = info.payload_as_str() == Some(CANNOT_UNWIND);
+    let earlier = if let Some(escaped) = &escaped {
+        Some(escaped.message.clone())
+    } else {
+        let message = (!aborting).then(|| limited(payload_message(info.payload())));
+        MESSAGE
+            .try_with(|earlier| earlier.replace(message))
+            .ok()
+            .flatten()
+    };
+    if !aborting || escaped.is_some() {
+        record(info, escaped);
+    }
+    if aborting {
+        let message = earlier.unwrap_or_else(|| CANNOT_UNWIND.to_owned());
+        confirm("Native callback", &message);
+    }
+}
+
+fn record(info: &PanicHookInfo<'_>, escaped: Option<ContainedPanic>) {
     let token = current_session_token();
     let id = PanicCaptureId::new_v4();
     let _ = OBSERVED.try_with(|observed| observed.set(Some(id)));

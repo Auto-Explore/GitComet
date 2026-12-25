@@ -33,7 +33,7 @@ pub(in crate::view) fn take_queued(cx: &mut App) -> Vec<UiSettings> {
 
 #[cfg(test)]
 pub(in crate::view) fn last_queued(cx: &App) -> &UiSettings {
-    cx.try_read_global::<QueuedPatches>()
+    cx.try_global::<QueuedPatches>()
         .expect("QueuedPatches global")
         .0
         .last()

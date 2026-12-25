@@ -12,7 +12,7 @@ use gitcomet_state::store::AppStore;
 use gpui::prelude::*;
 use gpui::{
     ClipboardItem, Decorations, KeyBinding, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-    Pixels, ScrollDelta, ScrollHandle, ScrollWheelEvent, Tiling, div, px,
+    Pixels, ScrollDelta, ScrollEvent, ScrollHandle, Tiling, div, px,
 };
 use std::fs;
 use std::path::Path;
@@ -29,7 +29,7 @@ struct SmokeView {
 
 impl SmokeView {
     fn new(window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> Self {
-        window.activate();
+        window.activate_window();
         crate::clipboard::on_clipboard_notification(
             window.window_handle().window_id(),
             cx,

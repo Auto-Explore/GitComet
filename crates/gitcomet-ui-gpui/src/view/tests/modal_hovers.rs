@@ -226,7 +226,7 @@ fn modals_take_tab_after_the_window_is_reactivated(cx: &mut gpui::TestAppContext
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let store_for_view = store.clone();
         let (view, cx) = cx.add_window_view(|window, cx| {
-            window.activate();
+            window.activate_window();
             GitCometView::new(store_for_view, events, None, window, cx)
         });
         store.replace_snapshot_for_test(Arc::new(view_state_with_active_ready_repo(RepoId(1))));
@@ -235,7 +235,7 @@ fn modals_take_tab_after_the_window_is_reactivated(cx: &mut gpui::TestAppContext
         test_support::redraw(cx);
 
         cx.deactivate_window();
-        cx.update(|window, _| window.activate());
+        cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         test_support::redraw(cx);
         cx.update(|window, app| {

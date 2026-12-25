@@ -1892,7 +1892,7 @@ fn history_refs_hover_closes_when_history_scrolls_without_mouse_move(
         })
     };
     let before_scroll_y = scroll_y(cx);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: hover_point,
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-240.0))),
         ..Default::default()

@@ -29,7 +29,7 @@ impl Fixture {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        window.activate();
+        window.activate_window();
         let input = |tab_index: isize, cx: &mut Context<Self>| {
             cx.new(|cx| {
                 TextInput::new(
@@ -470,7 +470,7 @@ struct Forms {
 
 impl Forms {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        window.activate();
+        window.activate_window();
         let input = |options: TextInputOptions, cx: &mut Context<Self>| {
             cx.new(|cx| TextInput::new(options, cx))
         };
@@ -818,7 +818,7 @@ fn the_modal_form_painted_last_takes_tab(cx: &mut TestAppContext) {
         install(cx);
     });
     let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         let mut input = || cx.new(|cx| TextInput::new(TextInputOptions::default(), cx));
         let (over_field, under_field) = (input(), input());
         Stacked {
@@ -860,7 +860,7 @@ fn closed_modal_forms_are_forgotten(cx: &mut TestAppContext) {
             drop(TabScope::modal(app));
         }
         let live = app
-            .try_read_global::<ModalScopes>()
+            .try_global::<ModalScopes>()
             .expect("ModalScopes global")
             .0
             .len();

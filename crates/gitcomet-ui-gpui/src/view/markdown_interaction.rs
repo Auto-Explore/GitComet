@@ -84,7 +84,7 @@ impl MarkdownInteraction {
                     region,
                     mouse.down.position,
                     mouse.down.click_count,
-                    mouse.down.modifiers.secondary(),
+                    is_secondary(&mouse.down.modifiers),
                     window,
                     cx,
                 );

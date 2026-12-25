@@ -2,7 +2,7 @@ use crate::theme::AppTheme;
 use gpui::prelude::*;
 use gpui::{
     Bounds, CursorStyle, DispatchPhase, ElementId, FocusHandle, Hitbox, HitboxBehavior, ListState,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, ScrollHandle,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle,
     UniformListScrollHandle, canvas, div, point, px, size,
 };
 use std::rc::Rc;
@@ -517,20 +517,18 @@ impl Scrollbar {
                         let (left, right) = marker_colors(theme, marker.kind);
                         if let Some(left) = left {
                             window.paint_quad(
-                                PaintQuad::new(gpui::Bounds::new(
+                                gpui::fill(gpui::Bounds::new(
                                     point(marker_x, y0),
                                     size(marker_w / 2.0, h),
-                                ))
-                                .background(left),
+                                ), left),
                             );
                         }
                         if let Some(right) = right {
                             window.paint_quad(
-                                PaintQuad::new(gpui::Bounds::new(
+                                gpui::fill(gpui::Bounds::new(
                                     point(marker_x + marker_w / 2.0, y0),
                                     size(marker_w / 2.0, h),
-                                ))
-                                .background(right),
+                                ), right),
                             );
                         }
                     }
@@ -600,8 +598,7 @@ impl Scrollbar {
 
                 if self.track_width > px(0.0) && show {
                     window.paint_quad(
-                        PaintQuad::new(prepaint.thumb_bounds)
-                            .background(thumb_color)
+                        gpui::fill(prepaint.thumb_bounds, thumb_color)
                             .corner_radii(px(SCROLLBAR_THUMB_THICKNESS_PX / 2.0)),
                     );
                 }
@@ -855,8 +852,8 @@ fn marker_colors(
     let mut add = theme.colors.diff.added.foreground;
     let mut rem = theme.colors.diff.removed.foreground;
     let alpha = if theme.is_dark { 0.70 } else { 0.55 };
-    add.alpha = alpha;
-    rem.alpha = alpha;
+    add.a = alpha;
+    rem.a = alpha;
 
     match kind {
         ScrollbarMarkerKind::Add => (Some(add), Some(add)),

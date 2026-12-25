@@ -66,7 +66,7 @@ fn open_editor(
     });
     let handle = cx.update(|app| windows(app)[0]);
     let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
-    editor.update(|window, _| window.activate());
+    editor.update(|window, _| window.activate_window());
     editor.simulate_resize(super::super::super::settings_window_default_size_for_percent(100));
     editor.run_until_parked();
     redraw(&mut editor);

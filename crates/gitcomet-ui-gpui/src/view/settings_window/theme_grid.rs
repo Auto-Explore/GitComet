@@ -172,9 +172,9 @@ fn hex(color: gpui::Rgba) -> String {
     let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
     format!(
         "#{:02x}{:02x}{:02x}",
-        byte(color.red),
-        byte(color.green),
-        byte(color.blue)
+        byte(color.r),
+        byte(color.g),
+        byte(color.b)
     )
 }
 
@@ -192,8 +192,7 @@ fn orb_layers_svg(colors: ThemePreviewColors, id: &str, centres: GlowCentres) ->
     let ((ax, ay), (sx, sy)) = centres;
     // CSS `radial-gradient(circle at …)` reaches the farthest corner.
     let farthest = |x: f32, y: f32| x.max(1.0 - x).hypot(y.max(1.0 - y)) * 64.0;
-    let opacity =
-        |color: gpui::Rgba, scale: f32| format!("{:.3}", color.alpha.clamp(0.0, 1.0) * scale);
+    let opacity = |color: gpui::Rgba, scale: f32| format!("{:.3}", color.a.clamp(0.0, 1.0) * scale);
     let (glow, glow_full, glow_middle) = (
         hex(colors.glow),
         opacity(colors.glow, 1.0),
@@ -267,7 +266,7 @@ type OrbKey = [u32; 8];
 fn orb_key(paint: OrbPaint) -> OrbKey {
     fn pack(colors: ThemePreviewColors) -> [u32; 4] {
         let rgba = |color: gpui::Rgba| {
-            [color.red, color.green, color.blue, color.alpha]
+            [color.r, color.g, color.b, color.a]
                 .into_iter()
                 .fold(0u32, |packed, channel| {
                     (packed << 8) | (channel.clamp(0.0, 1.0) * 255.0).round() as u32
@@ -312,7 +311,7 @@ impl OrbImageCache {
         }
         Arc::clone(self.images.entry(key).or_insert_with(|| {
             Arc::new(gpui::Image::from_bytes(
-                gpui::ImageFormat::Svg,
+                gpui::ImageFormat::SVG,
                 orb_svg(paint).into_bytes(),
             ))
         }))

@@ -22,7 +22,7 @@ fn open_window(
         // Escape for dialogs is bound with the text-input keys.
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
-        window.activate();
+        window.activate_window();
     });
     drain_store_worker(&root, cx);
     (root, cx)

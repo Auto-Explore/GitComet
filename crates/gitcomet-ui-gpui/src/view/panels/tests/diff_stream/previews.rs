@@ -92,7 +92,7 @@ fn a_new_picture_has_a_viewport_and_the_wheel_scrolls_past_it(cx: &mut gpui::Tes
         cell.bottom()
             <= cx.debug_bounds("diff_stream").unwrap().top() + stream_scroll(cx, &view).1[1]
     );
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: viewport.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-60.0))),
         modifiers: Modifiers::default(),
@@ -113,7 +113,7 @@ fn a_zoomed_picture_pans_until_its_edge_then_scrolls_the_stream(cx: &mut gpui::T
     draw_and_drain_test_window(cx);
     let position = cx.debug_bounds("image_viewport").unwrap().center();
     let wheel = |cx: &mut gpui::VisualTestContext, dy| {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position,
             delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(dy))),
             modifiers: Modifiers::default(),
@@ -370,7 +370,7 @@ fn markdown_can_switch_between_collapsed_source_and_a_flowing_preview(
             DiffContentMode::Collapsed
         );
     });
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: point(stream.right() - px(100.0), stream.center().y),
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-60.0))),
         modifiers: Modifiers::default(),

@@ -53,7 +53,7 @@ fn focus_eyes_appear_only_while_the_history_is_focused(cx: &mut gpui::TestAppCon
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         GitCometView::new(store_for_view, events, None, window, cx)
     });
 
@@ -107,7 +107,7 @@ fn a_group_eye_focuses_every_branch_in_the_group(cx: &mut gpui::TestAppContext) 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         GitCometView::new(store_for_view, events, None, window, cx)
     });
     render_branches_with_focus(
@@ -141,7 +141,7 @@ fn a_branch_eye_unfocuses_its_branch(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         GitCometView::new(store_for_view, events, None, window, cx)
     });
     render_branches_with_focus(

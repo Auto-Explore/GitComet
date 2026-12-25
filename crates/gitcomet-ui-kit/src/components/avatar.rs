@@ -5,7 +5,6 @@ use gpui::{
     Bounds, Div, FontWeight, GlyphId, Hsla, Pixels, Rgba, ShapedLine, SharedString, Size,
     TextStyle, Window, div, point, size,
 };
-use palette::IntoColor;
 use rustc_hash::FxHasher;
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -18,7 +17,7 @@ pub fn author_color(theme: AppTheme, name: &str) -> Rgba {
     name.hash(&mut hasher);
     let hue = (hasher.finish() % 360) as f32 / 360.0;
     let light = if theme.is_dark { 0.62 } else { 0.34 };
-    hsla_from_hue_fraction(hue, 0.60, light, 1.0).into_color()
+    hsla_from_hue_fraction(hue, 0.60, light, 1.0).into()
 }
 
 pub fn author_initials(name: &str) -> String {
@@ -100,7 +99,7 @@ pub fn author_avatar_sized(theme: AppTheme, diameter: Pixels, name: &str) -> Div
                         bounds,
                         font_size,
                         diameter,
-                        color.into_color(),
+                        color.into(),
                         window,
                     );
                 },
@@ -140,15 +139,11 @@ pub(super) fn paint_fitted_initials(
     style.font_weight = FontWeight::SEMIBOLD;
     let shaped = fit_author_initials(initials, font_size, limit, &style, window);
     let baseline_offset = if shaped.text.is_ascii() {
-        shaped
-            .paint_fragments
-            .first()
-            .map_or(font_size * 0.7, |fragment| {
-                window
-                    .text_system()
-                    .cap_height(fragment.font_id, fragment.font_size)
-            })
-            * 0.5
+        shaped.runs.first().map_or(font_size * 0.7, |run| {
+            window
+                .text_system()
+                .cap_height(run.font_id, shaped.font_size)
+        }) * 0.5
     } else {
         (shaped.ascent - shaped.descent) * 0.5
     };
@@ -156,25 +151,13 @@ pub(super) fn paint_fitted_initials(
         bounds.center().x - shaped.width * 0.5,
         bounds.center().y + baseline_offset,
     );
-    for fragment in &shaped.paint_fragments {
-        for glyph in &*fragment.glyphs {
+    for run in &shaped.runs {
+        for glyph in run.glyphs.iter() {
             let position = origin + glyph.position;
             let _ = if glyph.is_emoji {
-                window.paint_emoji_with_color(
-                    position,
-                    fragment.font_id,
-                    glyph.id,
-                    fragment.font_size,
-                    color,
-                )
+                window.paint_emoji(position, run.font_id, glyph.id, shaped.font_size)
             } else {
-                window.paint_glyph(
-                    position,
-                    fragment.font_id,
-                    glyph.id,
-                    fragment.font_size,
-                    color,
-                )
+                window.paint_glyph(position, run.font_id, glyph.id, shaped.font_size, color)
             };
         }
     }
@@ -189,13 +172,13 @@ pub fn fit_author_initials(
 ) -> ShapedLine {
     let shape = |text: SharedString, size, style: &TextStyle| {
         let run = style.to_run(text.len());
-        window.text_system().shape_line(text, size, &[run])
+        window.text_system().shape_line(text, size, &[run], None)
     };
     let mut style = style.clone();
     let mut shaped = shape(initials.clone(), font_size, &style);
-    if shaped.paint_fragments.is_empty()
+    if shaped.runs.is_empty()
         || shaped
-            .paint_fragments
+            .runs
             .iter()
             .flat_map(|run| run.glyphs.iter())
             .any(|glyph| glyph.id == GlyphId(0))
@@ -217,8 +200,7 @@ pub fn fit_author_initials(
 mod tests {
     use super::*;
     use crate::theme::AppTheme;
-    use gpui::px;
-    use palette::{Hsla, IntoColor};
+    use gpui::{Hsla, px};
 
     /// Distinct authors must land on distinct hues, not four shades of one.
     #[test]
@@ -231,8 +213,8 @@ mod tests {
             "Barbara Liskov",
         ];
         let mut hues = names.map(|name| {
-            let color: Hsla = author_color(theme, name).into_color();
-            color.hue.into_positive_degrees()
+            let color: Hsla = author_color(theme, name).into();
+            color.h * 360.0
         });
         hues.sort_by(f32::total_cmp);
 

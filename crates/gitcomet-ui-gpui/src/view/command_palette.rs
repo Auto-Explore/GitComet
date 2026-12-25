@@ -10,7 +10,6 @@ use gpui::{
     AnyElement, Entity, FocusHandle, FontWeight, MouseButton, MouseDownEvent, ScrollStrategy,
     SharedString, UniformListScrollHandle, WeakEntity, Window, div, px, uniform_list,
 };
-use palette::IntoColor;
 
 use super::commands::Command;
 use super::tooltip::GitCometTooltipExt;
@@ -1690,7 +1689,7 @@ impl CommandPaletteView {
     ) -> AnyElement {
         let theme = AppTheme::current(cx);
         let highlight = gpui::HighlightStyle {
-            color: Some(theme.colors.accent.foreground.into_color()),
+            color: Some(theme.colors.accent.foreground.into()),
             font_weight: Some(FontWeight::BOLD),
             ..gpui::HighlightStyle::default()
         };

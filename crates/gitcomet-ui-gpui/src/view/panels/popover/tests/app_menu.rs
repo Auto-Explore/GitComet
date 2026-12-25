@@ -575,7 +575,7 @@ fn app_menu_takes_the_keyboard_back_on_tab(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open_app_menu(cx);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
-        window.activate();
+        window.activate_window();
     });
     cx.run_until_parked();
     cx.update(|window, app| {

@@ -78,15 +78,12 @@ fn external_editor_preference_settings(
     }
 }
 
-fn custom_external_editor_path_prompt_options(
-    directory: Option<std::path::PathBuf>,
-) -> gpui::PathPromptOptions {
+fn custom_external_editor_path_prompt_options() -> gpui::PathPromptOptions {
     gpui::PathPromptOptions {
         files: true,
         directories: true,
         multiple: false,
         prompt: Some("Select external code editor".into()),
-        directory,
     }
 }
 
@@ -790,38 +787,57 @@ pub(crate) struct SettingsWindowView {
 }
 
 pub(crate) fn open_settings_window(cx: &mut App) {
-    if let Some(window) = cx
-        .windows()
-        .into_iter()
-        .find_map(|window| window.downcast::<SettingsWindowView>())
-    {
-        let _ = window.update(cx, |_view, window, _cx| {
-            window.activate();
-        });
-        cx.activate(true);
-        return;
-    }
+    with_settings_window(cx, |_, _, _| {});
+}
 
-    let ui_session = crate::session_writes::load_for_window(cx);
-    let ui_scale_percent = crate::session_ui::ui_scale(&ui_session, cx).percent;
-    // The platform can refuse a window, and the windows already open hold the
-    // user's work: report it and leave them running.
-    if let Err(err) = cx.open_window(
-        settings_window_options(settings_window_title(), ui_scale_percent, cx),
-        move |window, cx| {
-            ui_scale::apply_to_window(window, ui_scale_percent);
-            window.on_window_should_close(cx, |window, cx| {
-                close_guards::request_native_close(window, cx);
-                false
+/// Raises the settings window, or opens it if there is none, and runs `then`
+/// in it.
+fn with_settings_window(
+    cx: &mut App,
+    then: impl FnOnce(&mut SettingsWindowView, &mut Window, &mut gpui::Context<SettingsWindowView>)
+    + 'static,
+) {
+    crate::app::when_windows_are_open(cx, move |cx| {
+        if let Some(window) = cx
+            .windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+        {
+            let _ = window.update(cx, |view, window, cx| {
+                window.activate_window();
+                then(view, window, cx);
             });
-            cx.new(|cx| SettingsWindowView::new(window, cx))
-        },
-    ) {
-        eprintln!("Failed to open the settings window: {err:#}");
-        return;
-    }
+            cx.activate(true);
+            return;
+        }
 
-    cx.activate(true);
+        let ui_session = crate::session_writes::load_for_window(cx);
+        let ui_scale_percent = crate::session_ui::ui_scale(&ui_session, cx).percent;
+        let options = settings_window_options(settings_window_title(), ui_scale_percent, cx);
+        crate::app::open_placed_window(
+            cx,
+            options,
+            move |window, cx| {
+                ui_scale::apply_to_window(window, ui_scale_percent);
+                window.on_window_should_close(cx, |window, cx| {
+                    close_guards::request_native_close(window, cx);
+                    false
+                });
+                cx.new(|cx| SettingsWindowView::new(window, cx))
+            },
+            |window, cx| {
+                // The platform can refuse a window, and the windows already open
+                // hold the user's work: report it and leave them running.
+                match window {
+                    Ok(window) => {
+                        let _ = window.update(cx, then);
+                        cx.activate(true);
+                    }
+                    Err(err) => eprintln!("Failed to open the settings window: {err:#}"),
+                }
+            },
+        );
+    });
 }
 
 #[derive(Clone, PartialEq)]
@@ -869,15 +885,7 @@ fn open_workspace_settings(
     if crate::workspaces::with_workspace(cx, workspace_id, |_| ()).is_none() {
         return;
     }
-    open_settings_window(cx);
-    let Some(window) = cx
-        .windows()
-        .into_iter()
-        .find_map(|window| window.downcast::<SettingsWindowView>())
-    else {
-        return;
-    };
-    let _ = window.update(cx, |view, window, cx| {
+    with_settings_window(cx, move |view, window, cx| {
         view.current_view = SettingsView::Root;
         if !SettingsCategory::Workspaces.matches_query(&view.search_query) {
             view.search_input
@@ -895,15 +903,7 @@ fn open_workspace_settings(
 
 /// Opens Settings on the Sidebar page, where hidden sections come back.
 pub(in crate::view) fn open_settings_window_to_sidebar(cx: &mut App) {
-    open_settings_window(cx);
-    let Some(window) = cx
-        .windows()
-        .into_iter()
-        .find_map(|window| window.downcast::<SettingsWindowView>())
-    else {
-        return;
-    };
-    let _ = window.update(cx, |view, _window, cx| {
+    with_settings_window(cx, |view, _window, cx| {
         view.current_view = SettingsView::Root;
         view.select_category(SettingsCategory::Sidebar, cx);
         cx.notify();
@@ -914,15 +914,7 @@ pub(in crate::view) fn open_settings_at(
     target: gitcomet_extension_api::SettingsTarget,
     cx: &mut App,
 ) {
-    open_settings_window(cx);
-    let Some(handle) = cx
-        .windows()
-        .into_iter()
-        .find_map(|window| window.downcast::<SettingsWindowView>())
-    else {
-        return;
-    };
-    let _ = handle.update(cx, |view, window, cx| {
+    with_settings_window(cx, move |view, window, cx| {
         view.current_view = SettingsView::Root;
         match target {
             gitcomet_extension_api::SettingsTarget::Extension(id) => {

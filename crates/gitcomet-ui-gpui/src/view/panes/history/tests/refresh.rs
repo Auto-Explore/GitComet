@@ -779,7 +779,7 @@ fn a_new_worktree_waits_for_status_and_manual_scrolling_cancels_the_jump(
                     .bounds()
                     .center()
             });
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position: at,
                 delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-340.0))),
                 ..Default::default()
@@ -2421,7 +2421,7 @@ fn indexed_history_real_wheel_and_thumb_keep_position_during_refresh(
         });
     });
     for _ in 0..25 {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: bounds.center(),
             delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-2000.25))),
             ..Default::default()
@@ -3203,7 +3203,7 @@ fn indexed_signature_tooltip_is_retracted(
         )
     });
     match change {
-        IndexedSignatureTooltipChange::Wheel => cx.simulate_event(gpui::ScrollWheelEvent {
+        IndexedSignatureTooltipChange::Wheel => cx.simulate_event(gpui::ScrollEvent {
             position: hover,
             delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-1000.0))),
             ..Default::default()
@@ -3428,7 +3428,7 @@ fn indexed_history_real_frame_benchmark(cx: &mut gpui::TestAppContext) {
     for frame in 0..100 {
         let _capture = history_perf::capture();
         let started = Instant::now();
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: bounds.center(),
             delta: gpui::ScrollDelta::Pixels(point(
                 px(0.0),
@@ -3581,7 +3581,7 @@ fn indexed_history_rows_tile_without_gaps_at_a_fractional_row_height(
         cx.update(|window, _| window.set_scale_factor(scale));
         for delta in [-7.3, -50.6, -404.37] {
             let bounds = cx.debug_bounds("indexed_history_viewport").unwrap();
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position: bounds.center(),
                 delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(delta))),
                 ..Default::default()

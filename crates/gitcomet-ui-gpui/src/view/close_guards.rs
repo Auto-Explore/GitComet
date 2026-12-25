@@ -304,8 +304,7 @@ impl GitCometView {
 
     /// Filesystem work outside the editor that closing must not cut short.
     fn filesystem_writes_pending(&self, cx: &gpui::App) -> bool {
-        super::native_transfers::active(cx)
-            || self.file_operations.has_pending()
+        self.file_operations.has_pending()
             || !self.state.filesystem.pending.is_empty()
             || !self.ui_model.read(cx).documents.saves_drained(None)
     }

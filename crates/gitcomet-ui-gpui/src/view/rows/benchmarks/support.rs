@@ -1,5 +1,4 @@
 use super::*;
-use palette::IntoColor;
 
 pub(crate) fn empty_history_graph_heads<'a>() -> FxHashSet<&'a str> {
     FxHashSet::default()
@@ -1297,15 +1296,15 @@ pub(crate) fn build_text_input_streamed_highlights(
 ) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
     let theme = AppTheme::gitcomet_dark();
     let style_primary = gpui::HighlightStyle {
-        color: Some(theme.colors.accent.foreground.into_color()),
+        color: Some(theme.colors.accent.foreground.into()),
         ..gpui::HighlightStyle::default()
     };
     let style_secondary = gpui::HighlightStyle {
-        color: Some(theme.colors.status.warning.foreground.into_color()),
+        color: Some(theme.colors.status.warning.foreground.into()),
         ..gpui::HighlightStyle::default()
     };
     let style_overlay = gpui::HighlightStyle {
-        color: Some(theme.colors.status.success.foreground.into_color()),
+        color: Some(theme.colors.status.success.foreground.into()),
         ..gpui::HighlightStyle::default()
     };
 

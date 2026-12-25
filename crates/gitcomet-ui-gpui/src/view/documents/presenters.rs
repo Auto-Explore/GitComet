@@ -3,7 +3,7 @@ use super::buffers::{DocumentBuffer, DocumentOwner};
 use crate::view::panes::DiffRenderer;
 use gitcomet_core::filesystem::{DiskVersion, OperationId, PathChange};
 use gitcomet_state::model::RepoId;
-use gpui::{App, AsEntityId as _, EntityId, WeakEntity};
+use gpui::{App, EntityId, WeakEntity};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 

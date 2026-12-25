@@ -446,7 +446,7 @@ fn browsed_external_editor_path_updates_custom_setting_and_notifies(cx: &mut gpu
 
 #[test]
 fn custom_external_editor_browse_prompt_allows_app_bundle_directories() {
-    let options = custom_external_editor_path_prompt_options(None);
+    let options = custom_external_editor_path_prompt_options();
 
     assert!(
         options.files,
@@ -728,7 +728,7 @@ fn open_environment_page(
     cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
     cx.update(|_, app| {
         let mut environment = app
-            .try_read_global::<crate::environment::Environment>()
+            .try_global::<crate::environment::Environment>()
             .expect("Environment global")
             .0
             .clone();

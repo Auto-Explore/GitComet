@@ -90,7 +90,7 @@ fn ctrl_scroll_over_an_embedded_diagram_zooms_the_diagram_not_the_window(
     });
 
     cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: bounds.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(60.0))),
         modifiers: Modifiers {
@@ -114,7 +114,7 @@ fn ctrl_scroll_over_an_embedded_diagram_zooms_the_diagram_not_the_window(
     });
 
     // Outside the diagram only non-macOS windows zoom on scroll.
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: point(px(5.0), px(5.0)),
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(60.0))),
         modifiers: Modifiers {
@@ -190,7 +190,7 @@ fn a_tall_embedded_diagram_shows_in_full_and_its_bar_collapses_it(cx: &mut gpui:
     );
 
     // Zooming pans inside the block; its height stays.
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: viewport.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(60.0))),
         modifiers: Modifiers {
@@ -284,7 +284,7 @@ fn a_full_height_diagram_rasterizes_only_the_tiles_on_screen(cx: &mut gpui::Test
     // The viewport runs past the window, so its center is off screen.
     let on_diagram = viewport.origin + point(px(100.0), px(100.0));
     cx.simulate_mouse_move(on_diagram, None, Modifiers::default());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: on_diagram,
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-1500.0))),
         ..Default::default()
@@ -318,7 +318,7 @@ fn collapsing_a_diagram_scrolled_past_its_top_keeps_it_in_view(cx: &mut gpui::Te
         .unwrap();
     let on_diagram = cx.debug_bounds("diagram_viewport").unwrap().center();
     cx.simulate_mouse_move(on_diagram, None, Modifiers::default());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: on_diagram,
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-250.0))),
         ..Default::default()
@@ -350,7 +350,7 @@ fn scroll_document(cx: &mut gpui::VisualTestContext, dy: f32) {
         .unwrap()
         .center();
     cx.simulate_mouse_move(heading, None, Modifiers::default());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: heading,
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(dy))),
         ..Default::default()

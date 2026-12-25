@@ -1,7 +1,6 @@
 use super::*;
 
 mod streaming;
-use palette::IntoColor;
 
 #[gpui::test]
 fn source_backed_pair_text_tracks_accepted_file_diff_generation(cx: &mut gpui::TestAppContext) {
@@ -1716,7 +1715,7 @@ fn large_file_diff_renders_plain_text_then_upgrades_after_background_syntax(
                     styled.highlights.iter().any(|(range, style)| {
                         range.start == 0
                             && range.end == comment_line.len()
-                            && style.color == Some(pane.theme.syntax.comment.into_color())
+                            && style.color == Some(pane.theme.syntax.comment.into())
                     }),
                     "if the background parse wins the race before the first split draw, the cached split row should already be syntax highlighted"
                 );
@@ -1752,7 +1751,7 @@ fn large_file_diff_renders_plain_text_then_upgrades_after_background_syntax(
                             && styled.highlights.iter().any(|(range, style)| {
                                 range.start == 0
                                     && range.end == comment_line.len()
-                                    && style.color == Some(pane.theme.syntax.comment.into_color())
+                                    && style.color == Some(pane.theme.syntax.comment.into())
                             })
                     })
         },
@@ -1804,7 +1803,7 @@ fn large_file_diff_renders_plain_text_then_upgrades_after_background_syntax(
             split_styled.highlights.iter().any(|(range, style)| {
                 range.start == 0
                     && range.end == comment_line.len()
-                    && style.color == Some(pane.theme.syntax.comment.into_color())
+                    && style.color == Some(pane.theme.syntax.comment.into())
             }),
             "split comment row should upgrade to comment highlighting after background parsing"
         );
@@ -1838,7 +1837,7 @@ fn large_file_diff_renders_plain_text_then_upgrades_after_background_syntax(
                     && styled.highlights.iter().any(|(range, style)| {
                         range.start == 0
                             && range.end == comment_line.len()
-                            && style.color == Some(pane.theme.syntax.comment.into_color())
+                            && style.color == Some(pane.theme.syntax.comment.into())
                     })
             })
         },
@@ -2082,7 +2081,7 @@ fn edited_large_file_diff_reparses_incrementally_in_background_after_timeout(
                     styled.highlights.iter().any(|(range, style)| {
                         range.start == 0
                             && range.end == comment_line.len()
-                            && style.color == Some(pane.theme.syntax.comment.into_color())
+                            && style.color == Some(pane.theme.syntax.comment.into())
                     }),
                     "if the background parse wins the race before the first observable split cache fill, the cached edited row should already be syntax highlighted"
                 );
@@ -2130,7 +2129,7 @@ fn edited_large_file_diff_reparses_incrementally_in_background_after_timeout(
                             && styled.highlights.iter().any(|(range, style)| {
                                 range.start == 0
                                     && range.end == comment_line.len()
-                                    && style.color == Some(pane.theme.syntax.comment.into_color())
+                                    && style.color == Some(pane.theme.syntax.comment.into())
                             })
                     })
         },
@@ -2202,7 +2201,7 @@ fn edited_large_file_diff_reparses_incrementally_in_background_after_timeout(
             split_styled.highlights.iter().any(|(range, style)| {
                 range.start == 0
                     && range.end == comment_line.len()
-                    && style.color == Some(pane.theme.syntax.comment.into_color())
+                    && style.color == Some(pane.theme.syntax.comment.into())
             }),
             "the edited split comment row should upgrade to comment highlighting after incremental background parsing"
         );
@@ -2236,7 +2235,7 @@ fn edited_large_file_diff_reparses_incrementally_in_background_after_timeout(
                     && styled.highlights.iter().any(|(range, style)| {
                         range.start == 0
                             && range.end == comment_line.len()
-                            && style.color == Some(pane.theme.syntax.comment.into_color())
+                            && style.color == Some(pane.theme.syntax.comment.into())
                     })
             })
         },
@@ -2572,7 +2571,7 @@ fn file_diff_background_left_syntax_upgrade_preserves_right_cached_rows(
                         styled.highlights.iter().any(|(range, style)| {
                             range.start == 0
                                 && range.end == comment_line.len()
-                                && style.color == Some(pane.theme.syntax.comment.into_color())
+                                && style.color == Some(pane.theme.syntax.comment.into())
                         }) && (!left_was_pending
                             || pane.file_diff_split_style_cache_epoch(DiffTextRegion::SplitLeft)
                                 > left_epoch_before
@@ -2643,7 +2642,7 @@ fn file_diff_background_left_syntax_upgrade_preserves_right_cached_rows(
             left_cached.highlights.iter().any(|(range, style)| {
                 range.start == 0
                     && range.end == comment_line.len()
-                    && style.color == Some(pane.theme.syntax.comment.into_color())
+                    && style.color == Some(pane.theme.syntax.comment.into())
             }),
             "the left comment row should be comment-highlighted after the background parse completes"
         );
@@ -4074,7 +4073,7 @@ fn assert_source_backed_syntax_pending_worker_refresh_deterministic(
             let end = start + "across lines".len();
             assert!(snapshot.syntax.iter().any(|(range, color)| {
                 range.start <= start && range.end >= end
-                    && *color == Some(pane.theme.syntax.comment.into_color())
+                    && *color == Some(pane.theme.syntax.comment.into())
             }), "{side:?} lost whole-document comment context: {:?}", snapshot.syntax);
         }
     });

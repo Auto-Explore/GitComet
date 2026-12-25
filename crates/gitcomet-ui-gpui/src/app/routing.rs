@@ -30,36 +30,53 @@ fn open_files_and_repositories(cx: &mut App, backend: Arc<dyn GitBackend>, paths
         #[allow(clippy::disallowed_methods, reason = "runs on smol's blocking pool")]
         let (directories, files): (Vec<_>, Vec<_>) =
             smol::unblock(move || paths.into_iter().partition(|path| path.is_dir())).await;
-        cx.update(move |cx| {
-            let directories: Vec<_> = directories
-                .into_iter()
-                .filter(|path| {
-                    repository_entry_allowed(
-                        cx,
-                        path,
-                        gitcomet_extension_api::EntryOrigin::CommandLine,
-                        None,
-                    )
-                })
-                .collect();
-            if !directories.is_empty() {
-                open_repositories_in_existing_or_new_window(cx, backend.clone(), directories);
-            }
-            if files.is_empty() {
-                return;
-            }
-            if let Some(entry) = find_normal_gitcomet_window(cx) {
-                let _ = entry
-                    .view
-                    .update(cx, |view, cx| view.open_document_paths(files, cx));
-            } else {
-                let handle = open_gitcomet_window(cx, backend, &normal_launch_config(None, None));
-                let _ = handle.update(cx, |view, _, cx| view.open_document_paths(files, cx));
-                activate_gitcomet_window(cx, handle.into());
-            }
+        cx.update(|cx| {
+            when_windows_are_open(cx, move |cx| {
+                open_checked_files_and_repositories(cx, backend, directories, files);
+            });
         });
     })
     .detach();
+}
+
+#[cfg(target_os = "macos")]
+fn open_checked_files_and_repositories(
+    cx: &mut App,
+    backend: Arc<dyn GitBackend>,
+    directories: Vec<PathBuf>,
+    files: Vec<PathBuf>,
+) {
+    let directories: Vec<_> = directories
+        .into_iter()
+        .filter(|path| {
+            repository_entry_allowed(
+                cx,
+                path,
+                gitcomet_extension_api::EntryOrigin::CommandLine,
+                None,
+            )
+        })
+        .collect();
+    if !directories.is_empty() {
+        open_repositories_in_existing_or_new_window(cx, backend.clone(), directories);
+    }
+    if files.is_empty() {
+        return;
+    }
+    // The window the repositories open, if there was none, takes the files too.
+    when_windows_are_open(cx, move |cx| {
+        if let Some(entry) = find_normal_gitcomet_window(cx) {
+            let _ = entry
+                .view
+                .update(cx, |view, cx| view.open_document_paths(files, cx));
+            return;
+        }
+        let launch = normal_launch_config(None, None);
+        open_gitcomet_window(cx, backend, &launch, move |window, cx| {
+            let _ = window.update(cx, |view, _, cx| view.open_document_paths(files, cx));
+            activate_gitcomet_window(cx, window.into());
+        });
+    });
 }
 
 pub(super) fn register_browser_open_request_handler(
@@ -80,7 +97,11 @@ pub(super) fn register_browser_open_request_handler(
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
         while let Ok(request) = requests.recv().await {
             let backend = Arc::clone(&backend);
-            cx.update(move |cx| handle_browser_open_request(cx, backend, request));
+            cx.update(|cx| {
+                when_windows_are_open(cx, move |cx| {
+                    handle_browser_open_request(cx, backend, request);
+                });
+            });
         }
     })
     .detach();
@@ -103,7 +124,7 @@ pub(crate) fn open_workspace_in_window(
     let Some(target) =
         normal_gitcomet_window_by_id(cx, window_id).filter(|target| target.repo_paths.is_empty())
     else {
-        let _ = activate_or_open_workspace(cx, workspace_id);
+        activate_or_open_workspace(cx, workspace_id, |_, _| {});
         return;
     };
     let Some(workspace) = crate::workspaces::workspace(cx, workspace_id) else {
@@ -122,29 +143,53 @@ pub(crate) fn open_workspace_in_window(
     cx.activate(true);
 }
 
+/// Brings a workspace's window forward, opening it if it has none, and hands
+/// it to `then`.
 pub(super) fn activate_or_open_workspace(
     cx: &mut App,
     workspace_id: session::WorkspaceId,
-) -> Option<GitCometWindowEntry> {
-    if let Some(window) = gitcomet_window_entries(cx).into_iter().find(|entry| {
-        entry.view_mode == GitCometViewMode::Normal && entry.workspace_id == Some(workspace_id)
-    }) {
-        activate_gitcomet_window(cx, window.handle);
-        return Some(window);
-    }
+    then: impl FnOnce(GitCometWindowEntry, &mut App) + 'static,
+) {
+    when_windows_are_open(cx, move |cx| {
+        if let Some(window) = gitcomet_window_entries(cx).into_iter().find(|entry| {
+            entry.view_mode == GitCometViewMode::Normal && entry.workspace_id == Some(workspace_id)
+        }) {
+            activate_gitcomet_window(cx, window.handle);
+            then(window, cx);
+            return;
+        }
 
-    let workspace = crate::workspaces::workspace(cx, workspace_id)?;
+        let Some(workspace) = crate::workspaces::workspace(cx, workspace_id) else {
+            return;
+        };
+        let base = normal_launch_config(None, None);
+        open_window_in_front(
+            cx,
+            &launch_config_for_workspace(&base, workspace, None),
+            then,
+        );
+    });
+}
 
-    let backend = cx
-        .try_read_global::<GitCometBackendGlobal>()
-        .map(|backend| Arc::clone(&backend.0))?;
-    let base = normal_launch_config(None, None);
-    let launch = launch_config_for_workspace(&base, workspace, None);
-    let window = open_gitcomet_window(cx, backend, &launch);
-    let window_id = window.window_id();
-    activate_gitcomet_window(cx, window.into());
-    cx.activate(true);
-    normal_gitcomet_window_by_id(cx, window_id)
+/// Opens a main window, brings it and the app forward, and hands it to `then`.
+fn open_window_in_front(
+    cx: &mut App,
+    launch: &WindowLaunchConfig,
+    then: impl FnOnce(GitCometWindowEntry, &mut App) + 'static,
+) {
+    let Some(backend) = cx
+        .try_global::<GitCometBackendGlobal>()
+        .map(|backend| Arc::clone(&backend.0))
+    else {
+        return;
+    };
+    open_gitcomet_window(cx, backend, launch, |window, cx| {
+        activate_gitcomet_window(cx, window.into());
+        cx.activate(true);
+        if let Some(entry) = normal_gitcomet_window_by_id(cx, window.window_id()) {
+            then(entry, cx);
+        }
+    });
 }
 
 pub(crate) fn activate_workspace_from_view<T>(
@@ -153,9 +198,7 @@ pub(crate) fn activate_workspace_from_view<T>(
 ) where
     T: 'static,
 {
-    cx.defer(move |cx| {
-        let _ = activate_or_open_workspace(cx, workspace_id);
-    });
+    cx.defer(move |cx| activate_or_open_workspace(cx, workspace_id, |_, _| {}));
 }
 
 /// Forget a workspace. Its window closes, or returns to Home when it is the
@@ -246,28 +289,29 @@ pub(super) fn move_repository_to_workspace(
         return;
     }
 
-    let target = match target_workspace {
-        Some(workspace_id) => activate_or_open_workspace(cx, workspace_id),
-        None => {
-            let backend = cx
-                .try_read_global::<GitCometBackendGlobal>()
-                .map(|backend| Arc::clone(&backend.0));
-            backend.and_then(|backend| {
-                let launch = normal_empty_launch_config(None);
-                let window = open_gitcomet_window(cx, backend, &launch);
-                let window_id = window.window_id();
-                activate_gitcomet_window(cx, window.into());
-                cx.activate(true);
-                normal_gitcomet_window_by_id(cx, window_id)
-            })
-        }
+    let finish = move |target: GitCometWindowEntry, cx: &mut App| {
+        finish_repository_move(cx, source_window_id, repo_id, path, target);
     };
-    let Some(target) = target else {
-        return;
-    };
+    match target_workspace {
+        Some(workspace_id) => activate_or_open_workspace(cx, workspace_id, finish),
+        None => open_window_in_front(cx, &normal_empty_launch_config(None), finish),
+    }
+}
+
+/// Hands the repository to `target`, now that it is open, and takes it from
+/// its source window, unless that closed or let go of it in the meantime.
+fn finish_repository_move(
+    cx: &mut App,
+    source_window_id: gpui::WindowId,
+    repo_id: gitcomet_state::model::RepoId,
+    path: PathBuf,
+    target: GitCometWindowEntry,
+) {
     if target.handle.window_id() == source_window_id {
         return;
     }
+    let source = normal_gitcomet_window_by_id(cx, source_window_id)
+        .filter(|source| entry_contains_repo_path(source, &path));
 
     if entry_contains_repo_path(&target, &path) {
         focus_existing_repository_window(cx, &target, &path);
@@ -275,6 +319,9 @@ pub(super) fn move_repository_to_workspace(
         open_repository_in_window(cx, &target, path);
     }
 
+    let Some(source) = source else {
+        return;
+    };
     let _ = source.view.update(cx, |view, cx| {
         view.detach_repo_for_move(repo_id, cx);
     });
@@ -510,15 +557,30 @@ pub(super) fn open_repository_switcher_in_window(cx: &mut App, window: &GitComet
 /// which has no window of its own to route a `NewWindow` action through.
 pub(crate) fn open_new_empty_window(cx: &mut App) {
     let Some(backend) = cx
-        .try_read_global::<GitCometBackendGlobal>()
+        .try_global::<GitCometBackendGlobal>()
         .map(|backend| Arc::clone(&backend.0))
     else {
         return;
     };
     let launch = normal_empty_launch_config(None);
-    let window = open_gitcomet_window(cx, backend, &launch);
-    activate_gitcomet_window(cx, window.into());
-    cx.activate(true);
+    open_gitcomet_window(cx, backend, &launch, |window, cx| {
+        activate_gitcomet_window(cx, window.into());
+        cx.activate(true);
+    });
+}
+
+/// Opens an empty main window, shows `show` in it, and brings it forward.
+fn open_new_window_with(
+    cx: &mut App,
+    backend: Arc<dyn GitBackend>,
+    show: impl FnOnce(&mut GitCometView, &mut Window, &mut gpui::Context<GitCometView>) + 'static,
+) {
+    let launch = normal_empty_launch_config(None);
+    open_gitcomet_window(cx, backend, &launch, |window, cx| {
+        let _ = window.update(cx, |view, window, cx| show(view, window, cx));
+        activate_gitcomet_window(cx, window.into());
+        cx.activate(true);
+    });
 }
 
 pub(super) fn open_workspace_picker_in_existing_or_new_window(
@@ -540,11 +602,7 @@ pub(super) fn open_workspace_picker_in_existing_or_new_window(
         }
         return;
     }
-    let launch = normal_empty_launch_config(None);
-    let window = open_gitcomet_window(cx, backend, &launch);
-    let _ = window.update(cx, |view, window, cx| toggle(view, window, cx));
-    activate_gitcomet_window(cx, window.into());
-    cx.activate(true);
+    open_new_window_with(cx, backend, toggle);
 }
 
 pub(super) fn open_repository_switcher_in_existing_or_new_window(
@@ -556,13 +614,9 @@ pub(super) fn open_repository_switcher_in_existing_or_new_window(
         return;
     }
 
-    let launch = normal_empty_launch_config(None);
-    let window = open_gitcomet_window(cx, backend, &launch);
-    let _ = window.update(cx, |view, window, cx| {
+    open_new_window_with(cx, backend, |view, window, cx| {
         view.toggle_repository_switcher(window, cx);
     });
-    activate_gitcomet_window(cx, window.into());
-    cx.activate(true);
 }
 
 #[cfg(target_os = "macos")]
@@ -593,13 +647,9 @@ pub(super) fn open_clone_repository_in_existing_or_new_window(
         return;
     }
 
-    let launch = normal_empty_launch_config(None);
-    let window = open_gitcomet_window(cx, backend, &launch);
-    let _ = window.update(cx, |view, window, cx| {
+    open_new_window_with(cx, backend, |view, window, cx| {
         view.open_clone_repository_prompt(window, cx);
     });
-    activate_gitcomet_window(cx, window.into());
-    cx.activate(true);
 }
 
 #[cfg(target_os = "macos")]
@@ -630,13 +680,9 @@ pub(super) fn prompt_initialize_repository_in_existing_or_new_window(
         return;
     }
 
-    let launch = normal_empty_launch_config(None);
-    let window = open_gitcomet_window(cx, backend, &launch);
-    let _ = window.update(cx, |view, window, cx| {
+    open_new_window_with(cx, backend, |view, window, cx| {
         view.prompt_init_repo(window, cx);
     });
-    activate_gitcomet_window(cx, window.into());
-    cx.activate(true);
 }
 
 pub(super) fn toggle_command_palette_in_window(cx: &mut App, window: &GitCometWindowEntry) {
@@ -708,13 +754,9 @@ pub(super) fn toggle_command_palette_in_active_existing_or_new_window(
         return;
     }
 
-    let launch = normal_empty_launch_config(None);
-    let window = open_gitcomet_window(cx, backend, &launch);
-    let _ = window.update(cx, |view, window, cx| {
+    open_new_window_with(cx, backend, |view, window, cx| {
         view.toggle_command_palette(window, cx);
     });
-    activate_gitcomet_window(cx, window.into());
-    cx.activate(true);
 }
 
 pub(super) fn show_open_repository_manual_entry_in_window(
@@ -744,13 +786,9 @@ pub(super) fn show_open_repository_manual_entry_in_existing_or_new_window(
         return;
     }
 
-    let launch = normal_empty_launch_config(None);
-    let window = open_gitcomet_window(cx, backend, &launch);
-    let _ = window.update(cx, |view, window, cx| {
+    open_new_window_with(cx, backend, |view, window, cx| {
         view.show_open_repo_panel_fallback(Some(window), true, cx);
     });
-    activate_gitcomet_window(cx, window.into());
-    cx.activate(true);
 }
 
 pub(super) fn open_repositories_in_existing_or_new_window(
@@ -758,20 +796,26 @@ pub(super) fn open_repositories_in_existing_or_new_window(
     backend: Arc<dyn GitBackend>,
     paths: Vec<PathBuf>,
 ) {
-    let mut target_window = find_normal_gitcomet_window(cx);
-
-    for path in paths {
-        if let Some(window) = target_window.as_ref() {
-            open_repository_in_window(cx, window, path);
-            continue;
+    if let Some(window) = find_normal_gitcomet_window(cx) {
+        for path in paths {
+            open_repository_in_window(cx, &window, path);
         }
-
-        let launch = normal_launch_config_with_initial_repository(path, None);
-        let window = open_gitcomet_window(cx, Arc::clone(&backend), &launch);
-        activate_gitcomet_window(cx, window.into());
-        target_window = find_normal_gitcomet_window(cx);
-        cx.activate(true);
+        return;
     }
+    let mut paths = paths.into_iter();
+    let Some(first) = paths.next() else {
+        return;
+    };
+    let launch = normal_launch_config_with_initial_repository(first, None);
+    open_gitcomet_window(cx, Arc::clone(&backend), &launch, move |window, cx| {
+        activate_gitcomet_window(cx, window.into());
+        cx.activate(true);
+        if let Some(window) = normal_gitcomet_window_by_id(cx, window.window_id()) {
+            for path in paths {
+                open_repository_in_window(cx, &window, path);
+            }
+        }
+    });
 }
 
 pub(super) fn open_repository_in_existing_or_new_window(
@@ -837,8 +881,9 @@ pub(super) fn handle_browser_open_request_and_activate(
                 activate_gitcomet_window(cx, window.handle);
             } else {
                 let launch = normal_empty_launch_config(None);
-                let window = open_gitcomet_window(cx, backend, &launch);
-                activate_gitcomet_window(cx, window.into());
+                open_gitcomet_window(cx, backend, &launch, |window, cx| {
+                    activate_gitcomet_window(cx, window.into());
+                });
             }
         }
         Some(path) => match request.target {
@@ -853,18 +898,22 @@ pub(super) fn handle_browser_open_request_and_activate(
             }
             BrowserOpenTarget::NewWindow => {
                 let launch = normal_launch_config_with_initial_repository(path, None);
-                let window = open_gitcomet_window(cx, backend, &launch);
-                activate_gitcomet_window(cx, window.into());
+                open_gitcomet_window(cx, backend, &launch, |window, cx| {
+                    activate_gitcomet_window(cx, window.into());
+                });
             }
         },
     }
-    if let Some(reason) = denial
-        && let Some(window) = preferred_window
-            .and_then(|id| normal_gitcomet_window_by_id(cx, id))
-            .or_else(|| find_normal_gitcomet_window(cx))
-    {
-        let _ = window.view.update(cx, |view, cx| {
-            view.show_repository_entry_denial(reason, cx);
+    if let Some(reason) = denial {
+        when_windows_are_open(cx, move |cx| {
+            if let Some(window) = preferred_window
+                .and_then(|id| normal_gitcomet_window_by_id(cx, id))
+                .or_else(|| find_normal_gitcomet_window(cx))
+            {
+                let _ = window.view.update(cx, |view, cx| {
+                    view.show_repository_entry_denial(reason, cx);
+                });
+            }
         });
     }
     // On macOS, making a window key does not unhide or foreground the app.
@@ -878,7 +927,6 @@ pub(super) fn prompt_open_repository(cx: &mut App, backend: Arc<dyn GitBackend>)
         directories: true,
         multiple: false,
         prompt: Some("Open Git Repository".into()),
-        directory: None,
     });
 
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
@@ -939,7 +987,6 @@ pub(super) fn prompt_apply_patch(cx: &mut App) {
         directories: false,
         multiple: false,
         prompt: Some("Select patch file".into()),
-        directory: None,
     });
 
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {

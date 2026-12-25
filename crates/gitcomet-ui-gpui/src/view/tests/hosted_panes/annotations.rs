@@ -496,7 +496,7 @@ fn people_annotations_draw_in_a_column_before_the_rows(cx: &mut gpui::TestAppCon
                 };
                 window
                     .text_system()
-                    .shape_line("+12".into(), px(10.0), &[run])
+                    .shape_line("+12".into(), px(10.0), &[run], None)
                     .width
             });
             assert!(

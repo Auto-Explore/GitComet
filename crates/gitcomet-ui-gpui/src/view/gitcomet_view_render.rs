@@ -28,7 +28,6 @@ impl GitCometView {
 
 impl Render for GitCometView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        self.process_native_transfers(window, cx);
         self.open_pending_filesystem_dialog(window, cx);
         #[cfg(test)]
         clear_visible_tooltip_text_for_test();
@@ -133,7 +132,7 @@ impl Render for GitCometView {
         body = body.child(center_content);
 
         if cx
-            .try_read_global::<gitcomet_extension_api::host::RecoveredExit>()
+            .try_global::<gitcomet_extension_api::host::RecoveredExit>()
             .is_some_and(|exit| exit.0.acknowledged())
         {
             self.startup_crash_report = None;
@@ -148,25 +147,17 @@ impl Render for GitCometView {
             .text_color(theme.colors.foreground.primary);
         root = root.relative();
         root = root.on_drop(
-            cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
-                if let Some(transfer) = window.take_file_drop() {
-                    transfer
-                        .completion
-                        .complete(Some(gpui::FileTransferOperation::Copy));
-                }
+            cx.listener(|this, paths: &gpui::ExternalPaths, _window, cx| {
                 this.open_document_paths(paths.paths().to_vec(), cx);
                 cx.stop_propagation();
             }),
         );
-        root = root.on_drop(cx.listener(|this, drag: &panes::ExplorerDrag, window, cx| {
-            if let Some(transfer) = window.take_file_drop() {
-                transfer
-                    .completion
-                    .complete(Some(gpui::FileTransferOperation::Copy));
-            }
-            this.open_document_paths(drag.paths.to_vec(), cx);
-            cx.stop_propagation();
-        }));
+        root = root.on_drop(
+            cx.listener(|this, drag: &panes::ExplorerDrag, _window, cx| {
+                this.open_document_paths(drag.paths.to_vec(), cx);
+                cx.stop_propagation();
+            }),
+        );
         if external_repo_drop_enabled {
             root = root.on_drag_move(cx.listener(
                 |this, event: &gpui::DragMoveEvent<gpui::ExternalPaths>, _window, cx| {
@@ -365,8 +356,7 @@ impl Render for GitCometView {
                 window.on_next_frame(move |_, cx| {
                     crate::startup_probe::mark_home_ready();
                     if crate::startup_probe::should_exit_after_first_interactive() {
-                        crate::app::mark_clean_shutdown_requested(cx);
-                        cx.quit();
+                        crate::app::quit(cx);
                     }
                 });
             });
@@ -461,9 +451,8 @@ impl GitCometView {
     ) -> gpui::Stateful<gpui::Div> {
         let selector = id.clone();
         div()
-            .id(id.clone())
+            .id(id)
             .debug_selector(move || selector.to_string())
-            .group(id.clone())
             .w(width)
             .h_full()
             .flex_none()
@@ -471,7 +460,6 @@ impl GitCometView {
             .child(components::resize_grip(
                 self.theme,
                 self.ui_scale(),
-                id,
                 components::ResizeGripAxis::Vertical,
                 dragging,
                 idle_line.then_some(self.theme.colors.stroke.default),

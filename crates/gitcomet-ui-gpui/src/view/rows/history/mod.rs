@@ -7,7 +7,6 @@ use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::kit::interaction_paint::InteractionPaint;
 use crate::view::caches::{HistoryListRow, HistoryNodeWorktree, HistoryWorktreeChip};
 use crate::view::lane_colors::BranchLaneColors;
-use palette::IntoColor;
 
 use crate::view::markdown_preview::{
     MarkdownAlertKind, MarkdownChangeHint, MarkdownInlineImage, MarkdownInlineStyle,
@@ -1391,7 +1390,7 @@ fn working_tree_summary_history_row(
 }
 
 fn toggles_history_selection(modifiers: gpui::Modifiers) -> bool {
-    modifiers.secondary() || modifiers.control || modifiers.platform
+    is_secondary(&modifiers) || modifiers.control || modifiers.platform
 }
 
 mod markdown_preview_rows;

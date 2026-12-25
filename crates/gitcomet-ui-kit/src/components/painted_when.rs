@@ -105,11 +105,3 @@ impl Element for PaintedWhen {
         }
     }
 }
-
-impl IntoElement for PaintedWhen {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}

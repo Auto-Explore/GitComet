@@ -197,7 +197,7 @@ fn mount_views_in<T>(
         cx.add_window_view(move |_, _| PaneHolder(mounted)).1
     };
     // An input takes typing only in the active window.
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     draw(cx);
     assert!(cx.update(|_, app| !pane.is_loading(app)));
     (thread, pane, renderer, id, cx)
@@ -2426,7 +2426,7 @@ fn the_rows_under_an_over_view_still_scroll_and_take_clicks_beside_it(
         })
     };
     let before = offset(cx);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: frame.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-100.0))),
         ..Default::default()

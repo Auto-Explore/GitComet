@@ -7,7 +7,6 @@ use gpui::{
     AnyElement, Bounds, ClickEvent, Div, ElementId, FocusHandle, IntoElement, Pixels, Rgba,
     SharedString, Stateful, StyleRefinement, Svg, Window, div, px,
 };
-use palette::IntoColor;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -241,7 +240,7 @@ impl From<Svg> for ButtonSlot {
 
 fn dimmed_icon(mut icon: Svg, dim: impl Fn(Rgba) -> Rgba) -> Svg {
     let text = icon.text_style();
-    text.color = text.color.map(|color| dim(color.into_color()).into_color());
+    text.color = text.color.map(|color| dim(color.into()).into());
     icon
 }
 
@@ -768,7 +767,7 @@ mod tests {
 
     fn root_colors(button: &mut Stateful<Div>) -> [Option<Rgba>; 3] {
         let border = button.style().border_color.as_ref().and_then(solid_color);
-        let text = button.style().text.color.map(|color| color.into_color());
+        let text = button.style().text.color.map(|color| color.into());
         [solid_background(button), border, text]
     }
 
@@ -823,7 +822,7 @@ mod tests {
                 ButtonSlot::Icon(mut icon) => icon
                     .text_style()
                     .color
-                    .map(|c| c.into_color())
+                    .map(|c| c.into())
                     .into_iter()
                     .collect(),
                 ButtonSlot::Spinner { color, .. } => vec![color],

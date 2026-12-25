@@ -138,7 +138,7 @@ pub fn fallback_font_options(window: &Window) -> Arc<[String]> {
 }
 
 pub fn current_fallbacks(cx: &App) -> FontFallbacks {
-    cx.try_read_global::<AppFontPreferences>().map_or_else(
+    cx.try_global::<AppFontPreferences>().map_or_else(
         || DEFAULT_FONT_FALLBACKS.clone(),
         |prefs| prefs.effective_fallbacks.clone(),
     )
@@ -187,7 +187,7 @@ pub fn applied_font_features(use_font_ligatures: bool) -> FontFeatures {
 }
 
 pub fn current(cx: &App) -> AppFontPreferences {
-    cx.try_read_global::<AppFontPreferences>()
+    cx.try_global::<AppFontPreferences>()
         .cloned()
         .unwrap_or_default()
 }
@@ -524,7 +524,7 @@ mod tests {
                     font: current_ui_font(app),
                     ..Default::default()
                 };
-                let shaped = systems.shape_line(text.into(), gpui::px(14.), &[run]);
+                let shaped = systems.shape_line(text.into(), gpui::px(14.), &[run], None);
                 let families: Vec<_> = shaped
                     .paint_fragments
                     .iter()
@@ -553,9 +553,10 @@ mod tests {
                     font,
                     ..Default::default()
                 };
-                let shaped = window
-                    .text_system()
-                    .shape_line(text.into(), gpui::px(14.), &[run]);
+                let shaped =
+                    window
+                        .text_system()
+                        .shape_line(text.into(), gpui::px(14.), &[run], None);
                 assert!(shaped.paint_fragments.len() >= 3);
                 for glyph in shaped
                     .paint_fragments
@@ -589,6 +590,7 @@ mod tests {
                     name.into(),
                     px(14.0),
                     &[style.to_run(name.len())],
+                    None,
                 );
                 let glyphs: Vec<_> = shaped
                     .paint_fragments

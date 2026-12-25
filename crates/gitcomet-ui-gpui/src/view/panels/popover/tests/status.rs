@@ -1101,7 +1101,7 @@ fn status_file_delete_cancel_keeps_the_selection_and_files(cx: &mut gpui::TestAp
             push_test_state(view, app_state_with_repo(repo, repo_id), cx);
         });
         let _ = window.draw(app);
-        window.activate();
+        window.activate_window();
     });
     cx.run_until_parked();
     cx.update(|_, app| {

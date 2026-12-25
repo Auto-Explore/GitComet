@@ -32,7 +32,7 @@ impl Render for Cells {
 
 fn cells(cx: &mut gpui::TestAppContext) -> (Entity<Cells>, &mut gpui::VisualTestContext) {
     let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         let mut input = |chrome| {
             cx.new(|cx| {
                 TextInput::new(

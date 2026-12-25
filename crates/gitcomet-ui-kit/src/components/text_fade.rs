@@ -61,7 +61,7 @@ impl FadingText {
             .w(ui_scale.px(FADE_WIDTH_PX))
             .bg(fade_gradient(self.bg));
         if let Some((group, hover_bg)) = self.hover {
-            fade = fade.group_hover_style(group, move |s| s.bg(fade_gradient(hover_bg)));
+            fade = fade.group_hover(group, move |s| s.bg(fade_gradient(hover_bg)));
         }
 
         div()
@@ -188,14 +188,6 @@ impl Element for OverflowProbe {
         cx: &mut App,
     ) {
         layout.child.paint(window, cx);
-    }
-}
-
-impl IntoElement for OverflowProbe {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

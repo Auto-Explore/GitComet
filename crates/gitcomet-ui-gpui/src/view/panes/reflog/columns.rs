@@ -117,6 +117,7 @@ impl ReflogPaneView {
         repo_id: RepoId,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        let pane = cx.weak_entity();
         div()
             .id("reflog_table_header")
             .flex()
@@ -130,16 +131,18 @@ impl ReflogPaneView {
             .bg(theme.colors.surface.panel)
             .border_b_1()
             .border_color(theme.colors.stroke.subtle)
-            .on_prepaint(
-                cx.listener(move |this, info: &gpui::InteractivityPrepaint, _, cx| {
-                    if let Some(panel) = this.panels.get_mut(&repo_id)
-                        && panel.table_width != Some(info.bounds.size.width)
-                    {
-                        panel.table_width = Some(info.bounds.size.width);
-                        cx.notify();
-                    }
-                }),
-            )
+            .child(gitcomet_ui_kit::paint_hook::on_prepaint(
+                move |bounds, _, cx| {
+                    let _ = pane.update(cx, |this, cx| {
+                        if let Some(panel) = this.panels.get_mut(&repo_id)
+                            && panel.table_width != Some(bounds.size.width)
+                        {
+                            panel.table_width = Some(bounds.size.width);
+                            cx.notify();
+                        }
+                    });
+                },
+            ))
             .child(
                 div()
                     .w(reflog_column(ui_scale, REFLOG_MARKER_COLUMN_PX))
@@ -187,7 +190,6 @@ impl ReflogPaneView {
         let handle = div()
             .id(id)
             .debug_selector(|| id.into())
-            .group(id)
             .absolute()
             .top_0()
             .bottom_0()
@@ -197,7 +199,6 @@ impl ReflogPaneView {
             .child(components::resize_grip(
                 theme,
                 self.ui_scale_percent,
-                id,
                 components::ResizeGripAxis::Vertical,
                 dragging,
                 Some(theme.colors.stroke.subtle),

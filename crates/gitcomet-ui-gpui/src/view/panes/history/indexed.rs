@@ -1311,7 +1311,7 @@ impl HistoryView {
                     .h_full()
                     .mr(super::history_scrollbar_gutter())
                     .overflow_hidden()
-                    .on_scroll_wheel(cx.listener(Self::history_wheel))
+                    .on_scroll(cx.listener(Self::history_wheel))
                     .child(measure)
                     .children(rows),
             )

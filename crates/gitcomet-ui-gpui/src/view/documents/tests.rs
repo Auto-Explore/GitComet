@@ -238,7 +238,7 @@ fn check_document_line_endings(cx: &mut gpui::TestAppContext, adopted: bool) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (root, cx) = cx.add_window_view(|window, cx| {
         // Text input only accepts typing in the active window.
-        window.activate();
+        window.activate_window();
         GitCometView::new(store, events, None, window, cx)
     });
     let directory = tempfile::tempdir().unwrap();
@@ -657,7 +657,7 @@ fn replace_asks_about_unsaved_edits_in_a_themed_dialog(cx: &mut gpui::TestAppCon
     cx.update(|window, app| {
         crate::app::install_app_shortcuts_for_test(app, Arc::new(TestBackend));
         let _ = window.draw(app);
-        window.activate();
+        window.activate_window();
     });
     let directory = tempfile::tempdir().unwrap();
     let workdir =
@@ -1274,7 +1274,7 @@ fn status_bar_documents_button_opens_a_picker_that_opens_typed_paths(
     let (store, events) = AppStore::new_test(Arc::new(StandaloneBackend));
     let (root, cx) = cx.add_window_view(|window, cx| {
         // Text input only accepts typing in the active window.
-        window.activate();
+        window.activate_window();
         GitCometView::new(store, events, None, window, cx)
     });
     cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
@@ -1595,7 +1595,7 @@ fn gutter_wheel_redraws_only_the_document(cx: &mut gpui::TestAppContext) {
     };
     let before = probe(cx);
     for _ in 0..5 {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: gutter.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-40.0))),
             ..Default::default()

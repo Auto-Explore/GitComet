@@ -187,7 +187,7 @@ fn card_text_width(
     };
     window
         .text_system()
-        .shape_line(text, size.to_pixels(window.rem_size()), &[run])
+        .shape_line(text, size.to_pixels(window.rem_size()), &[run], None)
         .width
 }
 
@@ -779,7 +779,6 @@ impl DetailsPaneView {
                             .font_weight(FontWeight::MEDIUM)
                             .line_clamp(1)
                             .truncate()
-                            .unicode_bidi(gpui::UnicodeBidi::Plaintext)
                             .child(
                                 gpui::StyledText::new(display_name)
                                     .with_highlights(name_highlights),

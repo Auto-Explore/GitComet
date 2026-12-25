@@ -3,7 +3,7 @@ use super::{
     GraphGrid, Point, SmallVec, Window, paint_lane_vertical, paint_straight_connector, point,
     same_x, tangent_length,
 };
-use gpui::{Path, Pixels, Rgba, px};
+use gpui::{PathBuilder, Pixels, Rgba, px};
 
 struct Turn {
     x: Pixels,
@@ -144,9 +144,9 @@ impl HalfRow {
         let right = self.turns.partition_point(|turn| turn.x <= self.node.x);
         let width = self.grid.stroke_width;
         let mut start = 0;
-        let mut segments = Segments::new();
         for group in self.turns.chunk_by(|a, b| a.color == b.color) {
-            segments.clear();
+            let mut stroke = PathBuilder::stroke(width);
+            let mut empty = true;
             for (offset, turn) in group.iter().enumerate() {
                 let i = start + offset;
                 let end = point(turn.x, self.boundary);
@@ -177,11 +177,10 @@ impl HalfRow {
                         gaps.push(gap);
                     }
                 }
-                curve.append(&mut segments, self.grid, turn.dotted);
+                empty &= !curve.append(&mut stroke, self.grid, turn.dotted);
             }
             start += group.len();
-            if !segments.is_empty() {
-                let path = stroke_path(self.node, self.grid, &segments);
+            if !empty && let Ok(path) = stroke.build() {
                 gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintPath);
                 window.paint_path(path, group[0].color);
             }
@@ -257,14 +256,25 @@ impl Curve {
 
     fn gap(&self, x: Pixels, grid: GraphGrid) -> Option<Gap> {
         let t = self.parameter_at_x(x)?;
-        let section = self.section(t, px(1.0));
+        let y = self.at(t).y;
         let radius = (grid.stroke_width * 0.5 + px(2.0)).max(px(3.0));
-        let half = radius / f32::from(section.offset.y.abs());
+        let half = radius / self.horizontal_part(t);
         Some(Gap {
             x,
-            from: grid.snap(section.center.y - half),
-            to: grid.snap(section.center.y + half),
+            from: grid.snap(y - half),
+            to: grid.snap(y + half),
         })
+    }
+
+    /// How far a unit step along the curve moves sideways.
+    fn horizontal_part(&self, t: f32) -> f32 {
+        let u = 1.0 - t;
+        let dx = f32::from(self.end.x - self.node.x) * u * (1.0 + 3.0 * t);
+        let dy = 3.0
+            * (f32::from(self.near.y - self.node.y) * u * u
+                + f32::from(self.far.y - self.near.y) * 2.0 * u * t
+                + f32::from(self.end.y - self.far.y) * t * t);
+        dx.abs() / dx.hypot(dy)
     }
 
     #[cfg(test)]
@@ -288,160 +298,93 @@ impl Curve {
         })
     }
 
-    fn section(&self, t: f32, radius: Pixels) -> Section {
-        let u = 1.0 - t;
-        let dx = f32::from(self.end.x - self.node.x) * u * (1.0 + 3.0 * t);
-        let dy = 3.0
-            * (f32::from(self.near.y - self.node.y) * u * u
-                + f32::from(self.far.y - self.near.y) * 2.0 * u * t
-                + f32::from(self.end.y - self.far.y) * t * t);
-        let scale = radius / (dx * dx + dy * dy).sqrt();
-        Section {
-            center: self.at(t),
-            offset: point(scale * dy, scale * -dx),
-        }
-    }
-
-    fn append(&self, segments: &mut Segments, grid: GraphGrid, dotted: bool) {
+    /// Adds the turn's centre line to `stroke`: the whole curve, or its dashes.
+    /// Returns whether there was anything to add.
+    fn append(&self, stroke: &mut PathBuilder, grid: GraphGrid, dotted: bool) -> bool {
         if self.node.y == self.end.y {
-            return;
+            return false;
         }
-        let radius = grid.stroke_width * 0.5 + px(1.0 / grid.scale_factor);
-        let mut sections = self
-            .samples(grid.scale_factor)
-            .map(|t| self.section(t, radius));
-        if dotted {
-            let phase = f32::from(self.end.y - grid.dash_origin);
-            let end_phase = if self.node.y > self.end.y {
-                LANE_DASH - phase
-            } else {
-                phase
-            };
-            append_dashes(segments, sections, end_phase);
-        } else if let Some(mut prev) = sections.next() {
-            for section in sections {
-                segments.push((prev, section));
-                prev = section;
+        if !dotted {
+            stroke.move_to(self.node);
+            stroke.cubic_bezier_to(self.end, self.near, self.far);
+            return true;
+        }
+        let dashes = self.dashes(grid);
+        for dash in &dashes {
+            stroke.move_to(dash[0]);
+            for &to in &dash[1..] {
+                stroke.line_to(to);
             }
         }
+        !dashes.is_empty()
+    }
+
+    /// The dashes, in phase with the vertical lane the curve ends on.
+    fn dashes(&self, grid: GraphGrid) -> Dashes {
+        let phase = f32::from(self.end.y - grid.dash_origin);
+        let end_phase = if self.node.y > self.end.y {
+            LANE_DASH - phase
+        } else {
+            phase
+        };
+        dashes(
+            self.samples(grid.scale_factor).map(|t| self.at(t)),
+            end_phase,
+        )
     }
 }
 
-#[derive(Clone, Copy)]
-struct Section {
-    center: Point<Pixels>,
-    offset: Point<Pixels>,
-}
+type Dashes = SmallVec<[SmallVec<[Point<Pixels>; 8]>; 16]>;
 
-impl Section {
-    fn lerp(self, other: Self, t: f32) -> Self {
-        Self {
-            center: self.center + (other.center - self.center) * t,
-            offset: self.offset + (other.offset - self.offset) * t,
-        }
-    }
-}
-
-type Segments = SmallVec<[(Section, Section); 64]>;
-const VERTICES_PER_SEGMENT: usize = 12;
-
-fn stroke_path(
-    node: Point<Pixels>,
-    grid: GraphGrid,
-    segments: &[(Section, Section)],
-) -> Path<Pixels> {
-    let mut path = Path::new(node);
-    path.vertices.reserve(segments.len() * VERTICES_PER_SEGMENT);
-    let edge = |inset: f32| point(inset / 32.0, inset);
-    let inside = edge(f32::from(grid.stroke_width) * grid.scale_factor * 0.5);
-    let outside = edge(-1.0);
-    for &(a, b) in segments {
-        for sign in [-1.0, 1.0] {
-            let left = a.center + a.offset * sign;
-            let right = b.center + b.offset * sign;
-            path.push_triangle((a.center, left, b.center), (inside, outside, inside));
-            path.push_triangle((b.center, left, right), (inside, outside, outside));
-        }
-    }
-    path
-}
-
-fn append_dashes(
-    output: &mut Segments,
-    sections: impl IntoIterator<Item = Section>,
-    end_phase: f32,
-) {
-    let mut samples = SmallVec::<[(Section, f32); 32]>::new();
+/// Cuts the line through `points` into dashes whose pattern reaches the last
+/// point at `end_phase`.
+fn dashes(points: impl IntoIterator<Item = Point<Pixels>>, end_phase: f32) -> Dashes {
+    let mut samples = SmallVec::<[(Point<Pixels>, f32); 32]>::new();
     let mut length = 0.0;
-    for section in sections {
+    for point in points {
         if let Some(&(prev, _)) = samples.last() {
-            let delta = section.center - prev.center;
-            let dx = f32::from(delta.x);
-            let dy = f32::from(delta.y);
-            let distance = (dx * dx + dy * dy).sqrt();
+            let delta = point - prev;
+            let distance = f32::from(delta.x).hypot(f32::from(delta.y));
             if distance == 0.0 {
                 continue;
             }
             length += distance;
         }
-        samples.push((section, length));
+        samples.push((point, length));
     }
+    let mut dashes = Dashes::new();
     if length <= 0.0 {
-        return;
+        return dashes;
     }
     let mut segments = samples.windows(2).peekable();
     for (from, to) in lane_dashes(length, end_phase - length) {
         if to - from < 0.001 {
             continue;
         }
+        let mut dash = SmallVec::new();
         while let Some(&&[(a, start), (b, end)]) = segments.peek() {
             if end > from {
-                let at = |s: f32| a.lerp(b, ((s - start) / (end - start)).clamp(0.0, 1.0));
-                output.push((at(from), at(to)));
+                let at = |s: f32| a + (b - a) * ((s - start) / (end - start)).clamp(0.0, 1.0);
+                if dash.is_empty() {
+                    dash.push(at(from));
+                }
+                dash.push(at(to));
                 if end >= to {
                     break;
                 }
             }
             segments.next();
         }
+        if dash.len() > 1 {
+            dashes.push(dash);
+        }
     }
+    dashes
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn draw(curve: &Curve, grid: GraphGrid, dotted: bool) -> Path<Pixels> {
-        let mut segments = Segments::new();
-        curve.append(&mut segments, grid, dotted);
-        stroke_path(curve.node, grid, &segments)
-    }
-
-    #[test]
-    fn shallow_strokes_supply_continuous_edge_coverage() {
-        let start = point(px(119.0), px(0.0));
-        let end = point(px(0.0), px(20.0));
-        let curve = Curve::new(start, end, px(6.6), 0, 1);
-        for dotted in [false, true] {
-            let grid = GraphGrid::for_scale(1.0, crate::ui_scale::UiScale::from_percent(110));
-            let path = draw(&curve, grid, dotted);
-            let (triangles, remainder) = path.vertices.as_chunks::<3>();
-            assert!(!triangles.is_empty() && remainder.is_empty());
-            for triangle in triangles {
-                let [a, b, c] = triangle.each_ref().map(|v| v.st_position);
-                assert!(
-                    a.x != b.x || a.x != c.x,
-                    "solid-fill triangle, dotted={dotted}"
-                );
-                for p in [a, b, c] {
-                    assert!(p.x.is_finite() && p.y.is_finite());
-                }
-                let distances = [a, b, c].map(|p| p.x * p.x - p.y);
-                assert!(distances.iter().any(|d| *d < 0.0));
-                assert!(distances.iter().any(|d| *d > 0.0));
-            }
-        }
-    }
 
     #[test]
     fn coincident_turns_keep_the_selected_color_and_dash_pattern() {
@@ -467,113 +410,18 @@ mod tests {
     }
 
     #[test]
-    fn a_shared_parent_sizes_its_vertex_buffer_to_the_visible_segments() {
-        let grid = GraphGrid::for_scale(1.0, crate::ui_scale::UiScale::from_percent(100));
-        let node = point(px(0.0), px(18.0));
-        for (count, mixed) in [(7, false), (13, false), (7, true), (13, true)] {
-            let mut segments = Segments::new();
-            let mut separate = Vec::new();
-            for rank in 0..count {
-                let end = point(grid.gap_x(rank) - grid.margin_x, px(0.0));
-                let curve = Curve::new(node, end, grid.tangent_length, rank, count);
-                let dotted = mixed && rank % 2 == 0;
-                curve.append(&mut segments, grid, dotted);
-                separate.extend(draw(&curve, grid, dotted).vertices);
-            }
-            let path = stroke_path(node, grid, &segments);
-            assert_eq!(
-                path.vertices.capacity(),
-                path.vertices.len(),
-                "{count} turns"
-            );
-            assert_eq!(path.vertices.len(), separate.len());
-            for (a, b) in path.vertices.iter().zip(&separate) {
-                assert_eq!(a.xy_position, b.xy_position);
-                assert_eq!(a.st_position, b.st_position);
-            }
-        }
-    }
-
-    #[test]
-    fn short_turns_limit_the_vertex_cost_of_edge_coverage() {
-        let grid = GraphGrid::for_scale(1.0, crate::ui_scale::UiScale::from_percent(110));
-        let node = point(px(0.0), px(0.0));
-        for (dx, budget) in [(31.0, 96), (62.0, 108), (119.0, 120)] {
-            let curve = Curve::new(node, point(px(dx), px(20.0)), grid.tangent_length, 0, 1);
-            let path = draw(&curve, grid, false);
-            assert!(
-                path.vertices.len() <= budget,
-                "dx {dx}, vertices {}",
-                path.vertices.len()
-            );
-        }
-    }
-
-    #[test]
-    fn a_collapsed_half_row_emits_no_degenerate_triangles() {
+    fn a_collapsed_half_row_strokes_nothing() {
         let grid = GraphGrid::for_scale(1.0, crate::ui_scale::UiScale::from_percent(100));
         let node = point(px(0.0), px(0.0));
         let curve = Curve::new(node, point(px(28.0), px(0.0)), grid.tangent_length, 0, 1);
         for dotted in [false, true] {
-            let path = draw(&curve, grid, dotted);
-            assert!(path.vertices.is_empty());
+            let mut stroke = PathBuilder::stroke(grid.stroke_width);
+            assert!(!curve.append(&mut stroke, grid, dotted));
         }
     }
 
     #[test]
-    fn long_dashed_turns_reserve_for_dash_breaks() {
-        let grid = GraphGrid::for_scale(1.0, crate::ui_scale::UiScale::from_percent(100));
-        let node = point(px(0.0), px(0.0));
-        for dx in [112.0, 364.0] {
-            let curve = Curve::new(node, point(px(dx), px(18.0)), grid.tangent_length, 0, 1);
-            let path = draw(&curve, grid, true);
-            let segments = curve.samples(1.0).len() - 1;
-            assert!(path.vertices.len() > segments * VERTICES_PER_SEGMENT);
-            assert_eq!(path.vertices.capacity(), path.vertices.len());
-        }
-    }
-
-    #[test]
-    fn solid_curves_use_fewer_vertices_at_lower_pixel_densities() {
-        let start = point(px(0.0), px(20.0));
-        let end = point(px(364.0), px(0.0));
-        let curve = Curve::new(start, end, px(6.0), 0, 1);
-        let mut builder = gpui::PathBuilder::stroke(px(2.0));
-        builder.move_to(start);
-        builder.cubic_bezier_to(end, curve.near, curve.far);
-        let default = builder.build().unwrap().vertices.len();
-        let at_scale = |device| {
-            let grid = GraphGrid::for_scale(device, crate::ui_scale::UiScale::from_percent(100));
-            let path = draw(&curve, grid, false);
-            let outer = path.vertices.last().unwrap();
-            let center = &path.vertices[path.vertices.len() - 3];
-            assert_eq!(center.xy_position, end);
-            assert_eq!(outer.xy_position.y, end.y);
-            let half = f32::from(grid.stroke_width) * device * 0.5;
-            let radius = f32::from((outer.xy_position.x - end.x).abs()) * device;
-            assert!((radius - half - 1.0).abs() < 0.001);
-            let at = |distance: f32| {
-                let t = (distance + half) / radius;
-                let a = center.st_position;
-                let b = outer.st_position;
-                let x = a.x + t * (b.x - a.x);
-                let y = a.y + t * (b.y - a.y);
-                let gradient = (2.0 * x * (b.x - a.x) - (b.y - a.y)) / radius;
-                0.5 - (x * x - y) / gradient.abs()
-            };
-            for distance in [-0.5, -0.25, 0.0, 0.25, 0.5] {
-                assert!((at(distance) - (0.5 - distance)).abs() < 0.001);
-            }
-            path.vertices.len()
-        };
-        let counts = [1.0, 1.25, 1.5, 2.0, 2.5].map(at_scale);
-        assert!(counts.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(counts[0] < default, "{counts:?}, default={default}");
-        assert!(counts[4] >= default, "{counts:?}, default={default}");
-    }
-
-    #[test]
-    fn both_lane_styles_follow_the_curve_to_a_quarter_device_pixel() {
+    fn dash_samples_follow_the_curve_to_a_quarter_device_pixel() {
         let start = point(px(0.0), px(0.0));
         for (dy, handle) in [(12.0, 4.8), (20.0, 6.0), (32.0, 6.0), (40.0, 12.0)] {
             for dx in [10.0, 14.0, 20.0, 56.0, 112.0, 364.0] {
@@ -624,9 +472,8 @@ mod tests {
                             0,
                             1,
                         );
-                        let mut segments = Segments::new();
-                        curve.append(&mut segments, grid, true);
-                        let last = segments.last().unwrap().1.center;
+                        let dashes = curve.dashes(grid);
+                        let last = dashes.last().unwrap().last().unwrap();
                         let touches = (last.y - boundary).abs() < px(0.001);
                         assert_eq!(
                             touches,
@@ -641,29 +488,16 @@ mod tests {
 
     #[test]
     fn uneven_curve_samples_do_not_skip_or_connect_dashes() {
-        let sections = [0.0, 3.0, 6.0, 6.0, 12.0, 22.0, 26.0, 62.0, 65.0].map(|x| Section {
-            center: point(px(x), px(0.0)),
-            offset: point(px(0.0), px(2.0)),
-        });
-        let grid = GraphGrid::for_scale(1.0, crate::ui_scale::UiScale::from_percent(100));
-        let mut segments = Segments::new();
-        append_dashes(&mut segments, sections, 65.0);
-        let path = stroke_path(sections[0].center, grid, &segments);
-        let mut ranges = [(f32::INFINITY, f32::NEG_INFINITY); 5];
-        let (triangles, remainder) = path.vertices.as_chunks::<3>();
-        assert!(remainder.is_empty());
-        for triangle in triangles {
-            let dash = (f32::from(triangle[0].xy_position.x) / 13.0) as usize;
-            for vertex in triangle {
-                let x = f32::from(vertex.xy_position.x);
-                assert_eq!((x / 13.0) as usize, dash);
-                ranges[dash].0 = ranges[dash].0.min(x);
-                ranges[dash].1 = ranges[dash].1.max(x);
-            }
-        }
-        for (dash, (start, end)) in ranges.into_iter().enumerate() {
-            assert!((start - 13.0 * dash as f32).abs() < 0.001);
+        let points =
+            [0.0, 3.0, 6.0, 6.0, 12.0, 22.0, 26.0, 62.0, 65.0].map(|x| point(px(x), px(0.0)));
+        let dashes = dashes(points, 65.0);
+        assert_eq!(dashes.len(), 5);
+        for (index, dash) in dashes.iter().enumerate() {
+            let start = f32::from(dash[0].x);
+            let end = f32::from(dash.last().unwrap().x);
+            assert!((start - 13.0 * index as f32).abs() < 0.001);
             assert!((end - start - 8.0).abs() < 0.001);
+            assert!(dash.is_sorted_by(|a, b| a.x < b.x), "{dash:?}");
         }
     }
 
@@ -719,17 +553,6 @@ mod tests {
                 assert!(gap >= px(2.5), "gap {gap:?} at {x}");
             }
         }
-        let mut segments = Segments::new();
-        for turn in turns {
-            turn.append(&mut segments, grid, false);
-        }
-        assert!(!segments.spilled());
-        let path = stroke_path(node, grid, &segments);
-        assert!(
-            path.vertices.len() <= 600,
-            "vertices {}",
-            path.vertices.len()
-        );
     }
 
     #[test]

@@ -29,7 +29,7 @@ use gitcomet_extension_api::{
 };
 use gitcomet_ui_kit::components::{Button, ButtonStyle};
 use gitcomet_ui_kit::gpui::prelude::*;
-use gitcomet_ui_kit::gpui::{AnyView, App, Context, Entity, Window, WindowId, div, rgb_to_hsla};
+use gitcomet_ui_kit::gpui::{AnyView, App, Context, Entity, Hsla, Window, WindowId, div};
 use gitcomet_ui_kit::icons::svg_icon;
 use gitcomet_ui_kit::theme::AppTheme;
 use std::cell::RefCell;
@@ -78,7 +78,7 @@ gitcomet_ui_kit::global_state!(Gate);
 /// Whether windows show the gate: [`GATE_ENV`] until [`set_gated`] says
 /// otherwise (tests cannot set environment variables).
 pub fn is_gated(cx: &App) -> bool {
-    cx.try_read_global::<Gate>().map_or_else(
+    cx.try_global::<Gate>().map_or_else(
         || std::env::var_os(GATE_ENV).is_some_and(|value| value == "1"),
         |gate| gate.0,
     )
@@ -151,7 +151,7 @@ gitcomet_ui_kit::global_state!(Shared);
 
 /// The shared model, created on first use.
 pub fn reviews(cx: &mut App) -> Entity<Reviews> {
-    if let Some(shared) = cx.try_read_global::<Shared>() {
+    if let Some(shared) = cx.try_global::<Shared>() {
         return shared.0.clone();
     }
     let model = cx.new(|_| Reviews::default());
@@ -161,7 +161,7 @@ pub fn reviews(cx: &mut App) -> Entity<Reviews> {
 
 /// The shared model's state, once anything has used it.
 fn recorded(cx: &App) -> Option<&Reviews> {
-    Some(cx.try_read_global::<Shared>()?.0.read(cx))
+    Some(cx.try_global::<Shared>()?.0.read(cx))
 }
 
 fn saved_counts(window: &WindowHost, cx: &App) -> BTreeMap<PathBuf, u64> {
@@ -723,14 +723,14 @@ impl Render for TitleBrand {
 
 /// Marks commits whose summary mentions a review.
 fn annotate(context: &RepositoryViewContext, commit: &Commit, cx: &App) -> HistoryRowAnnotation {
-    let accent = rgb_to_hsla(context.window.theme(cx).colors.accent.solid);
+    let accent = Hsla::from(context.window.theme(cx).colors.accent.solid);
     match review_mark(commit, accent) {
         Some(mark) => HistoryRowAnnotation::default().with_trailing(mark),
         None => HistoryRowAnnotation::default(),
     }
 }
 
-fn review_mark(commit: &Commit, color: gitcomet_ui_kit::gpui::Hsla) -> Option<RowMark> {
+fn review_mark(commit: &Commit, color: Hsla) -> Option<RowMark> {
     commit.summary.to_lowercase().contains("review").then(|| {
         RowMark::new(color)
             .with_glyph(RowGlyph::Icon(ICON_PATH.into()))

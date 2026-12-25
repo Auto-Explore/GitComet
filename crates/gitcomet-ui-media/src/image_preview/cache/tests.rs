@@ -58,7 +58,7 @@ fn image_preview_lifecycle_finished_decode_survives_camera_cancellation() {
 
 #[test]
 fn unfiltered_svg_reuses_its_parsed_tree_across_zoom_levels() {
-    let source = Source::new(gpui::ImageFormat::Svg,
+    let source = Source::new(gpui::ImageFormat::SVG,
             br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10"/></svg>"#,
             1024 * 1024).unwrap();
     let cache = Cache::default();
@@ -85,7 +85,7 @@ fn unfiltered_svg_reuses_its_parsed_tree_across_zoom_levels() {
 #[test]
 fn filtered_svg_rasters_are_shared_accounted_and_bounded() {
     let source = Source::new(
-        gpui::ImageFormat::Svg,
+        gpui::ImageFormat::SVG,
         super::super::tests::OFFSET_SVG.as_bytes(),
         1024 * 1024,
     )

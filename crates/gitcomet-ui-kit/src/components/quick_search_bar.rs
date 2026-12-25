@@ -649,7 +649,7 @@ impl<V: 'static> QuickSearchBar<V> {
                                 theme.colors.interaction.selected_indicator
                             };
                             window.paint_quad(
-                                gpui::PaintQuad::new(bounds.dilate(px(1.0)))
+                                gpui::fill(bounds.dilate(px(1.0)), gpui::transparent_black())
                                     .corner_radii(ui_scale.px(SIDEBAR_RADIUS_PX) + px(1.0))
                                     .border_widths(1.0)
                                     .border_color(stroke),

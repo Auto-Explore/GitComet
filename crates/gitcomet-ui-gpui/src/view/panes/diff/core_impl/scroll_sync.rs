@@ -361,18 +361,21 @@ impl DiffRenderer {
     /// and the normal bidirectional sync reconciles their clamped offsets.
     pub(in crate::view) fn forward_conflict_output_horizontal_wheel(
         &self,
-        event: &gpui::ScrollWheelEvent,
+        event: &gpui::ScrollEvent,
         window: &gpui::Window,
     ) -> bool {
         // Only when output/column sync and horizontal diff sync are enabled.
         if !self.mergetool_output_scroll_sync || !self.diff_scroll_sync.includes_horizontal() {
             return false;
         }
-        let delta_x = event.delta.pixel_delta(window.line_height()).x;
+        let handles = self.conflict_preview_scroll_handles();
+        let delta_x = event
+            .delta
+            .pixel_delta(window.line_height(), handles[3].bounds().size)
+            .x;
         if delta_x == px(0.0) {
             return false;
         }
-        let handles = self.conflict_preview_scroll_handles();
         // Indices into `handles`: base/ours/theirs are the diff columns. Native
         // overflow handling owns the output handle at index 3.
         let columns: &[usize] = match self.conflict_resolver.view_mode {

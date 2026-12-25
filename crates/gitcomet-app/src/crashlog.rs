@@ -48,7 +48,6 @@ pub fn install() {
             eprintln!("Failed to install {product} terminal interrupt handler");
         }
 
-        gitcomet_ui_gpui::set_native_panic_observer(confirm_panic);
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             panic_capture::observe(info);

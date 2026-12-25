@@ -1,5 +1,4 @@
 use super::*;
-use palette::IntoColor;
 
 fn build_conflict_scroll_matrix_current_text(ours_text: &str, theirs_text: &str) -> String {
     format!("<<<<<<< ours\n{ours_text}\n=======\n{theirs_text}\n>>>>>>> theirs\n")

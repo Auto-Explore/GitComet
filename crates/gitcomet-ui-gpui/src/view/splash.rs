@@ -51,7 +51,7 @@ pub(in crate::view) fn load_splash_backdrop_image(is_dark: bool) -> Arc<gpui::Im
     cache
         .get_or_init(|| {
             Arc::new(gpui::Image::from_bytes(
-                gpui::ImageFormat::Png,
+                gpui::ImageFormat::PNG,
                 bytes.to_vec(),
             ))
         })

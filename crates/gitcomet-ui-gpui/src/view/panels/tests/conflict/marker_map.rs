@@ -67,7 +67,7 @@ fn sparse_merge(
     );
     let pane = diff_renderer(cx, &view);
     cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         pane.update(app, |pane, cx| {
             pane.conflict_resolver_set_view_mode(ConflictResolverViewMode::ThreeWay, cx);
             if pane.conflict_resolver.collapse_context {

@@ -68,7 +68,7 @@ fn full_markdown_disclosure_title_toggles_and_keeps_selection_gestures(
         cx.update(|window, app| {
             window.dispatch_event(
                 gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
-                    keystroke: gpui::Keystroke::parse(key).unwrap(),
+                    keystroke: gitcomet_ui_kit::modifiers::parse_keystroke(key).unwrap(),
                 }),
                 app,
             );

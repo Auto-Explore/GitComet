@@ -333,19 +333,24 @@ fn log_line(text: &str) {
     log.enqueue(ProbeRecord::Text(stamped));
 }
 
-/// Run `f`, logging how long it took when the probe is enabled. Free when the
-/// probe is off beyond one relaxed load.
-pub fn time_section<R>(label: &str, f: impl FnOnce() -> R) -> R {
-    if LOG.get().is_none() {
-        return f();
+/// Logs how long something took, from here until the guard drops, when the
+/// probe is enabled. Free when it is off beyond one relaxed load.
+#[must_use = "the section ends when its guard drops"]
+pub fn section(label: &'static str) -> Section {
+    Section(LOG.get().map(|_| (label, Instant::now())))
+}
+
+pub struct Section(Option<(&'static str, Instant)>);
+
+impl Drop for Section {
+    fn drop(&mut self) {
+        if let Some((label, started)) = self.0 {
+            log_line(&format!(
+                "ui-probe section {label} took {}",
+                ms(started.elapsed())
+            ));
+        }
     }
-    let started = Instant::now();
-    let result = f();
-    log_line(&format!(
-        "ui-probe section {label} took {}",
-        ms(started.elapsed())
-    ));
-    result
 }
 
 pub fn environment(snapshot: &gitcomet_base::environment::EnvironmentSnapshot) {

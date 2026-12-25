@@ -25,7 +25,7 @@ pub(super) fn assert_window_focus(
 }
 
 pub(super) fn simulate_key_press(cx: &mut gpui::VisualTestContext, key: &str) {
-    let keystroke = gpui::Keystroke::parse(key)
+    let keystroke = gitcomet_ui_kit::modifiers::parse_keystroke(key)
         .unwrap_or_else(|err| panic!("failed to parse test keystroke `{key}`: {err}"))
         .with_simulated_ime();
 

@@ -2,7 +2,7 @@ use super::*;
 use crate::view::preferences::patch::{last_queued, take_queued};
 use crate::view::test_support::TestBackend;
 use gitcomet_core::process::{GitExecutableAvailability, GitExecutablePreference, GitRuntimeState};
-use gpui::{Modifiers, ScrollDelta, ScrollWheelEvent};
+use gpui::{Modifiers, ScrollDelta, ScrollEvent};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::Command;

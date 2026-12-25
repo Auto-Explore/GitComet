@@ -303,7 +303,6 @@ impl PaintedSidebar {
     /// The test font paints no glyphs, so this checks the SVG's colour
     /// even when the slot also contains a count.
     fn assert_icon(&mut self, selector: String, expected: gpui::Rgba) -> gpui::Point<Pixels> {
-        use palette::IntoColor;
         let slot = self
             .cx
             .debug_bounds(self.handle.into(), &selector)
@@ -311,7 +310,7 @@ impl PaintedSidebar {
             .unwrap_or_else(|| panic!("{selector}"));
         let sprites = self
             .cx
-            .glyph_bounds(self.handle.into(), expected.into_color())
+            .glyph_bounds(self.handle.into(), expected.into())
             .unwrap();
         let area = slot.scale(self.scale);
         assert!(

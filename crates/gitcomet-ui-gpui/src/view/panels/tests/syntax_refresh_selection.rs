@@ -5,7 +5,6 @@ use crate::view::panes::diff::input::DiffPaneInput;
 use gitcomet_core::domain::{DiffArea, DiffTarget};
 use gitcomet_core::services::{CancellationToken, GitBackend};
 use gitcomet_state::model::Loadable;
-use palette::IntoColor;
 use std::sync::atomic::AtomicBool;
 
 #[gpui::test]
@@ -248,7 +247,7 @@ fn assert_reselection_keeps_source_backed_syntax(cx: &mut gpui::TestAppContext, 
                         let end = start + "across lines".len();
                         assert!(record.highlights.iter().any(|(range, color, _)| {
                             range.start <= start && range.end >= end
-                                && *color == Some(pane.theme.syntax.comment.into_color())
+                                && *color == Some(pane.theme.syntax.comment.into())
                         }), "{area:?} {diff_view:?} {content_mode:?} lost comment syntax: {record:?}");
                     }
                 });

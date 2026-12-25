@@ -752,7 +752,6 @@ impl DiffRenderer {
                 image_root: image_root.clone(),
                 remote_image_access: this.markdown_remote_image_access(Some(cx.entity())),
                 picture_sizes: Default::default(),
-                drawn_pictures: None,
                 row_boxes: row_boxes.clone(),
                 block_scrolls: this.diff_markdown.block_scrolls[side].clone(),
                 blocks: Default::default(),
@@ -913,7 +912,6 @@ impl DiffRenderer {
         let min_col_w = px(DIFF_SPLIT_COL_MIN_PX);
         let handle = div()
             .id(id)
-            .group(id)
             .debug_selector(move || id.to_string())
             .absolute()
             .top_0()
@@ -924,7 +922,6 @@ impl DiffRenderer {
             .child(components::resize_grip(
                 theme,
                 ui_scale_percent,
-                id,
                 components::ResizeGripAxis::Vertical,
                 self.diff_split_resize.is_some(),
                 idle_line,

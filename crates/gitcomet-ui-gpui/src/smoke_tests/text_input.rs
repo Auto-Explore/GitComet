@@ -395,7 +395,7 @@ fn multiline_text_input_mousewheel_does_not_trigger_cursor_autoscroll(
         let _ = window.draw(app);
         view.read(app).scroll_handle.bounds()
     });
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position: surface_bounds.center(),
         delta: ScrollDelta::Pixels(gpui::point(px(0.0), px(-120.0))),
         ..Default::default()
@@ -1156,7 +1156,7 @@ struct TextInputCursorScrollView {
 
 impl TextInputCursorScrollView {
     fn new(window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> Self {
-        window.activate();
+        window.activate_window();
         let scroll_handle = ScrollHandle::new();
         let input = cx.new({
             let scroll_handle = scroll_handle.clone();
@@ -1223,7 +1223,7 @@ impl gpui::Render for TextInputCursorScrollView {
 
 impl TextInputHostView {
     fn new(window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> Self {
-        window.activate();
+        window.activate_window();
         let input = components::TextInput::single_line("Enter", cx);
 
         Self {

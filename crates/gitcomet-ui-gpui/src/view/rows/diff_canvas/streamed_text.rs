@@ -25,7 +25,6 @@ use gpui::Pixels;
 use gpui::TextStyle;
 use gpui::Window;
 use gpui::px;
-use palette::IntoColor;
 use rustc_hash::FxHasher;
 use std::borrow::Cow;
 use std::hash::Hash;
@@ -138,6 +137,7 @@ pub(super) fn streamed_diff_text_ascii_cell_width(
         STREAMED_DIFF_TEXT_CELL_WIDTH_SAMPLE.into(),
         font_size,
         &[run],
+        None,
     );
     let width = if STREAMED_DIFF_TEXT_CELL_WIDTH_SAMPLE.is_empty() {
         px(0.0)
@@ -349,9 +349,9 @@ fn hash_overlay_ranges(
 ) -> u64 {
     let mut hasher = FxHasher::default();
     base_highlights_hash.hash(&mut hasher);
-    hash_rgba(&mut hasher, background_color.into_color());
+    hash_rgba(&mut hasher, background_color.into());
     if let Some(foreground_color) = foreground_color {
-        hash_rgba(&mut hasher, foreground_color.into_color());
+        hash_rgba(&mut hasher, foreground_color.into());
     }
     for range in ranges {
         range.start.hash(&mut hasher);
@@ -656,8 +656,8 @@ pub(super) fn build_streamed_diff_slice_styled_text(
             base = overlay_background_ranges_on_styled_text(
                 &base,
                 clipped.as_slice(),
-                background.into_color(),
-                foreground.map(IntoColor::into_color),
+                background.into(),
+                foreground.map(Into::into),
             );
         }
     }

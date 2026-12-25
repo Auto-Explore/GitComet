@@ -3,7 +3,7 @@ use crate::view::panes::diff::helpers::state::DiffWrapVisibleCacheKey;
 use crate::view::panes::diff::helpers::state::DiffWrapVisualRow;
 use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
 use gitcomet_core::domain::{CommitDetails, CommitFileChange};
-use gpui::{ScrollDelta, ScrollWheelEvent};
+use gpui::{ScrollDelta, ScrollEvent};
 use std::time::{Duration, Instant};
 
 fn shortcut_entry<'a>(

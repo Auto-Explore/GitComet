@@ -154,7 +154,7 @@ impl SettingsChoice {
                     .rounded(px(theme.radii.control))
                     .text_size(theme.ui_text(13.0))
                     .when_some(row_group.filter(|_| !open), |trigger, group| {
-                        trigger.group_hover_style(group, move |style| style.bg(revealed))
+                        trigger.group_hover(group, move |style| style.bg(revealed))
                     })
                     .control_interaction(
                         InteractionStyle::new(theme),

@@ -1,5 +1,4 @@
 use super::*;
-use palette::IntoColor;
 
 #[gpui::test]
 fn razor_view_prepared_diff_preserves_styles_in_inline_and_split(cx: &mut gpui::TestAppContext) {
@@ -134,7 +133,7 @@ fn assert_razor_prepared_diff_styles(cx: &mut gpui::TestAppContext, filename: &s
                         .find(|(range, _)| range.contains(&offset));
                     assert_eq!(
                         actual.and_then(|(_, style)| style.color),
-                        Some(color.into_color()),
+                        Some(color.into()),
                         "{filename}: {mode:?} lost {token:?} in {:?}",
                         styled.text
                     );

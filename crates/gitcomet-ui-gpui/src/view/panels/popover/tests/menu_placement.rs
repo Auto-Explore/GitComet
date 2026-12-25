@@ -529,7 +529,7 @@ fn hovering_a_scroll_arrow_scrolls_the_menu(cx: &mut gpui::TestAppContext) {
 
     // The wheel scrolls back up even over the up arrow.
     let up = arrows(cx).0.expect("an up arrow at the end");
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: up.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(60.0))),
         ..Default::default()

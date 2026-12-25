@@ -9,7 +9,6 @@ use gpui::{
     GlobalElementId, HighlightStyle, InspectorElementId, IntoElement, LayoutId, Pixels, Rgba,
     SharedString, TextAlign, TextStyle, WeakEntity, Window, div, point, px, size,
 };
-use palette::IntoColor;
 use rustc_hash::FxHasher;
 use std::cell::{Cell, RefCell};
 use std::hash::{Hash, Hasher};
@@ -208,7 +207,7 @@ impl TruncatedText {
             Some(leaf_color) => Arc::from(crate::text_runs::path_leaf_highlights(
                 &self.text,
                 HighlightStyle {
-                    color: Some(leaf_color.into_color()),
+                    color: Some(leaf_color.into()),
                     ..Default::default()
                 },
                 &self.highlights,
@@ -402,7 +401,7 @@ impl Element for TruncatedTextElement {
                     .font_fallbacks
                     .get_or_insert_with(|| crate::font_preferences::current_fallbacks(cx));
                 if let Some(text_color) = text_color {
-                    base_style.color = text_color.into_color();
+                    base_style.color = text_color.into();
                 }
                 base_style.font_size = text_size;
                 if let Some(font_weight) = font_weight {
@@ -506,14 +505,6 @@ impl Element for TruncatedTextElement {
     }
 }
 
-impl IntoElement for TruncatedTextElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -529,7 +520,7 @@ mod tests {
             .highlights([(13..15, hit)])
             .path_leaf_color(leaf);
         let leaf = HighlightStyle {
-            color: Some(leaf.into_color()),
+            color: Some(leaf.into()),
             ..Default::default()
         };
         assert_eq!(

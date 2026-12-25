@@ -254,7 +254,7 @@ mod tests {
             cx.update(|window, app| {
                 window.dispatch_event(
                     gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
-                        keystroke: gpui::Keystroke::parse(key).unwrap(),
+                        keystroke: crate::modifiers::parse_keystroke(key).unwrap(),
                     }),
                     app,
                 );

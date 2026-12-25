@@ -284,7 +284,7 @@ fn the_top_files_heading_stays_pinned_until_the_next_one_pushes_it_out(
 }
 
 fn wheel_over_stream(cx: &mut gpui::VisualTestContext, position: gpui::Point<Pixels>) {
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position,
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-48.0))),
         modifiers: Modifiers::default(),

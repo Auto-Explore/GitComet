@@ -1141,7 +1141,7 @@ fn resize_repo_tab_strip_to(
 
 fn scroll_over(cx: &mut gpui::VisualTestContext, position: gpui::Point<Pixels>, delta_y: Pixels) {
     cx.simulate_mouse_move(position, None, Modifiers::default());
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position,
         delta: ScrollDelta::Pixels(gpui::point(px(0.0), delta_y)),
         modifiers: Modifiers::default(),

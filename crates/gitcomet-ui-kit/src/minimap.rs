@@ -10,8 +10,7 @@ use crate::theme::AppTheme;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, CursorStyle, DispatchPhase, ElementId, Hitbox, HitboxBehavior, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Window, canvas, div, point,
-    px, size,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Window, canvas, div, point, px, size,
 };
 use std::sync::Arc;
 
@@ -133,16 +132,16 @@ impl<B: Copy + PartialEq + 'static> MinimapColumn<B> {
                     |_window, _cx| MinimapInteractionState::default(),
                 );
 
-                window.paint_quad(PaintQuad::new(bounds).background(theme.colors.surface.panel));
+                window.paint_quad(gpui::fill(bounds, theme.colors.surface.panel));
                 // kdiff3 rules each column off with a line; keep the width at
                 // exactly 20px by painting the edge instead of using a border.
-                window.paint_quad(
-                    PaintQuad::new(Bounds::new(
+                window.paint_quad(gpui::fill(
+                    Bounds::new(
                         point(bounds.right() - px(1.0), bounds.top()),
                         size(px(1.0), bounds.size.height),
-                    ))
-                    .background(theme.colors.stroke.default),
-                );
+                    ),
+                    theme.colors.stroke.default,
+                ));
 
                 paint_bands(
                     window,
@@ -259,9 +258,7 @@ fn paint_bands<B: Copy + PartialEq>(
         let y0 = bounds.top() + band_height * start as f32;
         // Keep a single changed line visible on tall columns.
         let h = (band_height * (ix - start) as f32).max(px(1.0));
-        window.paint_quad(
-            PaintQuad::new(Bounds::new(point(x, y0), size(width, h))).background(color),
-        );
+        window.paint_quad(gpui::fill(Bounds::new(point(x, y0), size(width, h)), color));
     }
 }
 
@@ -281,17 +278,17 @@ fn paint_viewport_frame(
     let y1 = (y0 + frame_h).min(bounds.bottom());
     let width = bounds.size.width;
     let mut edge = theme.colors.foreground.primary;
-    edge.alpha = if theme.is_dark { 0.95 } else { 0.70 };
+    edge.a = if theme.is_dark { 0.95 } else { 0.70 };
     let thickness = px(1.0);
 
     // A 1px rectangle around the page, as kdiff3's `drawRect` does, plus a
     // faint wash so a page that is only a few pixels tall still reads.
     let mut shade = theme.colors.foreground.primary;
-    shade.alpha = if theme.is_dark { 0.14 } else { 0.09 };
-    window.paint_quad(
-        PaintQuad::new(Bounds::new(point(bounds.left(), y0), size(width, y1 - y0)))
-            .background(shade),
-    );
+    shade.a = if theme.is_dark { 0.14 } else { 0.09 };
+    window.paint_quad(gpui::fill(
+        Bounds::new(point(bounds.left(), y0), size(width, y1 - y0)),
+        shade,
+    ));
     for edge_bounds in [
         Bounds::new(point(bounds.left(), y0), size(width, thickness)),
         Bounds::new(point(bounds.left(), y1 - thickness), size(width, thickness)),
@@ -301,7 +298,7 @@ fn paint_viewport_frame(
             size(thickness, y1 - y0),
         ),
     ] {
-        window.paint_quad(PaintQuad::new(edge_bounds).background(edge));
+        window.paint_quad(gpui::fill(edge_bounds, edge));
     }
 }
 

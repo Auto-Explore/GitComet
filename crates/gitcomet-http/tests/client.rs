@@ -7,9 +7,10 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use futures::AsyncReadExt as _;
 use futures::executor::block_on;
 use gitcomet_http::Client;
-use gpui::http_client::HttpClient as _;
+use gpui::http_client::{AsyncBody, HttpClient as _, Response};
 
 /// The response ceiling the client promises.
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
@@ -113,6 +114,16 @@ fn client() -> Client {
     Client::new("gitcomet-http-tests")
 }
 
+fn get(url: &str, follow_redirects: bool) -> anyhow::Result<Response<AsyncBody>> {
+    block_on(client().get(url, AsyncBody::empty(), follow_redirects))
+}
+
+fn body(response: Response<AsyncBody>) -> Vec<u8> {
+    let mut body = Vec::new();
+    block_on(response.into_body().read_to_end(&mut body)).expect("read the body");
+    body
+}
+
 #[test]
 fn get_follows_relative_and_absolute_redirects() {
     if !in_direct_child("get_follows_relative_and_absolute_redirects") {
@@ -134,10 +145,10 @@ fn get_follows_relative_and_absolute_redirects() {
         _ => reply(stream, "404 Not Found", &[], ""),
     });
 
-    let response = block_on(client().get(&server.url("/start"), true)).expect("redirects resolve");
+    let response = get(&server.url("/start"), true).expect("redirects resolve");
 
-    assert_eq!(response.status.as_u16(), 200);
-    assert_eq!(response.body, b"arrived");
+    assert_eq!(response.status().as_u16(), 200);
+    assert_eq!(body(response), b"arrived");
     assert_eq!(server.request_count(), 3);
 }
 
@@ -151,10 +162,10 @@ fn get_returns_the_redirect_itself_when_not_following() {
         _ => reply(stream, "200 OK", &[], "should not be fetched"),
     });
 
-    let response = block_on(client().get(&server.url("/start"), false)).expect("a response");
+    let response = get(&server.url("/start"), false).expect("a response");
 
-    assert_eq!(response.status.as_u16(), 302);
-    assert_eq!(response.body, b"moved");
+    assert_eq!(response.status().as_u16(), 302);
+    assert_eq!(body(response), b"moved");
     assert_eq!(
         server.request_count(),
         1,
@@ -171,7 +182,7 @@ fn get_fails_past_the_redirect_limit() {
         reply(stream, "302 Found", &[("Location", "/again")], "");
     });
 
-    let Err(error) = block_on(client().get(&server.url("/again"), true)) else {
+    let Err(error) = get(&server.url("/again"), true) else {
         panic!("an endless redirect chain must fail");
     };
 
@@ -190,10 +201,10 @@ fn get_returns_a_redirect_without_location_as_is() {
     }
     let server = TestServer::start(|_, stream| reply(stream, "302 Found", &[], "nowhere"));
 
-    let response = block_on(client().get(&server.url("/start"), true)).expect("a response");
+    let response = get(&server.url("/start"), true).expect("a response");
 
-    assert_eq!(response.status.as_u16(), 302);
-    assert_eq!(response.body, b"nowhere");
+    assert_eq!(response.status().as_u16(), 302);
+    assert_eq!(body(response), b"nowhere");
 }
 
 #[test]
@@ -210,7 +221,7 @@ fn get_refuses_a_redirect_to_a_non_http_url() {
         );
     });
 
-    let Err(error) = block_on(client().get(&server.url("/start"), true)) else {
+    let Err(error) = get(&server.url("/start"), true) else {
         panic!("a redirect off HTTP must fail");
     };
 
@@ -234,7 +245,7 @@ fn get_fails_on_a_body_over_the_ceiling() {
             .and_then(|()| stream.write_all(&body));
     });
 
-    let Err(error) = block_on(client().get(&server.url("/large"), true)) else {
+    let Err(error) = get(&server.url("/large"), true) else {
         panic!("a body past the ceiling must fail instead of filling memory");
     };
 
@@ -245,7 +256,7 @@ fn get_fails_on_a_body_over_the_ceiling() {
 fn a_malformed_url_fails_instead_of_panicking() {
     // Image sources come from repository content, so the client is handed
     // whatever a document happens to contain.
-    let result = block_on(client().get("not a url", true));
+    let result = get("not a url", true);
 
     assert!(result.is_err(), "a malformed URL must surface as an error");
 }
@@ -270,7 +281,7 @@ fn dropping_the_request_closes_its_connection() {
         closed_tx.send(closed).expect("signal the close");
     });
 
-    let request = client().get(&server.url("/hang"), true);
+    let request = client().get(&server.url("/hang"), AsyncBody::empty(), true);
     received_rx
         .recv_timeout(Duration::from_secs(10))
         .expect("the request reaches the server without being polled");

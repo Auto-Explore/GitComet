@@ -2,6 +2,7 @@
 
 use super::{GitCometView, GitCometViewMode, command_palette};
 use crate::kit::components::Shortcut;
+use gitcomet_ui_kit::modifiers::{is_secondary, key_binding};
 use gpui::{Action, App, KeyBinding, Unbind, Window};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -16,39 +17,43 @@ pub(crate) struct RunBuiltinCommand {
 pub(crate) fn bind_keys(cx: &mut App) {
     // The palette's keystroke labels are also the binding definitions, so the
     // shortcuts users discover there cannot drift from the registered keys.
-    cx.bind_keys(
-        command_palette::COMMANDS
-            .iter()
-            .filter_map(|entry| {
-                let Shortcut::Keystrokes(keys) = entry.shortcut else {
-                    return None;
-                };
-                Some(bindings(keys, entry.id))
-            })
-            .flatten(),
-    );
+    let palette: Vec<KeyBinding> = command_palette::COMMANDS
+        .iter()
+        .filter_map(|entry| {
+            let Shortcut::Keystrokes(keys) = entry.shortcut else {
+                return None;
+            };
+            Some(bindings(keys, entry.id, cx))
+        })
+        .flatten()
+        .collect();
+    cx.bind_keys(palette);
     cx.bind_keys(bindings(
         "f5",
         super::commands::Command::ReloadRepository.id(),
+        cx,
     ));
     cx.bind_keys(bindings(
         "secondary-shift-b",
         super::commands::Command::ToggleDetails.id(),
+        cx,
     ));
     #[cfg(not(target_os = "macos"))]
     cx.bind_keys(bindings(
         "ctrl-shift-j",
         super::commands::Command::ToggleTerminal.id(),
+        cx,
     ));
     for keys in ["secondary-?", "secondary-shift-/", "secondary-shift-?"] {
         cx.bind_keys(bindings(
             keys,
             super::commands::Command::KeyboardShortcuts.id(),
+            cx,
         ));
     }
 }
 
-fn bindings(keys: &str, id: &str) -> [KeyBinding; 2] {
+fn bindings(keys: &str, id: &str, cx: &App) -> [KeyBinding; 2] {
     let action = RunBuiltinCommand { id: id.to_owned() };
     let unbind = Unbind(action.name().into());
     let terminal_action = matches!(
@@ -67,10 +72,10 @@ fn bindings(keys: &str, id: &str) -> [KeyBinding; 2] {
     [
         // A negated context predicate does not match an empty context stack.
         // Bind globally, then disable just this action in protected contexts.
-        KeyBinding::new(keys, action, None),
+        key_binding(keys, action, None, cx),
         // Match protected ancestors at the deepest context as well, so this
         // exclusion takes precedence over the global binding in nested inputs.
-        KeyBinding::new(
+        key_binding(
             keys,
             unbind,
             Some(if terminal_action {
@@ -80,6 +85,7 @@ fn bindings(keys: &str, id: &str) -> [KeyBinding; 2] {
             } else {
                 "!(!Terminal && !ContextMenu && !PopoverPrompt)"
             }),
+            cx,
         ),
     ]
 }
@@ -87,7 +93,7 @@ fn bindings(keys: &str, id: &str) -> [KeyBinding; 2] {
 pub(crate) fn is_terminal_toggle(keystroke: &gpui::Keystroke) -> bool {
     let shifted = !cfg!(target_os = "macos");
     keystroke.key == "j"
-        && keystroke.modifiers.secondary()
+        && is_secondary(&keystroke.modifiers)
         && keystroke.modifiers.shift == shifted
         && keystroke.modifiers.number_of_modifiers() == if shifted { 2 } else { 1 }
 }
@@ -96,7 +102,7 @@ pub(crate) fn is_terminal_toggle(keystroke: &gpui::Keystroke) -> bool {
 /// Ctrl+Shift+/ as `ctrl-?`, dropping the Shift.
 pub(crate) fn is_shortcut_help(keystroke: &gpui::Keystroke) -> bool {
     let mods = keystroke.modifiers;
-    mods.secondary()
+    is_secondary(&mods)
         && (cfg!(target_os = "macos") || mods.shift || keystroke.key == "?")
         && !mods.alt
         && !mods.function

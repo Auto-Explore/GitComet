@@ -361,7 +361,7 @@ struct CloseDeletesSlot {
 gitcomet_ui_kit::global_state!(CloseDeletesSlot);
 
 fn current_action(cx: &App) -> Option<CloseDeletesAction> {
-    let slot = cx.try_read_global::<CloseDeletesSlot>()?;
+    let slot = cx.try_global::<CloseDeletesSlot>()?;
     slot.current
         .as_ref()
         .map(|attempt| attempt.record.read(cx).action.clone())
@@ -424,7 +424,7 @@ struct Attempt {
 }
 
 fn attempt(cx: &App) -> Option<(Entity<CloseDeletes>, WeakEntity<GitCometView>)> {
-    let attempt = cx.try_read_global::<CloseDeletesSlot>()?.current.as_ref()?;
+    let attempt = cx.try_global::<CloseDeletesSlot>()?.current.as_ref()?;
     // A record whose window is gone can show no dialog: it is over.
     attempt.shown_by.upgrade()?;
     Some((attempt.record.clone(), attempt.shown_by.clone()))
@@ -441,7 +441,7 @@ pub(in crate::view) fn closes_application(cx: &App) -> bool {
 }
 
 fn include_closed_windows(mut running: Vec<DeleteRow>, cx: &App) -> Option<Vec<DeleteRow>> {
-    if let Some(closed) = cx.try_read_global::<ClosedWindowRemovals>() {
+    if let Some(closed) = cx.try_global::<ClosedWindowRemovals>() {
         for (&window, store) in &closed.0 {
             running.extend(
                 store
@@ -503,7 +503,7 @@ pub(crate) fn request(
         return Some(show_in);
     };
     if cx
-        .try_read_global::<CloseDeletesSlot>()
+        .try_global::<CloseDeletesSlot>()
         .is_some_and(|slot| slot.retry.is_some())
     {
         gitcomet_ui_kit::globals::update_default::<CloseDeletesSlot, _>(cx, |slot| {
@@ -548,7 +548,7 @@ pub(crate) fn request(
 
 /// Drops the record; its dialog closes once the caller's update has ended.
 fn end_attempt(cx: &mut App) {
-    let Some(slot) = cx.try_read_global::<CloseDeletesSlot>() else {
+    let Some(slot) = cx.try_global::<CloseDeletesSlot>() else {
         return;
     };
     let shown_by = slot

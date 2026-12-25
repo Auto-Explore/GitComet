@@ -235,7 +235,7 @@ fn author_navigation_targets_wait_for_a_new_query(cx: &mut gpui::TestAppContext)
     let _cache_guard = crate::view::enable_stable_cached_views_for_test();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         GitCometView::new(store, events, None, window, cx)
     });
     let repo_id = RepoId(9005);

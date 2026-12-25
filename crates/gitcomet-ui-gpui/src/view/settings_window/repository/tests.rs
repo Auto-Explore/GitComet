@@ -395,7 +395,7 @@ fn git_flow_is_a_searchable_repository_section_even_before_the_first_commit(
     });
     let handle = cx.update(|app| windows(app)[0]);
     let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
-    editor.update(|window, _| window.activate());
+    editor.update(|window, _| window.activate_window());
     editor.simulate_resize(size(px(MIN_WIDTH), px(MIN_HEIGHT)));
     redraw(&mut editor);
     assert!(
@@ -439,7 +439,7 @@ fn repository_sidebar_search_filters_general_without_changing_the_draft(
     });
     let handle = cx.update(|app| windows(app)[0]);
     let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
-    editor.update(|window, _| window.activate());
+    editor.update(|window, _| window.activate_window());
     editor.simulate_resize(super::super::settings_window_default_size_for_percent(100));
     redraw(&mut editor);
     let nav = editor.debug_bounds("settings_window_nav").unwrap();

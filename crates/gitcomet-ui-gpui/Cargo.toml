@@ -80,15 +80,10 @@ anyhow = { workspace = true }
 rustix = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui_wgpu = { workspace = true }
+gpui_renderer_wgpu = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 metal = { workspace = true }
-
-[target.'cfg(target_os = "windows")'.dependencies]
-gpui_platform = { workspace = true, features = ["windows-wgpu"] }
-gpui_wgpu = { workspace = true }
-gpui_windows = { workspace = true }
 
 [dev-dependencies]
 gitcomet-diagrams = { workspace = true, features = ["test-support"] }
@@ -115,7 +110,7 @@ tree-sitter = { workspace = true }
 tree-sitter-rust = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-gpui_wgpu = { workspace = true, features = ["test-support"] }
+gpui_renderer_wgpu = { workspace = true, features = ["test-support"] }
 
 [build-dependencies]
 resvg = { workspace = true }

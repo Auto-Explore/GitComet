@@ -16,7 +16,6 @@ use annotation::BlameColumn;
 use annotation::mix_blame_revision;
 use gitcomet_core::domain::DiffArea;
 use gitcomet_core::domain::DiffLineKind;
-use gitcomet_ui_kit::text_layout::TextLayoutExt as _;
 use gpui::App;
 use gpui::Bounds;
 use gpui::CursorStyle;
@@ -24,7 +23,6 @@ use gpui::DispatchPhase;
 use gpui::HighlightStyle;
 use gpui::Hitbox;
 use gpui::HitboxBehavior;
-use gpui::PaintQuad;
 use gpui::Pixels;
 use gpui::Styled;
 use gpui::TextStyle;
@@ -37,7 +35,6 @@ use interaction::DiffRowMouseHandlers;
 use interaction::DiffRowTextRegion;
 use interaction::diff_canvas_click_target;
 use interaction::install_diff_row_mouse_handlers;
-use palette::IntoColor;
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHasher;
 use stage_gutter::DIFF_STAGE_GUTTER_STAGE_ICON;
@@ -152,7 +149,7 @@ pub(super) fn paint_centered_svg_icon(
         path.into(),
         None,
         TransformationMatrix::unit(),
-        color.into_color(),
+        color.into(),
         cx,
     );
 }
@@ -346,13 +343,13 @@ fn paint_row_background(
     bar: Option<gpui::Rgba>,
     scale: u32,
 ) {
-    window.paint_quad(PaintQuad::new(row_bg_fill_bounds(bounds)).background(background));
+    window.paint_quad(gpui::fill(row_bg_fill_bounds(bounds), background));
     if let Some(color) = bar {
         let bar = Bounds::new(
             bounds.origin,
             size(diff_change_bar_width(scale), bounds.size.height),
         );
-        window.paint_quad(PaintQuad::new(bar).background(color));
+        window.paint_quad(gpui::fill(bar, color));
     }
 }
 
@@ -433,41 +430,35 @@ fn paint_focused_change_block_marks(
         };
         let line_w = diff_scaled_px(FOCUSED_CHANGE_BLOCK_OUTLINE_WIDTH_PX, ui_scale_percent);
         let width = right - left;
-        window.paint_quad(
-            PaintQuad::new(Bounds::new(
-                point(right - line_w, top),
-                size(line_w, run_height),
-            ))
-            .background(color),
-        );
+        window.paint_quad(gpui::fill(
+            Bounds::new(point(right - line_w, top), size(line_w, run_height)),
+            color,
+        ));
         if row.top {
-            window.paint_quad(
-                PaintQuad::new(Bounds::new(point(left, top), size(width, line_w)))
-                    .background(color),
-            );
+            window.paint_quad(gpui::fill(
+                Bounds::new(point(left, top), size(width, line_w)),
+                color,
+            ));
         }
         if row.bottom {
-            window.paint_quad(
-                PaintQuad::new(Bounds::new(
-                    point(left, top + height - line_w),
-                    size(width, line_w),
-                ))
-                .background(color),
-            );
+            window.paint_quad(gpui::fill(
+                Bounds::new(point(left, top + height - line_w), size(width, line_w)),
+                color,
+            ));
         }
     }
 
     // The bar is the outline's left edge, painted last so it caps the corners.
-    window.paint_quad(
-        PaintQuad::new(Bounds::new(
+    window.paint_quad(gpui::fill(
+        Bounds::new(
             point(left, top),
             size(
                 diff_scaled_px(DIFF_CHANGE_BAR_WIDTH_PX, ui_scale_percent),
                 run_height,
             ),
-        ))
-        .background(theme.colors.accent.foreground),
-    );
+        ),
+        theme.colors.accent.foreground,
+    ));
 }
 
 /// One column of one row painting the focused change block's marks.
@@ -864,7 +855,7 @@ impl DiffLineCanvas {
             );
         }
 
-        window.paint_layer(prepaint.text_bounds, |window| {
+        window.paint_layer(|window| {
             paint_selectable_diff_text(
                 tab_width,
                 &view,
@@ -923,9 +914,12 @@ impl DiffLineCanvas {
 
         if selected {
             window.paint_quad(
-                gpui::PaintQuad::new(inset_left(bounds, prepaint.annot_w))
-                    .border_widths(1f32)
-                    .border_color(focused_row_outline_color(theme, colors.bg)),
+                gpui::fill(
+                    inset_left(bounds, prepaint.annot_w),
+                    gpui::transparent_black(),
+                )
+                .border_widths(1f32)
+                .border_color(focused_row_outline_color(theme, colors.bg)),
             );
         }
         if let Some(column) = prepaint.blame {
@@ -1071,7 +1065,7 @@ pub(super) fn worktree_preview_row_canvas(
                 cx,
             );
 
-            window.paint_layer(prepaint.text_bounds, |window| {
+            window.paint_layer(|window| {
                 paint_selectable_diff_text(
                     tab_width,
                     &view,
@@ -1202,10 +1196,12 @@ pub(in crate::view) fn diff_text_wrap_char_width(
     style.font_family = editor_font_family.into();
     let font_size = crate::ui_scale::design_px_from_window(editor_font_size_px as f32, window);
     let run = style.to_run(DIFF_TEXT_WRAP_WIDTH_SAMPLE.len());
-    let layout =
-        window
-            .text_system()
-            .shape_line(DIFF_TEXT_WRAP_WIDTH_SAMPLE.into(), font_size, &[run]);
+    let layout = window.text_system().shape_line(
+        DIFF_TEXT_WRAP_WIDTH_SAMPLE.into(),
+        font_size,
+        &[run],
+        None,
+    );
     if DIFF_TEXT_WRAP_WIDTH_SAMPLE.is_empty() {
         px(1.0)
     } else {
@@ -1546,13 +1542,13 @@ fn paint_selectable_diff_text(
     };
     let paint_row_quad = |x0: Pixels, x1: Pixels, color: gpui::Rgba, window: &mut Window| {
         if x1 > x0 {
-            window.paint_quad(
-                PaintQuad::new(Bounds::from_corners(
+            window.paint_quad(gpui::fill(
+                Bounds::from_corners(
                     point(bounds.left() + x0, bounds.top()),
                     point(bounds.left() + x1, bounds.bottom()),
-                ))
-                .background(color),
-            );
+                ),
+                color,
+            ));
         }
     };
 
@@ -1674,17 +1670,17 @@ fn diff_layout_base_key(
     metrics.font_size.hash(&mut hasher);
     base_style.font_family.hash(&mut hasher);
     base_style.font_weight.hash(&mut hasher);
-    base_fg.red.to_bits().hash(&mut hasher);
-    base_fg.green.to_bits().hash(&mut hasher);
-    base_fg.blue.to_bits().hash(&mut hasher);
-    base_fg.alpha.to_bits().hash(&mut hasher);
+    base_fg.r.to_bits().hash(&mut hasher);
+    base_fg.g.to_bits().hash(&mut hasher);
+    base_fg.b.to_bits().hash(&mut hasher);
+    base_fg.a.to_bits().hash(&mut hasher);
     hasher.finish()
 }
 
 /// The style a row's text is shaped and painted in.
 fn diff_text_base_style(window: &Window, fg: gpui::Rgba) -> TextStyle {
     let mut style = diff_text_style(window);
-    style.color = fg.into_color();
+    style.color = fg.into();
     style.white_space = gpui::WhiteSpace::Nowrap;
     style.text_overflow = None;
     style
@@ -1867,12 +1863,12 @@ fn ensure_layout_cached(
         let run = base_style.to_run(text.len());
         window
             .text_system()
-            .shape_line(text.clone(), metrics.font_size, &[run])
+            .shape_line(text.clone(), metrics.font_size, &[run], None)
     } else {
         let runs = compute_runs(text.as_ref(), base_style, highlights);
         window
             .text_system()
-            .shape_line(text.clone(), metrics.font_size, &runs)
+            .shape_line(text.clone(), metrics.font_size, &runs, None)
     };
     (layout_key, shaped.clone(), Some(shaped))
 }

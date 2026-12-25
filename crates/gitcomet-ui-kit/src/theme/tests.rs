@@ -9,7 +9,6 @@ use super::{
     test_theme_bundle_value, test_theme_json_with_syntax, theme_label, theme_preview_colors,
     with_alpha,
 };
-use palette::IntoColor;
 use std::{fs, path::PathBuf};
 use tempfile::tempdir;
 
@@ -25,8 +24,18 @@ fn layer_over_matches_painting_both_layers_in_turn() {
             assert!((x - y).abs() < 1e-5, "{a:?} vs {b:?}");
         }
     };
-    let base = Rgba::new(0.9, 0.6, 0.1, 0.10);
-    let overlay = Rgba::new(1.0, 1.0, 1.0, 0.06);
+    let base = Rgba {
+        r: 0.9,
+        g: 0.6,
+        b: 0.1,
+        a: 0.10,
+    };
+    let overlay = Rgba {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        a: 0.06,
+    };
     for surface in [gpui::rgb(0x1e2230), gpui::rgb(0xf4f5f7)] {
         assert_close(
             composite_over(composite_over(surface, base), overlay),
@@ -46,23 +55,46 @@ fn disabled_colors_halve_translucent_alpha_and_mix_opaque_toward_the_panel() {
         let theme = AppTheme::from_key(key).unwrap();
         let panel = theme.colors.surface.panel;
 
-        let border = Rgba::new(0.4, 0.5, 0.6, 0.38);
-        assert_eq!(theme.disabled_color(border), Rgba::new(0.4, 0.5, 0.6, 0.19));
+        let border = Rgba {
+            r: 0.4,
+            g: 0.5,
+            b: 0.6,
+            a: 0.38,
+        };
+        assert_eq!(
+            theme.disabled_color(border),
+            Rgba {
+                r: 0.4,
+                g: 0.5,
+                b: 0.6,
+                a: 0.19
+            }
+        );
 
-        let text = Rgba::new(0.9, 0.8, 0.7, 1.0);
+        let text = Rgba {
+            r: 0.9,
+            g: 0.8,
+            b: 0.7,
+            a: 1.0,
+        };
         let mid = |a: f32, b: f32| a * 0.5 + b * 0.5;
         assert_eq!(
             theme.disabled_color(text),
-            Rgba::new(
-                mid(text.red, panel.red),
-                mid(text.green, panel.green),
-                mid(text.blue, panel.blue),
-                1.0,
-            ),
+            Rgba {
+                r: mid(text.red, panel.red),
+                g: mid(text.green, panel.green),
+                b: mid(text.blue, panel.blue),
+                a: 1.0
+            },
             "{key}"
         );
 
-        let clear = Rgba::new(0.0, 0.0, 0.0, 0.0);
+        let clear = Rgba {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.0,
+        };
         assert_eq!(theme.disabled_color(clear), clear);
     }
 }
@@ -76,7 +108,7 @@ fn theme_hex_colors_keep_all_four_spellings_and_strict_validation() {
         ("#a1B2c380", [0xa1, 0xb2, 0xc3, 0x80]),
     ] {
         let [r, g, b, a] = expected.map(|channel| f32::from(channel) / 255.0);
-        assert_eq!(HexColor::parse(input).unwrap().0, Rgba::new(r, g, b, a));
+        assert_eq!(HexColor::parse(input).unwrap().0, Rgba { r, g, b, a });
     }
     for invalid in [
         "abc",
@@ -282,7 +314,12 @@ fn syntax_foregrounds(theme: AppTheme) -> Vec<(&'static str, Rgba)> {
 
 #[test]
 fn with_alpha_preserves_rgb_and_overwrites_alpha() {
-    let color = Rgba::new(0.1, 0.2, 0.3, 0.4);
+    let color = Rgba {
+        r: 0.1,
+        g: 0.2,
+        b: 0.3,
+        a: 0.4,
+    };
 
     let adjusted = with_alpha(color, 0.75);
 
@@ -628,7 +665,7 @@ fn parses_theme_json_with_alpha_overrides() {
     assert_eq!(theme.graph_lane_palette.as_slice().len(), 2);
     assert_eq!(
         theme.graph_lane_palette.as_slice()[0],
-        hsla_from_hue_fraction(0.25, 0.75, 0.62, 1.0).into_color()
+        hsla_from_hue_fraction(0.25, 0.75, 0.62, 1.0).into()
     );
     assert_eq!(theme.syntax.comment, theme.colors.foreground.secondary);
     assert_eq!(
@@ -698,7 +735,7 @@ fn generated_lane_palette_matches_the_theme_ramp() {
             let hue = (f32::from(ix) * 0.13) % 1.0;
             assert_eq!(
                 palette.color_at(ix),
-                hsla_from_hue_fraction(hue, 0.75, light, 1.0).into_color(),
+                hsla_from_hue_fraction(hue, 0.75, light, 1.0).into(),
                 "lane {ix} (is_dark={is_dark})"
             );
         }
@@ -722,7 +759,7 @@ fn hue_fractions_reach_the_primaries_they_name() {
     ];
 
     for (hue, [r, g, b]) in cases {
-        let color: Rgba = hsla_from_hue_fraction(hue, 1.0, 0.5, 1.0).into_color();
+        let color: Rgba = hsla_from_hue_fraction(hue, 1.0, 0.5, 1.0).into();
         let actual = [color.red, color.green, color.blue];
         for (channel, (actual, expected)) in actual.iter().zip([r, g, b]).enumerate() {
             assert!(
@@ -745,7 +782,7 @@ fn author_colors_spread_across_the_hue_wheel() {
         "Barbara Liskov",
     ];
     let mut hues = names.map(|name| {
-        let color: gpui::Hsla = crate::components::author_color(theme, name).into_color();
+        let color: gpui::Hsla = crate::components::author_color(theme, name).into();
         color.hue.into_positive_degrees()
     });
     hues.sort_by(f32::total_cmp);

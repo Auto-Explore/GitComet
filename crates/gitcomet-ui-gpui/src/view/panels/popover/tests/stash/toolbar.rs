@@ -143,7 +143,7 @@ fn stash_full_shows_searchable_context_and_maps_both_sides_to_the_original_patch
     git(root, &["commit", "-qm", "base", "--", "0.txt"]);
     fs::write(root.join("0.txt"), &changed).unwrap();
     let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         GitCometView::new(store, events, None, window, cx)
     });
     cx.update(|_, app| {
@@ -239,7 +239,7 @@ fn stash_search_follows_the_matched_line_between_full_and_collapsed(cx: &mut gpu
     git(root, &["commit", "-qm", "base", "--", "0.txt"]);
     fs::write(root.join("0.txt"), text(true)).unwrap();
     let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         GitCometView::new(store, events, None, window, cx)
     });
     cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));

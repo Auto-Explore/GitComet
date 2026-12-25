@@ -23,7 +23,7 @@ impl Default for ImageInspectionFixture {
             .write_to(&mut encoded, image::ImageFormat::Png)
             .unwrap();
         let source =
-            Source::new(gpui::ImageFormat::Png, encoded.get_ref(), 512 * 1024 * 1024).unwrap();
+            Source::new(gpui::ImageFormat::PNG, encoded.get_ref(), 512 * 1024 * 1024).unwrap();
         // As in a viewport showing the image, so its original stays cached.
         let cache = Cache::default();
         cache.show(&[], &[source.id]);

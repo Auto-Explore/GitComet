@@ -487,6 +487,7 @@ fn chip_labels_give_up_the_ref_path_before_the_name_after_the_last_slash(
                     text.to_owned().into(),
                     font_size,
                     &[style.to_run(text.len())],
+                    None,
                 )
                 .width
         };

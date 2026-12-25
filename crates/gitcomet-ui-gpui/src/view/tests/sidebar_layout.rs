@@ -1297,7 +1297,7 @@ fn collapsed_files_popover_uses_branch_style_rows_and_scrolls(cx: &mut gpui::Tes
     let surface = cx.debug_bounds("file_browser_scroll_container").unwrap();
     let section_menu = cx.debug_bounds("collapsed_popover_section_menu").unwrap();
     let before = scroll.offset();
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: surface.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-120.0))),
         ..Default::default()
@@ -1315,7 +1315,7 @@ fn collapsed_branch_popover_search_keeps_its_section_scope(cx: &mut gpui::TestAp
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         GitCometView::new(store_for_view, events, None, window, cx)
     });
 

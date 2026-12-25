@@ -38,7 +38,7 @@ fn label_match_ranges(
 
 fn match_highlight(color: gpui::Rgba) -> gpui::HighlightStyle {
     gpui::HighlightStyle {
-        color: Some(color.into_color()),
+        color: Some(color.into()),
         font_weight: Some(FontWeight::SEMIBOLD),
         ..Default::default()
     }
@@ -126,6 +126,7 @@ mod tests {
                         room.to_owned().into(),
                         font_size,
                         &[style.to_run(room.len())],
+                        None,
                     )
                     .width;
                 let line = shape_truncated_line_cached(

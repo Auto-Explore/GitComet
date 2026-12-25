@@ -30,11 +30,7 @@ fn slider(
     };
     Slider::Opacity
         .control(&group.overlay, cx)
-        .on_prepaint(
-            cx.listener(|group, info: &gpui::InteractivityPrepaint, _, _| {
-                group.overlay.track = info.bounds;
-            }),
-        )
+        .child(super::comparison::track_probe(cx))
         .relative()
         .flex_1()
         .min_w(px(0.))

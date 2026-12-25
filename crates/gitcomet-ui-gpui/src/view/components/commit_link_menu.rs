@@ -3,10 +3,11 @@ use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use crate::view::mod_helpers::PopoverKind;
 use gitcomet_core::domain::CommitId;
 use gitcomet_state::model::RepoId;
+use gitcomet_ui_kit::paint_hook::on_paint_hitbox;
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ElementId, Entity, MouseUpEvent, Pixels, Point, SharedString, WeakEntity, Window,
-    div, px,
+    App, Bounds, DispatchPhase, ElementId, Entity, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, SharedString, WeakEntity, Window, div, px,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -185,9 +186,7 @@ impl CommitLinkMenu {
 
 impl Render for CommitLinkMenu {
     fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let press_view = cx.entity();
-        let move_view = cx.entity();
-        let release_view = cx.entity();
+        let view = cx.entity();
         div()
             .id((ElementId::from("commit_link_menu_root"), self.id.clone()))
             .debug_selector({
@@ -197,31 +196,37 @@ impl Render for CommitLinkMenu {
             .relative()
             .w_full()
             .min_w(px(0.0))
-            .on_mouse_down_all(move |event, phase, hitbox, window, cx| {
-                if phase == gpui::DispatchPhase::Capture {
-                    press_view.update(cx, |this, cx| {
-                        let target = hitbox
-                            .is_hovered(window)
-                            .then(|| this.link_at(event.position, cx).cloned())
-                            .flatten();
-                        this.click.press(target, event);
-                    });
-                }
-            })
-            .on_mouse_move_all(move |event, phase, _, _, cx| {
-                if phase == gpui::DispatchPhase::Capture {
-                    move_view.update(cx, |this, _| this.click.moved(event));
-                }
-            })
-            .on_mouse_up_all(move |event, phase, hitbox, window, cx| {
-                if phase == gpui::DispatchPhase::Capture && !hitbox.is_hovered(window) {
-                    release_view.update(cx, |this, _| {
-                        this.click.release(None, event);
-                    });
-                } else if phase == gpui::DispatchPhase::Bubble && hitbox.is_hovered(window) {
-                    release_view.update(cx, |this, cx| this.on_mouse_up(event, window, cx));
-                }
-            })
+            // Under the input, so a release reaches its selection first.
+            .child(on_paint_hitbox(move |hitbox, window, _| {
+                let (press_view, press_hitbox) = (view.clone(), hitbox.clone());
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let hovered = press_hitbox.is_hovered(window);
+                        press_view.update(cx, |this, cx| {
+                            let target = hovered
+                                .then(|| this.link_at(event.position, cx).cloned())
+                                .flatten();
+                            this.click.press(target, event);
+                        });
+                    }
+                });
+                let move_view = view.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        move_view.update(cx, |this, _| this.click.moved(event));
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    let hovered = hitbox.is_hovered(window);
+                    if phase == DispatchPhase::Capture && !hovered {
+                        view.update(cx, |this, _| {
+                            this.click.release(None, event);
+                        });
+                    } else if phase == DispatchPhase::Bubble && hovered {
+                        view.update(cx, |this, cx| this.on_mouse_up(event, window, cx));
+                    }
+                });
+            }))
             .child(self.input.clone())
     }
 }

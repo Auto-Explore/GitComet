@@ -378,7 +378,7 @@ fn shared_tab_fits_the_selected_name_and_resizes_all_members_together(
         run.font.weight = gpui::FontWeight::SEMIBOLD;
         window
             .text_system()
-            .shape_line(branch.into(), px(13.), &[run])
+            .shape_line(branch.into(), px(13.), &[run], None)
             .width
     });
     let mut bounds = None;
@@ -469,7 +469,7 @@ fn submodule_selection_stays_with_its_offscreen_parent_during_a_drag(
     test_support::redraw(cx);
     test_support::redraw(cx);
     let viewport = cx.update(|_, app| test_support::repo_tab_strip_viewport(view.read(app), app));
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: viewport.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(-viewport.size.width, px(0.))),
         ..Default::default()

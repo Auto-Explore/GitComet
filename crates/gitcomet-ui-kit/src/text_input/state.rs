@@ -1,6 +1,5 @@
 use super::shaping::with_alpha;
 use super::*;
-use palette::IntoColor;
 
 /// Content changes only. Focus, caret, selection and highlight notifications
 /// must not cause owners to materialize and compare the entire text again.
@@ -593,8 +592,8 @@ impl TextInputStyle {
             hover_border,
             focus_border,
             radius: theme.radii.control,
-            text: theme.colors.editor.foreground.into_color(),
-            placeholder: theme.colors.foreground.placeholder.into_color(),
+            text: theme.colors.editor.foreground.into(),
+            placeholder: theme.colors.foreground.placeholder.into(),
             cursor: theme.colors.editor.cursor,
             selection: theme.colors.editor.selection_background,
             guide: theme.colors.stroke.subtle,

@@ -237,14 +237,16 @@ impl DiffRenderer {
             .min_h(px(0.0))
             .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
             .track_scroll(handle)
-            .on_scroll_wheel(
-                cx.listener(move |this, e: &gpui::ScrollWheelEvent, window, cx| {
-                    if e.delta.pixel_delta(window.line_height()).y != px(0.0) {
-                        this.record_conflict_vertical_wheel_master(slot);
-                        cx.notify();
-                    }
-                }),
-            );
+            .on_scroll(cx.listener(move |this, e: &gpui::ScrollEvent, window, cx| {
+                if e.delta
+                    .pixel_delta(window.line_height(), window.viewport_size())
+                    .y
+                    != px(0.0)
+                {
+                    this.record_conflict_vertical_wheel_master(slot);
+                    cx.notify();
+                }
+            }));
 
         self.render_merge_input_column(column, width, list, vertical_id, horizontal_id)
     }
@@ -1157,14 +1159,12 @@ impl DiffRenderer {
                                         .is_some_and(|state| state.handle == which);
                                     div()
                                         .id(id)
-                                        .group(id)
                                         .w(handle_w)
                                         .h_full()
                                         .cursor(CursorStyle::ResizeLeftRight)
                                         .child(components::resize_grip(
                                             theme,
                                             ui_scale_percent,
-                                            id,
                                             components::ResizeGripAxis::Vertical,
                                             dragging,
                                             Some(theme.colors.stroke.default),
@@ -1265,14 +1265,12 @@ impl DiffRenderer {
                             let conflict_diff_split_resize_handle = |id: &'static str| {
                                 div()
                                     .id(id)
-                                    .group(id)
                                     .w(handle_w)
                                     .h_full()
                                     .cursor(CursorStyle::ResizeLeftRight)
                                     .child(components::resize_grip(
                                         theme,
                                         ui_scale_percent,
-                                        id,
                                         components::ResizeGripAxis::Vertical,
                                         conflict_diff_split_dragging,
                                         Some(theme.colors.stroke.default),
@@ -1454,7 +1452,6 @@ impl DiffRenderer {
                             let vsplit_handle = div()
                                 .id("conflict_resolver_vsplit_handle")
                                 .debug_selector(|| "conflict_resolver_vsplit_handle".to_string())
-                                .group("conflict_resolver_vsplit_handle")
                                 .absolute()
                                 .left_0()
                                 .right_0()
@@ -1465,7 +1462,6 @@ impl DiffRenderer {
                                 .child(components::resize_grip(
                                     theme,
                                     ui_scale_percent,
-                                    "conflict_resolver_vsplit_handle",
                                     components::ResizeGripAxis::Horizontal,
                                     self.conflict_resolver_vsplit_resize.is_some(),
                                     Some(theme.colors.stroke.default),
@@ -1684,12 +1680,12 @@ impl DiffRenderer {
                                                                 // Forward horizontal wheel input to the narrower diff
                                                                 // columns immediately; the normal bidirectional sync also
                                                                 // keeps the output's content-width handle aligned.
-                                                                .on_scroll_wheel(cx.listener(
+                                                                .on_scroll(cx.listener(
                                                                     |this,
-                                                                     e: &gpui::ScrollWheelEvent,
+                                                                     e: &gpui::ScrollEvent,
                                                                     window,
                                                                      cx| {
-                                                                        let delta = e.delta.pixel_delta(window.line_height());
+                                                                        let delta = e.delta.pixel_delta(window.line_height(), window.viewport_size());
                                                                         if delta.y != px(0.0) {
                                                                             this.record_conflict_vertical_wheel_master(3);
                                                                         }
@@ -2180,7 +2176,6 @@ impl DiffRenderer {
                     image_root: self.conflict_markdown_image_root(),
                     remote_image_access: self.markdown_remote_image_access(Some(cx.entity())),
                     picture_sizes: Default::default(),
-                    drawn_pictures: None,
                     row_boxes: Default::default(),
                     block_scrolls: column.block_scrolls,
                     blocks: column.blocks,

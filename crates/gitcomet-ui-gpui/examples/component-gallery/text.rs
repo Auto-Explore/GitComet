@@ -145,7 +145,7 @@ impl Text {
                 .items_center()
                 .gap_2()
                 .group("fade")
-                .hover_style(|s| s.bg(hover))
+                .hover(|s| s.bg(hover))
                 .child(caption(theme, "Fade").flex_none().w(scale.px(96.)))
                 .child(fade.flex_1()),
         );

@@ -1,4 +1,5 @@
 use super::{CompareMode, Group, onion, swipe};
+use gitcomet_ui_kit::paint_hook::{on_paint, on_prepaint};
 use gitcomet_ui_kit::theme::AppTheme;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Bounds, Entity, Pixels, Window, div, px};
@@ -14,6 +15,12 @@ pub(super) struct Overlay {
     pub track: Bounds<Pixels>,
     pub focus: gpui::FocusHandle,
     allowed: bool,
+}
+
+/// Goes inside the element a slider travels across, to follow its bounds.
+pub(super) fn track_probe(cx: &gpui::Context<Group>) -> impl IntoElement + use<> {
+    let group = cx.entity();
+    on_prepaint(move |bounds, _, cx| group.update(cx, |group, _| group.overlay.track = bounds))
 }
 
 impl Overlay {
@@ -160,30 +167,32 @@ impl Slider {
                     cx.stop_propagation();
                 }),
             )
-            .on_mouse_move_all(move |event, phase, _, _, cx| {
-                if phase != gpui::DispatchPhase::Capture || !moving.read(cx).overlay.dragging {
-                    return;
-                }
-                moving.update(cx, |group, cx| {
-                    if event.dragging() {
-                        self.drag(group, event.position.x, cx);
-                    } else {
-                        group.overlay.dragging = false;
-                        cx.notify();
+            .child(on_paint(move |_, window, _| {
+                window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                    if phase != gpui::DispatchPhase::Capture || !moving.read(cx).overlay.dragging {
+                        return;
+                    }
+                    moving.update(cx, |group, cx| {
+                        if event.dragging() {
+                            self.drag(group, event.position.x, cx);
+                        } else {
+                            group.overlay.dragging = false;
+                            cx.notify();
+                        }
+                    });
+                });
+                window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture
+                        && event.button == gpui::MouseButton::Left
+                        && released.read(cx).overlay.dragging
+                    {
+                        released.update(cx, |group, cx| {
+                            group.overlay.dragging = false;
+                            cx.notify();
+                        });
                     }
                 });
-            })
-            .on_mouse_up_all(move |event, phase, _, _, cx| {
-                if phase == gpui::DispatchPhase::Capture
-                    && event.button == gpui::MouseButton::Left
-                    && released.read(cx).overlay.dragging
-                {
-                    released.update(cx, |group, cx| {
-                        group.overlay.dragging = false;
-                        cx.notify();
-                    });
-                }
-            })
+            }))
             .on_key_down(
                 cx.listener(move |group, event: &gpui::KeyDownEvent, _, cx| {
                     let modifiers = &event.keystroke.modifiers;

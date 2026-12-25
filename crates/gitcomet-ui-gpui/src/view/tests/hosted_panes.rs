@@ -2532,7 +2532,7 @@ fn image_preview_hosted_panes_zoom_without_changing_window_scale(cx: &mut gpui::
             .unwrap();
         let position =
             bounds.origin + gpui::point(bounds.size.width * 0.75, bounds.size.height * 0.6);
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position,
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(60.0))),
             modifiers,
@@ -2571,7 +2571,7 @@ fn image_preview_hosted_panes_zoom_without_changing_window_scale(cx: &mut gpui::
         bounds.origin + gpui::point(bounds.size.width * 0.75, bounds.size.height * 0.6);
     click_debug_selector(cx, "repository_view_history");
     crate::view::test_support::redraw(cx);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: hidden_position,
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(60.0))),
         modifiers: gpui::Modifiers {

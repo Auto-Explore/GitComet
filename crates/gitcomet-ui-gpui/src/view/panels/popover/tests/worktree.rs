@@ -44,7 +44,7 @@ fn open_view(
 ) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+        window.activate_window();
         GitCometView::new(store, events, None, window, cx)
     });
     cx.update(|window, app| {
@@ -1673,7 +1673,7 @@ fn six_force_removals_in_a_small_window_scroll_to_every_action(cx: &mut gpui::Te
             px(0.0)
         };
         cx.simulate_mouse_move(viewport.center(), None, gpui::Modifiers::default());
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: viewport.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), delta)),
             modifiers: gpui::Modifiers::default(),

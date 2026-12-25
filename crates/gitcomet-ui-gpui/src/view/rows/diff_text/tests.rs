@@ -1,5 +1,4 @@
 use super::*;
-use palette::IntoColor;
 
 fn query_overlay_for_test(
     theme: AppTheme,
@@ -418,16 +417,10 @@ fn changed_code_word_backgrounds_preserve_plain_and_syntax_colors() {
             let (text, highlights) = styled_text_for_diff_segments(theme, &segments, Some(kind));
             assert_eq!(text.as_ref(), "fn test");
             assert_eq!(highlights.len(), 2);
-            assert_eq!(
-                highlights[0].1.color,
-                Some(theme.syntax.keyword.into_color())
-            );
+            assert_eq!(highlights[0].1.color, Some(theme.syntax.keyword.into()));
             assert_eq!(highlights[1].1.color, None);
             for (_, style) in highlights {
-                assert_eq!(
-                    style.background_color,
-                    Some(set.word_background.into_color())
-                );
+                assert_eq!(style.background_color, Some(set.word_background.into()));
             }
         }
     }
@@ -449,11 +442,11 @@ fn light_conflict_word_and_search_highlights_use_paired_foregrounds() {
     );
     assert_eq!(
         highlights[0].1.background_color,
-        Some(theme.colors.diff.modified.word_background.into_color())
+        Some(theme.colors.diff.modified.word_background.into())
     );
     assert_eq!(
         highlights[0].1.color,
-        Some(theme.colors.diff.modified.foreground.into_color())
+        Some(theme.colors.diff.modified.foreground.into())
     );
 
     let query_segments = vec![CachedDiffTextSegment {
@@ -465,11 +458,11 @@ fn light_conflict_word_and_search_highlights_use_paired_foregrounds() {
     let (_text, query_highlights) = styled_text_for_diff_segments(theme, &query_segments, None);
     assert_eq!(
         query_highlights[0].1.background_color,
-        Some(theme.colors.editor.search_match_background.into_color())
+        Some(theme.colors.editor.search_match_background.into())
     );
     assert_eq!(
         query_highlights[0].1.color,
-        Some(theme.colors.editor.search_match_foreground.into_color())
+        Some(theme.colors.editor.search_match_foreground.into())
     );
 }
 
@@ -488,7 +481,7 @@ fn syntax_colors_are_softened_for_keywords() {
     assert_eq!(highlights[0].0, 0..2);
     assert_ne!(
         highlights[0].1.color,
-        Some(theme.colors.accent.foreground.into_color())
+        Some(theme.colors.accent.foreground.into())
     );
 }
 
@@ -1062,12 +1055,12 @@ fn prepared_ready_line_styled_text_cache_respects_full_document_context() {
 
     assert_eq!(
         start_style(&multiline),
-        Some(theme.syntax.comment.into_color()),
+        Some(theme.syntax.comment.into()),
         "multiline continuation should keep comment highlighting from document context"
     );
     assert_ne!(
         start_style(&standalone),
-        Some(theme.syntax.comment.into_color()),
+        Some(theme.syntax.comment.into()),
         "standalone line should not reuse cached comment styling from another prepared document"
     );
 }
@@ -1112,8 +1105,8 @@ fn syntax_only_line_styled_text_cache_is_scoped_by_theme() {
         .find(|(range, _)| *range == (0..3))
         .and_then(|(_, style)| style.color);
 
-    assert_eq!(dark_keyword, Some(dark_theme.syntax.keyword.into_color()));
-    assert_eq!(light_keyword, Some(light_theme.syntax.keyword.into_color()));
+    assert_eq!(dark_keyword, Some(dark_theme.syntax.keyword.into()));
+    assert_eq!(light_keyword, Some(light_theme.syntax.keyword.into()));
     assert_ne!(
         dark_keyword, light_keyword,
         "theme-specific syntax colors should not bleed across cached entries"
@@ -1147,7 +1140,7 @@ fn prepared_document_byte_range_highlights_multiline_comment_continuation() {
         highlights.iter().any(|(range, style)| {
             range.start <= second_line_start
                 && range.end > second_line_start
-                && style.color == Some(theme.syntax.comment.into_color())
+                && style.color == Some(theme.syntax.comment.into())
         }),
         "second line should retain comment highlighting from multiline document context"
     );
@@ -1178,7 +1171,7 @@ fn nonblocking_prepared_document_byte_range_upgrades_after_chunk_build() {
         !first.highlights.iter().any(|(range, style)| {
             range.start <= second_line_start
                 && range.end > second_line_start
-                && style.color == Some(theme.syntax.comment.into_color())
+                && style.color == Some(theme.syntax.comment.into())
         }),
         "heuristic fallback should not invent multiline comment state before the chunk is ready"
     );
@@ -1204,7 +1197,7 @@ fn nonblocking_prepared_document_byte_range_upgrades_after_chunk_build() {
         second.highlights.iter().any(|(range, style)| {
             range.start <= second_line_start
                 && range.end > second_line_start
-                && style.color == Some(theme.syntax.comment.into_color())
+                && style.color == Some(theme.syntax.comment.into())
         }),
         "resolved output should upgrade to full document-aware comment highlighting"
     );
@@ -1653,7 +1646,7 @@ fn query_overlay_reuses_base_when_query_is_empty_or_missing() {
     text.as_ref().hash(&mut text_hasher);
     let text_hash = text_hasher.finish();
     let style = gpui::HighlightStyle {
-        color: Some(theme.colors.foreground.primary.into_color()),
+        color: Some(theme.colors.foreground.primary.into()),
         ..Default::default()
     };
     let base = CachedDiffStyledText {
@@ -1680,7 +1673,7 @@ fn query_overlay_adds_background_without_losing_existing_color() {
     text.as_ref().hash(&mut text_hasher);
     let text_hash = text_hasher.finish();
     let style = gpui::HighlightStyle {
-        color: Some(theme.colors.status.warning.foreground.into_color()),
+        color: Some(theme.colors.status.warning.foreground.into()),
         ..Default::default()
     };
     let base = CachedDiffStyledText {
@@ -1695,7 +1688,7 @@ fn query_overlay_adds_background_without_losing_existing_color() {
     assert_eq!(overlaid.highlights[1].0, 2..4);
     assert_eq!(
         overlaid.highlights[1].1.color,
-        Some(theme.colors.status.warning.foreground.into_color())
+        Some(theme.colors.status.warning.foreground.into())
     );
     assert!(overlaid.highlights[1].1.background_color.is_some());
     assert_ne!(overlaid.highlights_hash, base.highlights_hash);
@@ -1809,11 +1802,11 @@ fn query_overlay_splits_across_base_and_query_boundaries_without_sorting() {
     text.as_ref().hash(&mut text_hasher);
     let text_hash = text_hasher.finish();
     let left = gpui::HighlightStyle {
-        color: Some(theme.colors.status.warning.foreground.into_color()),
+        color: Some(theme.colors.status.warning.foreground.into()),
         ..Default::default()
     };
     let right = gpui::HighlightStyle {
-        color: Some(theme.colors.status.success.foreground.into_color()),
+        color: Some(theme.colors.status.success.foreground.into()),
         ..Default::default()
     };
     let base = CachedDiffStyledText {
@@ -1830,7 +1823,7 @@ fn query_overlay_splits_across_base_and_query_boundaries_without_sorting() {
     assert_eq!(overlaid.highlights[1].0, 2..3);
     assert_eq!(
         overlaid.highlights[1].1.color,
-        Some(theme.colors.status.warning.foreground.into_color())
+        Some(theme.colors.status.warning.foreground.into())
     );
     assert!(overlaid.highlights[1].1.background_color.is_some());
     assert_eq!(
@@ -1842,7 +1835,7 @@ fn query_overlay_splits_across_base_and_query_boundaries_without_sorting() {
                 // non-overlay builder uses. It used to be mixed from the
                 // accent here, which left `editor.search_match_background`
                 // unread on dark themes and painted the two paths differently.
-                background_color: Some(theme.colors.editor.search_match_background.into_color()),
+                background_color: Some(theme.colors.editor.search_match_background.into()),
                 ..Default::default()
             }
         )
@@ -1850,7 +1843,7 @@ fn query_overlay_splits_across_base_and_query_boundaries_without_sorting() {
     assert_eq!(overlaid.highlights[3].0, 5..7);
     assert_eq!(
         overlaid.highlights[3].1.color,
-        Some(theme.colors.status.success.foreground.into_color())
+        Some(theme.colors.status.success.foreground.into())
     );
     assert!(overlaid.highlights[3].1.background_color.is_some());
     assert_eq!(overlaid.highlights[4], (7..8, right));
@@ -1895,12 +1888,12 @@ fn query_overlay_marks_the_current_match_with_the_selection_token() {
 
         assert_eq!(
             background(&other),
-            Some(theme.colors.editor.search_match_background.into_color()),
+            Some(theme.colors.editor.search_match_background.into()),
             "every other match keeps the plain search wash"
         );
         assert_eq!(
             background(&current),
-            Some(theme.colors.editor.selection_background.into_color()),
+            Some(theme.colors.editor.selection_background.into()),
             "the current one wears the selection token, so it reads the same \
              as the editable buffer's selected match"
         );

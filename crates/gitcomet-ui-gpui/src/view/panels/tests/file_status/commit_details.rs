@@ -3072,7 +3072,7 @@ fn commit_card_with_many_refs_can_be_collapsed_in_a_short_pane(cx: &mut gpui::Te
                 "offscreen refs shouldn't build controls"
             );
         }
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: scroll.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-100_000.))),
             modifiers: Default::default(),

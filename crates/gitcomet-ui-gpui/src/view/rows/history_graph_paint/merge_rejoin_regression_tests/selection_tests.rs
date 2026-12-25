@@ -81,18 +81,18 @@ fn pinned_columns(col: usize) -> LaneColumns {
 
 fn vertical_at(quads: &[gpui::Quad], x: f32, y: f32) -> gpui::Background {
     let mut strokes = quads.iter().filter(|q| {
+        let (top, bottom) = vertical_ink(q);
         q.corner_radii.top_left.0 == 0.0
             && (q.bounds.center().x.0 - x).abs() < 0.5
-            && vertical_ink(q)
-                .iter()
-                .any(|&(top, bottom)| top <= y && y < bottom)
+            && top <= y
+            && y < bottom
     });
     let line = strokes.next().expect("a lane crosses this point");
     assert!(
         strokes.next().is_none(),
         "overlapping strokes at ({x}, {y})"
     );
-    vertical_color(line)
+    line.background
 }
 
 #[gpui::test]

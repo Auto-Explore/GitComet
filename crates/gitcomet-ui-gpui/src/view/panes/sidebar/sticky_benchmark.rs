@@ -130,7 +130,7 @@ impl SidebarStickyFrameFixture {
                     } else {
                         -48.0
                     };
-                    let event = gpui::ScrollWheelEvent {
+                    let event = gpui::ScrollEvent {
                         position: handle.base_handle.bounds().center(),
                         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(direction))),
                         modifiers: Default::default(),

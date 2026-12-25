@@ -112,14 +112,6 @@ impl Element for Folded {
     }
 }
 
-impl IntoElement for Folded {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

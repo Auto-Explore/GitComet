@@ -38,7 +38,7 @@ pub(crate) fn image_preferences(session: &UiSession) -> image_preview::Preferenc
 pub(crate) fn initialize_view_preferences(session: &UiSession, cx: &mut App) {
     image_preferences(session).initialize(cx);
     appearance::initialize(appearance_preferences(session), cx);
-    if cx.try_read_global::<ShowMarkerMap>().is_none() {
+    if cx.try_global::<ShowMarkerMap>().is_none() {
         gitcomet_ui_kit::globals::set(cx, ShowMarkerMap(session.show_marker_map.unwrap_or(true)));
     }
 }
@@ -48,7 +48,7 @@ pub(crate) struct ShowMarkerMap(pub bool);
 gitcomet_ui_kit::global_state!(ShowMarkerMap);
 
 pub(crate) fn show_marker_map(cx: &App) -> bool {
-    cx.try_read_global::<ShowMarkerMap>()
+    cx.try_global::<ShowMarkerMap>()
         .is_none_or(|setting| setting.0)
 }
 

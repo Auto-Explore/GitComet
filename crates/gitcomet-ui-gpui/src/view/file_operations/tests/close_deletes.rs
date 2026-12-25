@@ -727,7 +727,7 @@ fn quitting_after_a_late_guard_shuts_down_each_window_once(cx: &mut gpui::TestAp
     report(&first, &mut first_cx, pushing_state(None));
     draw(&mut first_cx);
     draw(&mut second_cx);
-    first_cx.update(|window, _| window.activate());
+    first_cx.update(|window, _| window.activate_window());
     expect_restart_on_quit(&mut first_cx);
     quit(&mut first_cx);
     click_and_settle(&mut first_cx, "close_guard_confirm");
@@ -743,7 +743,7 @@ fn a_quit_rechecks_deletes_started_in_another_window_during_a_later_guard(
     report(&first, &mut first_cx, pushing_state(None));
     draw(&mut first_cx);
     draw(&mut second_cx);
-    first_cx.update(|window, _| window.activate());
+    first_cx.update(|window, _| window.activate_window());
     expect_restart_on_quit(&mut first_cx);
     quit(&mut first_cx);
     assert!(drawn(&mut first_cx, "close_guard_confirm"));
@@ -930,7 +930,7 @@ fn quit_still_lists_worktree_removals_after_their_window_closes(cx: &mut gpui::T
     click_and_settle(&mut first_cx, "close_deletes_anyway");
     assert_eq!(window_count(&mut second_cx), 1);
     drop(first);
-    second_cx.update(|window, _| window.activate());
+    second_cx.update(|window, _| window.activate_window());
     expect_restart_on_quit(&mut second_cx);
     quit(&mut second_cx);
     assert!(quit_is_pending(&mut second_cx));
@@ -975,7 +975,7 @@ fn a_quit_lists_the_deletes_of_every_window(cx: &mut gpui::TestAppContext) {
         draw(cx);
     }
     hold(&first, &mut first_cx, trash(&["/first/a.txt"]));
-    second_cx.update(|window, _| window.activate());
+    second_cx.update(|window, _| window.activate_window());
 
     cx.update(crate::app::quit_app_or_warn);
     cx.run_until_parked();

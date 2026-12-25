@@ -1,7 +1,7 @@
 use super::{AppTheme, Group, Harness, Input, Preferences, SceneCapture, Zoom, source};
 use crate::image_preview::comparison::Slider;
 use crate::image_preview::{CompareMode, Source, overlay_viewport};
-use gpui::context::AppContextEntity as _;
+use gpui::AppContext as _;
 use gpui::{
     BackgroundKind, HeadlessAppContext, IntoElement, Render, TestTextSystem, Window, px, size,
 };
@@ -23,7 +23,7 @@ fn toggling_the_svg_grid_replaces_white_without_resampling() {
     let group = cx.new(|cx| {
         let mut group = Group::new(cx);
         let input = Input {
-            source: Some(Source::new(gpui::ImageFormat::Svg, svg, 1024).unwrap()),
+            source: Some(Source::new(gpui::ImageFormat::SVG, svg, 1024).unwrap()),
             ..Default::default()
         };
         group.set_inputs(

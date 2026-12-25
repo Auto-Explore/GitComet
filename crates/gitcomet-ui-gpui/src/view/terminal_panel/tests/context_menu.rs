@@ -292,7 +292,7 @@ fn terminal_app_shortcuts_work_from_terminal_without_sending_shell_input(
 #[gpui::test]
 fn window_blur_stops_terminal_input_and_live_caret(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = fixture(cx);
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     stop_spinner_animations(cx);
     cx.run_until_parked();
     fixture.term.lock().scroll_display(Scroll::Bottom);
@@ -341,7 +341,7 @@ fn window_blur_stops_terminal_input_and_live_caret(cx: &mut gpui::TestAppContext
                         .is_none()
                 );
             });
-            window.activate();
+            window.activate_window();
         });
         cx.run_until_parked();
         refresh_and_draw(cx);
@@ -386,7 +386,7 @@ fn window_blur_stops_terminal_input_and_live_caret(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn idle_terminal_caret_stops_blinking_until_the_next_keystroke(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = fixture(cx);
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     stop_spinner_animations(cx);
     cx.run_until_parked();
     crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
@@ -422,14 +422,14 @@ fn idle_terminal_caret_stops_blinking_until_the_next_keystroke(cx: &mut gpui::Te
 #[gpui::test]
 fn main_window_focus_shortcut_works_after_blur(cx: &mut gpui::TestAppContext) {
     let (root, _, cx) = test_root_view_with_active_repo(cx);
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     refresh_and_draw(cx);
     cx.deactivate_window();
     cx.update(|window, app| {
         assert!(window.focused(app).is_none());
         crate::app::install_app_shortcuts_for_test(app, Arc::new(TerminalTestBackend));
-        window.activate();
+        window.activate_window();
     });
     cx.run_until_parked();
     refresh_and_draw(cx);

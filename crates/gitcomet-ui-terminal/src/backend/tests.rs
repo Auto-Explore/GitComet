@@ -519,7 +519,7 @@ fn terminal_text_run_no_background_color() {
         run.background_color.is_none(),
         "TextRun must never set background_color"
     );
-    let expected_color: gpui::Hsla = style.fg.into_color();
+    let expected_color: gpui::Hsla = style.fg.into();
     assert_eq!(run.color, expected_color);
 }
 

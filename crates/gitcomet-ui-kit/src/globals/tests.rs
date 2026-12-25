@@ -17,8 +17,8 @@ struct Reader(Rc<Cell<usize>>);
 impl Render for Reader {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.0.set(self.0.get() + 1);
-        let _ = cx.try_read_global::<Silent>().map(|state| state.0);
-        let _ = cx.try_read_global::<Observed>().map(|state| state.0);
+        let _ = cx.try_global::<Silent>().map(|state| state.0);
+        let _ = cx.try_global::<Observed>().map(|state| state.0);
         Empty
     }
 }
@@ -63,11 +63,8 @@ fn no_write_redraws_a_view_that_read_the_state(cx: &mut TestAppContext) {
         update_default::<Silent, _>(cx, |state| state.0 += 1);
         set(cx, Observed(2));
         update::<Observed, _>(cx, |state| state.0 += 1);
-        assert_eq!(cx.try_read_global::<Silent>().map(|state| state.0), Some(4));
-        assert_eq!(
-            cx.try_read_global::<Observed>().map(|state| state.0),
-            Some(3)
-        );
+        assert_eq!(cx.try_global::<Silent>().map(|state| state.0), Some(4));
+        assert_eq!(cx.try_global::<Observed>().map(|state| state.0), Some(3));
     });
     cx.run_until_parked();
     assert_eq!(renders.get(), 1, "a write redrew a view that only read");
@@ -113,7 +110,7 @@ fn on_change_runs_after_each_write(cx: &mut TestAppContext) {
     let counter = Rc::clone(&heard);
     let subscription = cx.update(|cx| {
         on_change::<Observed>(cx, move |cx| {
-            let value = cx.try_read_global::<Observed>().map(|state| state.0);
+            let value = cx.try_global::<Observed>().map(|state| state.0);
             counter.set(value.unwrap_or_default());
         })
     });
@@ -131,12 +128,12 @@ fn on_change_runs_after_each_write(cx: &mut TestAppContext) {
 fn update_and_remove_leave_missing_state_missing(cx: &mut TestAppContext) {
     cx.update(|cx| {
         assert_eq!(update::<Silent, _>(cx, |state| state.0), None);
-        assert!(cx.try_read_global::<Silent>().is_none());
+        assert!(cx.try_global::<Silent>().is_none());
 
         set(cx, Silent(3));
         assert_eq!(update::<Silent, _>(cx, |state| state.0), Some(3));
         remove::<Silent>(cx);
-        assert!(cx.try_read_global::<Silent>().is_none());
+        assert!(cx.try_global::<Silent>().is_none());
     });
 }
 

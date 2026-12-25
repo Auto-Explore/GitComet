@@ -53,7 +53,7 @@ fn restart_cancellation_only_applies_to_application_close_prompts(cx: &mut gpui:
         cx.run_until_parked();
         cx.update(|_, app| {
             assert_eq!(
-                app.try_read_global::<crate::app::PendingRestart>()
+                app.try_global::<crate::app::PendingRestart>()
                     .expect("PendingRestart global")
                     .is_pending(),
                 scope == CloseScope::Window
@@ -171,7 +171,7 @@ fn settings_window_options_request_client_chrome_and_resize_behavior(
 #[gpui::test]
 fn settings_window_blur_requires_deliberate_input_focus(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(SettingsWindowView::new);
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     let input = cx.update(|window, app| {
         let input = view.read(app).search_input.clone();
@@ -183,7 +183,7 @@ fn settings_window_blur_requires_deliberate_input_focus(cx: &mut gpui::TestAppCo
     cx.deactivate_window();
     cx.update(|window, app| {
         assert!(window.focused(app).is_none());
-        window.activate();
+        window.activate_window();
     });
     cx.run_until_parked();
     crate::test_support::refresh_and_draw(cx);

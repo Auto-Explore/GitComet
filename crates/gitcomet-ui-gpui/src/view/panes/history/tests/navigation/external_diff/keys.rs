@@ -409,7 +409,7 @@ fn open_preview(
 ) -> gpui::VisualTestContext {
     fixture.place_diff(cx, DiffPlacement::SplitBelow);
     prepare_commit_files(fixture, cx);
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     fixture.focus_stop(cx, MainStop::History);
     cx.simulate_keystrokes("enter");
     sync_view_with_store(cx, &fixture.root);
@@ -422,7 +422,7 @@ fn a_new_preview_returns_unsolicited_focus_to_the_files(cx: &mut gpui::TestAppCo
     let (fixture, cx) = mount_navigation(cx, false, 6);
     let mut external = open_preview(&fixture, cx);
     let main = cx.update(|window, _| window.window_handle());
-    external.update(|window, _| window.activate());
+    external.update(|window, _| window.activate_window());
     external.run_until_parked();
     assert_eq!(cx.cx.update(|app| app.active_window()), Some(main));
     cx.simulate_keystrokes("enter");
@@ -452,7 +452,7 @@ fn clicking_the_preview_keeps_the_keyboard_in_its_menu(cx: &mut gpui::TestAppCon
     let mut external = open_preview(&fixture, cx);
     let position = external.debug_bounds("diff_action_menu").unwrap().center();
     external.simulate_click(position, gpui::Modifiers::default());
-    external.update(|window, _| window.activate());
+    external.update(|window, _| window.activate_window());
     external.run_until_parked();
     assert_eq!(
         cx.cx.update(|app| app.active_window()),
@@ -478,7 +478,7 @@ fn wslg_does_not_reverse_a_late_activation(cx: &mut gpui::TestAppContext) {
     let diff = fixture.external_window(cx).unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(2));
-    external.update(|window, _| window.activate());
+    external.update(|window, _| window.activate_window());
     external.run_until_parked();
     assert!(requests.next_focus().is_none());
     assert_eq!(cx.cx.update(|app| app.active_window()), Some(diff));
@@ -494,7 +494,7 @@ fn wslg_preview_keeps_the_file_list_until_enter(cx: &mut gpui::TestAppContext) {
     let diff = fixture.external_window(cx).unwrap();
     let main = cx.update(|window, _| window.window_handle());
 
-    external.update(|window, _| window.activate());
+    external.update(|window, _| window.activate_window());
     external.run_until_parked();
     let (target, preview) = requests.next_focus().expect("preview returns to the list");
     assert_eq!(target, main);
@@ -523,7 +523,7 @@ fn wslg_preview_keeps_the_file_list_until_enter(cx: &mut gpui::TestAppContext) {
         "Escape returns to the list"
     );
     assert_eq!(fixture.external_window(cx), Some(diff));
-    external.update(|window, _| window.activate());
+    external.update(|window, _| window.activate_window());
     external.run_until_parked();
     assert!(
         requests.next_focus().is_none(),
@@ -567,7 +567,7 @@ fn escape_in_the_diff_window_passes_a_terminal_but_not_the_palette(cx: &mut gpui
         external.update(|window, app| {
             let focus = fixture.diff.read(app).diff_panel_focus_handle.clone();
             window.focus(&focus, app);
-            window.activate();
+            window.activate_window();
         });
         external.run_until_parked();
         assert_eq!(active(cx), Some(window));

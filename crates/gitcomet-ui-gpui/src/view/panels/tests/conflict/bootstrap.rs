@@ -1387,7 +1387,7 @@ fn large_conflict_two_way_views_upgrade_to_prepared_document_syntax(cx: &mut gpu
         let has_comment_highlight = styled_has_leading_color_highlight(
             styled,
             comment_prefix_end,
-            pane.theme.syntax.comment.into_color(),
+            pane.theme.syntax.comment.into(),
         );
         if has_comment_highlight {
             None
@@ -1433,7 +1433,7 @@ fn large_conflict_two_way_views_upgrade_to_prepared_document_syntax(cx: &mut gpu
                         && styled_has_leading_color_highlight(
                             styled,
                             comment_prefix_end,
-                            pane.theme.syntax.comment.into_color(),
+                            pane.theme.syntax.comment.into(),
                         )
                 })
         },
@@ -1464,7 +1464,7 @@ fn large_conflict_two_way_views_upgrade_to_prepared_document_syntax(cx: &mut gpu
             styled_has_leading_color_highlight(
                 styled,
                 comment_prefix_end,
-                pane.theme.syntax.comment.into_color(),
+                pane.theme.syntax.comment.into(),
             ),
             "prepared syntax should continue to drive split-row styling after background preparation",
         );
@@ -1505,7 +1505,7 @@ fn large_conflict_two_way_views_upgrade_to_prepared_document_syntax(cx: &mut gpu
             styled_has_leading_color_highlight(
                 styled,
                 comment_prefix_end,
-                pane.theme.syntax.comment.into_color(),
+                pane.theme.syntax.comment.into(),
             ),
             "prepared syntax should continue to drive three-way row styling after toggling from two-way",
         );
@@ -1543,7 +1543,7 @@ fn large_conflict_two_way_views_upgrade_to_prepared_document_syntax(cx: &mut gpu
             styled_has_leading_color_highlight(
                 styled,
                 comment_prefix_end,
-                pane.theme.syntax.comment.into_color(),
+                pane.theme.syntax.comment.into(),
             ),
             "prepared syntax should continue to drive split-row styling after toggling back from three-way",
         );

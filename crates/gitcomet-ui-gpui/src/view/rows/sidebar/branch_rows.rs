@@ -483,7 +483,7 @@ impl SidebarRowContext {
         .when(!open, |button| {
             button
                 .invisible()
-                .group_hover_style(self.section_row_group(ix), |button| button.visible())
+                .group_hover(self.section_row_group(ix), |button| button.visible())
         })
         .gitcomet_tooltip(self.theme, MORE_ACTIONS_TOOLTIP.into())
         .into_any_element()
@@ -523,7 +523,7 @@ impl SidebarRowContext {
                     .whitespace_nowrap()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.colors.sidebar.heading)
-                    .group_hover_style(self.section_row_group(ix), |title| {
+                    .group_hover(self.section_row_group(ix), |title| {
                         title.text_color(theme.colors.sidebar.foreground)
                     })
                     .child(title.into()),
@@ -977,7 +977,7 @@ impl SidebarRowContext {
         let hover = self.theme.colors.interaction.hover_background;
         composite_over(
             surface,
-            with_alpha(hover, hover.alpha * OPEN_ENTRY_HOVER_OPACITY),
+            with_alpha(hover, hover.a * OPEN_ENTRY_HOVER_OPACITY),
         )
     }
 
@@ -1096,7 +1096,7 @@ impl SidebarRowContext {
                 div()
                     .flex()
                     .when(focused, |item| item.invisible())
-                    .group_hover_style(row_group.clone(), |item| item.invisible())
+                    .group_hover(row_group.clone(), |item| item.invisible())
                     .child(icon.debug_selector(move || format!("sidebar_item_glyph_{ix}"))),
             )
             .child(
@@ -1108,7 +1108,7 @@ impl SidebarRowContext {
                     .justify_center()
                     .when(!focused, |item| {
                         item.invisible()
-                            .group_hover_style(row_group, |item| item.visible())
+                            .group_hover(row_group, |item| item.visible())
                     })
                     .child(
                         div()
@@ -1460,10 +1460,10 @@ impl SidebarRowContext {
             (end.map(|end| end.invisible()), actions)
         } else {
             (
-                end.map(|end| end.group_hover_style(row_group.clone(), |end| end.invisible())),
+                end.map(|end| end.group_hover(row_group.clone(), |end| end.invisible())),
                 actions
                     .invisible()
-                    .group_hover_style(row_group, |actions| actions.visible()),
+                    .group_hover(row_group, |actions| actions.visible()),
             )
         };
         div()

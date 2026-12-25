@@ -494,8 +494,12 @@ impl GitCometView {
             Command::ContinueRebase => {
                 self.dispatch_to_active_repo(|repo_id| Msg::RebaseContinue { repo_id })
             }
-            Command::Hide => cx.defer(|cx| cx.hide()),
-            Command::HideOthers => cx.defer(|cx| cx.hide_other_apps()),
+            Command::Hide => cx.defer(|cx| {
+                crate::app::set_app_visibility(crate::app::AppVisibility::Hide, cx);
+            }),
+            Command::HideOthers => cx.defer(|cx| {
+                crate::app::set_app_visibility(crate::app::AppVisibility::HideOthers, cx);
+            }),
             Command::InstallDesktopIntegration => {
                 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
                 self.install_linux_desktop_integration(cx);
@@ -680,7 +684,6 @@ impl GitCometView {
                         directories: false,
                         multiple: false,
                         prompt: Some("Select patch file".into()),
-                        directory: None,
                     });
                     cx.spawn(async move |cx| {
                         let result = rx.await;

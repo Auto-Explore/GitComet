@@ -155,7 +155,7 @@ pub(super) fn load_edits(
 fn sparse(cx: &mut TestAppContext) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (view, cx) = viewport::files(cx, 817);
     cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         view.update(app, |root, cx| {
             root.set_diff_view_mode(DiffViewMode::Split, cx)
         })

@@ -6,7 +6,7 @@
 //! deferred scrolls and saved offsets work the same.
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, DeferredScrollToItem, Element, ElementId,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, DeferredScrollToItem, Element, ElementId,
     GlobalElementId, Hitbox, InspectorElementId, InteractiveElement, Interactivity, IntoElement,
     ItemSize, LayoutId, Overflow, Pixels, Point, ScrollStrategy, Size, StatefulInteractiveElement,
     StyleRefinement, Styled, UniformListScrollHandle, Window, point, px, size,
@@ -242,7 +242,7 @@ impl Element for VariableHeightList {
                     -scroll_offset.y + viewport.size.height,
                 );
                 let rows = render_rows(visible_range.clone(), window, cx);
-                window.with_content_mask(Some(style.scroll_mask(bounds, rem_size)), |window| {
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
                     for (mut row, ix) in rows.into_iter().zip(visible_range.clone()) {
                         let top = tops[ix];
                         let available = size(
@@ -306,14 +306,6 @@ impl Element for VariableHeightList {
                 }
             },
         )
-    }
-}
-
-impl IntoElement for VariableHeightList {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

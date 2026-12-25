@@ -923,7 +923,7 @@ fn global_settings_keeps_the_workspace_of_the_last_focused_detached_diff(
         .cx
         .add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let second = other.update(|window, _| {
-        window.activate();
+        window.activate_window();
         window.window_handle()
     });
     other.run_until_parked();
@@ -936,7 +936,7 @@ fn global_settings_keeps_the_workspace_of_the_last_focused_detached_diff(
     };
     assert_eq!(routed_window(&mut cx.cx), Some(second));
     external
-        .update(&mut cx.cx, |_, window, _| window.activate())
+        .update(&mut cx.cx, |_, window, _| window.activate_window())
         .unwrap();
     cx.run_until_parked();
     assert_eq!(routed_window(&mut cx.cx), Some(owner));
@@ -951,7 +951,7 @@ fn global_settings_keeps_the_workspace_of_the_last_focused_detached_diff(
             })
             .unwrap();
         settings
-            .update(app, |_, window, _| window.activate())
+            .update(app, |_, window, _| window.activate_window())
             .unwrap();
     });
     cx.run_until_parked();

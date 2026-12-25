@@ -669,7 +669,7 @@ fn the_resolved_output_wash_follows_conflict_navigation(cx: &mut gpui::TestAppCo
                             input.debug_effective_highlights_for_range(0..len)
                         })
                         .into_iter()
-                        .filter(|(_, style)| style.background_color == Some(wash.into_color()))
+                        .filter(|(_, style)| style.background_color == Some(wash.into()))
                         .map(|(range, _)| range)
                         .collect()
                 })
@@ -1212,7 +1212,7 @@ pub(super) fn assert_resolved_output_carries_treesitter_classes(
             .and_then(|(_, style)| style.color);
         assert_eq!(
             found,
-            Some(expected.into_color()),
+            Some(expected.into()),
             "{needle:?} at {at} is a {class} and must carry its tree-sitter colour; \
              the heuristic tokenizer leaves it plain, so a mismatch here means the \
              resolved output never got a live document"
@@ -1629,7 +1629,7 @@ fn shift_f2_and_f3_step_over_resolved_conflicts(cx: &mut gpui::TestAppContext) {
         })
     };
     let press = |cx: &mut gpui::VisualTestContext, chord: &str| -> bool {
-        let keystroke = gpui::Keystroke::parse(chord).expect("valid chord");
+        let keystroke = gitcomet_ui_kit::modifiers::parse_keystroke(chord).expect("valid chord");
         cx.update(|window, app| {
             diff_renderer.update(app, |pane, cx| {
                 pane.handle_diff_shortcut(&keystroke, window, cx)
@@ -1809,7 +1809,7 @@ fn shift_f2_and_f3_still_reach_the_last_unresolved_conflict(cx: &mut gpui::TestA
         })
     };
     let press = |cx: &mut gpui::VisualTestContext, chord: &str| -> bool {
-        let keystroke = gpui::Keystroke::parse(chord).expect("valid chord");
+        let keystroke = gitcomet_ui_kit::modifiers::parse_keystroke(chord).expect("valid chord");
         cx.update(|window, app| {
             diff_renderer.update(app, |pane, cx| {
                 pane.handle_diff_shortcut(&keystroke, window, cx)

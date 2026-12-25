@@ -523,7 +523,7 @@ fn dropdowns_scroll_by_whole_rows_for_lines_and_exact_pixels_for_trackpads(
     let position = row.center();
     cx.simulate_mouse_move(position, None, Modifiers::default());
     let mut scroll = |delta| {
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position,
             delta,
             ..Default::default()
@@ -1337,7 +1337,7 @@ fn commit_limits_apply_to_both_editors_on_enter_and_blur(cx: &mut gpui::TestAppC
         })
     };
     settings.update_in(cx, |settings, window, cx| {
-        window.activate();
+        window.activate_window();
         settings.select_category(SettingsCategory::ChangeTracking, cx);
         assert_eq!(settings.commit_summary_warning_input.read(cx).text(), "50");
         assert_eq!(settings.commit_line_limit_input.read(cx).text(), "72");

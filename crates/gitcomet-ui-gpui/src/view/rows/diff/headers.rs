@@ -155,14 +155,6 @@ struct PinnedHeader {
     scroll_handle: gpui::UniformListScrollHandle,
 }
 
-impl gpui::IntoElement for PinnedHeader {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl gpui::Element for PinnedHeader {
     type RequestLayoutState = ();
     type PrepaintState = ();

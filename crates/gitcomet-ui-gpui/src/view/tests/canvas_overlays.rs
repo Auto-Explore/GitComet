@@ -138,7 +138,7 @@ fn open(cx: &mut gpui::TestAppContext, initial: Arc<AppState>) -> Opened<'_> {
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         extension_host::window_opened(&view, app);
-        window.activate();
+        window.activate_window();
     });
     settle(cx);
     let host = cx.update(|_, app| view.read(app).extension_window.as_ref().unwrap().host());
