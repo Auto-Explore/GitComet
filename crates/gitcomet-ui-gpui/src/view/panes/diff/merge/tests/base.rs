@@ -273,6 +273,22 @@ fn a_card_closes_when_the_result_says_the_same(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_narrow_result_keeps_its_title_and_the_buttons_of_the_card(cx: &mut TestAppContext) {
+    let mut merging = three(cx);
+    merging.arrange(COLUMNS);
+    merging.update(|view, cx| view.toggle_base_of(1, cx));
+    let shown = [
+        "merge_title_result",
+        "merge_base_card_use",
+        "merge_base_card_copy",
+    ];
+    let before = shown.map(|name| merging.find(name).size);
+    merging.resize(600.0);
+    assert!(merging.find("merge_base_card").size.width < px(150.0));
+    assert_eq!(shown.map(|name| merging.find(name).size), before);
+}
+
+#[gpui::test]
 fn a_new_file_has_no_card_of_the_one_before(cx: &mut TestAppContext) {
     let mut merging = three(cx);
     merging.update(|view, cx| view.toggle_base_of(1, cx));

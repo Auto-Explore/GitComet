@@ -143,12 +143,11 @@ impl MergeView {
             Pane::Remote => MergeSide::Remote,
             Pane::Base => return self.base_header(cell, cx),
             Pane::Result => {
+                let title = title("Result".into(), self.theme).flex_none();
+                let hint = hint("type anywhere to edit".into(), self.theme);
                 return cell
-                    .child(named(
-                        "merge_title_result",
-                        title("Result".into(), self.theme),
-                    ))
-                    .child(hint("type anywhere to edit".into(), self.theme));
+                    .child(named("merge_title_result", title))
+                    .child(hint.flex_initial().min_w(px(0.0)).truncate());
             }
         };
         cell.child(self.side_header(side, cx))

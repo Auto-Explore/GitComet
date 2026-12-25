@@ -9,7 +9,7 @@ use crate::clipboard::{CopySource, copy_text};
 use crate::kit::TextInput;
 use crate::kit::click::PointerClickExt as _;
 use crate::ui_scale::UiScale;
-use crate::view::components::{Button, ButtonStyle};
+use crate::view::components::{Button, ButtonStyle, control_open_background};
 use crate::view::conflict_resolver::document::{MergeAction, MergeInput};
 use crate::view::icons::svg_icon;
 use crate::view::tooltip::GitCometTooltipExt as _;
@@ -242,11 +242,15 @@ impl MergeView {
                 "Show what this said before it was changed",
             )
         };
+        // The text of the row goes on below it.
         let background = result_background(theme);
-        let hovered = crate::theme::composite_over(background, theme.hover_overlay());
+        let over = |color| crate::theme::composite_over(background, color);
+        let (hovered, opened) = (theme.hover_overlay(), control_open_background(theme));
+        let hovered = over(hovered);
         Button::new(format!("merge_base_{index}"), "Base")
             .style(style)
             .open(is_open)
+            .selected_bg(over(opened))
             .bg(background)
             .hover_bg(hovered)
             .no_focus()
@@ -334,6 +338,7 @@ impl MergeView {
                     let window = window.window_handle().window_id();
                     copy_text(window, text, CopySource::ContextMenu, "Base text", cx);
                 })
+                .flex_none()
         });
         let take = self.use_base_button("merge_base_card_use".into(), card.change, cx);
         div()
@@ -359,6 +364,7 @@ impl MergeView {
             .flex()
             .flex_1()
             .min_w(px(0.0))
+            .overflow_hidden()
             .items_center()
             .gap(scale.px(6.0))
             .child(icon.flex_none())
