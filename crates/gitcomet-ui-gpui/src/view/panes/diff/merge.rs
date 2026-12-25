@@ -422,7 +422,7 @@ impl MergeView {
             self.theme = display.theme;
             self.recolour(cx);
         }
-        if previous.is_some_and(|previous| previous.base_pane != display.base_pane) {
+        if previous.is_some_and(|previous| previous.base_pane) != display.base_pane {
             self.panes_rearranged(cx);
         }
         cx.notify();

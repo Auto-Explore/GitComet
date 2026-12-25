@@ -1,6 +1,7 @@
 use super::*;
 use crate::view::conflict_resolver::document::MergeAction;
 use gitcomet_core::merge::{MergeOptions, build_merge_plan_with_optional_base};
+use gpui::context::AppContextEntity as _;
 use gpui::{
     Bounds, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, px, size,
 };
@@ -124,6 +125,25 @@ impl<'a> Merging<'a> {
                 let _ = window.draw(app);
             });
         }
+    }
+
+    /// Open the same merge anew, shown like this. As with a file, its texts
+    /// are there before anything says how to show them.
+    fn reopen_as(&mut self, change: impl FnOnce(&mut MergeDisplay)) {
+        let mut display = self.read(|view, _| view.display.unwrap());
+        change(&mut display);
+        let texts = [Pane::Base, Pane::Local, Pane::Remote].map(|pane| self.text(pane));
+        let (document, result) = merge(Some(&texts[0]), &texts[1], &texts[2]);
+        self.view = self.update(|view, cx| {
+            let language = view.language;
+            cx.new(|cx| {
+                let mut view = MergeView::new(display.theme, cx);
+                view.parse_without_budget = true;
+                view.open(document, result, language, cx);
+                view.show_as(display, cx);
+                view
+            })
+        });
     }
 
     /// Change how the merge is shown.

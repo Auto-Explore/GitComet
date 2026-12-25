@@ -167,6 +167,14 @@ fn another_theme_gives_every_pane_its_colours(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_base_has_its_colours_when_a_file_opens_with_its_pane(cx: &mut TestAppContext) {
+    let mut merging = Merging::open(cx, "let a = 1;\n", "let a = 2;\n", "let a = 3;\n");
+    merging.reopen_as(|display| display.base_pane = true);
+    let keyword = merging.theme().syntax.keyword;
+    assert_eq!(merging.colour_of(Pane::Base, "let"), hsla(keyword));
+}
+
+#[gpui::test]
 fn a_change_keeps_the_colours_of_its_text(cx: &mut TestAppContext) {
     let mut merging = Merging::open(cx, "let a = 1;\n", "let a = \"x\";\n", "let b = 1;\n");
     let syntax = merging.theme().syntax;
