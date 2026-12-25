@@ -1,7 +1,7 @@
 //! The colours of the changes: green for added, blue for changed, grey for
 //! removed, and red for a conflict that is still open.
 
-use super::paint::editable_tint;
+use super::paint::result_background;
 use crate::theme::{AppTheme, composite_over, contrast_ratio, with_alpha};
 use crate::view::conflict_resolver::document::{ChangeKind, MergeDocument};
 use gpui::Rgba;
@@ -77,7 +77,7 @@ impl Tone {
         let line = self.line(theme);
         let editor = &theme.colors.editor;
         let least = least_contrast(contrast_ratio(editor.foreground, editor.background));
-        let ground = composite_over(editor.background, editable_tint(theme));
+        let ground = result_background(theme);
         let at = |strength: f32| {
             (
                 with_alpha(line, row * strength),

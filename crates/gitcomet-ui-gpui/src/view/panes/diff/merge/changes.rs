@@ -1,6 +1,7 @@
 //! Deciding changes, and keeping the decisions with what is typed and undone
 //! in the result.
 
+use super::layout::MergeLayout;
 use super::pane::{GapKind, PaneGap};
 use super::syntax::TextEdit;
 use super::{MergeEvent, MergeView, Pane};
@@ -120,8 +121,6 @@ impl MergeView {
     }
 
     pub(super) fn result_changed(&mut self, edited: Option<TextEdit>, cx: &mut Context<Self>) {
-        // The text around it moved the caret, or something was typed there.
-        self.caret = self.input(Pane::Result).read(cx).cursor_offset();
         self.lines_moved(cx);
         if edited.is_some() {
             self.sync_syntax(Pane::Result, edited, cx);
@@ -141,16 +140,30 @@ impl MergeView {
         self.revision = self.revision.wrapping_add(1);
         self.pointed_mark = None;
         self.drop_needless_base_card(cx);
+        self.drop_needless_excerpts(cx);
         let input = self.input(Pane::Result).clone();
         let result = input.read(cx).text_snapshot().rope();
-        let line_height = self.line_height(cx);
         let mut placed = Vec::new();
         if let Some(document) = &self.document {
-            for change in document.open_conflicts_without_text() {
-                if let Some(lines) = document.result_lines(change, &result) {
-                    let kind = GapKind::EmptyConflict;
-                    let gap = RowGap::space(lines.start, line_height);
+            if self.layout() == MergeLayout::Cards {
+                let lines = document.all_result_lines(&result);
+                for change in document.open_changes() {
+                    let kind = GapKind::Card;
+                    let (lines, height) = (lines[change].clone(), self.card_height(change, cx));
+                    let gap = if lines.is_empty() {
+                        RowGap::space(lines.start, height)
+                    } else {
+                        RowGap::fold(lines, height)
+                    };
                     placed.push((PaneGap { change, kind }, gap));
+                }
+            } else {
+                for change in document.open_conflicts_without_text() {
+                    if let Some(lines) = document.result_lines(change, &result) {
+                        let kind = GapKind::EmptyConflict;
+                        let gap = RowGap::space(lines.start, self.card_sizes.line);
+                        placed.push((PaneGap { change, kind }, gap));
+                    }
                 }
             }
             if let Some((change, height)) = self.base_card_place(cx)
@@ -163,7 +176,11 @@ impl MergeView {
             }
         }
         let (owners, gaps): (Vec<_>, Vec<_>) = placed.into_iter().unzip();
-        input.update(cx, |input, cx| input.set_row_gaps(gaps, cx));
+        self.caret = input.update(cx, |input, cx| {
+            input.set_row_gaps(gaps, cx);
+            // A card that took its place sent it away.
+            input.cursor_offset()
+        });
         self.panes[Pane::Result.index()].gaps = owners;
     }
 }

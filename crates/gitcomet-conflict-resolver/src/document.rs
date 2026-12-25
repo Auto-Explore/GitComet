@@ -79,6 +79,15 @@ impl ChangeOrigin {
             Self::Both | Self::Conflict => true,
         }
     }
+
+    /// The side that made this change alone.
+    pub fn only_side(self) -> Option<MergeSide> {
+        match self {
+            Self::Local => Some(MergeSide::Local),
+            Self::Remote => Some(MergeSide::Remote),
+            Self::Both | Self::Conflict => None,
+        }
+    }
 }
 
 /// What a change did to the base text.
@@ -417,6 +426,13 @@ impl MergeDocument {
         decided.is_some_and(|(change, decision)| decision == ChangeDecision::open(change.origin))
     }
 
+    /// Whether somebody still has to decide a change: it is an open conflict, or
+    /// another change that was taken back.
+    pub fn needs_decision(&self, index: usize) -> bool {
+        self.decision(index)
+            .is_some_and(|decision| !decision.is_resolved())
+    }
+
     pub fn is_open_conflict(&self, index: usize) -> bool {
         self.state
             .record(index)
@@ -532,6 +548,16 @@ impl MergeDocument {
             .iter()
             .enumerate()
             .filter(|(_, record)| record.is_open_conflict() && record.len == 0)
+            .map(|(index, _)| index)
+    }
+
+    /// Everything that needs a decision, in order.
+    pub fn open_changes(&self) -> impl Iterator<Item = usize> + '_ {
+        self.state
+            .records
+            .iter()
+            .enumerate()
+            .filter(|(_, record)| !record.decision.is_resolved())
             .map(|(index, _)| index)
     }
 

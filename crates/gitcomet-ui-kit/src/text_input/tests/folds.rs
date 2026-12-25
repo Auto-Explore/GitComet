@@ -2,29 +2,29 @@
 
 use super::*;
 use crate::RowGap;
-use gpui::EntityInputHandler as _;
 
-/// Six lines, with "three" and "four" hidden.
 const LINES: &str = "one\ntwo\nthree\nfour\nfive\nsix";
+/// "three" and "four".
+const MIDDLE: Range<usize> = 2..4;
 
+/// An editor with `text`, whose lines in `folds` are hidden.
 fn folded<'a>(
     cx: &'a mut gpui::TestAppContext,
     text: &str,
-    folds: &[Range<usize>],
+    folds: impl IntoIterator<Item = Range<usize>>,
 ) -> (Entity<TextInput>, &'a mut gpui::VisualTestContext) {
     let (input, cx) = multiline_input(cx);
     cx.update(|_, app| {
         input.update(app, |input, cx| {
             input.set_text(text.to_string(), cx);
-            input.set_row_gaps(gaps(folds), cx);
+            input.set_row_gaps(folds.into_iter().map(fold).collect(), cx);
         });
     });
     (input, cx)
 }
 
-fn gaps(folds: &[Range<usize>]) -> Vec<RowGap> {
-    let fold = |lines: &Range<usize>| RowGap::fold(lines.clone(), px(30.0));
-    folds.iter().map(fold).collect()
+fn fold(lines: Range<usize>) -> RowGap {
+    RowGap::fold(lines, px(30.0))
 }
 
 fn offset(input: &TextInput, (line, column): (usize, usize)) -> usize {
@@ -38,11 +38,13 @@ fn place(input: &TextInput, offset: usize) -> (usize, usize) {
 }
 
 type Key = fn(&mut TextInput, &mut Window, &mut Context<TextInput>);
+/// Its name, where it is pressed and where it leads to.
+type Move = (&'static str, (usize, usize), Key, (usize, usize));
 
 #[gpui::test]
 fn the_caret_goes_past_a_fold(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = folded(cx, LINES, &[2..4]);
-    let keys: [(&str, (usize, usize), Key, (usize, usize)); 6] = [
+    let (input, cx) = folded(cx, LINES, [MIDDLE]);
+    let keys: [Move; 6] = [
         ("right", (1, 3), |i, w, cx| i.right(&Right, w, cx), (4, 0)),
         ("left", (4, 0), |i, w, cx| i.left(&Left, w, cx), (1, 3)),
         (
@@ -83,7 +85,7 @@ fn the_caret_goes_past_a_fold(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn the_caret_stays_between_the_folds_at_both_ends(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = folded(cx, LINES, &[0..1, 1..2, 4..6]);
+    let (input, cx) = folded(cx, LINES, [0..1, 1..2, 4..6]);
     cx.update(|window, app| {
         input.update(app, |input, cx| {
             let place = |input: &TextInput| place(input, input.cursor_offset());
@@ -108,7 +110,7 @@ fn the_caret_stays_between_the_folds_at_both_ends(cx: &mut gpui::TestAppContext)
 
 #[gpui::test]
 fn a_selection_takes_all_of_a_fold(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = folded(cx, LINES, &[2..4]);
+    let (input, cx) = folded(cx, LINES, [MIDDLE]);
     cx.update(|window, app| {
         input.update(app, |input, cx| {
             input.set_caret(offset(input, (1, 3)), cx);
@@ -152,7 +154,7 @@ fn no_key_deletes_what_a_fold_hides(cx: &mut gpui::TestAppContext) {
     ];
     // Between the shown lines of the second text a key finds only blank ones.
     for text in [LINES, "one\ntwo\n\n\nfive\nsix"] {
-        let (input, cx) = folded(cx, text, &[2..4]);
+        let (input, cx) = folded(cx, text, [MIDDLE]);
         cx.update(|window, app| {
             input.update(app, |input, cx| {
                 for (key, from, press) in &keys {
@@ -165,7 +167,7 @@ fn no_key_deletes_what_a_fold_hides(cx: &mut gpui::TestAppContext) {
                 input.set_caret(offset(input, (4, 1)), cx);
                 input.backspace(&Backspace, window, cx);
                 assert_eq!(input.text(), text.replace("five", "ive"));
-                assert_eq!(input.row_gaps.iter().collect::<Vec<_>>(), gaps(&[2..4]));
+                assert!(input.row_gaps.iter().eq([fold(MIDDLE)]));
             });
         });
     }
@@ -173,7 +175,7 @@ fn no_key_deletes_what_a_fold_hides(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn text_is_typed_beside_a_fold_and_not_into_it(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = folded(cx, LINES, &[2..4]);
+    let (input, cx) = folded(cx, LINES, [MIDDLE]);
     cx.update(|window, app| {
         input.update(app, |input, cx| {
             let hidden = offset(input, (2, 0))..offset(input, (4, 0));
@@ -192,7 +194,7 @@ fn text_is_typed_beside_a_fold_and_not_into_it(cx: &mut gpui::TestAppContext) {
                 input.replace_text_in_range(Some(at..at), "x\ny", window, cx);
             }
             assert_eq!(input.text(), "one\ntwox\ny\nthree\nfour\nx\nyfive\nsix");
-            assert_eq!(input.row_gaps.iter().collect::<Vec<_>>(), gaps(&[3..5]));
+            assert!(input.row_gaps.iter().eq([fold(3..5)]));
 
             // Its owner may.
             let hidden = offset(input, (3, 0))..offset(input, (4, 4));
@@ -205,10 +207,10 @@ fn text_is_typed_beside_a_fold_and_not_into_it(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn a_fold_over_the_caret_sends_it_away(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = folded(cx, LINES, &[]);
+    let (input, cx) = folded(cx, LINES, []);
     cx.update(|window, app| {
         input.update(app, |input, cx| {
-            for (from, to, fold, expected) in [
+            for (from, to, hidden, expected) in [
                 ((2, 1), (2, 1), 2..4, ((4, 0), (4, 0))),
                 ((5, 1), (5, 1), 4..6, ((3, 4), (3, 4))),
                 ((0, 1), (2, 1), 2..4, ((0, 1), (1, 3))),
@@ -220,12 +222,12 @@ fn a_fold_over_the_caret_sends_it_away(cx: &mut gpui::TestAppContext) {
                 input.set_row_gaps(Vec::new(), cx);
                 let selected = offset(input, from)..offset(input, to);
                 input.set_selected_range(selected, false, window, cx);
-                input.set_row_gaps(gaps(std::slice::from_ref(&fold)), cx);
+                input.set_row_gaps(vec![fold(hidden.clone())], cx);
                 let Range { start, end } = input.selected_range();
                 assert_eq!(
                     (place(input, start), place(input, end)),
                     expected,
-                    "{from:?}..{to:?} with {fold:?} hidden"
+                    "{from:?}..{to:?} with {hidden:?} hidden"
                 );
             }
 
@@ -233,7 +235,7 @@ fn a_fold_over_the_caret_sends_it_away(cx: &mut gpui::TestAppContext) {
             input.set_row_gaps(Vec::new(), cx);
             input.set_caret(offset(input, (3, 0)), cx);
             input.replace_text_in_range(None, "x", window, cx);
-            input.set_row_gaps(gaps(&[2..4]), cx);
+            input.set_row_gaps(vec![fold(MIDDLE)], cx);
             input.undo(&Undo, window, cx);
             assert_eq!(input.text(), LINES);
             assert_eq!(place(input, input.cursor_offset()), (4, 0));

@@ -7,7 +7,8 @@ use super::{MERGE_CONFLICTS_WIDTH, PopoverHost, popover_rule, popover_ui_scale};
 use crate::theme::AppTheme;
 use crate::view::PopoverKind;
 use crate::view::components::{self, ControlInteractionExt as _};
-use crate::view::panes::diff::merge::{ListedConflict, MergeView};
+use crate::view::conflict_resolver::document::MergeSide;
+use crate::view::panes::diff::merge::{ListedConflict, MergeLayout, MergeView, take_all_tooltip};
 use gpui::prelude::*;
 use gpui::{App, Entity, Window, div, point, px};
 use std::hash::Hash as _;
@@ -216,6 +217,30 @@ fn toggle_decided(host: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>) {
     cx.notify();
 }
 
+/// Uses one side for every conflict that is left. The titles of the sides have
+/// such a button too, but not when the merge shows only the result.
+fn take_all(side: MergeSide, cx: &mut gpui::Context<PopoverHost>) -> gpui::Stateful<gpui::Div> {
+    let (id, label) = match side {
+        MergeSide::Local => ("merge_conflicts_take_local", "Take all from Local"),
+        MergeSide::Remote => ("merge_conflicts_take_remote", "Take all from Remote"),
+    };
+    components::Button::new(id, label)
+        .style(components::ButtonStyle::Outlined)
+        .no_focus()
+        .tooltip(take_all_tooltip(side))
+        .on_click(
+            AppTheme::current(cx),
+            cx,
+            move |host: &mut PopoverHost, _, window, cx| {
+                let merge = merge_view(host, cx);
+                host.close_popover_and_restore_focus(window, cx);
+                if let Some(merge) = merge {
+                    merge.update(cx, |merge, cx| merge.pick_all(side, cx));
+                }
+            },
+        )
+}
+
 pub(super) fn panel(host: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>) -> gpui::Div {
     let theme = AppTheme::current(cx);
     let scale = popover_ui_scale(cx);
@@ -262,13 +287,24 @@ pub(super) fn panel(host: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
         crate::kit::interaction::ControlActivation::PreserveFocus,
         cx.listener(|host, _, _, cx| toggle_decided(host, cx)),
     );
+    let has_sides = merge_view(host, cx).is_some_and(|merge| {
+        let merge = merge.read(cx);
+        let open = merge.document().map_or(0, |all| all.open_conflict_count());
+        merge.layout() == MergeLayout::Cards && open > 0
+    });
+    let sides = has_sides.then(|| {
+        let buttons = MergeSide::ALL.map(|side| take_all(side, cx));
+        let row = div().flex().flex_wrap().p(scale.px(8.0)).gap(scale.px(6.0));
+        row.children(buttons)
+    });
     let width = MERGE_CONFLICTS_WIDTH.preferred_px(scale);
     components::context_menu(
         theme,
         div()
             .child(prompt)
             .child(popover_rule(theme))
-            .child(div().flex().p(scale.px(4.0)).child(decided)),
+            .child(div().flex().p(scale.px(4.0)).child(decided))
+            .children(sides),
     )
     .w(width)
     .on_key_down(cx.listener(|host, event: &gpui::KeyDownEvent, _, cx| {

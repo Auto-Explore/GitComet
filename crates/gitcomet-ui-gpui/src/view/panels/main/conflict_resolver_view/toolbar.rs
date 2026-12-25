@@ -23,6 +23,15 @@ fn counted(count: usize, one: &str, many: &str) -> SharedString {
     }
 }
 
+/// How many conflicts are left, in as many words as there is room for.
+fn conflicts_left(open: usize, is_short: bool) -> SharedString {
+    match open {
+        open if is_short => format!("{open} left").into(),
+        0 => "No conflicts left".into(),
+        open => counted(open, "conflict left", "conflicts left"),
+    }
+}
+
 /// What the count of conflicts says when it is pointed at.
 fn conflict_count_tooltip(document: &MergeDocument) -> SharedString {
     let (all, open) = (document.conflict_count(), document.open_conflict_count());
@@ -200,12 +209,12 @@ impl DiffRenderer {
         cx: &gpui::Context<Self>,
     ) -> gpui::Div {
         let status = &theme.colors.status;
-        let (label, colors) = match document.open_conflict_count() {
-            0 => ("No conflicts left".into(), status.success),
-            open => (
-                counted(open, "conflict left", "conflicts left"),
-                status.danger,
-            ),
+        let open = document.open_conflict_count();
+        let label = conflicts_left(open, !self.has_room_for_details(scale));
+        let colors = if open == 0 {
+            status.success
+        } else {
+            status.danger
         };
         let tint = |strength| {
             let tint = with_alpha(colors.foreground, strength);
@@ -367,5 +376,22 @@ impl DiffRenderer {
                 let danger = theme.colors.status.danger.foreground;
                 controls.child(count(danger, format!("{unresolved} unresolved")))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::conflicts_left;
+
+    #[test]
+    fn the_count_of_conflicts_is_shorter_where_there_is_little_room() {
+        for (open, long, short) in [
+            (0, "No conflicts left", "0 left"),
+            (1, "1 conflict left", "1 left"),
+            (12, "12 conflicts left", "12 left"),
+        ] {
+            assert_eq!(conflicts_left(open, false).as_ref(), long);
+            assert_eq!(conflicts_left(open, true).as_ref(), short);
+        }
     }
 }

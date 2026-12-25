@@ -12,14 +12,23 @@ use crate::view::icons::svg_icon;
 use gpui::prelude::*;
 use gpui::{App, Context, Div, Pixels, SharedString, Stateful, div, px};
 
-fn title(selector: &'static str, text: SharedString, theme: AppTheme) -> Div {
+fn title(text: SharedString, theme: AppTheme) -> Div {
     div()
-        .debug_selector(move || selector.into())
         .min_w(px(0.0))
         .truncate()
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.colors.foreground.primary)
         .child(text)
+}
+
+/// What a button does that uses one side everywhere.
+pub(in crate::view) fn take_all_tooltip(side: MergeSide) -> SharedString {
+    format!("Use {} for every conflict that is left", side_name(side)).into()
+}
+
+/// Give an element a name for the tests to find it by.
+fn named(selector: &'static str, element: Div) -> Div {
+    element.debug_selector(move || selector.into())
 }
 
 fn hint(text: SharedString, theme: AppTheme) -> Div {
@@ -84,7 +93,7 @@ impl MergeView {
             .debug_selector(|| "merge_headers".into())
             .child(
                 cell(gutter, scale)
-                    .child(self.side_title(MergeSide::Local, cx))
+                    .child(self.side_header(MergeSide::Local, cx))
                     .child(div().flex_1())
                     .child(self.take_all(MergeSide::Local, cx)),
             )
@@ -93,7 +102,7 @@ impl MergeView {
                 cell(gutter + beside, scale)
                     .child(self.take_all(MergeSide::Remote, cx))
                     .child(div().flex_1())
-                    .child(self.side_title(MergeSide::Remote, cx)),
+                    .child(self.side_header(MergeSide::Remote, cx)),
             )
     }
 
@@ -105,11 +114,14 @@ impl MergeView {
             Pane::Base => return self.base_header(cell, cx),
             Pane::Result => {
                 return cell
-                    .child(title("merge_title_result", "Result".into(), self.theme))
+                    .child(named(
+                        "merge_title_result",
+                        title("Result".into(), self.theme),
+                    ))
                     .child(hint("type anywhere to edit".into(), self.theme));
             }
         };
-        cell.child(self.side_title(side, cx))
+        cell.child(self.side_header(side, cx))
             .child(div().flex_1())
             .child(self.take_all(side, cx))
     }
@@ -128,7 +140,7 @@ impl MergeView {
         cell.debug_selector(|| "merge_base_header".into())
             .gap(scale.px(6.0))
             .child(icon("icons/layers.svg"))
-            .child(title("merge_title_base", "Base".into(), theme))
+            .child(named("merge_title_base", title("Base".into(), theme)))
             .child(
                 div()
                     .flex_1()
@@ -140,41 +152,46 @@ impl MergeView {
             .child(close)
     }
 
-    /// The branch or commit a side comes from, and which side it is.
-    fn side_title(&self, side: MergeSide, cx: &App) -> Div {
-        let theme = self.theme;
-        let scale = UiScale::current(cx);
+    fn side_header(&self, side: MergeSide, cx: &App) -> Div {
         let selector = match side {
             MergeSide::Local => "merge_title_local",
             MergeSide::Remote => "merge_title_remote",
         };
+        named(selector, self.side_title(side, cx))
+    }
+
+    /// The branch or commit a side comes from, and which side it is.
+    pub(super) fn side_title(&self, side: MergeSide, cx: &App) -> Div {
+        match self.names.of(side) {
+            Some(name) => self
+                .branch_title(name.clone(), cx)
+                .child(hint(side_name(side).into(), self.theme)),
+            None => self.branch_title(side_name(side).into(), cx),
+        }
+    }
+
+    pub(super) fn branch_title(&self, name: SharedString, cx: &App) -> Div {
+        let theme = self.theme;
+        let scale = UiScale::current(cx);
         let icon = svg_icon(
             "icons/git_branch.svg",
             theme.colors.accent.foreground,
             scale.px(14.0),
         )
         .flex_none();
-        let row = div()
+        div()
             .flex()
             .items_center()
             .min_w(px(0.0))
-            .gap(scale.px(6.0));
-        match self.names.of(side) {
-            Some(name) => row
-                .child(icon)
-                .child(title(selector, name.clone(), theme))
-                .child(hint(side_name(side).into(), theme)),
-            None => row
-                .child(icon)
-                .child(title(selector, side_name(side).into(), theme)),
-        }
+            .gap(scale.px(6.0))
+            .child(icon)
+            .child(title(name, theme))
     }
 
     /// Resolve every conflict that is left with one side.
     fn take_all(&self, side: MergeSide, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = self.theme;
         let scale = UiScale::current(cx);
-        let name = side_name(side);
         let is_done = self
             .document
             .as_ref()
@@ -192,7 +209,7 @@ impl MergeView {
             .style(ButtonStyle::Transparent)
             .no_focus()
             .disabled_when(is_done, "No conflict is left to decide")
-            .tooltip(format!("Use {name} for every conflict that is left"));
+            .tooltip(take_all_tooltip(side));
         // The arrow is on the side of the button that it points to.
         let points_left = self.layout() == MergeLayout::Columns && side == MergeSide::Remote;
         let button = if points_left {

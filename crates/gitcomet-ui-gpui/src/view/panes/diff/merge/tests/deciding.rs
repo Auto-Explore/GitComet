@@ -218,11 +218,18 @@ fn a_change_of_one_side_can_be_taken_back(cx: &mut TestAppContext) {
 fn the_decision_messages_name_the_side(_cx: &mut TestAppContext) {
     let (mut document, text) = merge(Some(BASE), OURS, THEIRS);
     let result = crate::kit::rope::Rope::from_text(&text);
-    let take = |document: &MergeDocument, side| {
+    let take = |document: &MergeDocument, side, on_card| {
         let decision = document.decision(0).unwrap();
-        buttons::take_tooltip(side, document.change(0).unwrap(), &decision).to_string()
+        let change = document.change(0).unwrap();
+        buttons::take_tooltip(side, change, &decision, on_card).to_string()
     };
-    assert!(take(&document, LOCAL).starts_with("Use Local."));
+    assert!(take(&document, LOCAL, false).starts_with("Use Local."));
+    assert_eq!(
+        take(&document, LOCAL, true),
+        "Use Local and leave out Remote"
+    );
     document.decide(0, MergeAction::Take(LOCAL), &result);
-    assert_eq!(take(&document, REMOTE), "Add Remote below Local");
+    for on_card in [false, true] {
+        assert_eq!(take(&document, REMOTE, on_card), "Add Remote below Local");
+    }
 }

@@ -248,7 +248,9 @@ impl MergeView {
                 else {
                     continue;
                 };
-                if let Some(mark) = self.mark(pane, change) {
+                // A card has the colours of its change itself.
+                let is_card = pane == Pane::Result && self.is_card(change);
+                if let Some(mark) = self.mark(pane, change).filter(|_| !is_card) {
                     backdrop.push_band(
                         first,
                         Band {
@@ -398,8 +400,13 @@ fn paint_editable(
 }
 
 /// What the background of the result has on top of that of the sides.
-pub(super) fn editable_tint(theme: AppTheme) -> Rgba {
+fn editable_tint(theme: AppTheme) -> Rgba {
     crate::theme::with_alpha(theme.colors.accent.solid, 0.05)
+}
+
+/// The background of the result, for what stands on top of its text.
+pub(super) fn result_background(theme: AppTheme) -> Rgba {
+    crate::theme::composite_over(theme.colors.editor.background, editable_tint(theme))
 }
 
 fn paint_band(band: &Band, theme: AppTheme, window: &mut Window) {

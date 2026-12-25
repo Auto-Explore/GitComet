@@ -139,6 +139,9 @@ impl Editing {
             .filter(|&index| document.is_open_conflict(index))
             .collect();
         assert_eq!(open.len(), document.open_conflict_count());
+        let needed: Vec<_> = document.open_changes().collect();
+        assert!(needed.iter().all(|&index| document.needs_decision(index)));
+        assert!(open.iter().all(|index| needed.contains(index)));
         open.retain(|&index| document.result_range(index).unwrap().is_empty());
         assert!(open.into_iter().eq(document.open_conflicts_without_text()));
     }

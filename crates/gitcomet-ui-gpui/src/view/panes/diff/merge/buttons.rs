@@ -1,13 +1,13 @@
 //! The buttons beside the changes, and what stands on their rows.
 
 use super::layout::{MergeLayout, PaneRow};
-use super::paint::{LINE_WIDTH, Numbers, clip_to};
+use super::paint::{LINE_WIDTH, Numbers, clip_to, result_background};
 use super::pane::GapKind;
 use super::{MergeView, Pane};
 use crate::kit::interaction::{ControlActivation, ControlInteractionExt as _};
 use crate::view::components::{Button, ButtonStyle};
 use crate::view::conflict_resolver::document::{
-    ChangeDecision, ChangeOrigin, MergeAction, MergeChange, MergeSide, SideState,
+    ChangeDecision, ChangeOrigin, MergeAction, MergeChange, MergeDocument, MergeSide, SideState,
 };
 use crate::view::icons::svg_icon;
 use gpui::prelude::*;
@@ -32,6 +32,8 @@ fn side_id(side: MergeSide) -> &'static str {
 
 /// The space between the buttons of a change.
 const BUTTON_GAP: Pixels = px(4.0);
+/// The space between them and the end of the rows they are on.
+const BUTTON_MARGIN: Pixels = px(8.0);
 
 /// Something drawn on top of the texts, and where in the window.
 type Placed = (Point<Pixels>, AnyElement);
@@ -52,11 +54,12 @@ impl RowOverlay {
     }
 }
 
-/// What the button that takes a side does.
+/// What the button that takes a side does, beside the text or `on_card`.
 pub(super) fn take_tooltip(
     side: MergeSide,
     change: &MergeChange,
     decision: &ChangeDecision,
+    on_card: bool,
 ) -> SharedString {
     let name = side_name(side);
     let other = side_name(side.other());
@@ -66,6 +69,9 @@ pub(super) fn take_tooltip(
     if decision.side(side.other()) == SideState::Applied {
         return format!("Add {name} below {other}").into();
     }
+    if on_card {
+        return format!("Use {name} and leave out {other}").into();
+    }
     let key = if cfg!(target_os = "macos") {
         "Cmd"
     } else {
@@ -74,22 +80,31 @@ pub(super) fn take_tooltip(
     format!("Use {name}. {key}+click to leave out {other} too").into()
 }
 
-/// What the button that takes back a decision does, and how it came about.
-fn undo_tooltip(side: MergeSide, change: &MergeChange, decision: &ChangeDecision) -> SharedString {
-    let name = side_name(side);
+/// What the button that takes back the decision about a side does, or about a
+/// whole change, and how it came about.
+fn undo_tooltip(
+    side: Option<MergeSide>,
+    change: &MergeChange,
+    decision: &ChangeDecision,
+) -> SharedString {
+    let applied: Vec<_> = decision
+        .applied()
+        .filter(|&applied| side.is_none_or(|side| side == applied))
+        .collect();
     let done = if let Some(rule) = decision.rule {
         format!("Resolved automatically: {}.", rule.description())
     } else if decision.edited {
         "Edited by hand.".to_string()
-    } else if decision.side(side) == SideState::Ignored {
-        format!("{name} is left out.")
     } else {
-        match change.origin {
-            ChangeOrigin::Conflict => format!("{name} is used."),
-            ChangeOrigin::Both => "Both sides made this change.".to_string(),
-            ChangeOrigin::Local | ChangeOrigin::Remote => {
-                format!("Only {name} changed this.")
-            }
+        match (applied.as_slice(), change.origin) {
+            ([], origin) => match side.or(origin.only_side()) {
+                Some(side) => format!("{} is left out.", side_name(side)),
+                None => "Neither side is used.".to_string(),
+            },
+            (_, ChangeOrigin::Both) => "Both sides made this change.".to_string(),
+            ([side], ChangeOrigin::Conflict) => format!("{} is used.", side_name(*side)),
+            (_, ChangeOrigin::Conflict) => "Both sides are used.".to_string(),
+            ([side, ..], _) => format!("Only {} changed this.", side_name(*side)),
         }
     };
     let undone = if decision.edited {
@@ -106,7 +121,7 @@ impl MergeView {
         match (self.layout(), side) {
             (MergeLayout::Columns, MergeSide::Local) => "icons/chevrons_right.svg",
             (MergeLayout::Columns, MergeSide::Remote) => "icons/chevrons_left.svg",
-            (MergeLayout::Stacked, _) => "icons/chevrons_down.svg",
+            (MergeLayout::Stacked | MergeLayout::Cards, _) => "icons/chevrons_down.svg",
         }
     }
 
@@ -141,15 +156,23 @@ impl MergeView {
     /// those of neighbouring lines do not touch. On the rows it leaves the
     /// lines around a change to see.
     fn gutter_button_size(&self, cx: &App) -> gpui::Size<Pixels> {
-        let scale = crate::ui_scale::UiScale::current(cx);
+        let button = self.button_size(cx);
         let room = match self.layout() {
             MergeLayout::Columns => self.line_height(cx),
-            MergeLayout::Stacked => self.line_height(cx) - LINE_WIDTH * 2.0,
+            MergeLayout::Stacked | MergeLayout::Cards => self.line_height(cx) - LINE_WIDTH * 2.0,
         };
-        size(
-            scale.row_height(24.0, 28.0),
-            room.min(scale.row_height(22.0, 26.0)),
-        )
+        size(button.width, button.height.min(room))
+    }
+
+    /// How large a button without a label is where it has the room.
+    pub(super) fn button_size(&self, cx: &App) -> gpui::Size<Pixels> {
+        let scale = crate::ui_scale::UiScale::current(cx);
+        size(scale.row_height(24.0, 28.0), scale.row_height(22.0, 26.0))
+    }
+
+    /// The room that the buttons of a side take at the end of its rows.
+    pub(super) fn buttons_width(&self, cx: &App) -> Pixels {
+        self.button_size(cx).width * 2.0 + BUTTON_GAP + BUTTON_MARGIN * 2.0
     }
 
     /// Where the buttons of a side start that are `width` wide together: next
@@ -165,14 +188,14 @@ impl MergeView {
         let edges = |pane: Pane| self.panes[pane.index()].scroll.bounds();
         let own = edges(Pane::of_side(side));
         if !row.is_joined {
-            return own.right() - px(8.0) - width;
+            return own.right() - BUTTON_MARGIN - width;
         }
         let result = edges(Pane::Result);
         let gutter = match side {
             MergeSide::Local => own.right()..result.left() - numbers.width,
             MergeSide::Remote => result.right()..own.left() - numbers.width,
         };
-        let both = self.gutter_button_size(cx).width * 2.0 + BUTTON_GAP;
+        let both = self.button_size(cx).width * 2.0 + BUTTON_GAP;
         let margin = ((gutter.end - gutter.start - both) / 2.0).max(px(0.0));
         match side {
             MergeSide::Local => gutter.start + margin,
@@ -233,7 +256,9 @@ impl MergeView {
         }
     }
 
-    fn change_buttons(
+    /// What can be done with a side of a change: in the space beside the texts,
+    /// or on a card.
+    pub(super) fn change_buttons(
         &self,
         side: MergeSide,
         index: usize,
@@ -244,16 +269,11 @@ impl MergeView {
         let theme = self.theme;
         let row = div().flex().items_center().gap(BUTTON_GAP);
         if decision.edited || decision.side(side) != SideState::Open {
-            let mut undo = self
-                .gutter_button("undo", side, index, "icons/undo.svg", cx)
-                .style(ButtonStyle::Transparent)
-                .tooltip(undo_tooltip(side, change, &decision));
-            if self.layout() == MergeLayout::Stacked {
-                // It is on top of the text there.
-                let background = theme.colors.editor.background;
-                let hovered = crate::theme::composite_over(background, theme.hover_overlay());
-                undo = undo.bg(background).hover_bg(hovered);
-            }
+            let undo = self.undo_button(
+                format!("merge_undo_{}_{index}", side_id(side)),
+                undo_tooltip(Some(side), change, &decision),
+                cx,
+            );
             return row
                 .child(self.sized(
                     undo.on_click(theme, cx, move |this, _, _, cx| {
@@ -264,9 +284,10 @@ impl MergeView {
                 .into_any_element();
         }
 
-        let is_conflict = change.is_conflict();
+        let id = format!("merge_ignore_{}_{index}", side_id(side));
+        let color = theme.colors.foreground.primary;
         let ignore = self
-            .gutter_button("ignore", side, index, "icons/generic_close.svg", cx)
+            .icon_button(id, "icons/generic_close.svg", color, cx)
             .style(ButtonStyle::Outlined)
             .bg(theme.colors.surface.canvas)
             .tooltip(format!("Leave out {}", side_name(side)));
@@ -276,26 +297,7 @@ impl MergeView {
             }),
             cx,
         );
-        let take = self
-            .gutter_button("take", side, index, self.arrow_icon(side), cx)
-            .style(ButtonStyle::Filled)
-            .bg(theme.colors.accent.solid)
-            .hover_bg(crate::theme::composite_over(
-                theme.colors.accent.solid,
-                theme.hover_overlay(),
-            ))
-            .tooltip(take_tooltip(side, change, &decision));
-        let take = self.sized(
-            take.on_click(theme, cx, move |this, event: &ClickEvent, _, cx| {
-                let action = if is_conflict && event.modifiers().secondary() {
-                    MergeAction::TakeOnly(side)
-                } else {
-                    MergeAction::Take(side)
-                };
-                this.act_beside(side, index, action, cx);
-            }),
-            cx,
-        );
+        let take = self.take_button(side, index, change, decision, cx);
         // The arrow is on the side of the result.
         if self.layout() == MergeLayout::Columns && side == MergeSide::Local {
             row.child(ignore).child(take).into_any_element()
@@ -304,28 +306,88 @@ impl MergeView {
         }
     }
 
-    fn gutter_button(
+    /// Puts a side into the result. An arrow leaves the other side of a
+    /// conflict to be decided. A card has another button for both, so there
+    /// this one decides the conflict.
+    fn take_button(
         &self,
-        verb: &str,
         side: MergeSide,
         index: usize,
-        icon: &'static str,
-        cx: &App,
-    ) -> Button {
-        let scale = crate::ui_scale::UiScale::current(cx);
-        let color = match verb {
-            "take" => self.theme.colors.accent.on_solid,
-            "undo" => self.theme.colors.foreground.secondary,
-            _ => self.theme.colors.foreground.primary,
+        change: &MergeChange,
+        decision: ChangeDecision,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = self.theme;
+        let solid = theme.colors.accent.solid;
+        let on_card = self.layout() == MergeLayout::Cards;
+        let is_added = decision.side(side.other()) == SideState::Applied;
+        let is_conflict = change.is_conflict();
+        let id = format!("merge_take_{}_{index}", side_id(side));
+        let color = theme.colors.accent.on_solid;
+        let button = if on_card {
+            let label = if is_added { "Add" } else { "Use" };
+            Button::new(id, label).text_color(color).no_focus()
+        } else {
+            self.icon_button(id, self.arrow_icon(side), color, cx)
         };
-        Button::new(format!("merge_{verb}_{}_{index}", side_id(side)), "")
+        let button = button
+            .style(ButtonStyle::Filled)
+            .bg(solid)
+            .hover_bg(crate::theme::composite_over(solid, theme.hover_overlay()))
+            .tooltip(take_tooltip(side, change, &decision, on_card))
+            .on_click(theme, cx, move |this, event: &ClickEvent, _, cx| {
+                let alone = if on_card {
+                    !is_added
+                } else {
+                    event.modifiers().secondary()
+                };
+                let action = if is_conflict && alone {
+                    MergeAction::TakeOnly(side)
+                } else {
+                    MergeAction::Take(side)
+                };
+                this.act_beside(side, index, action, cx);
+            });
+        if on_card {
+            let scale = crate::ui_scale::UiScale::current(cx);
+            return button
+                .h(self.button_size(cx).height)
+                .py(px(0.0))
+                .text_size(scale.ui_text(12.0));
+        }
+        self.sized(button, cx)
+    }
+
+    /// Takes a decision back.
+    fn undo_button(&self, id: String, tooltip: SharedString, cx: &App) -> Button {
+        let theme = self.theme;
+        let button = self
+            .icon_button(id, "icons/undo.svg", theme.colors.foreground.secondary, cx)
+            .style(ButtonStyle::Transparent)
+            .tooltip(tooltip);
+        // A text behind it has to stay out of it.
+        let background = match self.layout() {
+            MergeLayout::Columns => return button,
+            MergeLayout::Stacked => theme.colors.editor.background,
+            MergeLayout::Cards => result_background(theme),
+        };
+        let hovered = crate::theme::composite_over(background, theme.hover_overlay());
+        button.bg(background).hover_bg(hovered)
+    }
+
+    fn icon_button(&self, id: String, icon: &'static str, color: gpui::Rgba, cx: &App) -> Button {
+        let scale = crate::ui_scale::UiScale::current(cx);
+        Button::new(id, "")
             .start_slot(svg_icon(icon, color, scale.px(14.0)))
             .square(self.gutter_button_size(cx).height)
             .no_focus()
     }
 
     fn sized(&self, button: Stateful<Div>, cx: &App) -> Stateful<Div> {
-        let size = self.gutter_button_size(cx);
+        let size = match self.layout() {
+            MergeLayout::Cards => self.button_size(cx),
+            MergeLayout::Columns | MergeLayout::Stacked => self.gutter_button_size(cx),
+        };
         button.w(size.width).h(size.height)
     }
 
@@ -342,11 +404,11 @@ impl MergeView {
         self.pick(index, action, cx);
     }
 
-    /// What the rows of the result say about the base: the tag of every
+    /// What stands on the rows of the result: the cards, the tag of every
     /// undecided conflict and the rows that stand for one without text, the
-    /// button of the change people are at, and the card it opens.
+    /// buttons of a decided change, and the card with its base.
     fn result_labels(
-        &self,
+        &mut self,
         row: &PaneRow,
         frame: Bounds<Pixels>,
         numbers: &Numbers,
@@ -359,8 +421,15 @@ impl MergeView {
             return;
         };
         let bounds = self.panes[pane.index()].scroll.bounds();
+        let across = bounds.left() - numbers.width..bounds.right();
         let line_height = self.line_height(cx);
-        for index in self.placement.changes_in(pane, &self.text_in_view(pane)) {
+        let changes = self.placement.changes_in(pane, &self.text_in_view(pane));
+        self.prepare_excerpts(changes.clone(), window, cx);
+        for index in changes {
+            if self.is_card(index) {
+                placed.extend(self.card(index, &across, numbers, cx));
+                continue;
+            }
             let (Some(decision), Some(rows)) =
                 (document.decision(index), self.placement.rows(pane, index))
             else {
@@ -370,18 +439,14 @@ impl MergeView {
                 self.window_y(pane, rows.start),
                 self.window_y(pane, rows.end),
             );
-            let used = decision.applied().next();
             let gap = self.panes[pane.index()].gap(index, GapKind::EmptyConflict);
             if gap.is_some() {
+                let used = decision.applied().next();
                 let row = self.empty_row(index, used, bounds.size.width, line_height, cx);
                 placed.push((point(bounds.left(), top), row));
                 continue;
             }
-            let mut label = if document.is_open_conflict(index) && used.is_none() {
-                self.base_tag(index, line_height, cx)
-            } else if self.has_base_button(index, cx) {
-                self.base_button(index, self.gutter_button_size(cx).height, cx)
-            } else {
+            let Some(mut label) = self.result_label(index, &document, decision, cx) else {
                 continue;
             };
             let size = label.layout_as_root(AvailableSpace::min_size(), window, cx);
@@ -395,10 +460,42 @@ impl MergeView {
                     .max(frame.top())
                     .min((bottom - size.height).max(first_line))
             };
-            placed.push((point(bounds.right() - size.width - px(8.0), y), label));
+            let x = bounds.right() - size.width - BUTTON_MARGIN;
+            placed.push((point(x, y), label));
         }
-        let across = bounds.left() - numbers.width..bounds.right();
-        placed.extend(self.base_card(across, numbers, cx));
+        placed.extend(self.base_card(&across, numbers, cx));
+    }
+
+    /// What stands at the end of the first row of a change in the result.
+    fn result_label(
+        &self,
+        index: usize,
+        document: &MergeDocument,
+        decision: ChangeDecision,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if document.is_open_conflict(index) && decision.applied().next().is_none() {
+            return Some(self.base_tag(index, self.line_height(cx), cx));
+        }
+        let base = self
+            .has_base_button(index, cx)
+            .then(|| self.base_button(index, self.gutter_button_size(cx).height, cx));
+        // With one column no side has a button that takes the decision back.
+        let undo = (self.layout() == MergeLayout::Cards).then(|| {
+            let tooltip = undo_tooltip(None, document.change(index)?, &decision);
+            let button = self.undo_button(format!("merge_undo_{index}"), tooltip, cx);
+            let size = self.gutter_button_size(cx);
+            let undo = button.on_click(self.theme, cx, move |this, _, _, cx| {
+                this.pick(index, MergeAction::Reopen, cx);
+            });
+            Some(undo.w(size.width).h(size.height))
+        });
+        let undo = undo.flatten();
+        if base.is_none() && undo.is_none() {
+            return None;
+        }
+        let row = div().flex().items_center().gap(BUTTON_GAP);
+        Some(row.children(base).children(undo).into_any_element())
     }
 
     /// Whether a change offers to show its base. Only the one people are at

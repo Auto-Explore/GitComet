@@ -48,7 +48,7 @@ impl Merging<'_> {
     }
 
     /// What the merge asks for from now on: "hide" or "menu".
-    fn asked_for(&mut self) -> Rc<RefCell<Vec<&'static str>>> {
+    pub(super) fn asked_for(&mut self) -> Rc<RefCell<Vec<&'static str>>> {
         let asked = Rc::new(RefCell::new(Vec::new()));
         self.cx.update(|_, app| {
             let asked = Rc::clone(&asked);
@@ -111,7 +111,7 @@ fn the_pane_of_the_base_scrolls_with_the_others(cx: &mut TestAppContext) {
         Pane::Local | Pane::Remote => line,
     };
     for pane in [Pane::Base, Pane::Result, Pane::Remote] {
-        merging.to_the_top();
+        merging.go_to_top();
         let at = merging.find(pane.id()).center();
         let (line, own) = (190, merging.line(pane, place(pane, 190)));
         merging.wheel(at, f32::from(own.y - at.y) / 20.0);
@@ -335,7 +335,7 @@ fn a_long_base_scrolls_inside_its_card(cx: &mut TestAppContext) {
 fn a_card_at_the_end_of_the_view_scrolls_into_it(cx: &mut TestAppContext) {
     let text = |name: &str| numbered(80, |at| (at == 31).then(|| format!("{name}\n")));
     let mut merging = Merging::open(cx, &text("base"), &text("local"), &text("base"));
-    merging.to_the_top();
+    merging.go_to_top();
     let at = merging.line(Pane::Result, 31);
     let result = merging.find("merge_result");
     assert!((result.top()..result.bottom()).contains(&at.y));

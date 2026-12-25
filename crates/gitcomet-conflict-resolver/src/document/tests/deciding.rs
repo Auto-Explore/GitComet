@@ -130,6 +130,7 @@ fn a_change_of_one_side_is_applied_and_can_be_undone() {
     assert_eq!(editing.document.applied_change_count(), 1);
     // Nobody disagrees about it, so it does not keep the file from being saved.
     assert_eq!(editing.document.open_conflict_count(), 0);
+    assert!(editing.document.open_changes().eq([0]));
 
     editing.act(0, MergeAction::Take(LOCAL));
     assert_eq!(editing.text(), "a\nlocal\nremote\n");

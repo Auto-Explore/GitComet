@@ -10,7 +10,7 @@ impl Opened<'_> {
         self.read(|pane, cx| pane.merge_view().unwrap().read(cx).layout())
     }
 
-    fn resize(&mut self, width: f32) {
+    pub(super) fn resize(&mut self, width: f32) {
         self.cx.simulate_resize(size(px(width), px(900.0)));
         self.draw();
     }
@@ -30,6 +30,8 @@ fn the_window_decides_until_people_choose(cx: &mut TestAppContext) {
     let mut opened = Opened::new(cx, &Conflicted::twice("a.txt"));
     opened.resize(3000.0);
     assert_eq!(opened.layout(), MergeLayout::Columns);
+    opened.resize(1000.0);
+    assert_eq!(opened.layout(), MergeLayout::Cards);
     opened.resize(1500.0);
     assert_eq!(opened.layout(), MergeLayout::Stacked);
 
@@ -64,4 +66,26 @@ fn whoever_types_in_the_result_goes_on_after_the_choice(cx: &mut TestAppContext)
     assert_eq!(opened.layout(), MergeLayout::Stacked);
     opened.keys("x");
     assert!(opened.is_modified(), "the key went into the result");
+}
+
+#[gpui::test]
+fn in_one_column_the_list_can_use_one_side_everywhere(cx: &mut TestAppContext) {
+    let mut opened = Opened::new(cx, &Conflicted::twice("a.txt"));
+    let button = "merge_conflicts_take_remote";
+    opened.resize(3000.0);
+    opened.click("merge_conflicts_left");
+    assert_eq!(opened.cx.debug_bounds(button), None, "its title has it");
+    opened.keys("escape");
+
+    opened.resize(1000.0);
+    opened.click("merge_conflicts_left");
+    opened.click(button);
+    assert_eq!(opened.cx.debug_bounds(button), None, "the list closes");
+    let result = opened.read(|pane, cx| {
+        let input = pane.merge_result_input(cx).unwrap();
+        input.read(cx).text().to_string()
+    });
+    assert!(result.contains("remote") && !result.contains("local"));
+    opened.click("merge_conflicts_left");
+    assert_eq!(opened.cx.debug_bounds(button), None, "nothing is left");
 }

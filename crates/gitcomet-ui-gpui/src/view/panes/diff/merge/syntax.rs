@@ -130,7 +130,8 @@ impl MergeView {
     /// parsed before somebody wants to see it.
     fn is_read(&self, pane: Pane) -> bool {
         pane != Pane::Base
-            || self.shows_base_pane()
+            || self.shows_base()
+            || !self.toggled_bases.is_empty()
             || self
                 .base_card
                 .as_ref()
@@ -247,11 +248,15 @@ impl MergeView {
         );
         let key = next_id();
         let card = self.base_card.as_ref().filter(|_| pane == Pane::Base);
-        if let Some(text) = card.and_then(|card| card.text.as_ref()) {
-            text.colour(key, provider.clone(), cx);
+        let on_cards = self.excerpts.iter();
+        let on_cards = on_cards.filter(|((_, input), _)| Some(*input) == pane.input());
+        let excerpts = on_cards.map(|(_, excerpt)| excerpt);
+        for excerpt in excerpts.chain(card.and_then(|card| card.text.as_ref())) {
+            excerpt.colour(key, provider.clone(), cx);
         }
         self.panes[pane.index()].input.update(cx, |input, cx| {
-            input.set_highlight_provider_with_key(key, provider, length, cx);
+            input.set_highlight_provider_with_key(key, provider.clone(), length, cx);
         });
+        self.panes[pane.index()].colours = Some((key, provider));
     }
 }

@@ -7,6 +7,7 @@ use gpui::{
 use rustc_hash::FxHashMap;
 
 mod base;
+mod cards;
 mod deciding;
 mod highlighting;
 mod layout;
@@ -17,6 +18,10 @@ mod searching;
 
 const LOCAL: MergeSide = MergeSide::Local;
 const REMOTE: MergeSide = MergeSide::Remote;
+
+const COLUMNS: Option<MergeLayout> = Some(MergeLayout::Columns);
+const STACKED: Option<MergeLayout> = Some(MergeLayout::Stacked);
+const CARDS: Option<MergeLayout> = Some(MergeLayout::Cards);
 
 /// A merge on screen.
 struct Merging<'a> {
@@ -191,7 +196,7 @@ impl<'a> Merging<'a> {
     }
 
     /// Scroll every pane to the top.
-    fn to_the_top(&mut self) {
+    fn go_to_top(&mut self) {
         self.update(|view, cx| {
             for pane in &view.panes {
                 pane.scroll.set_offset(Point::default());

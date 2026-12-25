@@ -1,15 +1,16 @@
 //! Puts the panes, their headers and what is drawn around them on screen.
 
-use super::layout::PaneRow;
+use super::layout::{MergeLayout, PaneRow};
 use super::paint::Numbers;
 use super::{MergeView, Pane};
-use crate::kit::MINIMAP_COLUMN_WIDTH_PX;
+use crate::kit::{MINIMAP_COLUMN_WIDTH_PX, TextInput};
 use crate::theme::AppTheme;
 use crate::ui_scale::UiScale;
 use crate::view::components::Scrollbar;
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Div, MouseButton, MouseMoveEvent, Pixels, Stateful, Window, canvas, div, px,
+    App, Context, Div, Entity, MouseButton, MouseMoveEvent, Pixels, Stateful, Window, canvas, div,
+    px,
 };
 
 /// The space between two panes, for the connectors and the buttons on them.
@@ -38,6 +39,16 @@ pub(super) fn divider(theme: AppTheme) -> Div {
 }
 
 impl MergeView {
+    /// Leave the keyboard with the text that has it, for a press beside every
+    /// text.
+    pub(super) fn keep_keyboard(&self, window: &Window, cx: &mut Context<Self>) {
+        let has_keyboard =
+            |input: &Entity<TextInput>| input.read(cx).focus_handle().is_focused(window);
+        if self.editors().any(has_keyboard) {
+            crate::text_selection_owner::preserve(cx);
+        }
+    }
+
     fn pane(&self, pane: Pane, numbers_width: Pixels, cx: &mut Context<Self>) -> Div {
         let theme = self.theme;
         let scroll = &self.panes[pane.index()].scroll;
@@ -271,13 +282,10 @@ impl MergeView {
 impl Render for MergeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.fit_layout(window, cx);
-        self.follow_heights(cx);
+        self.follow_sizes(window, cx);
         // The card that had the keyboard is gone, so the result gets it.
-        if self
-            .left_focus
-            .take()
-            .is_some_and(|card| card.is_focused(window))
-        {
+        let left = std::mem::take(&mut self.left_focus);
+        if left.iter().any(|card| card.is_focused(window)) {
             let result = self.input(Pane::Result).read(cx).focus_handle();
             window.focus(&result, cx);
         }
@@ -287,20 +295,17 @@ impl Render for MergeView {
             .min_h(px(0.0))
             .flex()
             .flex_col()
-            // A press that no editor took leaves the keyboard with the result.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    let result = this.input(Pane::Result).read(cx).focus_handle();
-                    if result.is_focused(window) {
-                        crate::text_selection_owner::preserve(cx);
-                    }
+                    this.keep_keyboard(window, cx);
                     cx.stop_propagation();
                 }),
             )
             .children(
                 self.pane_rows()
                     .first()
+                    .filter(|_| self.layout() != MergeLayout::Cards)
                     .map(|row| self.header(row, map_width(cx), cx)),
             )
             .child(self.body(cx))

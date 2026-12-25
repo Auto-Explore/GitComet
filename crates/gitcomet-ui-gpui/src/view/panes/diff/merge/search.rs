@@ -1,14 +1,15 @@
 //! Searching in the merge. Every match is marked; one of them is selected, and
 //! brought into view when the search goes to it.
 
-use super::{MergeVersion, MergeView, Pane};
+use super::{MergeLayout, MergeVersion, MergeView, Pane};
 use crate::kit::rope::Rope;
 use crate::kit::text_runs::overlay_highlights;
+use crate::kit::{LineGeometry, TextInput};
 use crate::view::conflict_resolver::document::{MergeDocument, MergeInput};
 use crate::view::panes::diff::diff_search::{DiffSearchMatcher, file_editor_search_ranges};
 use crate::view::panes::diff::helpers::reveal_scroll_x;
 use crate::view::rows::query_highlight_style;
-use gpui::{App, Context, HighlightStyle, Pixels, Window, point, px};
+use gpui::{App, Context, Entity, HighlightStyle, Pixels, ScrollHandle, Window, point, px};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -23,6 +24,8 @@ const SIDEWAYS_ATTEMPTS: u8 = 4;
 pub(in crate::view) struct MergeMatch {
     pub(super) pane: Pane,
     pub(super) bytes: Range<usize>,
+    /// The change it is in.
+    change: Option<usize>,
     row: usize,
 }
 
@@ -39,16 +42,19 @@ impl MergeMatch {
 pub(in crate::view) struct MergeTexts {
     version: MergeVersion,
     document: MergeDocument,
+    /// The sides are only on screen where nothing is decided.
+    on_cards: bool,
 }
 
 impl MergeTexts {
-    pub(in crate::view) fn version(&self) -> &MergeVersion {
-        &self.version
+    /// What the matches of a query depend on.
+    pub(in crate::view) fn key(&self) -> (MergeVersion, bool) {
+        (self.version.clone(), self.on_cards)
     }
 
     /// The matches to go through, `most` at the most, in the order of the
     /// file: all of the result, and those in a change of Local or Remote that
-    /// the result does not say too.
+    /// can be seen and that the result does not say too.
     pub(in crate::view) fn matches(
         &self,
         matcher: &DiffSearchMatcher,
@@ -69,8 +75,13 @@ impl MergeTexts {
                 Some(own) => (own.start, (0, index, row - own.start)),
                 None => (row, (1, 0, 0)),
             };
-            let pane = Pane::Result;
-            found.push((place, MergeMatch { pane, bytes, row }));
+            let found_there = MergeMatch {
+                pane: Pane::Result,
+                bytes,
+                change: change.map(|_| index),
+                row,
+            };
+            found.push((place, found_there));
         }
 
         for pane in [Pane::Local, Pane::Remote] {
@@ -104,6 +115,9 @@ impl MergeTexts {
             if left == 0 || matcher.is_cancelled() {
                 return;
             }
+            if self.on_cards && !self.document.needs_decision(index) {
+                continue;
+            }
             let bytes = text.bytes(change.lines(input));
             let own = &text.text()[bytes.clone()];
             matcher.find_ranges_into(own, &mut own_matches, left);
@@ -118,8 +132,13 @@ impl MergeTexts {
             found.extend(own_matches.iter().map(|range| {
                 let line = own[..range.start].matches('\n').count();
                 let bytes = bytes.start + range.start..bytes.start + range.end;
-                let row = lines.get(index).map_or(0, |own| own.start);
-                ((0, index, line), MergeMatch { pane, bytes, row })
+                let there = MergeMatch {
+                    pane,
+                    bytes,
+                    change: Some(index),
+                    row: lines.get(index).map_or(0, |own| own.start),
+                };
+                ((0, index, line), there)
             }));
         }
     }
@@ -133,7 +152,7 @@ pub(super) struct ShownSearch {
 }
 
 impl ShownSearch {
-    fn current_in(&self, pane: Pane) -> Option<Range<usize>> {
+    pub(super) fn current_in(&self, pane: Pane) -> Option<Range<usize>> {
         let current = self.current.as_ref();
         current
             .filter(|current| current.pane == pane)
@@ -186,9 +205,32 @@ impl MatchMarks {
 pub(super) struct SoughtMatch {
     pane: Pane,
     bytes: Range<usize>,
+    /// The change with the card it is on, where `bytes` are those of the text
+    /// on the card.
+    card: Option<usize>,
     /// Its line is in view. What is left is to scroll sideways, for as many
     /// frames as this says.
     sideways: Option<u8>,
+}
+
+/// Scroll so that `wanted` is in the middle, unless it is in a view of this
+/// `height` already.
+fn scroll_to_middle(
+    scroll: &ScrollHandle,
+    lines: &LineGeometry,
+    wanted: Range<Pixels>,
+    height: Pixels,
+    window: &Window,
+) {
+    let offset = scroll.offset();
+    let top = -offset.y;
+    if wanted.start >= top && wanted.end <= top + height {
+        return;
+    }
+    let furthest = (lines.height() - height).max(px(0.0));
+    let middle = (wanted.start + wanted.end - height) / 2.0;
+    let top = window.pixel_snap(middle.clamp(px(0.0), furthest));
+    scroll.set_offset(point(offset.x, -top));
 }
 
 impl MergeView {
@@ -197,6 +239,28 @@ impl MergeView {
         Some(MergeTexts {
             version: self.version(cx),
             document: self.document.clone()?,
+            on_cards: self.layout() == MergeLayout::Cards,
+        })
+    }
+
+    /// Where a match is to be seen. A card hides the lines that the result has
+    /// there, which are those of a text on the card.
+    fn seen_match(&self, found: &MergeMatch) -> Option<MergeMatch> {
+        let index = found.change.filter(|&index| self.is_card(index));
+        let Some(index) = index.filter(|_| found.pane == Pane::Result) else {
+            return Some(found.clone());
+        };
+        let document = self.document.as_ref()?;
+        let applied = document.decision(index)?.applied().next();
+        let input = applied.map_or(MergeInput::Base, MergeInput::from);
+        let lines = document.change(index)?.lines(input);
+        let start = document.inputs().text(input)?.bytes(lines).start;
+        let hidden = document.result_range(index)?.start;
+        let there = |offset: usize| start + offset.saturating_sub(hidden);
+        Some(MergeMatch {
+            pane: Pane::of_input(input),
+            bytes: there(found.bytes.start)..there(found.bytes.end),
+            ..found.clone()
         })
     }
 
@@ -207,6 +271,7 @@ impl MergeView {
         current: Option<MergeMatch>,
         cx: &mut Context<Self>,
     ) {
+        let current = current.and_then(|current| self.seen_match(&current));
         let next = ShownSearch { matcher, current };
         let previous = std::mem::replace(&mut self.search, next);
         let is_same_query = match (&previous.matcher, &self.search.matcher) {
@@ -236,16 +301,69 @@ impl MergeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let MergeMatch { pane, bytes, .. } = found.clone();
-        self.input(pane).clone().update(cx, |input, cx| {
+        let Some(found) = self.seen_match(found) else {
+            return;
+        };
+        let MergeMatch { pane, bytes, .. } = found;
+        let card = found.change.filter(|&index| self.is_card(index));
+        let (input, bytes) = match card.zip(pane.input()) {
+            Some((index, text)) => {
+                self.selected = Some(index);
+                if text == MergeInput::Base && !self.card_shows_base(index) {
+                    self.toggle_base_in_card(index, cx);
+                }
+                let Some(excerpt) = self.excerpt(text, index, cx) else {
+                    return;
+                };
+                (excerpt.input.clone(), excerpt.own_bytes(bytes))
+            }
+            None => (self.input(pane).clone(), bytes),
+        };
+        input.update(cx, |input, cx| {
             input.set_selected_range(bytes.clone(), false, window, cx);
         });
         self.scrolling.sought = Some(SoughtMatch {
             pane,
             bytes,
+            card,
             sideways: None,
         });
         cx.notify();
+    }
+
+    /// The editor with a match, and what scrolls it.
+    fn sought_editor(&self, sought: &SoughtMatch) -> Option<(&Entity<TextInput>, &ScrollHandle)> {
+        let Some(index) = sought.card else {
+            let pane = &self.panes[sought.pane.index()];
+            return Some((&pane.input, &pane.scroll));
+        };
+        let excerpt = self.excerpts.get(&(index, sought.pane.input()?))?;
+        Some((&excerpt.input, &excerpt.scroll))
+    }
+
+    /// Bring the text with a match on the card of change `index` into view, and
+    /// all of the card if there is room for it.
+    fn scroll_to_card(
+        &self,
+        index: usize,
+        input: MergeInput,
+        height: Pixels,
+        window: &Window,
+        cx: &App,
+    ) {
+        let card = self.placement.change(Pane::Result, index);
+        let Some((card, lines)) = card.zip(self.placement.lines(Pane::Result)) else {
+            return;
+        };
+        let text = self.card_text_span(index, input, cx);
+        let wanted = match text {
+            Some(text) if card.end - card.start > height => {
+                card.start + text.start..card.start + text.end
+            }
+            _ => card,
+        };
+        let scroll = &self.panes[Pane::Result.index()].scroll;
+        scroll_to_middle(scroll, lines, wanted, height, window);
     }
 
     /// Scroll the pane of the match that is looked for, if there is one. The
@@ -259,35 +377,41 @@ impl MergeView {
         let Some(mut sought) = self.scrolling.sought.take() else {
             return;
         };
-        let scroll = self.panes[sought.pane.index()].scroll.clone();
-        let offset = scroll.offset();
+        let Some((input, scroll)) = self.sought_editor(&sought) else {
+            return;
+        };
+        let input = input.read(cx);
         let Some(attempts) = sought.sideways else {
-            let snapshot = self.input(sought.pane).read(cx).text_snapshot();
-            let line = snapshot.row_for_offset(sought.bytes.start);
-            if let Some(lines) = self.placement.lines(sought.pane) {
-                let span = lines.lines_span(&(line..line + 1));
-                let height = heights[sought.pane.index()];
-                let top = -offset.y;
-                if span.start < top || span.end > top + height {
-                    let furthest = (lines.height() - height).max(px(0.0));
-                    let middle = (span.start + span.end - height) / 2.0;
-                    let top = window.pixel_snap(middle.clamp(px(0.0), furthest));
-                    scroll.set_offset(point(offset.x, -top));
+            let line = input.text_snapshot().row_for_offset(sought.bytes.start);
+            let lines = input.line_geometry(window);
+            let span = lines.lines_span(&(line..line + 1));
+            let pane = match sought.card.zip(sought.pane.input()) {
+                Some((index, text)) => {
+                    let height = self.card_sizes.lines(lines.line_count());
+                    scroll_to_middle(scroll, &lines, span, height, window);
+                    let height = heights[Pane::Result.index()];
+                    self.scroll_to_card(index, text, height, window, cx);
+                    Pane::Result
                 }
-                // The other panes are to follow this one, also when it is in
-                // place already.
-                self.scrolling.leader = Some(sought.pane);
-            }
+                None => {
+                    let height = heights[sought.pane.index()];
+                    scroll_to_middle(scroll, &lines, span, height, window);
+                    sought.pane
+                }
+            };
+            // The other panes are to follow this one, also when it is in place
+            // already.
+            self.scrolling.leader = Some(pane);
             sought.sideways = Some(SIDEWAYS_ATTEMPTS);
             self.scrolling.sought = Some(sought);
             window.request_animation_frame();
             return;
         };
 
-        let input = self.input(sought.pane).read(cx);
         let start = input.cursor_content_x(sought.bytes.start);
         match start.zip(input.cursor_content_x(sought.bytes.end)) {
             Some((left, right)) => {
+                let offset = scroll.offset();
                 let width = scroll.bounds().size.width;
                 let most = scroll.max_offset().x;
                 if let Some(x) = reveal_scroll_x(left, right, width, most, offset.x) {

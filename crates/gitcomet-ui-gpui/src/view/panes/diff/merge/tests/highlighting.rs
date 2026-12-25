@@ -193,10 +193,7 @@ fn texts_are_readable_on_every_tint_of_every_theme() {
     for (key, _) in bundled_theme_keys() {
         let theme = AppTheme::from_key(&key).unwrap();
         let (editor, syntax) = (theme.colors.editor, theme.syntax);
-        let grounds = [
-            editor.background,
-            composite_over(editor.background, paint::editable_tint(theme)),
-        ];
+        let grounds = [editor.background, paint::result_background(theme)];
         let tones = Tone::ALL.into_iter();
         for (tone, ground) in tones.flat_map(|tone| grounds.map(|ground| (tone, ground))) {
             let row = composite_over(ground, tone.row(theme));

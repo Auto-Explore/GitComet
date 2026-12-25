@@ -1,6 +1,6 @@
 //! Which change is selected, and how to get to another one.
 
-use super::{MergeEvent, MergeView, Pane};
+use super::{MergeEvent, MergeLayout, MergeView, Pane};
 use crate::view::conflict_resolver::document::{MergeAction, MergeDocument, MergeSide};
 use gpui::{App, Context, MouseButton, MouseDownEvent, Pixels, Point, Window, px};
 
@@ -91,9 +91,11 @@ impl MergeView {
         else {
             return;
         };
-        self.caret = range.start;
-        self.input(Pane::Result).update(cx, |input, cx| {
+        let input = self.input(Pane::Result).clone();
+        self.caret = input.update(cx, |input, cx| {
             input.set_caret(range.start, cx);
+            // Beside its card, when it has one.
+            input.cursor_offset()
         });
     }
 
@@ -137,6 +139,10 @@ impl MergeView {
         self.selected = Some(index);
         let was_open = is_open(self);
         let is_done = self.decide(index, action, cx);
+        if self.layout() == MergeLayout::Cards {
+            // What is in place of the card, or the card, can be out of view.
+            self.scrolling.reveal = Some(index);
+        }
         cx.notify();
         if was_open && !is_open(self) && self.advances() {
             let next = self.document.as_ref().and_then(|document| {

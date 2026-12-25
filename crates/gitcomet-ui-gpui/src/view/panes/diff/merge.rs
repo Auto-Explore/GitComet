@@ -10,6 +10,7 @@ mod base;
 #[cfg(feature = "benchmarks")]
 mod benchmarks;
 mod buttons;
+mod cards;
 mod changes;
 mod clipboard;
 mod excerpt;
@@ -32,21 +33,25 @@ mod tints;
 mod tones;
 
 use super::marker_map::MarkerMap;
+use crate::kit::TextInput;
 use crate::kit::text_model::TextModelSnapshot;
 use crate::theme::AppTheme;
 use crate::view::conflict_resolver::document::{
-    MarkerStyle, MergeDocument, MergeSide, MergeState, has_conflict_markers,
+    MarkerStyle, MergeDocument, MergeInput, MergeSide, MergeState, has_conflict_markers,
 };
 use crate::view::rows::DiffSyntaxLanguage;
 use base::BaseCard;
 pub(in crate::view) use base::NO_BASE;
 #[cfg(feature = "benchmarks")]
 pub use benchmarks::{MergeToolFixture, MergeToolMetrics};
+use cards::CardSizes;
+use excerpt::Excerpt;
 use gitcomet_core::text_utils::common_affix_len;
 use gpui::{
     AnyWindowHandle, App, Context, Entity, EventEmitter, FocusHandle, Pixels, Point, SharedString,
-    Subscription,
+    Subscription, Window,
 };
+pub(in crate::view) use header::take_all_tooltip;
 pub(in crate::view) use layout::MergeLayout;
 use map::{ChangeMarks, PointedMark};
 pub(in crate::view) use navigation::MergeStep;
@@ -54,6 +59,7 @@ pub(in crate::view) use outline::{ListedConflict, change_name};
 use pane::MergePane;
 pub(crate) use pane::Pane;
 use placement::Placement;
+use rustc_hash::{FxHashMap, FxHashSet};
 use scroll_map::PANES;
 use scrolling::Scrolling;
 pub(in crate::view) use search::{MergeMatch, MergeTexts};
@@ -152,13 +158,18 @@ pub(in crate::view) struct MergeView {
     /// The mark on the map that the pointer is at.
     pointed_mark: Option<PointedMark>,
     base_card: Option<BaseCard>,
-    /// The keyboard was in a card that is closed now, if it is still there.
-    left_focus: Option<FocusHandle>,
+    /// The cards that have the base in them although others have not, or the
+    /// other way round.
+    toggled_bases: FxHashSet<usize>,
+    /// The texts of the cards, by the change and by where they are from.
+    excerpts: FxHashMap<(usize, MergeInput), Excerpt>,
+    /// Texts of cards that are closed now, one of which may have the keyboard.
+    left_focus: Vec<FocusHandle>,
     scrolling: Scrolling,
     search: search::ShownSearch,
     placement: Placement,
-    /// The height of a line and of the card, as the lines are placed for.
-    placed_heights: Option<(Pixels, Option<Pixels>)>,
+    /// What the lines and the cards are placed for.
+    card_sizes: CardSizes,
     map: Rc<MarkerMap<Self>>,
     marks: ChangeMarks,
     /// The pane `marks` measures.
@@ -195,11 +206,13 @@ impl MergeView {
             hovered: None,
             pointed_mark: None,
             base_card: None,
-            left_focus: None,
+            toggled_bases: FxHashSet::default(),
+            excerpts: FxHashMap::default(),
+            left_focus: Vec::new(),
             scrolling: Scrolling::default(),
             search: Default::default(),
             placement: Placement::default(),
-            placed_heights: None,
+            card_sizes: CardSizes::default(),
             map: Rc::new(MarkerMap::new(cx.weak_entity(), ())),
             marks: ChangeMarks::default(),
             marked_pane: Pane::Result,
@@ -216,7 +229,7 @@ impl MergeView {
     }
 
     /// The editor of a pane.
-    pub(in crate::view) fn input(&self, pane: Pane) -> &Entity<crate::kit::TextInput> {
+    pub(in crate::view) fn input(&self, pane: Pane) -> &Entity<TextInput> {
         &self.panes[pane.index()].input
     }
 
@@ -290,7 +303,10 @@ impl MergeView {
         let selected = conflict.or_else(|| document.next_open_conflict(None));
         let anchor = self.anchor().zip(selected).map(|(anchor, change)| {
             // It is still about the same conflict.
-            scrolling::Anchor { change, ..anchor }
+            scrolling::Anchor {
+                place: scrolling::Place::Change(change),
+                ..anchor
+            }
         });
         self.scrolling.anchor = anchor.filter(|_| conflict.is_some());
         // The first one is not on screen yet when the texts are quick to load.
@@ -377,6 +393,10 @@ impl MergeView {
         // They are about the changes of the merge before.
         self.hovered = None;
         self.drop_base_card(cx);
+        self.toggled_bases.clear();
+        let excerpts = std::mem::take(&mut self.excerpts);
+        let focus = |excerpt: Excerpt| excerpt.input.read(cx).focus_handle();
+        self.left_focus.extend(excerpts.into_values().map(focus));
         self.document = Some(document);
         self.language = language;
         self.put_caret_at_selected(cx);
@@ -413,27 +433,41 @@ impl MergeView {
         cx.notify();
     }
 
+    /// Every editor there is: of the panes and of the cards.
+    fn editors(&self) -> impl Iterator<Item = &Entity<TextInput>> {
+        let base = self.base_card.as_ref().and_then(BaseCard::input);
+        let excerpts = self.excerpts.values().map(|excerpt| &excerpt.input);
+        let panes = self.panes.iter().map(|pane| &pane.input);
+        panes.chain(base).chain(excerpts)
+    }
+
     /// Give every editor the height of a line and the width of a tab.
     fn dress_editors(&self, cx: &mut Context<Self>) {
-        let line_height = self.line_height(cx);
-        let tab_size = self.display.map(|display| display.tab_size);
-        let card = self.base_card.as_ref().and_then(BaseCard::input);
-        for input in self.panes.iter().map(|pane| &pane.input).chain(card) {
-            input.update(cx, |input, cx| {
-                input.set_line_height(Some(line_height), cx);
-                if let Some(tab_size) = tab_size {
-                    input.set_tab_size(tab_size, cx);
-                }
-            });
+        for input in self.editors() {
+            self.dress(input, cx);
         }
     }
 
-    /// Follow the font size and the density, which the heights depend on.
-    fn follow_heights(&mut self, cx: &mut Context<Self>) {
-        let heights = (self.line_height(cx), self.base_card_height(cx));
-        if self.placed_heights != Some(heights) {
-            self.placed_heights = Some(heights);
+    fn dress(&self, input: &Entity<TextInput>, cx: &mut Context<Self>) {
+        let line_height = self.line_height(cx);
+        let tab_size = self.display.map(|display| display.tab_size);
+        input.update(cx, |input, cx| {
+            input.set_line_height(Some(line_height), cx);
+            if let Some(tab_size) = tab_size {
+                input.set_tab_size(tab_size, cx);
+            }
+        });
+    }
+
+    /// Follow the font size, the density and the width, which the heights
+    /// depend on.
+    fn follow_sizes(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let sizes = self.measure_cards(window, cx);
+        let previous = std::mem::replace(&mut self.card_sizes, sizes);
+        if previous.line != sizes.line {
             self.dress_editors(cx);
+        }
+        if previous != sizes {
             self.lines_moved(cx);
         }
     }

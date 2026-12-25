@@ -40,6 +40,7 @@ mod tests {
             (None, "Fit to window"),
             (Some(MergeLayout::Columns), "Three columns"),
             (Some(MergeLayout::Stacked), "Result below"),
+            (Some(MergeLayout::Cards), "One column"),
         ] {
             let model = model_for(chosen);
             let entries = model.items.iter().filter_map(|item| match item {

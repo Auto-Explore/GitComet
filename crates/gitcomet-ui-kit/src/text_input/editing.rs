@@ -452,6 +452,16 @@ impl TextInput {
             .unwrap_or_default()
     }
 
+    /// The width that content-width layout gives a text with these `lines`
+    /// only.
+    pub fn content_width_of(&self, lines: Range<usize>, font_size: Pixels) -> Pixels {
+        let units = self
+            .content_width_cache
+            .as_ref()
+            .and_then(|cache| cache.line_units.get(lines)?.iter().max());
+        element::content_width(units.copied().unwrap_or_default(), font_size)
+    }
+
     pub(super) fn sanitize_insert_text(&self, text: &str) -> Option<String> {
         if self.multiline {
             return Some(text.to_string());

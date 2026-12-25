@@ -14,7 +14,7 @@ fn long(cx: &mut TestAppContext) -> Merging<'_> {
 fn the_panes_show_the_same_place_whichever_is_scrolled(cx: &mut TestAppContext) {
     let mut merging = long(cx);
     for pane in [Pane::Local, Pane::Result, Pane::Remote] {
-        merging.to_the_top();
+        merging.go_to_top();
         let at = merging.find(pane.id()).center();
         merging.wheel(at, 100.0);
         assert_eq!(merging.scroll_top(pane), 2000.0);
@@ -53,7 +53,7 @@ fn every_pane_reaches_its_end(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_wheel_between_the_panes_scrolls_them(cx: &mut TestAppContext) {
     let mut merging = long(cx);
-    merging.to_the_top();
+    merging.go_to_top();
     let at = merging.find("merge_gutter_local").center();
     merging.wheel(at, 20.0);
     assert_eq!(merging.scroll_top(Pane::Result), 400.0);
@@ -101,7 +101,7 @@ fn a_change_is_shown_with_lines_around_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_buttons_of_a_long_change_stay_in_view(cx: &mut TestAppContext) {
     let mut merging = long(cx);
-    merging.to_the_top();
+    merging.go_to_top();
     let at = merging.find(Pane::Local.id()).center();
     // Ten lines into the 31 of Local's side.
     merging.wheel(at, 50.0);
@@ -114,7 +114,7 @@ fn the_buttons_of_a_long_change_stay_in_view(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_other_panes_follow_the_caret(cx: &mut TestAppContext) {
     let mut merging = long(cx);
-    merging.to_the_top();
+    merging.go_to_top();
     let at = merging.line(Pane::Result, 0);
     merging.cx.simulate_click(at, Modifiers::default());
     merging.keys("secondary-end");
@@ -135,7 +135,7 @@ fn the_marker_map_leads_to_every_change(cx: &mut TestAppContext) {
         let scroll = &view.panes[Pane::Result.index()].scroll;
         (tops, scroll.max_offset().y + scroll.bounds().size.height)
     });
-    merging.to_the_top();
+    merging.go_to_top();
     // The whole file is between the dots at the ends of the map.
     let track = map.size.height - px(2.0 * 12.0);
     let y = map.top() + px(12.0) + track * (tops[2] / height);

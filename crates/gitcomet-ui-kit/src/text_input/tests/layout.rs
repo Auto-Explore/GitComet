@@ -581,6 +581,8 @@ fn line_display_columns_expands_tabs_to_tab_stops() {
 
 #[gpui::test]
 fn content_width_cache_updates_only_edited_lines(cx: &mut gpui::TestAppContext) {
+    use crate::text_input::element::content_width;
+
     let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
@@ -594,11 +596,32 @@ fn content_width_cache_updates_only_edited_lines(cx: &mut gpui::TestAppContext) 
     cx.update(|_window, app| {
         input.update(app, |input, cx| {
             input.set_text("short\nlongest-line\nmid", cx);
+            let size = px(10.0);
+            assert_eq!(
+                input.content_width_of(0..3, size),
+                content_width(0, size),
+                "nothing is known of a text that wraps"
+            );
             input.set_content_width_layout(true);
             assert_eq!(input.content_width_max_units(), "longest-line\n".len());
+            for (lines, widest) in [
+                (0..3, "longest-line\n"),
+                (1..2, "longest-line\n"),
+                (0..1, "short\n"),
+                (2..3, "mid"),
+                (1..1, ""),
+                (2..4, ""),
+            ] {
+                let width = input.content_width_of(lines.clone(), size);
+                assert_eq!(width, content_width(widest.len(), size), "{lines:?}");
+            }
 
             input.replace_utf8_range(6..18, "x", cx);
             assert_eq!(input.content_width_max_units(), "short\n".len());
+            assert_eq!(
+                input.content_width_of(1..2, size),
+                content_width("x\n".len(), size)
+            );
 
             input.replace_utf8_range(0..5, "\t\twide", cx);
             assert_eq!(

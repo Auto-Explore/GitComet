@@ -10,10 +10,17 @@ const TOLERANCE: Pixels = px(0.5);
 /// How many lines stay in view around a change that is shown.
 const MARGIN_LINES: f32 = 2.0;
 
-/// A change of the result, and how far below the top of the view it starts.
+/// A place in the result.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Place {
+    Change(usize),
+    Line(usize),
+}
+
+/// A place of the result, and how far below the top of the view it starts.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Anchor {
-    pub(super) change: usize,
+    pub(super) place: Place,
     pub(super) below_top: Pixels,
 }
 
@@ -24,7 +31,7 @@ pub(super) struct Scrolling {
     /// Bring the card below it into view, also when the change is too high to
     /// be seen with it.
     pub(super) reveal_card: bool,
-    /// The change to keep where it was, while everything is placed anew.
+    /// What to keep where it was, while everything is placed anew.
     pub(super) anchor: Option<Anchor>,
     /// The match that a search goes to.
     pub(super) sought: Option<SoughtMatch>,
@@ -52,10 +59,10 @@ fn within_text(handle: &ScrollHandle, offset: Point<Pixels>) -> Point<Pixels> {
 
 impl Scrolling {
     /// The pane that was moved since the last frame.
-    fn moved(&self, offsets: &[Point<Pixels>; PANES], shown: [bool; PANES]) -> Option<Pane> {
+    fn moved(&self, offsets: &[Point<Pixels>; PANES]) -> Option<Pane> {
         let moved = |pane: &Pane| {
             let index = pane.index();
-            shown[index] && differ(offsets[index], self.placed[index])
+            differ(offsets[index], self.placed[index])
         };
         self.leader
             .filter(moved)
@@ -87,7 +94,7 @@ impl MergeView {
         let viewport: PerPane = heights.map(f64::from);
 
         let offsets = self.scroll_offsets();
-        let moved = self.scrolling.moved(&offsets, shown);
+        let moved = self.scrolling.moved(&offsets);
         if moved.is_some() {
             self.scrolling.leader = moved;
         }
@@ -151,7 +158,7 @@ impl MergeView {
         let top = self.placement.change(Pane::Result, change)?.start;
         let view = self.text_in_view(Pane::Result);
         view.contains(&top).then(|| Anchor {
-            change,
+            place: Place::Change(change),
             below_top: top - view.start,
         })
     }
@@ -160,9 +167,14 @@ impl MergeView {
         let Some(anchor) = self.scrolling.anchor.take() else {
             return;
         };
-        if let Some(span) = self.placement.change(Pane::Result, anchor.change) {
-            let scroll = &self.panes[Pane::Result.index()].scroll;
-            let top = (span.start - anchor.below_top).max(px(0.0));
+        let pane = Pane::Result;
+        let start = match anchor.place {
+            Place::Change(change) => self.placement.change(pane, change).map(|span| span.start),
+            Place::Line(line) => self.placement.lines(pane).map(|lines| lines.line_top(line)),
+        };
+        if let Some(start) = start {
+            let scroll = &self.panes[pane.index()].scroll;
+            let top = (start - anchor.below_top).max(px(0.0));
             scroll.set_offset(point(scroll.offset().x, -top));
             self.scrolling.leader = Some(Pane::Result);
         }

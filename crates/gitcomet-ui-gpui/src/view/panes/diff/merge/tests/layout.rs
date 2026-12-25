@@ -2,16 +2,13 @@
 
 use super::*;
 
-const COLUMNS: Option<MergeLayout> = Some(MergeLayout::Columns);
-const STACKED: Option<MergeLayout> = Some(MergeLayout::Stacked);
-
 impl Merging<'_> {
-    fn arrange(&mut self, layout: Option<MergeLayout>) {
+    pub(super) fn arrange(&mut self, layout: Option<MergeLayout>) {
         self.show_as(|display| display.layout = layout);
     }
 
     /// Give the merge another width, as a window or a panel does.
-    fn resize(&mut self, width: f32) {
+    pub(super) fn resize(&mut self, width: f32) {
         self.cx.simulate_resize(size(px(width), px(760.0)));
         self.show_as(|display| display.width = px(width));
     }
@@ -21,11 +18,11 @@ impl Merging<'_> {
     }
 
     /// The part of the window that shows the text of a pane.
-    fn text_area(&mut self, pane: Pane) -> Bounds<Pixels> {
+    pub(super) fn text_area(&mut self, pane: Pane) -> Bounds<Pixels> {
         self.read(|view, _| view.panes[pane.index()].scroll.bounds())
     }
 
-    fn is_seen(&mut self, pane: Pane, line: usize) -> bool {
+    pub(super) fn is_seen(&mut self, pane: Pane, line: usize) -> bool {
         let (at, area) = (self.line(pane, line), self.text_area(pane));
         (area.top()..area.bottom()).contains(&at.y)
     }
@@ -33,7 +30,7 @@ impl Merging<'_> {
 
 /// 60 lines with a conflict in line 5 and in line 40, and a change of Local in
 /// line 20.
-fn sixty(cx: &mut TestAppContext) -> Merging<'_> {
+pub(super) fn sixty(cx: &mut TestAppContext) -> Merging<'_> {
     let text = |name: &str| {
         numbered(60, |at| match at {
             5 | 40 => Some(format!("{name} {at}\n")),
@@ -73,13 +70,36 @@ fn the_width_decides_how_the_panes_stand(cx: &mut TestAppContext) {
         );
     }
 
-    merging.resize(narrowest as f32 - 4.0);
-    assert_eq!(merging.layout(), MergeLayout::Stacked);
+    // Two texts need room for the buttons beside their lines too.
+    let mut narrowest = narrowest - 4;
+    for width in (200..=narrowest).rev().step_by(4) {
+        merging.resize(width as f32);
+        if merging.layout() != MergeLayout::Stacked {
+            break;
+        }
+        narrowest = width;
+    }
+    assert_eq!(merging.layout(), MergeLayout::Cards);
+    merging.resize(narrowest as f32);
+    for (pane, button) in [
+        (Pane::Local, "merge_take_local_0"),
+        (Pane::Remote, "merge_take_remote_0"),
+    ] {
+        let room = merging.find(button).left() - merging.text_area(pane).left();
+        assert!(
+            room >= least && room < least + px(12.0),
+            "{pane:?}: {room:?} for {least:?}"
+        );
+    }
+
     // What people chose stays.
-    for (layout, width) in [(COLUMNS, 500.0), (STACKED, 2000.0)] {
+    for (layout, width) in [(COLUMNS, 500.0), (STACKED, 2000.0), (CARDS, 2000.0)] {
         merging.arrange(layout);
         merging.resize(width);
         assert_eq!(Some(merging.layout()), layout);
+        // Nothing stands beside the one column, so it needs no title.
+        let title = merging.bounds("merge_title_result");
+        assert_eq!(title.is_some(), layout != CARDS);
     }
 }
 
@@ -144,6 +164,8 @@ fn without_gutters_the_buttons_are_on_the_rows(cx: &mut TestAppContext) {
         for verb in ["take", "ignore"] {
             let button = merging.find(&format!("merge_{verb}_{side}_0"));
             assert!((button.center().y - y).abs() <= px(1.0), "{verb} {side}");
+            // The lines around the change can still be seen beside it.
+            assert!(button.size.height < px(22.0));
             assert!(area.center().x < button.left() && button.right() < area.right());
         }
     }
@@ -168,7 +190,7 @@ fn panes_of_different_heights_scroll_together(cx: &mut TestAppContext) {
     let mut merging = sixty(cx);
     merging.arrange(STACKED);
     for pane in [Pane::Local, Pane::Result, Pane::Remote] {
-        merging.to_the_top();
+        merging.go_to_top();
         let at = merging.find(pane.id()).center();
         let line = merging.line(pane, 30);
         merging.wheel(at, f32::from(line.y - at.y) / 20.0);
@@ -192,11 +214,37 @@ fn another_arrangement_keeps_the_place(cx: &mut TestAppContext) {
         }
     }
 
+    // With one column its card is there.
+    merging.arrange(CARDS);
+    let (card, area) = (
+        merging.find("merge_card_2"),
+        merging.text_area(Pane::Result),
+    );
+    assert!(area.top() <= card.top() && card.bottom() <= area.bottom());
+    merging.arrange(STACKED);
+    assert!(merging.is_seen(Pane::Result, 40));
+
     // Away from the selected change the text stays where it is.
-    merging.to_the_top();
+    merging.go_to_top();
     assert!(!merging.is_seen(Pane::Result, 40));
     merging.arrange(COLUMNS);
     assert_eq!(merging.scroll_top(Pane::Result), 0.0);
+
+    // Below the cards it is the first line that stays.
+    let result = merging.find("merge_result").center();
+    merging.wheel(result, 24.0);
+    let line = merging.read(|view, _| {
+        let lines = view.placement.lines(Pane::Result).unwrap();
+        lines.line_at(-view.panes[Pane::Result.index()].scroll.offset().y)
+    });
+    assert!((10..40).contains(&line));
+    let top = merging.text_area(Pane::Result).top();
+    let before = merging.line(Pane::Result, line).y - top;
+    merging.arrange(CARDS);
+    let area = merging.text_area(Pane::Result);
+    let after = merging.line(Pane::Result, line).y - area.top();
+    assert!((after - before).abs() <= px(1.0), "{before:?} {after:?}");
+    merging.arrange(COLUMNS);
 
     // Also when the pane is gone that was scrolled last.
     merging.arrange(STACKED);

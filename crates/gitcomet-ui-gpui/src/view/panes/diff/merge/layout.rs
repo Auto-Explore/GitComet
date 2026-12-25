@@ -3,7 +3,8 @@
 use super::paint::Numbers;
 use super::render::{gutter_width, map_width};
 use super::scroll_map::PANES;
-use super::{MergeView, Pane};
+use super::scrolling::{Anchor, Place};
+use super::{MergeEvent, MergeView, Pane};
 use crate::ui_scale::UiScale;
 use crate::view::components::{Scrollbar, content_header_height};
 use crate::view::conflict_resolver::document::MergeInput;
@@ -21,15 +22,18 @@ pub(in crate::view) enum MergeLayout {
     Columns,
     /// Local and Remote beside each other, and the result below them.
     Stacked,
+    /// Only the result, where every open conflict is a card with both sides.
+    Cards,
 }
 
 impl MergeLayout {
-    pub(in crate::view) const ALL: [Self; 2] = [Self::Columns, Self::Stacked];
+    pub(in crate::view) const ALL: [Self; 3] = [Self::Columns, Self::Stacked, Self::Cards];
 
     pub(in crate::view) fn key(self) -> &'static str {
         match self {
             Self::Columns => "columns",
             Self::Stacked => "stacked",
+            Self::Cards => "cards",
         }
     }
 
@@ -41,6 +45,7 @@ impl MergeLayout {
         match self {
             Self::Columns => "Three columns",
             Self::Stacked => "Result below",
+            Self::Cards => "One column",
         }
     }
 
@@ -48,6 +53,7 @@ impl MergeLayout {
         match self {
             Self::Columns => "icons/layout_columns.svg",
             Self::Stacked => "icons/layout_stacked.svg",
+            Self::Cards => "icons/layout_cards.svg",
         }
     }
 }
@@ -113,14 +119,22 @@ impl MergeView {
             let numbers = self.numbers(cx);
             let text = character_width(&numbers, window, cx) * CHARACTERS + numbers.width;
             let gutters = gutter_width(UiScale::current(cx)) * 2.0;
-            if display.width >= text * 3.0 + gutters + map_width(cx) {
+            let room = display.width - map_width(cx);
+            if room >= text * 3.0 + gutters {
                 MergeLayout::Columns
-            } else {
+            } else if room >= (text + self.buttons_width(cx)) * 2.0 {
                 MergeLayout::Stacked
+            } else {
+                MergeLayout::Cards
             }
         });
-        if std::mem::replace(&mut self.layout, layout) != layout {
+        let previous = std::mem::replace(&mut self.layout, layout);
+        if previous != layout {
             self.panes_rearranged(cx);
+            if [previous, layout].contains(&MergeLayout::Cards) {
+                // A search finds something else among the cards.
+                cx.emit(MergeEvent::Changed);
+            }
         }
     }
 
@@ -132,30 +146,43 @@ impl MergeView {
             .is_some_and(|document| document.inputs().text(MergeInput::Base).is_some())
     }
 
-    /// Whether the base has a pane of its own now.
-    pub(super) fn shows_base_pane(&self) -> bool {
+    /// Whether all of the base is on screen: in a pane of its own, or with one
+    /// column on the cards.
+    pub(super) fn shows_base(&self) -> bool {
         self.has_base() && self.display.is_some_and(|display| display.base_pane)
     }
 
     /// Other panes are on screen now, or the same ones with another height.
     pub(super) fn panes_rearranged(&mut self, cx: &mut Context<Self>) {
+        let view = self.text_in_view(Pane::Result);
+        // Keep the change in view that people are at, and else the first line.
+        let at = self.selected.filter(|&change| {
+            let span = self.placement.change(Pane::Result, change);
+            span.is_some_and(|span| view.contains(&span.start))
+        });
+        self.scrolling.reveal = self.scrolling.reveal.or(at);
+        self.scrolling.anchor = self.placement.lines(Pane::Result).map(|lines| {
+            let line = lines.line_at(view.start);
+            Anchor {
+                place: Place::Line(line),
+                below_top: lines.line_top(line) - view.start,
+            }
+        });
+        // Every card follows the setting again.
+        self.toggled_bases.clear();
         // Nobody may have seen the colours of the base yet.
         self.sync_syntax(Pane::Base, None, cx);
-        // Keep the change in view that people are at.
-        let seen = self
-            .placement
-            .changes_in(Pane::Result, &self.text_in_view(Pane::Result));
-        let at = self.selected.filter(|change| seen.contains(change));
-        self.scrolling.reveal = self.scrolling.reveal.or(at);
+        self.lines_moved(cx);
     }
 
     /// The panes on screen, from the top row to the bottom one.
     pub(super) fn pane_rows(&self) -> &'static [PaneRow] {
-        match (self.layout, self.shows_base_pane()) {
+        match (self.layout, self.shows_base()) {
             (MergeLayout::Columns, false) => &[TEXTS],
             (MergeLayout::Columns, true) => &[BASE, TEXTS],
             (MergeLayout::Stacked, false) => &[SIDES, RESULT],
             (MergeLayout::Stacked, true) => &[SIDES_AND_BASE, RESULT],
+            (MergeLayout::Cards, _) => &[RESULT],
         }
     }
 

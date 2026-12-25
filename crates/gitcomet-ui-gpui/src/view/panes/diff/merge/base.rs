@@ -1,8 +1,9 @@
 //! What the result shows of the base: the tag of a conflict that nobody
 //! decided, and for every other change a card with its base below it.
 
+use super::cards::card_edges;
 use super::excerpt::{Excerpt, without_line_end};
-use super::paint::{Numbers, paint_numbers};
+use super::paint::{LINE_WIDTH, Numbers, paint_numbers, result_background};
 use super::{MergeView, Pane};
 use crate::clipboard::{CopySource, copy_text};
 use crate::kit::TextInput;
@@ -13,18 +14,13 @@ use crate::view::icons::svg_icon;
 use crate::view::tooltip::GitCometTooltipExt as _;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, Pixels, Point, ScrollHandle, SharedString, canvas, div,
+    AnyElement, App, Context, Div, Entity, Pixels, Point, SharedString, Stateful, canvas, div,
     point, px,
 };
 use std::ops::Range;
 
 /// Why a merge has no base to look at or to use.
 pub(in crate::view) const NO_BASE: &str = "This conflict has no base version.";
-
-/// How many lines a card has at most. More are scrolled inside it.
-const MOST_LINES: usize = 12;
-/// The space between a card and the edges of the result.
-const CARD_INSET: f32 = 12.0;
 
 /// The card below a change of the result.
 pub(super) struct BaseCard {
@@ -39,21 +35,6 @@ impl BaseCard {
     }
 }
 
-/// The heights a card is made of.
-struct CardHeights {
-    /// The space above it, and below.
-    margin: Pixels,
-    header: Pixels,
-    body: Pixels,
-}
-
-impl CardHeights {
-    /// The height of the card with the border around it.
-    fn card(&self) -> Pixels {
-        self.header + self.body + px(2.0)
-    }
-}
-
 /// "line 4", or "lines 4–6".
 fn line_numbers(lines: &Range<usize>) -> SharedString {
     match lines.len() {
@@ -62,14 +43,9 @@ fn line_numbers(lines: &Range<usize>) -> SharedString {
     }
 }
 
-/// Whether `handle` still follows a wheel that just moved it by `delta`.
-fn follows_wheel(handle: &ScrollHandle, delta: Point<Pixels>) -> bool {
-    let (offset, max) = (handle.offset(), handle.max_offset());
-    let moved = |offset: Pixels, delta: Pixels, max: Pixels| {
-        let within = |offset: Pixels| offset.clamp(-max.max(px(0.0)), px(0.0));
-        within(offset) != within(offset - delta)
-    };
-    moved(offset.x, delta.x, max.x) || moved(offset.y, delta.y, max.y)
+/// The space above the text of the card.
+fn text_padding(cx: &App) -> Pixels {
+    UiScale::current(cx).px(4.0)
 }
 
 impl MergeView {
@@ -82,7 +58,8 @@ impl MergeView {
         if !self.has_base() {
             return Some(NO_BASE);
         }
-        self.says_base(change, cx)
+        // A card is in front of what the result says.
+        (!self.is_card(change) && self.says_base(change, cx))
             .then_some("The result shows the base text already.")
     }
 
@@ -109,15 +86,22 @@ impl MergeView {
         without_line_end(&result.text_for_range(own)) == without_line_end(&base)
     }
 
-    /// Whether the card with the base of a change is open.
+    /// Whether the base of a change can be seen beside what the result says.
     pub(in crate::view) fn shows_base_of(&self, change: usize) -> bool {
+        if self.is_card(change) {
+            return self.card_shows_base(change);
+        }
         self.base_card
             .as_ref()
             .is_some_and(|card| card.change == change)
     }
 
-    /// Open the card with the base of a change, or close it.
+    /// Show the base of a change, or hide it.
     pub(in crate::view) fn toggle_base_of(&mut self, change: usize, cx: &mut Context<Self>) {
+        if self.is_card(change) {
+            self.toggle_base_in_card(change, cx);
+            return;
+        }
         if self.shows_base_of(change) {
             self.close_base_card(cx);
             return;
@@ -161,37 +145,28 @@ impl MergeView {
         if let Some(card) = self.base_card.take()
             && let Some(input) = card.input()
         {
-            self.left_focus = Some(input.read(cx).focus_handle());
+            self.left_focus.push(input.read(cx).focus_handle());
         }
     }
 
-    /// Forget the card once the result says the same as it.
+    /// Forget the card once the result says the same as it, or another card
+    /// stands for the change.
     pub(super) fn drop_needless_base_card(&mut self, cx: &App) {
         let change = self.base_card.as_ref().map(|card| card.change);
-        if change.is_some_and(|change| self.base_unavailable(change, cx).is_some()) {
+        let is_needless =
+            |change| self.is_card(change) || self.base_unavailable(change, cx).is_some();
+        if change.is_some_and(is_needless) {
             self.drop_base_card(cx);
         }
     }
 
-    fn base_card_heights(&self, cx: &App) -> Option<CardHeights> {
-        let card = self.base_card.as_ref()?;
-        let scale = UiScale::current(cx);
-        let lines = card
-            .text
-            .as_ref()
-            .map_or(1, |text| text.lines.len().min(MOST_LINES));
-        Some(CardHeights {
-            margin: scale.px(6.0),
-            header: scale.row_height(32.0, 36.0),
-            // Its scrollbar is in the space below the last line.
-            body: self.line_height(cx) * lines as f32 + scale.px(4.0) + Scrollbar::gutter(),
-        })
-    }
-
     /// The height of the card with the space around it.
     pub(super) fn base_card_height(&self, cx: &App) -> Option<Pixels> {
-        let heights = self.base_card_heights(cx)?;
-        Some(heights.card() + heights.margin * 2.0)
+        let card = self.base_card.as_ref()?;
+        let sizes = &self.card_sizes;
+        let lines = card.text.as_ref().map_or(0, |text| text.lines.len());
+        let text = text_padding(cx) + sizes.lines(lines) + Scrollbar::gutter();
+        Some(sizes.header + text + (LINE_WIDTH + sizes.margin) * 2.0)
     }
 
     /// The change that has the card, and the height to keep free below it.
@@ -231,7 +206,7 @@ impl MergeView {
                     .rounded(px(theme.radii.control))
                     .border_1()
                     .border_color(crate::theme::with_alpha(danger, 0.6))
-                    .bg(theme.colors.editor.background)
+                    .bg(result_background(theme))
                     .font(crate::font_preferences::current_ui_font(cx))
                     .text_size(scale.ui_text(11.0))
                     .line_height(line_height - scale.px(4.0))
@@ -263,14 +238,13 @@ impl MergeView {
                 "Show what this said before it was changed",
             )
         };
+        let background = result_background(theme);
+        let hovered = crate::theme::composite_over(background, theme.hover_overlay());
         Button::new(format!("merge_base_{index}"), "Base")
             .style(style)
             .open(is_open)
-            .bg(theme.colors.editor.background)
-            .hover_bg(crate::theme::composite_over(
-                theme.colors.editor.background,
-                theme.hover_overlay(),
-            ))
+            .bg(background)
+            .hover_bg(hovered)
             .no_focus()
             .tooltip(tooltip)
             .on_click(theme, cx, move |this, _, _, cx| {
@@ -284,34 +258,34 @@ impl MergeView {
             .into_any_element()
     }
 
-    /// The card, and where it goes in a row of panes that shows the result at
-    /// `left` to `right`.
+    /// The card, and where it goes in a row of panes that shows the result
+    /// `across`.
     pub(super) fn base_card(
         &self,
-        across: Range<Pixels>,
+        across: &Range<Pixels>,
         numbers: &Numbers,
         cx: &mut Context<Self>,
     ) -> Option<(Point<Pixels>, AnyElement)> {
         let card = self.base_card.as_ref()?;
+        let change = card.change;
         let span = self.base_card_span()?;
-        let heights = self.base_card_heights(cx)?;
+        let sizes = &self.card_sizes;
+        let edges = card_edges(across, cx);
         let theme = self.theme;
         let scale = UiScale::current(cx);
-        let inset = scale.px(CARD_INSET);
-        let width = across.end - across.start - inset * 2.0;
         let body = match &card.text {
             Some(text) => self.base_card_text(text, numbers, cx),
             None => div()
                 .px(scale.px(12.0))
                 .text_color(theme.colors.foreground.secondary)
-                .line_height(self.line_height(cx))
+                .line_height(sizes.line)
                 .child("The base has nothing here"),
         };
         let element = div()
             .id("merge_base_card")
             .debug_selector(|| "merge_base_card".into())
-            .w(width)
-            .h(heights.card())
+            .w(edges.end - edges.start)
+            .h(span.end - span.start - sizes.margin * 2.0)
             .flex()
             .flex_col()
             .overflow_hidden()
@@ -322,47 +296,29 @@ impl MergeView {
             .shadow_sm()
             .font(crate::font_preferences::current_ui_font(cx))
             .text_size(scale.ui_text(12.0))
-            // The result below it still scrolls, but only once the card is at
-            // its end.
             .block_mouse_except_scroll()
-            .when_some(card.text.as_ref(), |element, text| {
-                let scroll = text.scroll.clone();
-                element.on_scroll_wheel(move |event, window, cx| {
-                    let delta = event.delta.pixel_delta(window.line_height());
-                    if follows_wheel(&scroll, delta) {
-                        cx.stop_propagation();
-                    }
-                })
-            })
-            .child(self.base_card_header(card, heights.header, cx))
-            .child(body.pt(scale.px(4.0)).flex_1().min_h(px(0.0)));
-        let origin = point(across.start + inset, span.start + heights.margin);
+            .on_any_mouse_down(cx.listener(move |this, event, window, cx| {
+                this.card_pressed(change, event, window, cx);
+            }))
+            .child(self.base_card_header(card, cx))
+            .child(body.pt(text_padding(cx)).flex_1().min_h(px(0.0)));
+        let origin = point(edges.start, span.start + sizes.margin);
         Some((origin, element.into_any_element()))
     }
 
-    fn base_card_header(&self, card: &BaseCard, height: Pixels, cx: &mut Context<Self>) -> Div {
+    fn base_card_header(&self, card: &BaseCard, cx: &mut Context<Self>) -> Div {
         let theme = self.theme;
         let scale = UiScale::current(cx);
-        let change = card.change;
-        let secondary = theme.colors.foreground.secondary;
-        let button_height = height - scale.px(8.0);
-        let icon = |path| svg_icon(path, secondary, scale.px(14.0)).flex_none();
-        let take = Button::new("merge_base_card_use", "Use base")
-            .style(ButtonStyle::Outlined)
-            .no_focus()
-            .tooltip("Put this text into the result")
-            .on_click(theme, cx, move |this, _, _, cx| {
-                this.scrolling.leader = Some(Pane::Result);
-                this.pick(change, MergeAction::TakeBase, cx);
-            })
-            .h(button_height)
-            .py(px(0.0))
-            .text_size(scale.ui_text(12.0));
         let copy = card.input().cloned().map(|input| {
+            let icon = svg_icon(
+                "icons/copy.svg",
+                theme.colors.foreground.secondary,
+                scale.px(14.0),
+            );
             Button::new("merge_base_card_copy", "")
                 .style(ButtonStyle::Outlined)
-                .start_slot(icon("icons/copy.svg"))
-                .square(button_height)
+                .start_slot(icon)
+                .square(self.button_size(cx).height)
                 .no_focus()
                 .tooltip("Copy the base text")
                 .on_click(theme, cx, move |_, _, window, cx| {
@@ -371,20 +327,37 @@ impl MergeView {
                     copy_text(window, text, CopySource::ContextMenu, "Base text", cx);
                 })
         });
+        let take = self.use_base_button("merge_base_card_use".into(), card.change, cx);
         div()
             .flex()
             .flex_none()
             .items_center()
-            .h(height)
+            .h(self.card_sizes.header)
             .px(scale.px(8.0))
             .gap(scale.px(6.0))
             .border_b_1()
             .border_color(theme.colors.stroke.subtle)
-            .child(icon("icons/layers.svg"))
+            .child(self.base_title(card.text.as_ref().map(|text| &text.lines), cx))
+            .child(take)
+            .children(copy)
+    }
+
+    /// Says that a text is the base, and which of its `lines` it has.
+    pub(super) fn base_title(&self, lines: Option<&Range<usize>>, cx: &App) -> Div {
+        let colors = &self.theme.colors.foreground;
+        let scale = UiScale::current(cx);
+        let icon = svg_icon("icons/layers.svg", colors.secondary, scale.px(14.0));
+        div()
+            .flex()
+            .flex_1()
+            .min_w(px(0.0))
+            .items_center()
+            .gap(scale.px(6.0))
+            .child(icon.flex_none())
             .child(
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme.colors.foreground.primary)
+                    .text_color(colors.primary)
                     .child("Base"),
             )
             .child(
@@ -393,18 +366,35 @@ impl MergeView {
                     .flex_1()
                     .min_w(px(0.0))
                     .truncate()
-                    .text_color(secondary)
-                    .children(card.text.as_ref().map(|text| line_numbers(&text.lines))),
+                    .text_color(colors.secondary)
+                    .children(lines.map(line_numbers)),
             )
-            .child(take)
-            .children(copy)
     }
 
-    /// The lines of the card with their numbers, and the scrollbars they need.
+    /// Puts the base of a change into the result.
+    pub(super) fn use_base_button(
+        &self,
+        id: String,
+        change: usize,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let scale = UiScale::current(cx);
+        Button::new(id, "Use base")
+            .style(ButtonStyle::Outlined)
+            .no_focus()
+            .tooltip("Put this text into the result")
+            .on_click(self.theme, cx, move |this, _, _, cx| {
+                this.scrolling.leader = Some(Pane::Result);
+                this.pick(change, MergeAction::TakeBase, cx);
+            })
+            .h(self.button_size(cx).height)
+            .py(px(0.0))
+            .text_size(scale.ui_text(12.0))
+    }
+
+    /// The lines of the card with their numbers.
     fn base_card_text(&self, text: &Excerpt, numbers: &Numbers, cx: &App) -> Div {
-        let theme = self.theme;
         let line_height = self.line_height(cx);
-        let strip = Scrollbar::gutter();
         let column = {
             let (input, scroll) = (text.input.clone(), text.scroll.clone());
             let (first, count) = (text.lines.start, text.lines.len());
@@ -426,37 +416,13 @@ impl MergeView {
             .w(numbers.width)
             .h_full()
         };
-        let lines = div()
-            .id("merge_base_card_text")
-            .debug_selector(|| "merge_base_card_text".into())
-            .flex_1()
-            .min_w(px(0.0))
-            .h_full()
-            .overflow_scroll()
-            .track_scroll(&text.scroll)
-            .flex()
-            .flex_col()
-            .items_start()
-            .child(text.input.clone());
-        div()
-            .relative()
-            .font_family(numbers.font_family())
-            .flex()
-            .child(column)
-            .child(lines)
-            .pb(strip)
-            .child(Scrollbar::new("merge_base_card_scrollbar", text.scroll.clone()).render(theme))
-            .child(
-                div()
-                    .absolute()
-                    .left(numbers.width)
-                    .right(strip)
-                    .bottom_0()
-                    .h(strip)
-                    .child(
-                        Scrollbar::horizontal("merge_base_card_hscrollbar", text.scroll.clone())
-                            .render(theme),
-                    ),
-            )
+        self.excerpt_area(
+            text,
+            "merge_base_card_text".into(),
+            column,
+            numbers.width,
+            Scrollbar::gutter(),
+            numbers,
+        )
     }
 }

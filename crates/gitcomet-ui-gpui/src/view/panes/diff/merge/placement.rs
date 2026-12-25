@@ -193,6 +193,10 @@ impl MergeView {
             let gap = self.panes[pane.index()].gap(index, kind)?;
             lines.gap_span(gap)
         };
+        // It hides the lines of the change.
+        if let Some(card) = gap(GapKind::Card) {
+            return card;
+        }
         let mut span = lines.lines_span(own);
         if own.is_empty()
             && let Some(row) = gap(GapKind::EmptyConflict)

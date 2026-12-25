@@ -4,6 +4,7 @@
 use super::MergeView;
 use super::scroll_map::PANES;
 use super::syntax::PaneSyntax;
+use crate::kit::HighlightProvider;
 use crate::view::components::{TextInput, TextInputChrome, TextInputOptions, TextInputTab};
 use crate::view::conflict_resolver::document::{MergeInput, MergeSide};
 use gpui::context::AppContextEntity as _;
@@ -30,6 +31,14 @@ impl Pane {
         match side {
             MergeSide::Local => Self::Local,
             MergeSide::Remote => Self::Remote,
+        }
+    }
+
+    pub(super) fn of_input(input: MergeInput) -> Self {
+        match input {
+            MergeInput::Local => Self::Local,
+            MergeInput::Remote => Self::Remote,
+            MergeInput::Base => Self::Base,
         }
     }
 
@@ -72,6 +81,8 @@ pub(super) struct PaneGap {
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum GapKind {
+    /// The card in place of a change that needs a decision.
+    Card,
     /// The row that stands for an undecided conflict without text.
     EmptyConflict,
     /// The card below a change that shows its base.
@@ -82,6 +93,8 @@ pub(super) struct MergePane {
     pub(super) input: Entity<TextInput>,
     pub(super) scroll: ScrollHandle,
     pub(super) syntax: PaneSyntax,
+    /// What colours the text now, for excerpts of it, and the key it has.
+    pub(super) colours: Option<(u64, HighlightProvider)>,
     /// What the editor's row gaps are for, in their order.
     pub(super) gaps: Vec<PaneGap>,
 }
@@ -93,6 +106,7 @@ impl MergePane {
             input: editor(pane != Pane::Result, &scroll, cx),
             scroll,
             syntax: PaneSyntax::default(),
+            colours: None,
             gaps: Vec::new(),
         }
     }

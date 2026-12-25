@@ -115,3 +115,16 @@ fn drawing_again_keeps_the_matcher_of_the_search(cx: &mut TestAppContext) {
     opened.draw();
     assert!(Arc::ptr_eq(&before, &matcher(&mut opened)));
 }
+
+#[gpui::test]
+fn another_layout_is_searched_anew(cx: &mut TestAppContext) {
+    let mut opened = Opened::new(cx, &needles());
+    opened.resize(3000.0);
+    opened.pick(0, MergeAction::TakeOnly(MergeSide::Remote));
+    opened.search("needle", 3);
+    // In one column nobody sees the side that is left out.
+    opened.resize(1000.0);
+    opened.wait_for_matches(2);
+    opened.resize(3000.0);
+    opened.wait_for_matches(3);
+}

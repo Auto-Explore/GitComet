@@ -17,21 +17,24 @@ fn merge(base: Option<&str>) -> (MergeDocument, String) {
 /// The label of each entry, whether it is checked, and what it does unless it
 /// is off.
 fn entries(items: &[ContextMenuItem]) -> Vec<(&str, bool, Option<&ContextMenuAction>)> {
-    let entry = |item| match item {
-        &ContextMenuItem::Entry {
-            ref label,
-            ref icon,
-            ref disabled_reason,
-            ref action,
+    let mut entries = Vec::new();
+    for item in items {
+        if let ContextMenuItem::Entry {
+            label,
+            icon,
+            disabled_reason,
+            action,
             ..
-        } => Some((
-            label.as_ref(),
-            icon.as_deref() == Some("icons/check.svg"),
-            disabled_reason.is_none().then_some(action.as_ref()),
-        )),
-        _ => None,
-    };
-    items.iter().filter_map(entry).collect()
+        } = item
+        {
+            entries.push((
+                label.as_ref(),
+                icon.as_deref() == Some("icons/check.svg"),
+                disabled_reason.is_none().then_some(action.as_ref()),
+            ));
+        }
+    }
+    entries
 }
 
 fn checked(document: &MergeDocument, index: usize) -> Vec<String> {

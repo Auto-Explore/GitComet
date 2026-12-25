@@ -22,7 +22,7 @@ pub(in crate::view) struct SearchDocumentKey {
     preview: u64,
     editor: Option<(u64, u64)>,
     markdown: (u64, u64, Option<MarkdownSearchSurface>),
-    merge: Option<MergeVersion>,
+    merge: Option<(MergeVersion, bool)>,
     /// Which sides of a conflicted file are rendered, and from what.
     conflict_markdown: (Option<u64>, [bool; 3]),
     surface: (bool, bool, bool, bool),
@@ -300,7 +300,7 @@ impl DiffRenderer {
                 self.worktree_markdown.seq,
                 self.markdown_search_surface(),
             ),
-            merge: self.merge_texts().map(|texts| texts.version().clone()),
+            merge: self.merge_texts().map(MergeTexts::key),
             conflict_markdown: {
                 let preview = &self.conflict_resolver.markdown_preview;
                 (

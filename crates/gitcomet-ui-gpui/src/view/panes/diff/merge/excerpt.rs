@@ -2,10 +2,13 @@
 //! place in the file.
 
 use super::MergeView;
+use super::paint::Numbers;
 use super::pane::editor;
 use crate::kit::{HighlightProvider, HighlightProviderResult, TextInput};
+use crate::view::components::Scrollbar;
 use crate::view::conflict_resolver::document::InputText;
-use gpui::{Context, Entity, ScrollHandle};
+use gpui::prelude::*;
+use gpui::{Context, Div, Entity, Pixels, Point, ScrollHandle, SharedString, div, px};
 use std::ops::Range;
 
 pub(super) struct Excerpt {
@@ -41,6 +44,12 @@ impl Excerpt {
         }
     }
 
+    /// Where `bytes` of the whole text are in this one.
+    pub(super) fn own_bytes(&self, bytes: Range<usize>) -> Range<usize> {
+        let own = |offset: usize| offset.clamp(self.bytes.start, self.bytes.end) - self.bytes.start;
+        own(bytes.start)..own(bytes.end)
+    }
+
     /// Give the lines the colours they have in the whole text.
     pub(super) fn colour(&self, key: u64, whole: HighlightProvider, cx: &mut Context<MergeView>) {
         let own = self.bytes.clone();
@@ -65,5 +74,75 @@ impl Excerpt {
         self.input.update(cx, |input, cx| {
             input.set_highlight_provider_with_key(key, provider, length, cx);
         });
+    }
+}
+
+/// Whether `handle` still follows a wheel that just moved it by `delta`.
+fn follows_wheel(handle: &ScrollHandle, delta: Point<Pixels>) -> bool {
+    let (offset, max) = (handle.offset(), handle.max_offset());
+    let moved = |offset: Pixels, delta: Pixels, max: Pixels| {
+        let within = |offset: Pixels| offset.clamp(-max.max(px(0.0)), px(0.0));
+        within(offset) != within(offset - delta)
+    };
+    moved(offset.x, delta.x, max.x) || moved(offset.y, delta.y, max.y)
+}
+
+impl MergeView {
+    /// An excerpt and its scrollbars, with `column` at its left that is `left`
+    /// wide. The one below it takes `strip`, which is nothing when no line
+    /// needs it.
+    pub(super) fn excerpt_area(
+        &self,
+        excerpt: &Excerpt,
+        id: String,
+        column: impl IntoElement,
+        left: Pixels,
+        strip: Pixels,
+        numbers: &Numbers,
+    ) -> Div {
+        let theme = self.theme;
+        let selector = id.clone();
+        let vertical = SharedString::from(format!("{id}_scrollbar"));
+        let horizontal = SharedString::from(format!("{id}_hscrollbar"));
+        let scroll = excerpt.scroll.clone();
+        let lines = div()
+            .id(SharedString::from(id))
+            .debug_selector(move || selector)
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .overflow_scroll()
+            .track_scroll(&excerpt.scroll)
+            .flex()
+            .flex_col()
+            .items_start()
+            .child(excerpt.input.clone());
+        div()
+            .relative()
+            .font_family(numbers.font_family())
+            .flex()
+            // What is behind still scrolls, but only once this is at its end.
+            .on_scroll_wheel(move |event, window, cx| {
+                let delta = event.delta.pixel_delta(window.line_height());
+                if follows_wheel(&scroll, delta) {
+                    cx.stop_propagation();
+                }
+            })
+            .child(column)
+            .child(lines)
+            .pb(strip)
+            .child(Scrollbar::new(vertical, excerpt.scroll.clone()).render(theme))
+            .when(strip > px(0.0), |area| {
+                let bar = Scrollbar::horizontal(horizontal, excerpt.scroll.clone());
+                area.child(
+                    div()
+                        .absolute()
+                        .left(left)
+                        .right(strip)
+                        .bottom_0()
+                        .h(strip)
+                        .child(bar.render(theme)),
+                )
+            })
     }
 }
