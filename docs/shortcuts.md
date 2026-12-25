@@ -437,7 +437,8 @@ section's files and open each file in the diff. Keyboard focus stays in the list
 
 When `S`, `U`, the gutter buttons, a diff menu or Discard leaves the open file
 with no changes in its list, the diff opens the next file in that list, or the
-previous one at the end. Global Settings → Change tracking → "Automatically open the
+previous one at the end. A conflict that was resolved and staged leads to the
+next file with conflicts first. Global Settings → Change tracking → "Automatically open the
 next file when the current one has no changes left" turns this off; the diff
 then stays on the file, or closes if you discarded the whole file. `Space` and
 the Stage/Unstage button move to the next file either way.

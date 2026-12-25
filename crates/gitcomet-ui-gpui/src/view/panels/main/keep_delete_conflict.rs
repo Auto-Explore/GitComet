@@ -126,20 +126,7 @@ impl DiffRenderer {
                 .style(components::ButtonStyle::Filled)
                 .disabled_when(!keep_available, "The file content to keep is unavailable.")
                 .on_click(theme, cx, move |this, _e, _w, cx| {
-                    if focused_mergetool {
-                        this.focused_mergetool_write_side_and_exit(
-                            repo_id,
-                            &keep_path,
-                            keep_column,
-                            cx,
-                        );
-                        return;
-                    }
-                    this.store.dispatch(Msg::CheckoutConflictSide {
-                        repo_id,
-                        path: keep_path.clone(),
-                        side: spec.keep_side,
-                    });
+                    this.take_whole_version(repo_id, keep_path.clone(), keep_column, cx);
                 }),
             )
             .child(
@@ -153,14 +140,7 @@ impl DiffRenderer {
                 )
                 .style(components::ButtonStyle::Outlined)
                 .on_click(theme, cx, move |this, _e, _w, cx| {
-                    if focused_mergetool {
-                        this.focused_mergetool_delete_and_exit(repo_id, &delete_path, cx);
-                        return;
-                    }
-                    this.store.dispatch(Msg::AcceptConflictDeletion {
-                        repo_id,
-                        path: delete_path.clone(),
-                    });
+                    this.accept_deletion(repo_id, delete_path.clone(), cx);
                 }),
             )
             .when(show_external_mergetool_actions(self.view_mode), |d| {

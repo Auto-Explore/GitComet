@@ -70,8 +70,10 @@ The settings cog has the options of the diff viewer under the same names, from c
 | Button | Effect |
 | --- | --- |
 | **Save** | Writes the file at any time. Open conflicts are written with conflict markers, never as their base text. |
-| **Save & stage** | Writes and stages the file once no conflict is left. |
+| **Save & stage** | Writes and stages the file once no conflict is left, and opens the next file with conflicts. |
 | **Save & close**, **Save & next** | The same in the window of `git mergetool`, which then closes or goes on to the next file. |
+
+After the last conflict, **Save & stage** opens another changed file, or closes the diff. It stays on the file when **Global Settings → Change tracking → Automatically open the next file when the current one has no changes left** is off.
 
 `Ctrl-S`/`Cmd-S` does the furthest of these that the merge is ready for. Choosing another file keeps an unsaved merge with its decisions and undo steps. **Reset conflict markers** opens every conflict again, and **Reload from disk…** reads the file anew.
 

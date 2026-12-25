@@ -1,5 +1,4 @@
 use super::*;
-use gitcomet_core::services::ConflictSide;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct DecisionRestoreAvailability {
@@ -80,14 +79,7 @@ impl DiffRenderer {
                 )
                 .style(components::ButtonStyle::Filled)
                 .on_click(theme, cx, move |this, _e, _w, cx| {
-                    if focused_mergetool {
-                        this.focused_mergetool_delete_and_exit(repo_id, &accept_path, cx);
-                        return;
-                    }
-                    this.store.dispatch(Msg::AcceptConflictDeletion {
-                        repo_id,
-                        path: accept_path.clone(),
-                    });
+                    this.accept_deletion(repo_id, accept_path.clone(), cx);
                 }),
             )
             .when(restore.has_ours, |d| {
@@ -103,20 +95,7 @@ impl DiffRenderer {
                     )
                     .style(components::ButtonStyle::Outlined)
                     .on_click(theme, cx, move |this, _e, _w, cx| {
-                        if focused_mergetool {
-                            this.focused_mergetool_write_side_and_exit(
-                                repo_id,
-                                &p,
-                                ThreeWayColumn::Ours,
-                                cx,
-                            );
-                            return;
-                        }
-                        this.store.dispatch(Msg::CheckoutConflictSide {
-                            repo_id,
-                            path: p.clone(),
-                            side: ConflictSide::Ours,
-                        });
+                        this.take_whole_version(repo_id, p.clone(), ThreeWayColumn::Ours, cx);
                     }),
                 )
             })
@@ -133,20 +112,7 @@ impl DiffRenderer {
                     )
                     .style(components::ButtonStyle::Outlined)
                     .on_click(theme, cx, move |this, _e, _w, cx| {
-                        if focused_mergetool {
-                            this.focused_mergetool_write_side_and_exit(
-                                repo_id,
-                                &p,
-                                ThreeWayColumn::Theirs,
-                                cx,
-                            );
-                            return;
-                        }
-                        this.store.dispatch(Msg::CheckoutConflictSide {
-                            repo_id,
-                            path: p.clone(),
-                            side: ConflictSide::Theirs,
-                        });
+                        this.take_whole_version(repo_id, p.clone(), ThreeWayColumn::Theirs, cx);
                     }),
                 )
             })
@@ -163,19 +129,7 @@ impl DiffRenderer {
                     )
                     .style(components::ButtonStyle::Outlined)
                     .on_click(theme, cx, move |this, _e, _w, cx| {
-                        if focused_mergetool {
-                            this.focused_mergetool_write_side_and_exit(
-                                repo_id,
-                                &p,
-                                ThreeWayColumn::Base,
-                                cx,
-                            );
-                            return;
-                        }
-                        this.store.dispatch(Msg::CheckoutConflictBase {
-                            repo_id,
-                            path: p.clone(),
-                        });
+                        this.take_whole_version(repo_id, p.clone(), ThreeWayColumn::Base, cx);
                     }),
                 )
             })

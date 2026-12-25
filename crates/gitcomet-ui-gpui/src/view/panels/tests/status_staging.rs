@@ -11,6 +11,7 @@ mod line_keys;
 mod long_conflicts;
 mod marker_handoff;
 mod next_file_advance;
+mod resolved_conflicts;
 mod save_receipts;
 use fixture::{clean_repository_template, restore_repository};
 

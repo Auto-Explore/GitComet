@@ -15,6 +15,7 @@ use super::*;
 use crate::view::panes::diff::services::DiffCommand;
 use gitcomet_core::conflict_session::ConflictResolverStrategy;
 use gitcomet_core::domain::FileConflictKind;
+use gitcomet_core::services::ConflictSide;
 use std::path::PathBuf;
 
 /// Header strip above a side's body in the binary / rendered-preview panels. Sits
@@ -40,6 +41,49 @@ impl DiffRenderer {
                 DiffCommand::Toast(components::ToastKind::Warning, message.into()),
                 cx,
             );
+        }
+    }
+
+    /// Take `version` for the whole file. The merge window writes it as the
+    /// result, and elsewhere Git checks it out and stages it.
+    pub(super) fn take_whole_version(
+        &mut self,
+        repo_id: RepoId,
+        path: PathBuf,
+        version: ThreeWayColumn,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.view_mode == GitCometViewMode::FocusedMergetool {
+            self.focused_mergetool_write_side_and_exit(repo_id, &path, version, cx);
+            return;
+        }
+        let side = match version {
+            ThreeWayColumn::Base => None,
+            ThreeWayColumn::Ours => Some(ConflictSide::Ours),
+            ThreeWayColumn::Theirs => Some(ConflictSide::Theirs),
+        };
+        let msg = match side {
+            Some(side) => Msg::CheckoutConflictSide {
+                repo_id,
+                path,
+                side,
+            },
+            None => Msg::CheckoutConflictBase { repo_id, path },
+        };
+        self.dispatch_open_file_change(msg, cx);
+    }
+
+    /// Delete the file, as at least one side did.
+    pub(super) fn accept_deletion(
+        &mut self,
+        repo_id: RepoId,
+        path: PathBuf,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.view_mode == GitCometViewMode::FocusedMergetool {
+            self.focused_mergetool_delete_and_exit(repo_id, &path, cx);
+        } else {
+            self.dispatch_open_file_change(Msg::AcceptConflictDeletion { repo_id, path }, cx);
         }
     }
 

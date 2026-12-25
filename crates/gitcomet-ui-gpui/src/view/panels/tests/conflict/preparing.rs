@@ -113,10 +113,9 @@ fn the_conflicts_of_a_long_file_come_before_its_sides(cx: &mut TestAppContext) {
     assert!(!opened.is_modified());
     assert!(!opened.is_shown(COMPARING) && opened.is_shown(APPLIED));
     assert_eq!(opened.preparing(), None);
-    // The keyboard was in the merge before it.
-    opened.cx.simulate_input("typed ");
-    opened.draw();
-    assert_eq!(opened.told().unwrap()[0], "typed base one");
+    // The keyboard was in the text of the merge before it.
+    opened.keys("down b");
+    assert_eq!(opened.told().unwrap()[2], "local two");
 }
 
 /// A short file does not flicker.

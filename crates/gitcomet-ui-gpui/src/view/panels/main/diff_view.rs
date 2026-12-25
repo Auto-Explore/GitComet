@@ -1520,6 +1520,7 @@ impl DiffRenderer {
     }
 
     fn prepare_diff_frame(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        self.leave_gone_merge(window, cx);
         self.diff_text_layout_cache_epoch = self.diff_text_layout_cache_epoch.wrapping_add(1);
         self.finish_marker_frame();
         self.prune_diff_text_layout_cache();

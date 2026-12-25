@@ -324,14 +324,15 @@ impl DiffRenderer {
             format: self.conflict_output_text_format(),
         }));
         let (completion, completed) = smol::channel::bounded(1);
-        self.store.dispatch(Msg::SaveWorktreeFile {
+        let save = Msg::SaveWorktreeFile {
             repo_id,
             path: path.clone(),
             contents,
             expected_contents,
             stage,
             completion: Some(completion),
-        });
+        };
+        self.dispatch_open_file_change(save, cx);
         cx.notify();
         cx.spawn(async move |view, cx| {
             let receipt = receive_save(completed, root, path, bytes).await;
@@ -406,6 +407,11 @@ impl DiffRenderer {
             }
             if written && !is_staged {
                 self.request_sides_after_save();
+            }
+            if is_staged && !self.conflict_edits.modified {
+                self.advance_after_resolution(cx);
+            } else {
+                self.next_file_advance = None;
             }
         } else if let Some(index) = self
             .conflict_edits

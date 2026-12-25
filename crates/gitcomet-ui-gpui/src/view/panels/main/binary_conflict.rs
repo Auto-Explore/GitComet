@@ -1,5 +1,4 @@
 use super::*;
-use gitcomet_core::services::ConflictSide;
 
 /// Same units as the binary diff placeholder and the large-file card.
 fn side_size_label(size: Option<usize>) -> SharedString {
@@ -16,7 +15,7 @@ fn why_a_side_is_picked(
     if file.current_is_unreadable() {
         (
             "Choose a file version",
-            "This working tree entry cannot be edited as text. Choose a version from Git.",
+            "This working tree entry cannot be edited as text. Choose one of the versions.",
         )
     } else if conflict_file_is_binary(file) {
         (
@@ -26,7 +25,7 @@ fn why_a_side_is_picked(
     } else {
         (
             "Choose a file version",
-            "Git did not merge this file, and it is too long to merge it here. Choose a version from Git.",
+            "This file is not merged yet, and it is too long to merge it here. Choose one of the versions.",
         )
     }
 }
@@ -159,19 +158,7 @@ impl DiffRenderer {
                 .style(components::ButtonStyle::Outlined)
                 .disabled_when(!has_base, "No base version is available.")
                 .on_click(theme, cx, move |this, _e, _w, cx| {
-                    if focused_mergetool {
-                        this.focused_mergetool_write_side_and_exit(
-                            repo_id,
-                            &base_path,
-                            ThreeWayColumn::Base,
-                            cx,
-                        );
-                        return;
-                    }
-                    this.store.dispatch(Msg::CheckoutConflictBase {
-                        repo_id,
-                        path: base_path.clone(),
-                    });
+                    this.take_whole_version(repo_id, base_path.clone(), ThreeWayColumn::Base, cx);
                 }),
             )
             .child(
@@ -186,20 +173,7 @@ impl DiffRenderer {
                 .style(components::ButtonStyle::Outlined)
                 .disabled_when(!has_ours, "No local version is available.")
                 .on_click(theme, cx, move |this, _e, _w, cx| {
-                    if focused_mergetool {
-                        this.focused_mergetool_write_side_and_exit(
-                            repo_id,
-                            &ours_path,
-                            ThreeWayColumn::Ours,
-                            cx,
-                        );
-                        return;
-                    }
-                    this.store.dispatch(Msg::CheckoutConflictSide {
-                        repo_id,
-                        path: ours_path.clone(),
-                        side: ConflictSide::Ours,
-                    });
+                    this.take_whole_version(repo_id, ours_path.clone(), ThreeWayColumn::Ours, cx);
                 }),
             )
             .child(
@@ -214,20 +188,12 @@ impl DiffRenderer {
                 .style(components::ButtonStyle::Outlined)
                 .disabled_when(!has_theirs, "No incoming version is available.")
                 .on_click(theme, cx, move |this, _e, _w, cx| {
-                    if focused_mergetool {
-                        this.focused_mergetool_write_side_and_exit(
-                            repo_id,
-                            &theirs_path,
-                            ThreeWayColumn::Theirs,
-                            cx,
-                        );
-                        return;
-                    }
-                    this.store.dispatch(Msg::CheckoutConflictSide {
+                    this.take_whole_version(
                         repo_id,
-                        path: theirs_path.clone(),
-                        side: ConflictSide::Theirs,
-                    });
+                        theirs_path.clone(),
+                        ThreeWayColumn::Theirs,
+                        cx,
+                    );
                 }),
             )
             .when(show_external_mergetool_actions(self.view_mode), |d| {

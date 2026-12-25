@@ -253,6 +253,8 @@ pub(in crate::view) enum OpenFileChange {
     Part,
     /// The whole file: the reducer closes its diff.
     WholeFile,
+    /// Its conflict, which is resolved and staged: the diff stays on the file.
+    Resolution,
 }
 
 /// Armed by Stage, Unstage or Discard on the open working-tree file. Decided
@@ -264,8 +266,9 @@ pub(in crate::view) struct NextFileAdvance {
     pub(in crate::view) path: std::path::PathBuf,
     pub(in crate::view) area: DiffArea,
     pub(in crate::view) change: OpenFileChange,
-    /// The file's neighbour in its list when the action ran.
-    pub(in crate::view) next: std::path::PathBuf,
+    /// The file's neighbour in its list when the action ran. `None` after a
+    /// [`OpenFileChange::Resolution`] of the only file, whose diff closes.
+    pub(in crate::view) next: Option<std::path::PathBuf>,
     pub(in crate::view) section: StatusSection,
     /// `ops_rev` before the action began; its start and finish move it.
     pub(in crate::view) ops_rev: u64,
@@ -1049,8 +1052,7 @@ pub(crate) struct DiffRenderer {
         super::super::conflict_edits::ConflictEditSession,
     /// Its merge, when the conflict is about its text.
     pub(in crate::view) merge: Option<super::super::conflict_actions::ShownMerge>,
-    /// The editors of the merge that was drawn last. The next one takes the
-    /// keyboard over from them.
+    /// The editors of the merge that was drawn last.
     pub(in crate::view::panes::diff) merge_focus: Vec<gpui::FocusHandle>,
 
     // History view, scroll handles, and gutter geometry.

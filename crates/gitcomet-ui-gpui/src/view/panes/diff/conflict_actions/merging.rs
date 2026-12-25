@@ -160,8 +160,28 @@ impl DiffRenderer {
         cx.notify();
     }
 
-    /// The merge on screen, following the settings and the window's size. It
-    /// has the keyboard if the merge before it had.
+    /// Give the keyboard to the pane when it was in a merge that is gone. The
+    /// keys then work for what took its place, and are not typed at the top of
+    /// a text that nobody has read yet.
+    pub(in crate::view) fn leave_gone_merge(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let editors = self.merge_view().map(|view| {
+            let view = view.read(cx);
+            Pane::ALL.map(|pane| view.input(pane).read(cx).focus_handle())
+        });
+        let editors = editors.into_iter().flatten().collect();
+        let before = std::mem::replace(&mut self.merge_focus, editors);
+        let is_gone =
+            |editor: &FocusHandle| editor.is_focused(window) && !self.merge_focus.contains(editor);
+        if before.iter().any(is_gone) {
+            window.focus(&self.diff_panel_focus_handle, cx);
+        }
+    }
+
+    /// The merge on screen, following the settings and the window's size.
     pub(in crate::view) fn prepare_merge(
         &mut self,
         window: &mut Window,
@@ -188,22 +208,13 @@ impl DiffRenderer {
         };
         let names = self.merge_side_names(cx);
         let blames = MergeSide::ALL.map(|side| (side, self.blame_of_side(side)));
-        let handles: Vec<FocusHandle> = view.update(cx, |view, cx| {
+        view.update(cx, |view, cx| {
             view.show_as(display, cx);
             view.set_names(names, cx);
             for (side, lines) in blames {
                 view.set_blame(side, lines, cx);
             }
-            let handle = |pane: &Pane| view.input(*pane).read(cx).focus_handle();
-            Pane::ALL.iter().map(handle).collect()
         });
-        let before = std::mem::replace(&mut self.merge_focus, handles);
-        let focused = before.iter().position(|handle| handle.is_focused(window));
-        if let Some(handle) = focused.and_then(|pane| self.merge_focus.get(pane))
-            && !handle.is_focused(window)
-        {
-            window.focus(handle, cx);
-        }
         self.show_merge_search(window, cx);
         Some(view)
     }

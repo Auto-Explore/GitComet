@@ -158,13 +158,9 @@ fn unsaved_work_is_back_with_its_undo_steps_when_the_file_is_opened_again(cx: &m
         [0, 1],
         "another file, another merge"
     );
-    // The keyboard is in the merge that took its place.
-    opened.cx.simulate_input("typed ");
-    opened.draw();
-    assert_eq!(
-        opened.progress().result,
-        "typed base one\nmiddle\nbase two\n"
-    );
+    // Keys are about its conflicts, and not text for the top of the file.
+    opened.keys("down b");
+    assert_eq!(opened.progress().result, "base one\nmiddle\nlocal two\n");
 
     opened.load(|repo| {
         set_test_conflict_status(repo, &file.path, DiffArea::Unstaged);
