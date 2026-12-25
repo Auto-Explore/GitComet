@@ -89,3 +89,81 @@ fn in_one_column_the_list_can_use_one_side_everywhere(cx: &mut TestAppContext) {
     opened.click("merge_conflicts_left");
     assert_eq!(opened.cx.debug_bounds(button), None, "nothing is left");
 }
+
+/// What the header of a merge can have, beside the title.
+const HEADER: [&str; 13] = [
+    "merge_conflicts_left",
+    "merge_changes_applied",
+    "merge_simple",
+    "merge_simple_menu",
+    "merge_show_base",
+    "merge_layout",
+    "markdown_diff_view_toggle",
+    "conflict_prev",
+    "conflict_next",
+    "diff_search_toggle",
+    "mergetool_settings_menu",
+    "diff_close",
+    "diff_title_text",
+];
+
+#[gpui::test]
+fn the_header_has_room_for_what_it_shows(cx: &mut TestAppContext) {
+    // Each side changed another word, so "Merge simple" is there too.
+    let lines = [
+        ("fetch(url, 3)", "fetch(link, 3)", "fetch(url, 5)"),
+        ("one", "one", "one"),
+        ("two", "two", "two"),
+        ("three", "three", "three"),
+        ("old", "new", "old"),
+    ];
+    let mut opened = Opened::new(cx, &Conflicted::from_lines("a.txt", lines));
+    for path in ["a.txt", "a.md"] {
+        let file = Conflicted::from_lines(path, lines);
+        opened.load(|repo| {
+            set_test_conflict_status(repo, &file.path, DiffArea::Unstaged);
+            file.load_into(repo);
+        });
+        let mut before = 0;
+        for width in (740..2400).step_by(40) {
+            opened.resize(width as f32);
+            let header = opened.cx.debug_bounds("diff_file_header").unwrap();
+            let mut shown: Vec<_> = HEADER
+                .into_iter()
+                .filter_map(|id| Some((id, opened.cx.debug_bounds(id)?)))
+                .collect();
+            for (id, bounds) in &shown {
+                let is_inside = header.contains(&bounds.origin)
+                    && header.right() >= bounds.right()
+                    && header.bottom() >= bounds.bottom();
+                assert!(
+                    is_inside,
+                    "{path}, {width}: {id} at {bounds:?} in {header:?}"
+                );
+            }
+            shown.sort_by_key(|(_, bounds)| {
+                let is_below = bounds.center().y > header.top() + px(38.0);
+                (is_below, bounds.left())
+            });
+            for pair in shown.windows(2) {
+                let [(one, left), (other, right)] = pair else {
+                    unreachable!("two of them");
+                };
+                let in_one_row = (left.center().y - right.center().y).abs() < px(10.0);
+                assert!(
+                    !in_one_row || left.right() <= right.left() + px(0.5),
+                    "{path}, {width}: {one} at {left:?}, {other} at {right:?}"
+                );
+            }
+            // One row has less room for the counts than two.
+            shown.retain(|(id, _)| *id != "merge_changes_applied");
+            let is_more = shown.len() >= before;
+            assert!(is_more, "{path}, {width}: something went");
+            before = shown.len();
+        }
+        let applied = opened.cx.debug_bounds("merge_changes_applied");
+        assert!(applied.is_some());
+        let without_previews = usize::from(path == "a.txt");
+        assert_eq!(before, HEADER.len() - 1 - without_previews);
+    }
+}

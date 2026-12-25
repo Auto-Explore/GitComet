@@ -38,7 +38,7 @@ fn entries(items: &[ContextMenuItem]) -> Vec<(&str, bool, Option<&ContextMenuAct
 }
 
 fn checked(document: &MergeDocument, index: usize) -> Vec<String> {
-    let items = decisions(document, index).expect("the change is there");
+    let items = decisions(document, index, None).expect("the change is there");
     let checked = entries(&items).into_iter().filter(|entry| entry.1);
     checked.map(|(label, ..)| label.to_string()).collect()
 }
@@ -55,7 +55,7 @@ fn decide(document: &mut MergeDocument, text: &mut String, index: usize, action:
 fn a_conflict_checks_what_was_used_for_it() {
     let (mut document, mut text) = merge(Some("zero\nsame\nbase\nend\n"));
     let conflict = document.next_open_conflict(None).expect("one conflict");
-    let items = decisions(&document, conflict).unwrap();
+    let items = decisions(&document, conflict, None).unwrap();
     assert!(
         matches!(&items[0], ContextMenuItem::Header(title) if title.as_ref() == "Conflict 1 of 1")
     );
@@ -66,6 +66,7 @@ fn a_conflict_checks_what_was_used_for_it() {
             "Use Base",
             "Use Local",
             "Use Remote",
+            "Merge both edits",
             "Use both, Local first",
             "Use both, Remote first",
             "Unresolve"
@@ -100,7 +101,7 @@ fn a_conflict_checks_what_was_used_for_it() {
 #[test]
 fn a_change_of_one_side_checks_every_entry_that_says_the_same() {
     let (mut document, mut text) = merge(Some("zero\nsame\nbase\nend\n"));
-    let items = decisions(&document, 0).unwrap();
+    let items = decisions(&document, 0, None).unwrap();
     assert!(
         matches!(&items[0], ContextMenuItem::Header(title) if title.as_ref() == "Change 1 of 2")
     );
@@ -115,16 +116,37 @@ fn a_change_of_one_side_checks_every_entry_that_says_the_same() {
 }
 
 #[test]
+fn both_edits_can_be_merged_when_they_allow_it() {
+    let (mut document, mut text) = merge(Some("zero\nsame\nbase\nend\n"));
+    let conflict = document.next_open_conflict(None).expect("a conflict");
+    let merged = MergeAction::Write {
+        text: "both\n".to_string(),
+        rule: Some(gitcomet_core::conflict_session::AutosolveRule::WordsMerged),
+    };
+    let entry = "Merge both edits";
+    let checked = |document: &MergeDocument| {
+        let items = decisions(document, conflict, Some(&merged)).unwrap();
+        let entries = entries(&items);
+        let own = entries.into_iter().find(|(label, ..)| *label == entry);
+        own.map(|(_, is_checked, action)| (is_checked, action.is_some()))
+    };
+    assert_eq!(checked(&document), Some((false, true)));
+    decide(&mut document, &mut text, conflict, merged.clone());
+    assert_eq!(text, "changed\nsame\nboth\nend\n");
+    assert_eq!(checked(&document), Some((true, true)));
+}
+
+#[test]
 fn what_cannot_be_done_is_off() {
     let (document, _) = merge(None);
     let conflict = document.next_open_conflict(None).expect("a conflict");
-    let items = decisions(&document, conflict).unwrap();
+    let items = decisions(&document, conflict, None).unwrap();
     let off: Vec<_> = entries(&items)
         .into_iter()
         .filter(|entry| entry.2.is_none())
         .map(|entry| entry.0)
         .collect();
-    assert_eq!(off, ["Use Base", "Unresolve"]);
+    assert_eq!(off, ["Use Base", "Merge both edits", "Unresolve"]);
 
     let labels = |items: &[ContextMenuItem]| {
         let is_on = |entry: &(&str, bool, Option<&ContextMenuAction>)| entry.2.is_some();

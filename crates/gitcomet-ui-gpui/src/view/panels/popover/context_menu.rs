@@ -37,6 +37,7 @@ mod large_file;
 mod local_file_link;
 mod merge;
 mod merge_layout;
+mod merge_simple;
 mod mergetool_settings;
 mod navigation;
 mod previous_commit_messages;

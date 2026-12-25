@@ -1650,7 +1650,12 @@ impl DiffRenderer {
     ) -> (gpui::Div, Pixels) {
         let fits = |width| self.main_pane_content_width() >= scale.px(width);
         let change_navigation = change_navigation.filter(|_| fits(320.));
-        let center_arrows = change_navigation.is_some() && fits(1150.);
+        let can_center = if self.merge_view().is_some() {
+            self.merge_header_room(scale).centers_arrows
+        } else {
+            fits(1150.)
+        };
+        let center_arrows = change_navigation.is_some() && can_center;
         let tight = change_navigation.is_some() || modes.is_some();
         let row_height = components::content_header_height(scale);
         let height = if modes.is_some() {
@@ -1915,7 +1920,11 @@ impl DiffRenderer {
         let is_file_editor = surface.file_editor;
         let scale =
             ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics);
-        let compact = self.main_pane_content_width() < scale.px(700.);
+        let in_two_rows = if self.merge_view().is_some() {
+            self.merge_header_room(scale).in_two_rows
+        } else {
+            self.main_pane_content_width() < scale.px(700.)
+        };
         let mut controls = div().flex().items_center().gap_1();
         let mut change_navigation = None;
         if self.diff_header_shows_content() {
@@ -1974,7 +1983,7 @@ impl DiffRenderer {
             );
         }
 
-        let (modes, controls) = if compact && change_navigation.is_some() {
+        let (modes, controls) = if in_two_rows && change_navigation.is_some() {
             (Some(controls), div().flex().items_center())
         } else {
             (None, controls)

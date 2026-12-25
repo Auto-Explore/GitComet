@@ -14,6 +14,7 @@ mod conflict_list;
 mod layout;
 mod loading;
 mod marker_map;
+mod merge_simple;
 mod previews;
 mod searching;
 

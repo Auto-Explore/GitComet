@@ -163,6 +163,15 @@ impl SubmoduleLeaveBehindPrompt {
     }
 }
 
+/// A menu that a button in the header of a merge opens.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MergeHeaderMenu {
+    /// The ways to arrange the texts.
+    Layout,
+    /// The rules that resolve simple conflicts.
+    Simple,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum PopoverKind {
     /// A dialog an extension opened; its content lives on the popover host.
@@ -412,8 +421,7 @@ pub(crate) enum PopoverKind {
     },
     DiffMenu,
     MergetoolSettingsMenu,
-    /// The ways to arrange the texts of a merge.
-    MergeLayoutMenu,
+    MergeHeaderMenu(MergeHeaderMenu),
     DiffHunkMenu {
         repo_id: RepoId,
         src_ix: usize,

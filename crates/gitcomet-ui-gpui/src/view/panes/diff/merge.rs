@@ -26,6 +26,7 @@ mod render;
 mod scroll_map;
 mod scrolling;
 mod search;
+mod simple;
 mod syntax;
 #[cfg(test)]
 mod tests;
@@ -63,6 +64,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use scroll_map::PANES;
 use scrolling::Scrolling;
 pub(in crate::view) use search::{MergeMatch, MergeTexts};
+use simple::BOTH_EDITS;
+use simple::Simple;
+pub(in crate::view) use simple::{MERGE_SIMPLE, SimpleCounts, merge_simple_label};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -165,6 +169,8 @@ pub(in crate::view) struct MergeView {
     excerpts: FxHashMap<(usize, MergeInput), Excerpt>,
     /// Texts of cards that are closed now, one of which may have the keyboard.
     left_focus: Vec<FocusHandle>,
+    /// The conflicts that need no choice between the sides.
+    simple: Simple,
     scrolling: Scrolling,
     search: search::ShownSearch,
     placement: Placement,
@@ -209,6 +215,7 @@ impl MergeView {
             toggled_bases: FxHashSet::default(),
             excerpts: FxHashMap::default(),
             left_focus: Vec::new(),
+            simple: Simple::default(),
             scrolling: Scrolling::default(),
             search: Default::default(),
             placement: Placement::default(),
@@ -331,6 +338,7 @@ impl MergeView {
             return self.replace(document, result, self.language, cx);
         }
         self.document = Some(document);
+        self.find_simple(cx);
         let edited = self.input(Pane::Result).clone().update(cx, |input, cx| {
             let text = input.text().to_string();
             let (mut prefix, mut suffix) = common_affix_len(text.as_bytes(), result.as_bytes());
@@ -398,6 +406,7 @@ impl MergeView {
         let focus = |excerpt: Excerpt| excerpt.input.read(cx).focus_handle();
         self.left_focus.extend(excerpts.into_values().map(focus));
         self.document = Some(document);
+        self.find_simple(cx);
         self.language = language;
         self.put_caret_at_selected(cx);
         self.record_state(cx);

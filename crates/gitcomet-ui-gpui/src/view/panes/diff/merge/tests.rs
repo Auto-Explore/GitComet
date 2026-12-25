@@ -15,6 +15,7 @@ mod outline;
 mod reopening;
 mod scrolling;
 mod searching;
+mod simple;
 
 const LOCAL: MergeSide = MergeSide::Local;
 const REMOTE: MergeSide = MergeSide::Remote;
@@ -184,6 +185,23 @@ impl<'a> Merging<'a> {
             let left = view.panes[pane.index()].scroll.bounds().left();
             point(left + px(4.0), view.window_y(pane, y))
         })
+    }
+
+    /// Put the caret of the result into a line.
+    fn click_line(&mut self, line: usize) {
+        let at = self.line(Pane::Result, line);
+        self.cx.simulate_click(at, Modifiers::default());
+        self.draw();
+    }
+
+    fn selected(&mut self) -> Option<usize> {
+        self.read(|view, _| view.selected())
+    }
+
+    /// What is said about something that the pointer rests on.
+    fn tooltip(&mut self, selector: &'static str) -> String {
+        let tooltip = crate::kit::test_support::hover_tooltip(self.cx, selector);
+        tooltip.expect("a tooltip").to_string()
     }
 
     fn wheel(&mut self, at: Point<Pixels>, lines: f32) {

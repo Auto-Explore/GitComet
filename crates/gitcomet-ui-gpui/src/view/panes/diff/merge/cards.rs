@@ -8,7 +8,7 @@ use super::outline::change_name;
 use super::paint::{LINE_WIDTH, Numbers};
 use super::render::map_width;
 use super::tones::Tone;
-use super::{MergeEvent, MergeView, NO_BASE, Pane};
+use super::{BOTH_EDITS, MergeEvent, MergeView, NO_BASE, Pane};
 use crate::ui_scale::UiScale;
 use crate::view::components::{Button, ButtonStyle, Scrollbar};
 use crate::view::conflict_resolver::document::{
@@ -463,12 +463,22 @@ impl MergeView {
                 decision.side(side) == SideState::Open && !change.lines(side.into()).is_empty()
             });
         let both = has_both.then(|| {
-            button(format!("merge_take_both_{index}"), "Use both")
-                .tooltip("Use Local with Remote below it")
-                .on_click(theme, cx, move |this, _, _, cx| {
-                    let first = MergeSide::Local;
-                    this.pick(index, MergeAction::TakeBoth { first }, cx);
-                })
+            let id = format!("merge_take_both_{index}");
+            let (button, action) = match self.both_edits(index) {
+                Some(merged) => (
+                    button(id, "Merge both edits").tooltip(BOTH_EDITS),
+                    merged.clone(),
+                ),
+                None => (
+                    button(id, "Use both").tooltip("Use Local with Remote below it"),
+                    MergeAction::TakeBoth {
+                        first: MergeSide::Local,
+                    },
+                ),
+            };
+            button.on_click(theme, cx, move |this, _, _, cx| {
+                this.pick(index, action.clone(), cx);
+            })
         });
         let shows_base = self.card_shows_base(index);
         let icon = svg_icon(

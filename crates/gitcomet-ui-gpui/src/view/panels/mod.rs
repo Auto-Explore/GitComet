@@ -61,6 +61,8 @@ pub(in crate::view) enum MergeMenuAction {
         text: String,
     },
     Paste,
+    /// Resolve every conflict that a rule can.
+    MergeSimple(conflict_resolver::document::SimpleRule),
     /// Open every conflict again.
     Restart,
     /// Ask whether to drop the merge for what the file says.

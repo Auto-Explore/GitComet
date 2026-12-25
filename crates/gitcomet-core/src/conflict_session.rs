@@ -440,6 +440,11 @@ pub enum AutosolveRule {
     SubchunkFullyMerged,
     /// History-aware mode: entries in a history/changelog section were merged.
     HistoryMerged,
+    /// The edits of both sides were combined, since they are about different
+    /// words. Only runs when somebody asks for it.
+    WordsMerged,
+    /// Both sides added entries to a list. Only runs when somebody asks for it.
+    ListsMerged,
 }
 
 impl AutosolveRule {
@@ -456,6 +461,8 @@ impl AutosolveRule {
             AutosolveRule::RegexOnlyOursChanged => "regex-normalized: only ours changed from base",
             AutosolveRule::SubchunkFullyMerged => "line-level subchunk merge",
             AutosolveRule::HistoryMerged => "history/changelog section merge",
+            AutosolveRule::WordsMerged => "both sides changed different words",
+            AutosolveRule::ListsMerged => "both sides added entries to a list",
         }
     }
 
@@ -469,7 +476,9 @@ impl AutosolveRule {
             | AutosolveRule::RegexEquivalentSides
             | AutosolveRule::RegexOnlyTheirsChanged
             | AutosolveRule::RegexOnlyOursChanged
-            | AutosolveRule::SubchunkFullyMerged => AutosolveConfidence::Medium,
+            | AutosolveRule::SubchunkFullyMerged
+            | AutosolveRule::WordsMerged
+            | AutosolveRule::ListsMerged => AutosolveConfidence::Medium,
             AutosolveRule::HistoryMerged => AutosolveConfidence::Low,
         }
     }

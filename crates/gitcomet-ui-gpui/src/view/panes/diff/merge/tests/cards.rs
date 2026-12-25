@@ -32,16 +32,6 @@ impl Merging<'_> {
         })
     }
 
-    fn click_line(&mut self, line: usize) {
-        let at = self.line(Pane::Result, line);
-        self.cx.simulate_click(at, Modifiers::default());
-        self.draw();
-    }
-
-    fn selected(&mut self) -> Option<usize> {
-        self.read(|view, _| view.selected())
-    }
-
     /// Bring a change into view.
     fn show(&mut self, change: usize) {
         self.update(|view, cx| view.show_change(change, cx));

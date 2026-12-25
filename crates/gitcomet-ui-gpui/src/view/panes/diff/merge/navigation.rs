@@ -145,16 +145,22 @@ impl MergeView {
         }
         cx.notify();
         if was_open && !is_open(self) && self.advances() {
-            let next = self.document.as_ref().and_then(|document| {
-                document
-                    .next_open_conflict(Some(index))
-                    .or_else(|| document.next_open_conflict(None))
-            });
-            if let Some(next) = next {
-                self.show_change(next, cx);
-            }
+            self.show_next_open(cx);
         }
         is_done
+    }
+
+    /// Go to the nearest open conflict below the selected change, or else to the
+    /// first one.
+    pub(super) fn show_next_open(&mut self, cx: &mut Context<Self>) {
+        let next = self.document.as_ref().and_then(|document| {
+            document
+                .next_open_conflict(self.selected)
+                .or_else(|| document.next_open_conflict(None))
+        });
+        if let Some(next) = next {
+            self.show_change(next, cx);
+        }
     }
 
     /// Use one side for every conflict that is left.

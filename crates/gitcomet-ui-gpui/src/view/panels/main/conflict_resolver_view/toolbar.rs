@@ -6,8 +6,8 @@ use crate::kit::interaction::{
     ControlActivation, ControlInteractionExt as _, InteractionState, InteractionStyle,
 };
 use crate::theme::{StatusColorSet, layer_over, with_alpha};
-use crate::view::conflict_resolver::document::MergeDocument;
-use crate::view::panes::diff::merge::{MergeStep, NO_BASE};
+use crate::view::conflict_resolver::document::{MergeDocument, SimpleRule};
+use crate::view::panes::diff::merge::{MERGE_SIMPLE, MergeStep, NO_BASE, merge_simple_label};
 use crate::view::preferences::patch::MergeSetting;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -51,6 +51,19 @@ fn conflict_count_tooltip(document: &MergeDocument) -> SharedString {
     }
 }
 
+/// What the header of a merge has room for.
+pub(in crate::view::panels) struct MergeHeaderRoom {
+    /// The name of the file and the arrows are in one row, everything else is
+    /// in another.
+    pub(in crate::view::panels) in_two_rows: bool,
+    /// "Merge simple", the layouts, and the counts in full.
+    pub(in crate::view::panels) details: bool,
+    /// How many changes needed no decision.
+    applied: bool,
+    /// The arrows can stand in the middle, with as much room on both sides.
+    pub(in crate::view::panels) centers_arrows: bool,
+}
+
 /// A count in the header.
 fn pill(
     id: &'static str,
@@ -83,14 +96,67 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Div {
         let counts = self.merge_counts(theme, scale, cx);
+        let simple = self.merge_simple_button(theme, scale, cx);
         let base = self.merge_base_toggle(theme, scale, cx);
         let layout = self.merge_layout_button(theme, scale, cx);
         let preview = self.conflict_preview_toggle(theme, cx);
         controls
             .children(counts)
+            .children(simple)
             .children(base)
             .children(layout)
             .children(preview)
+    }
+
+    /// Resolves the conflicts where each side changed other words. The menu
+    /// beside it has the rules for other simple conflicts.
+    fn merge_simple_button(
+        &self,
+        theme: AppTheme,
+        scale: crate::ui_scale::UiScale,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<gpui::Div> {
+        let merge = self.merge_view()?.clone();
+        let counts = merge.read(cx).simple_counts();
+        if self.is_conflict_rendered_preview_active()
+            || !self.merge_header_room(scale).details
+            || counts.iter().all(|&count| count == 0)
+        {
+            return None;
+        }
+        let words = counts[SimpleRule::Words as usize];
+        let color = theme.colors.foreground.secondary;
+        let main = components::Button::new("merge_simple", merge_simple_label(words))
+            .style(components::ButtonStyle::Transparent)
+            .start_slot(svg_icon("icons/git_merge.svg", color, scale.px(14.0)))
+            .disabled_when(
+                words == 0,
+                "The other rules are in the menu beside this button.",
+            )
+            .no_focus()
+            .tooltip(MERGE_SIMPLE);
+        let invoker = "merge_simple_menu";
+        let menu = components::Button::new(invoker, "")
+            .style(components::ButtonStyle::Transparent)
+            .start_slot(svg_icon("icons/chevron_down.svg", color, scale.px(10.0)))
+            .open(self.active_context_menu_invoker.as_deref() == Some(invoker))
+            .no_focus()
+            .tooltip("Other simple conflicts");
+        let button = components::SplitButton::action_menu(
+            main,
+            menu,
+            theme,
+            cx,
+            move |_, _, _, cx| {
+                merge.update(cx, |merge, cx| merge.merge_simple(SimpleRule::Words, cx));
+            },
+            move |this, _, bounds, window, cx| {
+                let menu = PopoverKind::MergeHeaderMenu(MergeHeaderMenu::Simple);
+                this.open_popover_for_bounds(menu.invoked_by(invoker.into()), bounds, window, cx);
+            },
+        );
+        let style = components::SplitButtonStyle::Borderless;
+        Some(button.style(style).render(theme, scale).flex_none())
     }
 
     /// Shows the base in a pane of its own, and hides it.
@@ -138,7 +204,7 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) -> Option<gpui::Stateful<gpui::Div>> {
         let view = self.merge_view()?;
-        if self.is_conflict_rendered_preview_active() || !self.has_room_for_details(scale) {
+        if self.is_conflict_rendered_preview_active() || !self.merge_header_room(scale).details {
             return None;
         }
         let icon = svg_icon(
@@ -154,15 +220,33 @@ impl DiffRenderer {
             .no_focus()
             .tooltip("Arrange the texts")
             .on_click(theme, cx, move |this, event, window, cx| {
-                let menu = PopoverKind::MergeLayoutMenu.invoked_by(invoker.into());
+                let menu = PopoverKind::MergeHeaderMenu(MergeHeaderMenu::Layout)
+                    .invoked_by(invoker.into());
                 this.open_popover_at(menu, event.position(), window, cx);
             });
         Some(button)
     }
 
-    /// Whether the header has room for more than what is left to do.
-    fn has_room_for_details(&self, scale: crate::ui_scale::UiScale) -> bool {
-        self.main_pane_content_width() >= scale.px(560.0)
+    /// What the header of a merge has room for. The menus and the list of
+    /// conflicts have the rest.
+    pub(in crate::view::panels) fn merge_header_room(
+        &self,
+        scale: crate::ui_scale::UiScale,
+    ) -> MergeHeaderRoom {
+        let previews = if self.conflict_preview_kind().is_some() {
+            120.0
+        } else {
+            0.0
+        };
+        let width = self.main_pane_content_width() - scale.px(previews);
+        let fits = |needed| width >= scale.px(needed);
+        let in_two_rows = !fits(760.0);
+        MergeHeaderRoom {
+            in_two_rows,
+            details: fits(500.0),
+            applied: fits(if in_two_rows { 640.0 } else { 900.0 }),
+            centers_arrows: fits(1520.0 + previews),
+        }
     }
 
     /// How many conflicts are left, and how many changes need no decision.
@@ -176,7 +260,7 @@ impl DiffRenderer {
         let conflicts = (document.conflict_count() > 0)
             .then(|| self.merge_conflict_count(document, theme, scale, cx));
         let applied = document.applied_change_count();
-        let applied = (applied > 0 && self.has_room_for_details(scale)).then(|| {
+        let applied = (applied > 0 && self.merge_header_room(scale).applied).then(|| {
             let plain = StatusColorSet {
                 foreground: theme.colors.foreground.secondary,
                 background: theme.colors.surface.canvas,
@@ -210,7 +294,7 @@ impl DiffRenderer {
     ) -> gpui::Div {
         let status = &theme.colors.status;
         let open = document.open_conflict_count();
-        let label = conflicts_left(open, !self.has_room_for_details(scale));
+        let label = conflicts_left(open, !self.merge_header_room(scale).details);
         let colors = if open == 0 {
             status.success
         } else {
@@ -314,6 +398,12 @@ impl DiffRenderer {
         )
     }
 
+    /// How the file of the merge can be rendered.
+    fn conflict_preview_kind(&self) -> Option<RenderedPreviewKind> {
+        let path = self.conflict_resolver.path.as_ref()?;
+        preview_path_rendered_kind(path).filter(|kind| *kind != RenderedPreviewKind::Diagram)
+    }
+
     /// Switches between the texts and how people read them, for a file that
     /// can be rendered.
     fn conflict_preview_toggle(
@@ -321,9 +411,7 @@ impl DiffRenderer {
         theme: AppTheme,
         cx: &mut gpui::Context<Self>,
     ) -> Option<gpui::Stateful<gpui::Div>> {
-        let path = self.conflict_resolver.path.as_ref()?;
-        let kind = preview_path_rendered_kind(path)
-            .filter(|kind| *kind != RenderedPreviewKind::Diagram)?;
+        let kind = self.conflict_preview_kind()?;
         let mode = match self.conflict_resolver.resolver_preview_mode {
             ConflictResolverPreviewMode::Text => RenderedPreviewMode::Source,
             ConflictResolverPreviewMode::Preview => RenderedPreviewMode::Rendered,

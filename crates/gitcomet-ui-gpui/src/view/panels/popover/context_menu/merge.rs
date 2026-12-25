@@ -15,7 +15,13 @@ pub(super) fn model(
 ) -> Option<ContextMenuModel> {
     match kind {
         PopoverKind::MergeMenu { pane, change } => change_menu(host, *pane, *change, cx),
-        PopoverKind::MergeLayoutMenu => Some(merge_layout::model(host.diff_renderer.read(cx))),
+        PopoverKind::MergeHeaderMenu(menu) => {
+            let pane = host.diff_renderer.read(cx);
+            Some(match menu {
+                MergeHeaderMenu::Layout => merge_layout::model(pane),
+                MergeHeaderMenu::Simple => merge_simple::model(pane, cx),
+            })
+        }
         PopoverKind::MergetoolSettingsMenu => Some(mergetool_settings::model(host, cx)),
         _ => None,
     }
@@ -30,7 +36,7 @@ fn change_menu(
     let view = host.diff_renderer.read(cx).merge_view()?.read(cx);
     let mut items = Vec::new();
     if let Some(change) = change
-        && let Some(decisions) = decisions(view.document()?, change)
+        && let Some(decisions) = decisions(view.document()?, change, view.both_edits(change))
     {
         items.extend(decisions);
         items.push(base_card_entry(view, change, cx));
@@ -40,8 +46,13 @@ fn change_menu(
     Some(ContextMenuModel::new(items))
 }
 
-/// What can be decided about a change, with a check on what was.
-fn decisions(document: &MergeDocument, index: usize) -> Option<Vec<ContextMenuItem>> {
+/// What can be decided about a change, with a check on what was. `both_edits`
+/// puts the edits of both sides together, when they allow it.
+fn decisions(
+    document: &MergeDocument,
+    index: usize,
+    both_edits: Option<&MergeAction>,
+) -> Option<Vec<ContextMenuItem>> {
     let (change, decision) = (document.change(index)?, document.decision(index)?);
     let title = change_name(document, index)?;
     // A text that was typed is none of these.
@@ -111,7 +122,25 @@ fn decisions(document: &MergeDocument, index: usize) -> Option<Vec<ContextMenuIt
         ),
     ];
     if change.is_conflict() {
+        let is_merged = decision.edited && decision.rule.is_some();
+        let nothing = MergeAction::Reopen;
         items.extend([
+            ContextMenuItem::Entry {
+                label: "Merge both edits".into(),
+                icon: Some(
+                    if is_merged {
+                        "icons/check.svg"
+                    } else {
+                        "icons/git_merge.svg"
+                    }
+                    .into(),
+                ),
+                shortcut: None,
+                disabled_reason: both_edits
+                    .is_none()
+                    .then_some("The sides changed the same words.".into()),
+                action: decide(both_edits.unwrap_or(&nothing).clone()),
+            },
             entry(
                 "Use both, Local first",
                 "icons/copy.svg",
@@ -214,6 +243,9 @@ pub(super) fn activate(
             if let Some(text) = crate::clipboard::read_text(cx) {
                 update_merge(host, cx, |merge, cx| merge.paste(&text, cx));
             }
+        }
+        MergeMenuAction::MergeSimple(rule) => {
+            update_merge(host, cx, |merge, cx| merge.merge_simple(rule, cx));
         }
         MergeMenuAction::Restart => renderer.update(cx, |pane, cx| pane.restart_merge(cx)),
         MergeMenuAction::Reload => {

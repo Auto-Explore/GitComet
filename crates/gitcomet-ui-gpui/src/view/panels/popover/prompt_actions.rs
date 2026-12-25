@@ -352,7 +352,7 @@ impl PopoverHost {
             ),
             kind @ (PopoverKind::CommitShaLinkMenu { .. }
             | PopoverKind::MergetoolSettingsMenu
-            | PopoverKind::MergeLayoutMenu) => self.context_menu_view(kind, cx),
+            | PopoverKind::MergeHeaderMenu(_)) => self.context_menu_view(kind, cx),
             PopoverKind::TerminalMenu {
                 repo_id,
                 session_seq,

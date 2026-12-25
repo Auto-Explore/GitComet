@@ -720,7 +720,7 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::InteractiveRebaseActionMenu { .. }
             | PopoverKind::InteractiveRebaseAutosquashMenu
             | PopoverKind::MergetoolSettingsMenu
-            | PopoverKind::MergeLayoutMenu
+            | PopoverKind::MergeHeaderMenu(_)
             | PopoverKind::HistoryBranchFilter { .. }
             | PopoverKind::TextFormatMenu { .. }
             | PopoverKind::CommitFileSortMenu { .. }
@@ -1243,7 +1243,7 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::DiffMenu
         | PopoverKind::ExplorerSettingsMenu { .. }
         | PopoverKind::MergetoolSettingsMenu
-        | PopoverKind::MergeLayoutMenu
+        | PopoverKind::MergeHeaderMenu(_)
         | PopoverKind::HistoryBranchFilter { .. }
         | PopoverKind::HistoryAuthorFilter { .. }
         | PopoverKind::CommitFileSortMenu { .. }
@@ -1413,9 +1413,8 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::RepoTabMenu { .. } => Some(REPO_TAB_MENU_WIDTH),
         PopoverKind::RepoTabGroupMenu(_) => Some(NARROW_CONTEXT_MENU_WIDTH),
         PopoverKind::CommitFileSortMenu { .. } => Some(SORT_CONTEXT_MENU_WIDTH),
-        PopoverKind::FileListLayoutMenu { .. } | PopoverKind::MergeLayoutMenu => {
-            Some(NARROW_CONTEXT_MENU_WIDTH)
-        }
+        PopoverKind::FileListLayoutMenu { .. }
+        | PopoverKind::MergeHeaderMenu(MergeHeaderMenu::Layout) => Some(NARROW_CONTEXT_MENU_WIDTH),
         PopoverKind::HistoryBranchFilter { .. }
         | PopoverKind::UiScalePicker
         | PopoverKind::DiffHunkMenu { .. } => Some(NARROW_CONTEXT_MENU_WIDTH),
@@ -1425,7 +1424,9 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::DiffStructuralMenu { .. } | PopoverKind::DiffEditorMenu { .. } => {
             Some(DIFF_EDITOR_MENU_WIDTH)
         }
-        PopoverKind::MergeMenu { .. } => Some(MERGE_MENU_WIDTH),
+        PopoverKind::MergeMenu { .. } | PopoverKind::MergeHeaderMenu(MergeHeaderMenu::Simple) => {
+            Some(MERGE_MENU_WIDTH)
+        }
         PopoverKind::MergeConflicts => Some(MERGE_CONFLICTS_WIDTH),
         PopoverKind::StashMenu { .. } => Some(STASH_MENU_WIDTH),
         // A hosted menu is a context menu; a hosted dialog frames its content.

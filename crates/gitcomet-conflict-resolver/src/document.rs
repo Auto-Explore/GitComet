@@ -14,10 +14,12 @@ mod decide;
 mod edit;
 mod inputs;
 mod output;
+mod simple;
 
 pub use decide::{MergeAction, MergeEdit};
 pub use inputs::{InputText, MergeInputs};
 pub use output::{MarkerStyle, has_conflict_markers};
+pub use simple::{SimpleMerges, SimpleRule};
 
 use gitcomet_core::conflict_session::AutosolveRule;
 use gitcomet_text::rope::{Point, Rope};
@@ -424,6 +426,15 @@ impl MergeDocument {
     pub fn is_undecided(&self, index: usize) -> bool {
         let decided = self.change(index).zip(self.decision(index));
         decided.is_some_and(|(change, decision)| decision == ChangeDecision::open(change.origin))
+    }
+
+    /// The changes nothing was decided about, in order.
+    fn undecided(&self) -> impl Iterator<Item = usize> + '_ {
+        let changes = self.state.changes.iter().enumerate();
+        changes
+            .zip(self.state.records.iter())
+            .filter(|((_, change), record)| record.decision == ChangeDecision::open(change.origin))
+            .map(|((index, _), _)| index)
     }
 
     /// Whether somebody still has to decide a change: it is an open conflict, or

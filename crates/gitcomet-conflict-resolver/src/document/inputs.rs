@@ -159,6 +159,12 @@ impl MergeInputs {
         }
     }
 
+    /// Whether a result that ends in a line made of both sides ends with a
+    /// newline.
+    pub(super) fn a_side_ends_with_newline(&self) -> bool {
+        self.local.text.ends_with('\n') || self.remote.text.ends_with('\n')
+    }
+
     /// Whether a result whose last line is `last_line` ends with a newline.
     pub(super) fn ends_with_newline(&self, last_line: &str) -> bool {
         gitcomet_core::merge::merged_text_ends_with_newline(

@@ -17,6 +17,8 @@ pub enum MergeAction {
     Take(MergeSide),
     /// Use one side and leave out the other.
     TakeOnly(MergeSide),
+    /// The same, because of a rule that says it is as good as the other.
+    TakeByRule(MergeSide, AutosolveRule),
     /// Use both sides, `first` above the other.
     TakeBoth { first: MergeSide },
     /// Use neither side.
@@ -147,6 +149,9 @@ impl ChangeDecision {
                     remote_first: *side == MergeSide::Remote,
                     ..Self::for_sides(origin, chosen, None)
                 }
+            }
+            MergeAction::TakeByRule(side, rule) => {
+                Self::for_sides(origin, |own| own == *side, Some(*rule))
             }
             MergeAction::TakeBoth { first } => Self {
                 remote_first: *first == MergeSide::Remote,
@@ -376,7 +381,15 @@ impl Patch {
             return;
         }
         let last_line = self.text.lines().next_back().unwrap_or_default();
-        if !inputs.ends_with_newline(last_line) {
+        let is_merged = self.records.last().is_some_and(|last| {
+            last.len > 0 && last.decision.edited && last.decision.rule.is_some()
+        });
+        let keeps_newline = if is_merged {
+            inputs.a_side_ends_with_newline()
+        } else {
+            inputs.ends_with_newline(last_line)
+        };
+        if !keeps_newline {
             let newline = trailing_newline(&self.text).len();
             resize_last_piece(&mut self.records, 0, newline);
             self.text.truncate(self.text.len() - newline);

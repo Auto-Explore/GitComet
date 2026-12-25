@@ -146,6 +146,8 @@ pub fn on_open_autosolve_summary(
             | AutosolveRule::RegexOnlyTheirsChanged
             | AutosolveRule::RegexOnlyOursChanged => stats.regex += 1,
             AutosolveRule::HistoryMerged => stats.history += 1,
+            // The session never applies them.
+            AutosolveRule::WordsMerged | AutosolveRule::ListsMerged => {}
         }
     }
 
