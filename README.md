@@ -157,7 +157,7 @@ GitComet started from frustration with existing tools on huge codebases like Chr
   - Multi-repository workspaces and windows with [custom repository names](docs/repository-settings.md)
   - Inline and side-by-side diffs, line-level staging, and [Difftastic](docs/difftastic.md)
   - [Image diffs](docs/file-management.md#image-previews) with side-by-side, swipe and transparency views, zoom, pan and a checkerboard grid
-  - 2-way and 3-way merge tools
+  - [Three-way merge tool](docs/merge-tool.md) with an editable result, for `git mergetool` too
   - Interactive rebase, cherry-pick, blame, stashes, and submodules
   - Built-in editor, embedded terminal, and custom themes
   - Git LFS: file status, content downloads, locks and tracking ([docs](docs/git-lfs.md))
@@ -214,6 +214,7 @@ gitcomet uninstall
 
 - Use `--local` to target only the current repository instead of global config.
 - Use `--dry-run` to print the commands before applying changes.
+- **Set up** and **Remove** under **Global Settings → Diff** do the same without a terminal.
 
 This setup registers both headless and GUI variants with `guiDefault=auto`, so Git chooses GUI when display is available and falls back to headless otherwise.
 When GitComet runs from an AppImage, `setup` gives Git the path of the AppImage file, or of a `gitcomet` link on your `PATH` that leads to it.
@@ -307,6 +308,12 @@ With `--auto` (alias `--auto-merge`) as well, the window only opens for what
 cannot be resolved without a choice. Use `--marker-size`, `--conflict-style` and
 `--diff-algorithm` only for headless merges. The Git setup commands above work
 with existing Git merge and diff preferences.
+
+`git mergetool` runs this command once for every file. The files of a repository
+open one after another in the same window, and each command waits until its own
+file is saved or closed. A program that starts several commands at once finds all
+of its files in the window's list. Set `GITCOMET_FOREGROUND=1` to open a window
+for one command alone, in its own process.
 
 The focused editor stays open if it cannot write or delete the file. **Retry**
 checks the original file again. **Save As** exports a new copy and leaves the
