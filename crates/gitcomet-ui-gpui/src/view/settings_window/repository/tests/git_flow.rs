@@ -62,7 +62,7 @@ fn open_editor(
         crate::app::bind_text_input_keys_for_test(app);
         show_section(settings, target, RepositorySection::GitFlow, app);
     });
-    let handle = cx.update(|app| windows(app)[0]);
+    let handle = opened_window(cx);
     let mut editor = VisualTestContext::from_window(*handle.deref(), cx);
     editor.update(|window, _| window.activate_window());
     editor.simulate_resize(super::super::super::settings_window_default_size_for_percent(100));
@@ -400,7 +400,7 @@ fn the_git_flow_shortcut_reuses_the_editor_and_clears_an_unrelated_search(
         crate::app::install_app_shortcuts_for_test(app, Arc::new(gitcomet_git_gix::GixBackend));
         show(settings, target.clone(), app);
     });
-    let handle = cx.update(|app| windows(app)[0]);
+    let handle = opened_window(cx);
     handle
         .update(cx, |view, _, cx| {
             view.input

@@ -145,14 +145,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reports_single_events_and_combined_foreground_occupancy() {
-        use gpui::profiler::journal::{FrameSnapshot, InputTiming, IntervalBoundary};
+    fn reports_single_events_and_the_combined_work_before_a_late_frame() {
+        use gpui::profiler::journal::{
+            FrameSnapshot, InputTiming, IntervalBoundary, PresentedFrame,
+        };
+        use gpui::profiler::{DrawPhases, FrameTiming, PresentTiming};
         let start = std::time::Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
-        let reported = |spans: &[(u64, u64)]| {
+        let reported = |spans: &[(u64, u64)], boundary| {
             let snapshot = FrameSnapshot {
                 interval_start: start,
-                boundary: IntervalBoundary::Idle { ended_at: at(500) },
+                boundary,
                 events: spans
                     .iter()
                     .map(|&(from, to)| {
@@ -168,14 +171,38 @@ mod tests {
                 dropped_events: 0,
                 journal_discontinuous: false,
             };
-            reported_stall(&HangIncident::detect(snapshot, SLOW, SLOW).unwrap())
+            HangIncident::detect(snapshot, SLOW, SLOW)
+                .map(|incident| reported_stall(&incident).unwrap())
         };
+        let idle = IntervalBoundary::Idle { ended_at: at(500) };
         assert_eq!(
-            reported(&[(20, 245)]),
+            reported(&[(20, 245)], idle),
             Some(("input dispatch", Duration::from_millis(225)))
         );
+        let two_inputs = [(10, 120), (250, 360)];
+        assert_eq!(reported(&two_inputs, idle), None, "no frame waited");
+
+        let window_id = gpui::WindowId::from(1);
+        let late_frame = IntervalBoundary::Presented(PresentedFrame {
+            frame: FrameTiming {
+                window_id,
+                dirty_at: Some(at(10)),
+                invalidations: 2,
+                draw_start: at(360),
+                draw_end: at(362),
+                refresh_interval: None,
+                signal_at: Some(at(10)),
+                phases: DrawPhases::default(),
+            },
+            presentation: PresentTiming {
+                window_id,
+                present_start: at(362),
+                present_end: at(363),
+                animation_interval: None,
+            },
+        });
         assert_eq!(
-            reported(&[(10, 120), (250, 360)]),
+            reported(&two_inputs, late_frame),
             Some(("combined foreground work", Duration::from_millis(220)))
         );
     }

@@ -955,8 +955,9 @@ fn repo_tab_group_menu_edits_the_originating_workspace_even_in_a_short_settings_
     });
     store.replace_snapshot_for_test(Arc::new(state));
     sync_view_snapshot(cx, &view);
+    cx.update(|_, app| settings_window::open_settings_window_to_workspace(app, other_id));
+    cx.run_until_parked();
     let settings = cx.update(|_, app| {
-        settings_window::open_settings_window_to_workspace(app, other_id);
         app.windows()
             .into_iter()
             .find_map(|window| window.downcast::<settings_window::SettingsWindowView>())

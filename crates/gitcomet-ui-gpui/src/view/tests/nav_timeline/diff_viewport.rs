@@ -627,6 +627,8 @@ fn the_active_short_file_at_the_end_survives_history_navigation(cx: &mut TestApp
         })
     };
     measured(cx);
+    // The rows are as wide as they were drawn the last time.
+    redraw(cx);
     let x = [px(-113.), px(-223.)];
     for (column, x) in columns(cx).iter().zip(x) {
         assert!(column.max_offset().x > -x);

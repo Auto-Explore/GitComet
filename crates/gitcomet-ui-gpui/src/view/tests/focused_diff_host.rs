@@ -123,6 +123,16 @@ fn painted_row(
     })
 }
 
+/// The family and style a line starts in, unless a fallback font drew it.
+fn line_face(
+    line: &gpui::ShapedLine,
+    cx: &mut VisualTestContext,
+) -> Option<(SharedString, gpui::FontStyle)> {
+    let id = line.runs.first()?.font_id;
+    let font = cx.update(|window, _| window.text_system().get_font_for_id(id))?;
+    Some((font.family, font.style))
+}
+
 #[gpui::test]
 fn focused_diff_redraw_replaces_the_fallback_face_and_then_reuses_the_shaped_row(
     cx: &mut gpui::TestAppContext,
@@ -135,13 +145,12 @@ fn focused_diff_redraw_replaces_the_fallback_face_and_then_reuses_the_shaped_row
     cx.update(|_, app| crate::bundled_fonts::register_after_first_frame(app).unwrap());
     test_support::redraw(cx);
     let registered = row(cx).expect("the first redraw painted the same row");
-    let editor = cx.update(|window, _| {
-        window
-            .text_system()
-            .resolve_font(&gpui::font(crate::bundled_fonts::LILEX_FONT_FAMILY))
-    });
-    assert_ne!(fallback.runs[0].font_id, editor);
-    assert_eq!(registered.runs[0].font_id, editor);
+    let editor = Some((
+        crate::bundled_fonts::LILEX_FONT_FAMILY.into(),
+        gpui::FontStyle::Normal,
+    ));
+    assert_ne!(line_face(&fallback, cx), editor);
+    assert_eq!(line_face(&registered, cx), editor);
     assert_ne!(fallback.width, registered.width);
     cx.run_until_parked();
     gitcomet_ui_kit::test_support::refresh_and_draw(cx);
@@ -164,23 +173,18 @@ fn focused_diff_cog_repaints_comments_in_the_regular_and_italic_faces(
             new: "// keep this comment\nfn new() {}\n".into(),
         },
     );
-    let (regular, italic) = cx.update(|window, _| {
-        let font = gpui::font(crate::bundled_fonts::LILEX_FONT_FAMILY);
-        let system = window.text_system();
-        (
-            system.resolve_font(&font),
-            system.resolve_font(&font.italic()),
-        )
-    });
+    let family = SharedString::from(crate::bundled_fonts::LILEX_FONT_FAMILY);
+    let regular = Some((family.clone(), gpui::FontStyle::Normal));
+    let italic = Some((family, gpui::FontStyle::Italic));
     let comment_font = |cx: &mut VisualTestContext| {
         let line = painted_row(&view, "// keep", cx)?;
-        Some(line.runs.first()?.font_id)
+        line_face(&line, cx)
     };
     pump_until(cx, "focused diff comment", |cx| comment_font(cx).is_some());
-    assert_eq!(comment_font(cx), Some(regular));
+    assert_eq!(comment_font(cx), regular);
     click_debug_selector(cx, "diff_action_menu");
     cx.run_until_parked();
-    for (enabled, expected) in [(true, italic), (false, regular)] {
+    for (enabled, expected) in [(true, &italic), (false, &regular)] {
         click_debug_selector(cx, "context_menu_render_comments_as_italic");
         cx.run_until_parked();
         test_support::redraw(cx);
@@ -188,7 +192,7 @@ fn focused_diff_cog_repaints_comments_in_the_regular_and_italic_faces(
             cx.update(|_, app| crate::appearance::current(app).italic_comments),
             enabled
         );
-        assert_eq!(comment_font(cx), Some(expected), "italic {enabled}");
+        assert_eq!(&comment_font(cx), expected, "italic {enabled}");
     }
 }
 
@@ -517,22 +521,21 @@ fn focused_diff_uses_the_common_pane_and_gate_at_each_width(cx: &mut gpui::TestA
 #[gpui::test]
 fn focused_diff_escape_and_q_close_the_window(cx: &mut gpui::TestAppContext) {
     for key in ["escape", "q"] {
-        let (view, cx) = focused(cx, true);
+        // An app quits once, so each key gets its own.
+        let mut app = cx.new_app();
+        let (_view, cx) = focused(&mut app, true);
         cx.run_until_parked();
         for _ in 0..3 {
             test_support::redraw(cx);
         }
-        let host = cx.update(|window, app| {
-            window.activate_window();
-            view.read(app).extension_window.as_ref().unwrap().host()
-        });
+        cx.update(|window, _| window.activate_window());
         cx.simulate_click(
             gpui::point(px(350.0), px(200.0)),
             gpui::Modifiers::default(),
         );
+        assert!(!cx.has_quit());
         cx.simulate_keystrokes(key);
-        cx.run_until_parked();
-        cx.update_app(|app| assert!(!host.is_open(app), "{key} closes the focused diff"));
+        assert!(cx.has_quit(), "{key} closes the focused diff");
     }
 }
 
@@ -702,8 +705,7 @@ fn cancelling_the_focused_mergetool_runs_the_close_guards(cx: &mut gpui::TestApp
     cx.update(|_, app| assert!(host.is_open(app), "the guard holds the window"));
 
     click_debug_selector(cx, "close_guard_confirm");
-    cx.run_until_parked();
-    cx.update_app(|app| assert!(!host.is_open(app), "confirming closes it"));
+    assert!(cx.has_quit(), "confirming closes it");
     assert_eq!(exit_code.load(Ordering::SeqCst), 1);
 }
 

@@ -1010,6 +1010,7 @@ fn settings_window_renders_every_category_within_a_bounded_stack() {
         .spawn(|| {
             let mut app = gpui::TestAppContext::single();
             app.update(open_settings_window);
+            app.run_until_parked();
             let window = app.update(|app| {
                 app.windows()
                     .into_iter()

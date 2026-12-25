@@ -1579,7 +1579,7 @@ fn focused_mergetool_refuses_to_delete_an_external_edit(cx: &mut gpui::TestAppCo
     assert_eq!(exit.load(Ordering::SeqCst), 1, "explicit abort");
     assert_eq!(std::fs::read(&file).unwrap(), b"external edit\n");
     store.dispatch(Msg::CloseRepo { repo_id: REPO });
-    crate::view::test_support::drain_store_worker(&view, cx);
+    crate::view::test_support::drain_store_after_quit(&store, cx);
 }
 
 #[gpui::test]
@@ -1622,7 +1622,7 @@ fn focused_mergetool_keeps_new_edits_during_a_save(cx: &mut gpui::TestAppContext
     assert_eq!(exit.load(Ordering::SeqCst), 0);
     assert_eq!(std::fs::read(&file).unwrap(), b"ours\nlater\n");
     store.dispatch(Msg::CloseRepo { repo_id: REPO });
-    crate::view::test_support::drain_store_worker(&view, cx);
+    crate::view::test_support::drain_store_after_quit(&store, cx);
 }
 
 /// With `core.autocrlf=true` the stages hold LF and Git writes the working
@@ -1665,7 +1665,11 @@ fn save_under_autocrlf(cx: &mut gpui::TestAppContext, close: bool) {
     assert_eq!(std::fs::read(&file).unwrap(), b"ours\r\n");
     git(dir.path(), &["-c", "core.safecrlf=true", "add", "a.txt"]);
     store.dispatch(Msg::CloseRepo { repo_id: REPO });
-    crate::view::test_support::drain_store_worker(&view, cx);
+    if close {
+        crate::view::test_support::drain_store_after_quit(&store, cx);
+    } else {
+        crate::view::test_support::drain_store_worker(&view, cx);
+    }
 }
 
 #[gpui::test]

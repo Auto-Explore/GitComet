@@ -1055,7 +1055,25 @@ fn diff_search_arrow_buttons_are_disabled_without_matches(cx: &mut gpui::TestApp
                 });
             });
         });
-        cx.simulate_click(bounds.center(), Modifiers::default());
+        // Both halves of the click in one update, as a frame between them would
+        // draw the arrows for the new matches.
+        cx.update(|window, app| {
+            let (button, position) = (gpui::MouseButton::Left, bounds.center());
+            let down = gpui::MouseDownEvent {
+                button,
+                position,
+                click_count: 1,
+                ..Default::default()
+            };
+            let up = gpui::MouseUpEvent {
+                button,
+                position,
+                click_count: 1,
+                ..Default::default()
+            };
+            window.dispatch_event(gpui::PlatformInput::MouseDown(down), app);
+            window.dispatch_event(gpui::PlatformInput::MouseUp(up), app);
+        });
         assert_eq!(
             diff_search_match_state(cx, &view),
             (2, None),

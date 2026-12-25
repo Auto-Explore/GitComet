@@ -1551,6 +1551,8 @@ fn gutter_wheel_redraws_only_the_document(cx: &mut gpui::TestAppContext) {
         window.refresh();
         let _ = window.draw(app);
     });
+    // The pointer's arrival redraws the whole window once.
+    cx.simulate_mouse_move(gutter.center(), None, gpui::Modifiers::default());
     cx.run_until_parked();
 
     let probe = |cx: &mut VisualTestContext| {

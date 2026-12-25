@@ -104,6 +104,15 @@ fn app_menu_quit_waits_until_the_popover_update_finishes(cx: &mut gpui::TestAppC
     let quit = cx
         .debug_bounds("app_menu_quit")
         .expect("app menu should offer Quit");
+    let open_at_quit = std::rc::Rc::new(std::cell::Cell::new(None));
+    cx.update(|_, app| {
+        let open_at_quit = open_at_quit.clone();
+        app.on_app_quit(move |app| {
+            open_at_quit.set(Some(view.read(app).popover_host.read(app).is_open()));
+            async {}
+        })
+        .detach();
+    });
 
     cx.simulate_mouse_move(quit.center(), None, gpui::Modifiers::default());
     cx.simulate_mouse_down(
@@ -116,14 +125,12 @@ fn app_menu_quit_waits_until_the_popover_update_finishes(cx: &mut gpui::TestAppC
         gpui::MouseButton::Left,
         gpui::Modifiers::default(),
     );
-    cx.run_until_parked();
-
-    cx.update(|_window, app| {
-        assert!(
-            !view.read(app).popover_host.read(app).is_open(),
-            "Quit should close the app menu without re-entering its PopoverHost update"
-        );
-    });
+    assert!(cx.has_quit(), "Quit ends the app");
+    assert_eq!(
+        open_at_quit.get(),
+        Some(false),
+        "Quit should close the app menu without re-entering its PopoverHost update"
+    );
 }
 
 #[gpui::test]

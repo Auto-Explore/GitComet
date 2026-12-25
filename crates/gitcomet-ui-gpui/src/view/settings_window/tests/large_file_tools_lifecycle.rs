@@ -84,7 +84,9 @@ fn large_file_probe_settings_forced_recheck_supersedes_queued_publication(
 }
 
 #[gpui::test]
-fn large_file_probe_reopened_settings_supersedes_queued_publication(cx: &mut gpui::TestAppContext) {
+fn large_file_probe_reopened_settings_replaces_the_closed_windows_result(
+    cx: &mut gpui::TestAppContext,
+) {
     let (main, settings, cx) = fixture(cx);
     settings
         .update(cx, |settings, window, cx| {
@@ -93,6 +95,7 @@ fn large_file_probe_reopened_settings_supersedes_queued_publication(cx: &mut gpu
         })
         .unwrap();
     cx.update(|_, app| open_settings_window(app));
+    cx.run_until_parked();
     let replacement = cx.update(|_, app| {
         app.windows()
             .into_iter()
@@ -104,7 +107,8 @@ fn large_file_probe_reopened_settings_supersedes_queued_publication(cx: &mut gpu
             settings.refresh_large_file_tools(cx);
         })
         .unwrap();
-    assert_eq!(stored_tools(&main, cx), LargeFileToolsState::default());
+    // The new window opens after the closed one's queued result went out.
+    assert_eq!(stored_tools(&main, cx), tools("closed Settings request"));
     replacement
         .update(cx, |settings, _, cx| {
             settings.apply_large_file_tools_probe(tools("reopened Settings request"), cx);

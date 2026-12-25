@@ -804,7 +804,8 @@ fn syntax_builds_coalesce_edits_and_file_switch_discards_obsolete_completion(
     });
     drop(pane);
     drop(view);
-    cx.update_app(|_| {});
+    // The window keeps the listeners of its last frame until the next one.
+    crate::view::test_support::redraw(cx);
     cx.run_until_parked();
     assert!(weak.upgrade().is_none());
     let _ = release.try_send(());

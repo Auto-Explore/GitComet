@@ -831,6 +831,9 @@ fn advance_file_edit_drain(
     while elapsed < total {
         cx.advance_clock(step);
         cx.run_until_parked();
+        if cx.has_quit() {
+            return;
+        }
         // A busy store would put the action off at every step.
         let _ = store.barrier_for_test().recv();
         elapsed += step;
@@ -868,25 +871,37 @@ fn check_shutdown_requested_during_move_drain(cx: &mut gpui::TestAppContext, qui
             }
         })
     });
+    let at_quit = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let seen = at_quit.clone();
+    let open_view = view.clone();
+    cx.update_app(|app| {
+        app.on_app_quit(move |app| {
+            let repos: Vec<_> = open_view
+                .read(app)
+                .state
+                .repos
+                .iter()
+                .map(|r| r.id)
+                .collect();
+            *seen.borrow_mut() = Some((app.windows().len(), repos));
+            async {}
+        })
+        .detach();
+    });
     finish_editor_saves(&view, cx);
     advance_file_edit_drain(&view, cx, std::time::Duration::from_millis(100));
-    cx.update_app(|app| {
-        if quit {
-            // The test platform stubs quit; the retry must leave this window in
-            // place rather than moving its repository to a newly opened window.
-            assert_eq!(app.windows().len(), 1);
-            view.update(app, |view, cx| {
-                assert!(view.pending_file_edits_action.is_none());
-                assert!(!view.request_quit_unsaved_file_edits_prompt(cx));
-                assert_eq!(view.state.repos[0].id, repo_id);
-            });
-        } else {
+    assert_eq!(cx.has_quit(), quit);
+    if quit {
+        // The quit must supersede the move, which would open another window.
+        assert_eq!(*at_quit.borrow(), Some((1, vec![repo_id])));
+    } else {
+        cx.update_app(|app| {
             assert!(
                 app.windows().is_empty(),
                 "the close must supersede the move"
             );
-        }
-    });
+        });
+    }
 }
 
 fn check_move_waits_for_existing_saves(
@@ -1146,6 +1161,10 @@ fn check_discard_after_save_timeout(
 
     finish_editor_saves(&view, cx);
     advance_file_edit_drain(&view, cx, std::time::Duration::from_millis(100));
+    if matches!(action, UnsavedFileEditsAction::QuitApp) {
+        assert!(cx.has_quit(), "the quit goes through once the write lands");
+        return;
+    }
     cx.update_app(|app| match action {
         UnsavedFileEditsAction::CloseWindow(_) => {
             assert!(
@@ -1168,14 +1187,7 @@ fn check_discard_after_save_timeout(
             );
             assert_eq!(view.read(app).workspace_id, None);
         }
-        UnsavedFileEditsAction::QuitApp => {
-            // GPUI's test platform stubs quit, so verify the quit guard lets
-            // the retried action through without another drain or prompt.
-            view.update(app, |view, cx| {
-                assert!(view.pending_unsaved_file_edits_flush.is_none());
-                assert!(!view.request_quit_unsaved_file_edits_prompt(cx));
-            });
-        }
+        UnsavedFileEditsAction::QuitApp => unreachable!("checked above"),
         UnsavedFileEditsAction::MoveRepo { .. } => {
             assert!(
                 app.windows()

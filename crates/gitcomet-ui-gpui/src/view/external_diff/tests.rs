@@ -231,6 +231,7 @@ fn app_quit_cleans_open_comparisons_and_cancels_pending_ones(cx: &mut gpui::Test
         .unwrap();
     assert_eq!(fs::read(&files.new).unwrap(), b"first");
     app.quit();
+    app.run_until_parked();
     assert!(!files.old.exists());
     assert!(!files.new.exists());
     assert!(

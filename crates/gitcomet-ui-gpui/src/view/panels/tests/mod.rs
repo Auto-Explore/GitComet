@@ -1426,15 +1426,20 @@ pub(super) const DEFAULT_MAIN_PANE_WAIT_TIMEOUT: std::time::Duration =
 pub(super) const BACKGROUND_SYNTAX_MAIN_PANE_WAIT_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(20);
 
+/// Waits for the save to finish, or to quit the app as a mergetool's does.
 pub(super) fn wait_for_conflict_save(
     cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) {
     let renderer = crate::view::test_support::diff_renderer(cx, view);
     shortcuts::wait_until(cx, "conflict save receipt", |cx| {
-        crate::view::test_support::redraw_from_store(view, cx);
-        cx.update(|_, app| !renderer.read(app).conflict_save_pending())
+        cx.has_quit() || {
+            crate::view::test_support::redraw_from_store(view, cx);
+            cx.update(|_, app| !renderer.read(app).conflict_save_pending())
+        }
     });
+    // A mergetool asks to quit once its save is done.
+    cx.run_until_parked();
 }
 
 pub(super) fn wait_for_main_pane_condition<T, Ready, Snapshot>(

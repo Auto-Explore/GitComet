@@ -358,9 +358,9 @@ fn resize_grips_suppress_text_and_gpui_drags_and_recover_after_a_missed_release(
         "feedback_vertical_grip",
         resize_grip_hover_tint(theme)
     ));
-    cx.update(|window, app| {
-        app.stop_active_drag(window);
-    });
+    // The drag leaves the window, and the pointer comes back with no button held.
+    cx.simulate_event(gpui::FileDropEvent::Exited);
+    cx.simulate_mouse_move(target, None, Default::default());
     draw(cx);
     assert!(painted_in(
         cx,

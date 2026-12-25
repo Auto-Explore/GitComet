@@ -3989,6 +3989,8 @@ fn the_example_pops_its_pane_out_and_back(cx: &mut gpui::TestAppContext) {
     assert!(pop_cx.debug_bounds("toast_close_1").is_some());
     pop_cx.simulate_resize(gpui::size(px(360.0), px(240.0)));
     pop_cx.run_until_parked();
+    // The notice wraps here, and the toast grows a frame later.
+    crate::view::test_support::redraw(&mut pop_cx);
     let close = pop_cx.debug_bounds("toast_close_1").unwrap();
     assert!(
         close.right() <= px(360.0) && close.top() >= px(0.0),

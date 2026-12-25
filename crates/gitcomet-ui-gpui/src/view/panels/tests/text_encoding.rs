@@ -309,7 +309,6 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
     use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
     use gitcomet_core::domain::{DiffArea, FileConflictKind, FileStatusKind};
     use gitcomet_core::text_format::SideKind;
-    let (view, cx) = open_window(cx);
     let repo_id = gitcomet_state::model::RepoId(9520);
     for (original, encoding) in [
         (b"caf\xe9\n".as_slice(), TextEncoding::WINDOWS_1252),
@@ -319,6 +318,9 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
             TextEncoding::from_label("shift_jis").unwrap(),
         ),
     ] {
+        // An app quits once, so each case runs in its own.
+        let mut app = cx.new_app();
+        let (view, cx) = open_window(&mut app);
         let (base, _) = ConflictPayload::decode(
             Some(Arc::from(original)),
             None,
@@ -398,6 +400,7 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
                 });
         });
         wait_for_conflict_save(cx, &view);
+        assert!(cx.has_quit(), "restoring a side ends the mergetool");
         assert_eq!(std::fs::read(workdir.path().join(FILE)).unwrap(), original);
     }
 }

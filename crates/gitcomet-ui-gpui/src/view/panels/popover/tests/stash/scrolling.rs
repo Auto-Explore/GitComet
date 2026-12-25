@@ -324,6 +324,9 @@ fn stash_split_scroll_keeps_the_columns_together_and_offscreen_rows_paged(
             )
         })
     };
+    // The pointer is on the file it picked, and that row redraws as it leaves.
+    cx.simulate_mouse_move(right.bounds().center(), None, gpui::Modifiers::default());
+    cx.run_until_parked();
     let before_scroll = sibling_renders(cx);
     for column in [&right, &left, &right] {
         let before = column.offset().y;

@@ -75,10 +75,13 @@ fn workspace_group_count_includes_attached_submodules_without_creating_extra_gro
     ]);
     let workspace = session::Workspace::new(paths.to_vec());
     let id = workspace.id;
-    let handle = cx.update(|app| {
+    cx.update(|app| {
         crate::app::install_app_shortcuts_for_test(app, backend);
         crate::workspaces::initialize_for_test(app, vec![workspace]);
         settings_window::open_settings_window_to_workspace(app, id);
+    });
+    cx.run_until_parked();
+    let handle = cx.update(|app| {
         app.windows()
             .into_iter()
             .find_map(|window| window.downcast::<settings_window::SettingsWindowView>())

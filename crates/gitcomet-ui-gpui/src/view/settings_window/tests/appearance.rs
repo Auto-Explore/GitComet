@@ -632,6 +632,7 @@ fn zoom_is_per_window_and_the_default_moves_only_unzoomed_windows(cx: &mut gpui:
     let window_scale = |cx: &mut VisualTestContext, handle: gpui::AnyWindowHandle| {
         handle
             .update(cx, |_, window, app| {
+                crate::kit::current_window::enter(window, app);
                 assert_eq!(
                     window.rem_size(),
                     crate::ui_scale::rem_size_for_percent(crate::ui_scale::current(app).percent)

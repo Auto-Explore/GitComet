@@ -65,8 +65,11 @@ fn assert_ref_node_paint(
                     assert!((nearest.0 - node.bounds.right().0).abs() < 0.6);
                 }
             }
+            // GPUI orders only quads that overlap.
             assert!(
-                dots.iter().all(|dot| dot.order < node.order),
+                dots.iter()
+                    .filter(|dot| dot.bounds.intersects(&node.bounds))
+                    .all(|dot| dot.order < node.order),
                 "lane node must cover the leader"
             );
         }

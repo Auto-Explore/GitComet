@@ -413,6 +413,18 @@ pub(crate) fn shift() -> gpui::Modifiers {
     }
 }
 
+/// Lets a requested quit happen, and blocks until the store worker is done.
+pub(crate) fn drain_store_after_quit(store: &AppStore, cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    assert!(cx.has_quit(), "the app must have quit");
+    for _ in 0..2 {
+        store
+            .barrier_for_test()
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the store worker should acknowledge its barrier");
+    }
+}
+
 /// Deliver the store's current state to the UI model and draw the frame it produces.
 /// Callers that just dispatched a message must first wait for the worker.
 pub(crate) fn redraw_from_store(view: &Entity<GitCometView>, cx: &mut VisualTestContext) {
@@ -456,6 +468,8 @@ pub(crate) fn scheduled_frames_show(cx: &mut VisualTestContext, selector: &'stat
 /// Call this before a test closes a window, deletes its workspace or quits.
 /// The app puts that off while the store is busy, and tries again on GPUI's
 /// clock, which stands still in tests.
+///
+/// After a quit there is no app to ask: use [`drain_store_after_quit`].
 pub(crate) fn drain_store_worker(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) {
     let store = cx.update(|_window, app| view.read(app).store.clone());
     let deadline = std::time::Instant::now() + Duration::from_secs(30);

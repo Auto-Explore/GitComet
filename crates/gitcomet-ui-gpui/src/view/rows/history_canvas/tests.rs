@@ -491,6 +491,8 @@ fn chip_labels_give_up_the_ref_path_before_the_name_after_the_last_slash(
                     None,
                 )
                 .width
+                // A little room, as the width of a text's end is a rounded difference.
+                + px(0.01)
         };
         let label = |text: &str, max_width: Pixels, window: &mut Window| {
             let text: SharedString = text.to_owned().into();

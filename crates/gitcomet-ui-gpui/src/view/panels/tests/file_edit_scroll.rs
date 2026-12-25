@@ -28,10 +28,13 @@ impl Harness {
         let repo_id = gitcomet_state::model::RepoId(repo_id);
         let workdir = unique_workdir(label);
         let file_rel = std::path::PathBuf::from("main.rs");
-        // Every seventh line is long enough to wrap when word wrap is on.
+        // Every seventh line is long enough to wrap when word wrap is on. Their
+        // lengths differ, so that some wrap into one row more in one of the two
+        // widgets than in the other.
+        let filler = "wraps and wraps ".repeat(LINES);
         let contents: String = (0..LINES)
             .map(|line| match line % 7 {
-                0 => format!("// line {line} {}\n", "wraps and wraps ".repeat(40)),
+                0 => format!("// line {line} {}\n", &filler[..560 + line]),
                 _ => format!("fn line_{line}() {{}}\n"),
             })
             .collect();

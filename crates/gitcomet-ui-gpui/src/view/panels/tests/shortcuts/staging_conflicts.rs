@@ -1196,8 +1196,6 @@ fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::Te
 #[gpui::test]
 fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContext) {
     use crate::test_support::git;
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let workdir = crate::test_support::canonical_tempdir();
     let root = workdir.path();
     git(root, &["init", "-q", "-b", "main"]);
@@ -1243,8 +1241,13 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
 
     let repo_id = RepoId(70578);
     let commit_id = CommitId("abcdef0011223395".into());
-    let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
     for (path, checked_out) in cases {
+        let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+        // An app quits once, so each case runs in its own.
+        let mut app = cx.new_app();
+        let (view, cx) =
+            super::super::super::GitCometView::open_test_window(&mut app, store, events);
+        let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
         let filtered = path == "nested/secret.txt";
         let original = std::fs::read(root.join(path)).unwrap();
         let other = filtered.then(|| std::fs::read(root.join("secret.txt")).unwrap());
@@ -1310,6 +1313,7 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
             wait_for_conflict_save(cx, &view);
             assert_eq!(std::fs::read(root.join("secret.txt")).unwrap(), other);
         }
+        assert!(cx.has_quit(), "{path}: taking ours ends the mergetool");
         assert_eq!(
             exit_code.load(std::sync::atomic::Ordering::SeqCst),
             0,
