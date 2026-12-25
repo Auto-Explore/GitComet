@@ -13,6 +13,11 @@ linker = "scripts/windows/windows-lld-linker.cmd"
 # build for macOS 12.
 [env]
 MACOSX_DEPLOYMENT_TARGET = "13.0"
+# GPUI's font package builds FreeType, which is C, with a C++ compiler where the
+# system copy is older than 2.12.1, as on the Ubuntu 22.04 release host. That
+# would make the app need libstdc++ at run time, though none of its code does.
+CXXSTDLIB_x86_64_unknown_linux_gnu = ""
+CXXSTDLIB_aarch64_unknown_linux_gnu = ""
 
 [target.'cfg(target_arch = "x86_64")']
 rustflags = ["-Ctarget-cpu=x86-64-v3"]
