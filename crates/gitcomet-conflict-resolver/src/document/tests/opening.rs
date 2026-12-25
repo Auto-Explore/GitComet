@@ -117,6 +117,15 @@ fn a_session_opens_with_the_text_its_file_has() {
 }
 
 #[test]
+fn a_merge_that_starts_anew_has_the_line_endings_of_its_file() {
+    let mut session = session("a\nb\nc\n", "a\nlocal\nc\n", "a\nremote\nc\n");
+    let text = |session: &ConflictSession| MergeDocument::from_session(session, None).unwrap().1;
+    assert_eq!(text(&session), "a\nb\nc\n");
+    session.current = Some(ConflictPayload::Text("a\r\nlocal\r\nc\r\n".into()));
+    assert_eq!(text(&session), "a\r\nb\r\nc\r\n");
+}
+
+#[test]
 fn a_session_without_a_plan_has_no_document() {
     let session = ConflictSession::from_stage_inputs_with_current(
         "file.txt".into(),

@@ -77,6 +77,8 @@ The settings cog has the options of the diff viewer under the same names, from c
 
 A file that was resolved in part in another editor, or saved early, opens with the text it has. The conflicts it still marks are open, and everything else is as the file says.
 
+Git leaves some files without a merge: those with NUL bytes, such as UTF-16, and those with `-merge`, `binary` or a merge driver in `.gitattributes`. They keep the version of Local and have no markers. The merge tool compares their texts all the same, and opens their conflicts for as long as the file says nothing but what Local does.
+
 ## Git mergetool
 
 `gitcomet setup`, or **Set up** under **Global Settings → Diff**, makes `git mergetool` open GitComet. The [README](../README.md#using-as-a-git-difftool--mergetool) describes the commands.
@@ -91,4 +93,4 @@ The conflicts that a long file marks are on screen before its versions are compa
 
 A version longer than 8 MiB gets simpler syntax highlighting. A line above the texts says so.
 
-Versions with more than 6,000,000 lines together are not compared. The header then says **Conflicts only**: the tool shows what the file marks, without the changes that Git merged and without blame.
+Versions with more than 6,000,000 lines together are not compared. The header then says **Conflicts only**: the tool shows what the file marks, without the changes that Git merged and without blame. If Git did not merge such a file either, the choice is between its whole versions.

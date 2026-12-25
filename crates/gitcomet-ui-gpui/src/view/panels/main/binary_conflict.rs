@@ -9,6 +9,28 @@ fn side_size_label(size: Option<usize>) -> SharedString {
     }
 }
 
+/// The heading of the panel, and what keeps the file from being merged.
+fn why_a_side_is_picked(
+    file: &gitcomet_state::model::ConflictFile,
+) -> (&'static str, &'static str) {
+    if file.current_is_unreadable() {
+        (
+            "Choose a file version",
+            "This working tree entry cannot be edited as text. Choose a version from Git.",
+        )
+    } else if conflict_file_is_binary(file) {
+        (
+            "Binary file conflict",
+            "This file contains binary or non-UTF8 data and cannot be merged as text.",
+        )
+    } else {
+        (
+            "Choose a file version",
+            "Git did not merge this file, and it is too long to merge it here. Choose a version from Git.",
+        )
+    }
+}
+
 fn side_information(
     theme: AppTheme,
     ui_scale_percent: u32,
@@ -98,17 +120,7 @@ impl DiffRenderer {
                 .map(|b| b.len())
                 .or_else(|| text.as_ref().map(|t| t.len()))
         });
-        let (heading, description) = if file.current_is_unreadable() {
-            (
-                "Choose a file version",
-                "This working tree entry cannot be edited as text. Choose a version from Git.",
-            )
-        } else {
-            (
-                "Binary file conflict",
-                "This file contains binary or non-UTF8 data and cannot be merged as text.",
-            )
-        };
+        let (heading, description) = why_a_side_is_picked(file);
 
         let info_section = side_information(
             theme,

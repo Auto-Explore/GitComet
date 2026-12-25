@@ -1375,7 +1375,16 @@ fn open_resolver_on(
         target: DiffTarget::working_tree("a.txt".into(), DiffArea::Unstaged),
     });
     wait_for(cx, &view, &store, "the conflict file", |repo| {
-        matches!(repo.conflict_state.conflict_file, Loadable::Ready(Some(_)))
+        let conflict = &repo.conflict_state;
+        let Loadable::Ready(Some(file)) = &conflict.conflict_file else {
+            return false;
+        };
+        // Without markers in it, the pane waits for the sides.
+        conflict.conflict_file_load_mode == gitcomet_state::model::ConflictFileLoadMode::Full
+            || file
+                .current
+                .as_ref()
+                .is_some_and(|text| text.contains("<<<<<<<"))
     });
     let diff_renderer = cx.update(|_, app| view.read(app).diff_renderer.clone());
     super::shortcuts::wait_until(cx, "the conflict resolver", |cx| {

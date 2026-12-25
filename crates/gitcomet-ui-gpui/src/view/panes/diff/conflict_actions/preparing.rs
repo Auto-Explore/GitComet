@@ -8,7 +8,9 @@ use super::sync::{lacks_sides, same_on_disk, same_stages};
 use crate::ui_runtime::run_background_compute;
 use crate::view::conflict_resolver::document::{MarkerStyle, MergeDocument};
 use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
-use gitcomet_state::model::{ConflictFile, ConflictState, Loadable, RepoId, RepoState};
+use gitcomet_state::model::{
+    ConflictFile, ConflictFileLoadMode, ConflictState, Loadable, RepoId, RepoState,
+};
 use gpui::{Context, Task};
 use std::path::Path;
 use std::sync::Arc;
@@ -64,13 +66,17 @@ impl Versions {
     fn merge(self) -> ReadyMerge {
         let session = self.session.as_deref();
         let unsaved = self.unsaved.map(TextToSave::put_together);
+        let is_unsaved = unsaved.is_some();
+        // Nobody chose Local's text where Git left it without a merge.
+        let starts_anew = !is_unsaved && session.is_some_and(|session| session.is_left_as_ours);
         let text = unsaved.as_deref().or(self.on_disk.as_deref());
         let (document, result, marked) = session
-            .and_then(|session| MergeDocument::from_session(session, text))
+            .and_then(|session| MergeDocument::from_session(session, text.filter(|_| !starts_anew)))
             .unwrap_or_else(|| MergeDocument::from_markers(text.unwrap_or_default()));
-        let is_unsaved = unsaved.is_some();
-        let marked = (is_unsaved || self.is_on_screen).then_some(marked);
+        let keeps_text = is_unsaved || (self.is_on_screen && !starts_anew);
+        let marked = keeps_text.then_some(marked);
         ReadyMerge {
+            has_conflicts: document.conflict_count() > 0,
             merge: PreparedMerge::new(document, &result, marked, self.tab_size),
             marker_style: self.on_disk.as_deref().and_then(MarkerStyle::of),
             session: self.session,
@@ -81,6 +87,7 @@ impl Versions {
 
 /// A merge that can be shown, with what the pane has to know about it.
 pub(super) struct ReadyMerge {
+    has_conflicts: bool,
     pub(super) merge: PreparedMerge,
     pub(super) session: Option<Arc<ConflictSession>>,
     /// How its file marks conflicts, if it does.
@@ -89,7 +96,7 @@ pub(super) struct ReadyMerge {
     pub(super) is_unsaved: bool,
 }
 
-/// A long merge that is being made ready.
+/// A merge that is being made ready, because it is long or lacks its sides.
 pub(in crate::view::panes::diff) struct Preparation {
     repo: (RepoId, u64),
     /// What the store had read. It may be reading the file again by now.
@@ -176,6 +183,9 @@ impl DiffRenderer {
 
     /// The merge of what the store has read. `None` while it is made ready,
     /// after which the pane looks at the store again.
+    ///
+    /// A file that marks no conflict waits for its sides. Either somebody
+    /// resolved it, or Git left it without a merge, and only they tell.
     pub(super) fn ready_merge(
         &mut self,
         repo_id: RepoId,
@@ -184,11 +194,14 @@ impl DiffRenderer {
         conflict: &ConflictState,
         cx: &mut Context<Self>,
     ) -> Option<ReadyMerge> {
+        let gets_sides = lacks_sides(file)
+            && conflict.conflict_file_load_mode == ConflictFileLoadMode::CurrentOnly;
+        let can_be_shown = |merge: &ReadyMerge| merge.has_conflicts || !gets_sides;
         let is_unsaved = self.conflict_edits.modified;
         let unsaved = self.merge_version(cx).filter(|_| is_unsaved);
         let preparation = self.conflict_edits.preparation.take();
         if let Some(mut own) = preparation.filter(|own| own.is_of(file, session)) {
-            let Some(merge) = own.merge.take() else {
+            let Some(merge) = own.merge.take_if(|merge| can_be_shown(merge)) else {
                 self.conflict_edits.preparation = Some(own);
                 return None;
             };
@@ -208,26 +221,32 @@ impl DiffRenderer {
                 && loaded.is_some_and(|loaded| same_on_disk(loaded, file)),
             tab_size: self.display_tab_width,
         };
-        if versions.len() <= AT_ONCE {
-            return Some(versions.merge());
-        }
         let lifetime = self.active_repo()?.lifetime();
-        let work = run_background_compute(
-            cx,
-            move || versions.merge(),
-            |this, cx, merge| {
-                if let Some(preparation) = &mut this.conflict_edits.preparation {
-                    preparation.merge = Some(merge);
-                    this.sync_conflict_resolver(cx);
-                    cx.notify();
-                }
-            },
-        );
+        let (merge, work) = if versions.len() <= AT_ONCE {
+            let merge = versions.merge();
+            if can_be_shown(&merge) {
+                return Some(merge);
+            }
+            (Some(merge), Task::ready(()))
+        } else {
+            let work = run_background_compute(
+                cx,
+                move || versions.merge(),
+                |this, cx, merge| {
+                    if let Some(preparation) = &mut this.conflict_edits.preparation {
+                        preparation.merge = Some(merge);
+                        this.sync_conflict_resolver(cx);
+                        cx.notify();
+                    }
+                },
+            );
+            (None, work)
+        };
         self.conflict_edits.preparation = Some(Preparation {
             repo: (repo_id, lifetime),
             conflict: conflict.clone(),
             unsaved,
-            merge: None,
+            merge,
             _work: work,
         });
         self.request_conflict_sides(file);

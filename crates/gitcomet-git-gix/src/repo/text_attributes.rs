@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
 
 /// Attributes consulted, in the order `iter_selected` returns them.
-const TEXT_ATTRIBUTES: [&str; 9] = [
+const TEXT_ATTRIBUTES: [&str; 10] = [
     "text",
     "crlf",
     "eol",
@@ -22,6 +22,7 @@ const TEXT_ATTRIBUTES: [&str; 9] = [
     "encoding",
     "whitespace",
     "ident",
+    "merge",
 ];
 
 #[derive(Default)]
@@ -161,6 +162,7 @@ fn text_attributes_from(
             encoding,
             whitespace,
             ident,
+            merge,
         ] = matches;
         attributes.text = match text_attr(&text) {
             TextAttr::Unspecified => text_attr(&crlf),
@@ -200,6 +202,7 @@ fn text_attributes_from(
         }
         attributes.has_filter = matches!(filter, AttrValue::Value(_) | AttrValue::Set);
         attributes.ident = matches!(ident, AttrValue::Set);
+        attributes.has_own_merge = has_own_merge(&merge, &config);
         if let AttrValue::Value(label) = wte {
             attributes.working_tree_encoding = Some(EncodingAttr::from_label(&label));
         }
@@ -254,6 +257,22 @@ fn selected_attribute_values(
     Some(std::array::from_fn(|_| {
         values.next().unwrap_or(AttrValue::Unspecified)
     }))
+}
+
+/// Whether Git merges a file with this `merge` attribute in another way than by
+/// its lines. A name that no driver has says nothing to Git.
+fn has_own_merge(merge: &AttrValue, config: &gix::config::Snapshot<'_>) -> bool {
+    let default = config.string("merge.default").map(|name| name.to_string());
+    let name = match merge {
+        AttrValue::Set => return false,
+        AttrValue::Unset => return true,
+        AttrValue::Value(name) => Some(name),
+        AttrValue::Unspecified => default.as_ref(),
+    };
+    name.is_some_and(|name| {
+        let driver = config.string_by("merge", name.as_str(), "driver");
+        name == "binary" || driver.is_some()
+    })
 }
 
 /// Git's `git_path_check_crlf`.

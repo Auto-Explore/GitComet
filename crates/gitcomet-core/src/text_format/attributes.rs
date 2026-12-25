@@ -155,6 +155,9 @@ pub struct TextAttributes {
     pub eol: Option<LineEnding>,
     /// `-diff` or `binary`: git shows no textual diff.
     pub diff_unset: bool,
+    /// `-merge`, `binary` or a merge driver: Git does not merge the lines
+    /// itself.
+    pub has_own_merge: bool,
     /// A `filter=<driver>` attribute is set (LFS, annex, …).
     pub has_filter: bool,
     /// The text view Git diffs a filtered file through.

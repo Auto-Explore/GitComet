@@ -1318,6 +1318,7 @@ impl GixRepo {
             return Ok(None);
         };
         let attributes = self.resolve_text_attributes(&repo, &repo_path);
+        let is_merged_by_line = !attributes.has_own_merge && !stage_data.is_binary_to_git();
         let [
             (base, base_format),
             (ours, ours_format),
@@ -1443,6 +1444,9 @@ impl GixRepo {
         );
         session.current_format = current_format;
         session.output_format = output_format;
+        if !is_merged_by_line {
+            session = session.without_line_merge();
+        }
         Ok(Some(session))
     }
 

@@ -301,6 +301,9 @@ pub struct ConflictSession {
     /// Format for resolved output, when it needs to differ from the working
     /// tree's encoding to represent text from every stage.
     pub output_format: Option<crate::text_format::SideTextFormat>,
+    /// Whether the file on disk only says what `ours` does because Git left it
+    /// at that. See [`Self::without_line_merge`].
+    pub is_left_as_ours: bool,
     /// Shared KDiff3-compatible plan of a text conflict whose sides are both
     /// loaded. `None` too for more lines than
     /// [`InteractiveMergePlanBudget`] allows.
@@ -341,10 +344,27 @@ impl ConflictSession {
             current,
             current_format: None,
             output_format: None,
+            is_left_as_ours: false,
             merge_plan: None,
         };
         session.merge_plan = session.plan_within(InteractiveMergePlanBudget::default());
         session
+    }
+
+    /// This session of a file whose lines Git does not merge. It leaves `ours`
+    /// on disk then, without markers, and only the index knows of the conflict.
+    /// So that text is nobody's decision against `theirs`.
+    pub fn without_line_merge(mut self) -> Self {
+        if self.strategy != ConflictResolverStrategy::FullTextResolver {
+            return self;
+        }
+        let texts = self.current_text().zip(self.ours.as_text());
+        self.is_left_as_ours = texts.is_some_and(|(text, ours)| text.lines().eq(ours.lines()));
+        if self.is_left_as_ours && self.merge_plan.is_none() {
+            // Nothing in the file would show what `theirs` says.
+            self.strategy = ConflictResolverStrategy::BinarySidePick;
+        }
+        self
     }
 
     fn plan_within(&self, budget: InteractiveMergePlanBudget) -> Option<MergePlan> {

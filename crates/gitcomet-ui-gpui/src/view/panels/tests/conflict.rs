@@ -23,6 +23,7 @@ mod preparing;
 mod previews;
 mod regrouping;
 mod searching;
+mod without_merge;
 
 const REPO: RepoId = RepoId(176);
 

@@ -276,15 +276,16 @@ impl MergeDocument {
     /// The document of a planned session with `text` as its result, that text as
     /// the result shows it, and which changes the conflicts are that it marks.
     /// `text` is what the file says now, or what an earlier document of it said.
-    /// `None` when the session has no plan.
+    /// Without one the merge starts anew. `None` when the session has no plan.
     ///
-    /// The result has the line endings of `text`: Git stores LF in the stages
-    /// of a file that it checks out with CRLF.
+    /// The result has the line endings of `text`, or else of the file on disk:
+    /// Git stores LF in the stages of a file that it checks out with CRLF.
     pub fn from_session(
         session: &ConflictSession,
         text: Option<&str>,
     ) -> Option<(Self, String, MarkedConflicts)> {
         let line_ending = text
+            .or_else(|| session.current_text())
             .and_then(|text| LineEndingStats::from_bytes(text.as_bytes()).uniform())
             .filter(|ending| *ending != LineEnding::Cr)
             .map(LineEnding::as_str);
