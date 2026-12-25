@@ -11,7 +11,6 @@ use crate::view::panes::diff::helpers::line_highlights_in_range;
 use crate::view::rows;
 use gpui::{Context, Task};
 use std::ops::Range;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Which text a tree was made from: its model and the model's revision.
@@ -110,15 +109,13 @@ impl MergeView {
             // The tree of a running parse belongs to the text before.
             syntax.job = None;
             let abandoned = syntax.document.as_mut().is_some_and(|document| {
-                document.sync(text.clone(), Arc::default(), edit, budget)
-                    == rows::LiveSyntaxSyncOutcome::Abandoned
+                document.sync(text.clone(), edit, budget) == rows::LiveSyntaxSyncOutcome::Abandoned
             });
             if abandoned {
                 syntax.document = None;
             }
             if syntax.document.is_none() {
-                syntax.document =
-                    rows::LiveSyntaxDocument::new(language, text.clone(), Arc::default(), budget);
+                syntax.document = rows::LiveSyntaxDocument::new(language, text.clone(), budget);
             }
             syntax.parsed = Some(revision);
         }
@@ -177,12 +174,7 @@ impl MergeView {
                 gpui::Priority::High,
                 move || match request {
                     Some(request) => Parsed::Again(rows::live_syntax_reparse(request)),
-                    None => Parsed::First(rows::LiveSyntaxDocument::new(
-                        language,
-                        text,
-                        Arc::default(),
-                        None,
-                    )),
+                    None => Parsed::First(rows::LiveSyntaxDocument::new(language, text, None)),
                 },
             )
             .await;

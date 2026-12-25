@@ -60,7 +60,6 @@ fn root_work_consumes_the_injection_budget_and_background_recovery_is_exact() {
         LiveSyntaxDocument::new(
             DiffSyntaxLanguage::Html,
             Rope::from_text(text),
-            Arc::default(),
             Some(Duration::from_millis(1)),
         )
         .expect("the root finished before its deadline")
@@ -76,7 +75,7 @@ fn root_work_consumes_the_injection_budget_and_background_recovery_is_exact() {
     assert!(document.adopt_background_tree(version, tree, injections));
     assert!(document.background_reparse_request().is_none());
     let theme = AppTheme::gitcomet_dark();
-    let cold = document_in(DiffSyntaxLanguage::Html, text, Vec::new());
+    let cold = document_in(DiffSyntaxLanguage::Html, text);
     assert_eq!(
         document
             .snapshot(SyntaxHighlightPalette::new(theme))
@@ -89,14 +88,13 @@ fn root_work_consumes_the_injection_budget_and_background_recovery_is_exact() {
 #[test]
 fn expired_injection_discovery_retains_edited_layers_until_a_complete_reparse() {
     let mut text = "<script>const value = 1;</script>\n".to_string();
-    let mut document = document_in(DiffSyntaxLanguage::Html, &text, Vec::new());
+    let mut document = document_in(DiffSyntaxLanguage::Html, &text);
     let at = text.find('1').unwrap();
     text.insert(at, '2');
     with_root_parse_cost(Duration::from_millis(2), || {
         assert_eq!(
             document.sync(
                 Rope::from_text(&text),
-                Arc::default(),
                 Some((at..at, at..at + 1)),
                 Some(Duration::from_millis(1))
             ),
@@ -116,7 +114,7 @@ fn expired_injection_discovery_retains_edited_layers_until_a_complete_reparse() 
         document
             .snapshot(SyntaxHighlightPalette::new(theme))
             .highlights_for_byte_range(0..text.len()),
-        document_in(DiffSyntaxLanguage::Html, &text, Vec::new())
+        document_in(DiffSyntaxLanguage::Html, &text)
             .snapshot(SyntaxHighlightPalette::new(theme))
             .highlights_for_byte_range(0..text.len())
     );
@@ -184,7 +182,7 @@ fn newly_typed_markdown_syntax_is_published_while_other_layers_are_deferred() {
                 &format!("Words {opening}\n\n"),
             );
             let at = paragraph_start + "Words ".len();
-            let mut document = document_in(DiffSyntaxLanguage::Markdown, &text, Vec::new());
+            let mut document = document_in(DiffSyntaxLanguage::Markdown, &text);
             let mut edit_at = at + opening.len();
             for step in 0..12 {
                 let typed = if step == 0 { closing } else { "a" };
@@ -200,13 +198,12 @@ fn newly_typed_markdown_syntax_is_published_while_other_layers_are_deferred() {
                 with_parse_slots(1, || {
                     document.sync(
                         Rope::from_text(&text),
-                        Arc::default(),
                         Some((edit_at..edit_at, edit_at..edit_at + typed.len())),
                         None,
                     );
                 });
                 assert!(document.background_reparse_request().is_some());
-                let fresh = document_in(DiffSyntaxLanguage::Markdown, &text, Vec::new());
+                let fresh = document_in(DiffSyntaxLanguage::Markdown, &text);
                 let probe_at = if probe == "bold" {
                     at
                 } else {
@@ -253,7 +250,7 @@ fn newly_typed_markdown_syntax_is_published_while_other_layers_are_deferred() {
             let (version, tree, injections) =
                 live_syntax_reparse(document.background_reparse_request().unwrap()).unwrap();
             assert!(document.adopt_background_tree(version, tree, injections));
-            let fresh = document_in(DiffSyntaxLanguage::Markdown, &text, Vec::new());
+            let fresh = document_in(DiffSyntaxLanguage::Markdown, &text);
             assert_eq!(
                 document
                     .snapshot(SyntaxHighlightPalette::new(theme))
@@ -281,7 +278,7 @@ fn insertion_at_an_injection_start_keeps_the_new_text_in_that_layer() {
             "4",
         ),
     ] {
-        let mut document = document_in(language, text, Vec::new());
+        let mut document = document_in(language, text);
         let target = document
             .injections
             .iter()
@@ -295,7 +292,6 @@ fn insertion_at_an_injection_start_keeps_the_new_text_in_that_layer() {
         with_parse_slots(0, || {
             document.sync(
                 Rope::from_text(&edited),
-                Arc::default(),
                 Some((start..start, start..start + insertion.len())),
                 Some(Duration::ZERO),
             );
@@ -313,7 +309,7 @@ fn insertion_at_an_injection_start_keeps_the_new_text_in_that_layer() {
         let (version, tree, injections) =
             live_syntax_reparse(document.background_reparse_request().unwrap()).unwrap();
         assert!(document.adopt_background_tree(version, tree, injections));
-        let fresh = document_in(language, &edited, Vec::new());
+        let fresh = document_in(language, &edited);
         assert_eq!(
             document
                 .snapshot(SyntaxHighlightPalette::new(AppTheme::gitcomet_dark()))
@@ -330,7 +326,7 @@ fn finish_reparse_and_compare_with_fresh(document: &mut LiveSyntaxDocument, text
         live_syntax_reparse(document.background_reparse_request().unwrap()).unwrap();
     assert!(document.adopt_background_tree(version, tree, injections));
     assert!(document.background_reparse_request().is_none());
-    let fresh = document_in(document.language(), text, document.mask.to_vec());
+    let fresh = document_in(document.language(), text);
     let theme = AppTheme::gitcomet_dark();
     assert_eq!(
         document
@@ -349,7 +345,7 @@ fn deferred_paragraph_splits_and_joins_preserve_both_code_spans() {
         ("Words `one` and more `two` text.\n\n", "\n\n"),
         ("Words `one`\n\n and more `two` text.\n\n", " "),
     ] {
-        let mut document = document_in(DiffSyntaxLanguage::Markdown, text, Vec::new());
+        let mut document = document_in(DiffSyntaxLanguage::Markdown, text);
         let original = document
             .snapshot(SyntaxHighlightPalette::new(theme))
             .highlights_for_byte_range(0..text.len());
@@ -364,7 +360,6 @@ fn deferred_paragraph_splits_and_joins_preserve_both_code_spans() {
         with_parse_slots(0, || {
             document.sync(
                 Rope::from_text(&edited),
-                Arc::default(),
                 Some((old.clone(), old.start..old.start + replacement.len())),
                 None,
             );
@@ -396,7 +391,6 @@ fn deferred_injection_captures_do_not_color_a_new_host_boundary() {
     with_parse_slots(0, || {
         document.sync(
             Rope::from_text(&edited),
-            Arc::default(),
             Some((at..at, at..at + inserted.len())),
             None,
         );
@@ -421,12 +415,11 @@ fn deferred_injection_captures_do_not_color_a_new_host_boundary() {
 #[test]
 fn background_reparse_reparses_only_the_edited_injection_seeded() {
     let mut text = "Words `existing` text.\n\n".repeat(300);
-    let mut document = document_in(DiffSyntaxLanguage::Markdown, &text, Vec::new());
+    let mut document = document_in(DiffSyntaxLanguage::Markdown, &text);
     let at = text.rfind("existing").unwrap() + 2;
     text.insert(at, 'a');
     document.sync(
         Rope::from_text(&text),
-        Arc::default(),
         Some((at..at, at..at + 1)),
         Some(Duration::ZERO),
     );
@@ -442,7 +435,7 @@ fn background_reparse_reparses_only_the_edited_injection_seeded() {
         "the edited layer should seed its background parse"
     );
     assert!(document.adopt_background_tree(version, tree, injections));
-    let fresh = document_in(DiffSyntaxLanguage::Markdown, &text, Vec::new());
+    let fresh = document_in(DiffSyntaxLanguage::Markdown, &text);
     let theme = AppTheme::gitcomet_dark();
     assert_eq!(
         document
@@ -455,13 +448,8 @@ fn background_reparse_reparses_only_the_edited_injection_seeded() {
 }
 
 fn html_document(text: &str) -> LiveSyntaxDocument {
-    LiveSyntaxDocument::new(
-        DiffSyntaxLanguage::Html,
-        Rope::from_text(text),
-        Vec::new().into(),
-        None,
-    )
-    .expect("html live document should build")
+    LiveSyntaxDocument::new(DiffSyntaxLanguage::Html, Rope::from_text(text), None)
+        .expect("html live document should build")
 }
 
 /// Styles covering `needle`, if any.
@@ -482,13 +470,8 @@ fn styles_for<'a>(
 }
 
 fn fsharp_document(text: &str) -> LiveSyntaxDocument {
-    LiveSyntaxDocument::new(
-        DiffSyntaxLanguage::FSharp,
-        Rope::from_text(text),
-        Vec::new().into(),
-        None,
-    )
-    .expect("fsharp live document should build")
+    LiveSyntaxDocument::new(DiffSyntaxLanguage::FSharp, Rope::from_text(text), None)
+        .expect("fsharp live document should build")
 }
 
 /// F# XML doc comments are the tree's only `(#set! injection.combined)` rule.
@@ -730,13 +713,8 @@ fn injected_capture_offsets_are_document_coordinates() {
 }
 
 fn jinja_document(text: &str) -> LiveSyntaxDocument {
-    LiveSyntaxDocument::new(
-        DiffSyntaxLanguage::Jinja,
-        Rope::from_text(text),
-        Vec::new().into(),
-        None,
-    )
-    .expect("jinja live document should build")
+    LiveSyntaxDocument::new(DiffSyntaxLanguage::Jinja, Rope::from_text(text), None)
+        .expect("jinja live document should build")
 }
 
 /// The template's HTML is depth 1, so its script bodies are depth 2 -- which
@@ -832,15 +810,8 @@ fn nested_layers_the_budget_could_not_finish_are_reported_as_dropped() {
     let document = jinja_document(&text);
     let rope = Rope::from_text(&text);
 
-    let (complete, dropped) = parse_injection_layers(
-        &rope,
-        document.spec,
-        &document.tree,
-        &[],
-        None,
-        Vec::new(),
-        None,
-    );
+    let (complete, dropped) =
+        parse_injection_layers(&rope, document.spec, &document.tree, None, Vec::new(), None);
     assert!(!dropped, "nothing is dropped without a deadline");
     assert!(
         complete.iter().any(|layer| layer.depth == 2),
@@ -851,7 +822,6 @@ fn nested_layers_the_budget_could_not_finish_are_reported_as_dropped() {
         &rope,
         document.spec,
         &document.tree,
-        &[],
         Some(parse_now()),
         Vec::new(),
         None,
@@ -981,16 +951,11 @@ fn an_included_range_parse_leaves_the_pooled_parser_unclipped() {
     let html = tree_sitter_highlight_spec(DiffSyntaxLanguage::Html).expect("html spec");
     let rope = Rope::from_text("<div class=\"a\">text</div>\n");
     let head: Range<usize> = 0..5;
-    let _ = parse_included_range(html, &rope, &[], std::slice::from_ref(&head), None, None);
+    let _ = parse_included_range(html, &rope, std::slice::from_ref(&head), None, None);
 
     let text = "fn main() { let value = 1; }\n";
-    let document = LiveSyntaxDocument::new(
-        DiffSyntaxLanguage::Rust,
-        Rope::from_text(text),
-        Vec::new().into(),
-        None,
-    )
-    .expect("rust live document should build");
+    let document = LiveSyntaxDocument::new(DiffSyntaxLanguage::Rust, Rope::from_text(text), None)
+        .expect("rust live document should build");
     assert_eq!(
         document.tree.root_node().end_byte(),
         text.len(),
@@ -999,7 +964,7 @@ fn an_included_range_parse_leaves_the_pooled_parser_unclipped() {
 }
 
 /// The half of that contract a successful parse cannot exercise. Neither the
-/// parser nor `masked_read` has a panic a test can inject, so the unwind path is
+/// parser nor `read_chunks` has a panic a test can inject, so the unwind path is
 /// pinned on the guard directly; what binds it to `parse_included_range` is that
 /// there is no other way for that function to set ranges.
 #[test]
@@ -1024,13 +989,8 @@ fn the_included_ranges_guard_clears_them_on_unwind() {
     assert!(unwound.is_err(), "the probe must actually unwind");
 
     let text = "fn main() { let value = 1; }\n";
-    let document = LiveSyntaxDocument::new(
-        DiffSyntaxLanguage::Rust,
-        Rope::from_text(text),
-        Vec::new().into(),
-        None,
-    )
-    .expect("rust live document should build");
+    let document = LiveSyntaxDocument::new(DiffSyntaxLanguage::Rust, Rope::from_text(text), None)
+        .expect("rust live document should build");
     assert_eq!(
         document.tree.root_node().end_byte(),
         text.len(),
@@ -1039,13 +999,8 @@ fn the_included_ranges_guard_clears_them_on_unwind() {
 }
 
 fn vue_document(text: &str) -> LiveSyntaxDocument {
-    LiveSyntaxDocument::new(
-        DiffSyntaxLanguage::Vue,
-        Rope::from_text(text),
-        Vec::new().into(),
-        None,
-    )
-    .expect("vue live document should build")
+    LiveSyntaxDocument::new(DiffSyntaxLanguage::Vue, Rope::from_text(text), None)
+        .expect("vue live document should build")
 }
 
 /// The editor uses this layer engine rather than `prepared.rs`, so Vue's
@@ -1098,7 +1053,6 @@ fn languages_without_injections_build_no_layers() {
     let document = LiveSyntaxDocument::new(
         DiffSyntaxLanguage::Json,
         Rope::from_text("{\"a\": 1}\n"),
-        Vec::new().into(),
         None,
     )
     .expect("json live document should build");
@@ -1118,7 +1072,6 @@ fn layers_are_rebuilt_after_an_edit_moves_them() {
     let at = "<html>\n".len();
     document.sync(
         Rope::from_text(&after),
-        Vec::new().into(),
         Some((at..at, at..at + inserted.len())),
         None,
     );
@@ -1173,15 +1126,8 @@ fn layers_the_budget_could_not_finish_are_reported_as_dropped() {
     let document = html_document(&text);
     let rope = Rope::from_text(&text);
 
-    let (complete, dropped) = parse_injection_layers(
-        &rope,
-        document.spec,
-        &document.tree,
-        &[],
-        None,
-        Vec::new(),
-        None,
-    );
+    let (complete, dropped) =
+        parse_injection_layers(&rope, document.spec, &document.tree, None, Vec::new(), None);
     assert_eq!(
         complete.len(),
         4,
@@ -1199,7 +1145,6 @@ fn layers_the_budget_could_not_finish_are_reported_as_dropped() {
         &rope,
         document.spec,
         &document.tree,
-        &[],
         Some(parse_now()),
         Vec::new(),
         None,
@@ -1220,7 +1165,6 @@ fn layers_the_budget_could_not_finish_are_reported_as_dropped() {
         &rope,
         document.spec,
         &document.tree,
-        &[],
         Some(parse_now()),
         complete.clone(),
         None,
@@ -1241,7 +1185,7 @@ fn markdown_inline_colors_survive_repeated_edits_while_reparsing_is_deferred() {
     let theme = AppTheme::gitcomet_dark();
     for location in ["paragraph start", "prose", "code"] {
         let mut text = "Words around `inline_code` and **bold** text.\n\n".repeat(300);
-        let mut document = document_in(DiffSyntaxLanguage::Markdown, &text, Vec::new());
+        let mut document = document_in(DiffSyntaxLanguage::Markdown, &text);
         let code = text.find("inline_code").unwrap();
         let style = styles_at(
             &document
@@ -1260,7 +1204,6 @@ fn markdown_inline_colors_survive_repeated_edits_while_reparsing_is_deferred() {
             text.insert(at, 'a');
             document.sync(
                 Rope::from_text(&text),
-                Arc::default(),
                 Some((at..at, at..at + 1)),
                 Some(Duration::ZERO),
             );
@@ -1268,19 +1211,12 @@ fn markdown_inline_colors_survive_repeated_edits_while_reparsing_is_deferred() {
             if step % 2 == 1 {
                 // Also exercise a finished root whose inline layers run
                 // out of time, without relying on relative parse timings.
-                document.tree = parse_masked_tree(
-                    document.spec,
-                    &document.rope,
-                    &[],
-                    Some(&document.tree),
-                    None,
-                )
-                .unwrap();
+                document.tree =
+                    parse_tree(document.spec, &document.rope, Some(&document.tree), None).unwrap();
                 let (layers, pending) = parse_injection_layers(
                     &document.rope,
                     document.spec,
                     &document.tree,
-                    &[],
                     Some(parse_now()),
                     std::mem::take(&mut document.injections),
                     Some(at..at + 1),
@@ -1309,7 +1245,7 @@ fn markdown_inline_colors_survive_repeated_edits_while_reparsing_is_deferred() {
         let (version, tree, injections) =
             live_syntax_reparse(document.background_reparse_request().unwrap()).unwrap();
         assert!(document.adopt_background_tree(version, tree, injections));
-        let fresh = document_in(DiffSyntaxLanguage::Markdown, &text, Vec::new());
+        let fresh = document_in(DiffSyntaxLanguage::Markdown, &text);
         assert_eq!(
             document
                 .snapshot(SyntaxHighlightPalette::new(theme))
@@ -1325,7 +1261,6 @@ fn markdown_inline_colors_survive_repeated_edits_while_reparsing_is_deferred() {
         text.remove(closing);
         document.sync(
             Rope::from_text(&text),
-            Arc::default(),
             Some((closing..closing + 1, closing..closing)),
             Some(Duration::ZERO),
         );
@@ -1362,7 +1297,7 @@ fn deferred_injections_track_unicode_newlines_and_deletions() {
             "{% if ready %}\n<script>\nconst answer = 42;\n</script>\n{% endif %}\n",
         ),
     ] {
-        let mut document = document_in(language, text, Vec::new());
+        let mut document = document_in(language, text);
         let style = styles_at(
             &document
                 .snapshot(SyntaxHighlightPalette::new(theme))
@@ -1378,7 +1313,6 @@ fn deferred_injections_track_unicode_newlines_and_deletions() {
         ] {
             document.sync(
                 Rope::from_text(current),
-                Arc::default(),
                 Some((old, new)),
                 Some(Duration::ZERO),
             );
@@ -1451,7 +1385,7 @@ fn adopting_a_background_tree_restores_the_injected_layers() {
 #[test]
 fn query_deadline_never_publishes_an_incomplete_combined_injection() {
     let text = "/// <summary>\n/// documentation\n/// </summary>\nlet value = 1\n";
-    let cold = document_in(DiffSyntaxLanguage::FSharp, text, Vec::new());
+    let cold = document_in(DiffSyntaxLanguage::FSharp, text);
     assert_eq!(cold.injections.len(), 1);
     let mut document = with_root_parse_cost(Duration::ZERO, || {
         PARSE_CLOCK.with(|clock| {
@@ -1462,7 +1396,6 @@ fn query_deadline_never_publishes_an_incomplete_combined_injection() {
         LiveSyntaxDocument::new(
             DiffSyntaxLanguage::FSharp,
             Rope::from_text(text),
-            Arc::default(),
             Some(Duration::from_millis(1)),
         )
         .unwrap()
@@ -1490,16 +1423,11 @@ fn query_deadline_never_publishes_an_incomplete_combined_injection() {
 #[test]
 fn a_keystroke_reparses_only_the_layers_it_touches() {
     let mut text = "Words `existing` text.\n\n".repeat(300);
-    let mut document = document_in(DiffSyntaxLanguage::Markdown, &text, Vec::new());
+    let mut document = document_in(DiffSyntaxLanguage::Markdown, &text);
     let at = text.rfind("existing").unwrap() + 2;
     text.insert(at, 'a');
     let (outcome, parsed) = with_parse_control(None, || {
-        document.sync(
-            Rope::from_text(&text),
-            Arc::default(),
-            Some((at..at, at..at + 1)),
-            None,
-        )
+        document.sync(Rope::from_text(&text), Some((at..at, at..at + 1)), None)
     });
     assert_eq!(outcome, LiveSyntaxSyncOutcome::Reparsed);
     assert_eq!(parsed.attempts, 1, "only the edited paragraph reparses");
@@ -1511,7 +1439,7 @@ fn a_keystroke_reparses_only_the_layers_it_touches() {
 #[test]
 fn boundary_edits_match_a_fresh_parse() {
     let mut text = "First *one* here.\n\nSecond `two` here.\n\nThird [three](x).\n".to_string();
-    let mut document = document_in(DiffSyntaxLanguage::Markdown, &text, Vec::new());
+    let mut document = document_in(DiffSyntaxLanguage::Markdown, &text);
     let theme = AppTheme::gitcomet_dark();
     type Edit = fn(&str) -> (Range<usize>, &'static str);
     fn insert_at(at: usize, text: &'static str) -> (Range<usize>, &'static str) {
@@ -1540,12 +1468,11 @@ fn boundary_edits_match_a_fresh_parse() {
         let new_end = replaced.start + inserted.len();
         let outcome = document.sync(
             Rope::from_text(&text),
-            Arc::default(),
             Some((replaced.clone(), replaced.start..new_end)),
             None,
         );
         assert_eq!(outcome, LiveSyntaxSyncOutcome::Reparsed);
-        let fresh = document_in(DiffSyntaxLanguage::Markdown, &text, Vec::new());
+        let fresh = document_in(DiffSyntaxLanguage::Markdown, &text);
         assert_eq!(
             document
                 .snapshot(SyntaxHighlightPalette::new(theme))
@@ -1563,7 +1490,6 @@ fn sync_and_compare_with_fresh(
     text: &mut String,
     replaced: Range<usize>,
     inserted: &str,
-    mask: Vec<Range<usize>>,
 ) -> ParseControl {
     text.replace_range(replaced.clone(), inserted);
     let edit = (
@@ -1571,10 +1497,10 @@ fn sync_and_compare_with_fresh(
         replaced.start..replaced.start + inserted.len(),
     );
     let (outcome, parsed) = with_parse_control(None, || {
-        document.sync(Rope::from_text(text), mask.clone().into(), Some(edit), None)
+        document.sync(Rope::from_text(text), Some(edit), None)
     });
     assert_eq!(outcome, LiveSyntaxSyncOutcome::Reparsed);
-    let fresh = document_in(document.language(), text, mask);
+    let fresh = document_in(document.language(), text);
     let theme = AppTheme::gitcomet_dark();
     assert_eq!(
         document
@@ -1600,48 +1526,13 @@ fn untouched_nested_layers_are_kept_and_gap_edits_reparse() {
     assert!(document.injections.iter().any(|layer| layer.depth == 2));
 
     let note = text.find("note").unwrap();
-    let parsed = sync_and_compare_with_fresh(&mut document, &mut text, note..note, "d", Vec::new());
+    let parsed = sync_and_compare_with_fresh(&mut document, &mut text, note..note, "d");
     assert_eq!(parsed.attempts, 0, "nothing injected was touched");
 
     let name = text.find("name").unwrap() + "name".len();
-    let parsed = sync_and_compare_with_fresh(&mut document, &mut text, name..name, "s", Vec::new());
+    let parsed = sync_and_compare_with_fresh(&mut document, &mut text, name..name, "s");
     assert!(
         parsed.attempts >= 1,
         "the combined HTML layer spans the gap"
-    );
-}
-
-/// A mask that only moves with the edit leaves untouched layers alone; one that
-/// changes over a layer reparses that layer.
-#[test]
-#[allow(clippy::single_range_in_vec_init)]
-fn mask_changes_reparse_only_the_layers_they_cover() {
-    let mut text = "First `one` here.\n\nSecond `two` here.\n\nThird `six` here.\n".to_string();
-    let masked = |text: &str| {
-        let at = text.find("`two`").unwrap();
-        vec![at..at + "`two`".len()]
-    };
-    let mut document = document_in(DiffSyntaxLanguage::Markdown, &text, masked(&text));
-
-    // Typed above the masked span, which the caller moves along.
-    let at = 1;
-    let mut moved = text.clone();
-    moved.insert(at, 'x');
-    let parsed = sync_and_compare_with_fresh(&mut document, &mut text, at..at, "x", masked(&moved));
-    assert_eq!(parsed.attempts, 1, "only the edited paragraph reparses");
-
-    // The mask grows over the third paragraph, far from the edit.
-    let mut grown = masked(&text);
-    let six = text.find("`six`").unwrap();
-    grown.push(six..six + "`six`".len());
-    let parsed = sync_and_compare_with_fresh(&mut document, &mut text, at..at, "y", {
-        grown.iter_mut().for_each(|range| {
-            *range = range.start + 1..range.end + 1;
-        });
-        grown
-    });
-    assert_eq!(
-        parsed.attempts, 2,
-        "the edited and the newly masked paragraphs"
     );
 }

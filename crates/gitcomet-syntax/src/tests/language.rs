@@ -891,7 +891,6 @@ fn live_highlighting_greys_a_deep_discarded_form() {
     let live = LiveSyntaxDocument::new(
         DiffSyntaxLanguage::Clojure,
         gitcomet_text::rope::Rope::from_text(text),
-        Vec::new().into(),
         None,
     )
     .expect("clojure live document should build");

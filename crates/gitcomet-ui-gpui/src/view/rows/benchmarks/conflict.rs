@@ -344,13 +344,8 @@ impl MergeResultLiveSyntaxFixture {
     }
 
     fn parse(rope: &crate::kit::rope::Rope) -> super::diff_text::LiveSyntaxDocument {
-        super::diff_text::LiveSyntaxDocument::new(
-            DiffSyntaxLanguage::Rust,
-            rope.clone(),
-            Arc::default(),
-            None,
-        )
-        .expect("a Rust document")
+        super::diff_text::LiveSyntaxDocument::new(DiffSyntaxLanguage::Rust, rope.clone(), None)
+            .expect("a Rust document")
     }
 
     /// One keystroke: insert a character, edit the tree, reparse incrementally.
@@ -364,7 +359,6 @@ impl MergeResultLiveSyntaxFixture {
         self.rope.replace(at..at, "x");
         self.document.sync(
             self.rope.clone(),
-            Arc::default(),
             Some((at..at, at..at + 1)),
             Some(Duration::from_millis(1)),
         );
@@ -428,8 +422,7 @@ impl LiveSyntaxEditTraceFixture {
         };
         let rope = crate::kit::rope::Rope::from_text(&text);
         let document =
-            super::diff_text::LiveSyntaxDocument::new(language, rope.clone(), Arc::default(), None)
-                .unwrap();
+            super::diff_text::LiveSyntaxDocument::new(language, rope.clone(), None).unwrap();
         let at = text.find("value").unwrap() + 2;
         Self {
             rope,
@@ -456,12 +449,10 @@ impl LiveSyntaxEditTraceFixture {
             (self.at..self.at, self.at..self.at + 1)
         };
         self.inserted = !self.inserted;
-        match self.document.sync(
-            self.rope.clone(),
-            Arc::default(),
-            Some((old, new)),
-            Some(budget),
-        ) {
+        match self
+            .document
+            .sync(self.rope.clone(), Some((old, new)), Some(budget))
+        {
             super::diff_text::LiveSyntaxSyncOutcome::Reparsed => 0,
             super::diff_text::LiveSyntaxSyncOutcome::Deferred => 1,
             super::diff_text::LiveSyntaxSyncOutcome::Abandoned => 2,
@@ -484,13 +475,9 @@ impl LiveSyntaxEditTraceFixture {
     /// Call outside all timing and allocation measurements.
     pub fn verify(&self) {
         assert!(self.document.background_reparse_request().is_none());
-        let cold = super::diff_text::LiveSyntaxDocument::new(
-            self.language,
-            self.rope.clone(),
-            Arc::default(),
-            None,
-        )
-        .unwrap();
+        let cold =
+            super::diff_text::LiveSyntaxDocument::new(self.language, self.rope.clone(), None)
+                .unwrap();
         let theme = AppTheme::gitcomet_dark();
         assert_eq!(
             self.document

@@ -931,7 +931,7 @@ impl StandaloneBuffer {
                     .timer(Duration::from_millis(120))
                     .await;
                 let syntax = crate::ui_runtime::background_compute(move || {
-                    rows::LiveSyntaxDocument::new(language, rope, Arc::default(), None)
+                    rows::LiveSyntaxDocument::new(language, rope, None)
                 })
                 .await;
                 let _ = view.update(cx, |this, cx| {

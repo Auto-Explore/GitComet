@@ -1659,7 +1659,7 @@ impl DiffRenderer {
         match self.file_editor_live_syntax.as_mut() {
             Some(_) if text_is_unchanged && edit.is_none() => {}
             Some(document) => {
-                let outcome = document.sync(rope.clone(), Arc::default(), edit, budget);
+                let outcome = document.sync(rope.clone(), edit, budget);
                 if outcome == rows::LiveSyntaxSyncOutcome::Abandoned {
                     self.file_editor_live_syntax = None;
                     self.file_editor_live_syntax_source = None;
@@ -1686,12 +1686,7 @@ impl DiffRenderer {
                 self.file_editor_live_syntax = language
                     .filter(|_| supported && !already_building)
                     .and_then(|language| {
-                        rows::LiveSyntaxDocument::new(
-                            language,
-                            rope.clone(),
-                            Arc::default(),
-                            budget,
-                        )
+                        rows::LiveSyntaxDocument::new(language, rope.clone(), budget)
                     });
                 self.file_editor_live_syntax_source =
                     self.file_editor_live_syntax.is_some().then_some(revision);
@@ -1727,7 +1722,7 @@ impl DiffRenderer {
         self.file_editor_live_syntax_building = Some(ownership);
         self.file_editor_live_syntax_build = Some(self.run_live_syntax_background_compute(
             cx,
-            move || rows::LiveSyntaxDocument::new(language, rope, Arc::default(), None),
+            move || rows::LiveSyntaxDocument::new(language, rope, None),
             move |this, cx, built| {
                 if this.file_editor_live_syntax_building != Some(ownership) {
                     return;
