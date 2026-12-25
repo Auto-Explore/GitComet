@@ -1175,6 +1175,24 @@ fn auto_mode_true_conflict_still_exits_one() {
 }
 
 #[test]
+fn auto_mode_leaves_a_true_conflict_to_the_window() {
+    let base = "aaa\nbbb\nccc\n";
+    let theirs = "aaa\nbbb\t\nccc\n";
+    for (ours, code, expected) in [
+        ("aaa\nbbb  \nccc\n", exit_code::SUCCESS, "aaa\nbbb  \nccc\n"),
+        ("aaa\nXXX\nccc\n", exit_code::CANCELED, "as Git left it"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut config = make_config(tmp.path(), Some(base), ours, theirs, "as Git left it");
+        config.auto = true;
+        config.gui = true;
+        let result = run_mergetool(&config).expect("mergetool run");
+        assert_eq!(result.exit_code, code);
+        assert_eq!(fs::read_to_string(&config.merged).unwrap(), expected);
+    }
+}
+
+#[test]
 fn auto_mode_disabled_does_not_try_heuristics() {
     let tmp = tempfile::tempdir().unwrap();
     let base = "aaa\nbbb\nccc\n";

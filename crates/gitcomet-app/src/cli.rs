@@ -8,6 +8,7 @@
 //! - `uninstall`: remove gitcomet difftool/mergetool integration
 //! - `extract-merge-fixtures`: generate real-world merge fixtures
 
+use clap::builder::TypedValueParser as _;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use gitcomet_core::merge::{ConfigValueSource, ConflictStyle, DEFAULT_MARKER_SIZE, DiffAlgorithm};
 use std::ffi::OsString;
@@ -54,8 +55,15 @@ pub enum Command {
     ExtractMergeFixtures(ExtractMergeFixturesArgs),
 }
 
-#[derive(clap::Args, Debug)]
+#[derive(clap::Args, Debug, Default)]
 pub struct DifftoolArgs {
+    /// The two files or folders, instead of --local and --remote.
+    #[arg(
+        value_names = ["LOCAL", "REMOTE"],
+        num_args = 2,
+        conflicts_with_all = ["local", "remote"]
+    )]
+    pub paths: Vec<PathBuf>,
     /// Path to the local (left) file.
     #[arg(long)]
     pub local: Option<PathBuf>,
@@ -76,8 +84,17 @@ pub struct DifftoolArgs {
     pub gui: bool,
 }
 
-#[derive(clap::Args, Debug)]
+#[derive(clap::Args, Debug, Default)]
 pub struct MergetoolArgs {
+    /// The four files in the order that Perforce passes them, instead of
+    /// --base, --remote, --local and --merged. An empty BASE stands for none.
+    #[arg(
+        value_names = ["BASE", "REMOTE", "LOCAL", "MERGED"],
+        num_args = 4,
+        value_parser = clap::builder::OsStringValueParser::new().map(PathBuf::from),
+        conflicts_with_all = ["base", "remote", "local", "merged"]
+    )]
+    pub paths: Vec<PathBuf>,
     /// Path to the merged output file (required).
     ///
     /// Compatibility aliases:
@@ -130,14 +147,37 @@ pub struct MergetoolArgs {
     /// For best results, combine with `--conflict-style diff3` or `zdiff3`
     /// to provide base content for heuristic resolution.
     ///
+    /// With `--gui` the file is only written when nothing is left to decide.
+    /// Otherwise the window opens.
+    ///
     /// Compatibility alias: `--auto-merge` (Meld-style).
     #[arg(long, visible_alias = "auto-merge")]
     pub auto: bool,
     #[arg(
         long,
-        help = "Resolve the worktree conflict at --merged interactively. Omit the headless options --auto, --auto-merge, --marker-size, --conflict-style and --diff-algorithm."
+        help = "Resolve the worktree conflict at --merged interactively. With --auto only if it cannot be resolved without a choice. Omit the headless options --marker-size, --conflict-style and --diff-algorithm."
     )]
     pub gui: bool,
+}
+
+impl DifftoolArgs {
+    /// The same arguments, with every path under its name.
+    fn named(mut self) -> Self {
+        if let Ok([local, remote]) = <[PathBuf; 2]>::try_from(std::mem::take(&mut self.paths)) {
+            (self.local, self.remote) = (Some(local), Some(remote));
+        }
+        self
+    }
+}
+
+impl MergetoolArgs {
+    /// The same arguments, with every path under its name.
+    fn named(mut self) -> Self {
+        if let Ok(paths) = <[PathBuf; 4]>::try_from(std::mem::take(&mut self.paths)) {
+            [self.base, self.remote, self.local, self.merged] = paths.map(Some);
+        }
+        self
+    }
 }
 
 // ── Validated configuration types ────────────────────────────────────
@@ -666,6 +706,7 @@ fn resolve_mergetool_with_env(
     env: &dyn EnvLookup,
 ) -> Result<MergetoolConfig, String> {
     let MergetoolArgs {
+        paths: _,
         merged,
         local,
         remote,
@@ -681,7 +722,6 @@ fn resolve_mergetool_with_env(
     } = args;
     if gui {
         let headless = [
-            (auto, "--auto/--auto-merge"),
             (marker_size.is_some(), "--marker-size"),
             (conflict_style.is_some(), "--conflict-style"),
             (diff_algorithm.is_some(), "--diff-algorithm"),
@@ -804,10 +844,10 @@ fn parse_launch_from_args_env_and_config(
         Ok((cli, foreground, startup_socket)) => match cli.command {
             None => Ok(AppMode::Browser { path: cli.path }),
             Some(Command::Difftool(args)) => {
-                resolve_difftool_with_env(args, env).map(AppMode::Difftool)
+                resolve_difftool_with_env(args.named(), env).map(AppMode::Difftool)
             }
             Some(Command::Mergetool(args)) => {
-                resolve_mergetool_with_config(args, env, git_config).map(AppMode::Mergetool)
+                resolve_mergetool_with_config(args.named(), env, git_config).map(AppMode::Mergetool)
             }
             Some(Command::Setup(args)) => Ok(AppMode::Setup {
                 dry_run: args.dry_run,
@@ -841,13 +881,15 @@ fn parse_launch_from_args_env_and_config(
                 });
             }
 
-            let compat_args = if normalized_args.len() > 1 {
-                &normalized_args[1..]
-            } else {
-                &[][..]
-            };
-            if let Some(mode) =
-                parse_compat_external_mode_with_config(compat_args, env, git_config)?
+            let compat_args = normalized_args.get(1..).unwrap_or_default();
+            // After the name of a command clap knows best what is wrong.
+            let names_command = compat_args.first().is_some_and(|first| {
+                let command = cli_command(about);
+                command.get_subcommands().any(|own| first == own.get_name())
+            });
+            if !names_command
+                && let Some(mode) =
+                    parse_compat_external_mode_with_config(compat_args, env, git_config)?
             {
                 return Ok(ParsedLaunch {
                     outcome: CliOutcome::Run(mode),

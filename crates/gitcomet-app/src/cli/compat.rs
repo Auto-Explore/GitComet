@@ -87,6 +87,7 @@ impl CompatLabels {
 enum CompatToken<'a> {
     Auto,
     AutoMerge,
+    Gui,
     NumberedLabelFlag {
         slot: CompatLabelSlot,
         flag: &'a str,
@@ -125,6 +126,10 @@ fn classify_compat_token(token: &str) -> CompatToken<'_> {
 
     if token == "--auto-merge" {
         return CompatToken::AutoMerge;
+    }
+
+    if token == "--gui" {
+        return CompatToken::Gui;
     }
 
     if let Some(slot) = parse_numbered_label_flag(token) {
@@ -230,6 +235,7 @@ struct CompatParseState {
     positionals: Vec<PathBuf>,
     has_auto: bool,
     has_auto_merge: bool,
+    has_gui: bool,
     has_kdiff3_label_flags: bool,
 }
 
@@ -246,6 +252,7 @@ fn parse_compat_external_args(raw_args: &[OsString]) -> Result<Option<CompatPars
         match classify_compat_token(token) {
             CompatToken::Auto => state.has_auto = true,
             CompatToken::AutoMerge => state.has_auto_merge = true,
+            CompatToken::Gui => state.has_gui = true,
             CompatToken::NumberedLabelFlag { slot, flag } => {
                 let value = cursor.next_value(flag)?;
                 state
@@ -328,6 +335,7 @@ fn finish_compat_merge_mode(
         mut positionals,
         has_auto,
         has_auto_merge,
+        has_gui,
         has_kdiff3_label_flags,
     } = state;
 
@@ -411,11 +419,9 @@ fn finish_compat_merge_mode(
         label_base,
         label_local,
         label_remote,
-        conflict_style: None,
-        diff_algorithm: None,
-        marker_size: None,
         auto: has_auto || has_auto_merge,
-        gui: false,
+        gui: has_gui,
+        ..MergetoolArgs::default()
     };
     resolve_mergetool_with_config(args, env, git_config).map(AppMode::Mergetool)
 }
@@ -436,6 +442,7 @@ fn finish_compat_diff_mode(
         mut positionals,
         has_auto: _,
         has_auto_merge: _,
+        has_gui,
         has_kdiff3_label_flags: _,
     } = state;
 
@@ -465,10 +472,10 @@ fn finish_compat_diff_mode(
             let args = DifftoolArgs {
                 local: Some(std::mem::take(local)),
                 remote: Some(std::mem::take(remote)),
-                path: None,
                 label_left: label_l1,
                 label_right: label_l2,
-                gui: false,
+                gui: has_gui,
+                ..DifftoolArgs::default()
             };
             resolve_difftool_with_env(args, env)
                 .map(AppMode::Difftool)

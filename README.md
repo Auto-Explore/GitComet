@@ -216,6 +216,7 @@ gitcomet uninstall
 - Use `--dry-run` to print the commands before applying changes.
 
 This setup registers both headless and GUI variants with `guiDefault=auto`, so Git chooses GUI when display is available and falls back to headless otherwise.
+When GitComet runs from an AppImage, `setup` gives Git the path of the AppImage file, or of a `gitcomet` link on your `PATH` that leads to it.
 `setup`/`uninstall` are designed to be idempotent.
 
 <details>
@@ -284,6 +285,7 @@ CLI requests to an existing browser are forwarded before preparation hooks or ex
 
 ```bash
 gitcomet difftool --local <path> --remote <path> [--path <display_name>] [--label-left <label>] [--label-right <label>]
+gitcomet difftool <local> <remote>
 ```
 
 Also reads `LOCAL`/`REMOTE` from environment as a fallback when invoked by Git.
@@ -292,14 +294,17 @@ Also reads `LOCAL`/`REMOTE` from environment as a fallback when invoked by Git.
 
 ```bash
 gitcomet mergetool --local <path> --remote <path> --merged <path> [--base <path>] [--label-local <label>] [--label-remote <label>] [--label-base <label>]
+gitcomet mergetool <base> <remote> <local> <merged>
 ```
 
 Also reads `LOCAL`/`REMOTE`/`MERGED`/`BASE` from environment. Base is optional for add/add conflicts.
+Paths without names have the order that Perforce passes them in (`%b %1 %2 %r`). An empty `<base>` stands for none.
 
 Add `--gui` to resolve the Git worktree conflict at `--merged` interactively.
 Relative paths start in the directory where you run the command. The target must
 stay inside its worktree and cannot pass through a symlink or Git metadata.
-Use `--auto` (alias `--auto-merge`), `--marker-size`, `--conflict-style` and
+With `--auto` (alias `--auto-merge`) as well, the window only opens for what
+cannot be resolved without a choice. Use `--marker-size`, `--conflict-style` and
 `--diff-algorithm` only for headless merges. The Git setup commands above work
 with existing Git merge and diff preferences.
 
@@ -315,7 +320,7 @@ contents.
 
 #### Compatibility
 
-KDiff3 and Meld invocation forms are supported (`--L1/--L2/--L3`, `-o/--output/--out`, `--base`, positional arguments), so GitComet can be a drop-in replacement.
+KDiff3 and Meld invocation forms are supported (`--L1/--L2/--L3`, `-o/--output/--out`, `--base`, positional arguments), so GitComet can be a drop-in replacement. Add `--gui` to such a command line to open the window.
 
 ### Commit signature verification
 

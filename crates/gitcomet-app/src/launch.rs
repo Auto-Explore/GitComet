@@ -255,9 +255,16 @@ pub(crate) fn run_mode(
             // GUI mergetool must go straight into the streamed focused
             // resolver. Running the eager headless merge first duplicates
             // giant conflict payloads and defeats the streamed large-file
-            // path before the window can even open.
+            // path before the window can even open. Only `--auto` asks for it,
+            // to do without a window when no choice is left.
             #[cfg(feature = "ui-gpui-runtime")]
             if config.gui {
+                if config.auto {
+                    match mergetool_mode::run_mergetool(&config) {
+                        Ok(result) if result.exit_code != exit_code::SUCCESS => {}
+                        done => return emit(done),
+                    }
+                }
                 let gui_config = match build_focused_mergetool_gui_config(&config) {
                     Ok(gui_config) => gui_config,
                     Err(msg) => {

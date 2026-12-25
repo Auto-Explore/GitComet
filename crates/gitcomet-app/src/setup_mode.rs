@@ -8,6 +8,7 @@
 use gitcomet_core::path_utils::strip_windows_verbatim_prefix;
 use gitcomet_core::process::git_command as process_git_command;
 use rustc_hash::FxHashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// A single `git config` key-value pair to set.
@@ -90,16 +91,37 @@ fn shell_single_quote(value: &str) -> String {
     out
 }
 
-/// Resolve the absolute path to the current executable.
+/// The absolute path that Git starts this program from once it is set up.
 fn current_exe_path() -> Result<PathBuf, String> {
-    std::env::current_exe()
-        .map_err(|e| {
-            format!(
-                "Cannot determine {} binary path: {e}",
-                gitcomet_core::identity::current().executable_name()
-            )
-        })
-        .and_then(canonicalize_setup_path)
+    let name = gitcomet_core::identity::current().executable_name();
+    let executable = std::env::current_exe()
+        .map_err(|e| format!("Cannot determine {name} binary path: {e}"))
+        .and_then(canonicalize_setup_path)?;
+    let image = appimage_of(&executable, name, |key| std::env::var_os(key));
+    Ok(image.unwrap_or(executable))
+}
+
+/// The AppImage that runs `executable`, whose own path is in a mount that is
+/// gone once the program ends. An update replaces the file, so a link to it
+/// that is called `name` and on the `PATH` is better still.
+fn appimage_of(
+    executable: &Path,
+    name: &str,
+    var: impl Fn(&str) -> Option<OsString>,
+) -> Option<PathBuf> {
+    // The variables of another AppImage are here too when that one started
+    // this program, for example a terminal.
+    let mount = PathBuf::from(var("APPDIR")?).canonicalize().ok()?;
+    if !executable.starts_with(mount) {
+        return None;
+    }
+    let image = PathBuf::from(var("APPIMAGE")?).canonicalize().ok()?;
+    let leads_there = |link: &PathBuf| {
+        link.is_absolute() && link.canonicalize().is_ok_and(|target| target == image)
+    };
+    let path = var("PATH").unwrap_or_default();
+    let mut links = std::env::split_paths(&path).map(|folder| folder.join(name));
+    Some(links.find(leads_there).unwrap_or(image))
 }
 
 fn canonicalize_setup_path(path: PathBuf) -> Result<PathBuf, String> {

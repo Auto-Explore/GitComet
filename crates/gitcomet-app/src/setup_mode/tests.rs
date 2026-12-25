@@ -93,6 +93,48 @@ fn executable_path_for_shell_rejects_non_utf8_unix_paths() {
     assert!(error.contains("non-Unicode executable path"), "{error}");
 }
 
+/// What `setup` finds for `executable` when these variables are set.
+#[cfg(unix)]
+fn appimage(executable: &Path, vars: &[(&str, &Path)]) -> Option<PathBuf> {
+    appimage_of(executable, "gitcomet", |key| {
+        let own = vars.iter().find(|(name, _)| *name == key);
+        own.map(|(_, value)| value.as_os_str().to_owned())
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_from_an_appimage_points_git_at_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let file = |name: &str| {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "").unwrap();
+        path
+    };
+    let image = file("apps/GitComet 1.AppImage");
+    let executable = file("mount/usr/bin/gitcomet");
+    let installed = file("bin/gitcomet");
+    let mount = root.join("mount");
+    let vars = [("APPDIR", mount.as_path()), ("APPIMAGE", image.as_path())];
+
+    assert_eq!(appimage(&executable, &vars), Some(image.clone()));
+    assert_eq!(appimage(&executable, &[]), None, "an unpacked one");
+    assert_eq!(appimage(&installed, &vars), None, "started by another one");
+    let gone = root.join("gone");
+    let vars_of_gone = [vars[0], ("APPIMAGE", gone.as_path())];
+    assert_eq!(appimage(&executable, &vars_of_gone), None);
+
+    // Another program of that name does not count, a link to the file does.
+    let path = root.join("bin");
+    let vars = [vars[0], vars[1], ("PATH", path.as_path())];
+    assert_eq!(appimage(&executable, &vars), Some(image.clone()));
+    fs::remove_file(&installed).unwrap();
+    std::os::unix::fs::symlink(&image, &installed).unwrap();
+    assert_eq!(appimage(&executable, &vars), Some(installed));
+}
+
 #[test]
 fn build_config_entries_contains_all_required_keys() {
     let entries = build_config_entries("/usr/bin/gitcomet");
