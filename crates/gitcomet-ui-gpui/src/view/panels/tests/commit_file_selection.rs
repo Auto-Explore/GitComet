@@ -1,6 +1,7 @@
 use super::*;
 use gitcomet_core::domain::{CommitDetails, CommitFileChange, CommitId, FileStatusKind};
 use gitcomet_state::model::{Loadable, RepoId};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 const SHA_A: &str = "0123456789abcdef0123456789abcdef01234567";
 const SHA_B: &str = "89abcdef0123456789abcdef0123456789abcdef";
@@ -11,7 +12,7 @@ fn file(path: &str) -> CommitFileChange {
 
 fn push_commit(
     view: &gpui::Entity<super::super::GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo_id: RepoId,
     sha: &str,
     files: Vec<CommitFileChange>,
@@ -42,7 +43,7 @@ fn push_commit(
     });
 }
 
-fn click_row(cx: &mut gpui::VisualTestContext, selector: String, modifiers: gpui::Modifiers) {
+fn click_row(cx: &mut VisualTestContext, selector: String, modifiers: gpui::Modifiers) {
     let center = cx
         .debug_bounds(Box::leak(selector.clone().into_boxed_str()))
         .unwrap_or_else(|| panic!("{selector} should render"))
@@ -56,7 +57,7 @@ fn click_row(cx: &mut gpui::VisualTestContext, selector: String, modifiers: gpui
 }
 
 /// Drawn row indices of the file rows (folder rows excluded).
-fn file_rows(cx: &mut gpui::VisualTestContext, repo_id: RepoId) -> Vec<usize> {
+fn file_rows(cx: &mut VisualTestContext, repo_id: RepoId) -> Vec<usize> {
     (0..16)
         .filter(|ix| {
             cx.debug_bounds(Box::leak(
@@ -68,7 +69,7 @@ fn file_rows(cx: &mut gpui::VisualTestContext, repo_id: RepoId) -> Vec<usize> {
 }
 
 fn selection(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: RepoId,
 ) -> Vec<String> {
@@ -183,7 +184,7 @@ fn commit_file_selection_apply_skips_submodules(cx: &mut gpui::TestAppContext) {
 }
 
 fn folder_menu_entries(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     kind: &PopoverKind,
 ) -> Vec<(String, ContextMenuAction)> {
@@ -211,7 +212,7 @@ fn commit_tree_view(
     repo_id: RepoId,
 ) -> (
     gpui::Entity<super::super::GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
@@ -311,7 +312,7 @@ fn folder_menu_collapses_and_expands_everything_under_it(cx: &mut gpui::TestAppC
     let repo_id = RepoId(165);
     let (view, cx) = commit_tree_view(cx, repo_id);
     assert_eq!(file_rows(cx, repo_id).len(), 3);
-    let set_collapsed = |cx: &mut gpui::VisualTestContext, collapsed: bool| {
+    let set_collapsed = |cx: &mut VisualTestContext, collapsed: bool| {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
                 this.popover_host.update(cx, |host, cx| {
@@ -335,7 +336,7 @@ fn folder_menu_collapses_and_expands_everything_under_it(cx: &mut gpui::TestAppC
             let _ = window.draw(app);
         });
     };
-    let collapsed_dirs = |cx: &mut gpui::VisualTestContext| {
+    let collapsed_dirs = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let mut dirs: Vec<String> = view
                 .read(app)
@@ -463,7 +464,7 @@ fn first_row_follow_filtered(
         });
     });
     let shown = DiffTarget::commit(CommitId(SHA_A.into()), "z.rs".into());
-    let push = |cx: &mut gpui::VisualTestContext, follow: bool| {
+    let push = |cx: &mut VisualTestContext, follow: bool| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 let mut repo = opening_repo_state(repo_id, Path::new("/tmp/repo-first-row-follow"));

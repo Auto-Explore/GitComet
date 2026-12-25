@@ -8,10 +8,11 @@ use crate::view::panes::diff::input::DiffPaneInput;
 use gitcomet_core::filesystem::DiskVersion;
 use gitcomet_core::text_format::{TextEncoding, TextFormat};
 use gitcomet_state::model::{ConflictFileLoadMode, Loadable, RepoId, RepoState};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::fs;
 
 fn pick_ours(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     renderer: &Entity<DiffRenderer>,
     view: &View,
     store: &AppStore,
@@ -105,7 +106,7 @@ fn the_resolver_discards_a_reply_from_a_previous_opening_of_the_same_path(
     finish(cx, &view, &store);
 }
 
-fn finish(cx: &mut gpui::VisualTestContext, view: &View, store: &AppStore) {
+fn finish(cx: &mut VisualTestContext, view: &View, store: &AppStore) {
     store.dispatch(Msg::CloseRepo { repo_id: REPO });
     crate::view::test_support::drain_store_worker(view, cx);
 }
@@ -137,8 +138,8 @@ fn the_resolver_reloads_a_retained_draft_after_staging(cx: &mut gpui::TestAppCon
             .is_none()
     );
     click(cx, "conflict_reload_disk");
-    assert!(cx.has_pending_prompt());
-    cx.simulate_prompt_answer("Reload");
+    assert!(cx.platform().has_pending_prompt());
+    cx.platform().simulate_prompt_answer("Reload");
     cx.run_until_parked();
     wait_for(cx, &view, &store, "reload after staging", |repo| {
         repo.conflict_state.confirmed_reload().is_some()
@@ -161,7 +162,7 @@ fn save_while_typing(
     AppStore,
     View,
     Entity<DiffRenderer>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (dir, store, view, renderer, cx) = open_text_resolver(cx);
     pick_ours(cx, &renderer, &view, &store);
@@ -301,8 +302,8 @@ fn the_resolver_preserves_the_pending_encoding_on_write_failure(cx: &mut gpui::T
         assert_eq!(pane.conflict_resolver_input.read(app).text(), "ours\n");
     });
     click(cx, "conflict_reload_disk");
-    assert!(cx.has_pending_prompt());
-    cx.simulate_prompt_answer("Cancel");
+    assert!(cx.platform().has_pending_prompt());
+    cx.platform().simulate_prompt_answer("Cancel");
     draw_and_drain_test_window(cx);
     cx.update(|_, app| {
         let pane = renderer.read(app);
@@ -311,7 +312,7 @@ fn the_resolver_preserves_the_pending_encoding_on_write_failure(cx: &mut gpui::T
     });
 
     click(cx, "conflict_reload_disk");
-    cx.simulate_prompt_answer("Reload");
+    cx.platform().simulate_prompt_answer("Reload");
     cx.run_until_parked();
     wait_for(cx, &view, &store, "confirmed disk reload", |repo| {
         repo.conflict_state.confirmed_reload().is_some()
@@ -426,7 +427,7 @@ fn the_resolver_accepts_markers_restored_after_a_save_is_confirmed(cx: &mut gpui
     pick_ours(cx, &renderer, &view, &store);
     click(cx, "conflict_save");
     wait_for_conflict_save(cx, &view);
-    let refresh = |cx: &mut gpui::VisualTestContext, expected: &str| {
+    let refresh = |cx: &mut VisualTestContext, expected: &str| {
         store.dispatch(Msg::LoadConflictFile {
             repo_id: REPO,
             path: "a.txt".into(),
@@ -767,7 +768,7 @@ fn rejoin_text_choice(cx: &mut gpui::TestAppContext, replace: bool) {
         super::conflicted_merge_files(dir, false, &["a.txt", "b.txt"]);
     });
     pick_ours(cx, &renderer, &view, &store);
-    let select = |cx: &mut gpui::VisualTestContext, name: &str| {
+    let select = |cx: &mut VisualTestContext, name: &str| {
         store.dispatch(if replace {
             Msg::SelectDiff {
                 repo_id: REPO,
@@ -823,7 +824,7 @@ fn the_resolver_rejoins_a_fresh_session_after_editing_another_conflicted_file(
         })
     });
     draw_and_drain_test_window(cx);
-    let select = |cx: &mut gpui::VisualTestContext, file: &str| {
+    let select = |cx: &mut VisualTestContext, file: &str| {
         store.dispatch(Msg::SelectDiff {
             repo_id: REPO,
             target: DiffTarget::working_tree(file.into(), DiffArea::Unstaged),
@@ -921,7 +922,7 @@ fn the_resolver_keeps_edits_made_while_reloading_from_disk(cx: &mut gpui::TestAp
     fs::write(&path, "other program\n").unwrap();
     click(cx, "conflict_reload_disk");
     let paused = store.pause_worker_for_test();
-    cx.simulate_prompt_answer("Reload");
+    cx.platform().simulate_prompt_answer("Reload");
     cx.run_until_parked();
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
@@ -954,10 +955,10 @@ fn the_resolver_can_retry_a_failed_reload_without_losing_edits(cx: &mut gpui::Te
     let path = dir.path().join("a.txt");
     draw_and_drain_test_window(cx);
     click(cx, "conflict_reload_disk");
-    assert!(cx.has_pending_prompt());
+    assert!(cx.platform().has_pending_prompt());
     fs::remove_file(&path).unwrap();
     fs::create_dir(&path).unwrap();
-    cx.simulate_prompt_answer("Reload");
+    cx.platform().simulate_prompt_answer("Reload");
     cx.run_until_parked();
     wait_for(cx, &view, &store, "read error", |repo| {
         repo.conflict_state.confirmed_reload().is_some()
@@ -974,7 +975,7 @@ fn the_resolver_can_retry_a_failed_reload_without_losing_edits(cx: &mut gpui::Te
     fs::remove_dir(&path).unwrap();
     fs::write(&path, "recovered\n").unwrap();
     click(cx, "conflict_reload_disk");
-    cx.simulate_prompt_answer("Reload");
+    cx.platform().simulate_prompt_answer("Reload");
     cx.run_until_parked();
     wait_for(cx, &view, &store, "disk read recovered", |repo| {
         repo.conflict_state.confirmed_reload().is_some()

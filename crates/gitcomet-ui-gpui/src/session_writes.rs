@@ -48,7 +48,7 @@ impl SettingsDraft {
 }
 
 pub(crate) fn load_for_window(cx: &gpui::App) -> session::UiSession {
-    cx.try_read_global::<WindowSettings>()
+    cx.try_global::<WindowSettings>()
         .map_or_else(session::load, |writes| writes.0.load())
 }
 

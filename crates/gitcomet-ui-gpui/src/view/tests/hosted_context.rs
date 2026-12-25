@@ -40,7 +40,7 @@ fn hosted_comparison_menu_keeps_the_merge_base_and_rename_source(cx: &mut gpui::
         .next()
         .unwrap()
         .0;
-    let (_holder, cx) = cx.add_window_view(|_, _| PaneHolder(list.view()));
+    let (_holder, cx) = cx.open_view(|_, _| PaneHolder(list.view()));
     cx.update(|window, app| {
         let _ = window.draw(app);
     });

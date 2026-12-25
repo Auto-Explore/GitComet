@@ -1,6 +1,7 @@
 //! Projection and scrolling: sync matrices, horizontal overflow, visible rows, clicks.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn conflict_resolver_input_lists_measure_later_long_rows_for_horizontal_scroll(
@@ -605,8 +606,7 @@ fn conflict_resolver_three_way_scroll_sync_matrix_covers_all_modes_and_axes(
     );
 
     let reset_offsets =
-        |cx: &mut gpui::VisualTestContext,
-         view: &gpui::Entity<super::super::super::GitCometView>| {
+        |cx: &mut VisualTestContext, view: &gpui::Entity<super::super::super::GitCometView>| {
             cx.update(|_window, app| {
                 view.update(app, |this, cx| {
                     this.diff_renderer.update(cx, |pane, cx| {
@@ -859,8 +859,7 @@ fn conflict_resolver_two_way_scroll_sync_matrix_covers_all_modes_and_axes(
     );
 
     let reset_offsets =
-        |cx: &mut gpui::VisualTestContext,
-         view: &gpui::Entity<super::super::super::GitCometView>| {
+        |cx: &mut VisualTestContext, view: &gpui::Entity<super::super::super::GitCometView>| {
             cx.update(|_window, app| {
                 view.update(app, |this, cx| {
                     this.diff_renderer.update(cx, |pane, cx| {
@@ -1050,7 +1049,7 @@ fn conflict_resolver_two_way_scroll_sync_matrix_covers_all_modes_and_axes(
     });
     draw_and_drain_test_window(cx);
 
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: right_bounds.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-160.0))),
         ..Default::default()
@@ -1769,7 +1768,7 @@ fn conflict_canvas_clicks_cannot_transfer_between_rows(cx: &mut gpui::TestAppCon
                 .center()
         })
     });
-    let menu_open = |cx: &mut gpui::VisualTestContext| {
+    let menu_open = |cx: &mut VisualTestContext| {
         cx.update(|_, app| view.read(app).popover_host.read(app).is_open())
     };
     cx.simulate_mouse_down(first, MouseButton::Right, Modifiers::default());
@@ -1801,7 +1800,7 @@ fn conflict_canvas_clicks_cannot_transfer_between_rows(cx: &mut gpui::TestAppCon
         alt: true,
         ..Default::default()
     };
-    let marked_columns = |cx: &mut gpui::VisualTestContext| {
+    let marked_columns = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             view.read(app)
                 .diff_renderer

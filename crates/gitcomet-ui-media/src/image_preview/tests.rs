@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 use gitcomet_ui_kit::theme::AppTheme;
 use gpui::Entity;
 use gpui::IntoElement;
@@ -19,7 +20,7 @@ pub(super) fn source(width: u32, height: u32) -> Arc<Source> {
     });
     let mut bytes = Cursor::new(Vec::new());
     image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
-    Source::new(gpui::ImageFormat::Png, bytes.get_ref(), 512 * 1024 * 1024).unwrap()
+    Source::new(gpui::ImageFormat::PNG, bytes.get_ref(), 512 * 1024 * 1024).unwrap()
 }
 
 fn inputs(a: &Arc<Source>, b: &Arc<Source>) -> [Input; 3] {
@@ -148,7 +149,7 @@ fn paused_animation_decodes_only_selected_composited_frame_and_cancels() {
             }),
         )
         .unwrap();
-    let source = Source::new(gpui::ImageFormat::Gif, &bytes, 128 * 1024 * 1024).unwrap();
+    let source = Source::new(gpui::ImageFormat::GIF, &bytes, 128 * 1024 * 1024).unwrap();
     let generation = AtomicU64::new(1);
     let source::Decoded::Raster(frame) = source.decode(1, &generation, 1).unwrap().unwrap() else {
         panic!()
@@ -175,7 +176,7 @@ fn original_decoding_applies_orientation_and_limits() {
             image::ExtendedColorType::Rgba8,
         )
         .unwrap();
-    let source = Source::new(gpui::ImageFormat::Png, &bytes, 1024 * 1024).unwrap();
+    let source = Source::new(gpui::ImageFormat::PNG, &bytes, 1024 * 1024).unwrap();
     assert_eq!(source.dimensions, (1, 2));
     let source::Decoded::Raster(image) = source.decode(0, &AtomicU64::new(0), 0).unwrap().unwrap()
     else {
@@ -183,7 +184,7 @@ fn original_decoding_applies_orientation_and_limits() {
     };
     assert_eq!(image.dimensions(), (1, 2));
     assert_eq!(image.get_pixel(0, 0).0, [255, 0, 0, 255]);
-    assert!(Source::new(gpui::ImageFormat::Png, &bytes, 1).is_none());
+    assert!(Source::new(gpui::ImageFormat::PNG, &bytes, 1).is_none());
 }
 
 #[test]
@@ -249,7 +250,7 @@ fn downscaling_widens_support_to_avoid_checkerboard_aliasing() {
 #[test]
 fn svg_rerasterization_preserves_transparency_and_continuous_tiles() {
     let bytes = br##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><path d="M0 0L200 100" stroke="#ff0000" stroke-width="1"/></svg>"##;
-    let source = Source::new(gpui::ImageFormat::Svg, bytes, 1024 * 1024).unwrap();
+    let source = Source::new(gpui::ImageFormat::SVG, bytes, 1024 * 1024).unwrap();
     let decoded = source.decode(0, &AtomicU64::new(0), 0).unwrap().unwrap();
     let left = resample::tile(&decoded, (800, 400), 0, 0, filter::Sampling::Nearest).unwrap();
     let right = resample::tile(&decoded, (800, 400), 1, 0, filter::Sampling::Nearest).unwrap();
@@ -264,7 +265,7 @@ fn svg_detail_tiles_use_straight_alpha_for_partial_coverage() {
     let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">
         <rect width="32" height="32" fill="#ff0000" opacity="0.5"/>
     </svg>"##;
-    let source = Source::new(gpui::ImageFormat::Svg, svg, 1024).unwrap();
+    let source = Source::new(gpui::ImageFormat::SVG, svg, 1024).unwrap();
     let decoded = source.decode(0, &AtomicU64::new(0), 0).unwrap().unwrap();
     let tile = resample::tile(&decoded, (32, 32), 0, 0, filter::Sampling::Nearest).unwrap();
     assert_eq!(tile.get_pixel(16, 16).0, [0, 0, 255, 128]);
@@ -288,7 +289,7 @@ fn svg_text_survives_detailed_image_preview() {
         "system-ui",
     ] {
         let bytes = text_svg(family);
-        let source = Source::new(gpui::ImageFormat::Svg, &bytes, 1024 * 1024).unwrap();
+        let source = Source::new(gpui::ImageFormat::SVG, &bytes, 1024 * 1024).unwrap();
         let decoded = source.decode(0, &AtomicU64::new(0), 0).unwrap().unwrap();
         let pixels = resample::tile(&decoded, (240, 80), 0, 0, filter::Sampling::Nearest).unwrap();
         assert!(
@@ -318,7 +319,7 @@ fn filtered_svg_image_preview_tiles_match_whole_rendering() {
         ),
     ];
     for (svg, output) in fixtures {
-        let source = Source::new(gpui::ImageFormat::Svg, svg.as_bytes(), 1024 * 1024).unwrap();
+        let source = Source::new(gpui::ImageFormat::SVG, svg.as_bytes(), 1024 * 1024).unwrap();
         let decoded = source.decode(0, &AtomicU64::new(0), 0).unwrap().unwrap();
         let source::Decoded::Vector(tree, _) = &decoded else {
             panic!()
@@ -361,7 +362,7 @@ fn filtered_svg_image_preview_tiles_match_whole_rendering() {
 fn unfiltered_svg_image_preview_keeps_detail_at_large_zoom() {
     let bytes = br##"<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="300">
         <rect width="1100" height="300" fill="#ef2010"/></svg>"##;
-    let source = Source::new(gpui::ImageFormat::Svg, bytes, 1024 * 1024).unwrap();
+    let source = Source::new(gpui::ImageFormat::SVG, bytes, 1024 * 1024).unwrap();
     let decoded = source.decode(0, &AtomicU64::new(0), 0).unwrap().unwrap();
     let tile =
         resample::tile(&decoded, (70400, 19200), 137, 37, filter::Sampling::Nearest).unwrap();
@@ -384,7 +385,7 @@ impl Render for Harness {
 #[gpui::test]
 fn viewport_wheel_zoom_pan_drag_and_keyboard(cx: &mut gpui::TestAppContext) {
     let input = source(1000, 1000);
-    let (view, cx) = cx.add_window_view(|_, cx| Harness {
+    let (view, cx) = cx.open_view(|_, cx| Harness {
         group: cx.new(|cx| {
             let mut group = Group::new(cx);
             group.set_inputs(
@@ -409,18 +410,19 @@ fn viewport_wheel_zoom_pan_drag_and_keyboard(cx: &mut gpui::TestAppContext) {
     cx.update(|_, app| group.update(app, |group, cx| group.zoom(Zoom::Scale(4.0), None, cx)));
     gitcomet_ui_kit::test_support::redraw(cx);
     let before = cx.update(|_, app| group.read(app).sides[0].camera.center);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: bounds.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-60.0))),
         modifiers: Default::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| {
         let camera = group.read(app).sides[0].camera;
         assert_ne!(camera.center, before);
         assert_eq!(camera.scale, 4.0);
     });
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: bounds.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(60.0))),
         modifiers: gpui::Modifiers {
@@ -428,6 +430,7 @@ fn viewport_wheel_zoom_pan_drag_and_keyboard(cx: &mut gpui::TestAppContext) {
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| assert_eq!(group.read(app).sides[0].camera.scale, 8.0));
     let outside = bounds.bottom_right() + gpui::point(px(30.0), px(30.0));
@@ -455,8 +458,8 @@ fn fx_colliding_ppm(fill: u8) -> Vec<u8> {
 /// shared one id and the cache showed the first one's pixels for both.
 #[test]
 fn crafted_hash_collision_keeps_each_images_pixels() {
-    let black = Source::new(gpui::ImageFormat::Pnm, &fx_colliding_ppm(0), 1 << 20).unwrap();
-    let white = Source::new(gpui::ImageFormat::Pnm, &fx_colliding_ppm(255), 1 << 20).unwrap();
+    let black = Source::new(gpui::ImageFormat::PNM, &fx_colliding_ppm(0), 1 << 20).unwrap();
+    let white = Source::new(gpui::ImageFormat::PNM, &fx_colliding_ppm(255), 1 << 20).unwrap();
     let cache = Cache::default();
     cache.show(&[], &[black.id, white.id]);
     let key = |source: &Source| TileKey {
@@ -464,6 +467,7 @@ fn crafted_hash_collision_keeps_each_images_pixels() {
         frame: 0,
         output: (4, 4),
         sampling: filter::Sampling::Nearest,
+        backing: None,
         column: 0,
         row: 0,
     };
@@ -516,7 +520,7 @@ fn clamped_pan_keeps_fit(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn trackpad_ctrl_scroll_steps_by_distance(cx: &mut gpui::TestAppContext) {
     let input = source(1000, 1000);
-    let (view, cx) = cx.add_window_view(|_, cx| Harness {
+    let (view, cx) = cx.open_view(|_, cx| Harness {
         group: cx.new(|cx| {
             let mut group = Group::new(cx);
             group.set_inputs(
@@ -546,20 +550,22 @@ fn trackpad_ctrl_scroll_steps_by_distance(cx: &mut gpui::TestAppContext) {
     };
     // A gentle trackpad gesture: many small pixel deltas, 80 px in total.
     for _ in 0..20 {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: bounds.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(4.0))),
             modifiers: ctrl,
             touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
         });
     }
     cx.update(|_, app| assert_eq!(group.read(app).zoom_label(), "150%"));
     // A Windows wheel notch scrolls three lines and is still one step.
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: bounds.center(),
         delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 3.0)),
         modifiers: ctrl,
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| assert_eq!(group.read(app).zoom_label(), "200%"));
 }
@@ -599,6 +605,7 @@ fn panes_share_decoded_originals(cx: &mut gpui::TestAppContext) {
             frame: 0,
             output,
             sampling: filter::Sampling::Nearest,
+            backing: None,
             column: 0,
             row: 0,
         };

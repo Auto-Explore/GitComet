@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn status_file_menu_uses_multi_selection_for_stage(cx: &mut gpui::TestAppContext) {
@@ -1101,7 +1102,7 @@ fn status_file_delete_cancel_keeps_the_selection_and_files(cx: &mut gpui::TestAp
             push_test_state(view, app_state_with_repo(repo, repo_id), cx);
         });
         let _ = window.draw(app);
-        window.activate();
+        window.activate_window();
     });
     cx.run_until_parked();
     cx.update(|_, app| {
@@ -1116,7 +1117,7 @@ fn status_file_delete_cancel_keeps_the_selection_and_files(cx: &mut gpui::TestAp
             );
         });
     });
-    let open = |cx: &mut gpui::VisualTestContext| {
+    let open = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             let host = view.read(app).popover_host.clone();
             host.update(app, |host, cx| {
@@ -1136,7 +1137,7 @@ fn status_file_delete_cancel_keeps_the_selection_and_files(cx: &mut gpui::TestAp
         cx.debug_bounds("trash_files_cancel_hint")
             .expect("cancel shortcut");
     };
-    let click_confirm = |cx: &mut gpui::VisualTestContext| {
+    let click_confirm = |cx: &mut VisualTestContext| {
         let center = cx.debug_bounds("trash_files_confirm").unwrap().center();
         cx.simulate_mouse_down(center, gpui::MouseButton::Left, gpui::Modifiers::default());
         cx.simulate_mouse_up(center, gpui::MouseButton::Left, gpui::Modifiers::default());
@@ -1146,7 +1147,7 @@ fn status_file_delete_cancel_keeps_the_selection_and_files(cx: &mut gpui::TestAp
         });
         cx.run_until_parked();
     };
-    let assert_kept = |cx: &mut gpui::VisualTestContext| {
+    let assert_kept = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let view = view.read(app);
             assert!(!view.popover_host.read(app).is_open());

@@ -20,7 +20,7 @@ pub(super) enum ExternalTool {
 
 impl ExternalTool {
     pub(super) fn initialize(session: &gitcomet_state::session::UiSession, cx: &mut gpui::App) {
-        if cx.try_read_global::<Commands>().is_none() {
+        if cx.try_global::<Commands>().is_none() {
             gitcomet_ui_kit::globals::set(
                 cx,
                 Commands {
@@ -32,7 +32,7 @@ impl ExternalTool {
     }
 
     pub(super) fn current(self, cx: &gpui::App) -> Option<&str> {
-        let commands = cx.try_read_global::<Commands>()?;
+        let commands = cx.try_global::<Commands>()?;
         match self {
             Self::Diff => &commands.diff,
             Self::Merge => &commands.merge,

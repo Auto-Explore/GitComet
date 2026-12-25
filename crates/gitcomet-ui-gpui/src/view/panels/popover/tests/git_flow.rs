@@ -11,6 +11,7 @@ use gitcomet_core::git_flow::plan::FlowOptions;
 use gitcomet_core::git_flow::preflight::{FlowPrediction, plan_checks};
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_state::model::{AppState, Loadable, RepoState};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 pub(super) const REPO: RepoId = RepoId(4712);
 
@@ -50,7 +51,7 @@ pub(super) fn window_with(
     cx: &mut gpui::TestAppContext,
     repo: RepoState,
     tracking: Arc<super::branch::TrackingRepo>,
-) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
@@ -67,7 +68,7 @@ pub(super) fn window_with(
 pub(super) fn apply_repo(
     view: &gpui::Entity<GitCometView>,
     repo: RepoState,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) {
     let state = Arc::new(AppState {
         repos: vec![repo],
@@ -86,7 +87,7 @@ pub(super) fn apply_repo(
 pub(super) fn open(
     view: &gpui::Entity<GitCometView>,
     kind: GitFlowPopoverKind,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) {
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -104,7 +105,7 @@ pub(super) fn complete_preflight(
     view: &gpui::Entity<GitCometView>,
     options: FlowOptions,
     prediction: FlowPrediction,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) {
     let mut repo = cx.update(|_, app| view.read(app).popover_host.read(app).state.repos[0].clone());
     let config = repo.git_flow.ready().unwrap().config.as_ref().unwrap();
@@ -121,7 +122,7 @@ pub(super) fn complete_preflight(
     cx.run_until_parked();
 }
 
-pub(super) fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+pub(super) fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector}"))
@@ -132,7 +133,7 @@ pub(super) fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
 }
 
-pub(super) fn is_open(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> bool {
+pub(super) fn is_open(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) -> bool {
     cx.update(|_window, app| view.read(app).popover_host.read(app).is_open())
 }
 
@@ -271,7 +272,7 @@ pub(super) fn classic_snapshot() -> Loadable<Arc<GitFlowSnapshot>> {
 pub(super) fn menu_labels(
     view: &gpui::Entity<GitCometView>,
     kind: PopoverKind,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Vec<String> {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -289,7 +290,7 @@ pub(super) fn menu_labels(
 
 pub(super) fn open_kind(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Option<PopoverKind> {
     cx.update(|_window, app| crate::view::test_support::popover_kind(view.read(app), app))
 }
@@ -321,7 +322,7 @@ fn the_shortcut_opens_the_next_action_menu_with_nothing_focused(cx: &mut gpui::T
     cx.update(|window, app| {
         app.clear_key_bindings();
         crate::app::install_app_shortcuts_for_test(app, Arc::new(TestBackend));
-        window.activate();
+        window.activate_window();
     });
 
     cx.simulate_keystrokes(if cfg!(target_os = "macos") {
@@ -510,7 +511,7 @@ fn opening_start_asks_for_the_facts_of_its_start_point(cx: &mut gpui::TestAppCon
         cx,
     );
 
-    let asked = |cx: &mut gpui::VisualTestContext| {
+    let asked = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let state = view.read(app).store.snapshot();
             state.repos[0].git_flow_facts.as_ref().is_some_and(|asked| {
@@ -547,10 +548,7 @@ fn worktree_feature_snapshot() -> Loadable<Arc<GitFlowSnapshot>> {
     ])
 }
 
-fn start_in_a_worktree(
-    view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-) -> bool {
+fn start_in_a_worktree(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) -> bool {
     cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
         let form = host.git_flow.start.as_ref().expect("a Start form");
@@ -709,7 +707,7 @@ fn start_offered(
     repo.git_flow_facts_rev += 1;
     apply_repo(&view, repo.clone(), cx);
     cx.run_until_parked();
-    let name = |cx: &mut gpui::VisualTestContext| {
+    let name = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let host = view.read(app).popover_host.read(app);
             let form = host.git_flow.start.as_ref().expect("a Start form");

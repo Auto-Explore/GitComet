@@ -1,6 +1,7 @@
 use super::*;
 use crate::view::test_support::{diff_renderer, marker_tick_centers};
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
+use gpui::{Modifiers, MouseButton, TestAppContext, point};
 
 const LEFT: &str = "diff_split_left_scrollbar";
 const RIGHT: &str = "diff_split_right_scrollbar";
@@ -14,9 +15,8 @@ fn sparse<'a>(
     &'a mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) =
+        cx.open_view(|window, cx| super::super::GitCometView::new(store, events, None, window, cx));
     let old = (0..7000)
         .map(|ix| format!("line {ix}\n"))
         .collect::<String>();
@@ -42,7 +42,7 @@ fn sparse<'a>(
     );
     let pane = diff_renderer(cx, &view);
     cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         pane.update(app, |pane, cx| {
             pane.set_diff_view_mode(DiffViewMode::Split, cx)
         });
@@ -166,9 +166,8 @@ fn hiding_the_map_stops_an_independent_drag_and_returns_its_width(cx: &mut TestA
     let moved = diff_split_right_scroll_offset_y(cx, &view);
     assert!(moved < left);
     let frame = |cx: &mut VisualTestContext| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(32));
-        cx.update(|window, app| window.simulate_next_frame(app));
+        cx.advance_clock(std::time::Duration::from_millis(32));
+        cx.update(|window, app| window.run_next_frame_callbacks(app));
         cx.run_until_parked();
     };
     frame(cx);

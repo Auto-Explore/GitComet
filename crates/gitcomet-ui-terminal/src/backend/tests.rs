@@ -68,7 +68,6 @@ fn default_text_style() -> gpui::TextStyle {
         font_size: px(14.0).into(),
         font_style: FontStyle::Normal,
         font_weight: FontWeight::NORMAL,
-        font_width: Default::default(),
         line_height: px(20.0).into(),
         background_color: Some(gpui::Hsla::default()),
         white_space: WhiteSpace::Normal,
@@ -77,8 +76,6 @@ fn default_text_style() -> gpui::TextStyle {
         line_clamp: None,
         text_align: gpui::TextAlign::Left,
         text_overflow: Default::default(),
-        letter_spacing: None,
-        text_transform: None,
     }
 }
 
@@ -388,9 +385,9 @@ fn color_to_rgba_resolves_spec_colors() {
         }),
         &palette,
     );
-    assert!((spec.red - 100.0 / 255.0).abs() < 0.01);
-    assert!((spec.green - 150.0 / 255.0).abs() < 0.01);
-    assert!((spec.blue - 200.0 / 255.0).abs() < 0.01);
+    assert!((spec.r - 100.0 / 255.0).abs() < 0.01);
+    assert!((spec.g - 150.0 / 255.0).abs() < 0.01);
+    assert!((spec.b - 200.0 / 255.0).abs() < 0.01);
 }
 
 #[test]
@@ -403,14 +400,14 @@ fn get_color_at_index_maps_correctly() {
     assert_eq!(get_color_at_index(15, &palette), palette.bright_white);
     // 256-color cube: index 16 is first entry
     let cube_color = get_color_at_index(16, &palette);
-    assert_eq!(cube_color.red, 0.0);
-    assert_eq!(cube_color.green, 0.0);
-    assert_eq!(cube_color.blue, 0.0);
+    assert_eq!(cube_color.r, 0.0);
+    assert_eq!(cube_color.g, 0.0);
+    assert_eq!(cube_color.b, 0.0);
     // Index 232 is first grayscale
     let gray = get_color_at_index(232, &palette);
-    assert!((gray.red - 8.0 / 255.0).abs() < 0.01);
-    assert_eq!(gray.red, gray.green);
-    assert_eq!(gray.green, gray.blue);
+    assert!((gray.r - 8.0 / 255.0).abs() < 0.01);
+    assert_eq!(gray.r, gray.g);
+    assert_eq!(gray.g, gray.b);
 }
 
 #[test]
@@ -480,7 +477,7 @@ fn alacritty_cell_style_dim_reduces_alpha() {
         extra: None,
     };
     let style = alacritty_cell_style(&cell, &palette);
-    assert!(style.fg.alpha < 1.0, "dim must reduce foreground alpha");
+    assert!(style.fg.a < 1.0, "dim must reduce foreground alpha");
 }
 
 #[test]
@@ -519,7 +516,7 @@ fn terminal_text_run_no_background_color() {
         run.background_color.is_none(),
         "TextRun must never set background_color"
     );
-    let expected_color: gpui::Hsla = style.fg.into_color();
+    let expected_color: gpui::Hsla = style.fg.into();
     assert_eq!(run.color, expected_color);
 }
 

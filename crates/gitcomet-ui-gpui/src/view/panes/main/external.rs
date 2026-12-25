@@ -15,6 +15,8 @@ use gpui::{App, Entity, MouseDownEvent, MouseMoveEvent, WeakEntity, Window, div}
 pub(super) struct ExternalDiff {
     main_window: gpui::AnyWindowHandle,
     window: Option<gpui::AnyWindowHandle>,
+    /// The window was asked for and does not exist yet.
+    opening: bool,
     pub(super) placement: Option<session::PortableWindowPlacement>,
     /// A window gate covers the app.
     blocked: bool,
@@ -28,6 +30,7 @@ impl ExternalDiff {
         Self {
             main_window,
             window: None,
+            opening: false,
             placement: None,
             blocked: false,
             closed: None,
@@ -55,7 +58,7 @@ impl GitCometView {
         crate::view::wslg::focus(source, window.window_handle(), cx);
         #[cfg(not(target_os = "linux"))]
         let _ = source;
-        window.activate();
+        window.activate_window();
     }
 
     pub(in crate::view) fn external_diff_menu_open(window: &Window, cx: &App) -> bool {
@@ -257,7 +260,8 @@ impl MainPaneView {
     /// Opens or closes the window after the current update: a window cannot
     /// open during a draw, nor close from inside one of its own events.
     pub(super) fn schedule_external_diff_sync(&mut self, cx: &mut gpui::Context<Self>) {
-        if self.external_diff_wanted(cx) == self.external.window.is_some() {
+        let has_window = self.external.window.is_some() || self.external.opening;
+        if self.external_diff_wanted(cx) == has_window {
             return;
         }
         let pane = cx.weak_entity();
@@ -267,6 +271,10 @@ impl MainPaneView {
     }
 
     fn sync_external_diff(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.external.opening {
+            // Synced again once it is open.
+            return;
+        }
         match (self.external_diff_wanted(cx), self.external.window) {
             (true, None) => self.open_external_diff(cx),
             (false, Some(window)) => {
@@ -287,6 +295,7 @@ impl MainPaneView {
         let diff = self.diff_renderer.clone();
         let pane = cx.weak_entity();
         let owner = pane.clone();
+        let opener = pane.clone();
         let main_window = self.external.main_window;
         let Some(root) = self.root_view.upgrade() else {
             return;
@@ -319,7 +328,8 @@ impl MainPaneView {
         }) else {
             return;
         };
-        self.external.window = crate::view::pop_out::open_window(
+        self.external.opening = true;
+        crate::view::pop_out::open_window(
             main_window.window_id(),
             "Diff".into(),
             focus,
@@ -337,34 +347,46 @@ impl MainPaneView {
                     });
                 });
             }),
+            move |window, cx| {
+                if let Some(window) = window {
+                    crate::app::set_external_diff_window(
+                        window.window_id(),
+                        Some(main_window.window_id()),
+                        cx,
+                    );
+                }
+                let _ = opener.update(cx, |pane, cx| pane.external_diff_opened(window, cx));
+            },
             cx,
         );
-        match self.external.window {
-            Some(window) => {
-                crate::app::set_external_diff_window(
-                    window.window_id(),
-                    Some(main_window.window_id()),
-                    cx,
-                );
-                if self
-                    .external
-                    .placement
-                    .as_ref()
-                    .is_none_or(|saved| saved.normal_frame.is_none())
-                    && let Ok(initial) = window.update(cx, |_, window, cx| {
-                        crate::app::capture_window_placement(
-                            window,
-                            cx,
-                            self.external.placement.as_ref(),
-                        )
-                    })
-                {
-                    self.record_external_diff_placement(initial, cx);
-                }
-            }
+    }
+
+    fn external_diff_opened(
+        &mut self,
+        window: Option<gpui::AnyWindowHandle>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.external.opening = false;
+        self.external.window = window;
+        cx.notify();
+        let Some(window) = window else {
             // Never leave the diff with nowhere to draw.
-            None => self.set_diff_placement(DiffPlacement::FullScreen, cx),
+            self.set_diff_placement(DiffPlacement::FullScreen, cx);
+            return;
+        };
+        if self
+            .external
+            .placement
+            .as_ref()
+            .is_none_or(|saved| saved.normal_frame.is_none())
+            && let Ok(initial) = window.update(cx, |_, window, cx| {
+                crate::app::capture_window_placement(window, cx, self.external.placement.as_ref())
+            })
+        {
+            self.record_external_diff_placement(initial, cx);
         }
+        // The diff it was opened for may be gone by now.
+        self.sync_external_diff(cx);
     }
 
     fn save_external_diff_bounds(&mut self, window: &Window, cx: &mut gpui::Context<Self>) {
@@ -401,7 +423,7 @@ impl MainPaneView {
         cx.defer(move |cx| {
             let _ = owner.update(cx, |_, window, cx| {
                 if activate {
-                    window.activate();
+                    window.activate_window();
                 }
                 if activate || window.focused(cx).is_none() {
                     let _ = root.update(cx, |root, cx| root.focus_after_external_diff(window, cx));

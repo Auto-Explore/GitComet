@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn split_file_diff_multiline_search_preserves_blank_side_rows(cx: &mut gpui::TestAppContext) {
@@ -185,7 +186,7 @@ fn diff_search_f3_continues_from_previous_location_after_patch_refresh(
         gitcomet_core::domain::DiffArea::Unstaged,
     );
 
-    let push_patch = |cx: &mut gpui::VisualTestContext, diff_rev: u64, unified: &str| {
+    let push_patch = |cx: &mut VisualTestContext, diff_rev: u64, unified: &str| {
         let diff = gitcomet_core::domain::Diff::from_unified(target.clone(), unified);
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
@@ -439,7 +440,7 @@ index 1111111..2222222 100644
 }
 
 pub(super) fn push_file_patch_diff_state_with_rev(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -513,7 +514,7 @@ pub(super) fn push_file_patch_diff_state_with_rev(
 }
 
 fn activate_full_file_diff_horizontal_scroll_fixture(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -589,7 +590,7 @@ fn activate_full_file_diff_horizontal_scroll_fixture(
 
 #[allow(clippy::too_many_arguments)]
 fn push_working_tree_full_file_horizontal_scroll_fixture_state(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -648,7 +649,7 @@ fn push_working_tree_full_file_horizontal_scroll_fixture_state(
 }
 
 fn assert_diff_unmeasured_render_does_not_force_horizontal_scroll_restore(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     diff_view: DiffViewMode,
 ) {
@@ -741,7 +742,7 @@ fn assert_diff_unmeasured_render_does_not_force_horizontal_scroll_restore(
 }
 
 fn assert_diff_unmeasured_render_keeps_horizontal_scroll_without_zero_frame(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     diff_view: DiffViewMode,
 ) {
@@ -829,7 +830,7 @@ fn assert_diff_unmeasured_render_keeps_horizontal_scroll_without_zero_frame(
 }
 
 fn assert_diff_horizontal_scroll_to_start_persists(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     diff_view: DiffViewMode,
 ) {
@@ -923,7 +924,7 @@ fn assert_diff_horizontal_scroll_to_start_persists(
 }
 
 fn assert_diff_horizontal_scroll_range_stable_across_unmeasured_render(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     diff_view: DiffViewMode,
 ) {
@@ -1020,7 +1021,7 @@ fn pixel_delta(a: Pixels, b: Pixels) -> f32 {
 }
 
 fn capture_diff_horizontal_scrollbar_geometry(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     diff_view: DiffViewMode,
 ) -> Vec<DiffHorizontalScrollbarGeometry> {
@@ -1204,7 +1205,7 @@ fn assert_scrollbar_bounds_stay_stable(
 }
 
 fn assert_diff_horizontal_scrollbar_bounds_stable_across_unmeasured_render(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     diff_view: DiffViewMode,
     sync_mode: DiffScrollSync,
@@ -1296,7 +1297,7 @@ fn assert_diff_horizontal_scrollbar_bounds_stable_across_unmeasured_render(
 }
 
 fn assert_diff_horizontal_scrollbar_drag_keeps_range_stable(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     diff_view: DiffViewMode,
 ) {
@@ -1442,7 +1443,7 @@ fn diff_vertical_scrollbar_gutter_stays_reserved_when_unmeasured(cx: &mut gpui::
 }
 
 fn assert_working_tree_full_file_diff_horizontal_scroll_stable_across_same_target_loading(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -1582,7 +1583,7 @@ fn assert_working_tree_full_file_diff_horizontal_scroll_stable_across_same_targe
     );
     draw_and_drain_test_window(cx);
 
-    let assert_stable = |cx: &mut gpui::VisualTestContext, label: &str, expected_rev: u64| {
+    let assert_stable = |cx: &mut VisualTestContext, label: &str, expected_rev: u64| {
         let (left_x, right_x, left_max, right_max, seq, cache_rev, active) =
             cx.update(|_window, app| {
                 let pane = view.read(app).diff_renderer.read(app);
@@ -1830,7 +1831,7 @@ fn collapsed_diff_split_same_target_loading_preserves_horizontal_scroll(
     assert!(left_before_x < px(0.0));
     assert!(right_before_x < px(0.0));
 
-    let assert_stable = |cx: &mut gpui::VisualTestContext, label: &str| {
+    let assert_stable = |cx: &mut VisualTestContext, label: &str| {
         let (left_x, right_x, left_max, right_max, diff_rev, file_rev, active) =
             cx.update(|_window, app| {
                 let pane = view.read(app).diff_renderer.read(app);
@@ -2294,7 +2295,7 @@ fn full_file_diff_split_horizontal_range_stable_across_unmeasured_render(
 }
 
 fn assert_collapsed_diff_trailing_down_button_clickable_above_hscrollbar(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -3255,7 +3256,7 @@ index 1111111..2222222 100644
 /// A split diff taller than the pane, focused, with scroll sync off so each
 /// column moves only when written to.
 fn show_focused_tall_split_diff(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -3386,7 +3387,7 @@ struct AddedFileEnd {
 }
 
 fn show_added_file_scrolled_to_its_end(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,

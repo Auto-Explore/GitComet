@@ -3,6 +3,7 @@
 
 use super::*;
 use gitcomet_core::domain::{Branch, RepoSpec};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 const MARGIN: f32 = 16.0;
 const POINTER_GAP: f32 = 8.0;
@@ -44,7 +45,7 @@ fn repo_with_branches(branches: usize) -> RepoState {
 fn window_with_commit_menu_repo(
     cx: &mut gpui::TestAppContext,
     branches: usize,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo = repo_with_branches(branches);
@@ -65,11 +66,7 @@ fn window_with_commit_menu_repo(
     (view, cx)
 }
 
-fn open_commit_menu_at(
-    view: &Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-    at: Point<Pixels>,
-) {
+fn open_commit_menu_at(view: &Entity<GitCometView>, cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
@@ -89,7 +86,7 @@ fn open_commit_menu_at(
     crate::view::test_support::redraw(cx);
 }
 
-fn close_menu(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+fn close_menu(view: &Entity<GitCometView>, cx: &mut VisualTestContext) {
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
@@ -100,12 +97,12 @@ fn close_menu(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
     crate::view::test_support::redraw(cx);
 }
 
-fn menu_bounds(cx: &mut gpui::VisualTestContext) -> Bounds<Pixels> {
+fn menu_bounds(cx: &mut VisualTestContext) -> Bounds<Pixels> {
     cx.debug_bounds("app_popover")
         .expect("the context menu should be on screen")
 }
 
-fn menu_max_scroll(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> Pixels {
+fn menu_max_scroll(view: &Entity<GitCometView>, cx: &mut VisualTestContext) -> Pixels {
     cx.update(|_window, app| {
         view.read(app)
             .popover_host
@@ -117,7 +114,7 @@ fn menu_max_scroll(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext
 }
 
 /// The menu's outer height when nothing constrains it.
-fn natural_menu_height(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> Pixels {
+fn natural_menu_height(view: &Entity<GitCometView>, cx: &mut VisualTestContext) -> Pixels {
     cx.simulate_resize(size(px(1200.0), px(2400.0)));
     crate::view::test_support::redraw(cx);
     open_commit_menu_at(view, cx, point(px(100.0), px(40.0)));
@@ -131,7 +128,7 @@ fn natural_menu_height(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestCon
     height
 }
 
-fn resize(cx: &mut gpui::VisualTestContext, height: Pixels) {
+fn resize(cx: &mut VisualTestContext, height: Pixels) {
     cx.simulate_resize(size(px(1200.0), height));
     crate::view::test_support::redraw(cx);
 }
@@ -208,7 +205,7 @@ fn a_menu_taller_than_the_window_scrolls_inside_the_margins(cx: &mut gpui::TestA
 const GROUP_HEADER: &str = "Local branch branch-1";
 
 /// The debug selector of the open menu's `GROUP_HEADER` row.
-fn header_selector(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> &'static str {
+fn header_selector(view: &Entity<GitCometView>, cx: &mut VisualTestContext) -> &'static str {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
@@ -235,7 +232,7 @@ fn header_selector(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext
 }
 
 /// Hovers the ref group header and expands it with Right.
-fn expand_group(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+fn expand_group(view: &Entity<GitCometView>, cx: &mut VisualTestContext) {
     let selector = header_selector(view, cx);
     let header = cx
         .debug_bounds(selector)
@@ -341,7 +338,7 @@ fn menu_margins_follow_the_ui_scale(cx: &mut gpui::TestAppContext) {
     );
 }
 
-fn scroll_offset(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> Pixels {
+fn scroll_offset(view: &Entity<GitCometView>, cx: &mut VisualTestContext) -> Pixels {
     cx.update(|_window, app| {
         view.read(app)
             .popover_host
@@ -352,7 +349,7 @@ fn scroll_offset(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) 
     })
 }
 
-fn arrows(cx: &mut gpui::VisualTestContext) -> (Option<Bounds<Pixels>>, Option<Bounds<Pixels>>) {
+fn arrows(cx: &mut VisualTestContext) -> (Option<Bounds<Pixels>>, Option<Bounds<Pixels>>) {
     (
         cx.debug_bounds("context_menu_scroll_up"),
         cx.debug_bounds("context_menu_scroll_down"),
@@ -360,21 +357,17 @@ fn arrows(cx: &mut gpui::VisualTestContext) -> (Option<Bounds<Pixels>>, Option<B
 }
 
 /// One animation frame: time passes, queued frame callbacks run, it draws.
-fn next_frame(cx: &mut gpui::VisualTestContext) {
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(16));
+fn next_frame(cx: &mut VisualTestContext) {
+    cx.advance_clock(std::time::Duration::from_millis(16));
     cx.run_until_parked();
     cx.update(|window, app| {
-        window.simulate_next_frame(app);
+        window.run_next_frame_callbacks(app);
         let _ = window.draw(app);
     });
 }
 
 /// The selected row's painted bounds.
-fn selected_row(
-    view: &Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-) -> Option<Bounds<Pixels>> {
+fn selected_row(view: &Entity<GitCometView>, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
     let selector = cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
@@ -402,7 +395,7 @@ fn selected_row(
 /// Opens the long menu in a window it overflows.
 fn open_overflowing_menu(
     cx: &mut gpui::TestAppContext,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (view, cx) = window_with_commit_menu_repo(cx, 12);
     resize(cx, px(420.0));
     open_commit_menu_at(&view, cx, point(px(100.0), px(200.0)));
@@ -488,7 +481,7 @@ fn hovering_a_scroll_arrow_scrolls_the_menu(cx: &mut gpui::TestAppContext) {
     let down = arrows(cx).1.expect("a down arrow");
     let max = menu_max_scroll(&view, cx);
 
-    let selected = |cx: &mut gpui::VisualTestContext| {
+    let selected = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             view.read(app)
                 .popover_host
@@ -529,7 +522,7 @@ fn hovering_a_scroll_arrow_scrolls_the_menu(cx: &mut gpui::TestAppContext) {
 
     // The wheel scrolls back up even over the up arrow.
     let up = arrows(cx).0.expect("an up arrow at the end");
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: up.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(60.0))),
         ..Default::default()

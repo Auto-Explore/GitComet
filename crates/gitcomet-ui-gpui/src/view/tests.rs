@@ -12,6 +12,7 @@ use gitcomet_core::services::{GitBackend, GitRepository, Result};
 use gitcomet_core::test_support::git_fixture::FixtureTimer;
 use gitcomet_state::model::{AppState, AuthPromptState, AuthRetryOperation, RepoId, RepoState};
 use gitcomet_state::store::AppStore;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use gpui::Tiling;
 use std::path::Path;
 use std::path::PathBuf;
@@ -52,10 +53,7 @@ impl GitBackend for BlockingFailingBackend {
 }
 
 /// Deterministic pane transitions complete inline; draw their final geometry.
-pub(super) fn finish_pane_transitions(
-    cx: &mut gpui::VisualTestContext,
-    view: &Entity<GitCometView>,
-) {
+pub(super) fn finish_pane_transitions(cx: &mut VisualTestContext, view: &Entity<GitCometView>) {
     pump_until(cx, "pane transitions", |cx| {
         cx.update(|_, app| {
             let view = view.read(app);
@@ -65,7 +63,7 @@ pub(super) fn finish_pane_transitions(
     test_support::redraw(cx);
 }
 
-fn pump_for(cx: &mut gpui::VisualTestContext, duration: Duration) {
+fn pump_for(cx: &mut VisualTestContext, duration: Duration) {
     let _timer = FixtureTimer::new("ui-wait", "timed-pump");
     let deadline = Instant::now() + duration;
     while Instant::now() < deadline {
@@ -85,9 +83,9 @@ fn pump_for(cx: &mut gpui::VisualTestContext, duration: Duration) {
 /// only run when the test driver pumps them, so a sleeping wait would spin out
 /// its whole deadline without ever letting the task complete.
 fn pump_until(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     description: &str,
-    mut ready: impl FnMut(&mut gpui::VisualTestContext) -> bool,
+    mut ready: impl FnMut(&mut VisualTestContext) -> bool,
 ) {
     let _timer = FixtureTimer::new("ui-wait", description);
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -125,7 +123,7 @@ fn wait_until(description: &str, ready: impl Fn() -> bool) {
     }
 }
 
-fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click_debug_selector(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector} to be rendered"))
@@ -138,7 +136,7 @@ fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str
 fn install_repo_tab_test_state(
     store: &AppStore,
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     active_repo: RepoId,
 ) {
     install_repo_tab_test_state_with_count(store, view, cx, active_repo, 3);
@@ -147,7 +145,7 @@ fn install_repo_tab_test_state(
 fn install_repo_tab_test_state_with_count(
     store: &AppStore,
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     active_repo: RepoId,
     repo_count: u64,
 ) {
@@ -171,7 +169,7 @@ fn install_repo_tab_test_state_with_count(
     test_support::redraw(cx);
 }
 
-fn open_repo_tab_context_menu(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn open_repo_tab_context_menu(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector} to be rendered"))
@@ -182,21 +180,21 @@ fn open_repo_tab_context_menu(cx: &mut gpui::VisualTestContext, selector: &'stat
     test_support::redraw(cx);
 }
 
-fn install_app_shortcuts_for_test(cx: &mut gpui::VisualTestContext, backend: Arc<dyn GitBackend>) {
+fn install_app_shortcuts_for_test(cx: &mut VisualTestContext, backend: Arc<dyn GitBackend>) {
     cx.update(|window, app| {
         crate::app::install_app_shortcuts_for_test(app, backend);
         let _ = window.draw(app);
-        window.activate();
+        window.activate_window();
     });
 }
 
-fn sync_view_snapshot(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) {
+fn sync_view_snapshot(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| test_support::sync_store_snapshot(this, cx));
     });
 }
 
-fn focus_detached_window_focus(cx: &mut gpui::VisualTestContext) {
+fn focus_detached_window_focus(cx: &mut VisualTestContext) {
     cx.update(|window, app| {
         let focus = app.focus_handle();
         window.focus(&focus, app);
@@ -205,17 +203,11 @@ fn focus_detached_window_focus(cx: &mut gpui::VisualTestContext) {
     test_support::redraw(cx);
 }
 
-fn reveal_commit_is_open(
-    cx: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<GitCometView>,
-) -> bool {
+fn reveal_commit_is_open(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) -> bool {
     cx.update(|_window, app| test_support::reveal_commit_is_open(view.read(app), app))
 }
 
-fn command_palette_is_open(
-    cx: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<GitCometView>,
-) -> bool {
+fn command_palette_is_open(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) -> bool {
     cx.update(|_window, app| view.read(app).command_palette_open)
 }
 
@@ -316,7 +308,7 @@ fn home_view_with(
     cx: &mut gpui::TestAppContext,
     workspaces: Vec<gitcomet_state::session::Workspace>,
     recents: Vec<PathBuf>,
-) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     cx.update(|app| crate::workspaces::initialize_for_test(app, workspaces));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
@@ -332,7 +324,7 @@ fn home_view_with(
     (view, cx)
 }
 
-fn press(cx: &mut gpui::VisualTestContext, keys: &str) {
+fn press(cx: &mut VisualTestContext, keys: &str) {
     cx.simulate_keystrokes(keys);
     cx.run_until_parked();
     cx.update(|window, app| {
@@ -340,7 +332,7 @@ fn press(cx: &mut gpui::VisualTestContext, keys: &str) {
     });
 }
 
-fn dispatch_file_drop(cx: &mut gpui::VisualTestContext, event: gpui::FileDropEvent) {
+fn dispatch_file_drop(cx: &mut VisualTestContext, event: gpui::FileDropEvent) {
     cx.update(|window, app| {
         let _ = window.dispatch_event(gpui::PlatformInput::FileDrop(event), app);
         let _ = window.draw(app);

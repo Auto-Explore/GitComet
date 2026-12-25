@@ -2,7 +2,6 @@
 use crate::text_runs::hash_highlight_style;
 use crate::theme::AppTheme;
 use gitcomet_text::{SyntaxPalette, SyntaxTokenKind};
-use palette::IntoColor;
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
 
@@ -67,7 +66,7 @@ pub fn syntax_highlight_style(
         gpui::FontStyle::Normal
     };
     Some(gpui::HighlightStyle {
-        color: Some(fg.into_color()),
+        color: Some(fg.into()),
         font_weight: Some(gpui::FontWeight::NORMAL),
         font_style: Some(font_style),
         ..gpui::HighlightStyle::default()
@@ -120,6 +119,7 @@ pub fn syntax_highlight_palette(theme: AppTheme) -> SyntaxHighlightPalette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
 
     fn theme_with_italic_comments(italic_comments: bool) -> AppTheme {
         AppTheme::gitcomet_dark().with_appearance(crate::appearance::Appearance {
@@ -165,7 +165,7 @@ mod tests {
 
         crate::test_support::use_real_text_backend_with_startup_font(cx);
         cx.update(|app| crate::bundled_fonts::register_after_first_frame(app).unwrap());
-        let cx = cx.add_empty_window();
+        let cx = cx.open_empty_window();
         cx.update(|window, _| {
             let system = window.text_system();
             for family in ["Lilex", "IBM Plex Sans", "Fira Code"] {
@@ -189,14 +189,12 @@ mod tests {
                         ];
                         let runs =
                             crate::text_runs::text_runs_for_highlights(text, &base, &highlights);
-                        let line = system.shape_line(text.into(), px(14.), &runs);
-                        let faces: Vec<_> =
-                            line.paint_fragments.iter().map(|r| r.font_id).collect();
-                        assert_eq!(
-                            faces,
-                            [regular, regular, comment],
-                            "{family} {kind:?}, italic {enabled}"
-                        );
+                        let line = system.shape_line(text.into(), px(14.), &runs, None);
+                        // Shaping joins neighbours that share a face.
+                        let faces: Vec<_> = line.runs.iter().map(|r| r.font_id).collect();
+                        let mut expected = vec![regular, comment];
+                        expected.dedup();
+                        assert_eq!(faces, expected, "{family} {kind:?}, italic {enabled}");
                     }
                 }
             }
@@ -226,7 +224,7 @@ mod tests {
         let style = syntax_highlight_style(theme, SyntaxTokenKind::KeywordControl)
             .expect("control keywords are styled");
         assert_eq!(style.font_weight, Some(gpui::FontWeight::NORMAL));
-        assert_eq!(style.color, Some(theme.syntax.keyword_control.into_color()));
+        assert_eq!(style.color, Some(theme.syntax.keyword_control.into()));
     }
 
     #[test]
@@ -275,19 +273,19 @@ mod tests {
 
         let keyword = syntax_highlight_style(theme, SyntaxTokenKind::Keyword)
             .expect("keyword style should be present");
-        assert_eq!(keyword.color, Some(gpui::rgba(0x112233ff).into_color()));
+        assert_eq!(keyword.color, Some(gpui::rgba(0x112233ff).into()));
 
         let variable = syntax_highlight_style(theme, SyntaxTokenKind::Variable)
             .expect("variable style should be present when overridden");
-        assert_eq!(variable.color, Some(gpui::rgba(0x445566ff).into_color()));
+        assert_eq!(variable.color, Some(gpui::rgba(0x445566ff).into()));
 
         let diff_plus = syntax_highlight_style(theme, SyntaxTokenKind::DiffPlus)
             .expect("diff_plus style should be present");
-        assert_eq!(diff_plus.color, Some(gpui::rgba(0xabcdefff).into_color()));
+        assert_eq!(diff_plus.color, Some(gpui::rgba(0xabcdefff).into()));
 
         let label = syntax_highlight_style(theme, SyntaxTokenKind::Label)
             .expect("label style should be present when overridden");
-        assert_eq!(label.color, Some(gpui::rgba(0xfedcbaff).into_color()));
+        assert_eq!(label.color, Some(gpui::rgba(0xfedcbaff).into()));
     }
 
     #[test]
@@ -364,7 +362,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{kind:?} style should be present"));
             assert_eq!(
                 style.color,
-                Some(gpui::rgba(color).into_color()),
+                Some(gpui::rgba(color).into()),
                 "{kind:?} should use its explicit syntax override"
             );
         }

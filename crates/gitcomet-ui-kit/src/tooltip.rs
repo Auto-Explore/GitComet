@@ -1,3 +1,4 @@
+use crate::paint_hook::on_prepaint;
 use crate::theme::AppTheme;
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
@@ -34,7 +35,7 @@ crate::observed_global_state!(TooltipOverlaySuppression);
 
 pub fn set_tooltips_suppressed_by_overlay(open: bool, cx: &mut App) {
     if cx
-        .try_read_global::<TooltipOverlaySuppression>()
+        .try_global::<TooltipOverlaySuppression>()
         .is_some_and(|s| s.all_windows)
         != open
     {
@@ -46,7 +47,7 @@ pub fn set_tooltips_suppressed_by_overlay(open: bool, cx: &mut App) {
 
 pub fn set_window_tooltips_suppressed(window: gpui::WindowId, open: bool, cx: &mut App) {
     if cx
-        .try_read_global::<TooltipOverlaySuppression>()
+        .try_global::<TooltipOverlaySuppression>()
         .is_some_and(|s| s.windows.contains(&window))
         != open
     {
@@ -60,18 +61,15 @@ pub fn set_window_tooltips_suppressed(window: gpui::WindowId, open: bool, cx: &m
     }
 }
 
-pub fn tooltips_suppressed_by_overlay(cx: &App) -> bool {
-    cx.try_read_global::<TooltipOverlaySuppression>()
+pub fn tooltips_suppressed_by_overlay(window: &Window, cx: &App) -> bool {
+    cx.try_global::<TooltipOverlaySuppression>()
         .is_some_and(|state| {
-            state.all_windows
-                || cx
-                    .current_window_id()
-                    .is_some_and(|id| state.windows.contains(&id))
+            state.all_windows || state.windows.contains(&window.window_handle().window_id())
         })
 }
 
 pub fn current_tooltip_dismiss_epoch(cx: &App) -> u64 {
-    cx.try_read_global::<TooltipDismissEpoch>()
+    cx.try_global::<TooltipDismissEpoch>()
         .map(|epoch| epoch.0)
         .unwrap_or(0)
 }
@@ -99,6 +97,22 @@ pub enum TooltipTone {
     Muted,
     /// A colour of its own, to make one fact stand out.
     Color(gpui::Rgba),
+}
+
+impl TooltipTone {
+    fn highlight(self, theme: AppTheme) -> gpui::HighlightStyle {
+        let color = match self {
+            Self::Normal => return gpui::HighlightStyle::default(),
+            Self::Title => theme.colors.foreground.emphasis,
+            Self::Muted => theme.colors.foreground.secondary,
+            Self::Color(color) => color,
+        };
+        gpui::HighlightStyle {
+            color: Some(color.into()),
+            font_weight: matches!(self, Self::Title).then_some(gpui::FontWeight::SEMIBOLD),
+            ..Default::default()
+        }
+    }
 }
 
 /// One piece of a tooltip line.
@@ -222,19 +236,22 @@ pub trait GitCometTooltipExt: gpui::StatefulInteractiveElement + Sized {
         self,
         theme: AppTheme,
         build: impl Fn() -> T + 'static,
-    ) -> Self {
+    ) -> Self
+    where
+        Self: ParentElement,
+    {
         let captured = Rc::new(OnceCell::<CardAnchor>::new());
         let for_hover = captured.clone();
-        self.on_prepaint(move |layout, window, _| {
+        self.child(on_prepaint(move |bounds, window, _| {
             window.with_global_id("card_tooltip".into(), |id, window| {
                 window.with_element_state(id, |anchor: Option<CardAnchor>, _| {
                     let anchor = anchor.unwrap_or_default();
-                    anchor.set(layout.bounds);
+                    anchor.set(bounds);
                     let _ = captured.set(anchor.clone());
                     ((), anchor)
                 })
             })
-        })
+        }))
         .tooltip(move |_, cx| {
             let anchor = for_hover.get().expect("tooltip owner has been prepainted");
             let card = build();
@@ -264,7 +281,10 @@ pub trait GitCometTooltipExt: gpui::StatefulInteractiveElement + Sized {
         })
     }
 
-    fn gitcomet_disabled_tooltip(self, theme: AppTheme, reason: impl Into<SharedString>) -> Self {
+    fn gitcomet_disabled_tooltip(self, theme: AppTheme, reason: impl Into<SharedString>) -> Self
+    where
+        Self: ParentElement,
+    {
         let reason = reason.into();
         debug_assert!(!reason.trim().is_empty());
         text_tooltip(
@@ -276,7 +296,10 @@ pub trait GitCometTooltipExt: gpui::StatefulInteractiveElement + Sized {
         )
     }
 
-    fn gitcomet_read_only_tooltip(self, theme: AppTheme, reason: &'static str) -> Self {
+    fn gitcomet_read_only_tooltip(self, theme: AppTheme, reason: &'static str) -> Self
+    where
+        Self: ParentElement,
+    {
         text_tooltip(
             self.aria_description(reason),
             theme,
@@ -293,7 +316,10 @@ pub trait GitCometTooltipExt: gpui::StatefulInteractiveElement + Sized {
         self,
         theme: AppTheme,
         text: impl Fn() -> Option<SharedString> + 'static,
-    ) -> Self {
+    ) -> Self
+    where
+        Self: ParentElement,
+    {
         let text = move || text().unwrap_or_default();
         live_text_tooltip(self, theme, text, Vec::new(), true)
     }
@@ -303,7 +329,10 @@ pub trait GitCometTooltipExt: gpui::StatefulInteractiveElement + Sized {
         theme: AppTheme,
         disabled_reason: Option<SharedString>,
         tooltip: Option<(SharedString, Vec<SharedString>)>,
-    ) -> Self {
+    ) -> Self
+    where
+        Self: ParentElement,
+    {
         if let Some(reason) = disabled_reason {
             self.gitcomet_disabled_tooltip(theme, reason)
         } else if let Some((text, shortcuts)) = tooltip {
@@ -347,7 +376,7 @@ impl TooltipContent {
     }
 }
 
-fn text_tooltip<E: gpui::StatefulInteractiveElement>(
+fn text_tooltip<E: gpui::StatefulInteractiveElement + ParentElement>(
     element: E,
     theme: AppTheme,
     text: SharedString,
@@ -357,7 +386,7 @@ fn text_tooltip<E: gpui::StatefulInteractiveElement>(
     live_text_tooltip(element, theme, move || text.clone(), shortcuts, disabled)
 }
 
-fn live_text_tooltip<E: gpui::StatefulInteractiveElement>(
+fn live_text_tooltip<E: gpui::StatefulInteractiveElement + ParentElement>(
     element: E,
     theme: AppTheme,
     text: impl Fn() -> SharedString + 'static,
@@ -369,7 +398,7 @@ fn live_text_tooltip<E: gpui::StatefulInteractiveElement>(
     let shortcuts = Rc::from(shortcuts);
     let menu = BUILDING_OVERLAY.get();
     element
-        .on_prepaint(move |_, window, _| {
+        .child(on_prepaint(move |_, window, _| {
             let next = TooltipContent {
                 text: text(),
                 shortcuts: Rc::clone(&shortcuts),
@@ -387,7 +416,7 @@ fn live_text_tooltip<E: gpui::StatefulInteractiveElement>(
                     ((), current)
                 })
             })
-        })
+        }))
         .tooltip(move |_, cx| {
             let current = for_hover.get().expect("tooltip owner has been prepainted");
             tooltip_view(theme, current.clone(), TooltipBody::Text, cx).into()
@@ -422,14 +451,6 @@ pub fn overlay(element: impl IntoElement) -> impl IntoElement {
 }
 
 struct TooltipOverlay(gpui::AnyElement);
-
-impl IntoElement for TooltipOverlay {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
 
 impl gpui::Element for TooltipOverlay {
     type RequestLayoutState = ();
@@ -526,7 +547,7 @@ impl TooltipBubbleView {
             return div();
         }
         let content = self.content.borrow();
-        if !content.in_overlay && tooltips_suppressed_by_overlay(cx) {
+        if !content.in_overlay && tooltips_suppressed_by_overlay(window, cx) {
             return div();
         }
         if self.body.owner_left_pointer(window)
@@ -564,61 +585,59 @@ impl TooltipBubbleView {
             let icon_size = scaled_px(12.0);
             let icon_gap = scaled_px(5.0);
             let line_height = gpui::rems(theme.ui_text(12.0).0 * TOOLTIP_LINE_HEIGHT_EM);
-            let icon = |path: &SharedString, color: gpui::Rgba| {
-                div()
-                    .pr(icon_gap)
-                    .child(crate::icons::svg_icon(path.clone(), color, icon_size))
+            // Icons keep their own column, one text line tall; the text after
+            // them is one paragraph, so a long piece wraps as prose instead of
+            // squeezing the pieces beside it.
+            let segment = |pieces: &[TooltipPiece]| {
+                let mut paragraph = String::new();
+                let mut highlights = Vec::new();
+                let mut icons = Vec::new();
+                for piece in pieces {
+                    match piece {
+                        TooltipPiece::Icon { path, color } => icons.push(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .h(line_height)
+                                .pr(icon_gap)
+                                .child(crate::icons::svg_icon(path.clone(), *color, icon_size)),
+                        ),
+                        TooltipPiece::Text { text, tone } => {
+                            let start = paragraph.len();
+                            paragraph.push_str(text);
+                            highlights.push((start..paragraph.len(), tone.highlight(theme)));
+                        }
+                    }
+                }
+                div().flex().items_start().min_w_0().children(icons).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .line_height(line_height)
+                        .child(gpui::StyledText::new(paragraph).with_highlights(highlights)),
+                )
             };
-            // Leading icons keep their own column, one text line tall; the
-            // rest of the line is one paragraph, so a long piece wraps as
-            // prose instead of squeezing the pieces beside it.
             let lines = rich.lines.iter().enumerate().map(|(ix, line)| {
-                let text_start = line
-                    .iter()
-                    .position(|piece| matches!(piece, TooltipPiece::Text { .. }))
-                    .unwrap_or(line.len());
-                let (leading, rest) = line.split_at(text_start);
+                // An icon after text opens a segment of its own.
+                let mut segments = line
+                    .chunk_by(|before, after| {
+                        !matches!(
+                            (before, after),
+                            (TooltipPiece::Text { .. }, TooltipPiece::Icon { .. })
+                        )
+                    })
+                    .map(segment)
+                    .collect::<Vec<_>>();
+                if let [only] = segments.as_mut_slice() {
+                    only.style().flex_grow = Some(1.0);
+                }
                 div()
                     .flex()
-                    .items_start()
+                    .flex_wrap()
                     // The title line stands a little apart from its details.
                     .when(ix == 1, |line| line.mt(scaled_px(2.0)))
-                    .children(leading.iter().filter_map(|piece| {
-                        match piece {
-                            TooltipPiece::Icon { path, color } => Some(
-                                icon(path, *color)
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .h(line_height),
-                            ),
-                            TooltipPiece::Text { .. } => None,
-                        }
-                    }))
-                    .child(div().flex_1().min_w_0().line_height(line_height).children(
-                        rest.iter().map(|piece| {
-                            match piece {
-                                TooltipPiece::Icon { path, color } => icon(path, *color)
-                                    .inline_flex()
-                                    .align_middle()
-                                    .into_any_element(),
-                                TooltipPiece::Text { text, tone } => {
-                                    let base = div().inline().child(text.clone());
-                                    match tone {
-                                        TooltipTone::Normal => base,
-                                        TooltipTone::Title => base
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(theme.colors.foreground.emphasis),
-                                        TooltipTone::Muted => {
-                                            base.text_color(theme.colors.foreground.secondary)
-                                        }
-                                        TooltipTone::Color(color) => base.text_color(*color),
-                                    }
-                                    .into_any_element()
-                                }
-                            }
-                        }),
-                    ))
+                    .children(segments)
             });
             return div()
                 .max_w(window.viewport_size().width)
@@ -678,14 +697,6 @@ impl TooltipBubbleView {
 struct TooltipLayout {
     bubble: gpui::AnyElement,
     anchor: Option<Bounds<Pixels>>,
-}
-
-impl IntoElement for TooltipLayout {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl gpui::Element for TooltipLayout {

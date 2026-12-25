@@ -4,7 +4,6 @@ use crate::theme::{
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{Bounds, Div, FontWeight, Pixels, SharedString, TextRun, Window, div, point, px, size};
-use palette::IntoColor;
 
 pub const REPOSITORY_BADGE_SIZE_PX: f32 = 18.0;
 const REPOSITORY_BADGE_FONT_SIZE_PX: f32 = 8.5;
@@ -187,7 +186,7 @@ fn submodule_hexagon(scale: UiScale, initials: SharedString, colors: BadgeColors
                         bounds,
                         scale.px(REPOSITORY_BADGE_FONT_SIZE_PX),
                         scale.size(SUBMODULE_TEXT_SIZE_PX, SUBMODULE_TEXT_SIZE_PX),
-                        colors.initials.into_color(),
+                        colors.initials.into(),
                         window,
                     )
                 },
@@ -321,7 +320,7 @@ pub fn repository_tracking_box_width(
     let run = mark_text_run(window, text.len(), gpui::Hsla::default());
     let text_width = window
         .text_system()
-        .shape_line(text, scale.px(REPOSITORY_BADGE_FONT_SIZE_PX), &[run])
+        .shape_line(text, scale.px(REPOSITORY_BADGE_FONT_SIZE_PX), &[run], None)
         .width
         .ceil();
     let extra = TRACKING_ARROW_WIDTH_PX + TRACKING_GAP_PX + TRACKING_PADDING_X_PX * 2.0;
@@ -365,7 +364,7 @@ fn tracking_arrow(scale: UiScale, direction: TrackingArrow, ink: gpui::Rgba) -> 
             let left = window.pixel_snap(bounds.center().x - stroke * 0.5);
             let right = left + stroke;
             let shaft = Bounds::new(point(left, bounds.top()), size(stroke, bounds.size.height));
-            window.paint_quad(gpui::PaintQuad::new(shaft).background(ink));
+            window.paint_quad(gpui::fill(shaft, ink));
 
             let (tip, sign) = match direction {
                 TrackingArrow::Up => (window.pixel_snap(bounds.top()), 1.0),
@@ -376,15 +375,21 @@ fn tracking_arrow(scale: UiScale, direction: TrackingArrow, ink: gpui::Rgba) -> 
             let wing = whole_pixels((TRACKING_ARROW_WIDTH_PX - TRACKING_ARROW_STROKE_PX) * 0.5);
             let end = tip + wing * sign;
             let depth = scale.px(TRACKING_ARROW_STROKE_PX) * std::f32::consts::SQRT_2 * sign;
-            let mut head = gpui::Path::new(point(left, tip));
-            head.line_to(point(left - wing, end));
-            head.line_to(point(left - wing, end + depth));
-            head.line_to(point(left, tip + depth));
-            head.move_to(point(right, tip));
-            head.line_to(point(right + wing, end));
-            head.line_to(point(right + wing, end + depth));
-            head.line_to(point(right, tip + depth));
-            window.paint_path(head, ink);
+            let mut head = gpui::PathBuilder::fill();
+            for (stem, outer) in [(left, left - wing), (right, right + wing)] {
+                head.add_polygon(
+                    &[
+                        point(stem, tip),
+                        point(outer, end),
+                        point(outer, end + depth),
+                        point(stem, tip + depth),
+                    ],
+                    true,
+                );
+            }
+            if let Ok(head) = head.build() {
+                window.paint_path(head, ink);
+            }
         },
     )
     .flex_none()
@@ -402,7 +407,6 @@ fn mark_text_run(window: &Window, len: usize, color: gpui::Hsla) -> TextRun {
         background_color: None,
         underline: None,
         strikethrough: None,
-        letter_spacing: None,
     }
 }
 
@@ -423,10 +427,12 @@ fn mark_text(scale: UiScale, text: SharedString, ink: gpui::Rgba) -> impl IntoEl
     gpui::canvas(
         |_bounds, _window, _cx| {},
         move |bounds, (), window, cx| {
-            let run = mark_text_run(window, text.len(), ink.into_color());
-            let shaped = window.text_system().shape_line(text, font_size, &[run]);
+            let run = mark_text_run(window, text.len(), ink.into());
+            let shaped = window
+                .text_system()
+                .shape_line(text, font_size, &[run], None);
             let cap_height = shaped
-                .paint_fragments
+                .runs
                 .first()
                 .map(|run| window.text_system().cap_height(run.font_id, font_size))
                 .unwrap_or(font_size * 0.7);
@@ -458,6 +464,7 @@ fn mark_text(scale: UiScale, text: SharedString, ink: gpui::Rgba) -> impl IntoEl
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
 
     #[gpui::test]
     fn tracking_arrows_have_solid_stems_at_each_display_scale(cx: &mut gpui::TestAppContext) {
@@ -482,13 +489,12 @@ mod tests {
             }
         }
 
-        let (_, cx) = cx.add_window_view(|_, _| Marks);
+        let (_, cx) = cx.open_view(|_, _| Marks);
         for scale in [1.0, 1.25, 1.5, 2.0] {
             let stems = cx.update(|window, app| {
                 window.set_scale_factor(scale);
                 let _ = window.draw(app);
-                window
-                    .painted_quads()
+                crate::test_support::painted_quads(window)
                     .into_iter()
                     .map(|quad| quad.bounds)
                     .filter(|bounds| bounds.size.height > bounds.size.width)

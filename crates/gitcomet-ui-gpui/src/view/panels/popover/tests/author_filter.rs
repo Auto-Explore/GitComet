@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 // Explicit: `use super::*` would otherwise resolve `author_filter` to this test
 // module rather than the popover panel it exercises.
 use crate::view::panels::popover::author_filter;
@@ -234,8 +235,8 @@ fn author_catalog_from_another_scope_is_not_offered(cx: &mut gpui::TestAppContex
 fn author_navigation_targets_wait_for_a_new_query(cx: &mut gpui::TestAppContext) {
     let _cache_guard = crate::view::enable_stable_cached_views_for_test();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+    let (view, cx) = cx.open_view(|window, cx| {
+        window.activate_window();
         GitCometView::new(store, events, None, window, cx)
     });
     let repo_id = RepoId(9005);
@@ -290,17 +291,16 @@ fn author_rows_are_reused_until_their_data_changes(cx: &mut gpui::TestAppContext
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(9006);
-    let push =
-        |cx: &mut gpui::VisualTestContext, log_rev, authors: &[&str], filter: Option<&str>| {
-            cx.update(|_window, app| {
-                view.update(app, |this, cx| {
-                    let mut repo = repo_with_authors(repo_id, log_rev, authors);
-                    repo.history_state.history_author_filter = filter.map(str::to_owned);
-                    push_test_state(this, app_state_with_repo(repo, repo_id), cx);
-                });
+    let push = |cx: &mut VisualTestContext, log_rev, authors: &[&str], filter: Option<&str>| {
+        cx.update(|_window, app| {
+            view.update(app, |this, cx| {
+                let mut repo = repo_with_authors(repo_id, log_rev, authors);
+                repo.history_state.history_author_filter = filter.map(str::to_owned);
+                push_test_state(this, app_state_with_repo(repo, repo_id), cx);
             });
-        };
-    let rows = |cx: &mut gpui::VisualTestContext| {
+        });
+    };
+    let rows = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 this.popover_host

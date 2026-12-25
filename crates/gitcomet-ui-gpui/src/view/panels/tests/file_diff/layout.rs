@@ -1,9 +1,10 @@
 //! Layout: content modes, whitespace, refresh stability, horizontal scroll.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn push_inline_submodule_diff_content_mode_state(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -950,7 +951,7 @@ fn collapsed_diff_split_hunk_headers_scroll_with_their_own_columns(cx: &mut gpui
 }
 
 fn assert_collapsed_diff_window_resize_preserves_horizontal_scroll(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,

@@ -1,8 +1,10 @@
 //! A pane tells its owner the shown file's change stops and the one its
 //! cursor is on.
+
 use super::*;
 use gitcomet_core::domain::CommitId;
 use gitcomet_extension_api::{DiffChangeStops, DiffLayout, DiffPaneEvent};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 type Sent = std::rc::Rc<std::cell::RefCell<Vec<DiffChangeStops>>>;
 
@@ -43,7 +45,7 @@ fn unstaged(path: &str) -> DiffTarget {
     DiffTarget::working_tree(path.into(), DiffArea::Unstaged)
 }
 
-fn draw(cx: &mut gpui::VisualTestContext) {
+fn draw(cx: &mut VisualTestContext) {
     for _ in 0..3 {
         crate::view::test_support::redraw(cx);
         cx.run_until_parked();
@@ -56,7 +58,7 @@ fn last(sent: &Sent) -> Option<(usize, Option<usize>)> {
         .map(|stops| (stops.count, stops.current))
 }
 
-fn step(cx: &mut gpui::VisualTestContext, pane: &DiffPane) {
+fn step(cx: &mut VisualTestContext, pane: &DiffPane) {
     let renderer = hosted_renderer(cx, pane);
     cx.update(|_, app| {
         renderer.update(app, |renderer, cx| {
@@ -81,7 +83,7 @@ fn stop_reports(sent: &Sent) -> DiffPaneOptions {
 }
 
 fn pane_with_stops(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     target: DiffTarget,
 ) -> (DiffPane, Sent) {
@@ -108,7 +110,7 @@ fn a_pane_reports_its_change_stops_and_the_one_its_cursor_is_on(
     settle(cx, &view, &store, "a.rs loads", |cx| {
         cx.update(|_, app| !pane.is_loading(app))
     });
-    let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    let (_, cx) = test_cx.open_view(|_, _| PaneHolder(pane.view()));
     draw(cx);
 
     assert_eq!(last(&sent), Some((3, None)), "opening is not a stop");
@@ -195,7 +197,7 @@ fn a_failed_diff_load_does_not_report_an_empty_diff(test_cx: &mut gpui::TestAppC
                 session.target == missing && matches!(session.diff_state.diff, Loadable::Error(_))
             })
     });
-    let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    let (_, cx) = test_cx.open_view(|_, _| PaneHolder(pane.view()));
     draw(cx);
     assert!(sent.borrow().is_empty(), "{:?}", sent.borrow());
 }
@@ -213,7 +215,7 @@ fn a_snapshot_pane_does_not_report_change_stops(test_cx: &mut gpui::TestAppConte
         )
         .unwrap()
     });
-    let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    let (_, cx) = test_cx.open_view(|_, _| PaneHolder(pane.view()));
     draw(cx);
     assert_eq!(rows_with(cx, &pane, "new"), 1);
     assert!(sent.borrow().is_empty(), "{:?}", sent.borrow());
@@ -231,7 +233,7 @@ fn a_new_rename_source_reports_stops_even_when_the_rows_match(test_cx: &mut gpui
     settle(cx, &view, &store, "the original comparison loads", |cx| {
         cx.update(|_, app| !pane.is_loading(app))
     });
-    let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    let (_, cx) = test_cx.open_view(|_, _| PaneHolder(pane.view()));
     draw(cx);
     assert_eq!(last(&sent), Some((3, None)));
 

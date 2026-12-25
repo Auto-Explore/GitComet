@@ -3,7 +3,7 @@ use crate::{
     ContributionId, ExtensionId, HostError, Place, PlaceHandler, PlaceRestore,
     RepositoryViewDescriptor, ViewTarget,
 };
-use gpui::{Empty, TestAppContext, WindowId, context::AppContextEntity as _};
+use gpui::{AppContext as _, Empty, TestAppContext, WindowId};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

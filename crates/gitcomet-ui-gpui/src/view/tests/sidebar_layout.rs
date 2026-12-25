@@ -1,6 +1,7 @@
 //! Sidebar and pane layout: branch trees, resize grips, collapse, locate.
 
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[test]
 fn selected_sidebar_rows_use_the_panel_selection_and_the_selected_text_color() {
@@ -1127,7 +1128,7 @@ fn cursor_style_matches_resize_edge() {
 fn merge_view_temporarily_collapses_and_restores_sidebar(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     store.replace_snapshot_for_test(Arc::new(state_with_active_diff(
         "src/conflict.rs",
         FileStatusKind::Conflicted,
@@ -1167,8 +1168,8 @@ fn merge_view_temporarily_collapses_and_restores_sidebar(cx: &mut gpui::TestAppC
 fn sidebar_resize_handle_straddles_the_content_card_edge(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     store.replace_snapshot_for_test(Arc::new(view_state_with_active_ready_repo(RepoId(1))));
     sync_view_snapshot(cx, &view);
 
@@ -1193,8 +1194,8 @@ fn sidebar_resize_handle_straddles_the_content_card_edge(cx: &mut gpui::TestAppC
 fn pane_resize_grips_paint_on_hover_in_the_application_layout(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     store.replace_snapshot_for_test(Arc::new(view_state_with_active_ready_repo(RepoId(1))));
     sync_view_snapshot(cx, &view);
     cx.simulate_resize(gpui::size(px(1400.0), px(900.0)));
@@ -1223,7 +1224,7 @@ fn pane_resize_grips_paint_on_hover_in_the_application_layout(cx: &mut gpui::Tes
                     with_alpha(theme.colors.foreground.primary, if theme.is_dark { 0.34 } else { 0.30 })
                 };
                 let scale = window.scale_factor();
-                let quad = window.painted_quads().into_iter()
+                let quad = gitcomet_ui_kit::test_support::painted_quads(window).into_iter()
                     .find(|quad| {
                         let bounds = quad.bounds;
                         quad.background == tint.into()
@@ -1250,8 +1251,8 @@ fn pane_resize_grips_paint_on_hover_in_the_application_layout(cx: &mut gpui::Tes
 fn collapsed_files_popover_uses_branch_style_rows_and_scrolls(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.repos[0].file_browser.entries = Loadable::Ready(Arc::new(
@@ -1297,7 +1298,7 @@ fn collapsed_files_popover_uses_branch_style_rows_and_scrolls(cx: &mut gpui::Tes
     let surface = cx.debug_bounds("file_browser_scroll_container").unwrap();
     let section_menu = cx.debug_bounds("collapsed_popover_section_menu").unwrap();
     let before = scroll.offset();
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: surface.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-120.0))),
         ..Default::default()
@@ -1314,8 +1315,8 @@ fn collapsed_files_popover_uses_branch_style_rows_and_scrolls(cx: &mut gpui::Tes
 fn collapsed_branch_popover_search_keeps_its_section_scope(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+    let (view, cx) = cx.open_view(|window, cx| {
+        window.activate_window();
         GitCometView::new(store_for_view, events, None, window, cx)
     });
 
@@ -1419,8 +1420,8 @@ fn collapsed_branch_popover_search_keeps_its_section_scope(cx: &mut gpui::TestAp
 fn collapsed_worktrees_popover_offers_its_section_menu(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     // An empty section is the worst case: it has no rows to right-click, so
@@ -1493,8 +1494,8 @@ fn collapsed_worktrees_popover_offers_its_section_menu(cx: &mut gpui::TestAppCon
 fn collapsed_tags_popover_renders_tag_rows(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.repos[0].tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
@@ -1532,8 +1533,8 @@ fn collapsed_tags_popover_renders_tag_rows(cx: &mut gpui::TestAppContext) {
 fn collapsed_tags_popover_requests_the_tag_list(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.git_log_settings.show_history_tags = false;
@@ -1576,8 +1577,8 @@ fn collapsed_tags_popover_requests_the_tag_list(cx: &mut gpui::TestAppContext) {
 fn collapsed_files_popover_offers_the_files_settings_menu(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     store.replace_snapshot_for_test(Arc::new(view_state_with_active_ready_repo(RepoId(1))));
     sync_view_snapshot(cx, &view);
@@ -1654,8 +1655,8 @@ fn locate_open_file_switches_to_files_and_expands_its_folders(cx: &mut gpui::Tes
     // it has to work with the sidebar on Branches and the folders collapsed.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let nested = PathBuf::from("src/inner/deep.rs");
     let mut state = view_state_with_active_ready_repo(RepoId(1));
@@ -1715,8 +1716,8 @@ fn locate_open_file_switches_to_files_and_expands_its_folders(cx: &mut gpui::Tes
 fn sidebar_tabs_grow_vertically_with_density_at_each_ui_scale(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     store.replace_snapshot_for_test(Arc::new(view_state_with_active_ready_repo(RepoId(1))));
     sync_view_snapshot(cx, &view);
     cx.update(|_, app| view.update(app, |view, cx| view.set_sidebar_collapsed(false, cx)));
@@ -1776,8 +1777,8 @@ fn each_sidebar_tab_keeps_its_own_locate_button_present(cx: &mut gpui::TestAppCo
     // tabs swaps it for the action belonging to that tree.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.sidebar_mode = gitcomet_state::model::SidebarMode::Branches;
@@ -1821,8 +1822,8 @@ fn local_section_locator_expands_scrolls_and_selects_the_active_branch(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let repo_id = RepoId(1);
     let active_name = "zzzz/deep/topic";
@@ -1942,8 +1943,8 @@ fn local_section_locator_expands_scrolls_and_selects_the_active_branch(
 fn the_rail_popover_of_an_empty_section_lists_nothing(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.repos[0].stashes = Loadable::Ready(Arc::new(Vec::new()));
@@ -1983,8 +1984,8 @@ fn the_rail_popover_of_an_empty_section_lists_nothing(cx: &mut gpui::TestAppCont
 fn worktree_rows_are_one_line_and_stack_by_their_heights(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.sidebar_mode = gitcomet_state::model::SidebarMode::Branches;
@@ -2021,7 +2022,7 @@ fn worktree_rows_are_one_line_and_stack_by_their_heights(cx: &mut gpui::TestAppC
         let percent = crate::ui_scale::current(app).percent;
         crate::view::rows::sidebar::sidebar_list_row_height(AppTheme::current(app), percent)
     });
-    let row = |cx: &mut gpui::VisualTestContext, ix: usize| {
+    let row = |cx: &mut VisualTestContext, ix: usize| {
         cx.debug_bounds(format!("worktree_row_1_{ix}").leak())
             .expect("expected a worktree row")
     };
@@ -2037,8 +2038,8 @@ fn section_titles_and_item_icons_share_one_edge_with_the_chevron_after_the_count
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.sidebar_mode = gitcomet_state::model::SidebarMode::Branches;
@@ -2133,8 +2134,8 @@ fn the_file_explorer_and_the_branch_tree_share_one_row_height(cx: &mut gpui::Tes
     use crate::appearance::{Appearance, UiDensity};
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let base = {
         let mut state = view_state_with_active_ready_repo(RepoId(1));
@@ -2212,8 +2213,8 @@ fn the_file_explorer_and_the_branch_tree_share_one_row_height(cx: &mut gpui::Tes
 fn file_explorer_pins_and_marks_files_with_unsaved_editor_buffers(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.sidebar_mode = gitcomet_state::model::SidebarMode::Files;
@@ -2303,8 +2304,8 @@ fn file_explorer_pins_and_marks_files_with_unsaved_editor_buffers(cx: &mut gpui:
 fn right_clicking_a_folder_row_opens_the_folder_context_menu(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.sidebar_mode = gitcomet_state::model::SidebarMode::Files;
@@ -2372,8 +2373,8 @@ fn right_clicking_a_folder_row_opens_the_folder_context_menu(cx: &mut gpui::Test
 fn clicking_a_file_with_unsaved_edits_opens_the_editor(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.sidebar_mode = gitcomet_state::model::SidebarMode::Files;
@@ -2472,8 +2473,8 @@ fn sidebar_worktree_badges_share_one_right_edge_before_the_actions_column(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     let branch = |name: &str| gitcomet_core::domain::Branch {
@@ -2554,8 +2555,8 @@ fn right_clicking_a_branch_group_row_opens_the_group_context_menu(cx: &mut gpui:
     cx.update(crate::appearance::pin_compact_for_test);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.sidebar_mode = gitcomet_state::model::SidebarMode::Branches;
@@ -2631,7 +2632,16 @@ fn store_for_seeded_file_browser() -> (AppStore, smol::channel::Receiver<StoreEv
 }
 
 #[gpui::test]
-fn native_file_drop_moves_before_acknowledgement_and_can_be_undone(cx: &mut gpui::TestAppContext) {
+fn files_dropped_from_another_application_are_copied(cx: &mut gpui::TestAppContext) {
+    drop_a_desktop_file_and_undo(cx, gpui::Modifiers::default());
+}
+
+#[gpui::test]
+fn shift_moves_files_dropped_from_another_application(cx: &mut gpui::TestAppContext) {
+    drop_a_desktop_file_and_undo(cx, gpui::Modifiers::shift());
+}
+
+fn drop_a_desktop_file_and_undo(cx: &mut gpui::TestAppContext, modifiers: gpui::Modifiers) {
     let directory = tempfile::tempdir().unwrap();
     let repository = directory.path().join("repository");
     let destination = repository.join("target");
@@ -2641,7 +2651,7 @@ fn native_file_drop_moves_before_acknowledgement_and_can_be_undone(cx: &mut gpui
     let target = destination.join("desktop.txt");
     let (store, events) = store_for_seeded_file_browser();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.repos[0].spec.workdir = repository;
     state.sidebar_mode = gitcomet_state::model::SidebarMode::Files;
@@ -2664,37 +2674,16 @@ fn native_file_drop_moves_before_acknowledgement_and_can_be_undone(cx: &mut gpui
             paths: gpui::ExternalPaths([source.clone()].into_iter().collect()),
         },
     );
-    let completions = Arc::new(Mutex::new(Vec::new()));
-    let completed = completions.clone();
-    let old = source.clone();
-    let new = target.clone();
-    dispatch_file_drop(
-        cx,
-        gpui::FileDropEvent::SubmitWithTransfer {
-            position,
-            transfer: gpui::FileDropTransfer {
-                operation: gpui::FileTransferOperation::Move,
-                // Native URI-list file managers let the receiving application
-                // move files, even though the wire protocol has a Move result.
-                source_owns_move: false,
-                completion: gpui::FilePaste::new(move |operation| {
-                    assert!(!old.exists(), "acknowledge only after source removal");
-                    assert_eq!(std::fs::read(&new).unwrap(), b"saved desktop contents");
-                    completed.lock().unwrap().push(operation);
-                }),
-            },
-        },
-    );
-    pump_until(cx, "native move result", |_| {
+    cx.simulate_modifiers_change(modifiers);
+    dispatch_file_drop(cx, gpui::FileDropEvent::Submit { position });
+    pump_until(cx, "the dropped file", |_| {
         !store.snapshot().filesystem.completed.is_empty()
     });
     // Deterministic UI tests apply store snapshots explicitly; the live app's
-    // store poller normally delivers the result that releases the native lease.
+    // store poller normally delivers the result.
     sync_view_snapshot(cx, &view);
-    assert_eq!(
-        *completions.lock().unwrap(),
-        [Some(gpui::FileTransferOperation::Move)]
-    );
+    assert_eq!(std::fs::read(&target).unwrap(), b"saved desktop contents");
+    assert_eq!(source.exists(), !modifiers.shift);
     cx.update(|window, app| {
         view.update(app, |view, cx| {
             view.submit_filesystem_operation(
@@ -2705,9 +2694,7 @@ fn native_file_drop_moves_before_acknowledgement_and_can_be_undone(cx: &mut gpui
             );
         });
     });
-    pump_until(cx, "undo native move", |_| {
-        source.exists() && !target.exists()
-    });
+    pump_until(cx, "undo the drop", |_| source.exists() && !target.exists());
     assert_eq!(std::fs::read(source).unwrap(), b"saved desktop contents");
 }
 
@@ -2732,7 +2719,7 @@ fn explorer_selection_keyboard_cut_and_document_navigation_are_focus_scoped(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let directory = tempfile::tempdir().unwrap();
     for name in ["a.txt", "b.txt", "c.txt"] {
         std::fs::write(directory.path().join(name), "saved").unwrap();
@@ -2755,7 +2742,7 @@ fn explorer_selection_keyboard_cut_and_document_navigation_are_focus_scoped(
     state.repos[0].file_browser.bump_rev();
     store.replace_snapshot_for_test(Arc::new(state));
     sync_view_snapshot(cx, &view);
-    let click = |cx: &mut gpui::VisualTestContext, index: usize, modifiers, button| {
+    let click = |cx: &mut VisualTestContext, index: usize, modifiers, button| {
         let point = cx
             .debug_bounds(
                 [
@@ -2862,7 +2849,7 @@ fn explorer_selection_keyboard_cut_and_document_navigation_are_focus_scoped(
     cx.update(|_, app| {
         view.update(app, |_, cx| {
             let files = crate::clipboard::read_files(cx).unwrap();
-            assert_eq!(files.intent, gpui::FileTransferOperation::Move);
+            assert_eq!(files.intent, crate::clipboard::FileTransferOperation::Move);
             assert_eq!(files.paths.len(), 3);
         })
     });
@@ -2875,7 +2862,7 @@ fn explorer_selection_keyboard_cut_and_document_navigation_are_focus_scoped(
         view.update(app, |_, cx| {
             assert_eq!(
                 crate::clipboard::read_files(cx).unwrap().intent,
-                gpui::FileTransferOperation::Copy
+                crate::clipboard::FileTransferOperation::Copy
             )
         })
     });
@@ -2907,7 +2894,7 @@ fn explorer_ctrl_x_after_a_plain_click_cuts_the_clicked_file(cx: &mut gpui::Test
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     // The production keymap, including the TextInput chords a stray focus would hit.
     install_app_shortcuts_for_test(cx, backend);
     cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
@@ -2937,7 +2924,7 @@ fn explorer_ctrl_x_after_a_plain_click_cuts_the_clicked_file(cx: &mut gpui::Test
     store.replace_snapshot_for_test(Arc::new(state));
     sync_view_snapshot(cx, &view);
     // Opening the file reloads the listing, which TestBackend leaves empty.
-    let reseed = |cx: &mut gpui::VisualTestContext| {
+    let reseed = |cx: &mut VisualTestContext| {
         let mut state = (*store.snapshot()).clone();
         state.repos[0].file_browser.entries = entries.clone();
         state.repos[0].file_browser.bump_rev();
@@ -2976,7 +2963,7 @@ fn explorer_ctrl_x_after_a_plain_click_cuts_the_clicked_file(cx: &mut gpui::Test
             view.update(app, |_, cx| {
                 let files =
                     crate::clipboard::read_files(cx).expect("the cut reached the clipboard");
-                assert_eq!(files.intent, gpui::FileTransferOperation::Move);
+                assert_eq!(files.intent, crate::clipboard::FileTransferOperation::Move);
                 assert_eq!(files.paths, vec![workdir.join("a.txt")]);
             })
         });
@@ -2997,11 +2984,11 @@ fn explorer_with_folder(
     AppStore,
     gpui::Entity<GitCometView>,
     tempfile::TempDir,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (store, events) = store_for_seeded_file_browser();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("source.txt"), "clipboard content").unwrap();
     std::fs::create_dir(directory.path().join("destination")).unwrap();
@@ -3085,7 +3072,7 @@ fn explorer_chevron_click_keeps_the_selection_and_keyboard_paste_uses_focused_fo
         platform: cfg!(target_os = "macos"),
         ..Default::default()
     };
-    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str, modifiers| {
+    let click = |cx: &mut VisualTestContext, selector: &'static str, modifiers| {
         let position = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_mouse_down(position, gpui::MouseButton::Left, modifiers);
         cx.simulate_mouse_up(position, gpui::MouseButton::Left, modifiers);
@@ -3203,15 +3190,14 @@ fn explorer_chevron_click_keeps_the_selection_and_keyboard_paste_uses_focused_fo
     let external = tempfile::tempdir().unwrap();
     std::fs::write(external.path().join("external.txt"), "external clipboard").unwrap();
     cx.update(|_, app| {
-        app.write_to_clipboard(gpui::ClipboardItem {
-            entries: vec![gpui::ClipboardEntry::Files(gpui::FileTransfer {
-                paths: gpui::ExternalPaths(
+        app.write_clipboard(
+            gpui::ClipboardKind::Standard,
+            gpui::ClipboardItem {
+                entries: vec![gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(
                     [external.path().join("external.txt")].into_iter().collect(),
-                ),
-                operation: gpui::FileTransferOperation::Copy,
-                ownership: 0,
-            })],
-        })
+                ))],
+            },
+        )
     });
     cx.simulate_keystrokes(if cfg!(target_os = "macos") {
         "cmd-v"
@@ -3232,7 +3218,7 @@ fn explorer_folder_row_click_selects_focuses_and_toggles(cx: &mut gpui::TestAppC
         platform: cfg!(target_os = "macos"),
         ..Default::default()
     };
-    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str, modifiers| {
+    let click = |cx: &mut VisualTestContext, selector: &'static str, modifiers| {
         let position = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_mouse_down(position, gpui::MouseButton::Left, modifiers);
         cx.simulate_mouse_up(position, gpui::MouseButton::Left, modifiers);
@@ -3345,9 +3331,8 @@ fn explorer_external_drop_writes_to_highlighted_folder_in_sidebar_and_popup(
     for popup in [false, true] {
         // A refresh from the sidebar drop must not replace the popup's rows.
         let (store, events) = store_for_seeded_file_browser();
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            GitCometView::new(store.clone(), events, None, window, cx)
-        });
+        let (view, cx) =
+            cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
         let name = if popup { "popup.txt" } else { "sidebar.txt" };
         let source = external.path().join(name);
         std::fs::write(&source, "dropped content").unwrap();
@@ -3364,7 +3349,7 @@ fn explorer_external_drop_writes_to_highlighted_folder_in_sidebar_and_popup(
                 })
             });
             for _ in 0..25 {
-                cx.executor().advance_clock(Duration::from_millis(16));
+                cx.advance_clock(Duration::from_millis(16));
                 cx.run_until_parked();
                 test_support::redraw(cx);
             }
@@ -3449,7 +3434,7 @@ fn state_with_linked_worktree(selected: &str) -> AppState {
 }
 
 fn draw_worktree_row(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     store: &AppStore,
     view: &Entity<GitCometView>,
     state: AppState,
@@ -3463,7 +3448,7 @@ fn draw_worktree_row(
 }
 
 fn sidebar_row_index(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
     matches_row: impl Fn(&BranchSidebarRow) -> bool,
 ) -> usize {
@@ -3485,8 +3470,8 @@ fn worktree_row_is_selected_while_its_head_is_the_selected_commit(cx: &mut gpui:
     use crate::test_support::painted_control_quads as paint;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let theme = cx.update(|_, app| AppTheme::current(app));
     let selected_bg: gpui::Background = crate::view::selected_row_bg(theme).into();
 
@@ -3511,7 +3496,7 @@ fn a_clean_checkout_highlights_its_worktree_and_branch_until_another_row_is_sele
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let theme = cx.update(|_, app| AppTheme::current(app));
     let mut state = state_with_linked_worktree("deadbeef");
     let repo = &mut state.repos[0];
@@ -3565,7 +3550,7 @@ fn clicking_a_branch_or_clean_worktree_distinguishes_rows_at_the_same_commit(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut state = state_with_linked_worktree("deadbeef");
     let repo = &mut state.repos[0];
     let branches = ["feature", "side"].map(|name| Branch {
@@ -3647,8 +3632,8 @@ fn worktree_row_right_click_opens_the_worktree_menu_everywhere_on_the_row(
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let mut state = state_with_linked_worktree("c0ffee");
     let repo = &mut state.repos[0];
     repo.branches = Loadable::Ready(Arc::new(vec![Branch {
@@ -3669,7 +3654,7 @@ fn worktree_row_right_click_opens_the_worktree_menu_everywhere_on_the_row(
     let worktree_rest = paint(cx, worktree_badge);
     let row_rest = paint(cx, worktree_row);
 
-    let right_click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let right_click = |cx: &mut VisualTestContext, selector: &'static str| {
         // A press outside an open menu only closes it.
         cx.update(|_window, app| {
             let host = view.read(app).popover_host.clone();
@@ -3706,8 +3691,8 @@ fn worktree_row_right_click_opens_the_worktree_menu_everywhere_on_the_row(
 fn a_worktree_rows_actions_button_opens_its_menu_in_the_times_place(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let ix = draw_worktree_row(cx, &store, &view, state_with_linked_worktree("c0ffee"));
     let time: &'static str = format!("worktree_activity_{ix}").leak();
     let actions: &'static str = format!("worktree_activity_{ix}_actions").leak();
@@ -3754,8 +3739,8 @@ fn a_worktree_row_adds_its_folder_only_when_it_differs_from_the_branch(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
-    let notes = |cx: &mut gpui::VisualTestContext, ix: usize| {
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let notes = |cx: &mut VisualTestContext, ix: usize| {
         (
             cx.debug_bounds(format!("worktree_folder_note_{ix}").leak())
                 .is_some(),
@@ -3805,7 +3790,7 @@ fn a_worktree_row_adds_its_folder_only_when_it_differs_from_the_branch(
 fn a_detached_worktree_row_says_so_and_opens_the_worktree_menu(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut state = state_with_linked_worktree("c0ffee");
     let Loadable::Ready(worktrees) = &mut state.repos[0].worktrees else {
         unreachable!()
@@ -3844,14 +3829,14 @@ fn a_detached_worktree_row_says_so_and_opens_the_worktree_menu(cx: &mut gpui::Te
 fn stash_and_tag_headers_open_their_section_menus(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let state = view_state_with_active_ready_repo(RepoId(1));
     store.replace_snapshot_for_test(Arc::new(state));
     sync_view_snapshot(cx, &view);
     finish_pane_transitions(cx, &view);
 
-    let header = |cx: &mut gpui::VisualTestContext, prefix: &str| {
+    let header = |cx: &mut VisualTestContext, prefix: &str| {
         (0..64)
             .find_map(|ix| cx.debug_bounds(format!("{prefix}_{ix}").leak()))
             .unwrap_or_else(|| panic!("expected the {prefix} header"))
@@ -3914,8 +3899,8 @@ fn the_uncommitted_changes_row_selects_the_current_worktree(cx: &mut gpui::TestA
     use crate::test_support::painted_control_quads as paint;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let theme = cx.update(|_, app| AppTheme::current(app));
     let selected_bg: gpui::Background = crate::view::selected_row_bg(theme).into();
     let state_with = |selected: Option<&str>, changed: bool| {

@@ -25,12 +25,6 @@ enum TerminalSurvivorFocusPolicy {
     Always,
 }
 
-/// Drag payload used to track an in-progress terminal panel resize. Using the
-/// drag/drag-move machinery (rather than element-local `on_mouse_move`) keeps
-/// move events flowing even when the cursor leaves the thin handle bounds.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct TerminalPanelResizeDrag;
-
 impl GitCometView {
     /// Returns the viewport of the embedded terminal that currently holds
     /// keyboard focus in `window`, if any.
@@ -460,7 +454,7 @@ impl GitCometView {
         self.terminal_sessions_changed(cx);
         self.activate_repo(repo_id, cx);
         self.focus_terminal_view(repo_id, window, cx);
-        window.activate();
+        window.activate_window();
         cx.notify();
     }
 
@@ -715,7 +709,7 @@ impl GitCometView {
         };
         self.activate_repo(repo_id, cx);
         self.select_terminal_tab(repo_id, index, window, cx);
-        window.activate();
+        window.activate_window();
     }
 
     /// Focuses the repository's active terminal tab and brings the terminal
@@ -971,7 +965,7 @@ impl GitCometView {
                 window.remove_window();
                 if self.view_mode != GitCometViewMode::Normal {
                     // A focused tool ends with its window, Settings or not.
-                    cx.quit();
+                    crate::app::quit(cx);
                 }
             }
             TerminalShutdownAction::DeleteWorkspace { workspace_id } => {
@@ -1490,19 +1484,16 @@ impl GitCometView {
     ) -> AnyElement {
         gpui::div()
             .id("terminal_panel_resize")
-            .group("terminal_panel_resize")
             .h(px(TERMINAL_PANEL_RESIZE_HANDLE_PX))
             .w_full()
             .cursor(CursorStyle::ResizeUpDown)
             .child(components::resize_grip(
                 theme,
                 self.ui_scale_percent,
-                "terminal_panel_resize",
                 components::ResizeGripAxis::Horizontal,
                 self.terminal_panel_resize.is_some(),
                 Some(theme.colors.stroke.default),
             ))
-            .on_resize_drag(TerminalPanelResizeDrag)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, _w, cx| {
@@ -1516,19 +1507,20 @@ impl GitCometView {
                     cx.notify();
                 }),
             )
-            .on_drag_move(cx.listener(
-                move |this, e: &gpui::DragMoveEvent<TerminalPanelResizeDrag>, _w, cx| {
+            .on_resize_move(
+                self.terminal_panel_resize.is_some(),
+                cx.listener(|this, e: &MouseMoveEvent, _w, cx| {
                     let Some(state) = this.terminal_panel_resize else {
                         return;
                     };
-                    let new_height = (state.start_height + (state.start_y - e.event.position.y))
+                    let new_height = (state.start_height + (state.start_y - e.position.y))
                         .max(px(TERMINAL_PANEL_MIN_HEIGHT_PX));
                     if this.terminal_panel_height != new_height {
                         this.terminal_panel_height = new_height;
                         cx.notify();
                     }
-                },
-            ))
+                }),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _e, _w, cx| {

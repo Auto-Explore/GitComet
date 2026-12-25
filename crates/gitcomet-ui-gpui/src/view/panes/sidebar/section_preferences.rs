@@ -4,7 +4,7 @@ use crate::view::branch_sidebar::worktree_sort::WorktreeSort;
 use crate::view::preference_change::PreferenceChange;
 use crate::view::preferences::SidebarPreferences;
 use gitcomet_state::session;
-use gpui::{App, context::AppContextTask as _};
+use gpui::{App, AppContext as _};
 use std::sync::OnceLock;
 
 /// Newer preferences win when two writes are queued.
@@ -19,7 +19,7 @@ struct SidebarSections(SidebarPreferences);
 gitcomet_ui_kit::global_state!(SidebarSections);
 
 pub(in crate::view) fn current_sidebar_preferences(cx: &App) -> Option<SidebarPreferences> {
-    cx.try_read_global::<SidebarSections>()
+    cx.try_global::<SidebarSections>()
         .map(|sections| sections.0.clone())
 }
 

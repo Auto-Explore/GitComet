@@ -78,15 +78,12 @@ fn external_editor_preference_settings(
     }
 }
 
-fn custom_external_editor_path_prompt_options(
-    directory: Option<std::path::PathBuf>,
-) -> gpui::PathPromptOptions {
+fn custom_external_editor_path_prompt_options() -> gpui::PathPromptOptions {
     gpui::PathPromptOptions {
         files: true,
         directories: true,
         multiple: false,
         prompt: Some("Select external code editor".into()),
-        directory,
     }
 }
 
@@ -295,8 +292,6 @@ fn remote_url_policy_settings_label(policy: RemoteUrlPolicy) -> String {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SettingsSection {
-    #[cfg(target_os = "windows")]
-    GraphicsRenderer,
     UiScale,
     WindowControls,
     BrowserOpenTarget,
@@ -331,8 +326,6 @@ impl SettingsSection {
     /// mapping keeps the visible page and the expanded row in sync.
     fn category(self) -> SettingsCategory {
         match self {
-            #[cfg(target_os = "windows")]
-            Self::GraphicsRenderer => SettingsCategory::General,
             Self::UiScale
             | Self::WindowControls
             | Self::UiFont
@@ -564,12 +557,6 @@ impl SettingsCategory {
         if query.is_empty() {
             return true;
         }
-        #[cfg(target_os = "windows")]
-        if self == Self::General
-            && "graphics renderer directx 11 directx 12 dx11 dx12 compatibility".contains(&query)
-        {
-            return true;
-        }
         self.search_haystack().contains(query.as_str())
             || (matches!(self, Self::Appearance) && theme_names_match(&query))
     }
@@ -790,38 +777,57 @@ pub(crate) struct SettingsWindowView {
 }
 
 pub(crate) fn open_settings_window(cx: &mut App) {
-    if let Some(window) = cx
-        .windows()
-        .into_iter()
-        .find_map(|window| window.downcast::<SettingsWindowView>())
-    {
-        let _ = window.update(cx, |_view, window, _cx| {
-            window.activate();
-        });
-        cx.activate(true);
-        return;
-    }
+    with_settings_window(cx, |_, _, _| {});
+}
 
-    let ui_session = crate::session_writes::load_for_window(cx);
-    let ui_scale_percent = crate::session_ui::ui_scale(&ui_session, cx).percent;
-    // The platform can refuse a window, and the windows already open hold the
-    // user's work: report it and leave them running.
-    if let Err(err) = cx.open_window(
-        settings_window_options(settings_window_title(), ui_scale_percent, cx),
-        move |window, cx| {
-            ui_scale::apply_to_window(window, ui_scale_percent);
-            window.on_window_should_close(cx, |window, cx| {
-                close_guards::request_native_close(window, cx);
-                false
+/// Raises the settings window, or opens it if there is none, and runs `then`
+/// in it.
+fn with_settings_window(
+    cx: &mut App,
+    then: impl FnOnce(&mut SettingsWindowView, &mut Window, &mut gpui::Context<SettingsWindowView>)
+    + 'static,
+) {
+    crate::app::when_windows_are_open(cx, move |cx| {
+        if let Some(window) = cx
+            .windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+        {
+            let _ = window.update(cx, |view, window, cx| {
+                window.activate_window();
+                then(view, window, cx);
             });
-            cx.new(|cx| SettingsWindowView::new(window, cx))
-        },
-    ) {
-        eprintln!("Failed to open the settings window: {err:#}");
-        return;
-    }
+            cx.activate(true);
+            return;
+        }
 
-    cx.activate(true);
+        let ui_session = crate::session_writes::load_for_window(cx);
+        let ui_scale_percent = crate::session_ui::ui_scale(&ui_session, cx).percent;
+        let options = settings_window_options(settings_window_title(), ui_scale_percent, cx);
+        crate::app::open_placed_window(
+            cx,
+            options,
+            move |window, cx| {
+                ui_scale::apply_to_window(window, ui_scale_percent);
+                window.on_window_should_close(cx, |window, cx| {
+                    close_guards::request_native_close(window, cx);
+                    false
+                });
+                cx.new(|cx| SettingsWindowView::new(window, cx))
+            },
+            |window, cx| {
+                // The platform can refuse a window, and the windows already open
+                // hold the user's work: report it and leave them running.
+                match window {
+                    Ok(window) => {
+                        let _ = window.update(cx, then);
+                        cx.activate(true);
+                    }
+                    Err(err) => eprintln!("Failed to open the settings window: {err:#}"),
+                }
+            },
+        );
+    });
 }
 
 #[derive(Clone, PartialEq)]
@@ -869,15 +875,7 @@ fn open_workspace_settings(
     if crate::workspaces::with_workspace(cx, workspace_id, |_| ()).is_none() {
         return;
     }
-    open_settings_window(cx);
-    let Some(window) = cx
-        .windows()
-        .into_iter()
-        .find_map(|window| window.downcast::<SettingsWindowView>())
-    else {
-        return;
-    };
-    let _ = window.update(cx, |view, window, cx| {
+    with_settings_window(cx, move |view, window, cx| {
         view.current_view = SettingsView::Root;
         if !SettingsCategory::Workspaces.matches_query(&view.search_query) {
             view.search_input
@@ -895,15 +893,7 @@ fn open_workspace_settings(
 
 /// Opens Settings on the Sidebar page, where hidden sections come back.
 pub(in crate::view) fn open_settings_window_to_sidebar(cx: &mut App) {
-    open_settings_window(cx);
-    let Some(window) = cx
-        .windows()
-        .into_iter()
-        .find_map(|window| window.downcast::<SettingsWindowView>())
-    else {
-        return;
-    };
-    let _ = window.update(cx, |view, _window, cx| {
+    with_settings_window(cx, |view, _window, cx| {
         view.current_view = SettingsView::Root;
         view.select_category(SettingsCategory::Sidebar, cx);
         cx.notify();
@@ -914,15 +904,7 @@ pub(in crate::view) fn open_settings_at(
     target: gitcomet_extension_api::SettingsTarget,
     cx: &mut App,
 ) {
-    open_settings_window(cx);
-    let Some(handle) = cx
-        .windows()
-        .into_iter()
-        .find_map(|window| window.downcast::<SettingsWindowView>())
-    else {
-        return;
-    };
-    let _ = handle.update(cx, |view, window, cx| {
+    with_settings_window(cx, move |view, window, cx| {
         view.current_view = SettingsView::Root;
         match target {
             gitcomet_extension_api::SettingsTarget::Extension(id) => {
@@ -1040,56 +1022,6 @@ fn settings_window_content_width(window: &Window, ui_scale_percent: u32) -> Pixe
         window.viewport_size().width
     } else {
         crate::kit::window_chrome::window_frame_content_width(window, ui_scale_percent)
-    }
-}
-
-fn normalize_scroll_offset(raw_offset: Pixels, max_offset: Pixels) -> Pixels {
-    if max_offset <= px(0.0) {
-        return px(0.0);
-    }
-
-    if raw_offset < px(0.0) {
-        (-raw_offset).max(px(0.0)).min(max_offset)
-    } else {
-        raw_offset.max(px(0.0)).min(max_offset)
-    }
-}
-
-fn uniform_list_vertical_scroll_metrics(
-    handle: &UniformListScrollHandle,
-) -> (Pixels, Pixels, Pixels) {
-    let state = handle.0.borrow();
-    let max_offset = state
-        .last_item_size
-        .map(|size| (size.contents.height - size.item.height).max(px(0.0)))
-        .unwrap_or_else(|| state.base_handle.max_offset().y.max(px(0.0)));
-    let raw_offset = state.base_handle.offset().y;
-    let scroll_offset = normalize_scroll_offset(raw_offset, max_offset);
-    (raw_offset, scroll_offset, max_offset)
-}
-
-fn uniform_list_should_stop_scroll_propagation(
-    handle: &UniformListScrollHandle,
-    delta_y: Pixels,
-) -> bool {
-    if delta_y.is_zero() {
-        return false;
-    }
-
-    let (raw_offset_after, _scroll_offset_after, max_offset) =
-        uniform_list_vertical_scroll_metrics(handle);
-    if max_offset <= px(0.0) {
-        return false;
-    }
-
-    // This runs after the list's built-in wheel scroll listener, so reconstruct the pre-scroll
-    // position before deciding whether to keep the event inside the dropdown.
-    let raw_offset_before = raw_offset_after - delta_y;
-    let scroll_offset_before = normalize_scroll_offset(raw_offset_before, max_offset);
-    if delta_y < px(0.0) {
-        scroll_offset_before < max_offset
-    } else {
-        scroll_offset_before > px(0.0)
     }
 }
 
@@ -1846,8 +1778,6 @@ pub(crate) mod close_guards;
 mod extension_host;
 mod extension_pages;
 mod fallback_fonts;
-#[cfg(target_os = "windows")]
-mod graphics_renderer;
 mod layout;
 mod prefs;
 mod render;

@@ -102,6 +102,12 @@ Windows prerequisites (Windows 10/11):
 - Install the `Desktop development with C++` workload.
 - Ensure both MSVC tools and Windows 10/11 SDK components are installed.
 - This repo configures Cargo to use `scripts/windows/windows-lld-linker.cmd` for x64 and ARM64 Windows builds. The wrapper uses the active Rust toolchain's bundled `rust-lld` linker and discovers the MSVC and Windows SDK libraries, so `cargo build` works from a regular PowerShell/CMD shell. No separate LLVM installation is needed; the Visual Studio components above are still required.
+- GPUI's build script compiles its shaders with the Windows SDK's `fxc.exe`. If it cannot find the compiler, set `GPUI_FXC_PATH` to the full path of `fxc.exe`.
+
+macOS prerequisites:
+
+- Install the full Xcode, open it once, and select it with `sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer`. GPUI's build script compiles its shaders with Xcode's Metal compiler, which the standalone Command Line Tools leave out.
+- Xcode 26 installs that compiler separately. If `xcrun --sdk macosx metal --version` fails, run `xcodebuild -downloadComponent MetalToolchain`.
 
 The default build includes the GPUI app and the gix backend:
 

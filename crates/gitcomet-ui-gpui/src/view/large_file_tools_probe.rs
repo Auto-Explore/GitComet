@@ -10,7 +10,7 @@ struct SettingsToolProbeGeneration(u64);
 gitcomet_ui_kit::global_state!(SettingsToolProbeGeneration);
 
 pub(super) fn settings_tool_probe_generation(cx: &App) -> u64 {
-    cx.try_read_global::<SettingsToolProbeGeneration>()
+    cx.try_global::<SettingsToolProbeGeneration>()
         .map_or(0, |generation| generation.0)
 }
 
@@ -218,7 +218,7 @@ impl GitCometView {
         // production completion method. Ordinary tests never enable discovery.
         #[cfg(test)]
         let native_factory = cx
-            .try_read_global::<NativeLargeFileToolsDetectorForTest>()
+            .try_global::<NativeLargeFileToolsDetectorForTest>()
             .map(|factory| std::sync::Arc::clone(&factory.0));
         #[cfg(test)]
         if let Some(driver) = &mut self.large_file_tools_detector_for_test {

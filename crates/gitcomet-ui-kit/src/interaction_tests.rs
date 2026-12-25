@@ -3,12 +3,13 @@ use crate::components::{
     Button, ButtonStyle, InteractiveRowExt, InteractiveRowStyle, SplitButton,
     on_nested_control_click, panel_tab, panel_tab_close,
 };
+use crate::test_support::{TestWindows as _, VisualTestContext};
 use crate::test_support::{
     assert_color_close, painted_control_quads as paint, solid_background, solid_color,
 };
 use gpui::{
     Context, FocusHandle, IntoElement, Modifiers, MouseButton, MouseDownEvent, Pixels, Point,
-    Render, TestAppContext, VisualTestContext, Window, div,
+    Render, TestAppContext, Window, div,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -140,7 +141,8 @@ impl Render for Fixture {
                                 gpui::canvas(
                                     |_, _, _| (),
                                     move |bounds, _, window, _| {
-                                        window.paint_quad(gpui::PaintQuad::new(bounds).background(
+                                        window.paint_quad(gpui::fill(
+                                            bounds,
                                             paint.background(theme.colors.surface.chrome, window),
                                         ));
                                     },
@@ -329,7 +331,7 @@ fn focusing_click_activates_controls_and_canvas_once(cx: &mut TestAppContext) {
         (FixtureKind::Canvas(MouseButton::Left), MouseButton::Left),
         (FixtureKind::Canvas(MouseButton::Right), MouseButton::Right),
     ] {
-        let (view, cx) = cx.add_window_view(|_, cx| Fixture::new(themes()[0], kind, false, cx));
+        let (view, cx) = cx.open_view(|_, cx| Fixture::new(themes()[0], kind, false, cx));
         redraw(cx);
         let target = cx.debug_bounds("subject").unwrap().center();
         let outside = point(px(280.0), px(200.0));
@@ -444,7 +446,7 @@ fn mouse_focus_does_not_latch_control_backgrounds(cx: &mut TestAppContext) {
             FixtureKind::PanelTab,
             FixtureKind::Split,
         ] {
-            let (view, cx) = cx.add_window_view(|_, cx| Fixture::new(theme, kind, true, cx));
+            let (view, cx) = cx.open_view(|_, cx| Fixture::new(theme, kind, true, cx));
             leave(cx);
             let resting = paint(cx, "subject");
             let bounds = cx.debug_bounds("subject").unwrap();
@@ -513,14 +515,14 @@ fn painted_fill(quads: &[(gpui::Background, gpui::Background)]) -> Option<Rgba> 
     quads
         .iter()
         .filter_map(|(fill, _)| solid_color(fill))
-        .find(|fill| fill.alpha > 0.0)
+        .find(|fill| fill.a > 0.0)
 }
 
 fn painted_border(quads: &[(gpui::Background, gpui::Background)]) -> Option<Rgba> {
     quads
         .iter()
         .filter_map(|(_, border)| solid_color(border))
-        .find(|border| border.alpha > 0.0)
+        .find(|border| border.a > 0.0)
 }
 
 #[test]
@@ -557,8 +559,8 @@ fn the_focus_ring_is_two_pixels_inset_and_yields_its_fill_to_semantic_state() {
 fn keyboard_focus_swaps_a_buttons_border_for_the_ring(cx: &mut TestAppContext) {
     for theme in themes() {
         for style in BUTTON_STYLES {
-            let (view, cx) = cx
-                .add_window_view(|_, cx| Fixture::new(theme, FixtureKind::Button(style), true, cx));
+            let (view, cx) =
+                cx.open_view(|_, cx| Fixture::new(theme, FixtureKind::Button(style), true, cx));
             leave(cx);
             keyboard_focus(&view, cx);
             assert_eq!(
@@ -574,8 +576,8 @@ fn keyboard_focus_swaps_a_buttons_border_for_the_ring(cx: &mut TestAppContext) {
 fn keyboard_focus_fills_a_button_as_hover_does(cx: &mut TestAppContext) {
     for theme in themes() {
         for style in BUTTON_STYLES {
-            let (view, cx) = cx
-                .add_window_view(|_, cx| Fixture::new(theme, FixtureKind::Button(style), true, cx));
+            let (view, cx) =
+                cx.open_view(|_, cx| Fixture::new(theme, FixtureKind::Button(style), true, cx));
             leave(cx);
             let resting = painted_fill(&paint(cx, "subject"));
             let bounds = cx.debug_bounds("subject").unwrap();
@@ -595,8 +597,8 @@ fn keyboard_focus_fills_a_button_as_hover_does(cx: &mut TestAppContext) {
 fn keyboard_focus_outlasts_pointer_moves_and_ends_with_a_press(cx: &mut TestAppContext) {
     for theme in themes() {
         for style in BUTTON_STYLES {
-            let (view, cx) = cx
-                .add_window_view(|_, cx| Fixture::new(theme, FixtureKind::Button(style), true, cx));
+            let (view, cx) =
+                cx.open_view(|_, cx| Fixture::new(theme, FixtureKind::Button(style), true, cx));
             leave(cx);
             let resting = paint(cx, "subject");
             keyboard_focus(&view, cx);
@@ -634,8 +636,7 @@ fn disabled_buttons_share_activation_and_tab_policy(cx: &mut TestAppContext) {
             FixtureKind::Button(ButtonStyle::Subtle),
             FixtureKind::BoundedButton,
         ] {
-            let (view, cx) =
-                cx.add_window_view(|_, cx| Fixture::new(themes()[0], kind, explicit, cx));
+            let (view, cx) = cx.open_view(|_, cx| Fixture::new(themes()[0], kind, explicit, cx));
             cx.update(|_, app| {
                 view.update(app, |view, cx| {
                     view.state = view.state.disabled(true);
@@ -667,7 +668,7 @@ fn disabled_buttons_share_activation_and_tab_policy(cx: &mut TestAppContext) {
 #[gpui::test]
 fn disabling_either_split_segment_leaves_the_other_active(cx: &mut TestAppContext) {
     for (action_disabled, menu_disabled) in [(true, false), (false, true), (true, true)] {
-        let (view, cx) = cx.add_window_view(|_, cx| {
+        let (view, cx) = cx.open_view(|_, cx| {
             let mut view = Fixture::new(themes()[0], FixtureKind::Split, false, cx);
             view.state = view.state.disabled(action_disabled);
             view.menu_disabled = menu_disabled;
@@ -688,8 +689,7 @@ fn disabling_either_split_segment_leaves_the_other_active(cx: &mut TestAppContex
 #[gpui::test]
 fn split_segments_track_open_and_busy_independently(cx: &mut TestAppContext) {
     for theme in themes() {
-        let (view, cx) =
-            cx.add_window_view(|_, cx| Fixture::new(theme, FixtureKind::Split, true, cx));
+        let (view, cx) = cx.open_view(|_, cx| Fixture::new(theme, FixtureKind::Split, true, cx));
         leave(cx);
         let main_rest = paint(cx, "subject");
         let menu_rest = paint(cx, "menu");
@@ -746,7 +746,7 @@ fn dimmed_disabled_controls_dim_their_fill_without_element_opacity() {
         if !theme.is_dark {
             let outline = dimmed.style().box_shadow.clone().unwrap()[0].color;
             assert_color_close(
-                solid_color(&outline),
+                Some(outline.into()),
                 Some(theme.disabled_color(theme.colors.interaction.selected_indicator)),
             );
         }
@@ -798,7 +798,7 @@ fn selected_controls_keep_their_fill_through_pointer_and_keyboard_focus(cx: &mut
             FixtureKind::Row,
             FixtureKind::PanelTab,
         ] {
-            let (view, cx) = cx.add_window_view(|_, cx| Fixture::new(theme, kind, true, cx));
+            let (view, cx) = cx.open_view(|_, cx| Fixture::new(theme, kind, true, cx));
             leave(cx);
             let resting = paint(cx, "subject");
             cx.update(|_, app| {
@@ -843,7 +843,7 @@ fn selected_controls_keep_their_fill_through_pointer_and_keyboard_focus(cx: &mut
 #[gpui::test]
 fn nested_close_consumes_its_press_without_selecting_the_tab(cx: &mut TestAppContext) {
     let (view, cx) =
-        cx.add_window_view(|_, cx| Fixture::new(themes()[0], FixtureKind::PanelTab, true, cx));
+        cx.open_view(|_, cx| Fixture::new(themes()[0], FixtureKind::PanelTab, true, cx));
     redraw(cx);
     let position = cx.debug_bounds("close").unwrap().center();
     cx.simulate_click(position, Modifiers::default());
@@ -860,7 +860,7 @@ fn nested_close_consumes_its_press_without_selecting_the_tab(cx: &mut TestAppCon
 #[gpui::test]
 fn nested_actions_cancel_on_release_outside_and_support_keyboard(cx: &mut TestAppContext) {
     let (view, cx) =
-        cx.add_window_view(|_, cx| Fixture::new(themes()[0], FixtureKind::PanelTab, false, cx));
+        cx.open_view(|_, cx| Fixture::new(themes()[0], FixtureKind::PanelTab, false, cx));
     redraw(cx);
     let position = cx.debug_bounds("close").unwrap().center();
     cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
@@ -904,7 +904,7 @@ fn focused_actions_consume_activation_keys_before_parent_shortcuts(cx: &mut Test
         FixtureKind::Button(ButtonStyle::Subtle),
     ] {
         for key in ["space", "enter"] {
-            let (view, cx) = cx.add_window_view(|_, cx| Fixture::new(themes()[0], kind, false, cx));
+            let (view, cx) = cx.open_view(|_, cx| Fixture::new(themes()[0], kind, false, cx));
             redraw(cx);
             cx.update(|window, app| {
                 let before = view.read(app).before.clone();
@@ -924,7 +924,7 @@ fn focused_actions_consume_activation_keys_before_parent_shortcuts(cx: &mut Test
             cx.update(|window, app| {
                 window.dispatch_event(
                     gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
-                        keystroke: gpui::Keystroke::parse(key).unwrap(),
+                        keystroke: crate::modifiers::parse_keystroke(key).unwrap(),
                     }),
                     app,
                 );
@@ -944,7 +944,7 @@ fn focused_actions_consume_activation_keys_before_parent_shortcuts(cx: &mut Test
 #[gpui::test]
 fn menu_activation_requires_a_completed_click_on_the_same_entry(cx: &mut TestAppContext) {
     for kind in [FixtureKind::Menu, FixtureKind::AppMenu] {
-        let (view, cx) = cx.add_window_view(|_, cx| Fixture::new(themes()[0], kind, false, cx));
+        let (view, cx) = cx.open_view(|_, cx| Fixture::new(themes()[0], kind, false, cx));
         redraw(cx);
         let target = cx.debug_bounds("subject").unwrap().center();
         for button in [MouseButton::Left, MouseButton::Right] {
@@ -976,19 +976,14 @@ fn menu_activation_requires_a_completed_click_on_the_same_entry(cx: &mut TestApp
 fn canvas_decorations_follow_the_whole_row_through_hover_press_and_rerender(
     cx: &mut TestAppContext,
 ) {
-    use palette::IntoColor;
     fn assert_matching_fill(cx: &mut VisualTestContext) {
-        let row: gpui::Rgba = paint(cx, "subject")[0].0.as_solid().unwrap().into_color();
-        let mask: gpui::Rgba = paint(cx, "painted_mask")[0]
-            .0
-            .as_solid()
-            .unwrap()
-            .into_color();
+        let row: gpui::Rgba = paint(cx, "subject")[0].0.as_solid().unwrap().into();
+        let mask: gpui::Rgba = paint(cx, "painted_mask")[0].0.as_solid().unwrap().into();
         for (a, b) in [
-            (row.red, mask.red),
-            (row.green, mask.green),
-            (row.blue, mask.blue),
-            (row.alpha, mask.alpha),
+            (row.r, mask.r),
+            (row.g, mask.g),
+            (row.b, mask.b),
+            (row.a, mask.a),
         ] {
             assert!(
                 (a - b).abs() < 0.00001,
@@ -998,7 +993,7 @@ fn canvas_decorations_follow_the_whole_row_through_hover_press_and_rerender(
     }
     for theme in themes() {
         let (view, cx) =
-            cx.add_window_view(|_, cx| Fixture::new(theme, FixtureKind::PaintedRow, false, cx));
+            cx.open_view(|_, cx| Fixture::new(theme, FixtureKind::PaintedRow, false, cx));
         for state in [
             InteractionState::default(),
             InteractionState::default().selected(true, gpui::rgb(0x345678)),
@@ -1037,8 +1032,8 @@ fn canvas_decorations_follow_the_whole_row_through_hover_press_and_rerender(
 #[gpui::test]
 fn canvas_press_feedback_survives_secondary_button_movement(cx: &mut TestAppContext) {
     for button in [MouseButton::Right, MouseButton::Middle] {
-        let (_view, cx) = cx
-            .add_window_view(|_, cx| Fixture::new(themes()[0], FixtureKind::PaintedRow, false, cx));
+        let (_view, cx) =
+            cx.open_view(|_, cx| Fixture::new(themes()[0], FixtureKind::PaintedRow, false, cx));
         redraw(cx);
         let at = cx.debug_bounds("subject").unwrap().center();
         cx.simulate_mouse_move(at, None, Modifiers::default());
@@ -1083,9 +1078,14 @@ fn discrete_control_styles_and_activation_are_owned_by_the_interaction_kit() {
         &crate::test_support::source_guards::DiscreteControlAllowlist {
             // Editing focus is intentionally different from a discrete action.
             custom_styling: &["interaction.rs", "text_input/render.rs"],
-            // The title bar's window drag and the frame's resize band are
-            // gestures; its window controls use on_activate.
-            release_gestures: &["text_input/render.rs", "window_chrome/title_bar.rs"],
+            // click.rs is the shared gate. The title bar's window drag and the
+            // frame's resize band are gestures; its window controls use
+            // on_activate.
+            release_gestures: &[
+                "click.rs",
+                "text_input/render.rs",
+                "window_chrome/title_bar.rs",
+            ],
             primary_press: &[
                 "text_input/clipboard.rs",
                 "text_input/render.rs",
@@ -1121,7 +1121,7 @@ fn controls_never_transfer_clicks_to_another_element(cx: &mut TestAppContext) {
         FixtureKind::AppMenu,
         FixtureKind::Split,
     ] {
-        let (view, cx) = cx.add_window_view(|_, cx| Fixture::new(themes()[0], kind, false, cx));
+        let (view, cx) = cx.open_view(|_, cx| Fixture::new(themes()[0], kind, false, cx));
         redraw(cx);
         let a = cx.debug_bounds("before").unwrap().center();
         let b = cx.debug_bounds("subject").unwrap().center();
@@ -1158,8 +1158,7 @@ fn controls_never_transfer_clicks_to_another_element(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn split_button_segments_cannot_complete_each_others_press(cx: &mut TestAppContext) {
-    let (view, cx) =
-        cx.add_window_view(|_, cx| Fixture::new(themes()[0], FixtureKind::Split, false, cx));
+    let (view, cx) = cx.open_view(|_, cx| Fixture::new(themes()[0], FixtureKind::Split, false, cx));
     redraw(cx);
     let action = cx.debug_bounds("subject").unwrap().center();
     let menu = cx.debug_bounds("menu").unwrap().center();
@@ -1176,7 +1175,7 @@ fn split_button_segments_cannot_complete_each_others_press(cx: &mut TestAppConte
 
 #[gpui::test]
 fn disabling_a_pressed_button_cancels_the_pending_action(cx: &mut TestAppContext) {
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         Fixture::new(
             themes()[0],
             FixtureKind::Button(ButtonStyle::Subtle),
@@ -1202,7 +1201,7 @@ fn disabling_a_pressed_button_cancels_the_pending_action(cx: &mut TestAppContext
 fn keyboard_activation_cancels_after_focus_changes_and_keeps_modified_shortcuts(
     cx: &mut TestAppContext,
 ) {
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         Fixture::new(
             themes()[0],
             FixtureKind::Button(ButtonStyle::Subtle),
@@ -1292,7 +1291,7 @@ fn repeated_local_ids_do_not_transfer_nested_click_ownership(cx: &mut TestAppCon
                 )
         }
     }
-    let (view, cx) = cx.add_window_view(|_, _| NestedFixture {
+    let (view, cx) = cx.open_view(|_, _| NestedFixture {
         parent_clicks: 0,
         child_clicks: 0,
     });
@@ -1328,8 +1327,7 @@ fn repeated_local_ids_do_not_transfer_nested_click_ownership(cx: &mut TestAppCon
 fn idle_pointer_moves_leave_the_press_state_alone(cx: &mut TestAppContext) {
     // Clearing the shared press state writes a new global and queues an
     // observer effect; with no press pending there is nothing to clear.
-    let (view, cx) =
-        cx.add_window_view(|_, cx| Fixture::new(themes()[0], FixtureKind::Row, false, cx));
+    let (view, cx) = cx.open_view(|_, cx| Fixture::new(themes()[0], FixtureKind::Row, false, cx));
     redraw(cx);
     let subject = cx.debug_bounds("subject").unwrap();
 

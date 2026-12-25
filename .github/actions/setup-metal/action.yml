@@ -1,0 +1,14 @@
+name: Set up the Metal compiler
+description: Install Xcode's Metal Toolchain where the runner image leaves it out
+runs:
+  using: composite
+  steps:
+    # GPUI's build script compiles its shaders with it. Xcode 26 ships it separately.
+    - name: Install the Metal Toolchain
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        if ! xcrun --sdk macosx metal --version; then
+          xcodebuild -downloadComponent MetalToolchain
+          xcrun --sdk macosx metal --version
+        fi

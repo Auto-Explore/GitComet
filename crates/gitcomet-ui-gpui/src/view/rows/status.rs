@@ -102,7 +102,7 @@ fn apply_status_multi_selection_to_slice(
         return;
     }
 
-    if modifiers.secondary() || modifiers.control || modifiers.platform {
+    if is_secondary(&modifiers) || modifiers.control || modifiers.platform {
         if let Some(ix) = selection.selected.iter().position(|p| p == &clicked_path) {
             selection.selected.remove(ix);
             if selection.selected.is_empty() {
@@ -774,7 +774,7 @@ fn status_folder_action(
         .flex()
         .items_center()
         .invisible()
-        .group_hover_style(row_group, |d| d.visible())
+        .group_hover(row_group, |d| d.visible())
         .child(button)
         .into_any_element()
 }
@@ -1011,7 +1011,7 @@ fn status_row(
                 .flex()
                 .items_center()
                 .invisible()
-                .group_hover_style(row_group.clone(), |d| d.visible())
+                .group_hover(row_group.clone(), |d| d.visible())
                 .gap(scaled_px(4.0))
                 .child(stage_button),
         )

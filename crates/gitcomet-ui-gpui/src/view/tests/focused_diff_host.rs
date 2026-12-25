@@ -1,5 +1,6 @@
 use super::*;
 use gitcomet_extension_api::{DiffLayout, DiffLineSide, Registry};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use std::sync::atomic::{AtomicI32, Ordering};
 
 /// A focused mergetool window on a repository that need not exist; its exit
@@ -7,7 +8,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 fn mergetool(
     cx: &mut gpui::TestAppContext,
     exit_code: Arc<AtomicI32>,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.replace_snapshot_for_test(Arc::new(AppState {
         git_runtime: available_git_runtime_state(),
@@ -27,9 +28,8 @@ fn mergetool(
         focused_mergetool_exit_code: Some(exit_code),
         ..GitCometViewConfig::default()
     };
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        GitCometView::new_with_config(store, events, config, window, cx)
-    });
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new_with_config(store, events, config, window, cx));
     test_support::drain_store_worker(&view, cx);
     (view, cx)
 }
@@ -49,7 +49,7 @@ fn install_example_registry(cx: &mut gpui::TestAppContext) {
 fn focused(
     cx: &mut gpui::TestAppContext,
     available: bool,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.replace_snapshot_for_test(Arc::new(AppState {
         git_runtime: if available {
@@ -59,7 +59,7 @@ fn focused(
         },
         ..AppState::test_default()
     }));
-    let (view, cx) = cx.add_window_view(|window, cx| GitCometView::new_with_config(store, events, GitCometViewConfig {
+    let (view, cx) = cx.open_view(|window, cx| GitCometView::new_with_config(store, events, GitCometViewConfig {
         view_mode: GitCometViewMode::FocusedDiff,
         focused_diff: Some(crate::FocusedDiffConfig {
             label_left: "before".into(), label_right: "after".into(), display_path: Some("example.rs".into()),
@@ -104,7 +104,7 @@ fn structural_fallback_notice_remains_visible_in_narrow_focused_panes(
 fn painted_row(
     view: &Entity<GitCometView>,
     needle: &str,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Option<gpui::ShapedLine> {
     cx.update(|_, app| {
         let hosted = hosted_pane(view, app);
@@ -123,25 +123,34 @@ fn painted_row(
     })
 }
 
+/// The family and style a line starts in, unless a fallback font drew it.
+fn line_face(
+    line: &gpui::ShapedLine,
+    cx: &mut VisualTestContext,
+) -> Option<(SharedString, gpui::FontStyle)> {
+    let id = line.runs.first()?.font_id;
+    let font = cx.update(|window, _| window.text_system().get_font_for_id(id))?;
+    Some((font.family, font.style))
+}
+
 #[gpui::test]
 fn focused_diff_redraw_replaces_the_fallback_face_and_then_reuses_the_shaped_row(
     cx: &mut gpui::TestAppContext,
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend_with_startup_font(cx);
     let (view, cx) = focused(cx, true);
-    let row = |cx: &mut gpui::VisualTestContext| painted_row(&view, "old", cx);
+    let row = |cx: &mut VisualTestContext| painted_row(&view, "old", cx);
     pump_until(cx, "focused diff fallback row", |cx| row(cx).is_some());
     let fallback = row(cx).unwrap();
     cx.update(|_, app| crate::bundled_fonts::register_after_first_frame(app).unwrap());
     test_support::redraw(cx);
     let registered = row(cx).expect("the first redraw painted the same row");
-    let editor = cx.update(|window, _| {
-        window
-            .text_system()
-            .resolve_font(&gpui::font(crate::bundled_fonts::LILEX_FONT_FAMILY))
-    });
-    assert_ne!(fallback.paint_fragments[0].font_id, editor);
-    assert_eq!(registered.paint_fragments[0].font_id, editor);
+    let editor = Some((
+        crate::bundled_fonts::LILEX_FONT_FAMILY.into(),
+        gpui::FontStyle::Normal,
+    ));
+    assert_ne!(line_face(&fallback, cx), editor);
+    assert_eq!(line_face(&registered, cx), editor);
     assert_ne!(fallback.width, registered.width);
     cx.run_until_parked();
     gitcomet_ui_kit::test_support::refresh_and_draw(cx);
@@ -164,23 +173,18 @@ fn focused_diff_cog_repaints_comments_in_the_regular_and_italic_faces(
             new: "// keep this comment\nfn new() {}\n".into(),
         },
     );
-    let (regular, italic) = cx.update(|window, _| {
-        let font = gpui::font(crate::bundled_fonts::LILEX_FONT_FAMILY);
-        let system = window.text_system();
-        (
-            system.resolve_font(&font),
-            system.resolve_font(&font.italic()),
-        )
-    });
-    let comment_font = |cx: &mut gpui::VisualTestContext| {
+    let family = SharedString::from(crate::bundled_fonts::LILEX_FONT_FAMILY);
+    let regular = Some((family.clone(), gpui::FontStyle::Normal));
+    let italic = Some((family, gpui::FontStyle::Italic));
+    let comment_font = |cx: &mut VisualTestContext| {
         let line = painted_row(&view, "// keep", cx)?;
-        Some(line.paint_fragments.first()?.font_id)
+        line_face(&line, cx)
     };
     pump_until(cx, "focused diff comment", |cx| comment_font(cx).is_some());
-    assert_eq!(comment_font(cx), Some(regular));
+    assert_eq!(comment_font(cx), regular);
     click_debug_selector(cx, "diff_action_menu");
     cx.run_until_parked();
-    for (enabled, expected) in [(true, italic), (false, regular)] {
+    for (enabled, expected) in [(true, &italic), (false, &regular)] {
         click_debug_selector(cx, "context_menu_render_comments_as_italic");
         cx.run_until_parked();
         test_support::redraw(cx);
@@ -188,7 +192,7 @@ fn focused_diff_cog_repaints_comments_in_the_regular_and_italic_faces(
             cx.update(|_, app| crate::appearance::current(app).italic_comments),
             enabled
         );
-        assert_eq!(comment_font(cx), Some(expected), "italic {enabled}");
+        assert_eq!(&comment_font(cx), expected, "italic {enabled}");
     }
 }
 
@@ -235,7 +239,7 @@ fn focused_file_pair_retains_context_outside_patch_and_uses_native_layouts(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let text = "outside patch\n1\n2\n3\n4\n5\nold\n";
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         GitCometView::new_with_config(
             store,
             events,
@@ -305,9 +309,9 @@ fn focused_file_pair_retains_context_outside_patch_and_uses_native_layouts(
 fn focused_over(
     cx: &mut gpui::TestAppContext,
     input: crate::FocusedDiffInput,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    cx.add_window_view(|window, cx| {
+    cx.open_view(|window, cx| {
         GitCometView::new_with_config(
             store,
             events,
@@ -403,7 +407,7 @@ fn wrapped_pair() -> crate::FocusedDiffInput {
 }
 
 /// The `line N` labels the pane painted, with the wrapped rows built.
-fn painted_lines(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> Vec<String> {
+fn painted_lines(view: &Entity<GitCometView>, cx: &mut VisualTestContext) -> Vec<String> {
     cx.update(|_, app| {
         let entity = hosted_pane(view, app);
         let renderer = entity.read(app).renderer().unwrap().read(app);
@@ -423,7 +427,7 @@ fn painted_lines(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) 
     })
 }
 
-fn wrap_and_reveal(view: &Entity<GitCometView>, line: u32, cx: &mut gpui::VisualTestContext) {
+fn wrap_and_reveal(view: &Entity<GitCometView>, line: u32, cx: &mut VisualTestContext) {
     cx.update(|_, app| {
         let renderer = hosted_pane(view, app).read(app).renderer().unwrap().clone();
         renderer.update(app, |pane, cx| pane.set_diff_word_wrap(true, cx));
@@ -517,23 +521,21 @@ fn focused_diff_uses_the_common_pane_and_gate_at_each_width(cx: &mut gpui::TestA
 #[gpui::test]
 fn focused_diff_escape_and_q_close_the_window(cx: &mut gpui::TestAppContext) {
     for key in ["escape", "q"] {
-        let (view, cx) = focused(cx, true);
+        // An app quits once, so each key gets its own.
+        let mut app = cx.new_app();
+        let (_view, cx) = focused(&mut app, true);
         cx.run_until_parked();
         for _ in 0..3 {
             test_support::redraw(cx);
         }
-        let host = cx.update(|window, app| {
-            window.activate();
-            view.read(app).extension_window.as_ref().unwrap().host()
-        });
+        cx.update(|window, _| window.activate_window());
         cx.simulate_click(
             gpui::point(px(350.0), px(200.0)),
             gpui::Modifiers::default(),
         );
+        assert!(!cx.has_quit());
         cx.simulate_keystrokes(key);
-        cx.run_until_parked();
-        cx.cx
-            .update(|app| assert!(!host.is_open(app), "{key} closes the focused diff"));
+        assert!(cx.has_quit(), "{key} closes the focused diff");
     }
 }
 
@@ -703,9 +705,7 @@ fn cancelling_the_focused_mergetool_runs_the_close_guards(cx: &mut gpui::TestApp
     cx.update(|_, app| assert!(host.is_open(app), "the guard holds the window"));
 
     click_debug_selector(cx, "close_guard_confirm");
-    cx.run_until_parked();
-    cx.cx
-        .update(|app| assert!(!host.is_open(app), "confirming closes it"));
+    assert!(cx.has_quit(), "confirming closes it");
     assert_eq!(exit_code.load(Ordering::SeqCst), 1);
 }
 
@@ -733,7 +733,7 @@ fn a_pane_without_the_engine_label_still_explains_a_fallback(cx: &mut gpui::Test
     test_support::redraw(cx);
     assert!(cx.debug_bounds("diff_engine_notice").is_some());
 
-    let set_label = |cx: &mut gpui::VisualTestContext, shown: bool| {
+    let set_label = |cx: &mut VisualTestContext, shown: bool| {
         cx.update(|_, app| {
             let renderer = hosted_pane(&view, app)
                 .read(app)

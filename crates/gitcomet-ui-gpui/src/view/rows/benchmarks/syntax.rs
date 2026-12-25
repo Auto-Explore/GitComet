@@ -1487,11 +1487,11 @@ impl ImagePreviewFirstPaintFixture {
             new_bytes: new_png.len(),
             cells: [
                 Some(Arc::new(gpui::Image::from_bytes(
-                    gpui::ImageFormat::Png,
+                    gpui::ImageFormat::PNG,
                     old_png,
                 ))),
                 Some(Arc::new(gpui::Image::from_bytes(
-                    gpui::ImageFormat::Png,
+                    gpui::ImageFormat::PNG,
                     new_png,
                 ))),
             ],

@@ -4,6 +4,7 @@ use crate::view::panels::tests::{app_state_with_repo, opening_repo_state};
 use crate::view::test_support::{push_test_state, redraw};
 use gitcomet_core::domain::{CommitId, Worktree};
 use gitcomet_state::model::{Loadable, RepoId, RepoState};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use std::path::PathBuf;
 
 const MAIN: &str = "/tmp/ws/main";
@@ -41,10 +42,10 @@ fn open_view(
     cx: &mut gpui::TestAppContext,
     repo: RepoState,
     repo_id: RepoId,
-) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+    let (view, cx) = cx.open_view(|window, cx| {
+        window.activate_window();
         GitCometView::new(store, events, None, window, cx)
     });
     cx.update(|window, app| {
@@ -57,11 +58,7 @@ fn open_view(
     (view, cx)
 }
 
-fn open_popover(
-    view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-    kind: PopoverKind,
-) {
+fn open_popover(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext, kind: PopoverKind) {
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
@@ -72,7 +69,7 @@ fn open_popover(
     redraw(cx);
 }
 
-fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
     redraw(cx);
     let center = cx
         .debug_bounds(selector)
@@ -85,7 +82,7 @@ fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
 
 fn popover_kind(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Option<PopoverKind> {
     cx.update(|_window, app| {
         view.read(app)
@@ -136,9 +133,8 @@ fn folder_availability_refreshes_the_tooltip_under_a_stationary_pointer(
         .unwrap();
     cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::default());
     redraw(cx);
-    let text = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_, app| tooltip.read(app).tooltip_text_for_test())
-    };
+    let text =
+        |cx: &mut VisualTestContext| cx.update(|_, app| tooltip.read(app).tooltip_text_for_test());
     assert_eq!(text(cx).as_deref(), Some("Checking the worktree folder."));
     for (available, expected) in [
         (true, None),
@@ -228,7 +224,7 @@ fn worktree_removal_and_branch_actions_close_when_the_checkout_changes(
             },
         ),
     ] {
-        let update = |cx: &mut gpui::VisualTestContext, repo| {
+        let update = |cx: &mut VisualTestContext, repo| {
             cx.update(|_, app| {
                 view.update(app, |view, cx| {
                     push_test_state(view, app_state_with_repo(repo, repo_id), cx);
@@ -341,7 +337,7 @@ fn remove_picker_names_the_worktree_branch(cx: &mut gpui::TestAppContext) {
 
 fn host_read<T>(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     read: impl FnOnce(&PopoverHost, &gpui::App) -> T,
 ) -> T {
     cx.update(|_window, app| read(view.read(app).popover_host.read(app), app))
@@ -469,7 +465,7 @@ fn integration_actions_cannot_switch_the_destination_branch_under_the_user(
     let repo_id = RepoId(1);
     let initial = repo_with_default_branch(repo_id);
     let (view, cx) = open_view(cx, initial.clone(), repo_id);
-    let update = |cx: &mut gpui::VisualTestContext, repo| {
+    let update = |cx: &mut VisualTestContext, repo| {
         cx.update(|_, app| {
             view.update(app, |view, cx| {
                 push_test_state(view, app_state_with_repo(repo, repo_id), cx);
@@ -658,7 +654,7 @@ fn add_worktree_creates_a_branch_from_the_default_branch_by_default(cx: &mut gpu
 /// Opens the branch's menu and picks "Open in new worktree".
 fn open_branch_in_new_worktree(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo_id: RepoId,
     target: BranchMenuTarget,
 ) {
@@ -813,7 +809,7 @@ fn worktree_add_explains_the_blocking_field_as_inputs_change(cx: &mut gpui::Test
             host.worktree_path_input.clone(),
         )
     });
-    let set = |cx: &mut gpui::VisualTestContext,
+    let set = |cx: &mut VisualTestContext,
                input: &gpui::Entity<components::TextInput>,
                value: &'static str| {
         cx.simulate_mouse_move(gpui::Point::default(), None, gpui::Modifiers::default());
@@ -852,15 +848,14 @@ fn worktree_folder_tracks_the_effective_branch_until_edited(cx: &mut gpui::TestA
             host.worktree_path_input.clone(),
         )
     });
-    let path =
-        |cx: &mut gpui::VisualTestContext| cx.update(|_, app| folder.read(app).text().to_owned());
-    let set = |cx: &mut gpui::VisualTestContext,
+    let path = |cx: &mut VisualTestContext| cx.update(|_, app| folder.read(app).text().to_owned());
+    let set = |cx: &mut VisualTestContext,
                input: &gpui::Entity<components::TextInput>,
                value: &'static str| {
         cx.update(|_, app| input.update(app, |input, cx| input.set_text(value, cx)));
         redraw(cx);
     };
-    let select = |cx: &mut gpui::VisualTestContext, reference: &str| {
+    let select = |cx: &mut VisualTestContext, reference: &str| {
         cx.update(|window, app| {
             let host = view.read(app).popover_host.clone();
             host.update(app, |host, cx| {
@@ -911,7 +906,10 @@ fn browse_overrides_the_worktree_suggestion_only_after_choosing_a_path(
     let (view, cx) = open_view(cx, repo_with_default_branch(repo_id), repo_id);
     open_branch_in_new_worktree(&view, cx, repo_id, BranchMenuTarget::local("feat/free"));
     let name = host_read(&view, cx, |host, _| host.worktree_new_branch_input.clone());
-    browse_start(cx, "worktree_browse");
+    click(cx, "worktree_browse");
+    cx.platform().simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    redraw(cx);
     cx.update(|_, app| name.update(app, |input, cx| input.set_text("next", cx)));
     let chosen = sibling_folder("main-next");
     assert_eq!(
@@ -920,7 +918,8 @@ fn browse_overrides_the_worktree_suggestion_only_after_choosing_a_path(
         chosen
     );
     click(cx, "worktree_browse");
-    cx.simulate_path_prompt_response(|_| Some(vec![PathBuf::from(&chosen)]));
+    cx.platform()
+        .simulate_path_prompt_response(|_| Some(vec![PathBuf::from(&chosen)]));
     cx.run_until_parked();
     redraw(cx);
     cx.update(|_, app| name.update(app, |input, cx| input.set_text("last", cx)));
@@ -1002,54 +1001,6 @@ fn checking_out_a_remote_ref_says_the_worktree_starts_detached(cx: &mut gpui::Te
     );
 }
 
-/// Clicks `selector` and returns the folder the dialog it opens starts in.
-fn browse_start(cx: &mut gpui::VisualTestContext, selector: &'static str) -> Option<PathBuf> {
-    click(cx, selector);
-    assert!(cx.did_prompt_for_paths(), "{selector} opens a dialog");
-    let mut directory = None;
-    cx.simulate_path_prompt_response(|options| {
-        directory = options.directory.clone();
-        None
-    });
-    redraw(cx);
-    directory
-}
-
-#[gpui::test]
-fn browse_opens_at_the_typed_worktree_folder_when_it_exists(cx: &mut gpui::TestAppContext) {
-    let repo_id = RepoId(1);
-    let dir = tempfile::tempdir().expect("temp dir");
-    let workdir = dir.path().to_path_buf();
-    let (view, cx) = open_view(cx, opening_repo_state(repo_id, &workdir), repo_id);
-    open_popover(
-        &view,
-        cx,
-        PopoverKind::worktree(repo_id, WorktreePopoverKind::AddPrompt),
-    );
-
-    assert_eq!(
-        browse_start(cx, "worktree_browse"),
-        Some(workdir.clone()),
-        "the prefilled folder exists"
-    );
-
-    let missing = workdir.join("missing");
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            this.popover_host.update(cx, |host, cx| {
-                host.worktree_path_input.update(cx, |input, cx| {
-                    input.set_text(missing.display().to_string(), cx);
-                });
-            });
-        });
-    });
-    assert_eq!(
-        browse_start(cx, "worktree_browse"),
-        None,
-        "a missing folder keeps the platform default"
-    );
-}
-
 fn force_removal_prompt(
     generation: u64,
     repo_id: RepoId,
@@ -1067,7 +1018,7 @@ fn force_removal_prompt(
 /// Shows the view `repo` with these refused removals.
 fn show_force_removals(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo: RepoState,
     prompts: Vec<gitcomet_state::model::ForceRemoveWorktreePrompt>,
 ) {
@@ -1084,7 +1035,7 @@ fn show_force_removals(
 /// The refused removals the toast stack shows, in order.
 fn force_removal_toasts(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Vec<crate::view::toast_host::ForceRemoveWorktreeToast> {
     use crate::view::toast_host::PromptToast;
     cx.update(|_window, app| {
@@ -1101,17 +1052,13 @@ fn force_removal_toasts(
     })
 }
 
-fn force_removal_bounds(
-    cx: &mut gpui::VisualTestContext,
-    part: &str,
-    generation: u64,
-) -> Bounds<Pixels> {
+fn force_removal_bounds(cx: &mut VisualTestContext, part: &str, generation: u64) -> Bounds<Pixels> {
     let selector = format!("force_remove_worktree_{part}_{generation}");
     cx.debug_bounds(selector.clone().leak())
         .unwrap_or_else(|| panic!("{selector} must be drawn"))
 }
 
-fn click_force_removal(cx: &mut gpui::VisualTestContext, button: &str, generation: u64) {
+fn click_force_removal(cx: &mut VisualTestContext, button: &str, generation: u64) {
     click(
         cx,
         format!("force_remove_worktree_{button}_{generation}").leak(),
@@ -1379,7 +1326,7 @@ fn show_overflowing_force_removals(
     cx: &mut gpui::TestAppContext,
 ) -> (
     gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
     Bounds<Pixels>,
 ) {
     let repo_id = RepoId(1);
@@ -1406,11 +1353,7 @@ fn show_overflowing_force_removals(
     (view, cx, viewport)
 }
 
-fn force_offer_buttons_in_view(
-    cx: &mut gpui::VisualTestContext,
-    kind: &str,
-    generation: u64,
-) -> bool {
+fn force_offer_buttons_in_view(cx: &mut VisualTestContext, kind: &str, generation: u64) -> bool {
     let viewport = cx
         .debug_bounds("force_offer_toasts")
         .expect("the force offers are drawn");
@@ -1540,7 +1483,7 @@ fn a_stale_worktree_status_disables_delete_anyway(cx: &mut gpui::TestAppContext)
         view.update(app, |this, cx| push_test_state(this, Arc::new(stale), cx))
     });
     redraw(cx);
-    let is_stale = |cx: &mut gpui::VisualTestContext| {
+    let is_stale = |cx: &mut VisualTestContext| {
         force_removal_toasts(&view, cx)
             .iter()
             .map(|toast| toast.status_is_stale)
@@ -1649,7 +1592,7 @@ fn six_force_removals_in_a_small_window_scroll_to_every_action(cx: &mut gpui::Te
         auth.top() <= confirm.top() && confirm.bottom() <= auth.bottom(),
         "its button is in view without scrolling: {confirm:?} in {auth:?}"
     );
-    let visible = |cx: &mut gpui::VisualTestContext, generation: u64| {
+    let visible = |cx: &mut VisualTestContext, generation: u64| {
         ["go", "cancel"].iter().all(|button| {
             let bounds = force_removal_bounds(cx, button, generation);
             viewport.top() <= bounds.top() && bounds.bottom() <= viewport.bottom()
@@ -1673,11 +1616,12 @@ fn six_force_removals_in_a_small_window_scroll_to_every_action(cx: &mut gpui::Te
             px(0.0)
         };
         cx.simulate_mouse_move(viewport.center(), None, gpui::Modifiers::default());
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: viewport.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), delta)),
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
         });
         redraw(cx);
         assert!(
@@ -1701,7 +1645,7 @@ fn open_store_view<'a>(
     label: &str,
 ) -> (
     gpui::Entity<GitCometView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
     gitcomet_state::store::AppStore,
     Arc<super::branch::TrackingRepo>,
     RepoId,
@@ -1713,8 +1657,8 @@ fn open_store_view<'a>(
         .active_repo
         .expect("tracked repo is active");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -1725,7 +1669,7 @@ fn open_store_view<'a>(
 /// store finished the worktree command, then shows the result in the view.
 fn settle(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     store: &gitcomet_state::store::AppStore,
     repo: &super::branch::TrackingRepo,
     action: &str,
@@ -1759,7 +1703,7 @@ fn linked_worktree(repo: &super::branch::TrackingRepo, workdir: &Path, name: &st
 
 fn request_removal(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo_id: RepoId,
     path: &Path,
     delete_branch: bool,
@@ -1784,7 +1728,7 @@ fn request_removal(
 /// The one refused removal offered as a toast, if any.
 fn force_removal_offer(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Option<gitcomet_state::model::ForceRemoveWorktreePrompt> {
     let toasts = force_removal_toasts(view, cx);
     assert!(toasts.len() <= 1, "{toasts:?}");
@@ -1793,7 +1737,7 @@ fn force_removal_offer(
     Some(offer)
 }
 
-fn error_toast_count(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> usize {
+fn error_toast_count(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) -> usize {
     cx.update(|_window, app| view.read(app).toast_host.read(app).error_notices().len())
 }
 

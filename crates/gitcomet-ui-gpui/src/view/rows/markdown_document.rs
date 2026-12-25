@@ -47,9 +47,6 @@ pub(in crate::view) struct MarkdownDocumentContext {
     /// Sizes read from picture headers, so a picture that has not decoded yet
     /// still holds the box it is going to fill.
     pub(in crate::view) picture_sizes: crate::view::rows::MarkdownPreviewPictureSizes,
-    /// Where the pictures a frame draws are listed, when the pane waits on
-    /// their decode.
-    pub(in crate::view) drawn_pictures: Option<crate::view::rows::MarkdownDrawnPictures>,
     /// Where this frame's rows and gaps are recorded for the document's
     /// pointer listeners; both sides of a split share one.
     pub(in crate::view) row_boxes: MarkdownRowBoxes,
@@ -676,7 +673,6 @@ impl MarkdownDocumentContext {
             image_root: None,
             remote_image_access: Default::default(),
             picture_sizes: Default::default(),
-            drawn_pictures: None,
             row_boxes: Default::default(),
             block_scrolls: Default::default(),
             blocks: Default::default(),
@@ -1004,14 +1000,6 @@ struct RecordedBox {
     child: AnyElement,
 }
 
-impl IntoElement for RecordedBox {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for RecordedBox {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -1146,7 +1134,7 @@ fn document_pointer_listeners(column: gpui::Div, context: &MarkdownDocumentConte
                     region,
                     event.position,
                     event.click_count,
-                    event.modifiers.secondary(),
+                    is_secondary(&event.modifiers),
                     window,
                     cx,
                 );
@@ -2203,7 +2191,7 @@ fn render_inline_image(
                     let load_remote_image_url = load_remote_image_url.clone();
                     let bounds = painted_bounds.get();
                     let position = event.position;
-                    let follow = event.modifiers.secondary();
+                    let follow = is_secondary(&event.modifiers);
                     view.image_link_click(
                         (row_ix, region),
                         url,
@@ -2882,13 +2870,9 @@ fn render_table_image(
                             row_ix,
                             &[bounds],
                         );
-                        window.paint_quad(
-                            PaintQuad::new(bounds).background(view.selection_color(cx)),
-                        );
+                        window.paint_quad(gpui::fill(bounds, view.selection_color(cx)));
                     } else if searched {
-                        window.paint_quad(
-                            PaintQuad::new(bounds).background(with_alpha(search_color, 0.35)),
-                        );
+                        window.paint_quad(gpui::fill(bounds, with_alpha(search_color, 0.35)));
                     }
                 },
             )
@@ -3075,7 +3059,6 @@ fn pictures(context: &MarkdownDocumentContext) -> crate::view::rows::MarkdownPic
         image_root: context.image_root.as_ref(),
         picture_sizes: &context.picture_sizes,
         remote_image_access: &context.remote_image_access,
-        drawn: context.drawn_pictures.as_ref(),
     }
 }
 

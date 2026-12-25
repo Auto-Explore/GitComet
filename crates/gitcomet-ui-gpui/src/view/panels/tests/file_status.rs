@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn leaked(selector: String) -> &'static str {
     Box::leak(selector.into_boxed_str())
@@ -31,7 +32,7 @@ fn commit_details_signature_fixture(
     signature: Option<gitcomet_core::domain::CommitSignature>,
 ) -> (
     gpui::Entity<crate::view::GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);

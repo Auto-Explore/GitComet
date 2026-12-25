@@ -103,15 +103,15 @@ fn svg_conflict_preview_rasterizes_off_the_ui_thread(cx: &mut gpui::TestAppConte
             matches!(
                 pane.conflict_resolver.image_preview.image(ThreeWayColumn::Base),
                 Loadable::Ready(Some(ConflictPreviewImage::Encoded(image)))
-                    if image.format() == gpui::ImageFormat::Png
+                    if image.format() == gpui::ImageFormat::PNG
             ) && matches!(
                 pane.conflict_resolver.image_preview.image(ThreeWayColumn::Ours),
                 Loadable::Ready(Some(ConflictPreviewImage::Encoded(image)))
-                    if image.format() == gpui::ImageFormat::Png
+                    if image.format() == gpui::ImageFormat::PNG
             ) && matches!(
                 pane.conflict_resolver.image_preview.image(ThreeWayColumn::Theirs),
                 Loadable::Ready(Some(ConflictPreviewImage::Encoded(image)))
-                    if image.format() == gpui::ImageFormat::Png
+                    if image.format() == gpui::ImageFormat::PNG
             )
         },
         |pane| {

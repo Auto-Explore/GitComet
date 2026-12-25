@@ -149,12 +149,13 @@ pub(super) fn panel(
 mod tests {
     use super::*;
     use crate::kit::text_truncation::{TextTruncationProfile, shape_truncated_line_cached};
+    use gitcomet_ui_kit::test_support::TestWindows as _;
 
     #[gpui::test]
     fn submodule_paths_keep_the_worktree_visible_when_the_leaf_names_match(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        let (_, cx) = cx.open_view(|_, _| gpui::Empty);
         cx.update(|window, app| {
             let mut style = window.text_style();
             style.font_size = gpui::px(12.).into();

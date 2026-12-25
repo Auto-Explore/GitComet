@@ -1,6 +1,7 @@
 use super::*;
 use gitcomet_extension_api::{SidePanelPlacement, ViewTarget};
 use gitcomet_extension_example::review;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn an_extension_can_open_history_at_every_side_and_keep_the_last_choice(
@@ -49,7 +50,7 @@ fn an_extension_can_open_history_at_every_side_and_keep_the_last_choice(
 }
 
 fn open_side_diff(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
 ) -> DiffPane {
@@ -82,7 +83,7 @@ fn the_side_diff_path_menu_survives_its_file_loading_but_not_a_reload(
     let renderer = hosted_renderer(cx, &pane);
     let id = cx.update(|_, app| renderer.read(app).store.binding.unwrap().view);
     let mut session = store.snapshot().repos[0].diff_sessions[&id].clone();
-    let show = |cx: &mut gpui::VisualTestContext, session: &mut DiffSession| {
+    let show = |cx: &mut VisualTestContext, session: &mut DiffSession| {
         session.rev += 1;
         session.diff_state_rev = session.rev;
         let mut state = (*store.snapshot()).clone();
@@ -100,9 +101,8 @@ fn the_side_diff_path_menu_survives_its_file_loading_but_not_a_reload(
     policy.allow_edit = false;
     cx.update(|_, app| pane.set_policy(policy, app));
     click_debug_selector(cx, "diff_title_text");
-    let menu = |cx: &mut gpui::VisualTestContext| {
-        cx.debug_bounds("context_menu_copy_absolute_path").is_some()
-    };
+    let menu =
+        |cx: &mut VisualTestContext| cx.debug_bounds("context_menu_copy_absolute_path").is_some();
     publish(cx, &view, store.snapshot());
     assert!(menu(cx), "the file menu opens while loading");
 
@@ -204,7 +204,7 @@ fn the_example_moves_one_live_diff_and_a_review_log_without_recreating_the_diff(
         store.snapshot().repos[0].diff_sessions.len() == 1
     });
     let current = cx.update(|_, app| changes.read(app).current().unwrap().view().entity_id());
-    let choose = |cx: &mut gpui::VisualTestContext, menu, command| {
+    let choose = |cx: &mut VisualTestContext, menu, command| {
         click_debug_selector(cx, menu);
         publish(cx, &view, store.snapshot());
         click_debug_selector(cx, command);

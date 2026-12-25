@@ -9,6 +9,7 @@ use gitcomet_extension_api::{
     FileListFilterChip, FileListGroups, FileListMarks, FileListMode, FileListVisible, Registry,
     RepositoryHandle, RowGlyph, RowMark,
 };
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use std::collections::{BTreeMap, BTreeSet};
 
 struct ListHolder(gpui::AnyView);
@@ -26,7 +27,7 @@ fn mount_list(
 ) -> (
     HostedFileList,
     gpui::Entity<FileListView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let changes = paths
         .into_iter()
@@ -47,7 +48,7 @@ fn mount_changes(
     HostedFileList,
     gpui::Entity<FileListView>,
     gpui::WindowHandle<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     cx.update(|app| {
         let registry = Registry::build(vec![Box::new(
@@ -83,7 +84,7 @@ fn mount_changes(
         })
     });
     let view: gpui::AnyView = entity.clone().into();
-    let (_holder, cx) = cx.add_window_view(move |_, _| ListHolder(view));
+    let (_holder, cx) = cx.open_view(move |_, _| ListHolder(view));
     let list = HostedFileList {
         entity: entity.clone(),
     };
@@ -105,16 +106,16 @@ fn edited(path: &str, text: &str) -> CommitFileChange {
 
 /// The shell window, drawn, for the menus a hosted list opens there.
 fn shell_window(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     shell: gpui::WindowHandle<GitCometView>,
-) -> gpui::VisualTestContext {
-    let mut shell_cx = gpui::VisualTestContext::from_window(shell.into(), cx);
+) -> VisualTestContext {
+    let mut shell_cx = VisualTestContext::from_window(shell.into(), cx);
     draw(&mut shell_cx);
     shell_cx
 }
 
 fn shell_popover(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     shell: gpui::WindowHandle<GitCometView>,
 ) -> Option<PopoverKind> {
     cx.update(|_, app| {
@@ -222,7 +223,7 @@ fn a_hosted_lists_menus_choose_its_sort_and_layout(cx: &mut gpui::TestAppContext
     );
 }
 
-fn draw(cx: &mut gpui::VisualTestContext) {
+fn draw(cx: &mut VisualTestContext) {
     for _ in 0..2 {
         cx.update(|window, app| {
             let _ = window.draw(app);
@@ -231,7 +232,7 @@ fn draw(cx: &mut gpui::VisualTestContext) {
     }
 }
 
-fn list_id(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<FileListView>) -> u64 {
+fn list_id(cx: &mut VisualTestContext, entity: &gpui::Entity<FileListView>) -> u64 {
     cx.update(|_, app| entity.read(app).test_parts().0)
 }
 
@@ -239,7 +240,7 @@ fn selector(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 
-fn shown(cx: &mut gpui::VisualTestContext, list: &HostedFileList) -> Vec<String> {
+fn shown(cx: &mut VisualTestContext, list: &HostedFileList) -> Vec<String> {
     cx.update(|_, app| {
         list.files(app)
             .into_iter()
@@ -434,14 +435,14 @@ fn pinned_group_header_covers_the_file_on_hover_and_press(cx: &mut gpui::TestApp
     let file = selector(format!("hosted_file_list_{id}_file_00.rs"));
     let center = cx.debug_bounds(sticky).unwrap().center();
     assert!(cx.debug_bounds(file).unwrap().contains(&center));
-    let header_fill = |cx: &mut gpui::VisualTestContext| {
+    let header_fill = |cx: &mut VisualTestContext| {
         draw(cx);
         let fill = painted_control_quads(cx, sticky)
             .iter()
             .rev()
             .find_map(|(background, _)| solid_color(background))
             .expect("pinned header background");
-        assert_eq!(fill.alpha, 1.0, "the header must hide the file beneath it");
+        assert_eq!(fill.a, 1.0, "the header must hide the file beneath it");
         fill
     };
 
@@ -574,7 +575,7 @@ fn filter_options_set_how_the_query_matches(cx: &mut gpui::TestAppContext) {
         cx,
         ["src/Main.rs", "src/main_test.rs", "docs/domain.md"].map(String::from),
     );
-    let filter = |cx: &mut gpui::VisualTestContext, query: &str, options: TextSearchOptions| {
+    let filter = |cx: &mut VisualTestContext, query: &str, options: TextSearchOptions| {
         cx.update(|_, app| {
             list.set_filter(query.into(), options, app);
         });

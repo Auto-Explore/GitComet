@@ -1,7 +1,6 @@
 use super::highlight::runs_for_line;
 use super::state::{LineShapeInput, PlainLineLayouts, TextShapeStyle};
 use super::*;
-use crate::text_layout::TextLayoutExt as _;
 
 #[cfg(any(test, feature = "benchmarks"))]
 pub(super) const TEXT_INPUT_SHAPING_FINGERPRINT_SAMPLE_BYTES: usize = 64;

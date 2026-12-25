@@ -454,7 +454,12 @@ pub trait WindowHostImpl {
     fn set_external_editor(&self, _id: Option<String>, _cx: &mut App) -> Result<(), HostError> {
         Err(HostError::Unsupported)
     }
-    fn open_workspace(&self, _paths: Vec<PathBuf>, _cx: &mut App) -> Result<WindowHost, HostError> {
+    fn open_workspace(
+        &self,
+        _paths: Vec<PathBuf>,
+        _opened: OnWorkspaceOpened,
+        _cx: &mut App,
+    ) -> Result<(), HostError> {
         Err(HostError::Unsupported)
     }
     fn terminals(&self, _cx: &App) -> Vec<TerminalTab> {
@@ -589,6 +594,10 @@ pub type WindowContent = Box<dyn FnOnce(&mut Window, &mut App) -> AnyView>;
 /// Runs once when a pop-out window closes, however it closes.
 pub type OnWindowClosed = Box<dyn FnOnce(&mut App)>;
 
+/// Runs once with the host of a window that [`WindowHost::open_workspace`]
+/// opened, or with why it has none.
+pub type OnWorkspaceOpened = Box<dyn FnOnce(Result<WindowHost, HostError>, &mut App)>;
+
 /// Runs once when a menu closes, however it closes.
 pub type OnMenuClosed = Box<dyn FnOnce(&mut App)>;
 
@@ -640,7 +649,7 @@ impl WindowHost {
         if !self.is_open(cx) {
             return None;
         }
-        cx.try_read_global::<RecoveredExit>()
+        cx.try_global::<RecoveredExit>()
             .map(|exit| exit.0.clone())
             .filter(|report| !report.acknowledged())
     }
@@ -991,12 +1000,14 @@ impl WindowHost {
 
     /// Open these repositories together in a new main window, from any host
     /// kind including Settings. Repository entry gates still run normally.
+    /// The window opens after this call: `opened` gets its host then.
     pub fn open_workspace(
         &self,
         paths: Vec<PathBuf>,
+        opened: impl FnOnce(Result<WindowHost, HostError>, &mut App) + 'static,
         cx: &mut App,
-    ) -> Result<WindowHost, HostError> {
-        self.0.open_workspace(paths, cx)
+    ) -> Result<(), HostError> {
+        self.0.open_workspace(paths, Box::new(opened), cx)
     }
 
     pub fn dispatch(&self, msg: Msg, cx: &mut App) -> Result<(), HostError> {

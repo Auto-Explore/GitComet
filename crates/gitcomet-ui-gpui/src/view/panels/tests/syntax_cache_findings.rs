@@ -5,7 +5,7 @@ use crate::view::panes::diff::diff_cache::PREPARED_SYNTAX_DOCUMENT_CACHE_MAX_ENT
 use crate::view::panes::diff::input::DiffPaneInput;
 use gitcomet_core::domain::{Diff, DiffArea, FileDiffText, FileDiffTextSource, FileStatusKind};
 use gitcomet_state::model::{Loadable, RepoId};
-use palette::IntoColor;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::path::{Path, PathBuf};
 
 pub(super) type View = gpui::Entity<super::super::GitCometView>;
@@ -58,7 +58,7 @@ fn file_of(state: &AppState) -> Arc<FileDiffText> {
     }
 }
 
-pub(super) fn new_view(cx: &mut gpui::TestAppContext) -> (View, &mut gpui::VisualTestContext) {
+pub(super) fn new_view(cx: &mut gpui::TestAppContext) -> (View, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
@@ -71,13 +71,13 @@ pub(super) fn new_view(cx: &mut gpui::TestAppContext) -> (View, &mut gpui::Visua
     (view, cx)
 }
 
-pub(super) fn show(cx: &mut gpui::VisualTestContext, view: &View, state: &Arc<AppState>) {
+pub(super) fn show(cx: &mut VisualTestContext, view: &View, state: &Arc<AppState>) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| push_test_state(this, Arc::clone(state), cx));
     });
 }
 
-pub(super) fn set_eager(cx: &mut gpui::VisualTestContext, view: &View, enabled: bool) {
+pub(super) fn set_eager(cx: &mut VisualTestContext, view: &View, enabled: bool) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.diff_renderer.update(cx, |pane, _| {
@@ -99,7 +99,7 @@ fn is_settled(pane: &DiffRenderer, rev: u64, path: &Path) -> bool {
 }
 
 /// Waits for [`is_settled`], drawing a frame before each check.
-pub(super) fn wait_settled(cx: &mut gpui::VisualTestContext, view: &View, rev: u64, path: &str) {
+pub(super) fn wait_settled(cx: &mut VisualTestContext, view: &View, rev: u64, path: &str) {
     let path = PathBuf::from(path);
     wait_for_main_pane_condition(
         cx,
@@ -120,7 +120,7 @@ pub(super) fn wait_settled(cx: &mut gpui::VisualTestContext, view: &View, rev: u
 }
 
 /// (left document present, right document present, view map entries)
-pub(super) fn sides_present(cx: &mut gpui::VisualTestContext, view: &View) -> (bool, bool, usize) {
+pub(super) fn sides_present(cx: &mut VisualTestContext, view: &View) -> (bool, bool, usize) {
     cx.update(|_window, app| {
         let pane = view.read(app).diff_renderer.read(app);
         (
@@ -134,7 +134,7 @@ pub(super) fn sides_present(cx: &mut gpui::VisualTestContext, view: &View) -> (b
 }
 
 /// An ordinary cache check plus redraws: what the app does with no user input.
-pub(super) fn idle_frames(cx: &mut gpui::VisualTestContext, view: &View) {
+pub(super) fn idle_frames(cx: &mut VisualTestContext, view: &View) {
     for _ in 0..3 {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
@@ -151,7 +151,7 @@ pub(super) fn idle_frames(cx: &mut gpui::VisualTestContext, view: &View) {
 /// continuation line is painted in the comment colour. `fresh_rows` drops the
 /// styled-row cache first, as rows scrolled into view would be built.
 fn comment_continuation_coloured(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &View,
     fresh_rows: bool,
 ) -> (Option<bool>, Option<bool>) {
@@ -169,7 +169,7 @@ fn comment_continuation_coloured(
         rows::clear_diff_paint_log_for_tests();
         let _ = window.draw(app);
         let pane = view.read(app).diff_renderer.read(app);
-        let comment: Option<gpui::Hsla> = Some(pane.theme.syntax.comment.into_color());
+        let comment: Option<gpui::Hsla> = Some(pane.theme.syntax.comment.into());
         let records = rows::diff_paint_log_for_tests();
         let side = |region: DiffTextRegion| {
             let continuation: Vec<_> = records
@@ -342,7 +342,7 @@ fn failed_rebuild_drops_documents_for_discarded_rows(cx: &mut gpui::TestAppConte
 }
 
 fn assert_failed_rows_have_no_documents(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &View,
     path: &str,
     revision: u64,
@@ -517,15 +517,13 @@ fn transient_syntax_read_failure_recovers_without_a_click(cx: &mut gpui::TestApp
 
         // Eager rendering stays disabled, so only the bounded retry timer can
         // recover the failed request. No second click or revision change occurs.
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(249));
+        cx.advance_clock(std::time::Duration::from_millis(249));
         cx.run_until_parked();
         assert!(
             !sides_present(cx, &view).1,
             "retry must respect its backoff"
         );
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(1));
+        cx.advance_clock(std::time::Duration::from_millis(1));
         cx.run_until_parked();
         assert!(
             sides_present(cx, &view).1,

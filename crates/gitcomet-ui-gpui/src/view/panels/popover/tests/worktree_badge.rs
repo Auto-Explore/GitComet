@@ -7,6 +7,7 @@ use gitcomet_core::domain::{
     Branch, CommitId, Remote, RemoteBranch, Upstream, UpstreamDivergence, Worktree,
 };
 use gitcomet_state::model::{Loadable, RepoId, RepoState};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use std::path::PathBuf;
 
 fn worktree(path: &str, branch: Option<&str>, head: Option<&str>) -> Worktree {
@@ -60,7 +61,7 @@ fn worktree_folder_location_is_cached_until_menu_reopens(cx: &mut gpui::TestAppC
             branch: None,
         },
     );
-    let open = |cx: &mut gpui::VisualTestContext| {
+    let open = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             host.update(app, |host, cx| {
                 host.open_popover_at(
@@ -73,7 +74,7 @@ fn worktree_folder_location_is_cached_until_menu_reopens(cx: &mut gpui::TestAppC
         });
         cx.run_until_parked();
     };
-    let disabled = |cx: &mut gpui::VisualTestContext| {
+    let disabled = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             host.update(app, |host, cx| {
                 host.context_menu_model(&kind, cx)
@@ -120,10 +121,10 @@ fn open_worktree_badge_picker(
     cx: &mut gpui::TestAppContext,
     repo: RepoState,
     repo_id: RepoId,
-) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+    let (view, cx) = cx.open_view(|window, cx| {
+        window.activate_window();
         GitCometView::new(store, events, None, window, cx)
     });
 
@@ -175,7 +176,7 @@ fn stale_worktree_hides_branch_actions_until_the_next_successful_scan(
             branch: Some("feat/badges".to_owned()),
         },
     );
-    let has_branch_menu = |cx: &mut gpui::VisualTestContext| {
+    let has_branch_menu = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let host = view.read(app).popover_host.clone();
             host.update(app, |host, cx| {
@@ -272,7 +273,7 @@ fn worktree_picker_closes_branch_actions_on_checkout_change_and_reopens_on_the_l
     let (view, cx) = open_worktree_badge_picker(cx, repo.clone(), repo_id);
     let path = PathBuf::from("/tmp/ws/feature");
     let host = cx.update(|_, app| view.read(app).popover_host.clone());
-    let open_branch = |cx: &mut gpui::VisualTestContext| {
+    let open_branch = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             host.update(app, |host, cx| {
                 picker_row_menu::open(
@@ -629,6 +630,7 @@ fn worktree_badge_picker_create_row_opens_the_add_dialog_prefilled(cx: &mut gpui
 /// The action-bar badges themselves: rendering, labels, and the popovers they open.
 mod badges {
     use super::*;
+    use gitcomet_ui_kit::test_support::VisualTestContext;
 
     fn repo_with_upstream(repo_id: RepoId) -> RepoState {
         let mut repo = repo_with_worktrees(repo_id);
@@ -680,7 +682,7 @@ mod badges {
         cx: &mut gpui::TestAppContext,
         repo: RepoState,
         repo_id: RepoId,
-    ) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+    ) -> (gpui::Entity<GitCometView>, &mut VisualTestContext) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = GitCometView::open_test_window(cx, store, events);
 

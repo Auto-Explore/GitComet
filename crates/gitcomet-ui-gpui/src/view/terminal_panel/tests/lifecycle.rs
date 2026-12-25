@@ -453,16 +453,12 @@ fn reflog_rows_are_visible_with_the_terminal_open(cx: &mut gpui::TestAppContext)
 #[test]
 #[ignore = "renders reflog previews using the native text backend and a GPU"]
 fn reflog_panel_visual_capture() {
-    let text_system = gpui_platform::current_platform(true).text_system();
-    let mut cx = gpui::HeadlessAppContext::with_platform(
-        text_system,
-        Arc::new(crate::assets::GitCometAssets::default()),
-        || Some(Box::new(gpui_wgpu::WgpuHeadlessRenderer::new().unwrap())),
-    );
+    use crate::test_support::pictures;
+    let mut cx = pictures::app();
     let repo_id = RepoId(1);
     let (store, events) = AppStore::new_test(Arc::new(TerminalTestBackend));
     let handle = cx
-        .open_window(gpui::size(px(1200.0), px(720.0)), |window, app| {
+        .open_headless_window(gpui::size(px(1200.0), px(720.0)), |window, app| {
             app.new(|cx| GitCometView::new(store, events, None, window, cx))
         })
         .unwrap();
@@ -526,16 +522,11 @@ fn reflog_panel_visual_capture() {
                 view.notify_font_preferences_changed(cx);
             })
             .unwrap();
-        cx.run_until_parked();
-        cx.update_window(handle.into(), |_, window, app| {
-            window.refresh();
-            let _ = window.draw(app);
-        })
-        .unwrap();
-        cx.capture_screenshot(handle.into())
-            .unwrap()
-            .save(directory.join(format!("{name}.png")))
-            .unwrap();
+        pictures::save(
+            &mut cx,
+            handle.into(),
+            &directory.join(format!("{name}.png")),
+        );
     }
 }
 

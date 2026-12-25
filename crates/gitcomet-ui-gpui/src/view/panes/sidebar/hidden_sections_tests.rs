@@ -5,6 +5,7 @@ use super::section_preferences::publish_sidebar_preferences;
 use super::*;
 use crate::view::preferences::SidebarPreferences;
 use crate::view::test_support::{self, TestBackend};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 /// A repository with three stashes, shown in an expanded sidebar.
 fn open_sidebar(
@@ -13,7 +14,7 @@ fn open_sidebar(
     AppStore,
     Entity<GitCometView>,
     Entity<SidebarPaneView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.replace_snapshot_for_test(long_list_tests::fixture(
@@ -21,7 +22,7 @@ fn open_sidebar(
         CollapsedSidebarSection::Builtin(SidebarSection::Stashes),
     ));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     cx.update(|_, app| {
         view.update(app, |view, cx| {
@@ -36,7 +37,7 @@ fn open_sidebar(
 
 /// The row of the header with `key`, and how many stash rows the list has.
 fn section(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     pane: &Entity<SidebarPaneView>,
     key: &str,
 ) -> (Option<usize>, usize) {
@@ -55,7 +56,7 @@ fn section(
     })
 }
 
-fn bounds(cx: &mut gpui::VisualTestContext, selector: String) -> Option<Bounds<Pixels>> {
+fn bounds(cx: &mut VisualTestContext, selector: String) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(selector.leak())
 }
 
@@ -82,7 +83,7 @@ fn a_section_headers_menu_button_opens_its_menu_and_moves_nothing(cx: &mut gpui:
     let modifiers = gpui::Modifiers::default();
     cx.simulate_mouse_move(at, None, modifiers);
     test_support::redraw(cx);
-    let placed = |cx: &mut gpui::VisualTestContext| {
+    let placed = |cx: &mut VisualTestContext| {
         (
             bounds(cx, format!("sidebar_section_title_{ix}")),
             bounds(cx, format!("sidebar_section_count_{ix}")),
@@ -246,7 +247,7 @@ fn a_hidden_section_is_hidden_in_every_window(cx: &mut gpui::TestAppContext) {
     let (_store, _view, pane, cx) = open_sidebar(cx);
     let stash_key = branch_sidebar::stash_section_storage_key();
     // Whether the other window's list has the Stashes section, and its set.
-    let other_window = |cx: &mut gpui::VisualTestContext| {
+    let other_window = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             other
                 .update(app, |view, _, cx| {

@@ -70,7 +70,7 @@ impl EditorViewport<'_> {
                         .bg(theme.colors.editor.gutter_background)
                         .border_r_1()
                         .border_color(theme.colors.editor.indent_guide)
-                        .on_scroll_wheel(scroll_gutter_into_editor(self.scroll, cx))
+                        .on_scroll(scroll_gutter_into_editor(self.scroll, cx))
                         .child(
                             list.h_full()
                                 .min_h(px(0.0))
@@ -140,10 +140,12 @@ impl EditorViewport<'_> {
 fn scroll_gutter_into_editor<T: 'static>(
     editor_scroll: &gpui::ScrollHandle,
     cx: &gpui::Context<T>,
-) -> impl Fn(&gpui::ScrollWheelEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+) -> impl Fn(&gpui::ScrollEvent, &mut gpui::Window, &mut gpui::App) + 'static {
     let editor_scroll = editor_scroll.clone();
-    cx.listener(move |_, event: &gpui::ScrollWheelEvent, window, cx| {
-        let delta = event.delta.pixel_delta(window.line_height());
+    cx.listener(move |_, event: &gpui::ScrollEvent, window, cx| {
+        let delta = event
+            .delta
+            .pixel_delta(window.line_height(), editor_scroll.bounds().size);
         let offset = editor_scroll.offset();
         let max_y = editor_scroll.max_offset().y.max(px(0.0));
         let next_y = (offset.y + delta.y).clamp(-max_y, px(0.0));

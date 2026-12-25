@@ -183,21 +183,17 @@ fn header_minimum_follows_scale_history_and_sidebar_expansion(cx: &mut gpui::Tes
     test_support::redraw(cx);
     assert!(shows(cx, "sidebar_tab_file_history_label"));
     assert!(cx.update(|_, app| view.read(app).sidebar_width >= view.read(app).sidebar_min_width()));
-    cx.simulate_resize(gpui::size(px(500.0), px(450.0)));
-    test_support::redraw(cx);
-    let requested = cx.update(|window, app| {
+    cx.simulate_floating_resize(gpui::size(px(500.0), px(450.0)));
+    cx.run_until_parked();
+    cx.update(|window, app| {
         let view = view.read(app);
-        let requested = window.bounds().size;
-        assert_eq!(requested.height, px(450.0));
+        let grown = window.viewport_size();
+        assert_eq!(grown.height, px(450.0));
         assert!(
-            requested.width
+            grown.width
                 >= view.sidebar_min_width() + view.main_min_width() + view.details_min_width()
         );
-        requested
     });
-    cx.simulate_resize(requested);
-    test_support::redraw(cx);
-    assert_eq!(cx.update(|window, _| window.viewport_size()), requested);
 }
 
 #[test]

@@ -33,8 +33,8 @@ use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, AnyView, App, Bounds, ClickEvent, CursorStyle,
     Decorations, DispatchPhase, Element, ElementId, Entity, FocusHandle, FontWeight,
     GlobalElementId, InspectorElementId, IsZero, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Render, ResizeEdge, ScrollHandle,
-    ScrollWheelEvent, ShapedLine, SharedString, Size, Style, StyleRefinement, Styled, TextRun,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ResizeEdge, ScrollEvent, ScrollHandle,
+    ShapedLine, SharedString, Size, Style, StyleRefinement, Styled, TextRun,
     UniformListScrollHandle, WeakEntity, Window, WindowControlArea, actions, anchored, div, point,
     px, relative, size, uniform_list,
 };
@@ -202,7 +202,7 @@ pub(crate) fn is_diff_shortcut_candidate(keystroke: &gpui::Keystroke) -> bool {
     let no_command_modifiers = !mods.control && !mods.alt && !mods.platform && !mods.function;
 
     (key == "escape" && no_command_modifiers)
-        || (mods.secondary() && mods.number_of_modifiers() == 1 && key == "f")
+        || (is_secondary(&mods) && mods.number_of_modifiers() == 1 && key == "f")
         || (matches!(key, "f1" | "f2" | "f3" | "f4" | "f7") && no_command_modifiers)
         || (key == "space" && no_command_modifiers)
         || (mods.alt
@@ -389,14 +389,12 @@ mod markdown_disclosures;
 mod markdown_interaction;
 mod menu_presentation;
 mod mod_helpers;
-mod native_transfers;
 mod open_source_licenses_data;
 mod operation_progress;
 mod pane_store;
 mod panels;
 mod panes;
 mod patch_split;
-mod path_prompt;
 mod pending_commit;
 mod perf;
 pub(super) mod platform_open;
@@ -440,6 +438,7 @@ mod window_gates;
 mod worktree_checkouts;
 #[cfg(target_os = "linux")]
 pub(crate) mod wslg;
+use gitcomet_ui_kit::modifiers::is_secondary;
 use gitcomet_ui_kit::zoom_wheel;
 pub(crate) use gitcomet_ui_kit::{file_icons, icons, tooltip, tooltip_host};
 mod nav_timeline;
@@ -732,7 +731,7 @@ fn stable_overlay_view<V: Render>(view: Entity<V>) -> impl IntoElement {
 /// An overlay host behind a stable cache boundary. Overlays paint after the
 /// panes and their focused input, and replaying such a paint range panicked in
 /// gpui's `reuse_paint` until it stopped popping the frame's input handler
-/// (zed #50665, in gpui-ce since June 2026).
+/// (zed #50665).
 fn stable_cached_overlay_view<V: Render>(view: Entity<V>) -> gpui::Div {
     div()
         .absolute()
@@ -760,7 +759,7 @@ impl gitcomet_ui_kit::paint_hook::PaintHook for UiScaleScrollCapture {
         }
 
         let view = self.view.clone();
-        window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase != DispatchPhase::Capture || !zoom_wheel::is_zoom_wheel(&event.modifiers) {
                 return;
             }
@@ -772,7 +771,12 @@ impl gitcomet_ui_kit::paint_hook::PaintHook for UiScaleScrollCapture {
             // A gesture's start can carry no distance; the accumulator still sees it.
             let step = view.update(cx, |view, _| view.zoom_wheel.step(event));
             // Horizontal-only Ctrl/Cmd+scroll falls through to the content.
-            if event.delta.pixel_delta(window.line_height()).y.is_zero() {
+            if event
+                .delta
+                .pixel_delta(window.line_height(), window.viewport_size())
+                .y
+                .is_zero()
+            {
                 return;
             }
             cx.stop_propagation();

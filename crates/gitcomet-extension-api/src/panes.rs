@@ -60,9 +60,7 @@
 use gitcomet_core::domain::{CommitFileChange, DiffTarget};
 use gitcomet_core::text_format::TextEncoding;
 use gitcomet_state::diff_session::ChangeSource;
-use gitcomet_ui_kit::gpui::{
-    AnyView, App, AsEntityId as _, Entity, Hsla, Render, SharedString, Subscription,
-};
+use gitcomet_ui_kit::gpui::{AnyView, App, Entity, Hsla, Render, SharedString, Subscription};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

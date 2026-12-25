@@ -22,7 +22,6 @@ alacritty_terminal = { workspace = true }
 gitcomet-base = { workspace = true }
 gitcomet-ui-kit = { workspace = true }
 gpui = { workspace = true }
-palette = { workspace = true }
 rustc-hash = { workspace = true }
 smol = { workspace = true }
 

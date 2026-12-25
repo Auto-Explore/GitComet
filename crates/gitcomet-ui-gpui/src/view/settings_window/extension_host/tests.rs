@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 struct MenuExtension;
 
@@ -20,7 +21,7 @@ fn settings_menu_preserves_disabled_release_and_close_before_callback_ordering(
             app,
         );
     });
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     cx.run_until_parked();
     let previous_focus = cx.update(|window, app| {
         let focus = app.focus_handle();
@@ -99,7 +100,7 @@ fn settings_menu_entries_show_their_tooltips_on_hover(cx: &mut gpui::TestAppCont
             app,
         );
     });
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     cx.run_until_parked();
     cx.update(|_, app| {
         let host = settings.read(app).extension_window.as_ref().unwrap().host();
@@ -148,7 +149,7 @@ fn settings_menu_is_bare_and_closes_on_an_outside_click(cx: &mut gpui::TestAppCo
             app,
         );
     });
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     cx.run_until_parked();
     cx.update(|_, app| {
         let host = settings.read(app).extension_window.as_ref().unwrap().host();
@@ -173,7 +174,7 @@ fn settings_menu_is_bare_and_closes_on_an_outside_click(cx: &mut gpui::TestAppCo
         "no title above the entries"
     );
 
-    let right_click = |cx: &mut gpui::VisualTestContext, at| {
+    let right_click = |cx: &mut VisualTestContext, at| {
         cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
         cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::default());
         cx.run_until_parked();
@@ -215,7 +216,7 @@ fn settings_menu_gets_the_click_over_a_recent_copy_notice(cx: &mut gpui::TestApp
             app,
         );
     });
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     cx.run_until_parked();
     cx.simulate_resize(gpui::size(px(1040.0), px(720.0)));
     let host = cx.update(|_, app| settings.read(app).extension_window.as_ref().unwrap().host());

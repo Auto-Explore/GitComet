@@ -3,7 +3,6 @@
 use super::*;
 use crate::kit::rope::Rope;
 use crate::kit::{HighlightProvider, HighlightProviderResult};
-use palette::IntoColor;
 use rustc_hash::FxHasher;
 
 /// Frames a sideways search reveal waits for its row to paint before giving up.
@@ -194,7 +193,7 @@ pub(in crate::view::panes::diff) fn resolved_output_unresolved_highlight_style(
     theme: AppTheme,
 ) -> gpui::HighlightStyle {
     gpui::HighlightStyle {
-        color: Some(theme.colors.status.danger.foreground.into_color()),
+        color: Some(theme.colors.status.danger.foreground.into()),
         ..gpui::HighlightStyle::default()
     }
 }
@@ -206,7 +205,7 @@ pub(in crate::view::panes::diff) fn resolved_output_active_unresolved_highlight_
     theme: AppTheme,
 ) -> gpui::HighlightStyle {
     gpui::HighlightStyle {
-        background_color: Some(resolved_output_active_conflict_background(theme).into_color()),
+        background_color: Some(resolved_output_active_conflict_background(theme).into()),
         ..resolved_output_unresolved_highlight_style(theme)
     }
 }

@@ -1,8 +1,9 @@
 use super::*;
 use gitcomet_core::domain::{DiffArea, DiffTarget};
 use gitcomet_state::msg::CommitSelectMode;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
-fn press_back(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+fn press_back(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) {
     cx.update(|window, app| {
         view.update(app, |root, cx| {
             root.step_timeline(ViewNavDir::Back, window, cx)
@@ -12,7 +13,7 @@ fn press_back(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContex
 
 fn click_history_commit(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo: RepoId,
     commit: &str,
 ) {

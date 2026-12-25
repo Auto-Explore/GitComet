@@ -1,6 +1,7 @@
 use super::branch::{create_tracking_store, wait_until};
 use super::*;
 use gitcomet_core::services::{InteractiveRebaseAction, InteractiveRebaseEntry};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn entry(commit_id: &str, action: InteractiveRebaseAction) -> InteractiveRebaseEntry {
     InteractiveRebaseEntry {
@@ -12,7 +13,7 @@ fn entry(commit_id: &str, action: InteractiveRebaseAction) -> InteractiveRebaseE
     }
 }
 
-fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector} in debug bounds"))
@@ -29,7 +30,7 @@ fn open_confirm<'a>(
     entries: Vec<InteractiveRebaseEntry>,
 ) -> (
     gpui::Entity<GitCometView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
     Arc<super::branch::TrackingRepo>,
 ) {
     let (store, events, repo, _workdir) = create_tracking_store(label);

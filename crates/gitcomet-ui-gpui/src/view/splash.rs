@@ -51,7 +51,7 @@ pub(in crate::view) fn load_splash_backdrop_image(is_dark: bool) -> Arc<gpui::Im
     cache
         .get_or_init(|| {
             Arc::new(gpui::Image::from_bytes(
-                gpui::ImageFormat::Png,
+                gpui::ImageFormat::PNG,
                 bytes.to_vec(),
             ))
         })
@@ -150,6 +150,7 @@ impl GitCometView {
     /// its own app.
     #[cfg(test)]
     fn splash_backdrop_source(&self) -> gpui::ImageSource {
+        use gpui::ImageDecoder as _;
         type Decoded = std::collections::HashMap<u64, Arc<gpui::RenderImage>>;
         static DECODED: std::sync::LazyLock<std::sync::Mutex<Decoded>> =
             std::sync::LazyLock::new(Default::default);
@@ -159,10 +160,10 @@ impl GitCometView {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .entry(image.id())
             .or_insert_with(|| {
-                let unused_fonts = Arc::new(resvg::usvg::FontdbResolver::default());
-                image
-                    .to_image_data(gpui::SvgRenderer::new(unused_fonts))
-                    .expect("decode splash backdrop")
+                let decoded = gpui::DefaultImageDecoder
+                    .decode(&image.bytes, Some(&image.format), Default::default())
+                    .expect("decode splash backdrop");
+                Arc::new(decoded.expect("the splash backdrop is a raster image"))
             })
             .clone()
             .into()

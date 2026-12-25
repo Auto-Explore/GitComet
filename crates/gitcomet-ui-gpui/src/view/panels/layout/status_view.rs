@@ -923,7 +923,6 @@ impl DetailsPaneView {
         div()
             .id(id)
             .debug_selector(move || id.to_string())
-            .group(id)
             .w_full()
             .h(px(PANE_RESIZE_HANDLE_PX))
             .flex_none()
@@ -931,7 +930,6 @@ impl DetailsPaneView {
             .child(components::resize_grip(
                 theme,
                 v.ui_scale,
-                id,
                 components::ResizeGripAxis::Horizontal,
                 dragging,
                 Some(theme.colors.stroke.subtle),

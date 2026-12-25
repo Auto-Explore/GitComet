@@ -4,6 +4,7 @@ use super::*;
 use crate::view::extension_host;
 use gitcomet_extension_api::{HostError, Registry};
 use gitcomet_extension_example::review::{self, ReviewExtension};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 const MARK_REVIEWED: &str = "com.example.review/mark-reviewed";
 const SHOW_SUMMARY: &str = "com.example.review/show-summary";
@@ -105,7 +106,7 @@ fn commit_messages_are_unsupported_without_a_commit_box(cx: &mut gpui::TestAppCo
         GitCometViewMode::FocusedMergetool,
     ] {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
+        let (view, cx) = cx.open_view(|window, cx| {
             GitCometView::new_with_config(store, events, config_for(mode), window, cx)
         });
         cx.update(|_, app| {
@@ -139,7 +140,7 @@ fn without_extensions_the_host_adds_nothing(cx: &mut gpui::TestAppContext) {
     ] {
         crate::view::perf::take_extension_dispatch_calls();
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
+        let (view, cx) = cx.open_view(|window, cx| {
             GitCometView::new_with_config(store, events, config_for(mode), window, cx)
         });
         cx.update(|_window, app| {
@@ -210,12 +211,12 @@ fn the_examples_chrome_rows_and_gate_reach_a_main_window(cx: &mut gpui::TestAppC
     cx.run_until_parked();
     test_support::redraw(cx);
     assert!(cx.debug_bounds("example_gate").is_some());
-    let external_diff_blocked = |cx: &mut gpui::VisualTestContext| {
+    let external_diff_blocked = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| view.read(app).main_pane.read(app).external_diff_blocked())
     };
     cx.update(|_window, app| assert!(view.read(app).window_gated));
     assert!(external_diff_blocked(cx), "a gate holds the diff's window");
-    let add_repository_blocked = |cx: &mut gpui::VisualTestContext| {
+    let add_repository_blocked = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
             host.repository_entry_blocked_reason().is_some()
@@ -274,7 +275,8 @@ fn the_examples_sidebar_row_shows_its_count_as_a_note_on_one_line(cx: &mut gpui:
     cx.run_until_parked();
     cx.update(|_, app| {
         assert_eq!(
-            app.read_from_clipboard().and_then(|item| item.text()),
+            app.read_clipboard(gpui::ClipboardKind::Standard)
+                .and_then(|item| item.text()),
             Some(workdir.path().to_string_lossy().into_owned())
         );
         assert_eq!(
@@ -334,7 +336,7 @@ fn hosts_open_urls_and_paths_after_the_update(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 async fn hosts_restart_into_the_executable_an_extension_names(cx: &mut gpui::TestAppContext) {
     let installed = std::env::temp_dir().join("example-app");
-    let restart = cx.expect_restart();
+    let restart = cx.platform().expect_restart();
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
@@ -349,13 +351,13 @@ async fn hosts_restart_into_the_executable_an_extension_names(cx: &mut gpui::Tes
     cx.run_until_parked();
     cx.update(|_, app| {
         assert!(
-            !app.try_read_global::<crate::app::PendingRestart>()
+            !app.try_global::<crate::app::PendingRestart>()
                 .is_some_and(crate::app::PendingRestart::is_pending),
             "a refused restart asks for nothing"
         );
         host.request_restart(installed.clone(), app).unwrap();
         assert!(
-            !app.try_read_global::<crate::app::PendingRestart>()
+            !app.try_global::<crate::app::PendingRestart>()
                 .is_some_and(crate::app::PendingRestart::is_pending),
             "nothing quits inside the calling update"
         );
@@ -523,7 +525,7 @@ fn open_loaded_window(
 
 /// Whether repository 1's tab shows the example's flag.
 fn tab_is_flagged(handle: gpui::WindowHandle<GitCometView>, cx: &mut gpui::TestAppContext) -> bool {
-    let cx = &mut gpui::VisualTestContext::from_window(handle.into(), cx);
+    let cx = &mut VisualTestContext::from_window(handle.into(), cx);
     test_support::redraw(cx);
     cx.debug_bounds("repo_tab_status_1").is_some()
 }
@@ -705,7 +707,7 @@ fn commands_reach_the_palette_key_bindings_and_menus(cx: &mut gpui::TestAppConte
         view.update(app, |this, cx| {
             test_support::push_test_state(this, state_with_repo(RepoId(1), &repo), cx)
         });
-        window.activate();
+        window.activate_window();
     });
     test_support::redraw(cx);
 
@@ -822,7 +824,7 @@ fn retained_panes_bottom_panels_and_overlays_do_not_keep_a_closed_windows_store_
     assert!(overlays.borrow().view(key, 0).is_some());
     // The app keeps a store that is busy as its window closes.
     let root = window.root(cx).unwrap();
-    let mut window_cx = gpui::VisualTestContext::from_window(window.into(), cx);
+    let mut window_cx = VisualTestContext::from_window(window.into(), cx);
     test_support::drain_store_worker(&root, &mut window_cx);
     drop(root);
     window
@@ -929,7 +931,7 @@ fn extension_bottom_panels_share_the_strip_with_the_reflog(cx: &mut gpui::TestAp
     let panel = review::extension_id()
         .contribution(review::REVIEW_LOG_PANEL)
         .unwrap();
-    let is_open = |cx: &mut gpui::VisualTestContext| {
+    let is_open = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| host.is_bottom_panel_open(&repository, &panel, app))
     };
 
@@ -1146,7 +1148,7 @@ fn a_close_confirmation_refuses_an_extensions_dialog_and_menu(cx: &mut gpui::Tes
     });
     cx.run_until_parked();
     test_support::redraw(cx);
-    let shown = |cx: &mut gpui::VisualTestContext| {
+    let shown = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let view = view.read(app);
             (
@@ -1201,7 +1203,7 @@ fn a_hosted_menu_tells_its_extension_once_it_closes(cx: &mut gpui::TestAppContex
     let host = cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());
     let closed = Rc::new(Cell::new(0));
     let chosen = Rc::new(Cell::new(0));
-    let open = |cx: &mut gpui::VisualTestContext| {
+    let open = |cx: &mut VisualTestContext| {
         let (closed, chosen) = (closed.clone(), chosen.clone());
         cx.update(|_window, app| {
             host.open_menu_with_on_closed(
@@ -1218,7 +1220,7 @@ fn a_hosted_menu_tells_its_extension_once_it_closes(cx: &mut gpui::TestAppContex
         cx.run_until_parked();
         test_support::redraw(cx);
     };
-    let is_open = |cx: &mut gpui::VisualTestContext| {
+    let is_open = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| test_support::popover_is_open(view.read(app), app))
     };
 
@@ -1290,9 +1292,8 @@ fn entry_gates_refuse_marked_repositories_with_a_notice(cx: &mut gpui::TestAppCo
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_assert = store.clone();
     let marked_path = marked.path().to_path_buf();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        GitCometView::new(store, events, Some(marked_path), window, cx)
-    });
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store, events, Some(marked_path), window, cx));
     cx.run_until_parked();
     std::thread::sleep(Duration::from_millis(50));
     assert!(store_for_assert.snapshot().repos.is_empty());
@@ -1520,7 +1521,7 @@ fn selective_observers_hear_only_changes_to_their_selection(cx: &mut gpui::TestA
             )
         })
         .expect("the window is open");
-    let apply = |cx: &mut gpui::VisualTestContext, state: Arc<AppState>| {
+    let apply = |cx: &mut VisualTestContext, state: Arc<AppState>| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 test_support::apply_state_snapshot_for_test(this, state, cx)

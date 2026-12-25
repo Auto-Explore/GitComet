@@ -2,6 +2,7 @@ use super::*;
 use crate::rendered_preview::RenderedPreviewMode;
 use gitcomet_base::Loadable;
 use gitcomet_diagrams::scene::{PreparedScene, TILE_SIZE};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use gitcomet_ui_kit::theme::AppTheme;
 use gpui::Entity;
 use gpui::IntoElement;
@@ -381,7 +382,7 @@ fn dragging_stays_within_the_scrollbar_range() {
 #[test]
 fn a_plain_wheel_pans_where_the_diagram_overflows() {
     use gitcomet_ui_kit::ScrollbarAxis::{Horizontal, Vertical};
-    let wheel = |dx: f32, dy: f32, shift: bool| gpui::ScrollWheelEvent {
+    let wheel = |dx: f32, dy: f32, shift: bool| gpui::ScrollEvent {
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(dx), px(dy))),
         modifiers: gpui::Modifiers {
             shift,
@@ -414,7 +415,7 @@ fn a_plain_wheel_pans_where_the_diagram_overflows() {
     );
     assert_eq!(view.scrolled(Vertical), 0.0);
     assert!(!view.wheel_pan(
-        &gpui::ScrollWheelEvent {
+        &gpui::ScrollEvent {
             modifiers: gpui::Modifiers {
                 control: true,
                 ..Default::default()
@@ -515,9 +516,9 @@ fn open_interaction_harness(
 ) -> (
     Entity<InteractionHarness>,
     Entity<DiagramState>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         let cache = cache(cx);
         InteractionHarness {
             state: cx.new(|cx| {
@@ -553,11 +554,12 @@ fn wheel_scrolls_the_document_and_drag_capture_survives_outside_release(
 ) {
     let (view, state, cx) = open_interaction_harness(cx);
     let bounds = cx.debug_bounds("diagram_viewport").unwrap();
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: bounds.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-60.0))),
         modifiers: Default::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     gitcomet_ui_kit::test_support::redraw(cx);
     cx.update(|_, app| {
@@ -594,8 +596,8 @@ fn wheel_scrolls_the_document_and_drag_capture_survives_outside_release(
 fn smooth_ctrl_scroll_steps_the_diagram_zoom_once_per_40_px(cx: &mut gpui::TestAppContext) {
     let (_view, state, cx) = open_interaction_harness(cx);
     let center = cx.debug_bounds("diagram_viewport").unwrap().center();
-    let wheel = |cx: &mut gpui::VisualTestContext, dy: f32| {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+    let wheel = |cx: &mut VisualTestContext, dy: f32| {
+        cx.simulate_event(gpui::ScrollEvent {
             position: center,
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(dy))),
             modifiers: gpui::Modifiers {
@@ -603,11 +605,11 @@ fn smooth_ctrl_scroll_steps_the_diagram_zoom_once_per_40_px(cx: &mut gpui::TestA
                 ..Default::default()
             },
             touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
         });
     };
-    let zoom = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_, app| state.read(app).viewport.borrow().zoom)
-    };
+    let zoom =
+        |cx: &mut VisualTestContext| cx.update(|_, app| state.read(app).viewport.borrow().zoom);
     for _ in 0..8 {
         wheel(cx, 15.0);
     }
@@ -647,7 +649,7 @@ fn a_zoomed_pane_requests_only_the_rows_inside_it(cx: &mut gpui::TestAppContext)
         kind: DiagramKind::Mermaid,
         text: "flowchart TD;A-->B;B-->C;C-->D;D-->E;E-->F;F-->G;G-->H;H-->I;I-->J".into(),
     };
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         let cache = cache(cx);
         PaneHarness {
             state: cx.new(|cx| DiagramState::new(input.clone(), cache, cx)),
@@ -658,7 +660,7 @@ fn a_zoomed_pane_requests_only_the_rows_inside_it(cx: &mut gpui::TestAppContext)
     gitcomet_ui_kit::test_support::redraw(cx);
     let center = cx.debug_bounds("diagram_viewport").unwrap().center();
     for _ in 0..4 {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: center,
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(40.0))),
             modifiers: gpui::Modifiers {
@@ -666,6 +668,7 @@ fn a_zoomed_pane_requests_only_the_rows_inside_it(cx: &mut gpui::TestAppContext)
                 ..Default::default()
             },
             touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
         });
     }
     gitcomet_ui_kit::test_support::redraw(cx);
@@ -705,7 +708,7 @@ fn ctrl_scroll_keeps_the_point_under_the_pointer(cx: &mut gpui::TestAppContext) 
         f32::from(pointer.x - bounds.origin.x),
         f32::from(pointer.y - bounds.origin.y),
     );
-    let under_pointer = |cx: &mut gpui::VisualTestContext| {
+    let under_pointer = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let viewport = state.read(app).viewport.borrow();
             let scale = ZOOM_STEPS[viewport.zoom as usize];
@@ -716,7 +719,7 @@ fn ctrl_scroll_keeps_the_point_under_the_pointer(cx: &mut gpui::TestAppContext) 
         })
     };
     let before = under_pointer(cx);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: pointer,
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(40.0))),
         modifiers: gpui::Modifiers {
@@ -724,6 +727,7 @@ fn ctrl_scroll_keeps_the_point_under_the_pointer(cx: &mut gpui::TestAppContext) 
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     assert_eq!(
         cx.update(|_, app| state.read(app).viewport.borrow().zoom),
@@ -786,7 +790,7 @@ fn side_by_side_diagrams_settle_on_a_large_screen(cx: &mut gpui::TestAppContext)
         kind: DiagramKind::Mermaid,
         text: format!("{source}Pane{pane}\n").into(),
     });
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         let cache = cache(cx);
         SplitHarness {
             sides: inputs
@@ -796,9 +800,9 @@ fn side_by_side_diagrams_settle_on_a_large_screen(cx: &mut gpui::TestAppContext)
         }
     });
     cx.simulate_resize(gpui::size(px(2560.0), px(1440.0)));
-    let rasterized = |cx: &mut gpui::VisualTestContext| {
+    let rasterized = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
-            app.try_read_global::<AppDiagramCache>()
+            app.try_global::<AppDiagramCache>()
                 .expect("AppDiagramCache global")
                 .0
                 .rasterizations
@@ -839,7 +843,7 @@ fn a_wide_diagram_scrolls_sideways_with_its_scrollbar(cx: &mut gpui::TestAppCont
         .collect::<Vec<_>>()
         .join("\n");
     let key = DiagramKey::new(DiagramKind::Mermaid, source.into());
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         let cache = cache(cx);
         InteractionHarness {
             state: cx.new(|cx| DiagramState::new(DiagramInput::Key(key.clone()), cache, cx)),
@@ -882,7 +886,7 @@ fn a_sideways_swipe_pans_a_wide_diagram(cx: &mut gpui::TestAppContext) {
         .collect::<Vec<_>>()
         .join("\n");
     let key = DiagramKey::new(DiagramKind::Mermaid, source.into());
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         let cache = cache(cx);
         InteractionHarness {
             state: cx.new(|cx| DiagramState::new(DiagramInput::Key(key.clone()), cache, cx)),
@@ -896,11 +900,12 @@ fn a_sideways_swipe_pans_a_wide_diagram(cx: &mut gpui::TestAppContext) {
     }
     let center = cx.debug_bounds("diagram_viewport").unwrap().center();
     cx.simulate_mouse_move(center, None, gpui::Modifiers::default());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: center,
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(-120.0), px(0.0))),
         modifiers: gpui::Modifiers::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     gitcomet_ui_kit::test_support::redraw(cx);
     cx.update(|_, app| {
@@ -943,7 +948,7 @@ fn a_collapsed_tall_diagram_scrolls_with_its_vertical_scrollbar(cx: &mut gpui::T
         DiagramKind::Mermaid,
         "flowchart TD;A-->B;B-->C;C-->D;D-->E;E-->F;F-->G".into(),
     );
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         let cache = cache(cx);
         InteractionHarness {
             state: cx.new(|cx| DiagramState::new(DiagramInput::Key(key.clone()), cache, cx)),
@@ -986,7 +991,7 @@ fn narrowing_the_window_gives_a_fitting_diagram_its_scrollbar(cx: &mut gpui::Tes
         .collect::<Vec<_>>()
         .join("\n");
     let key = DiagramKey::new(DiagramKind::Mermaid, source.into());
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         let cache = cache(cx);
         InteractionHarness {
             state: cx.new(|cx| DiagramState::new(DiagramInput::Key(key.clone()), cache, cx)),
@@ -995,7 +1000,7 @@ fn narrowing_the_window_gives_a_fitting_diagram_its_scrollbar(cx: &mut gpui::Tes
         }
     });
     let state = cx.update(|_, app| view.read(app).state.clone());
-    let overflow = |cx: &mut gpui::VisualTestContext| {
+    let overflow = |cx: &mut VisualTestContext| {
         cx.update(|_, app| state.read(app).viewport.borrow().overflow(Horizontal))
     };
     for _ in 0..3 {
@@ -1029,7 +1034,7 @@ fn narrowing_the_window_gives_a_fitting_diagram_its_scrollbar(cx: &mut gpui::Tes
 fn a_block_showing_its_source_shows_no_tiles(cx: &mut gpui::TestAppContext) {
     let (view, state, cx) = open_interaction_harness(cx);
     gitcomet_ui_kit::test_support::redraw(cx);
-    let shown = |cx: &mut gpui::VisualTestContext| {
+    let shown = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let state = state.read(app);
             let inner = state.cache.inner.lock().unwrap();
@@ -1089,11 +1094,11 @@ impl Render for Harness {
 #[gpui::test]
 fn embedded_diagram_uses_preview_code_and_markdown_source_fallback(cx: &mut gpui::TestAppContext) {
     let source: Arc<str> = "flowchart LR\nA-->B".into();
-    let (view, cx) = cx.add_window_view(|_, _| Harness {
+    let (view, cx) = cx.open_view(|_, _| Harness {
         key: DiagramKey::new(DiagramKind::Mermaid, source.clone()),
         force_source: false,
     });
-    let wait = |cx: &mut gpui::VisualTestContext, source: Arc<str>, success: bool| {
+    let wait = |cx: &mut VisualTestContext, source: Arc<str>, success: bool| {
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         loop {
             cx.update(|window, app| {
@@ -1101,17 +1106,16 @@ fn embedded_diagram_uses_preview_code_and_markdown_source_fallback(cx: &mut gpui
             });
             cx.run_until_parked();
             let ready = cx.update(|_, app| {
-                app.try_read_global::<AppDiagramCache>()
-                    .is_some_and(|cache| {
-                        cache
-                            .0
-                            .inner
-                            .lock()
-                            .unwrap()
-                            .entries
-                            .peek(&DiagramKey::new(DiagramKind::Mermaid, source.clone()))
-                            .is_some_and(|result| result.is_ok() == success)
-                    })
+                app.try_global::<AppDiagramCache>().is_some_and(|cache| {
+                    cache
+                        .0
+                        .inner
+                        .lock()
+                        .unwrap()
+                        .entries
+                        .peek(&DiagramKey::new(DiagramKind::Mermaid, source.clone()))
+                        .is_some_and(|result| result.is_ok() == success)
+                })
             });
             if ready && cx.debug_bounds("diagram_loading").is_none() {
                 cx.update(|window, app| {
@@ -1130,7 +1134,7 @@ fn embedded_diagram_uses_preview_code_and_markdown_source_fallback(cx: &mut gpui
     wait(cx, source.clone(), true);
     let bounds = cx.debug_bounds("diagram_viewport").unwrap();
     let facts = cx.update(|_, app| {
-        app.try_read_global::<AppDiagramCache>()
+        app.try_global::<AppDiagramCache>()
             .expect("AppDiagramCache global")
             .0
             .scene_facts(&DiagramKey::new(DiagramKind::Mermaid, source.clone()))
@@ -1146,7 +1150,7 @@ fn embedded_diagram_uses_preview_code_and_markdown_source_fallback(cx: &mut gpui
     assert_eq!(f32::from(bounds.size.height), full_height(scene_height));
     assert!(f32::from(bounds.size.height) < COLLAPSED_HEIGHT);
     assert!(cx.debug_bounds("diagram_block_height_toggle").is_none());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: bounds.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(60.0))),
         modifiers: gpui::Modifiers {
@@ -1154,6 +1158,7 @@ fn embedded_diagram_uses_preview_code_and_markdown_source_fallback(cx: &mut gpui
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
@@ -1163,7 +1168,7 @@ fn embedded_diagram_uses_preview_code_and_markdown_source_fallback(cx: &mut gpui
         cx.run_until_parked();
         let ready = cx.update(|_, app| {
             let cache = &app
-                .try_read_global::<AppDiagramCache>()
+                .try_global::<AppDiagramCache>()
                 .expect("AppDiagramCache global")
                 .0;
             assert_eq!(cache.preparations.load(Ordering::Relaxed), 1);

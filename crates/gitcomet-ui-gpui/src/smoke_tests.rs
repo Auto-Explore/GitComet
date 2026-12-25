@@ -9,10 +9,11 @@ use gitcomet_state::model::RepoId;
 use gitcomet_state::model::SidebarDataRequest;
 use gitcomet_state::msg::Msg;
 use gitcomet_state::store::AppStore;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use gpui::prelude::*;
 use gpui::{
     ClipboardItem, Decorations, KeyBinding, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-    Pixels, ScrollDelta, ScrollHandle, ScrollWheelEvent, Tiling, div, px,
+    Pixels, ScrollDelta, ScrollEvent, ScrollHandle, Tiling, div, px,
 };
 use std::fs;
 use std::path::Path;
@@ -29,7 +30,7 @@ struct SmokeView {
 
 impl SmokeView {
     fn new(window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> Self {
-        window.activate();
+        window.activate_window();
         crate::clipboard::on_clipboard_notification(
             window.window_handle().window_id(),
             cx,
@@ -628,7 +629,7 @@ fn wait_for_repo_open(store: &AppStore, repo_id: RepoId) {
 /// Hand-fed sidebar results must land after startup loads have settled; another
 /// queued backend refresh could otherwise replace the fixture.
 fn wait_for_sidebar_loads_to_settle(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     store: &AppStore,
     view: &gpui::Entity<crate::view::GitCometView>,
     repo_id: RepoId,
@@ -695,7 +696,7 @@ fn wait_until(description: &str, ready: impl Fn() -> bool) {
 }
 
 fn seed_worktree_repo(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     store: &AppStore,
     view: gpui::Entity<crate::view::GitCometView>,
     path: PathBuf,
@@ -725,10 +726,7 @@ fn seed_worktree_repo(
     }
 }
 
-fn sync_view_for_tests(
-    cx: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<crate::view::GitCometView>,
-) {
+fn sync_view_for_tests(cx: &mut VisualTestContext, view: &gpui::Entity<crate::view::GitCometView>) {
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             crate::view::test_support::sync_store_snapshot(this, cx)
@@ -737,16 +735,12 @@ fn sync_view_for_tests(
     });
 }
 
-fn find_debug_index(
-    cx: &mut gpui::VisualTestContext,
-    prefix: &str,
-    max_ix: usize,
-) -> Option<usize> {
+fn find_debug_index(cx: &mut VisualTestContext, prefix: &str, max_ix: usize) -> Option<usize> {
     (0..max_ix).find(|ix| cx.debug_bounds(debug_selector(prefix, *ix)).is_some())
 }
 
 fn wait_for_debug_index(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<crate::view::GitCometView>,
     prefix: &str,
     max_ix: usize,
@@ -768,16 +762,12 @@ fn wait_for_debug_index(
     }
 }
 
-fn click_debug_selector(
-    cx: &mut gpui::VisualTestContext,
-    selector: &'static str,
-    click_count: usize,
-) {
+fn click_debug_selector(cx: &mut VisualTestContext, selector: &'static str, click_count: usize) {
     click_debug_selector_with_button(cx, selector, MouseButton::Left, click_count);
 }
 
 fn click_debug_selector_with_button(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     selector: &'static str,
     button: MouseButton,
     click_count: usize,
@@ -803,7 +793,7 @@ fn click_debug_selector_with_button(
 }
 
 fn restore_session_and_draw(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     store: &AppStore,
     view: gpui::Entity<crate::view::GitCometView>,
     repos: Vec<PathBuf>,
@@ -930,7 +920,7 @@ impl gpui::Render for PanelLayoutTestView {
 /// Opens a window with `count` repositories and returns their ids in tab
 /// order. Enough of them to overflow the strip is the point of most callers.
 fn open_repo_tabs(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     store: &AppStore,
     view: gpui::Entity<crate::view::GitCometView>,
     label: &str,
@@ -945,7 +935,7 @@ fn open_repo_tabs(
 }
 
 fn repo_tab_scroll(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<crate::view::GitCometView>,
 ) -> (Pixels, Pixels) {
     cx.update(|_window, app| crate::view::test_support::repo_tab_scroll(view.read(app), app))

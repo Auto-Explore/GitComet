@@ -37,7 +37,7 @@ struct RecentDocumentList {
 }
 
 fn shared_recents(cx: &mut gpui::App) -> Entity<RecentDocumentList> {
-    if let Some(recents) = cx.try_read_global::<RecentDocuments>() {
+    if let Some(recents) = cx.try_global::<RecentDocuments>() {
         return recents.0.clone();
     }
     let list = cx.new(|_| RecentDocumentList {
@@ -1406,7 +1406,7 @@ impl GitCometView {
     /// The bar draws the Documents button's state. Notified by id: the bar's
     /// own buttons reach these methods from inside its update.
     fn notify_bottom_status_bar(&self, cx: &mut gpui::Context<Self>) {
-        gpui::context::AppContextEntity::notify(cx, self.bottom_status_bar.entity_id());
+        gpui::App::notify(cx, self.bottom_status_bar.entity_id());
     }
 
     /// Drops any queued foreground open so a late reply cannot steal focus.
@@ -1468,7 +1468,6 @@ impl GitCometView {
             directories: false,
             multiple: true,
             prompt: Some("Open File".into()),
-            directory: None,
         });
         cx.spawn(async move |view, cx| {
             if let Ok(Ok(Some(paths))) = answer.await {
@@ -1483,7 +1482,6 @@ impl GitCometView {
         paths: Vec<PathBuf>,
         cx: &mut gpui::Context<Self>,
     ) {
-        super::native_transfers::mark_handled(&paths, cx);
         self.supersede_document_routing();
         let generation = self.document_routing.generation;
         let store = self.store.clone();

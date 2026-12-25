@@ -202,6 +202,7 @@ impl<C> std::fmt::Debug for ActionButton<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{TestWindows as _, VisualTestContext};
     use crate::test_support::{
         assert_color_close, color_close, painted_control_quads, painted_fills_inside, redraw,
         solid_color,
@@ -249,8 +250,7 @@ mod tests {
     #[gpui::test]
     fn only_enabled_actions_run_on_click(cx: &mut TestAppContext) {
         let runs = Rc::new(std::cell::Cell::new(0));
-        let (_, cx) =
-            cx.add_window_view(|_, _| FramedPair(AppTheme::gitcomet_dark(), runs.clone()));
+        let (_, cx) = cx.open_view(|_, _| FramedPair(AppTheme::gitcomet_dark(), runs.clone()));
         redraw(cx);
         for (id, expected) in [("off", 0), ("on", 1), ("off", 1)] {
             let center = cx.debug_bounds(id).unwrap().center();
@@ -265,7 +265,7 @@ mod tests {
         use crate::test_support::hover_tooltip;
 
         let (_view, cx) =
-            cx.add_window_view(|_, _| FramedPair(AppTheme::gitcomet_light(), Default::default()));
+            cx.open_view(|_, _| FramedPair(AppTheme::gitcomet_light(), Default::default()));
         redraw(cx);
         assert_eq!(
             hover_tooltip(cx, "off").as_deref(),
@@ -280,9 +280,9 @@ mod tests {
             AppTheme::from_key(crate::theme::DEFAULT_DARK_THEME_KEY).unwrap(),
             AppTheme::gitcomet_light(),
         ] {
-            let (_view, cx) = cx.add_window_view(move |_, _| FramedPair(theme, Default::default()));
+            let (_view, cx) = cx.open_view(move |_, _| FramedPair(theme, Default::default()));
             redraw(cx);
-            let border = |cx: &mut gpui::VisualTestContext, selector| {
+            let border = |cx: &mut VisualTestContext, selector| {
                 painted_control_quads(cx, selector)
                     .first()
                     .and_then(|(_, border)| solid_color(border))

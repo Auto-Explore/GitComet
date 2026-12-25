@@ -48,7 +48,6 @@ pub fn install() {
             eprintln!("Failed to install {product} terminal interrupt handler");
         }
 
-        gitcomet_ui_gpui::set_native_panic_observer(confirm_panic);
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             panic_capture::observe(info);
@@ -90,8 +89,18 @@ fn should_record_runtime_error(target: &str, message: &str) -> bool {
     // GPUI can deliver a queued native-window notification after the window was
     // removed from App. Its callback logs the failed handle lookup even though
     // teardown is proceeding normally. Treating that diagnostic as evidence of
-    // a crash causes the next launch to report a false abnormal exit.
-    if target == "gpui::window" && message.trim() == "window not found" {
+    // a crash causes the next launch to report a false abnormal exit. What the
+    // notification was comes first, as in "handling close for window ...: ".
+    if target == "gpui::window" && message.trim_end().ends_with("window not found") {
+        return false;
+    }
+
+    // Windows refuses to say where the pointer is while the desktop is locked or
+    // an elevated prompt is up. GPUI logs that and goes on with (0, 0).
+    if target == "gpui_platform_windows::window"
+        && message.starts_with("unable to get cursor position")
+        && message.contains("0x80070005")
+    {
         return false;
     }
 

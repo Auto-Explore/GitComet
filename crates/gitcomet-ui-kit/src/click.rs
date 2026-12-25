@@ -11,7 +11,7 @@ use std::rc::{Rc, Weak};
 use crate::globals;
 use crate::hold::{HoldAction, HoldGesture};
 
-const ELEMENT_CLICK_ID: &str = "gitcomet-click";
+const HOLD_STATE_ID: &str = "gitcomet-hold";
 
 /// A text subtarget can observe a press without taking selection away from
 /// its editor. Both endpoints must identify the same link, and selection
@@ -59,29 +59,50 @@ impl<T: PartialEq> SubtargetClick<T> {
 #[derive(Default)]
 struct ClickOrigin {
     pending: Option<PendingClick>,
-    holds_under_pointer: SmallVec<[Weak<HoldControl>; 1]>,
+    /// The controls under the press being dispatched, outermost first.
+    pressed: SmallVec<[PressedControl; 4]>,
 }
 crate::global_state!(ClickOrigin);
+
+struct PressedControl {
+    target: ClickTarget,
+    hold: Option<Weak<HoldControl>>,
+}
 
 struct PendingClick {
     window: WindowId,
     target: ClickTarget,
+    /// How many controls with this target's id were under the press.
+    nesting: usize,
     down: MouseDownEvent,
     consumed: bool,
-    released_on: Option<ClickTarget>,
+    /// The controls under the release, outermost first.
+    released_over: SmallVec<[ClickTarget; 4]>,
     cleanup_scheduled: bool,
     hold: Option<Rc<HoldPress>>,
 }
 
+impl PendingClick {
+    fn released_on_target(&self) -> bool {
+        self.released_over.last() == Some(&self.target)
+            && nesting(self.released_over.iter(), &self.target) == self.nesting
+    }
+}
+
+/// An element's own id is reusable in another subtree. GPUI already pairs a
+/// click by the full path, so the id only has to tell a control from those
+/// around it, and [`PendingClick::nesting`] does that for a nested namesake.
 #[derive(Clone, PartialEq)]
 enum ClickTarget {
-    Element(GlobalElementId),
+    Element(ElementId),
     Canvas(ElementId),
 }
 
+fn nesting<'a>(path: impl Iterator<Item = &'a ClickTarget>, target: &ClickTarget) -> usize {
+    path.filter(|control| *control == target).count()
+}
+
 pub(crate) struct HoldControl {
-    window: WindowId,
-    target: ClickTarget,
     gesture: HoldGesture,
     action: RefCell<Weak<HoldAction>>,
 }
@@ -94,14 +115,14 @@ impl HoldControl {
     ) -> Weak<Self> {
         #[cfg(test)]
         HOLD_STATE_LOOKUPS.with(|count| count.set(count.get() + 1));
-        window.with_global_id(ELEMENT_CLICK_ID.into(), |id, window| {
-            window.with_element_state(id, |previous: Option<Rc<Self>>, window| {
+        // Stored with the element, so a press cannot outlive its control: one
+        // that left the tree and came back is another control.
+        window.with_global_id(HOLD_STATE_ID.into(), |id, window| {
+            window.with_element_state(id, |previous: Option<Rc<Self>>, _| {
                 let element = previous
                     .filter(|control| control.gesture.same(gesture))
                     .unwrap_or_else(|| {
                         Rc::new(Self {
-                            window: window.window_handle().window_id(),
-                            target: ClickTarget::Element(id.clone()),
                             gesture: gesture.clone(),
                             action: RefCell::default(),
                         })
@@ -112,19 +133,13 @@ impl HoldControl {
         })
     }
 
+    /// Call after the same control's click has seen the press.
     pub(crate) fn on_press_capture(control: Weak<Self>, cx: &mut App) {
-        let first = globals::update_default::<ClickOrigin, _>(cx, |origin| {
-            origin.holds_under_pointer.push(control);
-            origin.holds_under_pointer.len() == 1
+        globals::update::<ClickOrigin, _>(cx, |origin| {
+            if let Some(pressed) = origin.pressed.last_mut() {
+                pressed.hold = Some(control);
+            }
         });
-        if first {
-            // Some presses never reach a paired click during bubble.
-            cx.defer(|cx| {
-                globals::update::<ClickOrigin, _>(cx, |origin| {
-                    origin.holds_under_pointer.clear();
-                });
-            });
-        }
     }
 }
 
@@ -140,7 +155,7 @@ impl HoldPress {
 
     pub(crate) fn leave(action: &Rc<HoldAction>, window: &Window, cx: &App) {
         if let Some(pending) = cx
-            .try_read_global::<ClickOrigin>()
+            .try_global::<ClickOrigin>()
             .and_then(|state| state.pending.as_ref())
             && pending.window == window.window_handle().window_id()
             && pending
@@ -150,6 +165,20 @@ impl HoldPress {
                 .is_some_and(|bound| Rc::ptr_eq(&bound, action))
         {
             action.cancel_wait();
+        }
+    }
+
+    /// GPUI takes its saved press on any release. The original control can still
+    /// finish the click when the matching button is released.
+    pub(crate) fn other_button_released(up: &MouseUpEvent, window: &Window, cx: &App) {
+        if let Some(pending) = cx
+            .try_global::<ClickOrigin>()
+            .and_then(|state| state.pending.as_ref())
+            && pending.window == window.window_handle().window_id()
+            && pending.down.button != up.button
+            && let Some(press) = &pending.hold
+        {
+            press.native_pair_lost.set(true);
         }
     }
 
@@ -216,7 +245,7 @@ pub(crate) fn reset_window(window: &Window, cx: &mut App) {
 
 fn reset_if(cx: &mut App, should_reset: impl FnOnce(&PendingClick) -> bool) {
     if !cx
-        .try_read_global::<ClickOrigin>()
+        .try_global::<ClickOrigin>()
         .and_then(|state| state.pending.as_ref())
         .is_some_and(should_reset)
     {
@@ -228,8 +257,23 @@ fn reset_if(cx: &mut App, should_reset: impl FnOnce(&PendingClick) -> bool) {
 }
 
 pub fn is_pending(cx: &App) -> bool {
-    cx.try_read_global::<ClickOrigin>()
+    cx.try_global::<ClickOrigin>()
         .is_some_and(|state| state.pending.is_some())
+}
+
+/// Capture visits outer controls first. Every one under the press is recorded,
+/// so [`begin`] knows how deep the innermost one lies.
+fn press_over(target: ClickTarget, cx: &mut App) {
+    let first = globals::update_default::<ClickOrigin, _>(cx, |origin| {
+        origin.pressed.push(PressedControl { target, hold: None });
+        origin.pressed.len() == 1
+    });
+    if first {
+        // Some presses never reach a paired click during bubble.
+        cx.defer(|cx| {
+            globals::update::<ClickOrigin, _>(cx, |origin| origin.pressed.clear());
+        });
+    }
 }
 
 fn begin(target: ClickTarget, down: &MouseDownEvent, window: &mut Window, cx: &mut App) {
@@ -238,27 +282,30 @@ fn begin(target: ClickTarget, down: &MouseDownEvent, window: &mut Window, cx: &m
     }
     let window_id = window.window_handle().window_id();
     let hold = globals::update_default::<ClickOrigin, _>(cx, |origin| {
-        let hold = origin.holds_under_pointer.drain(..).find_map(|binding| {
-            let control = binding.upgrade()?;
-            if down.button != MouseButton::Left
-                || control.window != window_id
-                || control.target != target
-            {
-                return None;
-            }
-            let action = control.action.borrow().upgrade()?;
-            let press = Rc::new(HoldPress {
-                control: binding,
-                native_pair_lost: Cell::new(false),
+        let nesting = nesting(
+            origin.pressed.iter().map(|control| &control.target),
+            &target,
+        );
+        let hold = origin
+            .pressed
+            .drain(..)
+            .rfind(|control| control.target == target)
+            .and_then(|control| {
+                let binding = control.hold?;
+                let action = binding.upgrade()?.action.borrow().upgrade()?;
+                let press = Rc::new(HoldPress {
+                    control: binding,
+                    native_pair_lost: Cell::new(false),
+                });
+                Some((press, action))
             });
-            Some((press, action))
-        });
         origin.pending = Some(PendingClick {
             window: window_id,
             target,
+            nesting,
             down: down.clone(),
             consumed: false,
-            released_on: None,
+            released_over: SmallVec::new(),
             cleanup_scheduled: false,
             hold: hold.as_ref().map(|(press, _)| press.clone()),
         });
@@ -272,7 +319,7 @@ fn begin(target: ClickTarget, down: &MouseDownEvent, window: &mut Window, cx: &m
 /// Capture visits outer controls first. The innermost hovered control replaces
 /// the release target, even if it never received the original press.
 fn release_over(target: Option<ClickTarget>, up: &MouseUpEvent, window: &Window, cx: &mut App) {
-    let Some(state) = cx.try_read_global::<ClickOrigin>() else {
+    let Some(state) = cx.try_global::<ClickOrigin>() else {
         return;
     };
     let Some(pending) = state.pending.as_ref() else {
@@ -282,20 +329,14 @@ fn release_over(target: Option<ClickTarget>, up: &MouseUpEvent, window: &Window,
     if pending.window != window_id {
         return;
     }
-    if pending.down.button != up.button
-        && let Some(press) = &pending.hold
-    {
-        // GPUI takes its saved down on any up. The original control can
-        // still finish the click when the matching button is released.
-        press.native_pair_lost.set(true);
+    if pending.down.button != up.button && pending.hold.is_some() {
+        // Recorded by HoldPress::other_button_released; the press goes on.
         return;
     }
     let needs_cleanup = !pending.cleanup_scheduled;
     globals::update::<ClickOrigin, _>(cx, |origin| {
         let pending = origin.pending.as_mut().unwrap();
-        if target.is_some() {
-            pending.released_on = target;
-        }
+        pending.released_over.extend(target);
         pending.cleanup_scheduled = true;
     });
     if needs_cleanup {
@@ -315,7 +356,7 @@ fn complete(
     window: &Window,
     cx: &mut App,
 ) -> Option<ClickEvent> {
-    let pending = cx.try_read_global::<ClickOrigin>()?.pending.as_ref()?;
+    let pending = cx.try_global::<ClickOrigin>()?.pending.as_ref()?;
     if pending.consumed
         || pending.window != window.window_handle().window_id()
         || pending.down.button != up.button
@@ -328,7 +369,7 @@ fn complete(
         return None;
     }
     let down = pending.down.clone();
-    let same_target = pending.released_on.as_ref() == Some(target);
+    let same_target = pending.released_on_target();
     globals::update::<ClickOrigin, _>(cx, |origin| {
         origin
             .pending
@@ -351,7 +392,7 @@ fn complete(
 }
 
 struct ElementClick<F: ?Sized> {
-    target: RefCell<Option<ClickTarget>>,
+    target: ClickTarget,
     handler: F,
 }
 
@@ -359,12 +400,7 @@ type ClickHandler = dyn Fn(&ClickEvent, &mut Window, &mut App);
 
 impl ElementClick<ClickHandler> {
     fn pointer_up(&self, up: &MouseUpEvent, window: &mut Window, cx: &mut App) {
-        let click = self
-            .target
-            .borrow()
-            .as_ref()
-            .and_then(|target| complete(target, up, window, cx));
-        if let Some(click) = click {
+        if let Some(click) = complete(&self.target, up, window, cx) {
             self.activate(&click, window, cx);
         }
     }
@@ -377,14 +413,15 @@ impl ElementClick<ClickHandler> {
 
 /// Install native pairing without changing focus or keyboard policy.
 pub fn on_click<E: Element + InteractiveElement>(
-    control: Stateful<E>,
+    mut control: Stateful<E>,
     button: MouseButton,
     handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<E> {
+    let id = control.interactivity().element_id.clone();
     // Erase the handler's type so the listeners below compile once per
     // element type instead of once per call site.
     let click: Rc<ElementClick<ClickHandler>> = Rc::new(ElementClick {
-        target: RefCell::new(None),
+        target: ClickTarget::Element(id.expect("a stateful element has an id")),
         handler,
     });
     install_click(control, button, click)
@@ -397,22 +434,18 @@ fn install_click<E: Element + InteractiveElement>(
 ) -> Stateful<E> {
     #[cfg(any(test, feature = "test-support"))]
     CLICK_TARGETS.with(|count| count.set(count.get() + 1));
-    let rendered = click.clone();
-    control.interactivity().on_prepaint(move |_, window, _| {
-        // Local ids are reusable in different subtrees. Capture the full path
-        // during layout, so even identically named nested actions stay distinct.
-        window.with_global_id(ELEMENT_CLICK_ID.into(), |id, _| {
-            *rendered.target.borrow_mut() = Some(ClickTarget::Element(id.clone()));
-        });
-    });
+    let covered = click.clone();
     let pressed = click.clone();
+    let released_over = click.clone();
     let released = click.clone();
     control = control
-        .on_mouse_down_all(|_, phase, _, _, cx| {
-            if phase == DispatchPhase::Capture {
-                reset(cx);
+        .capture_any_mouse_down(move |event, _, cx| {
+            reset(cx);
+            if event.button == button {
+                press_over(covered.target.clone(), cx);
             }
         })
+        .on_mouse_down_out(|_, _, cx| reset(cx))
         .on_mouse_move(|event, window, cx| {
             if event.pressed_button.is_none() {
                 reset_window(window, cx);
@@ -422,22 +455,20 @@ fn install_click<E: Element + InteractiveElement>(
             if button == MouseButton::Right {
                 crate::text_selection_owner::preserve(cx);
             }
-            if let Some(target) = pressed.target.borrow().clone() {
-                begin(target, event, window, cx);
-            }
+            begin(pressed.target.clone(), event, window, cx);
         })
-        .on_mouse_up_all(move |event, phase, hitbox, window, cx| {
-            if phase == DispatchPhase::Capture {
-                let target = (event.button == button && hitbox.is_hovered(window))
-                    .then(|| released.target.borrow().clone())
-                    .flatten();
-                release_over(target, event, window, cx);
-            } else if event.button == button
-                && hitbox.is_hovered(window)
-                && cx
-                    .try_read_global::<ClickOrigin>()
-                    .and_then(|state| state.pending.as_ref()?.hold.as_ref())
-                    .is_some_and(|press| press.native_pair_lost.get())
+        .capture_any_mouse_up(move |event, window, cx| {
+            let target = (event.button == button).then(|| released_over.target.clone());
+            release_over(target, event, window, cx);
+        })
+        .on_mouse_up_out(button, |event, window, cx| {
+            release_over(None, event, window, cx);
+        })
+        .on_mouse_up(button, move |event, window, cx| {
+            if cx
+                .try_global::<ClickOrigin>()
+                .and_then(|state| state.pending.as_ref()?.hold.as_ref())
+                .is_some_and(|press| press.native_pair_lost.get())
             {
                 released.pointer_up(event, window, cx);
             }
@@ -524,6 +555,9 @@ pub fn on_canvas_click(
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
         if phase == DispatchPhase::Capture {
             reset(cx);
+            if event.button == button && press_hitbox.is_hovered(window) {
+                press_over(press_target.clone(), cx);
+            }
         } else if event.button == button && press_hitbox.is_hovered(window) {
             if crate::press_gesture::is_press_claimed(cx) {
                 return;

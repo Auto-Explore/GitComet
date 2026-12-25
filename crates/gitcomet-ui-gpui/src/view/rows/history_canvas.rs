@@ -7,10 +7,8 @@ use crate::view::panes::HistoryRowHoverArea;
 use gitcomet_extension_api::{MarkEdge, MarkTarget, RowGlyph, RowMark};
 use gitcomet_state::msg::CommitSelectMode;
 use gpui::{
-    Bounds, ContentMask, CursorStyle, DispatchPhase, MouseButton, PaintQuad, TruncateFrom, point,
-    px, size,
+    Bounds, ContentMask, CursorStyle, DispatchPhase, MouseButton, TruncateFrom, point, px, size,
 };
-use palette::IntoColor;
 use rustc_hash::FxHasher;
 use smallvec::SmallVec;
 use std::cell::RefCell;
@@ -318,10 +316,10 @@ fn shape_truncated_line_cached_from_with_affix(
         font_family
             .unwrap_or_else(|| base_style.font_family.as_ref())
             .hash(&mut hasher);
-        color.red.to_bits().hash(&mut hasher);
-        color.green.to_bits().hash(&mut hasher);
-        color.blue.to_bits().hash(&mut hasher);
-        color.alpha.to_bits().hash(&mut hasher);
+        color.r.to_bits().hash(&mut hasher);
+        color.g.to_bits().hash(&mut hasher);
+        color.b.to_bits().hash(&mut hasher);
+        color.a.to_bits().hash(&mut hasher);
         cut.hash(&mut hasher);
         truncation_affix.hash(&mut hasher);
         highlights.len().hash(&mut hasher);
@@ -339,14 +337,14 @@ fn shape_truncated_line_cached_from_with_affix(
     }
 
     let mut style = base_style.clone();
-    style.color = color.into_color();
+    style.color = color.into();
     if let Some(family) = font_family {
         style.font_family = family.into();
     }
     let runs = crate::text_runs::text_runs_for_highlights(text, &style, highlights);
     let max_width = max_width.max(px(0.0));
     let (truncated, runs) = match cut {
-        LineCut::Start | LineCut::End => gpui::TextLayout::truncate_line(
+        LineCut::Start | LineCut::End => truncate_line(
             text.clone(),
             font_size,
             max_width,
@@ -363,7 +361,9 @@ fn shape_truncated_line_cached_from_with_affix(
             truncate_ref_leaf(text, font_size, max_width, truncation_affix, &runs, window)
         }
     };
-    let shaped = window.text_system().shape_line(truncated, font_size, &runs);
+    let shaped = window
+        .text_system()
+        .shape_line(truncated, font_size, &runs, None);
 
     HISTORY_TEXT_LAYOUT_CACHE.with(|cache| {
         cache.borrow_mut().put(key, shaped.clone());
@@ -372,7 +372,26 @@ fn shape_truncated_line_cached_from_with_affix(
     shaped
 }
 
-/// [`LineCut::RefLeaf`] on top of [`gpui::TextLayout::truncate_line`].
+/// Cuts a line at `max_width` with an affix, as GPUI's text elements do.
+fn truncate_line<'runs>(
+    text: SharedString,
+    font_size: Pixels,
+    max_width: Pixels,
+    affix: &str,
+    runs: &'runs [gpui::TextRun],
+    from: TruncateFrom,
+    window: &mut Window,
+) -> (SharedString, std::borrow::Cow<'runs, [gpui::TextRun]>) {
+    let Some(run) = runs.first() else {
+        return (text, runs.into());
+    };
+    window
+        .text_system()
+        .line_wrapper(run.font.clone(), font_size)
+        .truncate_line(text, max_width, affix, runs, from)
+}
+
+/// [`LineCut::RefLeaf`] on top of [`truncate_line`].
 fn truncate_ref_leaf<'runs>(
     text: &SharedString,
     font_size: Pixels,
@@ -383,7 +402,7 @@ fn truncate_ref_leaf<'runs>(
 ) -> (SharedString, std::borrow::Cow<'runs, [gpui::TextRun]>) {
     let leaf_start = text.rfind('/').map_or(0, |slash| slash + 1);
     if leaf_start == 0 {
-        return gpui::TextLayout::truncate_line(
+        return truncate_line(
             text.clone(),
             font_size,
             max_width,
@@ -393,7 +412,7 @@ fn truncate_ref_leaf<'runs>(
             window,
         );
     }
-    let (cut, cut_runs) = gpui::TextLayout::truncate_line(
+    let (cut, cut_runs) = truncate_line(
         text.clone(),
         font_size,
         max_width,
@@ -422,7 +441,7 @@ fn truncate_ref_leaf<'runs>(
             (len > 0).then(|| gpui::TextRun { len, ..run.clone() })
         })
         .collect();
-    let (leaf, leaf_runs) = gpui::TextLayout::truncate_line(
+    let (leaf, leaf_runs) = truncate_line(
         SharedString::from(text[leaf_start..].to_owned()),
         font_size,
         max_width,
@@ -619,7 +638,7 @@ fn paint_author_initials(
         bounds,
         font,
         available,
-        with_alpha(foreground, opacity).into_color(),
+        with_alpha(foreground, opacity).into(),
         window,
     );
 }
@@ -1210,12 +1229,12 @@ fn cap_centered_line_top(
     center_y: Pixels,
     window: &mut Window,
 ) -> Pixels {
-    let Some(fragment) = shaped.paint_fragments.first() else {
+    let Some(run) = shaped.runs.first() else {
         return center_y - line_height * 0.5;
     };
     let cap_height = window
         .text_system()
-        .cap_height(fragment.font_id, fragment.font_size);
+        .cap_height(run.font_id, shaped.font_size);
     // `ShapedLine::paint` puts the baseline this far below the top it is given.
     let baseline_offset = (line_height - shaped.ascent - shaped.descent) * 0.5 + shaped.ascent;
     let scale = window.scale_factor();
@@ -1661,7 +1680,6 @@ fn paint_history_ref_chips(layout: &HistoryRefsPaintLayout, window: &mut Window,
     window.with_content_mask(
         Some(ContentMask {
             bounds: layout.content_bounds,
-            ..Default::default()
         }),
         |window| {
             for chip in &layout.chips {
@@ -1825,7 +1843,7 @@ pub(super) fn history_commit_row_canvas(
             }) {
                 let tint =
                     crate::theme::with_alpha(crate::theme::historical_outline(theme.is_dark), 0.22);
-                window.paint_quad(PaintQuad::new(bounds).background(tint));
+                window.paint_quad(gpui::fill(bounds, tint));
                 row_background = crate::theme::composite_over(row_background, tint);
             }
             window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
@@ -1851,7 +1869,7 @@ pub(super) fn history_commit_row_canvas(
             let cell_pad_x = scaled_px(HISTORY_COL_HANDLE_PX / 2.0);
             // Find matches look like the sidebar's search matches.
             let find_match_style = gpui::HighlightStyle {
-                color: Some(theme.colors.accent.foreground.into_color()),
+                color: Some(theme.colors.accent.foreground.into()),
                 font_weight: Some(gpui::FontWeight::BOLD),
                 ..gpui::HighlightStyle::default()
             };
@@ -1879,7 +1897,7 @@ pub(super) fn history_commit_row_canvas(
             };
 
             if let Some(range) = &annotation.range {
-                let color: gpui::Rgba = range.color.into_color();
+                let color: gpui::Rgba = range.color.into();
                 let start = if range.starts {
                     bounds.size.height * 0.5
                 } else {
@@ -1890,13 +1908,13 @@ pub(super) fn history_commit_row_canvas(
                 } else {
                     bounds.size.height
                 };
-                window.paint_quad(
-                    PaintQuad::new(Bounds::new(
+                window.paint_quad(gpui::fill(
+                    Bounds::new(
                         point(bounds.left(), bounds.top() + start),
                         size(px(3.0), (end - start).max(px(2.0))),
-                    ))
-                    .background(color),
-                );
+                    ),
+                    color,
+                ));
             }
 
             let column_layout = history_canvas_column_layout(
@@ -2049,7 +2067,7 @@ pub(super) fn history_commit_row_canvas(
                 // Each mark alone at most as wide as the edge allows.
                 let mut laid: Vec<LaidMark> = Vec::with_capacity(marks.len());
                 for mark in marks {
-                    let color: gpui::Rgba = mark.color.into_color();
+                    let color: gpui::Rgba = mark.color.into();
                     let (icon, text) = mark_content(mark);
                     let icon_width = if icon.is_some() {
                         icon_size + chip_style.icon_gap
@@ -2223,13 +2241,13 @@ pub(super) fn history_commit_row_canvas(
                 // where the graph column's fade lands. Full row height, so it
                 // changes colour row by row like the graph line beside it.
                 let border_w = scaled_px(HISTORY_MESSAGE_BORDER_W_PX);
-                window.paint_quad(
-                    PaintQuad::new(Bounds::new(
+                window.paint_quad(gpui::fill(
+                    Bounds::new(
                         point(message_left, bounds.top()),
                         size(border_w, bounds.size.height),
-                    ))
-                    .background(node_color),
-                );
+                    ),
+                    node_color,
+                ));
             }
 
             let summary_content_bounds = Bounds::new(
@@ -2298,7 +2316,6 @@ pub(super) fn history_commit_row_canvas(
                 window.with_content_mask(
                     Some(ContentMask {
                         bounds: branch_content_bounds,
-                        ..Default::default()
                     }),
                     |window| {
                         let _ = shaped.paint(
@@ -2360,10 +2377,9 @@ pub(super) fn history_commit_row_canvas(
                 window.with_content_mask(
                     Some(ContentMask {
                         bounds: graph_bounds,
-                        ..Default::default()
                     }),
                     |window| {
-                        window.paint_layer(graph_bounds, |window| {
+                        window.paint_layer(|window| {
                             super::history_graph_paint::paint_history_graph(
                                 theme,
                                 graph_row,
@@ -2432,7 +2448,6 @@ pub(super) fn history_commit_row_canvas(
                 window.with_content_mask(
                     Some(ContentMask {
                         bounds: summary_text_bounds,
-                        ..Default::default()
                     }),
                     |window| {
                         let _ = shaped.paint(
@@ -2558,7 +2573,6 @@ pub(super) fn history_commit_row_canvas(
                 window.with_content_mask(
                     Some(ContentMask {
                         bounds: author_text_bounds,
-                        ..Default::default()
                     }),
                     |window| {
                         let _ = shaped.paint(
@@ -2597,7 +2611,6 @@ pub(super) fn history_commit_row_canvas(
                 window.with_content_mask(
                     Some(ContentMask {
                         bounds: date_text_bounds,
-                        ..Default::default()
                     }),
                     |window| {
                         let _ = shaped.paint(
@@ -2635,7 +2648,6 @@ pub(super) fn history_commit_row_canvas(
                 window.with_content_mask(
                     Some(ContentMask {
                         bounds: sha_text_bounds,
-                        ..Default::default()
                     }),
                     |window| {
                         let _ = shaped.paint(

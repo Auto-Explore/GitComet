@@ -117,7 +117,13 @@ impl MarkdownFlowText {
         }
     }
 
-    fn paint_selection(&self, layout: &gpui::TextLayout, window: &mut Window, cx: &mut App) {
+    fn paint_selection(
+        &self,
+        layout: &gpui::TextLayout,
+        align: gpui::TextAlign,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let Some(selected) =
             self.view
                 .selection_range(self.region, self.row_ix, 0..self.row_len(), cx)
@@ -142,7 +148,7 @@ impl MarkdownFlowText {
         }
 
         let color = self.view.selection_color(cx);
-        let rects = markdown_flow_range_rects(layout, start, end);
+        let rects = markdown_flow_range_rects(layout, align, start, end);
         if rects.is_empty() {
             return;
         }
@@ -154,20 +160,25 @@ impl MarkdownFlowText {
             MarkdownFlowPaintPhase::Selection,
         );
         for rect in rects {
-            window.paint_quad(PaintQuad::new(rect).background(color));
+            window.paint_quad(gpui::fill(rect, color));
         }
     }
 
     /// Paint styled-run backgrounds below the selection layer.
-    fn paint_run_backgrounds(&self, layout: &gpui::TextLayout, window: &mut Window) {
+    fn paint_run_backgrounds(
+        &self,
+        layout: &gpui::TextLayout,
+        align: gpui::TextAlign,
+        window: &mut Window,
+    ) {
         #[cfg(test)]
         test_support::record_markdown_flow_paint_phase_for_tests(
             self.row_ix,
             MarkdownFlowPaintPhase::RunBackgrounds,
         );
         for (range, color) in self.run_backgrounds.iter() {
-            for rect in markdown_flow_range_rects(layout, range.start, range.end) {
-                window.paint_quad(PaintQuad::new(rect).background(*color));
+            for rect in markdown_flow_range_rects(layout, align, range.start, range.end) {
+                window.paint_quad(gpui::fill(rect, *color));
             }
         }
     }
@@ -210,13 +221,13 @@ fn split_markdown_flow_highlight_layers(
 }
 
 /// The rectangles a byte range covers, in window coordinates, for text
-/// using the backend's shaped geometry.
+/// painted with `align`, using the backend's shaped geometry.
 ///
 /// A wrapped row's selection is not one box: each visual line contributes the
-/// slice of the range that falls inside it. The backend includes alignment and
-/// bidirectional positioning in those rectangles.
+/// slice of the range that falls inside it.
 pub(in crate::view) fn markdown_flow_range_rects(
     layout: &gpui::TextLayout,
+    align: gpui::TextAlign,
     start: usize,
     end: usize,
 ) -> Vec<Bounds<Pixels>> {
@@ -225,14 +236,19 @@ pub(in crate::view) fn markdown_flow_range_rects(
     };
     let bounds = layout.bounds();
     let origin = bounds.origin;
-    let rects = line.selection_bounds(start..end, layout.line_height());
-    rects
-        .into_iter()
-        .map(|mut rect| {
-            rect.origin += origin;
-            rect.intersect(&bounds)
-        })
-        .collect()
+    gitcomet_ui_kit::text_layout::selection_bounds(
+        &line,
+        start..end,
+        layout.line_height(),
+        align,
+        bounds.size.width,
+    )
+    .into_iter()
+    .map(|mut rect| {
+        rect.origin += origin;
+        rect.intersect(&bounds)
+    })
+    .collect()
 }
 
 /// Offset in tab-expanded text for an offset in the raw text.
@@ -267,14 +283,6 @@ pub(super) fn markdown_flow_row_is_near_viewport(bounds: Bounds<Pixels>, window:
     bounds.bottom() >= -margin && bounds.top() <= height + margin
 }
 
-impl gpui::IntoElement for MarkdownFlowText {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl gpui::Element for MarkdownFlowText {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -302,8 +310,6 @@ impl gpui::Element for MarkdownFlowText {
             &text_style.font_family,
             &self.font_overrides,
         );
-        // Keep a default run even for empty cells and code lines: Parley adds
-        // a direction marker whose glyphs still need a source style.
         let runs =
             crate::text_runs::text_runs_for_highlights(&self.text, &text_style, &self.highlights);
         let mut inner = gpui::StyledText::new(self.text.clone())
@@ -311,9 +317,6 @@ impl gpui::Element for MarkdownFlowText {
             .with_font_family_overrides(self.font_overrides.iter().cloned());
         self.layout = Some(inner.layout().clone());
         let layout = inner.request_layout(id, inspector_id, window, cx);
-        // This element owns range painting and hit testing. Its StyledText must
-        // retain its own measurement instead of joining the parent's paragraph.
-        window.mark_layout_as_atomic(layout.0);
         self.inner = Some(inner);
         layout
     }
@@ -353,12 +356,14 @@ impl gpui::Element for MarkdownFlowText {
             .clone()
             .expect("markdown flow text should be laid out before paint");
 
+        let align = window.text_style().text_align;
+
         // Background colours were removed from `inner` when the element was
         // built. Painting them here gives us the intended stacking order:
         // code/search background -> selection wash -> crisp text.
-        self.paint_run_backgrounds(&layout, window);
+        self.paint_run_backgrounds(&layout, align, window);
         if on_screen {
-            self.paint_selection(&layout, window, cx);
+            self.paint_selection(&layout, align, window, cx);
         }
         #[cfg(test)]
         test_support::record_markdown_flow_paint_phase_for_tests(
@@ -403,6 +408,7 @@ impl gpui::Element for MarkdownFlowText {
                     wrapped: Some(DiffTextWrappedHit {
                         tab_width: self.tab_width,
                         layout,
+                        align,
                         untabbed: None,
                     }),
                     cells: Vec::new(),
@@ -431,6 +437,7 @@ impl gpui::Element for MarkdownFlowText {
                 wrapped: Some(DiffTextWrappedHit {
                     tab_width: self.tab_width,
                     layout,
+                    align,
                     untabbed,
                 }),
                 cells: Vec::new(),
@@ -486,6 +493,7 @@ mod tests {
         let hits = [2, 8].map(|tab_width| DiffTextWrappedHit {
             tab_width,
             layout: gpui::TextLayout::default(),
+            align: gpui::TextAlign::Left,
             untabbed: Some("\tlet x = 1;".into()),
         });
         for hit in hits {

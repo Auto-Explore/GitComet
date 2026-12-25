@@ -124,7 +124,7 @@ impl SamplingChoice {
 impl Preferences {
     /// Installs the saved preferences unless another window already did.
     pub fn initialize(self, cx: &mut App) {
-        if cx.try_read_global::<Installed>().is_none() {
+        if cx.try_global::<Installed>().is_none() {
             self.set(cx);
         }
     }
@@ -141,7 +141,7 @@ impl Preferences {
         gitcomet_ui_kit::globals::subscribe::<Self, V>(cx, f)
     }
     pub fn current(cx: &App) -> Self {
-        cx.try_read_global::<Self>().copied().unwrap_or_default()
+        cx.try_global::<Self>().copied().unwrap_or_default()
     }
     /// Whether `other` samples images differently, so drawn tiles are stale.
     pub fn resamples(self, other: Self) -> bool {

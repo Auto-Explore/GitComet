@@ -1,15 +1,15 @@
 use super::{
-    AppTheme, DiffContentMode, DiffRenderer, DiffSplitResizeHandle, DiffSplitResizeState,
-    DiffTextEmptySpaceDecoration, DiffTextRegion, DiffViewMode, Loadable, PANE_RESIZE_HANDLE_PX,
-    ResizeDividerDrag, components, diff_split_drag_params, empty_diff_text_document,
-    next_diff_split_drag_ratio,
+    AppTheme, DiffContentMode, DiffRenderer, DiffSplitResizeState, DiffTextEmptySpaceDecoration,
+    DiffTextRegion, DiffViewMode, Loadable, PANE_RESIZE_HANDLE_PX, ResizeDividerDrag, components,
+    diff_split_drag_params, empty_diff_text_document, next_diff_split_drag_ratio,
 };
 use crate::kit::click::PointerClickExt as _;
 use crate::kit::flow_uniform_list::flow_uniform_list;
 use crate::view::panes::diff::helpers::state::DiffHorizontalScrollColumn;
 use crate::view::panes::diff::{FileList, ZeroRowNotice};
 use gpui::{
-    AnyElement, CursorStyle, MouseButton, MouseDownEvent, Window, div, prelude::*, px, uniform_list,
+    AnyElement, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, Window, div, prelude::*,
+    px, uniform_list,
 };
 
 struct StreamBlameDivider(gpui::Entity<DiffRenderer>);
@@ -533,19 +533,16 @@ impl DiffRenderer {
         let split_dragging = self.diff_split_resize.is_some();
         div()
             .id(id)
-            .group(id)
             .w(handle_w)
             .h_full()
             .cursor(CursorStyle::ResizeLeftRight)
             .child(components::resize_grip(
                 theme,
                 ui_scale_percent,
-                id,
                 components::ResizeGripAxis::Vertical,
                 split_dragging,
                 Some(theme.colors.stroke.default),
             ))
-            .on_resize_drag(DiffSplitResizeHandle::Divider)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, _w, cx| {
@@ -553,25 +550,22 @@ impl DiffRenderer {
                     crate::press_gesture::claim_press(cx);
                     crate::text_selection_owner::preserve(cx);
                     this.diff_split_resize = Some(DiffSplitResizeState {
-                        handle: DiffSplitResizeHandle::Divider,
                         start_x: e.position.x,
                         start_ratio: this.diff_split_ratio,
                     });
                     cx.notify();
                 }),
             )
-            .on_drag_move(cx.listener(
-                move |this, e: &gpui::DragMoveEvent<DiffSplitResizeHandle>, _w, cx| {
+            .on_resize_move(
+                split_dragging,
+                cx.listener(move |this, e: &MouseMoveEvent, _w, cx| {
                     let Some(state) = this.diff_split_resize else {
                         return;
                     };
-                    if state.handle != *e.drag(cx) {
-                        return;
-                    }
 
                     // The width the layout divides.
                     let available = (this.diff_columns().split - handle_w).max(px(0.0));
-                    let dx = e.event.position.x - state.start_x;
+                    let dx = e.position.x - state.start_x;
                     match next_diff_split_drag_ratio(available, min_col_w, state.start_ratio, dx) {
                         None => {
                             if (this.diff_split_ratio - 0.5).abs() > f32::EPSILON {
@@ -586,8 +580,8 @@ impl DiffRenderer {
                             }
                         }
                     }
-                },
-            ))
+                }),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _e, _w, cx| {

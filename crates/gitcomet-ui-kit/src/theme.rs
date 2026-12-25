@@ -1,7 +1,6 @@
 use gpui::Hsla;
 use gpui::Rgba;
 use gpui::WindowAppearance;
-use palette::IntoColor;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -318,7 +317,7 @@ impl GraphLanePalette {
     fn generated_color(is_dark: bool, index: usize) -> Rgba {
         let hue = (index as f32 * 0.13) % 1.0;
         let light = if is_dark { 0.62 } else { 0.33 };
-        hsla_from_hue_fraction(hue, 0.75, light, 1.0).into_color()
+        hsla_from_hue_fraction(hue, 0.75, light, 1.0).into()
     }
 
     fn generated(is_dark: bool) -> Self {
@@ -348,7 +347,7 @@ impl GraphLanePalette {
             let light = if is_dark { 0.62 } else { 0.33 };
             let colors = hues
                 .into_iter()
-                .map(|hue| hsla_from_hue_fraction(hue, sat, light, 1.0).into_color())
+                .map(|hue| hsla_from_hue_fraction(hue, sat, light, 1.0).into())
                 .collect::<Vec<_>>();
             return Self::from_rgba_slice(is_dark, &colors);
         }
@@ -358,12 +357,17 @@ impl GraphLanePalette {
 
     fn from_rgba_slice(is_dark: bool, colors: &[Rgba]) -> Self {
         const MIN_LANE_CHROMA: f32 = 0.125;
-        let mut out = [Rgba::new(0.0, 0.0, 0.0, 0.0); GRAPH_LANE_PALETTE_SIZE];
+        let mut out = [Rgba {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.0,
+        }; GRAPH_LANE_PALETTE_SIZE];
         let len = colors.len().min(GRAPH_LANE_PALETTE_SIZE);
         for (index, color) in colors.iter().take(len).enumerate() {
-            let max = color.red.max(color.green).max(color.blue);
-            let min = color.red.min(color.green).min(color.blue);
-            out[index] = if (max - min) * color.alpha < MIN_LANE_CHROMA {
+            let max = color.r.max(color.g).max(color.b);
+            let min = color.r.min(color.g).min(color.b);
+            out[index] = if (max - min) * color.a < MIN_LANE_CHROMA {
                 Self::generated_color(is_dark, index)
             } else {
                 *color
@@ -473,8 +477,8 @@ impl AppTheme {
     /// translucent colour keeps its hue at reduced alpha, an opaque one mixes
     /// toward the panel surface and stays opaque.
     pub fn disabled_color(&self, color: Rgba) -> Rgba {
-        if color.alpha < 1.0 {
-            return with_alpha(color, color.alpha * DISABLED_STRENGTH);
+        if color.a < 1.0 {
+            return with_alpha(color, color.a * DISABLED_STRENGTH);
         }
         composite_over(
             self.colors.surface.panel,
@@ -1103,7 +1107,7 @@ impl HexColor {
             format!("invalid hex color {value:?}: expected #rgb, #rgba, #rrggbb, or #rrggbbaa")
         })?;
 
-        // Palette slices at byte offsets and its integer parser accepts `+`;
+        // GPUI slices at byte offsets and its integer parser accepts `+`;
         // require ASCII hex digits before handing it user-authored colors.
         if !matches!(hex.len(), 3 | 4 | 6 | 8) || !hex.as_bytes().iter().all(u8::is_ascii_hexdigit)
         {
@@ -1111,20 +1115,9 @@ impl HexColor {
                 "invalid hex color {value:?}: expected #rgb, #rgba, #rrggbb, or #rrggbbaa"
             ));
         }
-        let components = match hex.len() {
-            3 | 6 => hex.parse::<palette::Srgb<u8>>().map(|rgb| {
-                let (r, g, b) = rgb.into_components();
-                [r, g, b, 255]
-            }),
-            _ => hex.parse::<palette::Srgba<u8>>().map(|rgba| {
-                let (r, g, b, a) = rgba.into_components();
-                [r, g, b, a]
-            }),
-        }
-        .map_err(|err| format!("invalid hex color {value:?}: {err}"))?;
-
-        let [r, g, b, a] = components.map(|c| f32::from(c) / 255.0);
-        Ok(Self(Rgba::new(r, g, b, a)))
+        Rgba::try_from(value.trim())
+            .map(Self)
+            .map_err(|err| format!("invalid hex color {value:?}: {err}"))
     }
 }
 
@@ -1335,7 +1328,7 @@ fn intern_interstitial(colors: InterstitialColors) -> &'static InterstitialColor
             .into_iter()
             .chain(cta(&colors.primary))
             .chain(cta(&colors.secondary))
-            .flat_map(|c| [c.red, c.green, c.blue, c.alpha].map(f32::to_bits))
+            .flat_map(|c| [c.r, c.g, c.b, c.a].map(f32::to_bits))
             .collect()
     }
     intern(&INTERNED, colors, |a, b| bits(a) == bits(b))
@@ -1357,10 +1350,10 @@ fn intern_lane_palette(palette: GraphLanePalette) -> &'static GraphLanePalette {
 fn lane_palettes_are_identical(a: &GraphLanePalette, b: &GraphLanePalette) -> bool {
     a.as_slice().len() == b.as_slice().len()
         && a.as_slice().iter().zip(b.as_slice()).all(|(a, b)| {
-            a.red.to_bits() == b.red.to_bits()
-                && a.green.to_bits() == b.green.to_bits()
-                && a.blue.to_bits() == b.blue.to_bits()
-                && a.alpha.to_bits() == b.alpha.to_bits()
+            a.r.to_bits() == b.r.to_bits()
+                && a.g.to_bits() == b.g.to_bits()
+                && a.b.to_bits() == b.b.to_bits()
+                && a.a.to_bits() == b.a.to_bits()
         })
 }
 
@@ -1373,9 +1366,9 @@ fn relative_luminance(color: Rgba) -> f32 {
         }
     }
 
-    0.2126 * linear_channel(color.red)
-        + 0.7152 * linear_channel(color.green)
-        + 0.0722 * linear_channel(color.blue)
+    0.2126 * linear_channel(color.r)
+        + 0.7152 * linear_channel(color.g)
+        + 0.0722 * linear_channel(color.b)
 }
 
 pub fn contrast_ratio(a: Rgba, b: Rgba) -> f32 {
@@ -1410,23 +1403,23 @@ pub fn readable_chip_foreground(theme: AppTheme, rendered_bg: Rgba, preferred: R
 
 pub fn mix_colors(a: Rgba, b: Rgba, t: f32) -> Rgba {
     let t = t.clamp(0.0, 1.0);
-    Rgba::new(
-        a.red + (b.red - a.red) * t,
-        a.green + (b.green - a.green) * t,
-        a.blue + (b.blue - a.blue) * t,
-        1.0,
-    )
+    Rgba {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: 1.0,
+    }
 }
 
 /// Like [`mix_colors`], but mixes alpha too instead of forcing it opaque.
 pub fn mix_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
     let t = t.clamp(0.0, 1.0);
-    Rgba::new(
-        a.red + (b.red - a.red) * t,
-        a.green + (b.green - a.green) * t,
-        a.blue + (b.blue - a.blue) * t,
-        a.alpha + (b.alpha - a.alpha) * t,
-    )
+    Rgba {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
 }
 
 fn derived_syntax_color(is_dark: bool, colors: &Colors, token: Rgba) -> Rgba {
@@ -2080,28 +2073,13 @@ fn parse_theme_bundle(json: &str) -> Result<ThemeBundleFile, ThemeParseError> {
 
 /// Build an [`Hsla`] from a hue given as a 0..1 fraction of the colour wheel.
 ///
-/// Not `gpui::hsla`, which cannot express this: it clamps its hue argument to
-/// `0..=1` and stores the result in a `palette::RgbHue`, which is measured in
-/// **degrees**. Every fraction therefore lands within one degree of red, and
-/// scaling by 360 at the call site is clamped straight back off. Everything
-/// downstream reads the hue as degrees — `SceneHsla::from` divides it by 360 on
-/// the way to the renderer, and palette's `into_color` agrees — so the scaling
-/// has to happen where the `RgbHue` is built. `RgbHue` normalizes cyclically,
-/// so hues outside 0..1 wrap rather than clamp.
-///
-/// Revisit this if gpui's `hsla` ever scales its argument itself; the two would
-/// then compound.
+/// `gpui::hsla` clamps a hue outside that range; this wraps it round the wheel.
 pub fn hsla_from_hue_fraction(hue: f32, saturation: f32, lightness: f32, alpha: f32) -> Hsla {
-    Hsla::new(
-        hue * 360.0,
-        saturation.clamp(0.0, 1.0),
-        lightness.clamp(0.0, 1.0),
-        alpha.clamp(0.0, 1.0),
-    )
+    gpui::hsla(hue.rem_euclid(1.0), saturation, lightness, alpha)
 }
 
 pub fn with_alpha(mut color: Rgba, alpha: f32) -> Rgba {
-    color.alpha = alpha;
+    color.a = alpha;
     color
 }
 
@@ -2110,33 +2088,38 @@ pub fn with_alpha(mut color: Rgba, alpha: f32) -> Rgba {
 /// surface it doesn't paint itself — a label fade over a hovered row, say —
 /// needs this rather than the overlay color alone.
 pub fn composite_over(base: Rgba, overlay: Rgba) -> Rgba {
-    let t = overlay.alpha.clamp(0.0, 1.0);
+    let t = overlay.a.clamp(0.0, 1.0);
     // This form, unlike `base + (overlay - base) * t`, is exact at t = 0 and 1.
     let mix = |base: f32, overlay: f32| base * (1.0 - t) + overlay * t;
-    Rgba::new(
-        mix(base.red, overlay.red),
-        mix(base.green, overlay.green),
-        mix(base.blue, overlay.blue),
-        base.alpha,
-    )
+    Rgba {
+        r: mix(base.r, overlay.r),
+        g: mix(base.g, overlay.g),
+        b: mix(base.b, overlay.b),
+        a: base.a,
+    }
 }
 
 /// `overlay` stacked on a possibly translucent `base`: painting the result on
 /// any surface looks the same as painting `base` and then `overlay` on it.
 pub fn layer_over(base: Rgba, overlay: Rgba) -> Rgba {
-    let top = overlay.alpha.clamp(0.0, 1.0);
-    let bottom = base.alpha.clamp(0.0, 1.0) * (1.0 - top);
+    let top = overlay.a.clamp(0.0, 1.0);
+    let bottom = base.a.clamp(0.0, 1.0) * (1.0 - top);
     let alpha = top + bottom;
     if alpha <= 0.0 {
-        return Rgba::new(0.0, 0.0, 0.0, 0.0);
+        return Rgba {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.0,
+        };
     }
     let mix = |over: f32, under: f32| (over * top + under * bottom) / alpha;
-    Rgba::new(
-        mix(overlay.red, base.red),
-        mix(overlay.green, base.green),
-        mix(overlay.blue, base.blue),
-        alpha,
-    )
+    Rgba {
+        r: mix(overlay.r, base.r),
+        g: mix(overlay.g, base.g),
+        b: mix(overlay.b, base.b),
+        a: alpha,
+    }
 }
 
 /// A fixed, deliberately-distinct purple flagging that the user is browsing a

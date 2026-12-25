@@ -15,20 +15,51 @@ impl Render for Harness {
     }
 }
 
+/// Runs `inspect` while a view renders, the only time GPUI loads an image.
+fn in_render<R: 'static>(
+    cx: &mut gitcomet_ui_kit::test_support::VisualTestContext,
+    inspect: impl FnOnce(&mut Window, &mut App) -> R + 'static,
+) -> R {
+    struct Once<F>(Option<F>);
+    impl<F: FnOnce(&mut Window, &mut App) + 'static> Render for Once<F> {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            if let Some(inspect) = self.0.take() {
+                inspect(window, cx);
+            }
+            gpui::Empty
+        }
+    }
+    let result = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let sent = std::rc::Rc::clone(&result);
+    let run = move |window: &mut Window, app: &mut App| {
+        *sent.borrow_mut() = Some(inspect(window, app));
+    };
+    let view = cx.update(|_, app| app.new(|_| Once(Some(run))));
+    crate::view::test_support::inspect_render(cx, |window, app| {
+        let mut view = view.into_any_element();
+        view.layout_as_root(gpui::size(px(1.0), px(1.0)).into(), window, app);
+    });
+    result.take().expect("the view rendered")
+}
+
 #[gpui::test]
 fn image_preview_svg_conflict_keeps_encoded_fallback(cx: &mut gpui::TestAppContext) {
     let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="300">
         <defs><filter id="blur"><feGaussianBlur stdDeviation="2"/></filter></defs>
         <rect width="1100" height="300" fill="#c86432" filter="url(#blur)"/>
     </svg>"##;
-    let source = Source::new(gpui::ImageFormat::Svg, svg, 128 * 1024 * 1024).unwrap();
+    let source = Source::new(gpui::ImageFormat::SVG, svg, 128 * 1024 * 1024).unwrap();
     let decoded = source.decode(0, &AtomicU64::new(0), 0).unwrap().unwrap();
     assert!(
         decoded.for_output((4400, 1200)).is_err(),
         "400% exceeds the SVG detail limit"
     );
     let encoded = Arc::new(gpui::Image::from_bytes(
-        gpui::ImageFormat::Png,
+        gpui::ImageFormat::PNG,
         crate::view::diff_utils::rasterize_svg_preview_png(svg).unwrap(),
     ));
     let expected = image::load_from_memory(encoded.bytes()).unwrap().to_rgba8();
@@ -41,9 +72,10 @@ fn image_preview_svg_conflict_keeps_encoded_fallback(cx: &mut gpui::TestAppConte
     // the image viewport, so a missing fallback fails deterministically.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
-        let ready =
-            cx.update(|window, app| encoded.clone().get_render_image(window, app).is_some());
-        if ready {
+        let image = Arc::clone(&encoded);
+        if in_render(cx, |window, app| {
+            image.get_render_image(window, app).is_some()
+        }) {
             break;
         }
         assert!(
@@ -54,16 +86,14 @@ fn image_preview_svg_conflict_keeps_encoded_fallback(cx: &mut gpui::TestAppConte
         crate::view::test_support::redraw(cx);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    let group = cx.update(|window, app| {
-        root.read(app)
-            .diff_renderer
-            .clone()
-            .update(app, |pane, cx| {
-                pane.conflict_resolver.image_preview.sources[0] = Some(source);
-                pane.conflict_resolver.image_preview.images.base =
-                    Loadable::Ready(Some(ConflictPreviewImage::Encoded(encoded)));
-                pane.prepare_conflict_image_preview(window, cx)
-            })
+    let renderer = cx.update(|_, app| root.read(app).diff_renderer.clone());
+    let group = in_render(cx, move |window, app| {
+        renderer.update(app, |pane, cx| {
+            pane.conflict_resolver.image_preview.sources[0] = Some(source);
+            pane.conflict_resolver.image_preview.images.base =
+                Loadable::Ready(Some(ConflictPreviewImage::Encoded(encoded)));
+            pane.prepare_conflict_image_preview(window, cx)
+        })
     });
     cx.update(|window, app| {
         window.replace_root(app, |_, _| Harness {

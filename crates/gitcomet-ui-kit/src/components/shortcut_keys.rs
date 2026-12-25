@@ -121,8 +121,12 @@ pub fn keystrokes_label_for(source: &str, is_macos: bool) -> String {
         .map(|chord| {
             // Resolve `secondary` for the requested platform, including when
             // rendering a cross-platform reference on a different host OS.
-            let source = chord.replace("secondary-", if is_macos { "cmd-" } else { "ctrl-" });
-            let Ok(keystroke) = gpui::Keystroke::parse(&source) else {
+            let os = if is_macos {
+                gpui::OperatingSystem::Mac
+            } else {
+                gpui::OperatingSystem::Linux
+            };
+            let Ok(keystroke) = gpui::Keystroke::parse_with_os(chord, os) else {
                 return chord.to_string();
             };
             let modifiers = keystroke.modifiers;

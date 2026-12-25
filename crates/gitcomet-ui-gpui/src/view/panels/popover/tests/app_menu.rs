@@ -1,8 +1,7 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
-fn open_app_menu(
-    cx: &mut gpui::TestAppContext,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+fn open_app_menu(cx: &mut gpui::TestAppContext) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
@@ -43,7 +42,7 @@ fn app_menu_enables_repository_settings_for_the_active_checkout(cx: &mut gpui::T
 }
 
 fn assert_settings_entries(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
     repository_disabled: bool,
 ) {
@@ -105,6 +104,15 @@ fn app_menu_quit_waits_until_the_popover_update_finishes(cx: &mut gpui::TestAppC
     let quit = cx
         .debug_bounds("app_menu_quit")
         .expect("app menu should offer Quit");
+    let open_at_quit = std::rc::Rc::new(std::cell::Cell::new(None));
+    cx.update(|_, app| {
+        let open_at_quit = open_at_quit.clone();
+        app.on_app_quit(move |app| {
+            open_at_quit.set(Some(view.read(app).popover_host.read(app).is_open()));
+            async {}
+        })
+        .detach();
+    });
 
     cx.simulate_mouse_move(quit.center(), None, gpui::Modifiers::default());
     cx.simulate_mouse_down(
@@ -117,14 +125,12 @@ fn app_menu_quit_waits_until_the_popover_update_finishes(cx: &mut gpui::TestAppC
         gpui::MouseButton::Left,
         gpui::Modifiers::default(),
     );
-    cx.run_until_parked();
-
-    cx.update(|_window, app| {
-        assert!(
-            !view.read(app).popover_host.read(app).is_open(),
-            "Quit should close the app menu without re-entering its PopoverHost update"
-        );
-    });
+    assert!(cx.has_quit(), "Quit ends the app");
+    assert_eq!(
+        open_at_quit.get(),
+        Some(false),
+        "Quit should close the app menu without re-entering its PopoverHost update"
+    );
 }
 
 #[gpui::test]
@@ -148,7 +154,7 @@ fn app_menu_close_window_waits_until_the_popover_update_finishes(cx: &mut gpui::
     cx.run_until_parked();
 
     assert_eq!(
-        cx.cx.update(|app| app.windows().len()),
+        cx.update_app(|app| app.windows().len()),
         0,
         "Close Window should remove the window after releasing the PopoverHost update"
     );
@@ -280,14 +286,14 @@ fn app_menu_offers_open_remote_beside_the_file_explorer(cx: &mut gpui::TestAppCo
 fn app_menu_view_with_remotes(
     cx: &mut gpui::TestAppContext,
     remotes: Vec<gitcomet_core::domain::Remote>,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, &mut VisualTestContext) {
     app_menu_view_with(cx, Loadable::Ready(Arc::new(remotes)))
 }
 
 fn app_menu_view_with(
     cx: &mut gpui::TestAppContext,
     remotes: Loadable<Arc<Vec<gitcomet_core::domain::Remote>>>,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
@@ -319,7 +325,7 @@ fn app_menu_view_with(
 }
 
 fn open_remote_entry_disabled(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
 ) -> Option<bool> {
     cx.update(|_window, app| {
@@ -575,7 +581,7 @@ fn app_menu_takes_the_keyboard_back_on_tab(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open_app_menu(cx);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
-        window.activate();
+        window.activate_window();
     });
     cx.run_until_parked();
     cx.update(|window, app| {
@@ -583,7 +589,7 @@ fn app_menu_takes_the_keyboard_back_on_tab(cx: &mut gpui::TestAppContext) {
         window.blur(app);
         let _ = window.draw(app);
     });
-    let selected = |cx: &mut gpui::VisualTestContext| {
+    let selected = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             view.read(app)
                 .popover_host
@@ -647,7 +653,7 @@ fn app_menu_starts_with_the_rows_of_the_add_repository_menu(cx: &mut gpui::TestA
 /// Opens the clone prompt from the title bar's app menu, as a user does.
 /// macOS has these rows in its menu bar, and no app menu button.
 #[cfg(not(target_os = "macos"))]
-fn click_clone_in_app_menu(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) {
+fn click_clone_in_app_menu(cx: &mut VisualTestContext, view: &Entity<GitCometView>) {
     for control in ["app_menu", "app_menu_clone"] {
         let bounds = cx.debug_bounds(control).expect(control);
         cx.simulate_click(bounds.center(), gpui::Modifiers::default());

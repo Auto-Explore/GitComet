@@ -11,10 +11,9 @@ use super::diff_text::{
 };
 use super::*;
 use gpui::{
-    App, Bounds, ContentMask, DispatchPhase, Hitbox, HitboxBehavior, PaintQuad, Pixels, Styled,
-    TextStyle, Window, point, px, size,
+    App, Bounds, ContentMask, DispatchPhase, Hitbox, HitboxBehavior, Pixels, Styled, TextStyle,
+    Window, point, px, size,
 };
-use palette::IntoColor;
 use rustc_hash::FxHasher;
 use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
@@ -180,24 +179,23 @@ pub(super) fn split_conflict_row_canvas(
             let right_gutter =
                 sticky_gutter_bounds(prepaint.right_col, clip_bounds, pad, gap, line_no_w);
 
-            window.paint_quad(PaintQuad::new(prepaint.left_col).background(left_bg));
-            window.paint_quad(PaintQuad::new(prepaint.right_col).background(right_bg));
+            window.paint_quad(gpui::fill(prepaint.left_col, left_bg));
+            window.paint_quad(gpui::fill(prepaint.right_col, right_bg));
 
             let divider_x = prepaint.handle_bounds.left()
                 + ((prepaint.handle_bounds.size.width - px(1.0)).max(px(0.0)) * 0.5).floor();
-            window.paint_quad(
-                PaintQuad::new(Bounds::new(
+            window.paint_quad(gpui::fill(
+                Bounds::new(
                     point(divider_x, prepaint.handle_bounds.top()),
                     size(px(1.0), prepaint.handle_bounds.size.height),
-                ))
-                .background(theme.colors.stroke.default),
-            );
+                ),
+                theme.colors.stroke.default,
+            ));
 
             if show_line_numbers {
                 window.with_content_mask(
                     Some(ContentMask {
                         bounds: left_gutter,
-                        ..Default::default()
                     }),
                     |window| {
                         paint_gutter_text(
@@ -215,7 +213,6 @@ pub(super) fn split_conflict_row_canvas(
                 window.with_content_mask(
                     Some(ContentMask {
                         bounds: right_gutter,
-                        ..Default::default()
                     }),
                     |window| {
                         paint_gutter_text(
@@ -269,7 +266,6 @@ pub(super) fn split_conflict_row_canvas(
             window.with_content_mask(
                 Some(ContentMask {
                     bounds: left_text_clip,
-                    ..Default::default()
                 }),
                 |window| {
                     paint_conflict_text(
@@ -286,7 +282,6 @@ pub(super) fn split_conflict_row_canvas(
             window.with_content_mask(
                 Some(ContentMask {
                     bounds: right_text_clip,
-                    ..Default::default()
                 }),
                 |window| {
                     paint_conflict_text(
@@ -401,24 +396,22 @@ pub(super) fn single_column_conflict_canvas(
             let clip_bounds = window.content_mask().bounds;
             let gutter_bounds = sticky_gutter_bounds(bounds, clip_bounds, pad, gap, line_no_w);
 
-            window.paint_quad(PaintQuad::new(bounds).background(bg));
+            window.paint_quad(gpui::fill(bounds, bg));
 
             // Split: highlight rows in the drag selection.
             if row_selected {
-                window.paint_quad(PaintQuad::new(bounds).background(with_alpha(
-                    theme.colors.accent.foreground,
-                    if theme.is_dark { 0.20 } else { 0.14 },
-                )));
+                let alpha = if theme.is_dark { 0.20 } else { 0.14 };
+                let tint = with_alpha(theme.colors.accent.foreground, alpha);
+                window.paint_quad(gpui::fill(bounds, tint));
             }
 
             // kdiff3 manual diff help: marked lines use the warning hue so they
             // stay distinguishable from an accent-tinted split selection, which
             // can be active in the same columns at the same time.
             if alignment_marked {
-                window.paint_quad(PaintQuad::new(bounds).background(with_alpha(
-                    theme.colors.status.warning.foreground,
-                    if theme.is_dark { 0.22 } else { 0.16 },
-                )));
+                let alpha = if theme.is_dark { 0.22 } else { 0.16 };
+                let tint = with_alpha(theme.colors.status.warning.foreground, alpha);
+                window.paint_quad(gpui::fill(bounds, tint));
             }
 
             // Mark the active conflict's rows with an accent bar so a
@@ -438,14 +431,13 @@ pub(super) fn single_column_conflict_canvas(
                         bounds.size.height,
                     ),
                 );
-                window.paint_quad(PaintQuad::new(bar).background(theme.colors.accent.foreground));
+                window.paint_quad(gpui::fill(bar, theme.colors.accent.foreground));
             }
 
             if show_line_numbers {
                 window.with_content_mask(
                     Some(ContentMask {
                         bounds: gutter_bounds,
-                        ..Default::default()
                     }),
                     |window| {
                         paint_gutter_text(
@@ -479,7 +471,6 @@ pub(super) fn single_column_conflict_canvas(
             window.with_content_mask(
                 Some(ContentMask {
                     bounds: text_clip_bounds,
-                    ..Default::default()
                 }),
                 |window| {
                     if let Some(layout) =
@@ -819,7 +810,7 @@ fn paint_conflict_text(
     }
 
     let mut base_style = diff_text_style(window);
-    base_style.color = fg.into_color();
+    base_style.color = fg.into();
     base_style.white_space = gpui::WhiteSpace::Nowrap;
     base_style.text_overflow = None;
 
@@ -874,7 +865,7 @@ fn ensure_layout_cached(
         let run = base_style.to_run(prepared.text.len());
         window
             .text_system()
-            .shape_line(prepared.text.clone(), metrics.font_size, &[run])
+            .shape_line(prepared.text.clone(), metrics.font_size, &[run], None)
     } else {
         let runs = compute_runs(
             prepared.text.as_ref(),
@@ -883,7 +874,7 @@ fn ensure_layout_cached(
         );
         window
             .text_system()
-            .shape_line(prepared.text.clone(), metrics.font_size, &runs)
+            .shape_line(prepared.text.clone(), metrics.font_size, &runs, None)
     };
 
     CONFLICT_TEXT_LAYOUT_CACHE.with(|cache| {
@@ -905,10 +896,10 @@ fn conflict_layout_key(
     metrics.font_size.hash(&mut hasher);
     base_style.font_family.hash(&mut hasher);
     base_style.font_weight.hash(&mut hasher);
-    fg.red.to_bits().hash(&mut hasher);
-    fg.green.to_bits().hash(&mut hasher);
-    fg.blue.to_bits().hash(&mut hasher);
-    fg.alpha.to_bits().hash(&mut hasher);
+    fg.r.to_bits().hash(&mut hasher);
+    fg.g.to_bits().hash(&mut hasher);
+    fg.b.to_bits().hash(&mut hasher);
+    fg.a.to_bits().hash(&mut hasher);
     hasher.finish()
 }
 

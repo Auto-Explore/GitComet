@@ -9,6 +9,7 @@ use super::{
     Window, WorktreePopoverKind, command_palette, components, head_branch_has_live_upstream,
     head_is_detached, preference_sync, push_request,
 };
+use crate::app::{AppVisibility, set_app_visibility};
 use crate::kit::search_keys::OpenActiveViewSearch;
 use crate::view::panels::popover::git_flow::availability as git_flow_availability;
 use gitcomet_core::large_files::LargeFileCommand;
@@ -494,8 +495,8 @@ impl GitCometView {
             Command::ContinueRebase => {
                 self.dispatch_to_active_repo(|repo_id| Msg::RebaseContinue { repo_id })
             }
-            Command::Hide => cx.defer(|cx| cx.hide()),
-            Command::HideOthers => cx.defer(|cx| cx.hide_other_apps()),
+            Command::Hide => set_app_visibility(AppVisibility::Hide, cx),
+            Command::HideOthers => set_app_visibility(AppVisibility::HideOthers, cx),
             Command::InstallDesktopIntegration => {
                 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
                 self.install_linux_desktop_integration(cx);
@@ -680,7 +681,6 @@ impl GitCometView {
                         directories: false,
                         multiple: false,
                         prompt: Some("Select patch file".into()),
-                        directory: None,
                     });
                     cx.spawn(async move |cx| {
                         let result = rx.await;

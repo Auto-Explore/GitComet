@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn bottom_status_bar_zoom_button_zooms_this_window(cx: &mut gpui::TestAppContext) {
@@ -24,7 +25,7 @@ fn bottom_status_bar_zoom_button_zooms_this_window(cx: &mut gpui::TestAppContext
         "expected an icon-only zoom button at the default scale (width={default_button_width})"
     );
 
-    let open_zoom_menu = |cx: &mut gpui::VisualTestContext| {
+    let open_zoom_menu = |cx: &mut VisualTestContext| {
         let bounds = cx
             .debug_bounds("bottom_status_bar_zoom")
             .expect("zoom button bounds");
@@ -32,7 +33,7 @@ fn bottom_status_bar_zoom_button_zooms_this_window(cx: &mut gpui::TestAppContext
         draw_and_drain_test_window(cx);
         assert!(popover_is_open(cx, &view), "expected the zoom menu to open");
     };
-    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let click = |cx: &mut VisualTestContext, selector: &'static str| {
         let bounds = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("expected {selector} to be rendered"));
@@ -97,11 +98,11 @@ fn clearing_a_zoom_equal_to_the_default_rerenders_the_cached_footer(cx: &mut gpu
         let _ = window.draw(app);
     });
     let window_id = cx.update(|window, _| window.window_handle().window_id());
-    let renders = |cx: &mut gpui::VisualTestContext| {
+    let renders = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| view.read(app).bottom_status_bar.read(app).render_count)
     };
-    let set_zoom = |cx: &mut gpui::VisualTestContext, percent: Option<u32>| {
-        gpui::TestAppContext::update(cx, |app| {
+    let set_zoom = |cx: &mut VisualTestContext, percent: Option<u32>| {
+        cx.update_app(|app| {
             crate::app::set_window_ui_scale_percent(app, window_id, percent);
         });
         cx.update(|window, app| {
@@ -111,7 +112,7 @@ fn clearing_a_zoom_equal_to_the_default_rerenders_the_cached_footer(cx: &mut gpu
 
     set_zoom(cx, Some(125));
     // The default catches up with the window's zoom; the window keeps its own.
-    gpui::TestAppContext::update(cx, |app| {
+    cx.update_app(|app| {
         crate::ui_scale::set_default(app, 125);
         crate::app::apply_ui_scale_to_windows(app);
     });
@@ -121,7 +122,7 @@ fn clearing_a_zoom_equal_to_the_default_rerenders_the_cached_footer(cx: &mut gpu
         renders(cx) > before,
         "the footer must drop its percent label ({before} renders before)"
     );
-    gpui::TestAppContext::update(cx, |app| {
+    cx.update_app(|app| {
         crate::ui_scale::set_default(app, crate::ui_scale::DEFAULT_UI_SCALE_PERCENT);
     });
 }
@@ -153,7 +154,7 @@ fn ui_scale_commands_zoom_the_window_that_runs_them(cx: &mut gpui::TestAppContex
 /// The bottom bar only exists in full chrome, so every branding test needs an
 /// active repository before the bar is drawn at all.
 fn open_repo_for_bottom_status_bar_test(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: RepoId,
     workdir_suffix: &str,
@@ -201,7 +202,7 @@ fn bottom_status_bar_free_label_shares_the_pro_link_and_opens_editions_on_click(
     let bubble = cx.debug_bounds("tooltip_bubble").unwrap();
     assert_eq!(bubble.right(), link_bounds.right());
     assert!(bubble.bottom() < link_bounds.top());
-    assert_eq!(cx.opened_url(), None);
+    assert_eq!(cx.platform().opened_url(), None);
     assert!(!popover_is_open(cx, &view));
 
     cx.simulate_click(badge_center, Modifiers::default());
@@ -209,7 +210,7 @@ fn bottom_status_bar_free_label_shares_the_pro_link_and_opens_editions_on_click(
 
     assert!(cx.debug_bounds("tooltip_bubble").is_none());
     assert_eq!(
-        cx.opened_url(),
+        cx.platform().opened_url(),
         Some(crate::view::editions_url().unwrap().to_string())
     );
     assert!(
@@ -271,12 +272,12 @@ fn bottom_status_bar_pro_link_shows_benefits_and_thanks_on_hover(cx: &mut gpui::
     cx.simulate_mouse_move(empty_space, None, Modifiers::default());
     crate::view::test_support::wait_for_native_tooltip(cx);
     assert!(cx.debug_bounds("tooltip_bubble").is_none());
-    assert_eq!(cx.opened_url(), None);
+    assert_eq!(cx.platform().opened_url(), None);
 
     cx.simulate_click(link_bounds.center(), Modifiers::default());
     draw_and_drain_test_window(cx);
     assert_eq!(
-        cx.opened_url(),
+        cx.platform().opened_url(),
         Some(crate::view::editions_url().unwrap().to_string())
     );
 }
@@ -287,12 +288,12 @@ fn bottom_status_bar_pro_link_describes_the_benefits_and_accepts_enter(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
-    cx.update(|window, _| window.set_a11y_forced(true));
+    cx.simulate_accessibility_activation();
     open_repo_for_bottom_status_bar_test(cx, &view, RepoId(710), "bottom_status_pro_keyboard");
 
-    cx.update(|window, app| {
+    let link = cx.update(|window, _| {
         let (id, link) = window
-            .a11y_tree()
+            .last_a11y_tree_update()
             .unwrap()
             .nodes
             .iter()
@@ -304,16 +305,26 @@ fn bottom_status_bar_pro_link_describes_the_benefits_and_accepts_enter(
                 .unwrap()
                 .contains("Review and merge pull requests")
         );
-        window.perform_a11y_action(*id, gpui::AccessibleAction::Focus, None, app);
+        *id
     });
-    draw_and_drain_test_window(cx);
+    let link_is_focused = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.last_a11y_tree_update().unwrap().focus == link)
+    };
+    for _ in 0..100 {
+        if link_is_focused(cx) {
+            break;
+        }
+        cx.update(|window, app| window.focus_next(app));
+        draw_and_drain_test_window(cx);
+    }
+    assert!(link_is_focused(cx), "Tab must reach the Pro link");
     cx.simulate_keystrokes("enter");
     cx.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
     draw_and_drain_test_window(cx);
     assert_eq!(
-        cx.opened_url(),
+        cx.platform().opened_url(),
         Some(crate::view::editions_url().unwrap().to_string())
     );
 }
@@ -361,7 +372,7 @@ fn bottom_status_bar_branding_opens_discord_and_release_notes(cx: &mut gpui::Tes
     cx.simulate_click(discord_bounds.center(), Modifiers::default());
     draw_and_drain_test_window(cx);
     assert_eq!(
-        cx.opened_url(),
+        cx.platform().opened_url(),
         Some(crate::view::community_url().unwrap().to_string())
     );
 
@@ -371,7 +382,7 @@ fn bottom_status_bar_branding_opens_discord_and_release_notes(cx: &mut gpui::Tes
     cx.simulate_click(version_bounds.center(), Modifiers::default());
     draw_and_drain_test_window(cx);
     assert_eq!(
-        cx.opened_url(),
+        cx.platform().opened_url(),
         Some(crate::view::releases_url().unwrap().to_string())
     );
 
@@ -407,7 +418,7 @@ fn bottom_status_bar_brand_opens_the_website_and_shows_a_tooltip(cx: &mut gpui::
     draw_and_drain_test_window(cx);
 
     assert_eq!(
-        cx.opened_url(),
+        cx.platform().opened_url(),
         Some(crate::view::website_url().unwrap().to_string())
     );
     assert!(
@@ -577,7 +588,7 @@ fn history_horizontal_wheel_does_not_scroll_vertically(cx: &mut gpui::TestAppCon
             .offset()
     });
     cx.simulate_mouse_move(position, None, Modifiers::default());
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position,
         delta: ScrollDelta::Pixels(point(px(-120.0), px(0.0))),
         ..Default::default()
@@ -600,7 +611,7 @@ fn history_horizontal_wheel_does_not_scroll_vertically(cx: &mut gpui::TestAppCon
         "expected horizontal-only wheel scroll not to move history vertically"
     );
 
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position,
         delta: ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
         ..Default::default()
@@ -640,13 +651,13 @@ fn macos_ui_scale_uses_command_keys_instead_of_scroll(cx: &mut gpui::TestAppCont
     cx.update(|window, app| {
         app.clear_key_bindings();
         crate::app::install_app_shortcuts_for_test(app, Arc::new(TestBackend));
-        window.activate();
+        window.activate_window();
     });
     focus_detached_window_focus(cx);
     draw_and_drain_test_window(cx);
 
     let position = point(px(320.0), px(240.0));
-    let assert_scroll_keeps_scale = |cx: &mut gpui::VisualTestContext, percent| {
+    let assert_scroll_keeps_scale = |cx: &mut VisualTestContext, percent| {
         for (control, platform) in [(false, false), (true, false), (false, true), (true, true)] {
             for delta in [
                 ScrollDelta::Pixels(point(px(0.0), px(120.0))),
@@ -654,7 +665,7 @@ fn macos_ui_scale_uses_command_keys_instead_of_scroll(cx: &mut gpui::TestAppCont
                 ScrollDelta::Lines(point(0.0, 1.0)),
                 ScrollDelta::Lines(point(0.0, -1.0)),
             ] {
-                cx.simulate_event(ScrollWheelEvent {
+                cx.simulate_event(ScrollEvent {
                     position,
                     delta,
                     modifiers: Modifiers {
@@ -712,7 +723,7 @@ fn ui_scale_ctrl_scroll_wheel_changes_zoom(cx: &mut gpui::TestAppContext) {
 
     let position = point(px(320.0), px(240.0));
     cx.simulate_mouse_move(position, None, Modifiers::default());
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position,
         delta: ScrollDelta::Pixels(point(px(0.0), px(120.0))),
         modifiers: Modifiers {
@@ -729,7 +740,7 @@ fn ui_scale_ctrl_scroll_wheel_changes_zoom(cx: &mut gpui::TestAppContext) {
         "expected Ctrl/Cmd + wheel up to step the UI zoom to the next preset"
     );
 
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position,
         delta: ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
         modifiers: Modifiers {
@@ -757,8 +768,8 @@ fn ui_scale_smooth_ctrl_scroll_steps_once_per_40_px(cx: &mut gpui::TestAppContex
     draw_and_drain_test_window(cx);
 
     let position = point(px(320.0), px(240.0));
-    let wheel = |cx: &mut gpui::VisualTestContext, dy: f32, touch_phase| {
-        cx.simulate_event(ScrollWheelEvent {
+    let wheel = |cx: &mut VisualTestContext, dy: f32, touch_phase| {
+        cx.simulate_event(ScrollEvent {
             position,
             delta: ScrollDelta::Pixels(point(px(0.0), px(dy))),
             modifiers: Modifiers {
@@ -766,11 +777,11 @@ fn ui_scale_smooth_ctrl_scroll_steps_once_per_40_px(cx: &mut gpui::TestAppContex
                 ..Default::default()
             },
             touch_phase,
+            ..Default::default()
         });
         draw_and_drain_test_window(cx);
     };
-    let zoom =
-        |cx: &mut gpui::VisualTestContext| cx.update(|_, app| view.read(app).ui_scale_percent);
+    let zoom = |cx: &mut VisualTestContext| cx.update(|_, app| view.read(app).ui_scale_percent);
     wheel(cx, 15.0, gpui::TouchPhase::Moved);
     wheel(cx, 15.0, gpui::TouchPhase::Moved);
     assert_eq!(zoom(cx), 100, "30 px is short of a step");
@@ -943,7 +954,7 @@ fn ctrl_u_in_an_unstaged_diff_opens_discard_confirm_popover(cx: &mut gpui::TestA
     cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
     focus_diff_panel(cx, &view);
 
-    let is_discard_confirm = |cx: &mut gpui::VisualTestContext| {
+    let is_discard_confirm = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
             matches!(
@@ -1075,7 +1086,7 @@ fn file_history_picker_view<'a>(
     tweak: impl FnOnce(&mut RepoState),
 ) -> (
     gpui::Entity<super::super::GitCometView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
     RepoId,
 ) {
     use gitcomet_core::domain::{FileEntry, FileEntryKind, FileStatus, FileStatusKind};
@@ -1128,7 +1139,7 @@ fn file_history_picker_view<'a>(
 }
 
 fn picker_rows(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     query: &str,
 ) -> Vec<String> {
@@ -1143,7 +1154,7 @@ fn picker_rows(
 }
 
 fn open_file_picker(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: RepoId,
 ) {
@@ -1164,7 +1175,7 @@ fn open_file_picker(
 }
 
 fn picked_history_target(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<(RepoId, std::path::PathBuf)> {
     cx.update(|_window, app| {
@@ -1177,7 +1188,7 @@ fn picked_history_target(
 }
 
 fn type_in_picker(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     text: &str,
 ) {
@@ -1192,7 +1203,7 @@ fn type_in_picker(
 }
 
 fn picker_selected(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<usize> {
     cx.update(|_window, app| {
@@ -1574,7 +1585,7 @@ fn bottom_status_bar_edition_link_stays_whole_beside_filesystem_progress(
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     open_repo_for_bottom_status_bar_test(cx, &view, RepoId(712), "bottom_status_crowded");
-    let link_at = |cx: &mut gpui::VisualTestContext, density, font, size| {
+    let link_at = |cx: &mut VisualTestContext, density, font, size| {
         cx.simulate_resize(size);
         cx.update(|_, app| {
             gitcomet_ui_kit::globals::set(

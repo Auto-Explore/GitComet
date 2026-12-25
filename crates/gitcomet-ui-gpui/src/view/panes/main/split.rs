@@ -5,7 +5,7 @@ use crate::view::{
     stable_cached_fill_view,
 };
 use gpui::prelude::*;
-use gpui::{AnyElement, CursorStyle, MouseButton, MouseDownEvent, Pixels, div, px};
+use gpui::{AnyElement, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, div, px};
 
 const HISTORY_MIN_HEIGHT_PX: f32 = 120.0;
 const DIFF_MIN_HEIGHT_PX: f32 = 160.0;
@@ -24,8 +24,6 @@ struct SplitResize {
     start_y: Pixels,
     start_height: Pixels,
 }
-
-struct HistoryDiffSplitDrag;
 
 impl HistoryDiffSplit {
     pub(super) fn history_height(&self) -> Option<f32> {
@@ -148,7 +146,6 @@ impl MainPaneView {
         div()
             .id("main_split_divider")
             .debug_selector(|| "main_split_divider".to_string())
-            .group("main_split_divider")
             .h(px(DIVIDER_HEIGHT_PX))
             .w_full()
             .flex_none()
@@ -156,13 +153,11 @@ impl MainPaneView {
             .child(components::resize_grip(
                 theme,
                 scale,
-                "main_split_divider",
                 components::ResizeGripAxis::Horizontal,
                 self.split.resize.is_some(),
                 // The diff panel's edge: clearer than its own header rules.
                 Some(theme.colors.stroke.default),
             ))
-            .on_resize_drag(HistoryDiffSplitDrag)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, _window, cx| {
@@ -173,16 +168,17 @@ impl MainPaneView {
                     cx.notify();
                 }),
             )
-            .on_drag_move(cx.listener(
-                move |this, e: &gpui::DragMoveEvent<HistoryDiffSplitDrag>, _window, cx| {
+            .on_resize_move(
+                self.split.resize.is_some(),
+                cx.listener(move |this, e: &MouseMoveEvent, _window, cx| {
                     if this
                         .split
-                        .drag_to(e.event.position.y, history_on_top, available, scale)
+                        .drag_to(e.position.y, history_on_top, available, scale)
                     {
                         cx.notify();
                     }
-                },
-            ))
+                }),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _e, _window, cx| this.end_split_resize(cx)),

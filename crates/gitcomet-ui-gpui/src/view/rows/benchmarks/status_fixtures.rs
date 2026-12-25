@@ -62,7 +62,7 @@ fn apply_status_multi_selection_to_slice_bench(
         return;
     }
 
-    if modifiers.secondary() || modifiers.control || modifiers.platform {
+    if is_secondary(&modifiers) || modifiers.control || modifiers.platform {
         if let Some(ix) = selected.iter().position(|p| p == &clicked_path) {
             selected.remove(ix);
             if selected.is_empty() {
@@ -614,7 +614,6 @@ impl StatusTruncationRenderFixture {
     ) -> Self {
         let entries_per_section = entries_per_section.max(1);
         let mut cx = gpui::TestAppContext::single();
-        cx.skip_drawing();
         let window = cx.add_window(|_window, _cx| gpui::Empty);
 
         Self {

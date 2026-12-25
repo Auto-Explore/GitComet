@@ -2,13 +2,12 @@
 //! their Show button.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 const PUSH_FAILED: &str =
     "Push failed:\n\n    git push origin main\n\n     ! [rejected] main -> main (fetch first)";
 
-fn open_view(
-    cx: &mut gpui::TestAppContext,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+fn open_view(cx: &mut gpui::TestAppContext) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
@@ -17,22 +16,19 @@ fn open_view(
         // Escape for dialogs is bound with the text-input keys.
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
-        window.activate();
+        window.activate_window();
     });
     (view, cx)
 }
 
-fn report(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>, message: &str) {
+fn report(cx: &mut VisualTestContext, view: &Entity<GitCometView>, message: &str) {
     let report = ErrorReport::message(None, message);
     cx.update(|_, app| view.update(app, |this, cx| this.report_error(report, cx)));
     draw_and_drain_test_window(cx);
 }
 
 /// `(toast id, message, count)`, newest first.
-fn errors(
-    cx: &mut gpui::VisualTestContext,
-    view: &Entity<GitCometView>,
-) -> Vec<(u64, String, u32)> {
+fn errors(cx: &mut VisualTestContext, view: &Entity<GitCometView>) -> Vec<(u64, String, u32)> {
     cx.update(|_, app| {
         view.read(app)
             .toast_host
@@ -44,7 +40,7 @@ fn errors(
     })
 }
 
-fn popover(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) -> Option<PopoverKind> {
+fn popover(cx: &mut VisualTestContext, view: &Entity<GitCometView>) -> Option<PopoverKind> {
     cx.update(|_, app| {
         view.read(app)
             .popover_host
@@ -58,7 +54,7 @@ fn selector(name: impl Into<String>) -> &'static str {
     Box::leak(name.into().into_boxed_str())
 }
 
-fn click(cx: &mut gpui::VisualTestContext, name: impl Into<String>) {
+fn click(cx: &mut VisualTestContext, name: impl Into<String>) {
     let name = selector(name);
     let bounds = cx
         .debug_bounds(name)

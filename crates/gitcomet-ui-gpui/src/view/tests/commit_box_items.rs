@@ -1,7 +1,9 @@
 //! Extension controls in the commit box, and messages they put there.
+
 use super::*;
 use crate::view::extension_host;
 use gitcomet_extension_api::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -58,7 +60,7 @@ fn state(repos: Vec<RepoState>, active: u64) -> Arc<AppState> {
 fn open_window(
     cx: &mut gpui::TestAppContext,
     builds: Rc<Cell<usize>>,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let registry = Registry::build(vec![Box::new(Writer { builds })]).unwrap();
     cx.update(|app| extension_host::install(registry, app));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -81,15 +83,11 @@ fn open_window(
     (view, cx)
 }
 
-fn host(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> WindowHost {
+fn host(view: &Entity<GitCometView>, cx: &mut VisualTestContext) -> WindowHost {
     cx.update(|_, app| view.read(app).extension_window.as_ref().unwrap().host())
 }
 
-fn handle(
-    view: &Entity<GitCometView>,
-    id: u64,
-    cx: &mut gpui::VisualTestContext,
-) -> RepositoryHandle {
+fn handle(view: &Entity<GitCometView>, id: u64, cx: &mut VisualTestContext) -> RepositoryHandle {
     cx.update(|window, app| {
         let root = view.read(app);
         let repo = root
@@ -104,7 +102,7 @@ fn handle(
 
 fn input(
     view: &Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Entity<crate::view::commit_message_editor::CommitMessageEditor> {
     cx.update(|_, app| {
         view.read(app)
@@ -117,7 +115,7 @@ fn input(
 
 fn text(
     input: &Entity<crate::view::commit_message_editor::CommitMessageEditor>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> String {
     cx.update(|_, app| input.read(app).text(app))
 }

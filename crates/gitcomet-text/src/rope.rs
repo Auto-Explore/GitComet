@@ -30,7 +30,8 @@
 // the tree yet. They are covered by this module's own tests.
 #![allow(dead_code)]
 
-use gpui_sum_tree::{Bias, ContextLessSummary, Dimension, Dimensions, Item, SumTree};
+pub use gpui_sum_tree::Bias;
+use gpui_sum_tree::{ContextLessSummary, Dimension, Dimensions, Item, SumTree};
 use memchr::{memchr, memrchr};
 use std::fmt;
 use std::ops::{Add, AddAssign, Range};

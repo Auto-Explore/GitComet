@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 const REPO: RepoId = RepoId(731);
 type View = gpui::Entity<crate::view::GitCometView>;
@@ -33,7 +34,7 @@ fn status_repo() -> RepoState {
     repo
 }
 
-fn fixture(cx: &mut gpui::TestAppContext) -> (View, &mut gpui::VisualTestContext) {
+fn fixture(cx: &mut gpui::TestAppContext) -> (View, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
     apply_state(cx, &view, app_state_with_active_repo(status_repo()));
@@ -48,7 +49,7 @@ fn fixture(cx: &mut gpui::TestAppContext) -> (View, &mut gpui::VisualTestContext
     (view, cx)
 }
 
-fn click(cx: &mut gpui::VisualTestContext, selector: String, modifiers: gpui::Modifiers) {
+fn click(cx: &mut VisualTestContext, selector: String, modifiers: gpui::Modifiers) {
     let header = selector.ends_with("_header");
     let bounds = cx
         .debug_bounds(Box::leak(selector.into_boxed_str()))
@@ -71,7 +72,7 @@ fn click(cx: &mut gpui::VisualTestContext, selector: String, modifiers: gpui::Mo
 }
 
 fn click_row(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     section: StatusSection,
     ix: usize,
     modifiers: gpui::Modifiers,
@@ -83,11 +84,7 @@ fn click_row(
     );
 }
 
-fn selected(
-    cx: &mut gpui::VisualTestContext,
-    view: &View,
-    area: DiffArea,
-) -> Vec<std::path::PathBuf> {
+fn selected(cx: &mut VisualTestContext, view: &View, area: DiffArea) -> Vec<std::path::PathBuf> {
     cx.update(|_window, app| {
         view.read(app)
             .details_pane
@@ -97,7 +94,7 @@ fn selected(
     })
 }
 
-fn preview(cx: &mut gpui::VisualTestContext, view: &View) -> Option<DiffTarget> {
+fn preview(cx: &mut VisualTestContext, view: &View) -> Option<DiffTarget> {
     cx.update(|_window, app| {
         view.read(app).store.snapshot().repos[0]
             .diff_state
@@ -681,7 +678,7 @@ fn status_section_keys_step_through_files(cx: &mut gpui::TestAppContext) {
     click_row(cx, section, 0, gpui::Modifiers::default());
     wait_until_store_diff_target_path(cx, &view, Path::new("a.rs"));
     sync_store_snapshot(cx, &view);
-    let press = |cx: &mut gpui::VisualTestContext, keys: &str, path: &str| {
+    let press = |cx: &mut VisualTestContext, keys: &str, path: &str| {
         cx.simulate_keystrokes(keys);
         draw_and_drain_test_window(cx);
         wait_until_store_diff_target_path(cx, &view, Path::new(path));
@@ -702,7 +699,7 @@ fn status_section_keys_step_through_files(cx: &mut gpui::TestAppContext) {
 }
 
 fn discard_prompt(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &View,
 ) -> Option<(DiffArea, Option<std::path::PathBuf>)> {
     cx.update(|_window, app| {

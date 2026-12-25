@@ -328,7 +328,7 @@ impl gpui::RenderOnce for DiagramPreview {
 #[cfg(any(test, feature = "test-support"))]
 pub fn cached_tiles_for_tests(cx: &App) -> Vec<(u8, u32)> {
     let inner = cx
-        .try_read_global::<AppDiagramCache>()
+        .try_global::<AppDiagramCache>()
         .expect("AppDiagramCache global")
         .0
         .inner
@@ -345,7 +345,7 @@ pub fn cached_tiles_for_tests(cx: &App) -> Vec<(u8, u32)> {
 #[cfg(any(test, feature = "test-support"))]
 pub fn cached_diagnostics_for_tests(cx: &App) -> usize {
     let inner = cx
-        .try_read_global::<AppDiagramCache>()
+        .try_global::<AppDiagramCache>()
         .expect("AppDiagramCache global")
         .0
         .inner

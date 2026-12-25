@@ -13,6 +13,7 @@ use gitcomet_extension_api::{
 };
 use gitcomet_state::diff_session::{DiffStreamMsg, DiffViewId, StreamOwner};
 use gitcomet_state::model::DiffSelectionMode;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -57,7 +58,7 @@ struct Followed<'a> {
     holder: gpui::Entity<PaneHolder>,
     store: AppStore,
     view: gpui::Entity<GitCometView>,
-    cx: &'a mut gpui::VisualTestContext,
+    cx: &'a mut VisualTestContext,
     pane: DiffPane,
     list: FileList,
     events: Rc<RefCell<Vec<DiffPaneEvent>>>,
@@ -128,7 +129,7 @@ fn follow_with_options(cx: &mut gpui::TestAppContext, options: DiffPaneOptions) 
         mode: DiffSelectionMode::Stream,
     });
     let shown = pane.view();
-    let (holder, cx) = cx.add_window_view(move |_, _| PaneHolder(shown));
+    let (holder, cx) = cx.open_view(move |_, _| PaneHolder(shown));
     let mut followed = Followed {
         holder,
         _dir: dir,
@@ -1082,7 +1083,7 @@ fn a_view_kept_across_refresh_file_in_a_stacked_file_keeps_its_entity_and_focus(
         followed.decorated(FILES[0])
     });
     followed.cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         app.bind_keys([
             gpui::KeyBinding::new("left", crate::kit::Left, Some("TextInput")),
             gpui::KeyBinding::new("right", crate::kit::Right, Some("TextInput")),

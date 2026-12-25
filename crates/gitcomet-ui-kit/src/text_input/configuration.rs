@@ -1,6 +1,5 @@
 use super::state::*;
 use super::*;
-use palette::IntoColor as _;
 
 impl TextInput {
     /// A one-line field with default options and this placeholder.
@@ -95,10 +94,10 @@ impl TextInput {
         let mut style = TextInputStyle::from_theme(theme);
         if let Some(colors) = self.text_colors {
             let (text, placeholder) = colors(theme);
-            style.text = text.into_color();
-            style.placeholder = placeholder.into_color();
+            style.text = text.into();
+            style.placeholder = placeholder.into();
         } else if self.secondary_text {
-            style.text = theme.colors.foreground.secondary.into_color();
+            style.text = theme.colors.foreground.secondary.into();
         }
         let fonts = crate::bundled_fonts::FontGeneration::current();
         if self.style != style || self.layout.font_generation != fonts {

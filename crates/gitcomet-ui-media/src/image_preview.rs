@@ -366,7 +366,7 @@ impl Group {
     fn wheel_zoom(
         &mut self,
         index: usize,
-        event: &gpui::ScrollWheelEvent,
+        event: &gpui::ScrollEvent,
         pointer: Point<Pixels>,
         dpr: f64,
         cx: &mut gpui::Context<Self>,

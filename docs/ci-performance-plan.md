@@ -185,7 +185,7 @@ On the four-core runners the build keeps the cores busy: an average of 3.9 on Ub
 Intel needs 2.6 times the CPU time of macOS arm64 for the same build, 9,656 seconds against 3,746, so it is the lane to cut.
 
 - [ ] Build the GUI application step against the workspace step's libraries. See the feature mismatch below.
-- [ ] Remove the whole-`gpui-ce` build dependency of `gpui_ce_render` in the gpui-ce fork. See the duplicate builds below.
+- [x] Remove the whole-`gpui-ce` build dependency of `gpui_ce_render` in the gpui-ce fork. The official GPUI, which GitComet uses since December 2026, has no such dependency. See the duplicate builds below.
 - [ ] Decide whether the vendored crates' own tests run on every lane. Compiling `mermaid-rs-renderer`'s 335 tests took 91 CPU seconds on Ubuntu x64 and 216 to 421 on Intel. They run in under a second.
 - [ ] Cross-compile the Intel test binaries on an Apple Silicon runner only if Intel misses the 60-minute first milestone above. Intel would download those binaries and only run the tests.
 

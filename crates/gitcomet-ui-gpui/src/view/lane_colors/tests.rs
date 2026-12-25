@@ -101,10 +101,10 @@ fn checked_out_branches_stay_distinguishable_when_other_branches_fill_the_palett
             let lanes = indices.map(|index| lane_rgba(theme, index, tone));
             for (ix, a) in lanes.iter().enumerate() {
                 for b in &lanes[..ix] {
-                    let delta = (a.red - b.red)
+                    let delta = (a.r - b.r)
                         .abs()
-                        .max((a.green - b.green).abs())
-                        .max((a.blue - b.blue).abs());
+                        .max((a.g - b.g).abs())
+                        .max((a.b - b.b).abs());
                     let min = if tone == LaneTone::Full { 0.30 } else { 0.075 };
                     assert!(delta >= min, "{tone:?} {indices:?}: {a:?} and {b:?}");
                 }

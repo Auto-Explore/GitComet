@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 mod external_diff;
 mod side_panels;
@@ -15,7 +16,7 @@ fn mount_navigation(
     cx: &mut gpui::TestAppContext,
     indexed: bool,
     count: usize,
-) -> (NavigationFixture, &mut gpui::VisualTestContext) {
+) -> (NavigationFixture, &mut VisualTestContext) {
     let (index, commits) = super::refresh::indexed_fixture(count);
     // Most indexed destinations have no loaded text. Navigation must resolve
     // them against the projection, not stop at the end of this initial page.
@@ -47,7 +48,7 @@ fn mount_navigation(
         app.clear_key_bindings();
         crate::app::bind_app_keys_for_test(app);
         crate::app::bind_text_input_keys_for_test(app);
-        window.activate();
+        window.activate_window();
         let focus = history.read(app).history_panel_focus_handle.clone();
         window.focus(&focus, app);
         let _ = window.draw(app);
@@ -67,7 +68,7 @@ fn mount_navigation(
 
 impl NavigationFixture {
     // Measure rendered geometry independently of the navigation helper.
-    fn metrics(&self, cx: &mut gpui::VisualTestContext) -> (f64, f64, f64) {
+    fn metrics(&self, cx: &mut VisualTestContext) -> (f64, f64, f64) {
         cx.update(|_, app| {
             self.history.update(app, |history, _| {
                 if history.indexed.presentation.is_some() {
@@ -94,12 +95,12 @@ impl NavigationFixture {
         })
     }
 
-    fn page_rows(&self, cx: &mut gpui::VisualTestContext) -> usize {
+    fn page_rows(&self, cx: &mut VisualTestContext) -> usize {
         let (_, viewport, height) = self.metrics(cx);
         (viewport / height).floor().max(1.0) as usize
     }
 
-    fn resize_to_rows(&self, cx: &mut gpui::VisualTestContext, rows: f64) {
+    fn resize_to_rows(&self, cx: &mut VisualTestContext, rows: f64) {
         let (_, viewport, height) = self.metrics(cx);
         let size = cx.update(|window, _| window.window_bounds().get_bounds().size);
         cx.simulate_resize(gpui::size(
@@ -110,7 +111,7 @@ impl NavigationFixture {
         assert_eq!(self.page_rows(cx), rows.floor() as usize);
     }
 
-    fn assert_commit(&self, cx: &mut gpui::VisualTestContext, index: usize) {
+    fn assert_commit(&self, cx: &mut VisualTestContext, index: usize) {
         let expected = &self.commits[index].id;
         wait_for_store(cx, &self.root, "page destination selected", || {
             self.store.snapshot().repos[0]
@@ -133,7 +134,7 @@ impl NavigationFixture {
         });
     }
 
-    fn assert_visible(&self, cx: &mut gpui::VisualTestContext, row: usize) {
+    fn assert_visible(&self, cx: &mut VisualTestContext, row: usize) {
         let (position, viewport, height) = self.metrics(cx);
         let top = row as f64 * height;
         assert!(top >= position - 0.01, "destination above the viewport");
@@ -581,7 +582,7 @@ fn indexed_history_paging_at_a_boundary_keeps_the_selection(cx: &mut gpui::TestA
     paging_at_a_boundary_keeps_the_selection(cx, true);
 }
 
-fn prepare_commit_files(fixture: &NavigationFixture, cx: &mut gpui::VisualTestContext) {
+fn prepare_commit_files(fixture: &NavigationFixture, cx: &mut VisualTestContext) {
     use gitcomet_core::domain::{
         CommitDetails, CommitFileChange, Diff, FileDiffText, FileStatusKind,
     };
@@ -629,12 +630,12 @@ fn prepare_commit_files(fixture: &NavigationFixture, cx: &mut gpui::VisualTestCo
 }
 
 impl NavigationFixture {
-    fn open_diff_of(&self, cx: &mut gpui::VisualTestContext, index: usize) {
+    fn open_diff_of(&self, cx: &mut VisualTestContext, index: usize) {
         self.select_diff(cx, index);
         assert!(self.history_hidden(cx), "the diff takes the main pane");
     }
 
-    fn select_diff(&self, cx: &mut gpui::VisualTestContext, index: usize) {
+    fn select_diff(&self, cx: &mut VisualTestContext, index: usize) {
         let target = DiffTarget::commit(self.commits[index].id.clone(), PathBuf::from("a.rs"));
         self.store.dispatch(Msg::SelectDiff {
             repo_id: RepoId(1),
@@ -649,14 +650,14 @@ impl NavigationFixture {
         });
     }
 
-    fn history_hidden(&self, cx: &mut gpui::VisualTestContext) -> bool {
+    fn history_hidden(&self, cx: &mut VisualTestContext) -> bool {
         cx.update(|_, app| {
             self.root.read(app).main_pane.read(app).active_content(app)
                 == crate::view::panes::main::MainPaneContent::Diff
         })
     }
 
-    fn click(&self, cx: &mut gpui::VisualTestContext, selector: &'static str) {
+    fn click(&self, cx: &mut VisualTestContext, selector: &'static str) {
         let center = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} should render"))
@@ -665,7 +666,7 @@ impl NavigationFixture {
         sync_view_with_store(cx, &self.root);
     }
 
-    fn choose_panel_position(&self, cx: &mut gpui::VisualTestContext, selector: &'static str) {
+    fn choose_panel_position(&self, cx: &mut VisualTestContext, selector: &'static str) {
         self.click(cx, "diff_action_menu");
         self.click(cx, "context_menu_panel_position");
         self.click(cx, selector);
@@ -678,7 +679,7 @@ impl NavigationFixture {
             .clone()
     }
 
-    fn step_buttons(&self, cx: &mut gpui::VisualTestContext) -> (bool, bool) {
+    fn step_buttons(&self, cx: &mut VisualTestContext) -> (bool, bool) {
         sync_view_with_store(cx, &self.root);
         cx.update(|_, app| {
             self.root
@@ -689,7 +690,7 @@ impl NavigationFixture {
         })
     }
 
-    fn focus_diff(&self, cx: &mut gpui::VisualTestContext) {
+    fn focus_diff(&self, cx: &mut VisualTestContext) {
         cx.update(|window, app| {
             let focus = self.diff.read(app).diff_panel_focus_handle.clone();
             window.focus(&focus, app);
@@ -788,7 +789,7 @@ fn indexed_history_commit_arrows_dim_and_stop_at_either_end(cx: &mut gpui::TestA
 impl NavigationFixture {
     /// Waits for the store to reduce every key's message, then reads the
     /// selection it holds.
-    fn settled_selection(&self, cx: &mut gpui::VisualTestContext) -> Option<CommitId> {
+    fn settled_selection(&self, cx: &mut VisualTestContext) -> Option<CommitId> {
         self.store
             .barrier_for_test()
             .recv_timeout(Duration::from_secs(30))
@@ -804,7 +805,7 @@ impl NavigationFixture {
 fn commit_steps_need_the_selection_listed(cx: &mut gpui::TestAppContext, indexed: bool) {
     let (fixture, cx) = mount_navigation(cx, indexed, 6);
     let unlisted = CommitId("f".repeat(40).into());
-    let select_unlisted = |cx: &mut gpui::VisualTestContext| {
+    let select_unlisted = |cx: &mut VisualTestContext| {
         let mut state = (*fixture.store.snapshot()).clone();
         let history = &mut state.repos[0].history_state;
         history.selected_commit = Some(unlisted.clone());
@@ -982,7 +983,7 @@ fn installing_the_index_wakes_the_commit_arrows(cx: &mut gpui::TestAppContext) {
     state.repos[0].history_state.selected_commit = Some(commits[3].id.clone());
     store.replace_snapshot_for_test(Arc::new(state.clone()));
     set_history_view_state_for_tests(cx, &root, Arc::new(state.clone()));
-    let arrows = |cx: &mut gpui::VisualTestContext| {
+    let arrows = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             root.read(app)
                 .details_pane
@@ -1003,10 +1004,7 @@ fn installing_the_index_wakes_the_commit_arrows(cx: &mut gpui::TestAppContext) {
 }
 
 impl NavigationFixture {
-    fn content(
-        &self,
-        cx: &mut gpui::VisualTestContext,
-    ) -> crate::view::panes::main::MainPaneContent {
+    fn content(&self, cx: &mut VisualTestContext) -> crate::view::panes::main::MainPaneContent {
         cx.update(|_, app| self.root.read(app).main_pane.read(app).active_content(app))
     }
 
@@ -1071,7 +1069,7 @@ fn the_diff_panel_edges_are_clearer_than_its_header_rule(cx: &mut gpui::TestAppC
     let theme = cx.update(|_, app| AppTheme::current(app));
     let (edge, rule) = (theme.colors.stroke.default, theme.colors.stroke.subtle);
     assert_ne!(edge, rule, "the theme tells the two apart");
-    let drawn_as_edge = |cx: &mut gpui::VisualTestContext, divider: &'static str| {
+    let drawn_as_edge = |cx: &mut VisualTestContext, divider: &'static str| {
         painted_fills_inside(cx, divider)
             .iter()
             .any(|fill| color_close(*fill, edge))
@@ -1110,7 +1108,7 @@ enum MainStop {
 }
 
 impl NavigationFixture {
-    fn place_diff(&self, cx: &mut gpui::VisualTestContext, placement: DiffPlacement) {
+    fn place_diff(&self, cx: &mut VisualTestContext, placement: DiffPlacement) {
         cx.update(|_, app| {
             self.root
                 .update(app, |root, cx| root.set_diff_placement(placement, cx));
@@ -1118,13 +1116,13 @@ impl NavigationFixture {
         sync_view_with_store(cx, &self.root);
     }
 
-    fn open_split_on(&self, cx: &mut gpui::VisualTestContext, index: usize) -> DiffTarget {
+    fn open_split_on(&self, cx: &mut VisualTestContext, index: usize) -> DiffTarget {
         self.open_split_at(cx, index, DiffPlacement::SplitBelow)
     }
 
     fn open_split_at(
         &self,
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         index: usize,
         placement: DiffPlacement,
     ) -> DiffTarget {
@@ -1137,7 +1135,7 @@ impl NavigationFixture {
         self.shown_diff().expect("the diff is open")
     }
 
-    fn focus_stop(&self, cx: &mut gpui::VisualTestContext, stop: MainStop) {
+    fn focus_stop(&self, cx: &mut VisualTestContext, stop: MainStop) {
         cx.update(|window, app| {
             let focus = match stop {
                 MainStop::History => self.history.read(app).history_panel_focus_handle.clone(),
@@ -1149,7 +1147,7 @@ impl NavigationFixture {
         cx.run_until_parked();
     }
 
-    fn focused_stop(&self, cx: &mut gpui::VisualTestContext) -> MainStop {
+    fn focused_stop(&self, cx: &mut VisualTestContext) -> MainStop {
         cx.update(|window, app| {
             if self
                 .history
@@ -1173,7 +1171,7 @@ impl NavigationFixture {
 
     fn navigate(
         &self,
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         navigation: crate::view::review_navigation::ReviewNavigation,
     ) {
         cx.update(|window, app| {
@@ -1298,12 +1296,11 @@ fn the_working_tree_row_keeps_the_diff_in_the_split(cx: &mut gpui::TestAppContex
 fn search_opens_in_the_split_stop_holding_focus(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
     fixture.open_split_on(cx, 0);
-    let history_find = |cx: &mut gpui::VisualTestContext| {
+    let history_find = |cx: &mut VisualTestContext| {
         cx.update(|_, app| fixture.history.read(app).history_find_is_open())
     };
-    let diff_search = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_, app| fixture.diff.read(app).diff_search_active)
-    };
+    let diff_search =
+        |cx: &mut VisualTestContext| cx.update(|_, app| fixture.diff.read(app).diff_search_active);
 
     fixture.focus_stop(cx, MainStop::Diff);
     cx.simulate_keystrokes("secondary-f");
@@ -1317,11 +1314,7 @@ fn search_opens_in_the_split_stop_holding_focus(cx: &mut gpui::TestAppContext) {
 }
 
 impl NavigationFixture {
-    fn drawn(
-        &self,
-        cx: &mut gpui::VisualTestContext,
-        selector: &'static str,
-    ) -> Option<Bounds<Pixels>> {
+    fn drawn(&self, cx: &mut VisualTestContext, selector: &'static str) -> Option<Bounds<Pixels>> {
         sync_view_with_store(cx, &self.root);
         cx.debug_bounds(selector)
     }
@@ -1331,7 +1324,7 @@ impl NavigationFixture {
 /// drops the outline with its focus.
 fn focused_history_outlines_only_its_cursor_row(cx: &mut gpui::TestAppContext, indexed: bool) {
     let (fixture, cx) = mount_navigation(cx, indexed, 6);
-    let row = |cx: &mut gpui::VisualTestContext, selector| {
+    let row = |cx: &mut VisualTestContext, selector| {
         fixture
             .drawn(cx, selector)
             .unwrap_or_else(|| panic!("{selector} should render"))
@@ -1490,7 +1483,7 @@ fn indexed_outline_follows_the_cursor_onto_a_linked_worktree_row(cx: &mut gpui::
 fn the_diff_cog_opens_panel_position_and_escape_returns_to_the_diff(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
     fixture.open_diff_of(cx, 0);
-    let menu = |cx: &mut gpui::VisualTestContext| {
+    let menu = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let root = fixture.root.read(app);
             (
@@ -1640,7 +1633,7 @@ fn commit_steps_work_after_another_repository_was_shown(
 ) {
     let (fixture, cx) = mount_navigation(cx, indexed, 6);
     fixture.open_diff_of(cx, 0);
-    let activate = |cx: &mut gpui::VisualTestContext, repo: RepoId| {
+    let activate = |cx: &mut VisualTestContext, repo: RepoId| {
         let mut state = (*fixture.store.snapshot()).clone();
         if state.repos.len() == 1 {
             let mut other = state.repos[0].clone();
@@ -1691,7 +1684,7 @@ fn at_last_loaded_commit(
     cx: &mut gpui::TestAppContext,
 ) -> (
     NavigationFixture,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
     tempfile::TempDir,
     Arc<dyn GitRepository>,
 ) {
@@ -1877,7 +1870,7 @@ fn a_newer_commit_step_wins_while_the_next_page_loads(cx: &mut gpui::TestAppCont
     fixture.assert_commit(cx, 2);
 }
 
-fn wait_for_older_page(cx: &mut gpui::VisualTestContext, fixture: &NavigationFixture) {
+fn wait_for_older_page(cx: &mut VisualTestContext, fixture: &NavigationFixture) {
     wait_until(cx, "older commits available to navigation", |cx| {
         sync_view_with_store(cx, &fixture.root);
         cx.update(|_, app| {

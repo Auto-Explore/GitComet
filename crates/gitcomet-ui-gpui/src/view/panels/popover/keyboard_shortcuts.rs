@@ -448,7 +448,7 @@ fn rows(
 /// closes itself on one.
 fn is_toggle(keystroke: &gpui::Keystroke) -> bool {
     let mods = keystroke.modifiers;
-    mods.secondary()
+    is_secondary(&mods)
         && !mods.alt
         && !mods.function
         && mods.number_of_modifiers() == if mods.shift { 2 } else { 1 }

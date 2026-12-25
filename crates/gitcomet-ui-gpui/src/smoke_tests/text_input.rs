@@ -1,8 +1,9 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn text_input_focus_after_initial_draw_accepts_typed_input(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(TextInputHostView::new);
+    let (view, cx) = cx.open_view(TextInputHostView::new);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -25,7 +26,7 @@ fn text_input_focus_after_initial_draw_accepts_typed_input(cx: &mut gpui::TestAp
 
 #[gpui::test]
 fn text_input_supports_basic_clipboard_and_word_shortcuts(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(SmokeView::new);
+    let (view, cx) = cx.open_view(SmokeView::new);
 
     cx.update(|window, app| {
         app.bind_keys([
@@ -134,8 +135,8 @@ fn text_input_supports_basic_clipboard_and_word_shortcuts(cx: &mut gpui::TestApp
 
 #[gpui::test]
 fn text_input_cmd_backspace_and_cmd_delete_delete_to_the_line_edges(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(SmokeView::new);
-    let set_text = |cx: &mut gpui::VisualTestContext, text: &'static str| {
+    let (view, cx) = cx.open_view(SmokeView::new);
+    let set_text = |cx: &mut VisualTestContext, text: &'static str| {
         cx.update(|window, app| {
             let focus = view.update(app, |this, cx| this.input.read(cx).focus_handle());
             window.focus(&focus, app);
@@ -144,7 +145,7 @@ fn text_input_cmd_backspace_and_cmd_delete_delete_to_the_line_edges(cx: &mut gpu
             });
         });
     };
-    let text = |cx: &mut gpui::VisualTestContext| {
+    let text = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| view.read(app).input.read(app).text().to_string())
     };
 
@@ -202,7 +203,7 @@ fn text_input_cmd_backspace_and_cmd_delete_delete_to_the_line_edges(cx: &mut gpu
 
 #[gpui::test]
 fn text_input_cmd_backspace_joins_lines_at_the_start_of_a_row(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(TextInputCursorScrollView::new);
+    let (view, cx) = cx.open_view(TextInputCursorScrollView::new);
     cx.update(|window, app| {
         app.bind_keys([KeyBinding::new(
             "cmd-backspace",
@@ -217,7 +218,7 @@ fn text_input_cmd_backspace_joins_lines_at_the_start_of_a_row(cx: &mut gpui::Tes
         });
         let _ = window.draw(app);
     });
-    let text = |cx: &mut gpui::VisualTestContext| {
+    let text = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| view.read(app).input.read(app).text().to_string())
     };
 
@@ -237,7 +238,7 @@ fn text_input_cmd_backspace_joins_lines_at_the_start_of_a_row(cx: &mut gpui::Tes
 
 #[gpui::test]
 fn text_input_shift_backspace_deletes_like_backspace(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(SmokeView::new);
+    let (view, cx) = cx.open_view(SmokeView::new);
 
     cx.update(|window, app| {
         app.bind_keys([
@@ -277,7 +278,7 @@ fn text_input_shift_backspace_deletes_like_backspace(cx: &mut gpui::TestAppConte
 
 #[gpui::test]
 fn multiline_text_input_cursor_navigation_keeps_scroll_in_view(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(TextInputCursorScrollView::new);
+    let (view, cx) = cx.open_view(TextInputCursorScrollView::new);
 
     cx.update(|window, app| {
         app.bind_keys([
@@ -343,7 +344,7 @@ fn multiline_text_input_cursor_navigation_keeps_scroll_in_view(cx: &mut gpui::Te
 fn multiline_text_input_mousewheel_does_not_trigger_cursor_autoscroll(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (view, cx) = cx.add_window_view(TextInputCursorScrollView::new);
+    let (view, cx) = cx.open_view(TextInputCursorScrollView::new);
 
     cx.update(|window, app| {
         app.bind_keys([KeyBinding::new(
@@ -395,7 +396,7 @@ fn multiline_text_input_mousewheel_does_not_trigger_cursor_autoscroll(
         let _ = window.draw(app);
         view.read(app).scroll_handle.bounds()
     });
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position: surface_bounds.center(),
         delta: ScrollDelta::Pixels(gpui::point(px(0.0), px(-120.0))),
         ..Default::default()
@@ -425,7 +426,7 @@ fn multiline_text_input_mousewheel_does_not_trigger_cursor_autoscroll(
 
 #[gpui::test]
 fn text_input_right_click_context_menu_supports_copy(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(SmokeView::new);
+    let (view, cx) = cx.open_view(SmokeView::new);
 
     cx.update(|window, app| {
         let focus = view.update(app, |this, cx| this.input.read(cx).focus_handle());
@@ -539,7 +540,7 @@ fn text_input_right_click_context_menu_supports_copy(cx: &mut gpui::TestAppConte
 
 #[gpui::test]
 fn text_input_context_menu_does_not_resize_input_container(cx: &mut gpui::TestAppContext) {
-    let (_view, cx) = cx.add_window_view(TextInputHostView::new);
+    let (_view, cx) = cx.open_view(TextInputHostView::new);
 
     let before = cx
         .debug_bounds("smoke_input")
@@ -584,7 +585,7 @@ fn text_input_context_menu_does_not_resize_input_container(cx: &mut gpui::TestAp
 
 #[gpui::test]
 fn text_input_context_menu_grows_wider_with_ui_zoom(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(SmokeView::new);
+    let (view, cx) = cx.open_view(SmokeView::new);
 
     cx.update(|window, app| {
         let focus = view.update(app, |this, cx| this.input.read(cx).focus_handle());
@@ -636,7 +637,7 @@ fn text_input_context_menu_grows_wider_with_ui_zoom(cx: &mut gpui::TestAppContex
 
 #[gpui::test]
 fn text_input_supports_ctrl_z_undo(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(SmokeView::new);
+    let (view, cx) = cx.open_view(SmokeView::new);
 
     cx.update(|window, app| {
         app.bind_keys([
@@ -667,7 +668,7 @@ fn text_input_supports_ctrl_z_undo(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn text_input_double_click_selects_word(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(SmokeView::new);
+    let (view, cx) = cx.open_view(SmokeView::new);
 
     cx.update(|window, app| {
         let focus = view.update(app, |this, cx| this.input.read(cx).focus_handle());
@@ -720,9 +721,9 @@ fn multiline_input_with_text<'a>(
     text: &str,
 ) -> (
     gpui::Entity<TextInputCursorScrollView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
 ) {
-    let (view, cx) = cx.add_window_view(TextInputCursorScrollView::new);
+    let (view, cx) = cx.open_view(TextInputCursorScrollView::new);
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.input.update(cx, |input, cx| input.set_text(text, cx));
@@ -735,7 +736,7 @@ fn multiline_input_with_text<'a>(
 /// A window point over `word`. Points above and below the text resolve to
 /// its first and last line, so `word` has to sit on a line between them.
 fn point_inside(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<TextInputCursorScrollView>,
     word: &str,
 ) -> gpui::Point<Pixels> {
@@ -757,7 +758,7 @@ fn point_inside(
     })
 }
 
-fn press_left(cx: &mut gpui::VisualTestContext, position: gpui::Point<Pixels>, click_count: usize) {
+fn press_left(cx: &mut VisualTestContext, position: gpui::Point<Pixels>, click_count: usize) {
     cx.simulate_event(MouseDownEvent {
         position,
         modifiers: Modifiers::default(),
@@ -767,11 +768,7 @@ fn press_left(cx: &mut gpui::VisualTestContext, position: gpui::Point<Pixels>, c
     });
 }
 
-fn release_left(
-    cx: &mut gpui::VisualTestContext,
-    position: gpui::Point<Pixels>,
-    click_count: usize,
-) {
+fn release_left(cx: &mut VisualTestContext, position: gpui::Point<Pixels>, click_count: usize) {
     cx.simulate_event(MouseUpEvent {
         position,
         modifiers: Modifiers::default(),
@@ -782,7 +779,7 @@ fn release_left(
 
 /// Clicks `click_count` times at `position`, leaving the last press held.
 fn multi_click_and_hold(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     position: gpui::Point<Pixels>,
     click_count: usize,
 ) {
@@ -794,12 +791,12 @@ fn multi_click_and_hold(
     press_left(cx, position, click_count);
 }
 
-fn drag_to(cx: &mut gpui::VisualTestContext, position: gpui::Point<Pixels>) {
+fn drag_to(cx: &mut VisualTestContext, position: gpui::Point<Pixels>) {
     cx.simulate_mouse_move(position, Some(MouseButton::Left), Modifiers::default());
 }
 
 fn selected_text(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<TextInputCursorScrollView>,
 ) -> Option<String> {
     cx.update(|_window, app| view.read(app).input.read(app).selected_text())
@@ -880,7 +877,7 @@ fn text_input_triple_click_drag_extends_by_line(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn text_input_supports_shift_home_end_row_selection(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(SmokeView::new);
+    let (view, cx) = cx.open_view(SmokeView::new);
 
     cx.update(|window, app| {
         app.bind_keys([
@@ -917,7 +914,7 @@ fn text_input_supports_shift_home_end_row_selection(cx: &mut gpui::TestAppContex
 
 #[gpui::test]
 fn text_input_supports_shift_pageup_pagedown_selection(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(SmokeView::new);
+    let (view, cx) = cx.open_view(SmokeView::new);
 
     cx.update(|window, app| {
         app.bind_keys([
@@ -965,7 +962,7 @@ fn text_input_supports_shift_pageup_pagedown_selection(cx: &mut gpui::TestAppCon
 
 #[gpui::test]
 fn text_input_supports_up_down_with_sticky_column(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(SmokeView::new);
+    let (view, cx) = cx.open_view(SmokeView::new);
 
     cx.update(|window, app| {
         app.bind_keys([
@@ -1006,7 +1003,7 @@ fn text_input_supports_up_down_with_sticky_column(cx: &mut gpui::TestAppContext)
 
 #[gpui::test]
 fn text_input_select_up_and_down_extend_the_selection_by_a_line(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(SmokeView::new);
+    let (view, cx) = cx.open_view(SmokeView::new);
 
     cx.update(|window, app| {
         app.bind_keys([
@@ -1044,7 +1041,7 @@ fn text_input_select_up_and_down_extend_the_selection_by_a_line(cx: &mut gpui::T
 /// blurs the input it was meant to protect.
 #[gpui::test]
 fn text_input_context_menu_copy_keeps_focus_and_selection(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(SmokeView::new);
+    let (view, cx) = cx.open_view(SmokeView::new);
 
     cx.update(|window, app| {
         let focus = view.update(app, |this, cx| this.input.read(cx).focus_handle());
@@ -1126,7 +1123,7 @@ fn abs_scroll_y(raw: Pixels) -> Pixels {
     if raw < px(0.0) { -raw } else { raw }
 }
 
-fn open_text_input_context_menu(cx: &mut gpui::VisualTestContext, position: gpui::Point<Pixels>) {
+fn open_text_input_context_menu(cx: &mut VisualTestContext, position: gpui::Point<Pixels>) {
     cx.simulate_mouse_move(position, None, Modifiers::default());
     cx.simulate_event(MouseDownEvent {
         position,
@@ -1156,7 +1153,7 @@ struct TextInputCursorScrollView {
 
 impl TextInputCursorScrollView {
     fn new(window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> Self {
-        window.activate();
+        window.activate_window();
         let scroll_handle = ScrollHandle::new();
         let input = cx.new({
             let scroll_handle = scroll_handle.clone();
@@ -1223,7 +1220,7 @@ impl gpui::Render for TextInputCursorScrollView {
 
 impl TextInputHostView {
     fn new(window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> Self {
-        window.activate();
+        window.activate_window();
         let input = components::TextInput::single_line("Enter", cx);
 
         Self {

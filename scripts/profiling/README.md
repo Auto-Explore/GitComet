@@ -604,24 +604,20 @@ python3 scripts/profiling/live-ui.py report target/profiling/gpu/s1 target/profi
 
 ### Renderer defaults
 
-GPUI repaints only what changed on both Windows backends and on Linux WGPU,
-copies the retained frame to supported DX12 swapchains, and crops path targets;
-DX12 always presents in immediate mode. Nothing turns these off at run time and
-`gitcomet.exe` sets no renderer environment variables, so a comparison needs two
-builds (see the reference builds in `docs/gpu-performance-inventory.md`).
+GPUI draws the whole window for every frame. It uses Direct3D 11 on Windows, Metal
+on macOS, and Vulkan or OpenGL through wgpu on Linux. There is no renderer to
+choose, and `gitcomet.exe` sets no renderer environment variables, so a
+comparison needs two builds.
 
-The renderer preference is unchanged: **Automatic** tries DirectX 12 and falls
-back to DirectX 11; the saved DirectX 11 preference and an explicit
-`GPUI_WINDOWS_RENDERER` override still apply. Native DirectX 11 has partial
-redraw but no retained copy or cropped paths. Retained copy remains guarded by
-the actual target format, copy support and alpha mode. Unsupported scenes,
-target changes or retention budgets use a full redraw.
-
-Archived captures may record `GPUI_GPU_EXPERIMENTS`,
+Builds from before the move to the official GPUI used a fork that also had
+DirectX 12 and redrew only what changed. Only those builds read `GPUI_D3D_DEBUG`,
+which `measure-ui-responsiveness.ps1 -D3DValidation` sets; the official GPUI
+turns the Direct3D debug layer on in debug builds instead. Archived captures may
+record `GPUI_GPU_EXPERIMENTS`, `GPUI_WINDOWS_RENDERER`,
 `GPUI_WINDOWS_DX12_PRESENT_MODE` or `GITCOMET_GPU_GRAPH_QUADS`; nothing reads
 them any more.
 
-GPUI no longer carries in-process GPU timestamps, renderer capability records,
+GPUI carries no in-process GPU timestamps, renderer capability records,
 diagnostic ablations or native input hooks. Measure GPU work with samplers
 outside the app: PDH (below) and PresentMon on Windows, nvidia-smi on Linux and
 powermetrics on macOS.

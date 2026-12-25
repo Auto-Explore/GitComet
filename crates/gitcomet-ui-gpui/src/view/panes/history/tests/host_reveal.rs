@@ -1,5 +1,6 @@
 use super::*;
 use gitcomet_extension_api::Registry;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 use crate::view::test_support::{drain_store_worker, redraw};
 
@@ -9,7 +10,7 @@ fn history_of(
     cx: &mut gpui::TestAppContext,
     commits: usize,
     scope: LogScope,
-) -> (Entity<GitCometView>, AppStore, &mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, AppStore, &mut VisualTestContext) {
     // A window gets an extension host once some extension is installed.
     cx.update(|cx| {
         let registry = Registry::build(vec![Box::new(
@@ -20,8 +21,8 @@ fn history_of(
     });
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let commits = (0..commits)
         .map(|ix| commit(&format!("c{ix:03}"), &[], &format!("commit {ix:03}")))
         .collect::<Vec<_>>();
@@ -66,7 +67,7 @@ fn history_of(
     (view, store, cx)
 }
 
-fn reveal(view: &Entity<GitCometView>, commit: &str, cx: &mut gpui::VisualTestContext) {
+fn reveal(view: &Entity<GitCometView>, commit: &str, cx: &mut VisualTestContext) {
     let host = cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());
     let repository = cx
         .update(|_window, app| host.active_repository(app))

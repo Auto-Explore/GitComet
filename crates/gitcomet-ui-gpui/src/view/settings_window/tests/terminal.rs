@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn terminal_settings_sections_toggle_and_render_controls(cx: &mut gpui::TestAppContext) {
@@ -18,7 +19,7 @@ fn terminal_settings_sections_toggle_and_render_controls(cx: &mut gpui::TestAppC
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     let _ = settings_window.update(&mut settings_cx, |settings, _window, cx| {
         settings.select_category(SettingsCategory::Terminal, cx);

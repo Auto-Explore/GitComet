@@ -8,6 +8,7 @@ use gitcomet_extension_api::{
 };
 use gitcomet_extension_example::review::ReviewExtension;
 use gitcomet_state::model::BareModeConversionState;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn state(mode: RepositoryMode) -> Arc<AppState> {
     let mut state = view_state_with_active_ready_repo(RepoId(1));
@@ -38,7 +39,7 @@ fn preview() -> Arc<BareConversionPreview> {
 fn open(
     cx: &mut gpui::TestAppContext,
     registry: Registry,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, &mut VisualTestContext) {
     cx.update(|app| extension_host::install(registry, app));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let initial = state(RepositoryMode::Bare);
@@ -54,7 +55,7 @@ fn open(
     (view, cx)
 }
 
-fn replace(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext, state: Arc<AppState>) {
+fn replace(view: &Entity<GitCometView>, cx: &mut VisualTestContext, state: Arc<AppState>) {
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             view.store.replace_snapshot_for_test(state.clone());
@@ -434,38 +435,12 @@ fn extension_working_tree_command_refuses_bare_and_rechecks_before_deferred_call
     );
 }
 
-#[cfg(target_os = "linux")]
-fn capture_frame(
-    cx: &mut gpui::HeadlessAppContext,
-    handle: gpui::WindowHandle<GitCometView>,
-    path: &Path,
-) {
-    cx.run_until_parked();
-    cx.update_window(handle.into(), |_, window, app| {
-        window.refresh();
-        let _ = window.draw(app);
-    })
-    .unwrap();
-    cx.capture_screenshot(handle.into())
-        .unwrap()
-        .save(path)
-        .unwrap();
-}
-
 #[test]
 #[cfg(target_os = "linux")]
 #[ignore = "renders bare mode previews using the native text backend and a GPU"]
 fn bare_mode_visual_capture() {
-    let text_system = gpui_platform::current_platform(true).text_system();
-    let mut cx = gpui::HeadlessAppContext::with_platform(
-        text_system,
-        Arc::new(crate::assets::GitCometAssets::default()),
-        || {
-            Some(Box::new(
-                gpui_wgpu::WgpuHeadlessRenderer::new().expect("headless GPU renderer"),
-            ))
-        },
-    );
+    use crate::test_support::pictures;
+    let mut cx = pictures::app();
     cx.update(|app| {
         extension_host::install(
             Registry::build(vec![Box::new(ReviewExtension)]).unwrap(),
@@ -476,7 +451,7 @@ fn bare_mode_visual_capture() {
     let base = state(RepositoryMode::Bare);
     store.replace_snapshot_for_test(base.clone());
     let handle = cx
-        .open_window(gpui::size(px(820.0), px(700.0)), |window, app| {
+        .open_headless_window(gpui::size(px(820.0), px(700.0)), |window, app| {
             let view = app.new(|cx| GitCometView::new(store.clone(), events, None, window, cx));
             extension_host::window_opened(&view, app);
             view
@@ -508,18 +483,11 @@ fn bare_mode_visual_capture() {
                         view.notify_font_preferences_changed(cx);
                     })
                     .unwrap();
-                cx.run_until_parked();
-                cx.update_window(handle.into(), |_, window, app| {
-                    window.refresh();
-                    let _ = window.draw(app);
-                })
-                .unwrap();
-                cx.capture_screenshot(handle.into())
-                    .unwrap()
-                    .save(
-                        directory.join(format!("{}-{name}-{font_size}-chrome.png", density.key())),
-                    )
-                    .unwrap();
+                pictures::save(
+                    &mut cx,
+                    handle.into(),
+                    &directory.join(format!("{}-{name}-{font_size}-chrome.png", density.key())),
+                );
                 handle
                     .update(&mut cx, |view, window, cx| {
                         let mut next = (*base).clone();
@@ -540,19 +508,14 @@ fn bare_mode_visual_capture() {
                         });
                     })
                     .unwrap();
-                cx.run_until_parked();
-                cx.update_window(handle.into(), |_, window, app| {
-                    window.refresh();
-                    let _ = window.draw(app);
-                })
-                .unwrap();
-                cx.capture_screenshot(handle.into())
-                    .unwrap()
-                    .save(directory.join(format!(
+                pictures::save(
+                    &mut cx,
+                    handle.into(),
+                    &directory.join(format!(
                         "{}-{name}-{font_size}-confirmation.png",
                         density.key()
-                    )))
-                    .unwrap();
+                    )),
+                );
                 handle
                     .update(&mut cx, |view, _, cx| {
                         view.popover_host
@@ -598,16 +561,11 @@ fn bare_mode_visual_capture() {
                 });
             })
             .unwrap();
-        cx.run_until_parked();
-        cx.update_window(handle.into(), |_, window, app| {
-            window.refresh();
-            let _ = window.draw(app);
-        })
-        .unwrap();
-        cx.capture_screenshot(handle.into())
-            .unwrap()
-            .save(directory.join(format!("{name}.png")))
-            .unwrap();
+        pictures::save(
+            &mut cx,
+            handle.into(),
+            &directory.join(format!("{name}.png")),
+        );
     }
     handle
         .update(&mut cx, |view, _, cx| {
@@ -632,10 +590,12 @@ fn bare_mode_visual_capture() {
             view.notify_font_preferences_changed(cx);
         })
         .unwrap();
-    capture_frame(&mut cx, handle, &directory.join("badge-before-hover.png"));
-    let badge = cx
-        .debug_bounds(handle.into(), "repository_mode_badge")
-        .unwrap()
+    pictures::save(
+        &mut cx,
+        handle.into(),
+        &directory.join("badge-before-hover.png"),
+    );
+    let badge = pictures::bounds(&mut cx, handle.into(), "repository_mode_badge")
         .unwrap()
         .center();
     cx.update_window(handle.into(), |_, window, app| {
@@ -650,11 +610,8 @@ fn bare_mode_visual_capture() {
     .unwrap();
     cx.run_until_parked();
     cx.advance_clock(Duration::from_millis(500));
-    capture_frame(&mut cx, handle, &directory.join("badge-tooltip.png"));
-    let tooltip = cx
-        .debug_bounds(handle.into(), "tooltip_bubble")
-        .unwrap()
-        .unwrap();
+    pictures::save(&mut cx, handle.into(), &directory.join("badge-tooltip.png"));
+    let tooltip = pictures::bounds(&mut cx, handle.into(), "tooltip_bubble").unwrap();
     assert!(
         tooltip.left() >= px(0.0) && tooltip.right() <= px(820.0),
         "{tooltip:?}"
@@ -688,7 +645,7 @@ fn bare_mode_visual_capture() {
         );
     })
     .unwrap();
-    capture_frame(&mut cx, handle, &directory.join("badge-menu.png"));
+    pictures::save(&mut cx, handle.into(), &directory.join("badge-menu.png"));
     handle
         .update(&mut cx, |view, _, cx| {
             assert!(matches!(
@@ -713,29 +670,17 @@ fn bare_mode_visual_capture() {
             );
         })
         .unwrap();
-    cx.run_until_parked();
-    cx.update_window(handle.into(), |_, window, app| {
-        window.refresh();
-        let _ = window.draw(app);
-    })
-    .unwrap();
-    assert!(
-        cx.debug_bounds(handle.into(), "example_changes_actions")
-            .unwrap()
-            .is_some()
+    pictures::save(
+        &mut cx,
+        handle.into(),
+        &directory.join("extension-view.png"),
     );
-    assert!(
-        cx.debug_bounds(handle.into(), "example_changes_view")
-            .unwrap()
-            .is_some()
-    );
-    assert!(
-        cx.debug_bounds(handle.into(), "tracking_actions")
-            .unwrap()
-            .is_none()
-    );
-    cx.capture_screenshot(handle.into())
-        .unwrap()
-        .save(directory.join("extension-view.png"))
-        .unwrap();
+    for (selector, shown) in [
+        ("example_changes_actions", true),
+        ("example_changes_view", true),
+        ("tracking_actions", false),
+    ] {
+        let drawn = pictures::bounds(&mut cx, handle.into(), selector);
+        assert_eq!(drawn.is_some(), shown, "{selector}");
+    }
 }

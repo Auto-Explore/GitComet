@@ -2,8 +2,9 @@
 
 use super::*;
 use gitcomet_core::diff_engine::{DiffEngine, DiffEngineStatus};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
-fn difftastic_by_default(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) {
+fn difftastic_by_default(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.diff_renderer.update(cx, |pane, cx| {
@@ -169,7 +170,7 @@ fn difftastic_formatting_only_collapsed_split_diff_explains_text_changes_in_canv
 }
 
 fn close_viewer(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
 ) {
@@ -183,7 +184,7 @@ fn close_viewer(
 }
 
 /// Hands the pane the store's state once it has handled the close.
-fn publish_cleared_viewer(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) {
+fn publish_cleared_viewer(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) {
     crate::view::test_support::drain_store_worker(view, cx);
     let state = cx.update(|_window, app| view.read(app).store.snapshot());
     assert!(
@@ -291,7 +292,7 @@ fn closing_the_viewer_resets_its_override_without_rebuilding_the_file(
         });
     });
     let repo_id = gitcomet_state::model::RepoId(936);
-    let push = |cx: &mut gpui::VisualTestContext| {
+    let push = |cx: &mut VisualTestContext| {
         push_regular_diff_content_mode_state(
             cx,
             &view,

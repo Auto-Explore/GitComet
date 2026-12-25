@@ -7,7 +7,7 @@ struct TabGrouping(bool);
 gitcomet_ui_kit::global_state!(TabGrouping);
 
 pub(super) fn current_tab_grouping(cx: &App) -> Option<bool> {
-    cx.try_read_global::<TabGrouping>().map(|setting| setting.0)
+    cx.try_global::<TabGrouping>().map(|setting| setting.0)
 }
 
 pub(super) fn publish_tab_grouping(enabled: bool, cx: &mut App) {
@@ -1329,7 +1329,7 @@ impl GitCometView {
             }
             PreferenceChange::GroupWorktreeTabs => {
                 let enabled = cx
-                    .try_read_global::<TabGrouping>()
+                    .try_global::<TabGrouping>()
                     .expect("TabGrouping global")
                     .0;
                 self.update_ui_preferences(cx, move |preferences| {
@@ -1452,6 +1452,7 @@ impl GitCometView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gitcomet_ui_kit::test_support::TestWindows as _;
 
     #[test]
     fn published_appearance_persists_every_appearance_field() {
@@ -1531,7 +1532,7 @@ mod tests {
     fn a_header_minimum_is_measured_again_only_when_its_measure_changes(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (_view, cx) = cx.add_window_view(|_, _| Blank);
+        let (_view, cx) = cx.open_view(|_, _| Blank);
         cx.update(|window, app| {
             let mut minimum = HeaderMinimum::default();
             assert!(minimum.update(Some(measure(window, app)), window));

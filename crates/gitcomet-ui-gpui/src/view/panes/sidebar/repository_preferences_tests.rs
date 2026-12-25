@@ -5,6 +5,7 @@ use gitcomet_state::model::{
     RepositoryFileSort, RepositoryKey, RepositoryListKind, RepositoryPreferencesSnapshot,
     SharedRepositoryPreferences,
 };
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 fn wait_for_preferences(store: &AppStore, ready: impl Fn(&SharedRepositoryPreferences) -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -65,7 +66,7 @@ fn repository_lists_use_configured_defaults_until_an_explicit_sort_is_saved(
         prefs.pinned_items.contains("local:initialized")
     });
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let lists = [
         FileListId::CommitFiles,
         FileListId::RangeFiles,
@@ -182,7 +183,7 @@ fn remote_locator_broadcasts_expansions_and_keeps_them_after_later_updates(
     });
     wait_for_preferences(&store, |prefs| prefs.collapsed_items.len() == 4);
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             test_support::sync_store_snapshot(view, cx);
@@ -271,7 +272,7 @@ fn final_sort_selection_survives_an_unchanged_pane_snapshot(cx: &mut gpui::TestA
             == Some(&RepositoryFileSort::PathAscending)
     });
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     test_support::redraw_from_store(&view, cx);
 
     let lists = [
@@ -343,7 +344,7 @@ fn opening_waits_for_shared_folds_before_requesting_lazy_sidebar_sections(
     repo.sidebar_data_request = Default::default();
     store.replace_snapshot_for_test(state.clone());
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     cx.update(|_, app| view.update(app, |view, cx| view.set_sidebar_collapsed(false, cx)));
     test_support::drain_store_worker(&view, cx);
     let initial = store.snapshot().repos[0].sidebar_data_request;
@@ -554,8 +555,8 @@ fn hiding_a_remote_from_history_marks_its_sidebar_header(cx: &mut gpui::TestAppC
     let repo_id = state.repos[0].id;
     store.replace_snapshot_for_test(state);
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
-    let marker = |cx: &mut gpui::VisualTestContext| {
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let marker = |cx: &mut VisualTestContext| {
         test_support::redraw_from_store(&view, cx);
         let rows = cx.update(|_, app| {
             view.read(app)
@@ -672,7 +673,7 @@ fn section_folds_are_restored_saved_and_gate_lazy_loads(cx: &mut gpui::TestAppCo
     });
     wait_for_preferences(&store, |prefs| prefs.collapsed_items.len() == 2);
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     cx.update(|_, app| {
         view.update(app, |view, cx| {
@@ -684,7 +685,7 @@ fn section_folds_are_restored_saved_and_gate_lazy_loads(cx: &mut gpui::TestAppCo
     test_support::redraw(cx);
 
     // A section's header row, whether it is folded, and the stash rows shown.
-    let section = |cx: &mut gpui::VisualTestContext, key: &str| {
+    let section = |cx: &mut VisualTestContext, key: &str| {
         cx.update(|_, app| {
             pane.update(app, |pane, _| {
                 let presentation = pane.branch_sidebar_presentation_cached().unwrap();
@@ -708,7 +709,7 @@ fn section_folds_are_restored_saved_and_gate_lazy_loads(cx: &mut gpui::TestAppCo
             })
         })
     };
-    let click = |cx: &mut gpui::VisualTestContext, key: &str| {
+    let click = |cx: &mut VisualTestContext, key: &str| {
         let (ix, ..) = section(cx, key);
         let bounds = cx
             .debug_bounds(format!("sidebar_sticky_header_{ix}").leak())
@@ -802,7 +803,7 @@ fn locating_an_item_unfolds_the_section_that_hides_it(cx: &mut gpui::TestAppCont
     });
     wait_for_preferences(&store, |prefs| prefs.collapsed_items.len() == 2);
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     // The rail's Remote flyout shows the folded section; its locator is the
     // "Show current item" button.
@@ -823,7 +824,7 @@ fn locating_an_item_unfolds_the_section_that_hides_it(cx: &mut gpui::TestAppCont
     wait_for_preferences(&store, |prefs| prefs.collapsed_items == expected);
 
     // Which head-branch rows the expanded sidebar shows, local and remote.
-    let shown = |cx: &mut gpui::VisualTestContext| {
+    let shown = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             pane.update(app, |pane, _| {
                 let rows = pane.branch_sidebar_presentation_cached().unwrap().rows;
@@ -881,7 +882,7 @@ fn a_live_search_asks_for_a_folded_sections_data(cx: &mut gpui::TestAppContext) 
     });
     wait_for_preferences(&store, |prefs| prefs.collapsed_items.len() == 1);
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     cx.update(|_, app| {
         view.update(app, |view, cx| {
@@ -894,7 +895,7 @@ fn a_live_search_asks_for_a_folded_sections_data(cx: &mut gpui::TestAppContext) 
     let request = wait_for_sidebar_request(&store, &|request| request.submodules);
     assert!(!request.tags, "folded, the Tags section asks for nothing");
 
-    let search = |cx: &mut gpui::VisualTestContext, query: &str| {
+    let search = |cx: &mut VisualTestContext, query: &str| {
         cx.update(|_, app| {
             pane.update(app, |pane, cx| {
                 pane.set_extension_branch_search(query.into(), Default::default(), cx)

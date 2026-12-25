@@ -5,6 +5,7 @@ use super::super::{
 use super::*;
 use crate::view::test_support::{click_with, redraw};
 use gitcomet_state::session;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use gpui::size;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -20,6 +21,12 @@ fn windows(cx: &App) -> Vec<gpui::WindowHandle<RepositoryWindow>> {
         .into_iter()
         .filter_map(|window| window.downcast::<RepositoryWindow>())
         .collect()
+}
+
+/// The first window, once what was asked for has opened.
+fn opened_window(cx: &mut gpui::TestAppContext) -> gpui::WindowHandle<RepositoryWindow> {
+    cx.run_until_parked();
+    cx.update(|app| windows(app)[0])
 }
 
 fn fixture() -> (
@@ -59,7 +66,7 @@ fn returning_to_home_refreshes_closed_checkouts_after_a_drive_reconnects(
         gitcomet_state::store::AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
     let (main, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
     let home = cx.update(|_, app| main.read(app).home.clone());
-    let refresh = |cx: &mut gpui::VisualTestContext| {
+    let refresh = |cx: &mut VisualTestContext| {
         home.update(cx, |home, cx| {
             home.set_active(false, cx);
             home.pinned_repos = vec![target.workdir.clone()];
@@ -82,6 +89,8 @@ fn returning_to_home_refreshes_closed_checkouts_after_a_drive_reconnects(
 fn workspace_cogs_edit_a_closed_repository_while_settings_stays_open(
     cx: &mut gpui::TestAppContext,
 ) {
+    // The rows' texts fit the narrowest window at their real widths.
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (dir, _, target) = fixture();
     let missing = dir.path().join("missing");
     let (other, _, _) = fixture();
@@ -102,7 +111,7 @@ fn workspace_cogs_edit_a_closed_repository_while_settings_stays_open(
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .unwrap()
     });
-    let mut settings = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    let mut settings = VisualTestContext::from_window(*handle.deref(), cx);
     settings.simulate_resize(size(px(MIN_WIDTH), px(1400.)));
     settings.update(|window, app| {
         let _ = window.draw(app);
@@ -162,7 +171,7 @@ fn workspace_cogs_edit_a_closed_repository_while_settings_stays_open(
         settings.run_until_parked();
         cx.update(|app| assert_eq!(windows(app).len(), expected));
     }
-    let editor = cx.update(|app| windows(app)[0]);
+    let editor = opened_window(cx);
     editor
         .update(cx, |view, _, cx| {
             assert_eq!(view.target, target);
@@ -249,8 +258,8 @@ fn repository_windows_reuse_the_clone_and_guard_drafts(cx: &mut gpui::TestAppCon
         )
     };
     cx.update(|app| show(settings.clone(), linked.clone(), app));
-    let handle = cx.update(|app| windows(app)[0]);
-    let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    let handle = opened_window(cx);
+    let mut editor = VisualTestContext::from_window(*handle.deref(), cx);
     assert_eq!(editor.window_title(), Some(expected_title(&linked.workdir)));
     cx.update(|app| show(settings.clone(), target.clone(), app));
     assert_eq!(editor.window_title(), Some(expected_title(&target.workdir)));
@@ -262,16 +271,20 @@ fn repository_windows_reuse_the_clone_and_guard_drafts(cx: &mut gpui::TestAppCon
         })
         .unwrap();
     editor.run_until_parked();
+    cx.update(|app| show(settings.clone(), linked, app));
+    cx.run_until_parked();
     cx.update(|app| {
-        show(settings.clone(), linked, app);
         assert_eq!(windows(app).len(), 1);
         show(settings, other, app);
+    });
+    cx.run_until_parked();
+    cx.update(|app| {
         assert_eq!(windows(app).len(), 2);
         assert!(guard_quit(app));
     });
     cx.run_until_parked();
-    assert!(cx.has_pending_prompt());
-    cx.simulate_prompt_answer("Keep editing");
+    assert!(cx.platform().has_pending_prompt());
+    cx.platform().simulate_prompt_answer("Keep editing");
     editor.run_until_parked();
     assert_eq!(editor.window_title(), Some(expected_title(&target.workdir)));
     handle
@@ -282,7 +295,7 @@ fn repository_windows_reuse_the_clone_and_guard_drafts(cx: &mut gpui::TestAppCon
             view.request_close(false, window, cx);
         })
         .unwrap();
-    cx.simulate_prompt_answer("Discard");
+    cx.platform().simulate_prompt_answer("Discard");
     cx.run_until_parked();
     cx.update(|app| assert_eq!(windows(app).len(), 1));
 }
@@ -295,7 +308,7 @@ fn confirming_quit_protects_a_name_edited_after_the_terminal_prompt(cx: &mut gpu
     use gitcomet_core::filesystem::{Operation, Request};
     let (_dir, settings, target) = fixture();
     cx.update(|app| show(settings, target, app));
-    let editor = cx.update(|app| windows(app)[0]);
+    let editor = opened_window(cx);
     let (store, events) =
         gitcomet_state::store::AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
     let (main, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
@@ -332,8 +345,8 @@ fn confirming_quit_protects_a_name_edited_after_the_terminal_prompt(cx: &mut gpu
         });
     });
     cx.run_until_parked();
-    assert!(cx.has_pending_prompt());
-    cx.simulate_prompt_answer("Keep editing");
+    assert!(cx.platform().has_pending_prompt());
+    cx.platform().simulate_prompt_answer("Keep editing");
     cx.run_until_parked();
     assert!(
         cx.update(|_, app| close_deletes::record(app).is_none()),
@@ -350,7 +363,7 @@ fn confirming_quit_protects_a_name_edited_after_the_terminal_prompt(cx: &mut gpu
 fn temporarily_unavailable_checkout_keeps_the_draft_for_retry(cx: &mut gpui::TestAppContext) {
     let (dir, settings, target) = fixture();
     cx.update(|app| show(settings.clone(), target, app));
-    let handle = cx.update(|app| windows(app)[0]);
+    let handle = opened_window(cx);
     let git = dir.path().join(".git");
     let parked = dir.path().join("parked");
     std::fs::rename(&git, &parked).unwrap();
@@ -393,9 +406,9 @@ fn git_flow_is_a_searchable_repository_section_even_before_the_first_commit(
         crate::app::bind_text_input_keys_for_test(app);
         show(settings, target, app);
     });
-    let handle = cx.update(|app| windows(app)[0]);
-    let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
-    editor.update(|window, _| window.activate());
+    let handle = opened_window(cx);
+    let mut editor = VisualTestContext::from_window(*handle.deref(), cx);
+    editor.update(|window, _| window.activate_window());
     editor.simulate_resize(size(px(MIN_WIDTH), px(MIN_HEIGHT)));
     redraw(&mut editor);
     assert!(
@@ -437,9 +450,9 @@ fn repository_sidebar_search_filters_general_without_changing_the_draft(
         crate::app::bind_text_input_keys_for_test(app);
         show(settings, target, app);
     });
-    let handle = cx.update(|app| windows(app)[0]);
-    let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
-    editor.update(|window, _| window.activate());
+    let handle = opened_window(cx);
+    let mut editor = VisualTestContext::from_window(*handle.deref(), cx);
+    editor.update(|window, _| window.activate_window());
     editor.simulate_resize(super::super::settings_window_default_size_for_percent(100));
     redraw(&mut editor);
     let nav = editor.debug_bounds("settings_window_nav").unwrap();
@@ -501,9 +514,9 @@ fn repository_sidebar_search_filters_general_without_changing_the_draft(
 fn live_zoom_grows_a_narrow_repository_window_to_fit_the_sidebar(cx: &mut gpui::TestAppContext) {
     let (_dir, settings, target) = fixture();
     cx.update(|app| show(settings, target, app));
-    let handle = cx.update(|app| windows(app)[0]);
-    let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
-    editor.simulate_resize(size(px(MIN_WIDTH), px(MIN_HEIGHT)));
+    let handle = opened_window(cx);
+    let mut editor = VisualTestContext::from_window(*handle.deref(), cx);
+    editor.simulate_floating_resize(size(px(MIN_WIDTH), px(MIN_HEIGHT)));
     cx.update(|app| crate::app::set_window_ui_scale_percent(app, handle.window_id(), Some(200)));
     editor.run_until_parked();
     let expected = super::super::settings_window_min_size_for_percent(200);
@@ -528,8 +541,8 @@ fn narrow_repository_settings_reveal_the_full_name_and_path(cx: &mut gpui::TestA
     target.workdir = target.workdir.join("a-very-long-worktree-folder".repeat(4));
     let path = crate::view::path_display::home_relative_display(&target.workdir);
     cx.update(|app| show(settings, target, app));
-    let handle = cx.update(|app| windows(app)[0]);
-    let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    let handle = opened_window(cx);
+    let mut editor = VisualTestContext::from_window(*handle.deref(), cx);
     editor.simulate_resize(size(px(MIN_WIDTH), px(MIN_HEIGHT)));
     redraw(&mut editor);
     for (selector, expected) in [
@@ -552,8 +565,8 @@ fn narrow_repository_settings_reveal_the_full_name_and_path(cx: &mut gpui::TestA
 fn repository_settings_confirm_copies_in_the_name_field(cx: &mut gpui::TestAppContext) {
     let (_dir, settings, target) = fixture();
     cx.update(|app| show(settings, target, app));
-    let handle = cx.update(|app| windows(app)[0]);
-    let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    let handle = opened_window(cx);
+    let mut editor = VisualTestContext::from_window(*handle.deref(), cx);
     editor.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
     handle
         .update(&mut editor, |view, window, cx| {
@@ -581,8 +594,8 @@ fn repository_settings_confirm_copies_in_the_name_field(cx: &mut gpui::TestAppCo
 fn save_from_repository_window_updates_preferences_and_clears_draft(cx: &mut gpui::TestAppContext) {
     let (dir, settings, target) = fixture();
     cx.update(|app| show(settings.clone(), target, app));
-    let handle = cx.update(|app| windows(app)[0]);
-    let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    let handle = opened_window(cx);
+    let mut editor = VisualTestContext::from_window(*handle.deref(), cx);
     editor.simulate_resize(size(px(MIN_WIDTH), px(MIN_HEIGHT)));
     editor.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
     assert_eq!(

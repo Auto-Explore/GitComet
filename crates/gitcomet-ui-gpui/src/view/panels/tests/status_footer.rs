@@ -2,6 +2,7 @@ use super::*;
 use crate::view::rows::CommitFileSort;
 use gitcomet_core::domain::{FileStatus, FileStatusKind};
 use gitcomet_state::model::{Loadable, RepoId, RepoState};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn status_repo(repo_id: RepoId, entries: usize) -> RepoState {
     let mut repo = opening_repo_state(repo_id, Path::new("/tmp/status-footer"));
@@ -29,7 +30,7 @@ fn status_repo(repo_id: RepoId, entries: usize) -> RepoState {
 fn fixture(
     cx: &mut gpui::TestAppContext,
     repo: RepoState,
-) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let repo_id = repo.id;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
@@ -43,7 +44,7 @@ fn fixture(
 }
 
 fn configure(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     root: &gpui::Entity<GitCometView>,
     view: ChangeTrackingView,
     layout: FileListLayout,
@@ -70,7 +71,7 @@ fn configure(
 }
 
 fn assert_matches_previous_path(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     root: &gpui::Entity<GitCometView>,
 ) -> Option<(usize, usize)> {
     cx.update(|_window, app| {

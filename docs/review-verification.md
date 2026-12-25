@@ -42,7 +42,7 @@ for the current ownership rules.
 | C17 | [Branch lookup](../crates/gitcomet-git-gix/src/repo/remotes.rs) observes checkout, detached HEAD and reattachment on one handle. |
 | C18 | [Revision paths](../crates/gitcomet-git-gix/src/repo/diff/tests.rs) share tree traversal and preserve the distinction between an entry ID and object metadata when the object is missing. |
 | C19 | [Captured and streamed Git output](../crates/gitcomet-git-gix/src/util/tests.rs) round-trip a 4 MiB binary payload. [Child lifecycle tests](../crates/gitcomet-git-gix/src/util/process/lifecycle.rs) cover termination, cancellation, draining and error precedence. |
-| C20 | [Outbound transfers](../crates/gitcomet-ui-gpui/src/view/native_transfers/tests.rs) retire on drop or cancellation and retain clipboard ownership checks for Cut. |
+| C20 | [Cut files](../crates/gitcomet-ui-kit/src/clipboard.rs) keep their owner on the clipboard and read as plain files in other applications. GPUI runs drags to other applications itself. |
 
 ## Repeated work in the application
 

@@ -1,6 +1,7 @@
 //! Diff search: query entry, match navigation, background results.
 
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn active_search_switches_diagram_targets_to_source_on_f1_and_f4(cx: &mut gpui::TestAppContext) {
@@ -48,15 +49,15 @@ fn active_search_switches_diagram_targets_to_source_on_f1_and_f4(cx: &mut gpui::
     }
 }
 
-fn wait_for_diff_search_debounce(cx: &mut gpui::VisualTestContext) {
+fn wait_for_diff_search_debounce(cx: &mut VisualTestContext) {
     cx.run_until_parked();
-    cx.executor().advance_clock(Duration::from_millis(150));
+    cx.advance_clock(Duration::from_millis(150));
     cx.run_until_parked();
     draw_and_drain_test_window(cx);
 }
 
 fn focus_diff_search_input(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
 ) {
     cx.update(|window, app| {
@@ -116,8 +117,8 @@ fn history_author_filter_focuses_its_search_box_and_narrows_the_list(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+    let (view, cx) = cx.open_view(|window, cx| {
+        window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
 
@@ -372,8 +373,8 @@ fn diff_search_secondary_f_selects_existing_query(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn diff_search_input_accepts_spaces_without_staging_file(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+    let (view, cx) = cx.open_view(|window, cx| {
+        window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
 
@@ -421,8 +422,8 @@ fn diff_search_input_accepts_spaces_without_staging_file(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn diff_search_close_clears_query_and_input(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+    let (view, cx) = cx.open_view(|window, cx| {
+        window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
 
@@ -509,7 +510,7 @@ fn diff_search_document_survives_synchronous_recompute_until_close(cx: &mut gpui
     });
     draw_and_drain_test_window(cx);
 
-    let set_query = |cx: &mut gpui::VisualTestContext, query: &'static str| {
+    let set_query = |cx: &mut VisualTestContext, query: &'static str| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 this.diff_renderer.update(cx, |pane, cx| {
@@ -520,7 +521,7 @@ fn diff_search_document_survives_synchronous_recompute_until_close(cx: &mut gpui
         });
         draw_and_drain_test_window(cx);
     };
-    let document = |cx: &mut gpui::VisualTestContext| {
+    let document = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let pane = view.read(app).diff_renderer.read(app);
             assert!(!pane.diff_search_worker_running);
@@ -822,7 +823,7 @@ fn diff_search_overlay_does_not_reflow_action_bar_or_content(cx: &mut gpui::Test
 
 /// Opens diff search (`secondary-f`) over a two-hunk working tree diff.
 fn open_diff_search_on_two_hunk_diff(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: RepoId,
     name: &str,
@@ -838,7 +839,7 @@ fn open_diff_search_on_two_hunk_diff(
 
 /// A two-hunk working-tree diff shown with focus on the diff panel.
 fn mount_two_hunk_diff(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: RepoId,
     name: &str,
@@ -883,13 +884,13 @@ fn mount_two_hunk_diff(
 #[gpui::test]
 fn diff_header_search_icon_opens_and_closes_the_search(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+    let (view, cx) = cx.open_view(|window, cx| {
+        window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
     mount_two_hunk_diff(cx, &view, RepoId(70942), "diff_header_search_icon");
     cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
-    let search_state = |cx: &mut gpui::VisualTestContext| {
+    let search_state = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             let pane = view.read(app).diff_renderer.read(app);
             let input = pane.diff_search_input.read(app);
@@ -900,7 +901,7 @@ fn diff_header_search_icon_opens_and_closes_the_search(cx: &mut gpui::TestAppCon
             )
         })
     };
-    let click_icon = |cx: &mut gpui::VisualTestContext| {
+    let click_icon = |cx: &mut VisualTestContext| {
         let icon = cx
             .debug_bounds("diff_search_toggle")
             .expect("expected the search icon in the diff header");
@@ -923,7 +924,7 @@ fn diff_header_search_icon_opens_and_closes_the_search(cx: &mut gpui::TestAppCon
 }
 
 fn set_diff_search_text(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     text: &'static str,
 ) {
@@ -942,7 +943,7 @@ fn set_diff_search_text(
 }
 
 fn diff_search_match_state(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
 ) -> (usize, Option<usize>) {
     cx.update(|_window, app| {
@@ -1054,7 +1055,25 @@ fn diff_search_arrow_buttons_are_disabled_without_matches(cx: &mut gpui::TestApp
                 });
             });
         });
-        cx.simulate_click(bounds.center(), Modifiers::default());
+        // Both halves of the click in one update, as a frame between them would
+        // draw the arrows for the new matches.
+        cx.update(|window, app| {
+            let (button, position) = (gpui::MouseButton::Left, bounds.center());
+            let down = gpui::MouseDownEvent {
+                button,
+                position,
+                click_count: 1,
+                ..Default::default()
+            };
+            let up = gpui::MouseUpEvent {
+                button,
+                position,
+                click_count: 1,
+                ..Default::default()
+            };
+            window.dispatch_event(gpui::PlatformInput::MouseDown(down), app);
+            window.dispatch_event(gpui::PlatformInput::MouseUp(up), app);
+        });
         assert_eq!(
             diff_search_match_state(cx, &view),
             (2, None),
@@ -1066,8 +1085,8 @@ fn diff_search_arrow_buttons_are_disabled_without_matches(cx: &mut gpui::TestApp
 #[gpui::test]
 fn diff_search_shift_enter_inserts_a_newline(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+    let (view, cx) = cx.open_view(|window, cx| {
+        window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
     open_diff_search_on_two_hunk_diff(cx, &view, RepoId(70943), "diff_search_shift_enter");
@@ -1335,7 +1354,7 @@ fn diff_search_navigation_keys_follow_background_results(cx: &mut gpui::TestAppC
     });
     draw_and_drain_test_window(cx);
 
-    let set_pending_query = |cx: &mut gpui::VisualTestContext, query: &str| {
+    let set_pending_query = |cx: &mut VisualTestContext, query: &str| {
         let query = query.to_string();
         cx.update(|window, app| {
             view.update(app, |this, cx| {
@@ -1849,7 +1868,7 @@ fn commit_message_text_input_secondary_f_without_visible_diff_filters_details_fi
     apply_state(cx, &view, app_state_with_active_repo(repo));
     focus_commit_message_input(cx, &view);
     cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         crate::app::bind_app_keys_for_test(app);
         let _ = window.draw(app);
     });
@@ -2098,7 +2117,7 @@ fn diff_search_query_edit_keeps_previous_matches_until_the_worker_publishes(
     apply_state(cx, &view, app_state_with_active_repo(repo));
     focus_diff_search_input(cx, &view);
 
-    let schedule = |cx: &mut gpui::VisualTestContext, query: &'static str| {
+    let schedule = |cx: &mut VisualTestContext, query: &'static str| {
         cx.update(|_, app| {
             let pane = view.read(app).diff_renderer.clone();
             pane.update(app, |pane, cx| {

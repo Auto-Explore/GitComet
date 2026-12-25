@@ -1,6 +1,7 @@
 //! Staging and conflict shortcuts: space/Ctrl+S staging, conflict navigation.
 
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn semantic_conflict_navigation_handles_automatic_deltas_and_projection_rebuilds(
@@ -211,7 +212,7 @@ fn semantic_conflict_navigation_handles_automatic_deltas_and_projection_rebuilds
     // The bulk choice lands in the store, and this harness seeds the view's
     // state directly rather than wiring the store through to it, so assert
     // where the reducer actually writes.
-    let delta_selections = |cx: &mut gpui::VisualTestContext| {
+    let delta_selections = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let snapshot = view.read(app).store.snapshot();
             snapshot
@@ -670,7 +671,7 @@ fn ctrl_s_confirms_for_the_whole_ctrl_selected_set(cx: &mut gpui::TestAppContext
 
 /// The paths currently ctrl-selected in the unstaged list.
 fn ctrl_selected_unstaged_paths(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: RepoId,
 ) -> Vec<std::path::PathBuf> {
@@ -818,7 +819,7 @@ fn conflict_resolver_ignores_plain_file_step_keys(cx: &mut gpui::TestAppContext)
     );
     focus_diff_panel(cx, &view);
 
-    let target_path = |cx: &mut gpui::VisualTestContext| {
+    let target_path = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             view.read(app).store.snapshot().repos[0]
                 .diff_state
@@ -1156,7 +1157,7 @@ fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::Te
     let save_as = cx.debug_bounds("conflict_save_as").expect("Save As");
     cx.simulate_click(save_as.center(), Modifiers::default());
     cx.run_until_parked();
-    assert!(cx.did_prompt_for_new_path());
+    assert!(cx.platform().did_prompt_for_new_path());
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             assert!(pane.conflict_save_pending());
@@ -1165,7 +1166,8 @@ fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::Te
             assert!(pane.conflict_save_pending());
         });
     });
-    cx.simulate_new_path_selection(|_| Some(copy.clone()));
+    cx.platform()
+        .simulate_new_path_selection(|_| Some(copy.clone()));
     wait_for_conflict_save(cx, &view);
     assert_eq!(exit_code.load(Ordering::SeqCst), 2);
     assert_eq!(
@@ -1194,8 +1196,6 @@ fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::Te
 #[gpui::test]
 fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContext) {
     use crate::test_support::git;
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let workdir = crate::test_support::canonical_tempdir();
     let root = workdir.path();
     git(root, &["init", "-q", "-b", "main"]);
@@ -1241,8 +1241,13 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
 
     let repo_id = RepoId(70578);
     let commit_id = CommitId("abcdef0011223395".into());
-    let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
     for (path, checked_out) in cases {
+        let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+        // An app quits once, so each case runs in its own.
+        let mut app = cx.new_app();
+        let (view, cx) =
+            super::super::super::GitCometView::open_test_window(&mut app, store, events);
+        let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
         let filtered = path == "nested/secret.txt";
         let original = std::fs::read(root.join(path)).unwrap();
         let other = filtered.then(|| std::fs::read(root.join("secret.txt")).unwrap());
@@ -1293,7 +1298,8 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
                 diff_renderer.update(app, |pane, cx| pane.export_focused_save(cx));
             });
             let copy = root.join("export.txt");
-            cx.simulate_new_path_selection(|_| Some(copy.clone()));
+            cx.platform()
+                .simulate_new_path_selection(|_| Some(copy.clone()));
             wait_for_conflict_save(cx, &view);
             assert_eq!(std::fs::read_to_string(copy).unwrap(), checked_out);
             assert_eq!(std::fs::read(root.join(path)).unwrap(), original);
@@ -1307,6 +1313,7 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
             wait_for_conflict_save(cx, &view);
             assert_eq!(std::fs::read(root.join("secret.txt")).unwrap(), other);
         }
+        assert!(cx.has_quit(), "{path}: taking ours ends the mergetool");
         assert_eq!(
             exit_code.load(std::sync::atomic::Ordering::SeqCst),
             0,
@@ -1398,7 +1405,7 @@ fn markers_left_in_the_output_disable_the_bar_saves(cx: &mut gpui::TestAppContex
     draw_and_drain_test_window(cx);
     let raised = cx.update(|_window, app| diff_renderer.read(app).theme.colors.surface.raised);
     let disabled = cx.update(|_window, app| diff_renderer.read(app).theme.disabled_color(raised));
-    let fills = |cx: &mut gpui::VisualTestContext| {
+    let fills = |cx: &mut VisualTestContext| {
         gitcomet_ui_kit::test_support::painted_fills_inside(cx, "conflict_save_stage_frame")
     };
     let has = |fills: &[gpui::Rgba], color| {
@@ -1502,8 +1509,8 @@ fn keys_on_a_read_only_view_of_a_conflicted_file_act_on_that_view(cx: &mut gpui:
         repo
     };
     let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
-    let press = |cx: &mut gpui::VisualTestContext, chord: &str| -> bool {
-        let keystroke = gpui::Keystroke::parse(chord).expect("valid chord");
+    let press = |cx: &mut VisualTestContext, chord: &str| -> bool {
+        let keystroke = gitcomet_ui_kit::modifiers::parse_keystroke(chord).expect("valid chord");
         cx.update(|window, app| {
             diff_renderer.update(app, |pane, cx| {
                 pane.handle_diff_shortcut(&keystroke, window, cx)
@@ -1646,7 +1653,7 @@ fn repeated_stage_scans_share_work_and_reopening_the_repository_drops_the_reply(
     };
     apply_state(cx, &view, make_state());
     let completions = std::rc::Rc::new(std::cell::Cell::new(0));
-    let queue = |cx: &mut gpui::VisualTestContext, reopen_view: bool, reopen_store: bool| {
+    let queue = |cx: &mut VisualTestContext, reopen_view: bool, reopen_store: bool| {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
                 for _ in 0..2 {
@@ -1705,10 +1712,10 @@ fn escape_cancels_only_the_staging_scan_in_its_own_window(cx: &mut gpui::TestApp
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         GitCometView::new(store, events, None, window, cx)
     };
-    let (first, first_cx) = cx.add_window_view(open);
+    let (first, first_cx) = cx.open_view(open);
     apply_state(first_cx, &first, state.clone());
     let first_window = first_cx.update(|window, _| window.window_handle());
-    let (second, cx) = first_cx.add_window_view(open);
+    let (second, cx) = first_cx.open_view(open);
     apply_state(cx, &second, state);
     let queue = |owner: &gpui::Entity<GitCometView>, window: &mut Window, app: &mut gpui::App| {
         owner.update(app, |this, cx| {

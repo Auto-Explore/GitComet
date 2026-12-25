@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn with_submodules() -> AppState {
     let mut state = interleaved();
@@ -30,7 +31,7 @@ const TAB_SELECTORS: [&str; 7] = [
     "repo_tab_7",
 ];
 
-fn visible(cx: &mut gpui::VisualTestContext, expected: &[u64]) {
+fn visible(cx: &mut VisualTestContext, expected: &[u64]) {
     let mut tabs = TAB_SELECTORS
         .into_iter()
         .enumerate()
@@ -74,16 +75,19 @@ fn workspace_group_count_includes_attached_submodules_without_creating_extra_gro
     ]);
     let workspace = session::Workspace::new(paths.to_vec());
     let id = workspace.id;
-    let handle = cx.update(|app| {
+    cx.update(|app| {
         crate::app::install_app_shortcuts_for_test(app, backend);
         crate::workspaces::initialize_for_test(app, vec![workspace]);
         settings_window::open_settings_window_to_workspace(app, id);
+    });
+    cx.run_until_parked();
+    let handle = cx.update(|app| {
         app.windows()
             .into_iter()
             .find_map(|window| window.downcast::<settings_window::SettingsWindowView>())
             .unwrap()
     });
-    let mut settings = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    let mut settings = VisualTestContext::from_window(*handle.deref(), cx);
     settings.simulate_resize(gpui::size(px(960.), px(1640.)));
     settings.run_until_parked();
     test_support::redraw(&mut settings);
@@ -99,7 +103,7 @@ fn workspace_group_count_includes_attached_submodules_without_creating_extra_gro
 fn first_frame_with_motion(
     view: &Entity<GitCometView>,
     state: AppState,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) {
     cx.update(|_, app| {
         app.set_reduce_motion(false);
@@ -133,7 +137,7 @@ fn newly_attached_submodule_has_its_own_space_in_the_first_frame(cx: &mut gpui::
 }
 
 #[track_caller]
-fn assert_open_tabs(cx: &mut gpui::VisualTestContext, expected: &[u64]) {
+fn assert_open_tabs(cx: &mut VisualTestContext, expected: &[u64]) {
     use gitcomet_ui_kit::test_support::{color_close, painted_fills_inside};
     let chrome = cx.update(|_, app| AppTheme::current(app).colors.surface.chrome);
     let mut selected = Vec::new();
@@ -188,14 +192,16 @@ fn assert_open_tabs(cx: &mut gpui::VisualTestContext, expected: &[u64]) {
     cx.update(|window, _| {
         let scale = window.scale_factor();
         assert!(
-            !window.painted_quads().iter().any(|quad| {
-                let rect = quad.bounds.intersect(&quad.content_mask.bounds);
-                let top = px(rect.origin.y.0 / scale);
-                top >= bottom - px(8.)
-                    && top < bottom
-                    && rect.size.height.0 == 2. * scale
-                    && rect.size.width.0 > 90. * scale
-            }),
+            !gitcomet_ui_kit::test_support::painted_quads(window)
+                .iter()
+                .any(|quad| {
+                    let rect = quad.bounds.intersect(&quad.content_mask.bounds);
+                    let top = px(rect.origin.y.0 / scale);
+                    top >= bottom - px(8.)
+                        && top < bottom
+                        && rect.size.height.0 == 2. * scale
+                        && rect.size.width.0 > 90. * scale
+                }),
             "worktree and submodule tabs have a separate underline"
         );
     });
@@ -236,7 +242,7 @@ fn attached_tabs_fit_their_labels_and_share_edges_even_when_inactive(
 
     state.repos.retain(|repo| matches!(repo.id.0, 1 | 2 | 4));
     publish_tabs(&view, state.clone(), cx);
-    let edge = |cx: &mut gpui::VisualTestContext| {
+    let edge = |cx: &mut VisualTestContext| {
         cx.debug_bounds("repo_tab_4").unwrap().left()
             - cx.debug_bounds("repo_tab_1").unwrap().right()
     };
@@ -341,7 +347,7 @@ fn hiding_a_sibling_keeps_the_active_submodule_inside_the_outline_on_the_first_f
 fn right_clicking_another_submodule_keeps_the_active_worktree_open(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     cx.simulate_resize(gpui::size(px(1780.), px(840.)));
     store.replace_snapshot_for_test(Arc::new(with_submodules()));
     sync_view_snapshot(cx, &view);
@@ -378,7 +384,7 @@ fn shared_tab_fits_the_selected_name_and_resizes_all_members_together(
         run.font.weight = gpui::FontWeight::SEMIBOLD;
         window
             .text_system()
-            .shape_line(branch.into(), px(13.), &[run])
+            .shape_line(branch.into(), px(13.), &[run], None)
             .width
     });
     let mut bounds = None;
@@ -469,7 +475,7 @@ fn submodule_selection_stays_with_its_offscreen_parent_during_a_drag(
     test_support::redraw(cx);
     test_support::redraw(cx);
     let viewport = cx.update(|_, app| test_support::repo_tab_strip_viewport(view.read(app), app));
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: viewport.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(-viewport.size.width, px(0.))),
         ..Default::default()
@@ -720,7 +726,7 @@ fn attached_submodule_colors_follow_the_parent_worktree_until_selected(
 fn drag_moves_parent_subtrees_and_never_promotes_a_submodule(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     cx.simulate_resize(gpui::size(px(1780.), px(840.)));
     activate_with_reduced_motion(cx);
     store.replace_snapshot_for_test(Arc::new(with_submodules()));
@@ -768,7 +774,7 @@ fn drag_moves_parent_subtrees_and_never_promotes_a_submodule(cx: &mut gpui::Test
 fn close_group_lists_hidden_submodules_and_checks_each_checkout(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut state = with_submodules();
     state.active_repo = Some(RepoId(2));
     store.replace_snapshot_for_test(Arc::new(state.clone()));

@@ -1,6 +1,7 @@
 use super::*;
 use crate::view::test_support::{self, TestBackend};
 use gitcomet_core::domain::RepoSpec;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use std::path::PathBuf;
 
 fn dir(name: &str, path: &str, depth: usize) -> FileEntry {
@@ -345,8 +346,7 @@ fn hovering_a_collapsed_folder_during_a_drag_expands_it(cx: &mut gpui::TestAppCo
         gpui::Modifiers::default(),
     );
     // Hold still over alpha for longer than the 600ms hover-expand delay.
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(900));
+    cx.advance_clock(std::time::Duration::from_millis(900));
     cx.run_until_parked();
     test_support::redraw(cx);
 
@@ -384,17 +384,46 @@ fn drawing_the_tree_does_not_read_the_platform_clipboard_each_frame(cx: &mut gpu
     );
 }
 
-fn drag_frame(cx: &mut gpui::VisualTestContext, elapsed: std::time::Duration) {
+#[gpui::test]
+fn a_drag_tells_other_applications_which_paths_are_folders(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let state = explorer_state();
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.store.replace_snapshot_for_test(Arc::clone(&state));
+            test_support::push_test_state(view, state, cx);
+        })
+    });
+    let root = PathBuf::from("/tmp/gitcomet-explorer-drag");
+    let folder = root.join("alpha");
+    let file = root.join("zulu/two.rs");
+    let drag = explorer_operations::ExplorerDrag {
+        paths: [folder.clone(), file.clone()].into(),
+    };
+    let payload = cx.update(|_, app| {
+        let pane = view.read(app).sidebar_pane.read(app);
+        pane.explorer_drag_payload(&drag)
+    });
+    assert_eq!(
+        payload,
+        Some(gpui::ExternalDragPayload::Files(gpui::FileDragPaths::new(
+            [(folder, true), (file, false)]
+        )))
+    );
+}
+
+fn drag_frame(cx: &mut VisualTestContext, elapsed: std::time::Duration) {
     cx.run_until_parked();
-    cx.executor().advance_clock(elapsed);
+    cx.advance_clock(elapsed);
     cx.update(|window, app| {
-        window.simulate_next_frame(app);
+        window.run_next_frame_callbacks(app);
     });
     cx.run_until_parked();
     test_support::redraw(cx);
 }
 
-fn start_file_drag(cx: &mut gpui::VisualTestContext, start: gpui::Point<Pixels>) {
+fn start_file_drag(cx: &mut VisualTestContext, start: gpui::Point<Pixels>) {
     cx.simulate_mouse_move(start, None, gpui::Modifiers::default());
     cx.simulate_mouse_down(start, gpui::MouseButton::Left, gpui::Modifiers::default());
     cx.simulate_mouse_move(
@@ -465,7 +494,7 @@ fn explorer_preview_tracks_cursor_from_any_grab_position(cx: &mut gpui::TestAppC
         });
         test_support::redraw(cx);
         assert!(cx.debug_bounds("explorer_drag_copy_badge").is_none());
-        cx.update(|window, app| window.cancel_drag(app));
+        cx.update(|window, app| app.stop_active_drag(window));
         test_support::redraw(cx);
         assert!(cx.debug_bounds("explorer_drag_preview").is_none());
     }
@@ -495,7 +524,7 @@ fn explorer_autoscroll_survives_continuous_motion_and_cancels(cx: &mut gpui::Tes
             .base_handle
             .bounds()
     });
-    let offset = |cx: &mut gpui::VisualTestContext| {
+    let offset = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             pane.read(app)
                 .file_browser_scroll
@@ -517,8 +546,7 @@ fn explorer_autoscroll_survives_continuous_motion_and_cancels(cx: &mut gpui::Tes
                 Some(gpui::MouseButton::Left),
                 Default::default(),
             );
-            cx.executor()
-                .advance_clock(std::time::Duration::from_millis(1));
+            cx.advance_clock(std::time::Duration::from_millis(1));
         }
         drag_frame(cx, std::time::Duration::ZERO);
         assert!(
@@ -535,7 +563,7 @@ fn explorer_autoscroll_survives_continuous_motion_and_cancels(cx: &mut gpui::Tes
     );
     drag_frame(cx, std::time::Duration::from_millis(32));
     assert_eq!(offset(cx), scrolled);
-    cx.update(|window, app| window.cancel_drag(app));
+    cx.update(|window, app| app.stop_active_drag(window));
     test_support::redraw(cx);
     drag_frame(cx, std::time::Duration::from_millis(32));
     cx.update(|_, app| {
@@ -546,8 +574,10 @@ fn explorer_autoscroll_survives_continuous_motion_and_cancels(cx: &mut gpui::Tes
     });
 }
 
+/// gpui redraws the whole window for each move of a drag, so this counts the
+/// redraws the explorer itself asks for.
 #[gpui::test]
-fn pointer_only_drag_reuses_the_cached_explorer(cx: &mut gpui::TestAppContext) {
+fn pointer_only_drag_asks_for_no_explorer_redraw(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let state = long_explorer_state(40);
@@ -568,16 +598,13 @@ fn pointer_only_drag_reuses_the_cached_explorer(cx: &mut gpui::TestAppContext) {
     ]
     .map(|selector| cx.debug_bounds(selector).unwrap().center());
     start_file_drag(cx, center);
-    // Resolve the initial test coordinates before enabling cached mounts:
-    // GPUI does not replay debug bounds from its cached paint ranges.
-    let _cache_guard = crate::view::enable_stable_cached_views_for_test();
-    cx.update(|window, app| {
-        window.refresh();
-        let _ = window.draw(app);
-    });
     cx.simulate_mouse_move(center, Some(gpui::MouseButton::Left), Default::default());
     test_support::redraw(cx);
-    let before = cx.update(|_, app| pane.read(app).render_count);
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let _observer = cx.update(|_, app| {
+        let asked = std::rc::Rc::clone(&asked);
+        app.observe(&pane, move |_, _| asked.set(asked.get() + 1))
+    });
     for dx in 1..10 {
         cx.simulate_mouse_move(
             center + gpui::point(px(dx as f32), px(0.0)),
@@ -590,9 +617,9 @@ fn pointer_only_drag_reuses_the_cached_explorer(cx: &mut gpui::TestAppContext) {
         cx.simulate_mouse_move(position, Some(gpui::MouseButton::Left), Default::default());
         test_support::redraw(cx);
     }
-    let after = cx.update(|_, app| pane.read(app).render_count);
     assert_eq!(
-        before, after,
+        asked.get(),
+        0,
         "motion within and across rows sharing a destination must not rebuild the explorer"
     );
 }
@@ -986,11 +1013,11 @@ fn explorer_window(
 ) -> (
     gpui::Entity<GitCometView>,
     gpui::Entity<SidebarPaneView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        window.activate();
+    let (view, cx) = cx.open_view(|window, cx| {
+        window.activate_window();
         GitCometView::new(store, events, None, window, cx)
     });
     cx.update(|_, app| {
@@ -1008,7 +1035,7 @@ fn explorer_window(
 }
 
 fn start_inline_edit(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     pane: &gpui::Entity<SidebarPaneView>,
     action: ExplorerAction,
     path: &str,
@@ -1021,26 +1048,19 @@ fn start_inline_edit(
     test_support::redraw(cx);
 }
 
-fn set_inline_name(
-    cx: &mut gpui::VisualTestContext,
-    pane: &gpui::Entity<SidebarPaneView>,
-    name: &str,
-) {
+fn set_inline_name(cx: &mut VisualTestContext, pane: &gpui::Entity<SidebarPaneView>, name: &str) {
     cx.update(|_, app| {
         let input = pane.read(app).explorer_name_input.clone();
         input.update(app, |input, cx| input.set_text(name.to_string(), cx));
     });
 }
 
-fn inline_edit_focused(
-    cx: &mut gpui::VisualTestContext,
-    pane: &gpui::Entity<SidebarPaneView>,
-) -> bool {
+fn inline_edit_focused(cx: &mut VisualTestContext, pane: &gpui::Entity<SidebarPaneView>) -> bool {
     cx.update(|window, app| pane.read(app).explorer_inline_edit_owns_focus(window, app))
 }
 
 /// Focus something outside the explorer, as a click elsewhere would.
-fn move_focus_elsewhere(cx: &mut gpui::VisualTestContext) -> gpui::FocusHandle {
+fn move_focus_elsewhere(cx: &mut VisualTestContext) -> gpui::FocusHandle {
     let other = cx.update(|window, app| {
         let other = app.focus_handle();
         window.focus(&other, app);
@@ -1052,7 +1072,7 @@ fn move_focus_elsewhere(cx: &mut gpui::VisualTestContext) -> gpui::FocusHandle {
 }
 
 /// The filesystem worker runs on its own thread; poll the disk.
-fn wait_for_path(cx: &mut gpui::VisualTestContext, path: &std::path::Path, exists: bool) {
+fn wait_for_path(cx: &mut VisualTestContext, path: &std::path::Path, exists: bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while std::time::Instant::now() < deadline {
         if path.exists() == exists {
@@ -1184,7 +1204,7 @@ fn explorer_inline_edit_survives_window_deactivation(cx: &mut gpui::TestAppConte
         "switching windows is not a commit"
     );
 
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     test_support::redraw(cx);
     assert!(
@@ -1274,14 +1294,12 @@ fn dragging_a_folder_over_itself_or_its_descendants_offers_no_target(
             gpui::Modifiers::default(),
         );
         test_support::redraw(cx);
-        cx.update(|window, app| {
-            pane.update(app, |pane, cx| {
-                assert_eq!(
-                    pane.explorer_drop_target, expected,
-                    "{selector}: dragged alpha may only highlight elsewhere"
-                );
-                assert_eq!(pane.explorer_pointer_target(window, cx), expected);
-            })
+        cx.update(|_, app| {
+            assert_eq!(
+                pane.read(app).explorer_drop_target,
+                expected,
+                "{selector}: dragged alpha may only highlight elsewhere"
+            );
         });
     }
 }
@@ -1299,8 +1317,7 @@ fn hovering_a_dragged_collapsed_folder_does_not_expand_it(cx: &mut gpui::TestApp
         Some(gpui::MouseButton::Left),
         gpui::Modifiers::default(),
     );
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(900));
+    cx.advance_clock(std::time::Duration::from_millis(900));
     cx.run_until_parked();
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(

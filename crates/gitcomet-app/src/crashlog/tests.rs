@@ -10,7 +10,20 @@ fn ignores_gpui_window_notification_after_window_teardown() {
     ));
     assert!(!should_record_runtime_error(
         "gpui::window",
-        "  window not found\n"
+        "handling close for window WindowId(4294967297): window not found\n"
+    ));
+}
+
+#[test]
+fn ignores_a_locked_desktop_hiding_the_pointer() {
+    let target = "gpui_platform_windows::window";
+    assert!(!should_record_runtime_error(
+        target,
+        "unable to get cursor position: Access is denied. (0x80070005)"
+    ));
+    assert!(should_record_runtime_error(
+        target,
+        "unable to get cursor position: Invalid window handle. (0x80070578)"
     ));
 }
 
@@ -136,7 +149,10 @@ fn private_capture_child(calls: std::ffi::OsString, crash: fn() -> i32) -> ! {
 
 /// Runs `test` again as a child process, and returns the capture calls it
 /// made and the report the next launch offers.
-fn private_capture_run(test: &str) -> (Vec<String>, StartupCrashReport) {
+fn private_capture_run(
+    test: &str,
+    ended: fn(std::process::ExitStatus) -> bool,
+) -> (Vec<String>, StartupCrashReport) {
     let profile = tempdir().unwrap();
     let calls = profile.path().join("calls");
     let output = std::process::Command::new(std::env::current_exe().unwrap())
@@ -145,7 +161,7 @@ fn private_capture_run(test: &str) -> (Vec<String>, StartupCrashReport) {
         .env("GITCOMET_PROFILE_ROOT", profile.path())
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(101), "{output:?}");
+    assert!(ended(output.status), "{output:?}");
     let calls = std::fs::read_to_string(&calls)
         .unwrap()
         .lines()
@@ -155,6 +171,10 @@ fn private_capture_run(test: &str) -> (Vec<String>, StartupCrashReport) {
         calls,
         take_report(&profile_crash_dir(profile.path())).unwrap(),
     )
+}
+
+fn entry_panicked(status: std::process::ExitStatus) -> bool {
+    status.code() == Some(101)
 }
 
 /// The id after "observed " in a recorded call.
@@ -170,6 +190,7 @@ fn a_private_capture_is_told_the_panic_it_observed_when_it_is_confirmed() {
     }
     let (calls, crash) = private_capture_run(
         "crashlog::tests::a_private_capture_is_told_the_panic_it_observed_when_it_is_confirmed",
+        entry_panicked,
     );
     let id = crash.snapshot.panic_capture_id().unwrap();
     assert_eq!(calls.len(), 2, "{calls:?}");
@@ -185,6 +206,7 @@ fn a_crash_no_hook_saw_is_confirmed_with_nothing_observed() {
     }
     let (calls, crash) = private_capture_run(
         "crashlog::tests::a_crash_no_hook_saw_is_confirmed_with_nothing_observed",
+        entry_panicked,
     );
     let id = crash.snapshot.panic_capture_id().unwrap();
     assert_eq!(calls, [format!("confirmed {id} after none")]);
@@ -203,6 +225,7 @@ fn a_panic_re_raised_from_another_thread_is_confirmed_with_nothing_observed_here
     }
     let (calls, crash) = private_capture_run(
         "crashlog::tests::a_panic_re_raised_from_another_thread_is_confirmed_with_nothing_observed_here",
+        entry_panicked,
     );
     let id = crash.snapshot.panic_capture_id().unwrap();
     assert_eq!(calls.len(), 2, "{calls:?}");
@@ -220,6 +243,7 @@ fn a_crash_that_skipped_the_hook_is_told_the_panic_last_observed() {
     }
     let (calls, crash) = private_capture_run(
         "crashlog::tests::a_crash_that_skipped_the_hook_is_told_the_panic_last_observed",
+        entry_panicked,
     );
     let id = crash.snapshot.panic_capture_id().unwrap();
     assert_eq!(calls.len(), 2, "{calls:?}");
@@ -261,6 +285,79 @@ fn a_literal_panic_is_confirmed_and_uncorrelated_details_stay_local() {
     assert!(local.contains("last_observed_panic"));
     assert!(local.contains("literal callback panic"));
     assert!(local.contains("tests.rs#L"));
+}
+
+/// The operating system calls into the app, and a panic cannot unwind through
+/// its frames: the process aborts before anything could catch the panic.
+#[test]
+fn a_panic_that_leaves_a_native_callback_is_confirmed_before_the_abort() {
+    const CHILD: &str = "GITCOMET_NATIVE_CALLBACK_PANIC_TEST_CHILD";
+    extern "C" fn callback() {
+        panic!("inside a native callback");
+    }
+    if let Ok(contained) = std::env::var(CHILD) {
+        install();
+        begin_session().unwrap();
+        let _ = std::panic::catch_unwind(|| panic!("an earlier panic that was caught"));
+        if contained == "contained" {
+            let _ = gitcomet_core::panic::contain(|| callback());
+        } else {
+            callback();
+        }
+        unreachable!("the callback aborts");
+    }
+    for mode in ["plain", "contained"] {
+        let profile = tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "crashlog::tests::a_panic_that_leaves_a_native_callback_is_confirmed_before_the_abort",
+            ])
+            .env(CHILD, mode)
+            .env("GITCOMET_PROFILE_ROOT", profile.path())
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        let crash = session::recover(&profile_crash_dir(profile.path()), |_, _| {
+            panic!("confirmed panic needs no OS lookup")
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            crash.snapshot.reason(),
+            gitcomet_core::startup_exit::StartupExitReason::RustPanic
+        );
+        assert!(
+            crash.summary.contains("inside a native callback"),
+            "{mode}: {}",
+            crash.summary
+        );
+        let local = std::fs::read_to_string(&crash.crash_log_path).unwrap();
+        assert!(local.contains("Native callback"), "{mode}: {local}");
+        assert!(local.contains("tests.rs#L"), "{mode}: {local}");
+    }
+}
+
+#[test]
+fn a_private_capture_is_told_the_panic_that_left_a_native_callback() {
+    extern "C" fn callback() {
+        panic!("privately captured");
+    }
+    if let Some(calls) = std::env::var_os(PRIVATE_CAPTURE_CHILD) {
+        private_capture_child(calls, || {
+            callback();
+            0
+        });
+    }
+    let (calls, crash) = private_capture_run(
+        "crashlog::tests::a_private_capture_is_told_the_panic_that_left_a_native_callback",
+        |status| !status.success() && status.code() != Some(101),
+    );
+    let id = crash.snapshot.panic_capture_id().unwrap();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    let observed = observed_id(&calls[0]);
+    assert_eq!(calls[1], format!("confirmed {id} after {observed}"));
+    assert!(!crash.summary.contains("privately captured"));
 }
 
 #[cfg(unix)]

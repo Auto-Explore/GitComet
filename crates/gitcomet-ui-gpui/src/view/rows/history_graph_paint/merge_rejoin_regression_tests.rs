@@ -1,6 +1,7 @@
 use super::*;
 use gitcomet_core::domain::{Commit, CommitId};
 use gitcomet_core::history_perf::{self, Work};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use std::rc::Rc;
 
 mod selection_tests;
@@ -68,7 +69,7 @@ impl gpui::Render for GraphPaintView {
 #[gpui::test]
 fn a_worktree_circle_clears_the_committed_lane_pinned_behind_it(cx: &mut gpui::TestAppContext) {
     let theme = AppTheme::gitcomet_dark();
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     let committed = history_graph::lane_color(theme, 7);
     let worktree = history_graph::lane_color(theme, 2);
     assert_ne!(committed, worktree);
@@ -114,7 +115,7 @@ fn a_worktree_circle_clears_the_committed_lane_pinned_behind_it(cx: &mut gpui::T
                 let _ = window.draw(app);
                 let (_, center, _) = grid.row_ys(bounds);
                 (
-                    window.painted_quads(),
+                    gitcomet_ui_kit::test_support::painted_quads(window),
                     f32::from(edge) * device,
                     f32::from(center) * device,
                     f32::from(radius) * device,
@@ -126,8 +127,8 @@ fn a_worktree_circle_clears_the_committed_lane_pinned_behind_it(cx: &mut gpui::T
             for quad in quads.iter().filter(|q| {
                 q.corner_radii.top_left.0 == 0.0 && (q.bounds.center().x.0 - edge).abs() < 0.5
             }) {
-                if vertical_color(quad) == worktree.into() && exit == 1 {
-                    connector.extend(super::super::history_shapes::vertical_ink(quad));
+                if quad.background == worktree.into() && exit == 1 {
+                    connector.push(super::super::history_shapes::vertical_ink(quad));
                     continue;
                 }
                 assert_eq!(quad.background, committed.into());
@@ -205,7 +206,7 @@ fn a_lane_a_merge_hands_on_leaves_the_node_instead_of_a_stub(cx: &mut gpui::Test
         },
     ];
 
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     for shape in shapes {
         let name = shape.name;
         let theme = AppTheme::gitcomet_dark();
@@ -289,7 +290,7 @@ fn a_handed_on_lane_on_the_edge_line_leaves_the_straight_lane_beside_it(
         "column 2 joins the merge and carries on below it"
     );
 
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     // Columns from 1 on all land on the edge line.
     let (lanes, xs, curves) = paint_row(&view, cx, theme, &row, |grid| {
         grid.margin_x + grid.col_gap + grid.margin_right
@@ -327,7 +328,7 @@ fn crossings_leave_a_six_pixel_opening_without_covering_the_row_background(
     ];
     let theme = AppTheme::gitcomet_dark();
     let graph = history_graph::compute_graph(&commits, theme, [], None);
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     let (quads, xs, paths) = paint_row(&view, cx, theme, &graph[3], |_| px(200.0));
     assert_eq!(paths, 1);
     let runs = lane_intervals(&quads, xs[1]);
@@ -349,7 +350,7 @@ fn crossings_leave_a_six_pixel_opening_without_covering_the_row_background(
 fn matching_lanes_share_strokes_across_the_center_but_style_changes_do_not(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     let ink = gpui::rgb(0x67acbe);
     let other = gpui::rgb(0xabcdef);
     let quads = cx.update(|window, app| {
@@ -377,7 +378,7 @@ fn matching_lanes_share_strokes_across_the_center_but_style_changes_do_not(
             cx.notify();
         });
         let _ = window.draw(app);
-        window.painted_quads()
+        gitcomet_ui_kit::test_support::painted_quads(window)
     });
     assert_eq!(lane_intervals(&quads, 44.), [(0., 16.)]);
     assert_eq!(lane_intervals(&quads, 58.), [(0., 32.)]);
@@ -395,16 +396,13 @@ fn matching_lanes_share_strokes_across_the_center_but_style_changes_do_not(
     );
     for quad in quads {
         let changed = quad.bounds.center().x.0 == 156. && quad.bounds.top().0 == 16.;
-        assert_eq!(
-            vertical_color(&quad),
-            if changed { other } else { ink }.into()
-        );
+        assert_eq!(quad.background, if changed { other } else { ink }.into());
     }
 }
 
 #[gpui::test]
 fn clipping_a_dash_across_the_row_center_preserves_its_phase(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     for (scale, start, end) in [(1.0, 20., 26.), (1.25, 25., 32.)] {
         cx.update(|window, app| {
             window.set_scale_factor(scale);
@@ -423,7 +421,10 @@ fn clipping_a_dash_across_the_row_center_preserves_its_phase(cx: &mut gpui::Test
                 cx.notify();
             });
             let _ = window.draw(app);
-            let runs = lane_intervals(&window.painted_quads(), 32. * scale);
+            let runs = lane_intervals(
+                &gitcomet_ui_kit::test_support::painted_quads(window),
+                32. * scale,
+            );
             let device = |y| (f32::from(window.pixel_snap(px(y))) * scale).round();
             assert_eq!(
                 runs,
@@ -453,7 +454,7 @@ fn two_joins_cross_a_passing_lane_at_separate_heights(cx: &mut gpui::TestAppCont
     ];
     let theme = AppTheme::gitcomet_dark();
     let graph = history_graph::compute_graph(&commits, theme, [], None);
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     let (quads, xs, paths) = paint_row(&view, cx, theme, &graph[4], |_| px(200.0));
     assert_eq!(paths, 2);
     let runs = lane_intervals(&quads, xs[1]);
@@ -480,7 +481,7 @@ fn the_merge_stroke_keeps_the_parent_hue_and_one_tone_across_row_boundaries(
         &crate::view::lane_colors::TipColors::for_test(&[("merge", 4), ("feature", 6)]),
     );
     let theme = AppTheme::gitcomet_dark();
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     let col = usize::from(rows[1].node_col);
     assert_eq!(col, 1);
     let selected = selected_lane_at(&rows, &routes, 3, None).unwrap();
@@ -569,7 +570,7 @@ fn diff_stream_joins_the_existing_dev_lane_above_the_git_flow_commits(
     assert_eq!(target.to_col, rows[9].node_col);
     assert_eq!(rows[5].node_col, 5);
     let theme = AppTheme::gitcomet_dark();
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     for width in [px(168.0), px(260.0)] {
         let (_, _, bends) =
             paint_row_with(&view, cx, theme, &rows[5], (5, routes.row(5), None), |_| {
@@ -609,7 +610,7 @@ fn a_solid_merge_keeps_a_separate_line_beside_a_dashed_lane(cx: &mut gpui::TestA
         &Default::default(),
     );
     let theme = AppTheme::gitcomet_dark();
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     let (quads, xs, _) =
         paint_row_with(&view, cx, theme, &rows[2], (2, routes.row(2), None), |_| {
             px(200.0)
@@ -670,7 +671,7 @@ fn the_selected_curve_wins_when_several_joins_share_the_edge(cx: &mut gpui::Test
         &crate::view::lane_colors::TipColors::for_test(&[("near", 6), ("solid", 7), ("dashed", 6)]),
     );
     let theme = AppTheme::gitcomet_dark();
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     let base = &rows[5];
     assert_eq!(base.joins_in.len(), 4);
     assert!(!base.lanes_now[3].dotted());
@@ -717,7 +718,7 @@ fn thousands_of_joins_emit_only_the_visible_curves(cx: &mut gpui::TestAppContext
         from_node_cols: Default::default(),
     };
     let theme = AppTheme::gitcomet_dark();
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     for (width, visible) in [(34.0, 0), (104.0, 3), (398.0, 13)] {
         let (_, _, paths) = paint_row(&view, cx, theme, &row, |_| px(width));
         assert_eq!(paths, visible, "graph width {width}px");
@@ -726,7 +727,7 @@ fn thousands_of_joins_emit_only_the_visible_curves(cx: &mut gpui::TestAppContext
 
 fn paint_row(
     view: &gpui::Entity<GraphPaintView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     theme: AppTheme,
     row: &history_graph::GraphRow,
     width: impl FnOnce(GraphGrid) -> Pixels,
@@ -736,7 +737,7 @@ fn paint_row(
 
 fn paint_row_with(
     view: &gpui::Entity<GraphPaintView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     theme: AppTheme,
     row: &history_graph::GraphRow,
     selection: (usize, history_graph::RowLayout, Option<SelectedLane>),
@@ -747,7 +748,7 @@ fn paint_row_with(
 
 fn paint_connected_row(
     view: &gpui::Entity<GraphPaintView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     theme: AppTheme,
     row: &history_graph::GraphRow,
     (row_ix, layout, selected): (usize, history_graph::RowLayout, Option<SelectedLane>),
@@ -803,16 +804,9 @@ fn paint_connected_row(
             cx.notify();
         });
         let _ = window.draw(app);
-        (window.painted_quads(), xs)
+        (gitcomet_ui_kit::test_support::painted_quads(window), xs)
     });
     (quads, xs, history_perf::count(Work::PaintPath))
-}
-
-fn vertical_color(quad: &gpui::Quad) -> gpui::Background {
-    match quad.border_style {
-        gpui::BorderStyle::Dashed => quad.border_color,
-        gpui::BorderStyle::Solid => quad.background,
-    }
 }
 
 fn lane_intervals(lanes: &[gpui::Quad], x: f32) -> Vec<(f32, f32)> {
@@ -820,7 +814,7 @@ fn lane_intervals(lanes: &[gpui::Quad], x: f32) -> Vec<(f32, f32)> {
         .iter()
         .filter(|quad| quad.corner_radii.top_left.0 == 0.0)
         .filter(|quad| (quad.bounds.center().x.0 - x).abs() < 0.5)
-        .flat_map(super::super::history_shapes::vertical_ink)
+        .map(super::super::history_shapes::vertical_ink)
         .collect::<Vec<_>>();
     runs.sort_by(|a, b| a.0.total_cmp(&b.0));
     runs

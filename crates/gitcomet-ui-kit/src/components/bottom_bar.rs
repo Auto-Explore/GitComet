@@ -119,6 +119,7 @@ impl BarButton {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
     use gpui::px;
 
     struct Bar {
@@ -142,15 +143,14 @@ mod tests {
     #[gpui::test]
     fn the_rule_above_the_bar_is_the_quiet_one(cx: &mut gpui::TestAppContext) {
         let theme = AppTheme::gitcomet_dark();
-        let (_view, cx) = cx.add_window_view(|_, _| Bar { theme });
+        let (_view, cx) = cx.open_view(|_, _| Bar { theme });
         crate::test_support::redraw(cx);
         // A border-only quad is painted as clipped strips of one quad.
         let rules: Vec<gpui::Background> = cx.update(|window, _| {
-            window
-                .painted_quads()
+            crate::test_support::painted_quads(window)
                 .into_iter()
                 .filter(|quad| quad.border_widths.top.0 > 0.0)
-                .map(|quad| quad.border_color)
+                .map(|quad| quad.border_color.into())
                 .collect()
         });
         let quiet: gpui::Background = theme.colors.stroke.subtle.into();

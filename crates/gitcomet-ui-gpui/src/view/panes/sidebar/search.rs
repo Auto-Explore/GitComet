@@ -1026,6 +1026,7 @@ impl SidebarPaneView {
 mod tests {
     use super::*;
     use crate::view::test_support::{self, TestBackend};
+    use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
     #[gpui::test]
     fn search_excludes_a_section_superseded_by_a_decorator(cx: &mut gpui::TestAppContext) {
@@ -1165,8 +1166,8 @@ mod tests {
     #[gpui::test]
     fn sidebar_files_search_shares_options_and_clears_on_close(cx: &mut gpui::TestAppContext) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            window.activate();
+        let (view, cx) = cx.open_view(|window, cx| {
+            window.activate_window();
             GitCometView::new(store, events, None, window, cx)
         });
         let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
@@ -1274,8 +1275,8 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            window.activate();
+        let (view, cx) = cx.open_view(|window, cx| {
+            window.activate_window();
             GitCometView::new(store, events, None, window, cx)
         });
         let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
@@ -1594,11 +1595,11 @@ mod tests {
     ) -> (
         gpui::Entity<SidebarPaneView>,
         gpui::Entity<GitCometView>,
-        &mut gpui::VisualTestContext,
+        &mut VisualTestContext,
     ) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            window.activate();
+        let (view, cx) = cx.open_view(|window, cx| {
+            window.activate_window();
             GitCometView::new(store, events, None, window, cx)
         });
         let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
@@ -1615,7 +1616,7 @@ mod tests {
         (pane, view, cx)
     }
 
-    fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+    fn click(cx: &mut VisualTestContext, selector: &'static str) {
         let bounds = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("expected {selector}"));
@@ -1625,7 +1626,7 @@ mod tests {
 
     /// Whether the input has focus, and its text.
     fn input_state(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         input: &Entity<components::TextInput>,
     ) -> (bool, String) {
         cx.update(|window, app| {
@@ -1666,7 +1667,7 @@ mod tests {
     #[gpui::test]
     fn a_narrow_sidebar_search_closes_from_its_menu(cx: &mut gpui::TestAppContext) {
         let (pane, view, cx) = mount_sidebar(cx, super::super::long_list_tests::branch_fixture(2));
-        let set_width = |cx: &mut gpui::VisualTestContext, width: f32| {
+        let set_width = |cx: &mut VisualTestContext, width: f32| {
             cx.update(|_, app| {
                 view.update(app, |view, cx| {
                     test_support::set_sidebar_width_for_test(view, px(width), cx)
@@ -1848,7 +1849,7 @@ mod tests {
         click(cx, "sidebar_search_toggle");
         cx.simulate_keystrokes("t o p i c");
         test_support::redraw(cx);
-        let rows = |cx: &mut gpui::VisualTestContext| {
+        let rows = |cx: &mut VisualTestContext| {
             cx.update(|_, app| {
                 pane.update(app, |pane, _| {
                     pane.branch_sidebar_presentation_cached().unwrap()
@@ -1918,7 +1919,7 @@ mod tests {
         click(cx, "sidebar_search_toggle");
         cx.simulate_keystrokes("t o p i c f3");
         test_support::redraw(cx);
-        let assert_tag = |cx: &mut gpui::VisualTestContext, expected| {
+        let assert_tag = |cx: &mut VisualTestContext, expected| {
             let index = cx.update(|_, app| {
                 pane.update(app, |pane, cx| {
                     let list = pane.branch_sidebar_presentation_cached().unwrap();
@@ -1937,7 +1938,7 @@ mod tests {
             index
         };
         let original = assert_tag(cx, 0);
-        let update = |cx: &mut gpui::VisualTestContext, n| {
+        let update = |cx: &mut VisualTestContext, n| {
             cx.update(|_, app| {
                 view.update(app, |view, cx| {
                     let state = with_tags(n);
@@ -2223,7 +2224,7 @@ mod tests {
         click(cx, "file_browser_row_0");
         test_support::drain_store_worker(&view, cx);
         test_support::redraw_from_store(&view, cx);
-        let visible = |cx: &mut gpui::VisualTestContext| {
+        let visible = |cx: &mut VisualTestContext| {
             cx.update(|_, app| pane.read(app).file_browser_visible_rows(app).len())
         };
         assert_eq!(visible(cx), 3);
@@ -2290,13 +2291,13 @@ mod tests {
     ) {
         let (pane, view, cx) = mount_sidebar(cx, nested_files());
         click(cx, "sidebar_search_toggle");
-        let sync = |cx: &mut gpui::VisualTestContext| {
+        let sync = |cx: &mut VisualTestContext| {
             test_support::drain_store_worker(&view, cx);
             test_support::redraw_from_store(&view, cx);
         };
         cx.simulate_keystrokes("r s");
         sync(cx);
-        let paths = |cx: &mut gpui::VisualTestContext| {
+        let paths = |cx: &mut VisualTestContext| {
             cx.update(|_, app| {
                 let pane = pane.read(app);
                 assert!(

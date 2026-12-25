@@ -1,10 +1,11 @@
 use super::super::*;
 use super::support::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn show_confirmation(
     view: &Entity<GitCometView>,
     action: TerminalShutdownAction,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -25,7 +26,7 @@ fn show_confirmation(
     crate::test_support::refresh_and_draw(cx);
 }
 
-fn click_dialog_button(selector: &'static str, cx: &mut gpui::VisualTestContext) {
+fn click_dialog_button(selector: &'static str, cx: &mut VisualTestContext) {
     let button = cx.debug_bounds(selector).expect("terminal shutdown button");
     cx.simulate_click(button.center(), gpui::Modifiers::default());
     cx.run_until_parked();
@@ -126,7 +127,7 @@ fn terminal_shutdown_confirm_click_closes_the_window(cx: &mut gpui::TestAppConte
 
     click_dialog_button("terminal_shutdown_confirm", cx);
 
-    cx.cx.update(|app| assert!(app.windows().is_empty()));
+    cx.update_app(|app| assert!(app.windows().is_empty()));
 }
 
 #[gpui::test]

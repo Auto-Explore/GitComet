@@ -20,10 +20,14 @@ impl LinuxDisplay {
             #[cfg(target_os = "linux")]
             {
                 use gitcomet_base::platform::wslg;
-                match gpui::guess_compositor() {
-                    "X11" if wslg::x11() => return Self::WslgX11,
-                    "Wayland" if wslg::wayland() => return Self::WslgWayland,
-                    _ => {}
+                // GPUI connects to Wayland when its display is named, else to X11.
+                let environment = LinuxGuiEnvironment::detect();
+                if environment.has_wayland {
+                    if wslg::wayland() {
+                        return Self::WslgWayland;
+                    }
+                } else if environment.has_x11 && wslg::x11() {
+                    return Self::WslgX11;
                 }
             }
             Self::Desktop

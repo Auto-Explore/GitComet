@@ -1,9 +1,10 @@
 //! Collapsed diffs: hunk headers, context reveal, gaps, and reset rules.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn push_collapsed_diff_loading_fixture_state(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -46,7 +47,7 @@ fn push_collapsed_diff_loading_fixture_state(
 }
 
 fn assert_collapsed_diff_hunk_height(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     selector: &'static str,
     expected: gpui::Pixels,
 ) {
@@ -62,7 +63,7 @@ fn assert_collapsed_diff_hunk_height(
 }
 
 fn assert_collapsed_diff_loading_does_not_render_patch_rows(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &'static str,
@@ -206,7 +207,7 @@ fn collapsed_diff_cache_rebuild_snapshot(pane: &crate::view::panes::diff::DiffRe
 }
 
 fn assert_collapsed_hunk_header_hides_after_full_reveal(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -651,7 +652,7 @@ fn collapsed_diff_reveal_state_resets_when_diff_content_changes(cx: &mut gpui::T
 }
 
 fn assert_collapsed_diff_file_switch_resets_expanded_context(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,

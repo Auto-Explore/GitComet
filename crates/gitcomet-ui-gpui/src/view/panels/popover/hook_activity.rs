@@ -2,6 +2,7 @@ use super::dialog_size::DialogSize;
 use super::*;
 use crate::clipboard::CopySource;
 use crate::kit::interaction as controls;
+use gitcomet_ui_kit::paint_hook::on_paint_hitbox;
 use gitcomet_ui_terminal::{terminal_default_background, terminal_default_foreground};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -198,6 +199,29 @@ fn hook_status_label(hook: &gitcomet_state::model::GitHookRun) -> String {
     }
 }
 
+/// Opens a run once its row was clicked, rather than text selected in it.
+fn release_history_row(
+    this: &mut PopoverHost,
+    operation_id: GitOperationId,
+    hovered: bool,
+    event: &MouseUpEvent,
+    cx: &mut gpui::Context<PopoverHost>,
+) {
+    let completed = this
+        .hook_activity_text
+        .run_clicks
+        .get_mut(&operation_id)
+        .and_then(|click| click.release(hovered.then_some(&operation_id), event))
+        .is_some();
+    let prefix = format!("run_{}_", operation_id.0);
+    let selected_text = this.hook_activity_text.fields.iter().any(|(key, field)| {
+        key.starts_with(&prefix) && !field.input.read(cx).selected_range().is_empty()
+    });
+    if completed && event.click_count == 1 && !selected_text {
+        select_run(this, operation_id, cx);
+    }
+}
+
 fn history_row(
     this: &mut PopoverHost,
     operation: &GitHookOperation,
@@ -218,9 +242,7 @@ fn history_row(
     let timestamp = timestamp_label(this, operation.time);
     let selector = format!("hook_activity_run_{}", operation_id.0);
     let timestamp_selector = format!("hook_activity_run_timestamp_{}", operation_id.0);
-    let press_view = cx.entity();
-    let move_view = cx.entity();
-    let release_view = cx.entity();
+    let view = cx.entity();
 
     div()
         .id(("hook_activity_run", operation_id.0))
@@ -236,55 +258,49 @@ fn history_row(
         .items_center()
         .gap_2()
         .rounded(px(theme.radii.row))
-        .on_mouse_down_all(move |event, phase, hitbox, window, cx| {
-            if phase == gpui::DispatchPhase::Capture {
-                press_view.update(cx, |this, _| {
-                    this.hook_activity_text
-                        .run_clicks
-                        .entry(operation_id)
-                        .or_default()
-                        .press(hitbox.is_hovered(window).then_some(operation_id), event);
-                });
-            }
-        })
-        .on_mouse_move_all(move |event, phase, _, _, cx| {
-            if phase == gpui::DispatchPhase::Capture {
-                move_view.update(cx, |this, _| {
-                    if let Some(click) = this.hook_activity_text.run_clicks.get_mut(&operation_id) {
-                        click.moved(event);
-                    }
-                });
-            }
-        })
-        .on_mouse_up_all(move |event, phase, hitbox, window, cx| {
-            let hovered = hitbox.is_hovered(window);
-            if (phase == gpui::DispatchPhase::Capture && !hovered)
-                || (phase == gpui::DispatchPhase::Bubble && hovered)
-            {
-                release_view.update(cx, |this, cx| {
-                    let completed = this
-                        .hook_activity_text
-                        .run_clicks
-                        .get_mut(&operation_id)
-                        .and_then(|click| click.release(hovered.then_some(&operation_id), event))
-                        .is_some();
-                    let prefix = format!("run_{}_", operation_id.0);
-                    let selected_text =
-                        this.hook_activity_text.fields.iter().any(|(key, field)| {
-                            key.starts_with(&prefix)
-                                && !field.input.read(cx).selected_range().is_empty()
-                        });
-                    if completed && event.click_count == 1 && !selected_text {
-                        select_run(this, operation_id, cx);
-                    }
-                });
-            }
-        })
         .control_interaction(
             controls::InteractionStyle::new(theme),
             controls::InteractionState::default()
                 .selected(selected, theme.colors.interaction.selected_background),
         )
+        // Under the row's text, so a release reaches its selection first.
+        .child(on_paint_hitbox(move |hitbox, window, _| {
+            let (press_view, press_hitbox) = (view.clone(), hitbox.clone());
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase == gpui::DispatchPhase::Capture {
+                    let hovered = press_hitbox.is_hovered(window);
+                    press_view.update(cx, |this, _| {
+                        this.hook_activity_text
+                            .run_clicks
+                            .entry(operation_id)
+                            .or_default()
+                            .press(hovered.then_some(operation_id), event);
+                    });
+                }
+            });
+            let move_view = view.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture {
+                    move_view.update(cx, |this, _| {
+                        if let Some(click) =
+                            this.hook_activity_text.run_clicks.get_mut(&operation_id)
+                        {
+                            click.moved(event);
+                        }
+                    });
+                }
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                let hovered = hitbox.is_hovered(window);
+                if (phase == gpui::DispatchPhase::Capture && !hovered)
+                    || (phase == gpui::DispatchPhase::Bubble && hovered)
+                {
+                    view.update(cx, |this, cx| {
+                        release_history_row(this, operation_id, hovered, event, cx)
+                    });
+                }
+            });
+        }))
         .child(
             div()
                 .when(selected, |dot| {

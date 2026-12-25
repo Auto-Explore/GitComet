@@ -1,6 +1,7 @@
 //! Mermaid blocks embedded in the rendered markdown preview.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 /// Mermaid source for `nodes` boxes stacked downwards.
 fn flowchart_source(nodes: usize) -> String {
@@ -26,7 +27,7 @@ fn open_diagram_preview<'a>(
     source: &str,
 ) -> (
     gpui::Entity<super::super::super::GitCometView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
     RenderedPreviewFixture,
 ) {
     open_diagram_preview_with(cx, |_| {}, repo_id, name, source)
@@ -42,7 +43,7 @@ fn open_diagram_preview_with<'a>(
     source: &str,
 ) -> (
     gpui::Entity<super::super::super::GitCometView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
     RenderedPreviewFixture,
 ) {
     cx.update(setup);
@@ -90,7 +91,7 @@ fn ctrl_scroll_over_an_embedded_diagram_zooms_the_diagram_not_the_window(
     });
 
     cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: bounds.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(60.0))),
         modifiers: Modifiers {
@@ -114,7 +115,7 @@ fn ctrl_scroll_over_an_embedded_diagram_zooms_the_diagram_not_the_window(
     });
 
     // Outside the diagram only non-macOS windows zoom on scroll.
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: point(px(5.0), px(5.0)),
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(60.0))),
         modifiers: Modifiers {
@@ -138,14 +139,14 @@ fn ctrl_scroll_over_an_embedded_diagram_zooms_the_diagram_not_the_window(
     fixture.cleanup();
 }
 
-fn viewport_height(cx: &mut gpui::VisualTestContext) -> f32 {
+fn viewport_height(cx: &mut VisualTestContext) -> f32 {
     f32::from(cx.debug_bounds("diagram_viewport").unwrap().size.height)
 }
 
 /// The height the document reserves for the block before drawing it matches
 /// the block once drawn.
 fn assert_estimate_matches_drawn_block(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     source: &str,
 ) {
@@ -190,7 +191,7 @@ fn a_tall_embedded_diagram_shows_in_full_and_its_bar_collapses_it(cx: &mut gpui:
     );
 
     // Zooming pans inside the block; its height stays.
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: viewport.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(60.0))),
         modifiers: Modifiers {
@@ -253,7 +254,7 @@ fn a_full_height_diagram_rasterizes_only_the_tiles_on_screen(cx: &mut gpui::Test
     let viewport = cx.debug_bounds("diagram_viewport").unwrap();
     let dpr = cx.update(|window, _| window.scale_factor());
     let tile = 512.0 / dpr;
-    let rows = |cx: &mut gpui::VisualTestContext| {
+    let rows = |cx: &mut VisualTestContext| {
         let mut rows: Vec<u32> = cx.update(|_, app| {
             crate::view::diagram_preview::cached_tiles_for_tests(app)
                 .into_iter()
@@ -284,7 +285,7 @@ fn a_full_height_diagram_rasterizes_only_the_tiles_on_screen(cx: &mut gpui::Test
     // The viewport runs past the window, so its center is off screen.
     let on_diagram = viewport.origin + point(px(100.0), px(100.0));
     cx.simulate_mouse_move(on_diagram, None, Modifiers::default());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: on_diagram,
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-1500.0))),
         ..Default::default()
@@ -318,7 +319,7 @@ fn collapsing_a_diagram_scrolled_past_its_top_keeps_it_in_view(cx: &mut gpui::Te
         .unwrap();
     let on_diagram = cx.debug_bounds("diagram_viewport").unwrap().center();
     cx.simulate_mouse_move(on_diagram, None, Modifiers::default());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: on_diagram,
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-250.0))),
         ..Default::default()
@@ -344,13 +345,13 @@ fn collapsing_a_diagram_scrolled_past_its_top_keeps_it_in_view(cx: &mut gpui::Te
 }
 
 /// Wheel the document (not a diagram) by `dy` pixels, then draw.
-fn scroll_document(cx: &mut gpui::VisualTestContext, dy: f32) {
+fn scroll_document(cx: &mut VisualTestContext, dy: f32) {
     let heading = cx
         .debug_bounds("markdown_preview_text_box_0")
         .unwrap()
         .center();
     cx.simulate_mouse_move(heading, None, Modifiers::default());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: heading,
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(dy))),
         ..Default::default()
@@ -548,7 +549,7 @@ fn open_diagram_preview_without_drawing_diagram<'a>(
     source: &str,
 ) -> (
     gpui::Entity<super::super::super::GitCometView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
     RenderedPreviewFixture,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -670,7 +671,7 @@ fn a_failed_diagram_is_sized_as_its_error_and_source(cx: &mut gpui::TestAppConte
         (document, view.theme, view.ui_scale_percent)
     });
     let blocks = crate::view::markdown_preview::markdown_document_blocks(&document);
-    let estimate = |cx: &mut gpui::VisualTestContext, block: usize| {
+    let estimate = |cx: &mut VisualTestContext, block: usize| {
         cx.update(|_, app| {
             crate::view::rows::markdown_block_estimate_for_tests(
                 &document, block, theme, percent, app,

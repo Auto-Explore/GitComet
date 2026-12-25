@@ -3,6 +3,7 @@ use crate::test_support::painted_control_quads as paint;
 use crate::view::caches::history_worktree_chips_by_head;
 use crate::view::test_support::{assert_active_badge, right_click_menu};
 use gitcomet_core::domain::{Worktree, WorktreeDirtySummary};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn worktree(path: impl Into<PathBuf>, head: Option<&str>, branch: Option<&str>) -> Worktree {
     Worktree {
@@ -164,7 +165,7 @@ fn other_worktrees_are_grouped_by_the_commit_they_have_checked_out() {
 }
 
 struct Mounted<'a> {
-    cx: &'a mut gpui::VisualTestContext,
+    cx: &'a mut VisualTestContext,
     view: Entity<GitCometView>,
     history: Entity<HistoryView>,
     store: AppStore,
@@ -273,11 +274,11 @@ fn mount<'a>(
     }
 }
 
-fn bounds_of(cx: &mut gpui::VisualTestContext, selector: String) -> Option<Bounds<Pixels>> {
+fn bounds_of(cx: &mut VisualTestContext, selector: String) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(Box::leak(selector.into_boxed_str()))
 }
 
-fn wait_for_open(cx: &mut gpui::VisualTestContext, store: &AppStore, folder: &str) {
+fn wait_for_open(cx: &mut VisualTestContext, store: &AppStore, folder: &str) {
     let path = worktree_path(folder);
     wait_until(cx, &format!("{folder} to open"), |_| {
         store
@@ -569,7 +570,7 @@ fn dirty_worktrees_keep_the_displayed_palette_until_the_graph_is_replaced(
     repo.worktrees_rev += 1;
     let new = lane_colors::BranchLaneColors::for_repo(repo).branch("fix");
     assert_ne!(old, new);
-    let inspect = |cx: &mut gpui::VisualTestContext| {
+    let inspect = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             history.update(app, |view, _| {
                 let selected = view.history_lane_highlight().lane().unwrap().color_ix;
@@ -621,7 +622,7 @@ fn a_shared_tip_changes_its_icon_colour_only_when_the_new_graph_is_displayed(
             view.publish_lane_focus(cx);
         })
     });
-    let assert_displayed = |cx: &mut gpui::VisualTestContext, owner: &str| {
+    let assert_displayed = |cx: &mut VisualTestContext, owner: &str| {
         cx.update(|_, app| {
             let base = &history.read(app).history_cache.as_ref().unwrap().base;
             let node = base.graph_rows[base.visible_ix_by_commit[&tip]].node_color_ix;
@@ -770,10 +771,10 @@ fn a_clean_worktree_gets_a_chip_on_its_head_commit(cx: &mut gpui::TestAppContext
 
     // The message ends where the chip starts, so pointing at the chip is not
     // pointing at the message.
-    let hover_card_at = |position: Point<Pixels>, cx: &mut gpui::VisualTestContext| {
+    let hover_card_at = |position: Point<Pixels>, cx: &mut VisualTestContext| {
         cx.simulate_mouse_move(position, None, gpui::Modifiers::default());
         cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_millis(800));
+        cx.advance_clock(Duration::from_millis(800));
         crate::view::test_support::redraw(cx);
         let shown = cx.debug_bounds("commit_message_hover").is_some();
         cx.update(|_, app| view.update(app, |view, cx| view.dismiss_commit_message_hover(cx)));

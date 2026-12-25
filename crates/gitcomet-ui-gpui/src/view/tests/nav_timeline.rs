@@ -11,6 +11,7 @@ use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use gitcomet_extension_api::*;
 use gitcomet_state::model::ViewNavDir;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -292,7 +293,7 @@ fn ready_repo(id: u64) -> RepoState {
 fn open_window(
     cx: &mut gpui::TestAppContext,
     repo_count: u64,
-) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let (_, view, cx) = open_window_with_views(cx, repo_count);
     (view, cx)
 }
@@ -300,11 +301,7 @@ fn open_window(
 fn open_window_with_views(
     cx: &mut gpui::TestAppContext,
     repo_count: u64,
-) -> (
-    Views,
-    gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
-) {
+) -> (Views, gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let views = Views::default();
     let (view, cx) = open_window_with_extensions(cx, repo_count, vec![Box::new(views.clone())]);
     (views, view, cx)
@@ -314,7 +311,7 @@ fn open_window_with_extensions(
     cx: &mut gpui::TestAppContext,
     repo_count: u64,
     extensions: Vec<Box<dyn Extension>>,
-) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let registry = Registry::build(extensions).unwrap();
     cx.update(|app| extension_host::install(registry, app));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -339,7 +336,7 @@ fn reduced(store: &AppStore) -> u64 {
         .expect("store worker reduced queued commands")
 }
 
-fn settle(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+fn settle(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) {
     let store = cx.update(|_, app| view.read(app).store.clone());
     let deadline = Instant::now() + STORE_WAIT;
     loop {
@@ -359,7 +356,7 @@ fn settle(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
 
 fn ready_store(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     active: u64,
 ) -> Arc<AppStore> {
     let store = cx.update(|_, app| view.read(app).store.clone());
@@ -385,12 +382,12 @@ fn ready_store(
     store
 }
 
-fn dispatch(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext, msg: Msg) {
+fn dispatch(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext, msg: Msg) {
     cx.update(|_, app| view.read(app).store.dispatch(msg));
     settle(view, cx);
 }
 
-fn switch_tab(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext, repo: u64) {
+fn switch_tab(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext, repo: u64) {
     dispatch(view, cx, activate(repo));
 }
 
@@ -422,7 +419,7 @@ fn toggle(repo: u64, commit: &str) -> Msg {
 
 fn select_commit(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo: u64,
     commit: &str,
 ) {
@@ -431,7 +428,7 @@ fn select_commit(
 
 fn select_view(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     index: Option<usize>,
 ) {
     cx.update(|window, app| {
@@ -442,7 +439,7 @@ fn select_view(
     settle(view, cx);
 }
 
-fn step(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext, forward: bool) {
+fn step(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext, forward: bool) {
     cx.update(|_, app| view.update(app, |this, cx| this.dispatch_global_nav(forward, cx)));
     settle(view, cx);
 }
@@ -451,7 +448,7 @@ fn step(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext, for
 /// the commit its History has selected.
 fn shown(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> (u64, Option<usize>, Option<String>) {
     cx.update(|_, app| {
         let view = view.read(app);
@@ -469,14 +466,14 @@ fn shown(
     })
 }
 
-fn can_step(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> [bool; 2] {
+fn can_step(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) -> [bool; 2] {
     cx.update(|_, app| {
         let view = view.read(app);
         [ViewNavDir::Back, ViewNavDir::Forward].map(|dir| view.timeline_step(dir, app).is_some())
     })
 }
 
-fn cursor(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> VisitId {
+fn cursor(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) -> VisitId {
     cx.update(|_, app| {
         let root = view.read(app);
         assert_eq!(
@@ -494,7 +491,7 @@ fn cursor(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -
 
 fn assert_history(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo: u64,
     commit: Option<&str>,
 ) -> VisitId {
@@ -519,7 +516,7 @@ fn assert_history(
 
 fn assert_review(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo: u64,
     page: ReviewPlace,
     presentation: Presentation,
@@ -660,7 +657,7 @@ fn history_restores_the_exact_file_and_commit_across_manual_tab_visits(
         },
     );
     let file = cursor(&view, cx);
-    let assert_file = |cx: &mut gpui::VisualTestContext| {
+    let assert_file = |cx: &mut VisualTestContext| {
         assert_history(&view, cx, 1, Some("reviewed"));
         cx.update(|_, app| {
             let repo = view.read(app).active_repo().unwrap();
@@ -1036,7 +1033,7 @@ fn an_extension_reveal_resolved_after_the_tab_switch_is_one_visit(cx: &mut gpui:
 #[gpui::test]
 fn the_current_place_follows_what_is_shown(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open_window(cx, 2);
-    let current = |cx: &mut gpui::VisualTestContext| {
+    let current = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let view = view.read(app);
             (
@@ -1064,7 +1061,7 @@ fn the_current_place_follows_what_is_shown(cx: &mut gpui::TestAppContext) {
 /// The repository `repo` as an extension names it, with the window's host.
 fn host_and_repository(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo: u64,
 ) -> (WindowHost, RepositoryHandle) {
     cx.update(|_, app| {
@@ -1085,7 +1082,7 @@ impl Views {
     fn visit(
         &self,
         view: &gpui::Entity<GitCometView>,
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         repo: u64,
         page: ReviewPlace,
     ) {
@@ -1101,7 +1098,7 @@ impl Views {
     fn enter_queue(
         &self,
         view: &gpui::Entity<GitCometView>,
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         repo: u64,
     ) {
         select_view(view, cx, Some(REVIEWS));
@@ -1130,7 +1127,7 @@ impl Views {
     }
 }
 
-fn places_changed(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext, repo: u64) {
+fn places_changed(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext, repo: u64) {
     let (host, repository) = host_and_repository(view, cx, repo);
     cx.update(|_, app| {
         host.places_changed(&repository, &Views::reviews(), app)
@@ -1142,7 +1139,7 @@ fn places_changed(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestCo
 
 fn navigate(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo: u64,
     page: ReviewPlace,
 ) {
@@ -1160,7 +1157,7 @@ fn navigate(
 
 fn side_button(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     direction: gpui::NavigationDirection,
     inside: gpui::Point<gpui::Pixels>,
 ) {
@@ -1569,7 +1566,7 @@ fn a_place_recorded_off_screen_is_remembered_for_its_repository(cx: &mut gpui::T
 
 fn rows(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     forward: bool,
 ) -> Vec<(String, String)> {
     cx.update(|_, app| {
@@ -1587,7 +1584,7 @@ fn row(label: &str, context: &str) -> (String, String) {
 
 fn menu_rows(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     forward: bool,
 ) -> Vec<NavigationRow> {
     let button = if forward {
@@ -1610,7 +1607,7 @@ fn menu_rows(
 
 fn choose_row(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     forward: bool,
     row: NavigationRow,
 ) {
@@ -1715,7 +1712,7 @@ fn a_listed_place_that_declines_does_not_choose_a_neighbour(cx: &mut gpui::TestA
 
 fn listed_menu(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Option<(bool, usize)> {
     cx.update(
         |_, app| match test_support::popover_kind(view.read(app), app) {
@@ -1727,11 +1724,7 @@ fn listed_menu(
 
 fn window_with_places(
     cx: &mut gpui::TestAppContext,
-) -> (
-    Views,
-    gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
-) {
+) -> (Views, gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let (views, view, cx) = open_window_with_views(cx, 2);
     select_commit(&view, cx, 1, "0123456789abcdef");
     switch_tab(&view, cx, 2);
@@ -1847,11 +1840,10 @@ fn holding_back_lists_its_places(cx: &mut gpui::TestAppContext) {
 
     cx.simulate_mouse_move(back, None, gpui::Modifiers::default());
     cx.simulate_mouse_down(back, gpui::MouseButton::Left, gpui::Modifiers::default());
-    cx.executor()
-        .advance_clock(crate::kit::hold::HOLD_DELAY - Duration::from_millis(1));
+    cx.advance_clock(crate::kit::hold::HOLD_DELAY - Duration::from_millis(1));
     cx.run_until_parked();
     assert_eq!(listed_menu(&view, cx), None, "not held long enough yet");
-    cx.executor().advance_clock(Duration::from_millis(1));
+    cx.advance_clock(Duration::from_millis(1));
     cx.run_until_parked();
     assert_eq!(listed_menu(&view, cx), Some((false, 4)));
 
@@ -1895,8 +1887,7 @@ fn holding_a_button_that_leads_nowhere_opens_no_list(cx: &mut gpui::TestAppConte
         .center();
     cx.simulate_mouse_move(forward, None, gpui::Modifiers::default());
     cx.simulate_mouse_down(forward, gpui::MouseButton::Left, gpui::Modifiers::default());
-    cx.executor()
-        .advance_clock(crate::kit::hold::HOLD_DELAY * 2);
+    cx.advance_clock(crate::kit::hold::HOLD_DELAY * 2);
     cx.run_until_parked();
     assert_eq!(listed_menu(&view, cx), None);
 }

@@ -45,7 +45,7 @@ struct PointerPress {
 crate::global_state!(PointerPress);
 
 pub fn pointer_is_down(window: &Window, cx: &App) -> bool {
-    cx.try_read_global::<PointerPress>()
+    cx.try_global::<PointerPress>()
         .is_some_and(|press| press.window == Some(window.window_handle().window_id()))
 }
 
@@ -55,7 +55,7 @@ pub fn clear_pointer_press(window: &mut Window, cx: &mut App) {
 
 fn set_pointer_down(down: bool, window: &mut Window, cx: &mut App) {
     let previous = cx
-        .try_read_global::<PointerPress>()
+        .try_global::<PointerPress>()
         .and_then(|press| press.window);
     let window_id = window.window_handle().window_id();
     let next = if down {
@@ -70,7 +70,7 @@ fn set_pointer_down(down: bool, window: &mut Window, cx: &mut App) {
 
 /// True when the release being handled belongs to another element's gesture.
 pub fn is_press_claimed(cx: &App) -> bool {
-    cx.try_read_global::<PressGesture>()
+    cx.try_global::<PressGesture>()
         .is_some_and(|state| state.claimed)
         || crate::click::is_pending(cx)
 }
@@ -84,7 +84,7 @@ pub fn claim_press(cx: &mut App) {
 
 fn set_claimed(claimed: bool, cx: &mut App) {
     if cx
-        .try_read_global::<PressGesture>()
+        .try_global::<PressGesture>()
         .is_some_and(|state| state.claimed)
         != claimed
     {

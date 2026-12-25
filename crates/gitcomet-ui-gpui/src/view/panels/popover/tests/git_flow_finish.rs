@@ -21,6 +21,7 @@ use gitcomet_state::model::{
     FlowFetchState, GitFlowFacts, Loadable, RepoState, RepositoryKey,
     RepositoryPreferencesSnapshot, SharedRepositoryPreferences,
 };
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 pub(super) const FEATURE: &str = "feature/login";
 
@@ -115,7 +116,7 @@ fn finish_kind() -> GitFlowPopoverKind {
     }
 }
 
-fn options(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> FinishOptions {
+fn options(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) -> FinishOptions {
     cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
         host.git_flow
@@ -134,7 +135,7 @@ fn open_finish(
 ) -> (
     tempfile::TempDir,
     gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let temp = tempfile::tempdir().unwrap();
     let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
@@ -222,7 +223,8 @@ fn the_remote_delete_box_starts_off_then_follows_the_remembered_choice(
         .expect("the box shows for a published branch");
     drop((view, _temp));
 
-    let (_temp, view, cx) = open_finish(Some(true), facts(true, true), cx);
+    let mut app = cx.app_context();
+    let (_temp, view, cx) = open_finish(Some(true), facts(true, true), &mut app);
     assert!(options(&view, cx).delete_remote, "the remembered choice");
 }
 
@@ -523,7 +525,7 @@ fn a_squash_takes_its_message_from_the_squash_field(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn tab_walks_the_boxes_in_order(cx: &mut gpui::TestAppContext) {
     let (_temp, view, cx) = open_finish(None, facts(true, true), cx);
-    let focus = |which, cx: &mut gpui::VisualTestContext| {
+    let focus = |which, cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
             host.git_flow
@@ -726,7 +728,7 @@ fn bar_with(
 ) -> (
     tempfile::TempDir,
     gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let temp = tempfile::tempdir().unwrap();
     let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));

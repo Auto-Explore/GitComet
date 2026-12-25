@@ -1,9 +1,10 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn open_popover_and_draw(
     view: &gpui::Entity<GitCometView>,
     kind: PopoverKind,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) {
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -127,7 +128,7 @@ fn force_push_confirm_overwrites_only_the_remote_tip_it_showed(cx: &mut gpui::Te
     };
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
-    let show = |cx: &mut gpui::VisualTestContext, state: Arc<AppState>| {
+    let show = |cx: &mut VisualTestContext, state: Arc<AppState>| {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
                 this.store.replace_snapshot_for_test(Arc::clone(&state));
@@ -265,7 +266,7 @@ fn special_remote_prompt_confirms_or_removes_a_remote_someone_else_configured(
             .insert_repo_for_test(repo_id, tracking.clone());
         let _ = window.draw(app);
     });
-    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let click = |cx: &mut VisualTestContext, selector: &'static str| {
         let center = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("expected {selector}"))
@@ -485,7 +486,7 @@ fn submodule_change_pointer_escape_closes(cx: &mut gpui::TestAppContext) {
 /// path it cannot confirm is untracked — so without this the field opens empty.
 fn seed_untracked(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo_id: RepoId,
     path: &str,
 ) {
@@ -830,7 +831,7 @@ fn hosted_extension_dialog_keeps_tab_inside(cx: &mut gpui::TestAppContext) {
         let input = if second { &form.second } else { &form.first };
         input.read(app).focus_handle()
     };
-    let press = |cx: &mut gpui::VisualTestContext, keys: &str| {
+    let press = |cx: &mut VisualTestContext, keys: &str| {
         cx.simulate_keystrokes(keys);
         cx.run_until_parked();
         cx.update(|window, app| {

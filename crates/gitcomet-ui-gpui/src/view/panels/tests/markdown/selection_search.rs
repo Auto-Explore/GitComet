@@ -1,6 +1,7 @@
 //! Selection, copy, drag autoscroll, hit testing, and preview search.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn crlf_markdown_text_and_code_drag_selection(cx: &mut gpui::TestAppContext) {
@@ -68,7 +69,7 @@ fn full_markdown_disclosure_title_toggles_and_keeps_selection_gestures(
         cx.update(|window, app| {
             window.dispatch_event(
                 gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
-                    keystroke: gpui::Keystroke::parse(key).unwrap(),
+                    keystroke: gitcomet_ui_kit::modifiers::parse_keystroke(key).unwrap(),
                 }),
                 app,
             );
@@ -134,7 +135,7 @@ fn full_markdown_copy_and_search_respect_closed_disclosures(cx: &mut gpui::TestA
             pane.select_all_diff_text(window, cx);
             pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
             let copied = cx
-                .read_from_clipboard()
+                .read_clipboard(gpui::ClipboardKind::Standard)
                 .and_then(|item| item.text())
                 .unwrap();
             assert!(copied.contains("Before"));
@@ -672,7 +673,7 @@ fn markdown_preview_hitboxes_follow_the_scrolled_viewport(cx: &mut gpui::TestApp
             - 1
     });
 
-    let hitbox = |cx: &mut gpui::VisualTestContext, row_ix: usize| {
+    let hitbox = |cx: &mut VisualTestContext, row_ix: usize| {
         cx.update(|_window, app| {
             view.read(app)
                 .diff_renderer
@@ -1187,11 +1188,11 @@ fn a_partial_wrapped_selection_starts_and_ends_where_the_drag_did(cx: &mut gpui:
 /// first paragraph. Returns the fixture, the preview's scroll handle and where
 /// the press landed.
 fn press_in_long_preview(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: u64,
     name: &str,
-    before_press: impl FnOnce(&mut gpui::VisualTestContext, Bounds<Pixels>),
+    before_press: impl FnOnce(&mut VisualTestContext, Bounds<Pixels>),
 ) -> (
     RenderedPreviewFixture,
     gpui::ScrollHandle,
@@ -1232,10 +1233,9 @@ fn press_in_long_preview(
 }
 
 /// Let `ticks` autoscroll ticks of 16 ms run.
-fn run_autoscroll_ticks(cx: &mut gpui::VisualTestContext, ticks: usize) {
+fn run_autoscroll_ticks(cx: &mut VisualTestContext, ticks: usize) {
     for _ in 0..ticks {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(16));
+        cx.advance_clock(std::time::Duration::from_millis(16));
         cx.run_until_parked();
     }
 }
@@ -2129,7 +2129,7 @@ fn dragging_the_split_markdown_preview_divider_resizes_its_columns(cx: &mut gpui
         };
         row_ix_with_text(&preview.old, "Intro.")
     });
-    let left_width = |cx: &mut gpui::VisualTestContext| {
+    let left_width = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             view.read(app)
                 .diff_renderer
@@ -2745,27 +2745,12 @@ fn aligned_rows_are_highlighted_where_their_lines_are_painted(cx: &mut gpui::Tes
 
     let (text, rects) = highlighted(fixture.row_ix(long.trim_end()));
     assert!(rects.len() >= 3, "the paragraph wraps: {rects:?}");
-    // A line is centred on its words; the space it wrapped at hangs past its
-    // right edge, so a selected line ends one space beyond the centred span.
-    let (last, wrapped) = rects.split_last().expect("rects");
-    let (left, right) = gaps(text, *last);
-    assert!(
-        (left - right).abs() <= px(1.0) && left > px(0.0),
-        "the last line is highlighted centred: rect={last:?} text={text:?}"
-    );
-    let space = {
-        let (left, right) = gaps(text, wrapped[0]);
-        left - right
-    };
-    assert!(
-        space > px(1.0) && space < px(20.0),
-        "a wrapped line overhangs by one space: {space:?}"
-    );
-    for rect in wrapped {
+    // GPUI centres a line together with the space it wrapped at.
+    for rect in &rects {
         let (left, right) = gaps(text, *rect);
         assert!(
-            (left - right - space).abs() <= px(1.0) && left > px(0.0),
-            "every wrapped line is centred on its words: rect={rect:?} text={text:?}"
+            (left - right).abs() <= px(1.0) && left > px(0.0),
+            "every line is highlighted centred: rect={rect:?} text={text:?}"
         );
     }
 
@@ -2804,7 +2789,7 @@ fn a_double_click_on_an_aligned_word_selects_the_word_painted_there(cx: &mut gpu
         "markdown_aligned_double_click",
         "<p align=\"center\">alpha beta gamma</p>\n\n<p align=\"right\">one two</p>\n",
     );
-    let text_box = |cx: &mut gpui::VisualTestContext, row_ix: usize| {
+    let text_box = |cx: &mut VisualTestContext, row_ix: usize| {
         cx.debug_bounds(leaked_selector(format!(
             "markdown_preview_text_box_{row_ix}"
         )))

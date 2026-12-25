@@ -3,6 +3,7 @@
 use super::state::*;
 use super::*;
 use crate::test_support::refresh_and_draw as draw_frame;
+use crate::test_support::{TestWindows as _, VisualTestContext};
 use gpui::Modifiers;
 
 /// Room around the viewport, so the pointer can leave it on every side
@@ -29,7 +30,7 @@ struct DragHostView {
 
 impl DragHostView {
     fn new(host: Host, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        window.activate();
+        window.activate_window();
         let scroll = ScrollHandle::new();
         let input = cx.new(|cx| {
             let multiline = !matches!(host, Host::SingleLine);
@@ -108,12 +109,8 @@ fn open<'a>(
     host: Host,
     text: &str,
     cx: &'a mut gpui::TestAppContext,
-) -> (
-    Entity<TextInput>,
-    ScrollHandle,
-    &'a mut gpui::VisualTestContext,
-) {
-    let (view, cx) = cx.add_window_view(move |window, cx| DragHostView::new(host, window, cx));
+) -> (Entity<TextInput>, ScrollHandle, &'a mut VisualTestContext) {
+    let (view, cx) = cx.open_view(move |window, cx| DragHostView::new(host, window, cx));
     cx.simulate_resize(size(px(1000.0), px(800.0)));
     let (input, scroll) = cx.update(|window, app| {
         let (input, scroll) = {
@@ -147,22 +144,22 @@ fn numbered_rows(count: usize) -> String {
     text
 }
 
-fn text_bounds(input: &Entity<TextInput>, cx: &mut gpui::VisualTestContext) -> Bounds<Pixels> {
+fn text_bounds(input: &Entity<TextInput>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
     cx.update(|_window, app| input.read(app).layout.bounds.expect("painted"))
 }
 
-fn line_height(input: &Entity<TextInput>, cx: &mut gpui::VisualTestContext) -> Pixels {
+fn line_height(input: &Entity<TextInput>, cx: &mut VisualTestContext) -> Pixels {
     cx.update(|_window, app| input.read(app).layout.line_height)
 }
 
-fn head(input: &Entity<TextInput>, cx: &mut gpui::VisualTestContext) -> usize {
+fn head(input: &Entity<TextInput>, cx: &mut VisualTestContext) -> usize {
     cx.update(|_window, app| input.read(app).cursor_offset())
 }
 
 /// A window point that hits `offset` in the last painted frame.
 fn point_for_offset(
     input: &Entity<TextInput>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     offset: usize,
     y: Pixels,
 ) -> Point<Pixels> {
@@ -176,25 +173,25 @@ fn point_for_offset(
     })
 }
 
-fn press(cx: &mut gpui::VisualTestContext, at: Point<Pixels>) {
+fn press(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_move(at, None, Modifiers::default());
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
     draw_frame(cx);
 }
 
-fn drag(cx: &mut gpui::VisualTestContext, to: Point<Pixels>) {
+fn drag(cx: &mut VisualTestContext, to: Point<Pixels>) {
     cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
     draw_frame(cx);
 }
 
-fn tick(cx: &mut gpui::VisualTestContext) {
-    cx.executor().advance_clock(Duration::from_millis(16));
+fn tick(cx: &mut VisualTestContext) {
+    cx.advance_clock(Duration::from_millis(16));
     cx.run_until_parked();
     draw_frame(cx);
 }
 
 /// The window y of `row`'s top in the frame just painted.
-fn row_top(input: &Entity<TextInput>, cx: &mut gpui::VisualTestContext, row: usize) -> Pixels {
+fn row_top(input: &Entity<TextInput>, cx: &mut VisualTestContext, row: usize) -> Pixels {
     text_bounds(input, cx).top() + line_height(input, cx) * row as f32
 }
 
@@ -429,9 +426,8 @@ fn a_drag_held_past_a_single_line_field_scrolls_it_one_step_at_a_time(
         cx,
         point(bounds.right() + px(20.0), bounds.bottom() + px(12.0)),
     );
-    let scroll_x = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_window, app| input.read(app).layout.scroll_x)
-    };
+    let scroll_x =
+        |cx: &mut VisualTestContext| cx.update(|_window, app| input.read(app).layout.scroll_x);
     let mut previous = scroll_x(cx);
     for ix in 0..10 {
         tick(cx);
@@ -517,7 +513,7 @@ fn a_pending_double_click_resolves_to_its_word(cx: &mut gpui::TestAppContext) {
     let number = point_for_offset(&input, cx, ROW_LEN + 6, y);
     let lorem = point_for_offset(&input, cx, ROW_LEN + 11, y);
 
-    let selected = |cx: &mut gpui::VisualTestContext, pointer: Point<Pixels>| {
+    let selected = |cx: &mut VisualTestContext, pointer: Point<Pixels>| {
         cx.update(|_window, app| {
             input.update(app, |input, cx| {
                 input.update_mouse_selection(pointer, cx);
@@ -541,7 +537,7 @@ fn a_pending_double_click_resolves_to_its_word(cx: &mut gpui::TestAppContext) {
     assert_eq!(selected(cx, lorem).as_deref(), Some("001 lorem"));
 }
 
-fn caret_column(input: &Entity<TextInput>, cx: &mut gpui::VisualTestContext) -> usize {
+fn caret_column(input: &Entity<TextInput>, cx: &mut VisualTestContext) -> usize {
     cx.update(|_window, app| {
         let input = input.read(app);
         let text = input.text();

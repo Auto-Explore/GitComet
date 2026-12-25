@@ -130,20 +130,19 @@ impl SidebarStickyFrameFixture {
                     } else {
                         -48.0
                     };
-                    let event = gpui::ScrollWheelEvent {
+                    let event = gpui::ScrollEvent {
                         position: handle.base_handle.bounds().center(),
                         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(direction))),
-                        modifiers: Default::default(),
                         touch_phase: gpui::TouchPhase::Moved,
+                        ..Default::default()
                     };
                     drop(handle);
                     window.dispatch_event(event.to_platform_input(), cx);
                 }
-                // TestAppContext paints dirty windows when this update ends.
-                // Request exactly one frame for either input path.
-                window.refresh();
             })
             .unwrap();
+        // Exactly one frame for either input path.
+        self.draw();
         self.window
             .update(&mut self.cx, |view, _, cx| {
                 view.pane.update(cx, |pane, _| {

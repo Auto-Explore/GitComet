@@ -4,6 +4,7 @@
 //! must now move exactly the selected lines, and only from the diff itself.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 const PATH: &str = "lines.txt";
 const BASE: &str = "one\ntwo\nthree\nfour\nfive\n";
@@ -63,12 +64,7 @@ enum Focus {
 }
 
 /// Draws until the diff reloaded after S and the next block is outlined.
-fn wait_for_stage_advance(
-    cx: &mut gpui::VisualTestContext,
-    view: &View,
-    store: &AppStore,
-    case: &str,
-) {
+fn wait_for_stage_advance(cx: &mut VisualTestContext, view: &View, store: &AppStore, case: &str) {
     let diff = diff_renderer(cx, view);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
@@ -220,7 +216,7 @@ fn press_in(
     let store_for_view = store.clone();
     let (view, cx) = scenario
         .app
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+        .open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     crate::view::test_support::drain_store_worker(&view, cx);
     super::super::shortcuts::apply_state(cx, &view, app_state_with_repo(repo, REPO));
     store.insert_repo_for_test(REPO, backend);

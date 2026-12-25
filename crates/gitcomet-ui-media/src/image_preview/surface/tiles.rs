@@ -1,4 +1,5 @@
-use crate::image_preview::{Camera, Preferences, Source, Span, TileKey, filter, resample::TILE};
+use crate::image_preview::resample::{Backing, TILE};
+use crate::image_preview::{Camera, Preferences, Source, Span, TileKey, filter};
 use gpui::{Bounds, Pixels, point, size};
 use std::ops::Range;
 
@@ -65,6 +66,7 @@ impl VisibleImage {
         source: &Source,
         frame: usize,
         prefs: Preferences,
+        backing: Option<Backing>,
         limit: usize,
     ) -> Vec<TileKey> {
         if self.tile_count() == 0 || limit == 0 {
@@ -89,6 +91,7 @@ impl VisibleImage {
                     frame,
                     output,
                     sampling,
+                    backing,
                     column,
                     row,
                 });
@@ -157,7 +160,7 @@ mod tests {
         };
         let view = Bounds::new(Default::default(), size(7680., 4320.));
         let image = VisibleImage::new(&source, camera, view, Span::After(0.35));
-        let keys = image.keys(&source, 0, Preferences::default(), 32);
+        let keys = image.keys(&source, 0, Preferences::default(), None, 32);
         assert!(keys.len() > 32);
         let mut area = 0.;
         let mut previous = Vec::new();
@@ -189,7 +192,7 @@ mod tests {
         for dpr in [1.0, 1.5, 2.0] {
             let view = Bounds::new(Default::default(), size(400.0 * dpr, 300.0 * dpr));
             let image = VisibleImage::new(&source, camera, view, Span::Full);
-            let keys = image.keys(&source, 0, Preferences::default(), 64);
+            let keys = image.keys(&source, 0, Preferences::default(), None, 64);
             assert!(keys.len() <= 6);
             assert!(keys.iter().all(|k| k.output == (1200, 800)));
         }
@@ -199,7 +202,7 @@ mod tests {
         };
         let view = Bounds::new(Default::default(), size(400.0, 300.0));
         let image = VisibleImage::new(&source, camera, view, Span::Full);
-        let keys = image.keys(&source, 0, Preferences::default(), 64);
+        let keys = image.keys(&source, 0, Preferences::default(), None, 64);
         assert!(keys.len() <= 4);
         assert!(keys.iter().all(|k| k.sampling == filter::Sampling::Nearest));
     }

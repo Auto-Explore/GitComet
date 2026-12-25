@@ -1,7 +1,9 @@
 //! An extension's progress card in the toast lane.
+
 use super::*;
 use crate::view::extension_host;
 use gitcomet_extension_api::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -17,11 +19,7 @@ impl Extension for Downloader {
 
 fn open_window(
     cx: &mut gpui::TestAppContext,
-) -> (
-    Entity<GitCometView>,
-    WindowHost,
-    &mut gpui::VisualTestContext,
-) {
+) -> (Entity<GitCometView>, WindowHost, &mut VisualTestContext) {
     let registry = Registry::build(vec![Box::new(Downloader)]).unwrap();
     cx.update(|app| extension_host::install(registry, app));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -44,7 +42,7 @@ fn spec(stop: Option<HostedAction>) -> ProgressCardSpec {
     }
 }
 
-fn cards(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> Vec<u64> {
+fn cards(view: &Entity<GitCometView>, cx: &mut VisualTestContext) -> Vec<u64> {
     cx.update(|_, app| {
         view.read(app)
             .toast_host

@@ -2,6 +2,7 @@
 //! canvas, with the panes around it kept and the view behind it untouched.
 
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 mod side_panels;
 use crate::view::extension_host;
@@ -113,7 +114,7 @@ fn state(repos: Vec<RepoState>, active: RepoId) -> Arc<AppState> {
 
 struct Opened<'a> {
     view: gpui::Entity<GitCometView>,
-    cx: &'a mut gpui::VisualTestContext,
+    cx: &'a mut VisualTestContext,
     host: WindowHost,
     repository: RepositoryHandle,
     view_changes: Rc<Cell<usize>>,
@@ -138,7 +139,7 @@ fn open(cx: &mut gpui::TestAppContext, initial: Arc<AppState>) -> Opened<'_> {
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         extension_host::window_opened(&view, app);
-        window.activate();
+        window.activate_window();
     });
     settle(cx);
     let host = cx.update(|_, app| view.read(app).extension_window.as_ref().unwrap().host());
@@ -166,7 +167,7 @@ fn probe(local: &'static str) -> ContributionId {
         .unwrap()
 }
 
-fn settle(cx: &mut gpui::VisualTestContext) {
+fn settle(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     test_support::redraw(cx);
 }
@@ -668,9 +669,8 @@ fn unknown_overlays_and_windows_without_a_canvas_are_unsupported(cx: &mut gpui::
         workspace: WorkspaceBootstrap::Empty,
         ..Default::default()
     };
-    let (focused, cx) = cx.add_window_view(|window, cx| {
-        GitCometView::new_with_config(store, events, config, window, cx)
-    });
+    let (focused, cx) =
+        cx.open_view(|window, cx| GitCometView::new_with_config(store, events, config, window, cx));
     cx.update(|_, app| {
         focused.update(app, |this, cx| {
             test_support::push_test_state(

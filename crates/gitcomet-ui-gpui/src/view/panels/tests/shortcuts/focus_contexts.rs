@@ -1,16 +1,17 @@
 //! Focus contexts: which surface owns keys and where focus returns.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn diff_view_mode(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
 ) -> DiffViewMode {
     cx.update(|_window, app| view.read(app).diff_renderer.read(app).diff_view)
 }
 
 fn reveal_whitespace_chars(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
 ) -> bool {
     cx.update(|_window, app| {
@@ -304,7 +305,7 @@ fn diff_toolbar_and_commit_box_icons_follow_ui_scale(cx: &mut gpui::TestAppConte
         "previous_commit_messages_icon",
         "change_tracking_unstaged_header_chevron",
     ];
-    let sizes = |cx: &mut gpui::VisualTestContext| {
+    let sizes = |cx: &mut VisualTestContext| {
         ICONS.map(|selector| {
             cx.debug_bounds(selector)
                 .unwrap_or_else(|| panic!("expected {selector} to render"))
@@ -795,7 +796,7 @@ fn authentication_prompt_waits_while_the_commit_message_is_being_typed(
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
         // Typing reaches only an active window.
-        cx.update(|window, _app| window.activate());
+        cx.update(|window, _app| window.activate_window());
         cx.run_until_parked();
         let repo_id = RepoId(7062);
         let commit_id = CommitId("1111222233338888".into());

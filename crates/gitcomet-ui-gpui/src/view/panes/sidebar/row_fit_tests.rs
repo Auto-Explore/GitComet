@@ -7,6 +7,7 @@ use gitcomet_core::domain::{
     Branch, RemoteBranch, StashEntry, Submodule, SubmoduleStatus, Tag, Upstream,
     UpstreamDivergence, Worktree, WorktreeDirtySummary,
 };
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use std::path::PathBuf;
 
 const LONG_BRANCH: &str = "feat/keyboard-navigation-for-collapsed-sidebar-sections";
@@ -99,7 +100,7 @@ fn fit_fixture() -> Arc<AppState> {
 
 struct Fit<'a> {
     view: gpui::Entity<GitCometView>,
-    cx: &'a mut gpui::VisualTestContext,
+    cx: &'a mut VisualTestContext,
     line: Pixels,
 }
 
@@ -127,9 +128,8 @@ impl Fit<'_> {
     fn open_state(cx: &mut gpui::TestAppContext, state: Arc<AppState>) -> Fit<'_> {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         store.replace_snapshot_for_test(state.clone());
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            GitCometView::new(store.clone(), events, None, window, cx)
-        });
+        let (view, cx) =
+            cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
         cx.update(|_, app| {
             view.update(app, |view, cx| {
                 test_support::push_test_state(view, state.clone(), cx);
@@ -959,7 +959,7 @@ fn wrapped_extension_buttons_leave_the_tab_order(cx: &mut gpui::TestAppContext) 
     let pane = fit
         .cx
         .update(|_, app| fit.view.read(app).sidebar_pane.clone());
-    let (_, cx) = fit.cx.add_window_view(|_, _| SingleRow(pane, at, fit.line));
+    let (_, cx) = fit.cx.open_view(|_, _| SingleRow(pane, at, fit.line));
     for (width, visible) in [(WIDE, true), (200., false), (WIDE, true)] {
         cx.simulate_resize(gpui::size(px(width), px(100.)));
         test_support::redraw(cx);

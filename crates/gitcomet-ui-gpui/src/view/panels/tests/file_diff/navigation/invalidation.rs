@@ -1,17 +1,18 @@
 //! Diff keys redraw the diff, not the other cached panes.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 type GitCometView = super::super::super::super::GitCometView;
 
 /// Render counts of the status bar, the sidebar and the details pane, then
 /// of the diff renderer.
 fn pane_renders(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
 ) -> ((usize, usize, usize), usize) {
     let diff = diff_renderer(cx, view);
-    cx.read(|app| {
+    cx.read_app(|app| {
         let root = view.read(app);
         (
             (
@@ -26,7 +27,7 @@ fn pane_renders(
 
 /// Draws, then reads the diff pane.
 fn read_diff<T: Copy + Default>(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     read: impl Fn(&DiffRenderer) -> T,
 ) -> T {
@@ -46,7 +47,7 @@ fn read_diff<T: Copy + Default>(
 
 /// A full diff with three change blocks in a full window, cached views on.
 fn cached_nav_shell(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     repo_id: u64,
     fixture_name: &str,
@@ -80,7 +81,7 @@ fn cached_nav_shell(
 /// `read` returns and redraw the diff; none of them may re-render the
 /// status bar, sidebar or details.
 fn assert_keys_redraw_only_the_diff<T: Copy + Default + PartialEq + std::fmt::Debug>(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     keys: &[&str],
     read: impl Fn(&DiffRenderer) -> T,
@@ -125,7 +126,7 @@ fn diff_navigation_keys_redraw_only_the_diff(cx: &mut gpui::TestAppContext) {
     ];
     assert_keys_redraw_only_the_diff(cx, &view, &presses, |pane| pane.diff_selection_anchor);
 
-    let history_renders = |cx: &mut gpui::VisualTestContext| {
+    let history_renders = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let main = view.read(app).main_pane.read(app);
             main.history_view.read(app).render_count
@@ -141,7 +142,7 @@ fn diff_navigation_keys_redraw_only_the_diff(cx: &mut gpui::TestAppContext) {
     assert!(history_renders(cx) > full_screen, "the split drew History");
     focus_diff_panel(cx, &view);
     let history_before_keys = history_renders(cx);
-    let press = |cx: &mut gpui::VisualTestContext, key| {
+    let press = |cx: &mut VisualTestContext, key| {
         rows::clear_focused_change_block_paint_log_for_tests();
         cx.simulate_keystrokes(key);
         draw_and_drain_test_window(cx);

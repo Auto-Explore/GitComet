@@ -2,6 +2,7 @@ use super::{
     GitCometView, StashSeed, click_debug_selector, git, open_named_stash, refresh_and_draw,
     stash_store, wait_for_stash_close, wait_for_stash_control,
 };
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use gpui::{point, px};
 use std::fs;
 
@@ -314,7 +315,7 @@ fn stash_split_scroll_keeps_the_columns_together_and_offscreen_rows_paged(
         )
     });
     let main = crate::view::test_support::diff_renderer(cx, &view);
-    let sibling_renders = |cx: &mut gpui::VisualTestContext| {
+    let sibling_renders = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let host = view.read(app).popover_host.read(app);
             (
@@ -323,14 +324,18 @@ fn stash_split_scroll_keeps_the_columns_together_and_offscreen_rows_paged(
             )
         })
     };
+    // The pointer is on the file it picked, and that row redraws as it leaves.
+    cx.simulate_mouse_move(right.bounds().center(), None, gpui::Modifiers::default());
+    cx.run_until_parked();
     let before_scroll = sibling_renders(cx);
     for column in [&right, &left, &right] {
         let before = column.offset().y;
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: column.bounds().center(),
             delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
         });
         cx.run_until_parked();
         cx.update(|window, app| {
@@ -490,11 +495,12 @@ fn stash_and_main_diff_scroll_timing(cx: &mut gpui::TestAppContext) {
                 let before = scroll.offset().y;
                 let start = Instant::now();
                 let (_, allocs) = crate::perf_alloc::measure_allocations(|| {
-                    cx.simulate_event(gpui::ScrollWheelEvent {
+                    cx.simulate_event(gpui::ScrollEvent {
                         position,
                         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-120.))),
                         modifiers: gpui::Modifiers::default(),
                         touch_phase: gpui::TouchPhase::Moved,
+                        ..Default::default()
                     });
                     cx.run_until_parked();
                     crate::view::test_support::redraw(cx);

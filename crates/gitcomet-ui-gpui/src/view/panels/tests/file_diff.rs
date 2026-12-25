@@ -4,10 +4,11 @@
 use super::*;
 use crate::view::panes::diff::diff_cache::PatchInlineVisibleMap;
 use crate::view::panes::diff::helpers::state::DiffChangeSide;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::path::PathBuf;
 
 fn push_regular_diff_content_mode_state(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -30,7 +31,7 @@ fn push_regular_diff_content_mode_state(
 }
 
 fn push_regular_diff_content_mode_state_with_rev(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -59,7 +60,7 @@ fn push_regular_diff_content_mode_state_with_rev(
 }
 
 fn push_commit_file_diff_state(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -366,7 +367,7 @@ fn build_collapsed_diff_short_gap_fixture_texts() -> (String, String, String) {
 }
 
 fn activate_collapsed_diff_fixture(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -438,14 +439,14 @@ fn activate_collapsed_diff_fixture(
 }
 
 fn debug_selector_center(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     selector: &'static str,
 ) -> gpui::Point<Pixels> {
     debug_selector_bounds(cx, selector).center()
 }
 
 fn debug_selector_bounds(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     selector: &'static str,
 ) -> gpui::Bounds<Pixels> {
     cx.debug_bounds(selector)
@@ -488,7 +489,7 @@ fn collapsed_file_row_visible_ix(
 }
 
 fn diff_text_hitbox_top_for_visible_ix(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     visible_ix: usize,
     region: DiffTextRegion,
@@ -507,7 +508,7 @@ fn diff_text_hitbox_top_for_visible_ix(
 }
 
 fn diff_scroll_offset_y(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> f32 {
     cx.update(|_window, app| {
@@ -517,7 +518,7 @@ fn diff_scroll_offset_y(
 }
 
 fn diff_split_right_scroll_offset_y(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> f32 {
     cx.update(|_window, app| {
@@ -533,7 +534,7 @@ fn diff_split_right_scroll_offset_y(
 }
 
 fn scroll_collapsed_visible_ix_to_center(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     visible_ix: usize,
 ) {
@@ -547,7 +548,7 @@ fn scroll_collapsed_visible_ix_to_center(
 }
 
 fn reveal_collapsed_diff_hunk_side_fully(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     src_ix: usize,
     reveal_up: bool,
@@ -580,7 +581,7 @@ fn reveal_collapsed_diff_hunk_side_fully(
 }
 
 fn set_diff_row_selection_for_test(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     anchor: usize,
     range: (usize, usize),
@@ -601,7 +602,7 @@ fn set_diff_row_selection_for_test(
 
 /// Visual rows the pane reports as inside the focused change block.
 fn focused_change_block_rows(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Vec<usize> {
     cx.update(|window, app| {
@@ -1042,7 +1043,7 @@ fn missing_annex_content_offers_get_and_lists_copies(cx: &mut gpui::TestAppConte
         content: gitcomet_core::large_files::LargeFileContent::Unknown,
     };
 
-    let push = |cx: &mut gpui::VisualTestContext, whereis: bool| {
+    let push = |cx: &mut VisualTestContext, whereis: bool| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 let mut repo = opening_repo_state(repo_id, &workdir);

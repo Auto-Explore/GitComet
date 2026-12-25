@@ -47,7 +47,9 @@ pub(super) fn open_section(
         })
         .await;
         cx.update(move |cx| match result {
-            Ok(target) => show_section(settings, target, section, cx),
+            Ok(target) => crate::app::when_windows_are_open(cx, move |cx| {
+                show_section(settings, target, section, cx);
+            }),
             Err((path, reason)) => {
                 let _ = origin.update(cx, |_, window, cx| {
                     window.prompt(
@@ -89,7 +91,7 @@ fn show_section(
             .unwrap_or(false)
         {
             let _ = handle.update(cx, |view, window, cx| {
-                window.activate();
+                window.activate_window();
                 if view.target.workdir != target.workdir {
                     if view.dirty(cx) || view.saving() {
                         if section == RepositorySection::GitFlow {
@@ -120,7 +122,7 @@ fn show_section(
 
     let percent = ui_scale::default_percent(cx);
     let options = settings_window_options(title.clone(), percent, cx);
-    let opened = cx.open_window(options, move |window, cx| {
+    let build = move |window: &mut Window, cx: &mut App| {
         ui_scale::apply_to_window(window, percent);
         window.set_window_title(&title);
         window.on_window_should_close(cx, |window, cx| {
@@ -134,13 +136,12 @@ fn show_section(
             view.select_section(section, window, cx);
             view
         })
-    });
+    };
     // As for the settings window: a refused window must not end the app.
-    if let Err(err) = opened {
-        eprintln!("Failed to open Repository Settings: {err:#}");
-        return;
-    }
-    cx.activate(true);
+    crate::app::open_placed_window(cx, options, build, |window, cx| match window {
+        Ok(_) => cx.activate(true),
+        Err(err) => eprintln!("Failed to open Repository Settings: {err:#}"),
+    });
 }
 
 enum SaveState {
@@ -469,7 +470,7 @@ pub(crate) fn guard_quit(cx: &mut App) -> bool {
             .unwrap_or(false)
         {
             let _ = handle.update(cx, |view, window, cx| {
-                window.activate();
+                window.activate_window();
                 view.request_close(true, window, cx);
             });
             return true;
@@ -490,6 +491,7 @@ impl TitledWindow for RepositoryWindow {
 
 impl Render for RepositoryWindow {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        crate::kit::current_window::enter(window, cx);
         let id = window.window_handle().window_id();
         let percent = ui_scale::percent_for_window(cx, id);
         let theme = self.theme.with_appearance(crate::appearance::current(cx));

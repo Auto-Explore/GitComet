@@ -17,7 +17,6 @@ use crate::view::{
 };
 use gitcomet_core::domain::LogScope;
 use gpui::{SharedString, px};
-use palette::IntoColor;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -516,14 +515,11 @@ fn amber_inline_code_spans_use_the_neutral_code_surface() {
 
     assert_eq!(
         highlight.background_color,
-        Some(markdown_preview_code_background(theme).into_color())
+        Some(markdown_preview_code_background(theme).into())
     );
     assert_ne!(
         highlight.background_color,
-        Some(
-            crate::theme::with_alpha(theme.colors.interaction.selected_background, 0.75)
-                .into_color()
-        ),
+        Some(crate::theme::with_alpha(theme.colors.interaction.selected_background, 0.75).into()),
         "inline backticks must not use Amber's orange selection color"
     );
 }
@@ -739,6 +735,14 @@ fn a_picture_is_named_the_same_way_wherever_it_is_asked_about() {
         gpui::Resource::Uri(gpui::SharedUri::from(
             "https://example.com/a.png".to_owned()
         ))
+    );
+    assert_eq!(
+        MarkdownPreviewImageSource::Remote(SharedString::from("https://example.com/a shot.png"))
+            .to_resource(),
+        gpui::Resource::Uri(gpui::SharedUri::from(
+            "https://example.com/a%20shot.png".to_owned()
+        )),
+        "a space the document left in the address is escaped"
     );
 }
 

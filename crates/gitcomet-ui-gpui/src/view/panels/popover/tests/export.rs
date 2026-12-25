@@ -5,6 +5,7 @@ use crate::test_support::git;
 use crate::view::panels::tests::{app_state_with_repo, opening_repo_state, push_test_state};
 use gitcomet_core::domain::RepositoryMode;
 use gitcomet_git_gix::GixBackend;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::fs;
 
 const REPO: RepoId = RepoId(1);
@@ -16,7 +17,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(cx: &mut gpui::TestAppContext) -> (Self, &mut gpui::VisualTestContext) {
+    fn new(cx: &mut gpui::TestAppContext) -> (Self, &mut VisualTestContext) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         git(root, &["init", "-q"]);
@@ -54,7 +55,7 @@ impl Fixture {
         (Self { dir, view, ids }, cx)
     }
 
-    fn menu(&self, cx: &mut gpui::VisualTestContext, index: usize, file: bool) -> ContextMenuModel {
+    fn menu(&self, cx: &mut VisualTestContext, index: usize, file: bool) -> ContextMenuModel {
         let commit_id = self.ids[index].clone();
         let kind = if file {
             PopoverKind::FileHistoryCommitMenu {
@@ -78,12 +79,12 @@ impl Fixture {
         })
     }
 
-    fn activate(&self, cx: &mut gpui::VisualTestContext, index: usize, label: &str) {
+    fn activate(&self, cx: &mut VisualTestContext, index: usize, label: &str) {
         self.queue(cx, index, label);
         cx.run_until_parked();
     }
 
-    fn queue(&self, cx: &mut gpui::VisualTestContext, index: usize, label: &str) {
+    fn queue(&self, cx: &mut VisualTestContext, index: usize, label: &str) {
         let model = self.menu(cx, index, false);
         let action = context_menu_action_for(model.submenu("Export"), label);
         cx.update(|window, app| {
@@ -97,7 +98,7 @@ impl Fixture {
         });
     }
 
-    fn toasts(&self, cx: &mut gpui::VisualTestContext) -> Vec<(components::ToastKind, String)> {
+    fn toasts(&self, cx: &mut VisualTestContext) -> Vec<(components::ToastKind, String)> {
         cx.update(|_, app| {
             self.view
                 .read(app)
@@ -133,7 +134,7 @@ fn patch_series_needs_the_clicked_commit_and_another_even_outside_loaded_history
         assert!(export.tooltip(1).unwrap().contains("two commits"));
     }
     fixture.activate(cx, 1, "Patch multiple commits");
-    assert!(!cx.did_prompt_for_new_path());
+    assert!(!cx.platform().did_prompt_for_new_path());
 }
 
 #[gpui::test]
@@ -144,8 +145,8 @@ fn export_patch_prompts_preserve_single_commit_naming_and_the_original_selection
     let output = tempfile::tempdir().unwrap();
     let folder = output.path();
     fixture.activate(cx, 2, "Patch");
-    assert!(cx.did_prompt_for_paths());
-    cx.simulate_path_prompt_response(|options| {
+    assert!(cx.platform().did_prompt_for_paths());
+    cx.platform().simulate_path_prompt_response(|options| {
         assert!(options.directories && !options.files && !options.multiple);
         Some(vec![folder.to_owned()])
     });
@@ -159,8 +160,8 @@ fn export_patch_prompts_preserve_single_commit_naming_and_the_original_selection
     );
 
     fixture.activate(cx, 2, "Patch multiple commits");
-    assert!(cx.did_prompt_for_new_path());
-    cx.simulate_new_path_selection(|_| None);
+    assert!(cx.platform().did_prompt_for_new_path());
+    cx.platform().simulate_new_path_selection(|_| None);
     cx.run_until_parked();
     assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
     fixture.activate(cx, 2, "Patch multiple commits");
@@ -172,7 +173,7 @@ fn export_patch_prompts_preserve_single_commit_naming_and_the_original_selection
         });
     });
     let dest = folder.join("selected.patch");
-    cx.simulate_new_path_selection(|directory| {
+    cx.platform().simulate_new_path_selection(|directory| {
         assert_eq!(directory, fixture.dir.path());
         Some(dest.clone())
     });
@@ -191,7 +192,7 @@ fn copy_changes_uses_only_the_clicked_commit_and_keeps_the_clipboard_on_error(
 ) {
     let (mut fixture, cx) = Fixture::new(cx);
     let copy = "Copy changes to clipboard";
-    let successes = |fixture: &Fixture, cx: &mut gpui::VisualTestContext| {
+    let successes = |fixture: &Fixture, cx: &mut VisualTestContext| {
         fixture
             .toasts(cx)
             .into_iter()
@@ -199,7 +200,7 @@ fn copy_changes_uses_only_the_clicked_commit_and_keeps_the_clipboard_on_error(
             .map(|(_, message)| message)
             .collect::<Vec<_>>()
     };
-    let clipboard = |cx: &mut gpui::VisualTestContext| {
+    let clipboard = |cx: &mut VisualTestContext| {
         cx.read_from_clipboard()
             .and_then(|item| item.text())
             .unwrap()
@@ -303,7 +304,7 @@ fn copying_the_same_text_again_still_supersedes_a_queued_commit_copy(
     cx: &mut gpui::TestAppContext,
 ) {
     let (fixture, cx) = Fixture::new(cx);
-    let copy = |cx: &mut gpui::VisualTestContext| {
+    let copy = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             crate::clipboard::write_text(
                 app,

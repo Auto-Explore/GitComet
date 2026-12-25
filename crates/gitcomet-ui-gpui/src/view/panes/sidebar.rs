@@ -427,7 +427,9 @@ pub(in super::super) struct SidebarPaneView {
     explorer_cut_cache: ExplorerCutCache,
     explorer_drop_target: Option<PathBuf>,
     explorer_drop_region: std::cell::RefCell<Option<explorer_operations::DropRegion>>,
-    explorer_drag_repo: Option<RepoId>,
+    /// The repository a drag is over, and what it carries if it started in
+    /// this window.
+    explorer_drag: Option<(RepoId, Option<Rc<[PathBuf]>>)>,
     /// The row that claimed `explorer_drop_target`. Rows are not one-to-one
     /// with destinations, so only this identifies the claimant.
     explorer_drop_row: Option<PathBuf>,
@@ -825,7 +827,7 @@ impl SidebarPaneView {
             explorer_cut_cache: std::cell::RefCell::new(None),
             explorer_drop_target: None,
             explorer_drop_region: Default::default(),
-            explorer_drag_repo: None,
+            explorer_drag: None,
             explorer_drop_row: None,
             explorer_hover_task: None,
             explorer_scroll_task: None,
@@ -2382,35 +2384,36 @@ impl SidebarPaneView {
         let panel_body: AnyElement = div()
             .id("branch_sidebar_scroll_container")
             .debug_selector(|| "branch_sidebar_scroll_container".to_string())
-            .on_scroll_wheel(cx.listener(|this, _: &gpui::ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, _: &gpui::ScrollEvent, _, cx| {
                 if this.sidebar_scroll_animation.take().is_some() {
                     cx.notify();
                 }
             }))
-            .on_mouse_down_all({
-                let view = cx.entity();
-                move |event, phase, hitbox, _, cx| {
-                    if phase == gpui::DispatchPhase::Capture
-                        && hitbox.bounds.contains(&event.position)
-                    {
-                        view.update(cx, |this, _| {
-                            this.sidebar_scroll_animation = None;
-                        });
-                    }
-                }
-            })
             .min_h(px(0.0))
             .relative()
             .flex()
             .flex_col()
             .flex_1()
             .h_full()
-            .when_some(self.sidebar_click_target_bounds(), |panel, bounds| {
-                panel.on_mouse_move_all({
-                    let view = cx.entity();
-                    move |event, phase, _, _, cx| {
+            .child(gitcomet_ui_kit::paint_hook::on_paint({
+                let view = cx.entity();
+                let click_target = self.sidebar_click_target_bounds();
+                move |bounds, window, _| {
+                    let press_view = view.clone();
+                    window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, _, cx| {
+                        if phase == gpui::DispatchPhase::Capture && bounds.contains(&event.position)
+                        {
+                            press_view.update(cx, |this, _| {
+                                this.sidebar_scroll_animation = None;
+                            });
+                        }
+                    });
+                    let Some(click_target) = click_target else {
+                        return;
+                    };
+                    window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
                         if phase == gpui::DispatchPhase::Capture
-                            && !bounds.contains(&event.position)
+                            && !click_target.contains(&event.position)
                         {
                             view.update(cx, |this, cx| {
                                 if this.clear_sidebar_click_target() {
@@ -2418,9 +2421,9 @@ impl SidebarPaneView {
                                 }
                             });
                         }
-                    }
-                })
-            })
+                    });
+                }
+            }))
             .child(list.into_any_element())
             .child(
                 components::Scrollbar::new(
@@ -2625,10 +2628,11 @@ impl Render for SidebarPaneView {
         // the window. Clear transient targeting while that frame is rendered.
         if !cx.has_active_drag()
             || self
-                .explorer_drag_repo
-                .is_some_and(|id| self.active_repo_id() != Some(id))
+                .explorer_drag
+                .as_ref()
+                .is_some_and(|(id, _)| self.active_repo_id() != Some(*id))
         {
-            self.explorer_drag_repo = None;
+            self.explorer_drag = None;
             self.explorer_drop_row = None;
             self.explorer_drop_target = None;
             self.explorer_hover_task = None;

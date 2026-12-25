@@ -83,14 +83,14 @@ impl Render for TextInput {
             let style = window.text_style();
             let text: SharedString = self.text().to_owned().into();
             let run = style.to_run(text.len());
-            let width = window
+            let font_size = style.font_size.to_pixels(window.rem_size());
+            let line = window
                 .text_system()
-                .shape_line(text, style.font_size.to_pixels(window.rem_size()), &[run])
-                .width;
+                .shape_line(text, font_size, &[run], None);
             // Explicit layout widths snap to the nearest device pixel. Round
             // intrinsic text widths up first so a fractional glyph advance
             // cannot shrink the label enough to trigger an ellipsis.
-            (width * window.scale_factor()).ceil() / window.scale_factor()
+            (line.width * window.scale_factor()).ceil() / window.scale_factor()
         });
         self.appearance_metrics = crate::appearance::current(cx);
         self.editor_line_height = crate::ui_scale::design_px_from_window(
@@ -431,7 +431,7 @@ fn field_chrome(
         .rounded(px(style.radius));
     let input = match chrome {
         TextInputChrome::Quiet { group: Some(group) } if !is_focused => {
-            input.group_hover_style(group.clone(), reveal)
+            input.group_hover(group.clone(), reveal)
         }
         _ => input,
     };
@@ -445,16 +445,16 @@ fn field_chrome(
         let input = if is_focused {
             input.shadow(vec![focus_ring.clone()])
         } else {
-            input.hover_style(move |s| reveal(s).shadow(vec![hover_ring]))
+            input.hover(move |s| reveal(s).shadow(vec![hover_ring]))
         };
-        return input.focus_style(move |s| s.bg(style.background).shadow(vec![focus_ring]));
+        return input.focus(move |s| s.bg(style.background).shadow(vec![focus_ring]));
     }
     let input = if is_focused {
         input.border_color(style.focus_border)
     } else {
         input
             .border_color(if quiet { clear } else { style.border })
-            .hover_style(move |s| reveal(s).border_color(style.hover_border))
+            .hover(move |s| reveal(s).border_color(style.hover_border))
     };
-    input.focus_style(move |s| s.bg(style.background).border_color(style.focus_border))
+    input.focus(move |s| s.bg(style.background).border_color(style.focus_border))
 }

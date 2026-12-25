@@ -1,4 +1,5 @@
 use crate::view::worktree_checkouts::WorktreeCheckouts;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 #[test]
 fn badge_feedback_remains_visible_on_transparent_controls() {
     use crate::kit::interaction::{InteractionFeedback, InteractionState};
@@ -6,13 +7,7 @@ fn badge_feedback_remains_visible_on_transparent_controls() {
         let colors = worktree_badge_colors(worktree_badge_palette(theme), false);
         let style = worktree_badge_interaction(theme, colors);
         for feedback in [InteractionFeedback::Hovered, InteractionFeedback::Pressed] {
-            assert!(
-                style
-                    .fill(InteractionState::default(), feedback)
-                    .unwrap()
-                    .alpha
-                    > 0.0
-            );
+            assert!(style.fill(InteractionState::default(), feedback).unwrap().a > 0.0);
         }
         assert!(
             style
@@ -21,7 +16,7 @@ fn badge_feedback_remains_visible_on_transparent_controls() {
                     InteractionFeedback::Resting
                 )
                 .unwrap()
-                .alpha
+                .a
                 > 0.0
         );
     }
@@ -84,9 +79,9 @@ impl GitBackend for BlockingBackend {
 }
 
 fn wait_until(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     description: &str,
-    ready: impl Fn(&mut gpui::VisualTestContext) -> bool,
+    ready: impl Fn(&mut VisualTestContext) -> bool,
 ) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -104,7 +99,7 @@ fn wait_until(
     }
 }
 
-fn sync_view_for_tests(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) {
+fn sync_view_for_tests(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) {
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             crate::view::test_support::sync_store_snapshot(this, cx)
@@ -115,7 +110,7 @@ fn sync_view_for_tests(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<Git
 }
 
 fn branch_row_index_for_name(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     section: BranchSection,
     name: &str,
@@ -195,7 +190,7 @@ fn worktree_badges_use_a_theme_surface_only_for_the_active_body() {
     ] {
         let palette = worktree_badge_palette(theme);
 
-        assert_eq!(palette.bg.alpha, 0.0);
+        assert_eq!(palette.bg.a, 0.0);
         assert_eq!(palette.active_bg, expected_active_bg);
         assert_eq!(palette.text, theme.colors.foreground.emphasis);
 
@@ -1220,9 +1215,7 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
         let main_resting = crate::test_support::painted_control_quads(cx, main_badge);
         assert!(
             main_resting.iter().any(|(bg, _)| bg.as_solid()
-                == Some(palette::IntoColor::into_color(
-                    worktree_badge_palette(theme).active_bg
-                ))),
+                == Some(Into::into(worktree_badge_palette(theme).active_bg))),
             "open workspace must retain its resting fill"
         );
         let closed_resting = crate::test_support::painted_control_quads(cx, feature_badge_selector);
@@ -1607,7 +1600,7 @@ fn branch_reveal_routes_through_main_pane_and_selects_commit(cx: &mut gpui::Test
     let store_for_assert = store.clone();
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
-    let sync_view_from_store = |cx: &mut gpui::VisualTestContext| {
+    let sync_view_from_store = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
                 crate::view::test_support::sync_store_snapshot(this, cx)
@@ -1723,7 +1716,7 @@ fn branch_reveal_closes_open_history_refs_hover_without_reentrant_root_update(
     let store_for_assert = store.clone();
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
-    let sync_view_from_store = |cx: &mut gpui::VisualTestContext| {
+    let sync_view_from_store = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
                 crate::view::test_support::sync_store_snapshot(this, cx)
@@ -1815,7 +1808,7 @@ fn branch_reveal_closes_open_history_refs_hover_without_reentrant_root_update(
         });
         let _ = window.draw(app);
     });
-    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.advance_clock(Duration::from_millis(200));
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);

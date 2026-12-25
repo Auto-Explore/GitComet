@@ -13,7 +13,6 @@ use crate::kit::click::PointerClickExt;
 use crate::kit::components::ControlInteractionExt;
 use crate::kit::components::InteractiveRowExt;
 use gpui::prelude::*;
-use palette::IntoColor;
 
 fn file_browser_icon(
     entry: &FileEntry,
@@ -277,17 +276,10 @@ impl SidebarPaneView {
                 scope
                     // One autoscroll driver for the whole tree rather than one
                     // per row.
-                    .on_drag_move(cx.listener(
-                        |this,
-                         event: &gpui::DragMoveEvent<explorer_operations::ExplorerDrag>,
-                         window,
-                         cx| {
-                            this.explorer_drag_move(event.event.position, window, cx)
-                        },
-                    ))
+                    .on_drag_move(cx.listener(Self::explorer_own_drag_move))
                     .on_drag_move(cx.listener(
                         |this, event: &gpui::DragMoveEvent<gpui::ExternalPaths>, window, cx| {
-                            this.explorer_drag_move(event.event.position, window, cx)
+                            this.explorer_drag_move(None, event.event.position, window, cx)
                         },
                     ))
                     .on_mouse_exit(cx.listener(|this, _: &gpui::MouseExitEvent, _window, cx| {
@@ -844,7 +836,7 @@ impl SidebarPaneView {
                                 .unwrap_or_default(),
                         )
                     };
-                    let native_root = this.root_view.clone();
+                    let pane = cx.weak_entity();
                     let drag_focus = this.explorer_focus.clone();
                     row_div = row_div
                         .when(
@@ -867,27 +859,13 @@ impl SidebarPaneView {
                                         })
                                     },
                                 )
-                                .drag_move_refresh(gpui::DragMoveRefresh::Preview)
-                                .external_drag_payload_async(
-                                    move |drag: &explorer_operations::ExplorerDrag, window, cx| {
-                                        let intent = if (cfg!(target_os = "macos")
-                                            && window.modifiers().alt)
-                                            || (!cfg!(target_os = "macos")
-                                                && window.modifiers().control)
-                                        {
-                                            gpui::FileTransferOperation::Copy
-                                        } else {
-                                            gpui::FileTransferOperation::Move
-                                        };
-                                        native_root
-                                            .update(cx, |root, cx| {
-                                                root.prepare_native_drag(
-                                                    drag.paths.to_vec(),
-                                                    intent,
-                                                    cx,
-                                                )
-                                            })
-                                            .unwrap_or_else(|_| gpui::Task::ready(None))
+                                .external_drag_payload(
+                                    move |drag: &explorer_operations::ExplorerDrag, _, cx| {
+                                        pane.read_with(cx, |pane, _| {
+                                            pane.explorer_drag_payload(drag)
+                                        })
+                                        .ok()
+                                        .flatten()
                                     },
                                 )
                             },
@@ -901,7 +879,7 @@ impl SidebarPaneView {
                                     |_, _, _| {},
                                     move |bounds, _, window, _| {
                                         window.paint_quad(
-                                            gpui::PaintQuad::new(bounds)
+                                            gpui::fill(bounds, gpui::transparent_black())
                                                 .border_color(with_alpha(color, 0.7))
                                                 .border_widths(gpui::Edges {
                                                     top: px(if first { 1.0 } else { 0.0 }),
@@ -1075,7 +1053,7 @@ impl SidebarPaneView {
                             .text_color(row_text_color);
                             if !highlight_ranges.is_empty() {
                                 let style = gpui::HighlightStyle {
-                                    color: Some(theme.colors.accent.foreground.into_color()),
+                                    color: Some(theme.colors.accent.foreground.into()),
                                     font_weight: Some(FontWeight::BOLD),
                                     ..gpui::HighlightStyle::default()
                                 };

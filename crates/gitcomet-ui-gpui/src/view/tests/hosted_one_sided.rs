@@ -29,7 +29,7 @@ fn a_commit_patch_only_highlights_changed_lines_in_existing_files(
         )
         .unwrap()
     });
-    let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    let (_, cx) = test_cx.open_view(|_, _| PaneHolder(pane.view()));
     settle(cx, &view, &store, "mixed commit patch", |cx| {
         cx.update(|_, app| !pane.is_loading(app))
     });
@@ -148,7 +148,7 @@ fn deleted_files_annotate_the_lines_of_the_displayed_revision(test_cx: &mut gpui
         )
         .unwrap()
     });
-    let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    let (_, cx) = test_cx.open_view(|_, _| PaneHolder(pane.view()));
     let renderer = hosted_renderer(cx, &pane);
     // Blame loads on its own and can arrive after the diff.
     settle(cx, &view, &store, "the deleted file and its blame", |cx| {
@@ -227,7 +227,7 @@ fn one_sided_hosted_comparisons_fill_the_pane_and_keep_line_actions(
         cx.update(|_, app| !list.is_loading(app) && !pane.is_loading(app))
     });
     let mut list = Some(list);
-    let (_, pane_cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    let (_, pane_cx) = test_cx.open_view(|_, _| PaneHolder(pane.view()));
     let id = pane_cx.update(|_, app| {
         pane.view()
             .downcast::<crate::view::hosted::diff_pane::DiffPaneView>()
@@ -346,7 +346,7 @@ fn patch_snapshots_only_offer_split_when_there_are_two_sides(test_cx: &mut gpui:
             )
             .unwrap()
     });
-    let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    let (_, cx) = test_cx.open_view(|_, _| PaneHolder(pane.view()));
     crate::view::test_support::redraw(cx);
     let renderer = hosted_renderer(cx, &pane);
     let range =

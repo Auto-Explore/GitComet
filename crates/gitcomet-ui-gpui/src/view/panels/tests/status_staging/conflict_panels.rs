@@ -135,7 +135,7 @@ fn the_opening_summary_leaves_both_focused_file_choices_clickable(cx: &mut gpui:
     assert_eq!(exit.load(Ordering::SeqCst), 0);
     assert!(!dir.path().join("a.txt").try_exists().unwrap());
     store.dispatch(gitcomet_state::msg::Msg::CloseRepo { repo_id: REPO });
-    crate::view::test_support::drain_store_worker(&view, cx);
+    crate::view::test_support::drain_store_after_quit(&store, cx);
 }
 
 #[gpui::test]

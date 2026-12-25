@@ -99,6 +99,7 @@ mod tests {
     use super::*;
     use crate::interaction::{ControlActivation, ControlInteractionExt};
     use crate::test_support::refresh_and_draw;
+    use crate::test_support::{TestWindows as _, VisualTestContext};
     use gpui::{
         Context, Modifiers, MouseButton, Render, TestAppContext, div, point, prelude::*, px,
     };
@@ -118,12 +119,16 @@ mod tests {
     impl Render for Fixture {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let view = cx.entity();
-            let control = crate::click::on_click(
-                div().id("control").w(px(100.0)).h(px(40.0)),
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.clicks += 1),
-            )
-            .disabled(self.disabled);
+            let control = div().id("control").w(px(100.0)).h(px(40.0));
+            let control = if self.disabled {
+                control
+            } else {
+                crate::click::on_click(
+                    control,
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| this.clicks += 1),
+                )
+            };
             let control = control.when(self.child, |control| {
                 control.child(crate::click::on_click(
                     div().id("child").size_full(),
@@ -150,24 +155,24 @@ mod tests {
         }
     }
 
-    fn press(cx: &mut gpui::VisualTestContext, at: Point<Pixels>) {
+    fn press(cx: &mut VisualTestContext, at: Point<Pixels>) {
         cx.simulate_mouse_move(at, None, Modifiers::default());
         cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
     }
 
-    fn release(cx: &mut gpui::VisualTestContext, at: Point<Pixels>) {
+    fn release(cx: &mut VisualTestContext, at: Point<Pixels>) {
         cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
         cx.run_until_parked();
     }
 
-    fn held_for(cx: &mut gpui::VisualTestContext, time: Duration) {
-        cx.executor().advance_clock(time);
+    fn held_for(cx: &mut VisualTestContext, time: Duration) {
+        cx.advance_clock(time);
         cx.run_until_parked();
     }
 
     #[gpui::test]
     fn only_controls_with_a_hold_handler_look_up_hold_state_on_draw(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
+        let (view, cx) = cx.open_view(|_, _| Fixture::default());
         refresh_and_draw(cx);
         crate::click::HOLD_STATE_LOOKUPS.with(|count| count.set(0));
         refresh_and_draw(cx);
@@ -190,7 +195,7 @@ mod tests {
 
     #[gpui::test]
     fn test_a_press_held_fires_the_hold_once_and_no_click(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
+        let (view, cx) = cx.open_view(|_, _| Fixture::default());
         refresh_and_draw(cx);
         let inside = point(px(20.0), px(20.0));
 
@@ -213,7 +218,7 @@ mod tests {
 
     #[gpui::test]
     fn test_a_press_released_early_is_a_click_and_no_hold(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
+        let (view, cx) = cx.open_view(|_, _| Fixture::default());
         refresh_and_draw(cx);
         let inside = point(px(20.0), px(20.0));
 
@@ -229,7 +234,7 @@ mod tests {
 
     #[gpui::test]
     fn a_secondary_release_leaves_the_left_hold_armed(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
+        let (view, cx) = cx.open_view(|_, _| Fixture::default());
         refresh_and_draw(cx);
         let at = point(px(20.0), px(20.0));
 
@@ -246,7 +251,7 @@ mod tests {
 
     #[gpui::test]
     fn a_short_press_on_a_hold_control_survives_a_secondary_release(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
+        let (view, cx) = cx.open_view(|_, _| Fixture::default());
         refresh_and_draw(cx);
         let at = point(px(20.0), px(20.0));
         press(cx, at);
@@ -262,7 +267,7 @@ mod tests {
 
     #[gpui::test]
     fn a_recovered_click_cannot_reach_a_remounted_control(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
+        let (view, cx) = cx.open_view(|_, _| Fixture::default());
         refresh_and_draw(cx);
         let at = point(px(20.0), px(20.0));
         press(cx, at);
@@ -286,7 +291,7 @@ mod tests {
 
     #[gpui::test]
     fn a_child_without_a_primary_action_leaves_its_parents_hold_armed(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| Fixture {
+        let (view, cx) = cx.open_view(|_, _| Fixture {
             child_hold: Some(HoldGesture::default()),
             ..Fixture::default()
         });
@@ -303,7 +308,7 @@ mod tests {
 
     #[gpui::test]
     fn disabling_a_held_control_cancels_the_wait(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
+        let (view, cx) = cx.open_view(|_, _| Fixture::default());
         refresh_and_draw(cx);
         let at = point(px(20.0), px(20.0));
         press(cx, at);
@@ -322,7 +327,7 @@ mod tests {
 
     #[gpui::test]
     fn a_replaced_hold_cannot_resume_after_its_gesture_returns(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
+        let (view, cx) = cx.open_view(|_, _| Fixture::default());
         refresh_and_draw(cx);
         let at = point(px(20.0), px(20.0));
         press(cx, at);
@@ -338,7 +343,7 @@ mod tests {
     fn test_an_old_timer_cannot_take_a_repeated_press_at_the_same_position(
         cx: &mut TestAppContext,
     ) {
-        let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
+        let (view, cx) = cx.open_view(|_, _| Fixture::default());
         refresh_and_draw(cx);
         let at = point(px(20.0), px(20.0));
 
@@ -364,8 +369,8 @@ mod tests {
     #[gpui::test]
     fn a_hold_cannot_consume_the_next_windows_press(cx: &mut TestAppContext) {
         let mut other = cx.clone();
-        let (first, left) = cx.add_window_view(|_, _| Fixture::default());
-        let (second, right) = other.add_window_view(|_, _| Fixture::default());
+        let (first, left) = cx.open_view(|_, _| Fixture::default());
+        let (second, right) = other.open_view(|_, _| Fixture::default());
         refresh_and_draw(left);
         refresh_and_draw(right);
         let at = point(px(20.0), px(20.0));
@@ -389,7 +394,7 @@ mod tests {
 
     #[gpui::test]
     fn a_childs_click_cannot_start_its_parents_hold(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| Fixture {
+        let (view, cx) = cx.open_view(|_, _| Fixture {
             child: true,
             ..Fixture::default()
         });
@@ -407,7 +412,7 @@ mod tests {
     #[gpui::test]
     fn dragging_off_cancels_the_hold_even_after_returning(cx: &mut TestAppContext) {
         for stray_release in [false, true] {
-            let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
+            let (view, cx) = cx.open_view(|_, _| Fixture::default());
             refresh_and_draw(cx);
             let at = point(px(20.0), px(20.0));
             press(cx, at);
@@ -432,7 +437,7 @@ mod tests {
 
     #[gpui::test]
     fn test_a_press_released_off_the_control_is_no_hold(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
+        let (view, cx) = cx.open_view(|_, _| Fixture::default());
         refresh_and_draw(cx);
 
         press(cx, point(px(20.0), px(20.0)));

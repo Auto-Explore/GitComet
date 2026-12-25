@@ -5,6 +5,7 @@
 use super::*;
 use crate::view::extension_host;
 use gitcomet_extension_api::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 const EXTENSION: &str = "com.example.panels";
 
@@ -152,7 +153,7 @@ impl gpui::Render for Labelled {
 
 pub(super) fn open_view(
     cx: &mut gpui::TestAppContext,
-) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let registry = Registry::build(vec![Box::new(Panels)]).unwrap();
     cx.update(|app| extension_host::install(registry, app));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -181,11 +182,11 @@ pub(super) fn open_view(
     (view, cx)
 }
 
-pub(super) fn shows(cx: &mut gpui::VisualTestContext, selector: &'static str) -> bool {
+pub(super) fn shows(cx: &mut VisualTestContext, selector: &'static str) -> bool {
     cx.debug_bounds(selector).is_some()
 }
 
-pub(super) fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+pub(super) fn click(cx: &mut VisualTestContext, selector: &'static str) {
     click_debug_selector(cx, selector);
     cx.run_until_parked();
     test_support::redraw(cx);
@@ -350,7 +351,7 @@ fn clicking_between_the_sidebars_tabs_and_a_contributed_one(cx: &mut gpui::TestA
 
 fn shortcut_target(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Option<gpui::Entity<DiffRenderer>> {
     cx.update(|window, app| view.read(app).diff_shortcut_target(window, app))
 }
@@ -403,7 +404,7 @@ fn a_reply_in_the_details_diff_keeps_its_keys(cx: &mut gpui::TestAppContext) {
     click(cx, "inline_reply");
     assert!(cx.update(|window, app| diff.read(app).hosted_view_focused(window, app)));
     let selection =
-        |cx: &mut gpui::VisualTestContext| cx.update(|_, app| diff.read(app).diff_selection_anchor);
+        |cx: &mut VisualTestContext| cx.update(|_, app| diff.read(app).diff_selection_anchor);
     let before = selection(cx);
     for key in ["f7", "shift-f7", "f2", "f3"] {
         cx.simulate_keystrokes(key);

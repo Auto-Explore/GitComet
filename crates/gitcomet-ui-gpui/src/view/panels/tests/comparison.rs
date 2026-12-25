@@ -4,6 +4,7 @@ use gitcomet_core::domain::{Commit, CommitFileChange, CommitId, CommitParentIds,
 use gitcomet_state::model::{
     CommitMultiSelection, ComparisonSource, Loadable, RangeSelection, RepoId,
 };
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn sha(ix: usize) -> String {
     format!("{ix:040}")
@@ -59,7 +60,7 @@ fn draw_comparison(
     commit_count: usize,
     selected: usize,
     files: Files,
-) -> &mut gpui::VisualTestContext {
+) -> &mut VisualTestContext {
     draw_comparison_view(cx, repo_id, commit_count, selected, files).1
 }
 
@@ -72,7 +73,7 @@ fn draw_comparison_view(
     files: Files,
 ) -> (
     gpui::Entity<super::super::GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     // Oldest is the base, newest the tip — the same ordering the reducer
     // produces for either flow.
@@ -110,7 +111,7 @@ fn draw_details<'a>(
     files: Files,
 ) -> (
     gpui::Entity<super::super::GitCometView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
@@ -379,6 +380,7 @@ fn an_empty_comparison_reads_as_empty(cx: &mut gpui::TestAppContext) {
 mod worktree_uncommitted {
     use super::*;
     use gitcomet_core::domain::{FileStatus, WorktreeDirtySummary};
+    use gitcomet_ui_kit::test_support::VisualTestContext;
 
     fn file(path: &str, kind: FileStatusKind) -> FileStatus {
         FileStatus {
@@ -397,7 +399,7 @@ mod worktree_uncommitted {
         staged: Vec<FileStatus>,
         unstaged: Vec<FileStatus>,
         selected: bool,
-    ) -> &mut gpui::VisualTestContext {
+    ) -> &mut VisualTestContext {
         let summary = WorktreeDirtySummary {
             path: std::path::PathBuf::from("/tmp/linked-worktree"),
             head: Some(CommitId(sha(0).into())),
@@ -421,7 +423,7 @@ mod worktree_uncommitted {
         summary: WorktreeDirtySummary,
         selected: bool,
         stale: bool,
-    ) -> &mut gpui::VisualTestContext {
+    ) -> &mut VisualTestContext {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
@@ -603,7 +605,7 @@ mod worktree_uncommitted {
         layout: crate::view::FileListLayout,
     ) -> (
         gpui::Entity<super::super::super::GitCometView>,
-        &mut gpui::VisualTestContext,
+        &mut VisualTestContext,
     ) {
         let summary = WorktreeDirtySummary {
             path: std::env::temp_dir().join("linked-worktree"),
@@ -685,7 +687,7 @@ mod worktree_uncommitted {
     }
 
     fn navigate_worktree_inline_diff(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::super::GitCometView>,
         repo_id: RepoId,
         direction: i8,
@@ -700,7 +702,7 @@ mod worktree_uncommitted {
 
     /// The path the store settled on, once its worker has reduced the dispatch.
     fn selected_worktree_inline_path(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::super::GitCometView>,
         repo_id: RepoId,
     ) -> Option<std::path::PathBuf> {
@@ -901,7 +903,7 @@ mod worktree_uncommitted {
             cx.update(|window, app| {
                 window.dispatch_event(
                     gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
-                        keystroke: gpui::Keystroke::parse(key).unwrap(),
+                        keystroke: gitcomet_ui_kit::modifiers::parse_keystroke(key).unwrap(),
                     }),
                     app,
                 );
@@ -1138,7 +1140,7 @@ fn range_filters_fit_the_measured_width(cx: &mut gpui::TestAppContext) {
     );
 }
 
-fn right_click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} should render"))
@@ -1151,7 +1153,7 @@ fn right_click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
 }
 
 fn open_popover(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<PopoverKind> {
     cx.update(|_window, app| {
@@ -1163,7 +1165,7 @@ fn open_popover(
 }
 
 fn entry_labels(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     kind: PopoverKind,
 ) -> Vec<String> {
@@ -1251,7 +1253,7 @@ fn comparison_file_menu_offers_apply_change_only_between_commits(cx: &mut gpui::
 }
 
 fn range_selection(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: RepoId,
 ) -> Vec<String> {
@@ -1267,7 +1269,7 @@ fn range_selection(
 }
 
 fn previewed_diff(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<DiffTarget> {
     cx.run_until_parked();

@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn file_diff_cache_does_not_rebuild_when_rev_changes_with_identical_payload(
@@ -18,7 +19,7 @@ fn file_diff_cache_does_not_rebuild_when_rev_changes_with_identical_payload(
     let old_text = "fn smoke_test_fixture() {\n    let mut x = 1;\n    x += 1;\n}\n".repeat(64);
     let new_text = format!("{old_text}\n// file-diff-cache-rev-stability\n");
 
-    let set_state = |cx: &mut gpui::VisualTestContext, diff_file_rev: u64| {
+    let set_state = |cx: &mut VisualTestContext, diff_file_rev: u64| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 let mut repo = opening_repo_state(repo_id, &workdir);
@@ -274,7 +275,7 @@ fn file_diff_cache_rebuilds_when_patch_arrives_after_same_file_refresh(
     cx: &mut gpui::TestAppContext,
 ) {
     fn draw_paint_record_for_visible_ix(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         visible_ix: usize,
         region: DiffTextRegion,
@@ -342,7 +343,7 @@ fn file_diff_cache_rebuilds_when_patch_arrives_after_same_file_refresh(
     }
 
     fn wait_for_file_diff_seq_after(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         label: &str,
         expected_path: &std::path::Path,
@@ -376,7 +377,7 @@ fn file_diff_cache_rebuilds_when_patch_arrives_after_same_file_refresh(
     }
 
     fn assert_file_diff_backgrounds(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         label: &str,
     ) {
@@ -503,7 +504,7 @@ index 1111111..2222222 100644
     ));
     let expected_path = workdir.join(&path);
 
-    let push_state = |cx: &mut gpui::VisualTestContext,
+    let push_state = |cx: &mut VisualTestContext,
                       diff_rev: u64,
                       diff_file_rev: u64,
                       patch_ready: bool,

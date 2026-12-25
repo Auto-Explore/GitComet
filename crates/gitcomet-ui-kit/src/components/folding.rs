@@ -112,17 +112,10 @@ impl Element for Folded {
     }
 }
 
-impl IntoElement for Folded {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
     use gpui::prelude::*;
     use gpui::{Context, Render, div, px};
 
@@ -169,7 +162,7 @@ mod tests {
     }
 
     fn drawn(cx: &mut gpui::TestAppContext, width: f32) -> [Option<Bounds<Pixels>>; 4] {
-        let (_view, cx) = cx.add_window_view(|_window, _cx| Line { width: px(width) });
+        let (_view, cx) = cx.open_view(|_window, _cx| Line { width: px(width) });
         crate::test_support::redraw(cx);
         ["line", "lead", "full", "short"].map(|part| cx.debug_bounds(part))
     }

@@ -1,6 +1,7 @@
 //! Section layout: resizing, scroll viewports, and density sizing.
 
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn disabled_watcher_controls_follow_coverage_in_both_change_layouts(cx: &mut gpui::TestAppContext) {
@@ -86,7 +87,7 @@ fn settled_wsl_share_checkout<'a>(
 ) -> (
     AppStore,
     gpui::Entity<GitCometView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
 ) {
     use gitcomet_core::services::GitBackend;
     use gitcomet_state::model::{RepoWatchCoverage, WatchDisabledReason};
@@ -100,7 +101,7 @@ fn settled_wsl_share_checkout<'a>(
     let (store, events) = AppStore::new_test(Arc::new(gitcomet_git_gix::GixBackend));
     store.disable_repo_monitors_for_test();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     cx.update(|_, app| {
         view.update(app, |this, cx| {
             push_test_state(this, app_state_with_repo(repo, id), cx)
@@ -117,7 +118,7 @@ fn settled_wsl_share_checkout<'a>(
     (store, view, cx)
 }
 
-fn refresh_toasts(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) -> usize {
+fn refresh_toasts(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) -> usize {
     cx.update(|_, app| {
         view.read(app)
             .toast_host
@@ -179,7 +180,7 @@ fn refresh_click_that_focuses_the_window_refreshes_once(cx: &mut gpui::TestAppCo
         .center();
 
     cx.deactivate_window();
-    cx.update(|window, _| window.activate());
+    cx.update(|window, _| window.activate_window());
     cx.simulate_click(button, Default::default());
 
     store
@@ -970,7 +971,7 @@ fn stage_selected_label_shrinks_when_the_details_pane_is_narrow(cx: &mut gpui::T
         });
     });
 
-    let set_details_width = |cx: &mut gpui::VisualTestContext, width: f32| {
+    let set_details_width = |cx: &mut VisualTestContext, width: f32| {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
                 this.details_width = px(width);
@@ -1059,7 +1060,7 @@ fn a_measured_width_change_redraws_the_details_pane_by_itself(cx: &mut gpui::Tes
             });
         });
     });
-    let button_width = |cx: &mut gpui::VisualTestContext| {
+    let button_width = |cx: &mut VisualTestContext| {
         cx.debug_bounds("stage_selected_button")
             .expect("the Stage (n) button is drawn")
             .size
@@ -1115,7 +1116,7 @@ fn comfortable_chrome_chips_grow_with_the_density(cx: &mut gpui::TestAppContext)
     use crate::appearance::{Appearance, UiDensity};
 
     fn heights(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         selectors: &[&'static str],
         density: UiDensity,
     ) -> Vec<gpui::Pixels> {

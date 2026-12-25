@@ -48,10 +48,7 @@ impl SettingsWindowView {
     ) -> Stateful<gpui::Div> {
         let card = self.card("settings_window_general", "General", theme);
         let card = self.general_integration_rows(card, theme, cx);
-        let card = self.general_date_time_rows(card, theme, cx);
-        #[cfg(target_os = "windows")]
-        let card = self.graphics_renderer_rows(card, theme, cx);
-        card
+        self.general_date_time_rows(card, theme, cx)
     }
 
     fn general_integration_rows(
@@ -145,14 +142,9 @@ impl SettingsWindowView {
             let browse_button =
                 components::Button::new("settings_window_external_code_editor_browse", "Browse")
                     .style(components::ButtonStyle::Outlined)
-                    .on_click(theme, cx, |this, _e, window, cx| {
+                    .on_click(theme, cx, |_this, _e, window, cx| {
                         let view = cx.weak_entity();
-                        let directory = crate::view::path_prompt::folder_of_existing_entry(
-                            this.external_editor_custom_path_input.read(cx).text(),
-                        );
-                        let rx = cx.prompt_for_paths(custom_external_editor_path_prompt_options(
-                            directory,
-                        ));
+                        let rx = cx.prompt_for_paths(custom_external_editor_path_prompt_options());
 
                         window
                             .spawn(cx, async move |cx| {
@@ -2352,17 +2344,13 @@ impl SettingsWindowView {
             let browse_button =
                 components::Button::new("settings_window_git_executable_browse", "Browse")
                     .style(components::ButtonStyle::Outlined)
-                    .on_click(theme, cx, |this, _e, window, cx| {
+                    .on_click(theme, cx, |_this, _e, window, cx| {
                         let view = cx.weak_entity();
-                        let directory = crate::view::path_prompt::folder_of_existing_entry(
-                            this.git_executable_input.read(cx).text(),
-                        );
                         let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
                             files: true,
                             directories: false,
                             multiple: false,
                             prompt: Some("Select Git executable".into()),
-                            directory,
                         });
 
                         window

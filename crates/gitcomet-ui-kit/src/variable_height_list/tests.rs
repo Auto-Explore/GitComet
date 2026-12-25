@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::TestWindows as _;
 use gpui::{Context, Render, TestAppContext, div, prelude::*};
 
 // Heights 20, 60, 20, 40, 20, 100 in a 100px viewport; content is 260px.
@@ -65,7 +66,7 @@ impl Render for Rows {
 #[gpui::test]
 fn scrolls_place_rows_by_their_own_heights_and_build_only_visible_ones(cx: &mut TestAppContext) {
     let handle = UniformListScrollHandle::new();
-    let (view, cx) = cx.add_window_view(|_, _| Rows {
+    let (view, cx) = cx.open_view(|_, _| Rows {
         scroll_handle: handle.clone(),
         built: 0..0,
     });

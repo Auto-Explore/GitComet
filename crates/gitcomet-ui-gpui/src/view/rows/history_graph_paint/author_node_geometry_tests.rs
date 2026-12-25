@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 use std::rc::Rc;
 
 /// Within a device pixel of the design size and even, so the node's edges
@@ -28,7 +29,7 @@ impl gpui::Render for GraphPaintView {
 fn pinned_icons_clear_unrelated_strokes_but_keep_their_joins(cx: &mut gpui::TestAppContext) {
     use history_graph::{GraphEdge, GraphRow, LanePaint};
     let theme = AppTheme::gitcomet_dark();
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     for device in [1.0, 1.25, 2.0] {
         for (stash, merge, reveal, join, shared) in [
             (false, false, 0.0, false, false),
@@ -122,7 +123,7 @@ fn pinned_icons_clear_unrelated_strokes_but_keep_their_joins(cx: &mut gpui::Test
                     cx.notify();
                 });
                 let _ = window.draw(app);
-                window.painted_quads()
+                gitcomet_ui_kit::test_support::painted_quads(window)
             });
             let (nodes, lines): (Vec<&gpui::Quad>, Vec<&gpui::Quad>) =
                 quads.iter().partition(|q| q.corner_radii.top_left.0 > 0.0);
@@ -153,7 +154,7 @@ fn pinned_icons_clear_unrelated_strokes_but_keep_their_joins(cx: &mut gpui::Test
 fn history_nodes_paint_as_round_quads_centred_on_their_lane(cx: &mut gpui::TestAppContext) {
     use crate::appearance::{Appearance, UiDensity};
     use gitcomet_core::history_perf::{self, Work};
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     for (device_scale, ring) in [(1.0, 2.0), (1.25, 2.0), (1.5, 2.0), (2.0, 3.0)] {
         for (ui_font_size_px, density) in [14, 15]
             .into_iter()
@@ -225,7 +226,7 @@ fn history_nodes_paint_as_round_quads_centred_on_their_lane(cx: &mut gpui::TestA
                         cx.notify();
                     });
                     let _ = window.draw(app);
-                    window.painted_quads()
+                    gitcomet_ui_kit::test_support::painted_quads(window)
                 });
                 assert_eq!(history_perf::count(Work::PaintPath), 0, "{case}");
                 let (nodes, lanes): (Vec<&gpui::Quad>, Vec<&gpui::Quad>) = quads

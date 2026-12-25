@@ -135,11 +135,14 @@ impl SettingsWindowView {
             .flex_none()
             .max_h(max_height)
             .track_scroll(scroll)
-            .on_scroll_wheel({
-                let scroll = scroll.clone();
-                move |event, _, cx| {
-                    let delta_y = event.delta.pixel_delta(row_height).y;
-                    if uniform_list_should_stop_scroll_propagation(&scroll, delta_y) {
+            // The list has already scrolled when it calls this. The page behind
+            // it scrolls once the list is at its end and does not move.
+            .on_scroll({
+                let scroll = scroll.0.borrow().base_handle.clone();
+                let before = std::cell::Cell::new(scroll.offset().y);
+                move |_, _, cx| {
+                    let after = scroll.offset().y;
+                    if before.replace(after) != after {
                         cx.stop_propagation();
                     }
                 }

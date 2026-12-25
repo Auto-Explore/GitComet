@@ -38,7 +38,7 @@ pub(crate) fn route_document_to_existing_window(
     cx: &mut App,
 ) -> bool {
     let window = cx
-        .try_read_global::<GitCometWindowRegistry>()
+        .try_global::<GitCometWindowRegistry>()
         .and_then(|r| {
             r.windows
                 .values()
@@ -64,7 +64,7 @@ pub(crate) fn route_document_to_existing_window(
 fn filesystem_document_windows(
     cx: &App,
 ) -> Vec<gpui::WeakEntity<crate::view::documents::DocumentsView>> {
-    cx.try_read_global::<GitCometWindowRegistry>()
+    cx.try_global::<GitCometWindowRegistry>()
         .map(|r| r.windows.values().map(|w| w.documents.clone()).collect())
         .unwrap_or_default()
 }
@@ -123,7 +123,7 @@ pub(crate) fn finish_filesystem_editors(
         owner.finish_presenters(id, changes, versions, cx);
     }
     let views: Vec<_> = cx
-        .try_read_global::<GitCometWindowRegistry>()
+        .try_global::<GitCometWindowRegistry>()
         .map(|r| r.windows.values().map(|w| w.view.clone()).collect())
         .unwrap_or_default();
     for view in views {
@@ -198,7 +198,7 @@ pub(crate) fn sync_gitcomet_window_registry(
 ) {
     let entry = GitCometWindowEntry {
         diff_fallback_enabled: cx
-            .try_read_global::<GitCometWindowRegistry>()
+            .try_global::<GitCometWindowRegistry>()
             .and_then(|registry| registry.windows.get(&handle.window_id()))
             .map_or(view_mode == GitCometViewMode::Normal, |entry| {
                 entry.diff_fallback_enabled
@@ -213,7 +213,7 @@ pub(crate) fn sync_gitcomet_window_registry(
     };
     // Every store tick lands here; skip the lease when nothing moved.
     let unchanged = cx
-        .try_read_global::<GitCometWindowRegistry>()
+        .try_global::<GitCometWindowRegistry>()
         .and_then(|registry| registry.windows.get(&handle.window_id()))
         .is_some_and(|current| *current == entry);
     if !unchanged {
@@ -436,6 +436,33 @@ pub(super) fn locate_file_in_active_or_existing_normal_window(cx: &mut App) {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum AppVisibility {
+    Hide,
+    HideOthers,
+    ShowAll,
+}
+
+/// Runs one of the macOS commands that hide and show whole apps, after the
+/// current update. No other platform has them.
+pub(crate) fn set_app_visibility(change: AppVisibility, cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    cx.defer(move |cx| match change {
+        AppVisibility::Hide => cx.hide(),
+        AppVisibility::HideOthers => cx.hide_other_apps(),
+        AppVisibility::ShowAll => cx.unhide_other_apps(),
+    });
+    #[cfg(not(target_os = "macos"))]
+    let _ = (change, cx);
+}
+
+/// Quits the app. Every quit goes through here: an event loop that ends
+/// without one has failed.
+pub(crate) fn quit(cx: &mut App) {
+    mark_clean_shutdown(cx);
+    cx.quit();
+}
+
 pub(super) fn mark_clean_shutdown(cx: &mut App) {
     gitcomet_ui_kit::globals::update_default::<CleanShutdownTracker, _>(cx, |tracker| {
         tracker.requested.store(true, Ordering::SeqCst);
@@ -443,7 +470,7 @@ pub(super) fn mark_clean_shutdown(cx: &mut App) {
 }
 
 pub(super) fn clear_clean_shutdown_request(cx: &mut App) {
-    if let Some(tracker) = cx.try_read_global::<CleanShutdownTracker>() {
+    if let Some(tracker) = cx.try_global::<CleanShutdownTracker>() {
         tracker.requested.store(false, Ordering::SeqCst);
     }
 }
@@ -452,10 +479,6 @@ pub(crate) fn mark_clean_shutdown_if_last_window(cx: &mut App) {
     if cx.windows().len() == 1 {
         mark_clean_shutdown(cx);
     }
-}
-
-pub(crate) fn mark_clean_shutdown_requested(cx: &mut App) {
-    mark_clean_shutdown(cx);
 }
 
 pub(crate) fn mark_clean_shutdown_if_last_window_from_view<T>(cx: &mut gpui::Context<T>)
@@ -467,18 +490,11 @@ where
     }
 }
 
-pub(crate) fn mark_clean_shutdown_from_view<T>(cx: &mut gpui::Context<T>)
-where
-    T: 'static,
-{
-    mark_clean_shutdown(cx);
-}
-
 /// Whether the app ends when `window_id` closes: a focused tool quits with its
 /// window, and elsewhere closing the last window quits, except on macOS (see
 /// `should_quit_when_all_windows_closed`).
 pub(crate) fn closing_window_ends_app(cx: &App, window_id: gpui::WindowId) -> bool {
-    let registry = cx.try_read_global::<GitCometWindowRegistry>();
+    let registry = cx.try_global::<GitCometWindowRegistry>();
     let focused_tool = registry
         .and_then(|registry| registry.windows.get(&window_id))
         .is_some_and(|entry| entry.view_mode != GitCometViewMode::Normal);
@@ -553,7 +569,7 @@ pub(crate) fn close_window_or_warn(window: &mut Window, cx: &mut App) {
         if focused_tool {
             // The window is the tool: a Settings window left open must not
             // keep `git difftool`/`mergetool` waiting.
-            cx.quit();
+            quit(cx);
         }
     }
 }
@@ -638,18 +654,6 @@ impl PendingRestart {
 }
 gitcomet_ui_kit::global_state!(PendingRestart);
 
-#[cfg(target_os = "windows")]
-pub(crate) fn request_restart(cx: &mut App) {
-    if cx
-        .try_read_global::<crate::windows_renderer::RendererSession>()
-        .is_none_or(|session| !session.0.borrow().restart_allowed)
-    {
-        return;
-    }
-    gitcomet_ui_kit::globals::set(cx, PendingRestart::Restart { executable: None });
-    quit_app_or_warn(cx);
-}
-
 /// Quits as the user's own quit does, every close guard asked, then starts
 /// `executable`. Cancelling a guard's prompt cancels the restart with it.
 pub(crate) fn request_restart_into(executable: std::path::PathBuf, cx: &mut App) {
@@ -664,7 +668,7 @@ pub(crate) fn request_restart_into(executable: std::path::PathBuf, cx: &mut App)
 
 pub(crate) fn cancel_pending_restart(cx: &mut App) {
     if cx
-        .try_read_global::<PendingRestart>()
+        .try_global::<PendingRestart>()
         .is_some_and(PendingRestart::is_pending)
     {
         gitcomet_ui_kit::globals::set(cx, PendingRestart::None);
@@ -674,14 +678,14 @@ pub(crate) fn cancel_pending_restart(cx: &mut App) {
 /// Every approved application quit goes through this point, including close guards.
 pub(crate) fn finish_quit_or_restart(cx: &mut App) {
     let restart = cx
-        .try_read_global::<PendingRestart>()
+        .try_global::<PendingRestart>()
         .cloned()
         .unwrap_or_default();
     gitcomet_ui_kit::globals::set(cx, PendingRestart::None);
     crate::view::close_deletes::quit_finished(cx);
     mark_clean_shutdown(cx);
     match restart {
-        PendingRestart::None => cx.quit(),
+        PendingRestart::None => quit(cx),
         PendingRestart::Restart { executable } => {
             if let Some(executable) = executable {
                 cx.set_restart_path(executable);
@@ -778,7 +782,7 @@ pub(crate) fn quit_app_or_warn(cx: &mut App) {
         if queued {
             entry
                 .handle
-                .update(cx, |_, window, _| window.activate())
+                .update(cx, |_, window, _| window.activate_window())
                 .ok();
             return;
         }
@@ -862,7 +866,7 @@ pub(super) fn find_normal_gitcomet_window(cx: &mut App) -> Option<GitCometWindow
     let entries = gitcomet_window_entries(cx);
     if let Some(active) = cx.active_window() {
         let registry = cx
-            .try_read_global::<GitCometWindowRegistry>()
+            .try_global::<GitCometWindowRegistry>()
             .expect("window registry global");
         let id = active.window_id();
         let owner = registry.normal_window_owner(id);
@@ -904,7 +908,7 @@ pub(super) fn find_normal_gitcomet_window_for_repo(
 
 pub(super) fn activate_gitcomet_window(cx: &mut App, window: gpui::AnyWindowHandle) {
     let _ = window.update(cx, |_view, window, _cx| {
-        window.activate();
+        window.activate_window();
     });
 }
 
@@ -922,12 +926,12 @@ mod restart_tests {
     async fn approved_restart_uses_the_existing_helper_without_replaying_arguments(
         cx: &mut gpui::TestAppContext,
     ) {
-        let restart = cx.expect_restart();
+        let restart = cx.platform().expect_restart();
         cx.update(|cx| {
             gitcomet_ui_kit::globals::set(cx, PendingRestart::Restart { executable: None });
             finish_quit_or_restart(cx);
             assert!(
-                !cx.try_read_global::<PendingRestart>()
+                !cx.try_global::<PendingRestart>()
                     .expect("PendingRestart global")
                     .is_pending()
             );
@@ -940,11 +944,11 @@ mod restart_tests {
     #[gpui::test]
     async fn a_restart_into_another_executable_starts_that_one_once(cx: &mut gpui::TestAppContext) {
         let installed = std::path::PathBuf::from("/opt/example/example-app");
-        let restart = cx.expect_restart();
+        let restart = cx.platform().expect_restart();
         cx.update(|cx| {
             request_restart_into(installed.clone(), cx);
             assert_eq!(
-                cx.try_read_global::<PendingRestart>(),
+                cx.try_global::<PendingRestart>(),
                 Some(&PendingRestart::None),
                 "an approved restart is spent"
             );
@@ -967,35 +971,9 @@ mod restart_tests {
             );
             cancel_pending_restart(cx);
             assert_eq!(
-                cx.try_read_global::<PendingRestart>(),
+                cx.try_global::<PendingRestart>(),
                 Some(&PendingRestart::None)
             );
-        });
-    }
-    #[cfg(target_os = "windows")]
-    #[gpui::test]
-    fn cancellation_retains_saved_renderer_for_the_next_launch(cx: &mut gpui::TestAppContext) {
-        use crate::windows_renderer::{RendererPreference, RendererSession, RendererState};
-        cx.update(|cx| {
-            let mut state = RendererState::new(RendererPreference::Auto, true);
-            state.saved = RendererPreference::Dx11;
-            let session = RendererSession(std::rc::Rc::new(std::cell::RefCell::new(state)));
-            gitcomet_ui_kit::globals::set(cx, session.clone());
-            gitcomet_ui_kit::globals::set(cx, PendingRestart::Restart { executable: None });
-            cancel_pending_restart(cx);
-            assert!(
-                !cx.try_read_global::<PendingRestart>()
-                    .expect("PendingRestart global")
-                    .is_pending()
-            );
-            cancel_pending_restart(cx);
-            assert!(
-                !cx.try_read_global::<PendingRestart>()
-                    .expect("PendingRestart global")
-                    .is_pending()
-            );
-            assert_eq!(session.0.borrow().saved, RendererPreference::Dx11);
-            assert!(session.0.borrow().restart_required());
         });
     }
 }

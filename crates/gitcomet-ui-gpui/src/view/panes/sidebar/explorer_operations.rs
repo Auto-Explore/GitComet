@@ -1,4 +1,5 @@
 use super::*;
+use crate::clipboard::FileTransferOperation;
 use crate::kit::{ScrollbarAxis, ScrollbarDriver};
 use gitcomet_core::domain::FileSource;
 use gitcomet_core::filesystem::{Operation, Request, TransferIntent};
@@ -338,17 +339,10 @@ impl SidebarPaneView {
                 if sources.is_empty() {
                     return;
                 }
-                #[cfg(target_os = "windows")]
-                if action == ExplorerAction::Cut {
-                    let _ = self
-                        .root_view
-                        .update(cx, |root, cx| root.prepare_native_cut(sources, cx));
-                    return;
-                }
                 let intent = if action == ExplorerAction::Cut {
-                    gpui::FileTransferOperation::Move
+                    FileTransferOperation::Move
                 } else {
-                    gpui::FileTransferOperation::Copy
+                    FileTransferOperation::Copy
                 };
                 crate::clipboard::copy_files(
                     window.window_handle().window_id(),
@@ -364,7 +358,7 @@ impl SidebarPaneView {
                     return;
                 };
                 if cfg!(target_os = "macos") && window.modifiers().alt {
-                    payload.intent = gpui::FileTransferOperation::Move;
+                    payload.intent = FileTransferOperation::Move;
                 }
                 ownership = Some(payload.ownership);
                 Operation::Transfer {
@@ -463,7 +457,7 @@ impl SidebarPaneView {
             return;
         }
         let modifiers = event.keystroke.modifiers;
-        let primary = modifiers.secondary();
+        let primary = is_secondary(&modifiers);
         let path = self.explorer_focused_path().map(Path::to_path_buf);
         if matches!(event.keystroke.key.as_str(), "up" | "down" | "home" | "end") {
             let visible = self.explorer_visible_paths(cx);
@@ -529,8 +523,7 @@ impl SidebarPaneView {
                 "delete" => Some(ExplorerAction::Trash),
                 "escape" => {
                     crate::clipboard::cancel_cut(cx);
-                    crate::view::native_transfers::cancel_preparing(cx);
-                    window.cancel_drag(cx);
+                    cx.stop_active_drag(window);
                     let _ =
                         self.root_view
                             .request(RootRequest::CancelFilesystemOperations, None, cx);
@@ -862,7 +855,7 @@ impl SidebarPaneView {
                     move |bounds, _, window, _| {
                         if highlighted {
                             window.paint_quad(
-                                gpui::PaintQuad::new(bounds)
+                                gpui::fill(bounds, gpui::transparent_black())
                                     .border_widths(1f32)
                                     .border_color(with_alpha(theme.colors.accent.foreground, 0.7)),
                             );
@@ -890,54 +883,16 @@ impl SidebarPaneView {
         if repo.file_browser.source != FileSource::WorkingDirectory {
             return;
         }
-        // A drop of our own outbound transfer arrives back through the
-        // platform, so claim it either way: the outbound side must not also
-        // remove the source. `&&` used to short-circuit the first of two calls,
-        // which read as though one of them were redundant.
-        let ours = crate::view::native_transfers::mark_handled(&paths, cx);
-        let external = external && !ours;
-        let native = window.take_file_drop();
-        let native_source_move = external
-            && native.as_ref().is_some_and(|transfer| {
-                transfer.source_owns_move && transfer.operation == gpui::FileTransferOperation::Move
-            });
-        let completion_intent = if native_source_move {
-            TransferIntent::Move
-        } else if !external
-            && native
-                .as_ref()
-                .is_some_and(|transfer| transfer.source_owns_move)
-        {
-            // Our own restored drag is journaled as a move below. Cancelling
-            // the source-owned Move handshake prevents duplicate removal.
-            TransferIntent::Copy
-        } else if external {
-            native
-                .as_ref()
-                .map(|transfer| {
-                    if transfer.operation == gpui::FileTransferOperation::Move {
-                        TransferIntent::Move
-                    } else {
-                        TransferIntent::Copy
-                    }
-                })
-                .unwrap_or_else(|| {
-                    if window.modifiers().shift {
-                        TransferIntent::Move
-                    } else {
-                        TransferIntent::Copy
-                    }
-                })
-        } else if copy_modifier(window.modifiers()) {
-            TransferIntent::Copy
-        } else {
-            TransferIntent::Move
-        };
-        let intent = if native_source_move {
-            TransferIntent::Copy
-        } else if external {
-            completion_intent
-        } else if copy_modifier(window.modifiers()) {
+        let modifiers = window.modifiers();
+        let intent = if external {
+            // GPUI offers every other window a copy, and does not say what the
+            // source of a drop would rather have.
+            if modifiers.shift {
+                TransferIntent::Move
+            } else {
+                TransferIntent::Copy
+            }
+        } else if copy_modifier(modifiers) {
             TransferIntent::Copy
         } else {
             TransferIntent::Move
@@ -958,25 +913,17 @@ impl SidebarPaneView {
             .collect();
         self.clear_explorer_drag_state(cx);
         if paths.is_empty() {
-            if let Some(native) = native {
-                native.completion.complete(None);
-            }
             cx.stop_propagation();
             cx.notify();
             return;
         }
         let _ = self.root_view.update(cx, |root, cx| {
-            let mut request = Request::new(Operation::Transfer {
+            let request = Request::new(Operation::Transfer {
                 sources: paths,
                 destination,
                 intent,
             });
-            request.native_source_move = native_source_move;
-            if let Some(native) = native {
-                root.submit_filesystem_drop(request, native, completion_intent, window, cx);
-            } else {
-                root.submit_filesystem_operation(request, None, window, cx);
-            }
+            root.submit_filesystem_operation(request, None, window, cx);
         });
         cx.stop_propagation();
         cx.notify();
@@ -988,7 +935,7 @@ impl SidebarPaneView {
         let had_state = self.explorer_drop_target.is_some()
             || self.explorer_hover_task.is_some()
             || self.explorer_scroll_task.is_some();
-        self.explorer_drag_repo = None;
+        self.explorer_drag = None;
         self.explorer_drop_row = None;
         self.explorer_drop_target = None;
         self.explorer_hover_task = None;
@@ -1011,7 +958,7 @@ impl SidebarPaneView {
             return paths.clone();
         }
         let paths = crate::clipboard::read_files(cx)
-            .filter(|payload| payload.intent == gpui::FileTransferOperation::Move)
+            .filter(|payload| payload.intent == FileTransferOperation::Move)
             .map(|payload| Rc::from(payload.paths));
         *self.explorer_cut_cache.borrow_mut() = Some((revision, paths.clone()));
         paths
@@ -1089,28 +1036,46 @@ impl SidebarPaneView {
     ) -> Option<PathBuf> {
         self.explorer_hit_at(window.mouse_position(), cx)
             .map(|(target, _)| target)
-            .filter(|target| !self.explorer_target_blocked_by_drag(target, cx))
     }
 
-    /// Repo-relative sources of the internal drag in flight, if any.
-    fn explorer_dragged_paths(&self, cx: &gpui::App) -> Option<Vec<PathBuf>> {
-        let drag = cx.active_drag()?.value.downcast_ref::<ExplorerDrag>()?;
-        let root = &self.active_repo()?.spec.workdir;
-        Some(
-            drag.paths
-                .iter()
-                .filter_map(|path| path.strip_prefix(root).ok().map(Path::to_path_buf))
-                .collect(),
-        )
+    /// The files another application is offered once a drag leaves the window.
+    pub(super) fn explorer_drag_payload(
+        &self,
+        drag: &ExplorerDrag,
+    ) -> Option<gpui::ExternalDragPayload> {
+        let repo = self.active_repo()?;
+        let Loadable::Ready(entries) = &repo.file_browser.entries else {
+            return None;
+        };
+        let directories: rustc_hash::FxHashSet<&Path> = entries
+            .iter()
+            .filter(|entry| entry.kind == FileEntryKind::Directory)
+            .map(|entry| entry.path.as_path())
+            .collect();
+        Some(gpui::ExternalDragPayload::Files(gpui::FileDragPaths::new(
+            drag.paths.iter().map(|path| {
+                let directory = path
+                    .strip_prefix(&repo.spec.workdir)
+                    .is_ok_and(|path| directories.contains(path));
+                (path.clone(), directory)
+            }),
+        )))
     }
 
     /// A dragged folder, or anything inside it, is no place to drop it. The
     /// root never is: a move back to its own parent is a quiet no-op instead.
-    fn explorer_target_blocked_by_drag(&self, target: &Path, cx: &gpui::App) -> bool {
-        !target.as_os_str().is_empty()
-            && self
-                .explorer_dragged_paths(cx)
-                .is_some_and(|dragged| dragged.iter().any(|source| target.starts_with(source)))
+    fn explorer_target_blocked_by_drag(&self, target: &Path) -> bool {
+        if target.as_os_str().is_empty() {
+            return false;
+        }
+        let (Some(repo), Some((_, Some(dragged)))) = (self.active_repo(), &self.explorer_drag)
+        else {
+            return false;
+        };
+        dragged
+            .iter()
+            .filter_map(|path| path.strip_prefix(&repo.spec.workdir).ok())
+            .any(|source| target.starts_with(source))
     }
 
     /// Scan only when the destination or visible tree changes, never per move
@@ -1157,7 +1122,7 @@ impl SidebarPaneView {
     ) {
         let hit = self
             .explorer_hit_at(position, cx)
-            .filter(|(target, _)| !self.explorer_target_blocked_by_drag(target, cx));
+            .filter(|(target, _)| !self.explorer_target_blocked_by_drag(target));
         let target = hit.as_ref().map(|(target, _)| target.clone());
         let row = hit.and_then(|(_, row)| row);
         if self.explorer_drop_target == target
@@ -1230,18 +1195,31 @@ impl SidebarPaneView {
         }
     }
 
+    pub(super) fn explorer_own_drag_move(
+        &mut self,
+        event: &gpui::DragMoveEvent<ExplorerDrag>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let dragged = Rc::clone(&event.drag(cx).paths);
+        self.explorer_drag_move(Some(dragged), event.event.position, window, cx);
+    }
+
     /// One hover resolver and one frame-paced scroll task for the entire tree.
     /// Further moves update the pointer; they never restart the scroll clock.
+    /// `dragged` are the paths of a drag that started in this window.
     pub(super) fn explorer_drag_move(
         &mut self,
+        dragged: Option<Rc<[PathBuf]>>,
         position: gpui::Point<Pixels>,
         window: &Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.explorer_drag_repo != self.active_repo_id() {
+        let repo_id = self.active_repo_id();
+        if self.explorer_drag.as_ref().map(|(id, _)| *id) != repo_id {
             self.clear_explorer_drag_state(cx);
-            self.explorer_drag_repo = self.active_repo_id();
         }
+        self.explorer_drag = repo_id.map(|id| (id, dragged));
         self.explorer_hover_at(position, window, cx);
         if self.explorer_scroll_direction(position, cx) == 0.0 {
             self.explorer_scroll_task = None;
@@ -1250,7 +1228,6 @@ impl SidebarPaneView {
         if self.explorer_scroll_task.is_some() {
             return;
         }
-        let repo_id = self.active_repo_id();
         let mut previous_tick = cx.background_executor().now();
         self.explorer_scroll_task = Some(cx.spawn_in(window, async move |view, cx| {
             loop {

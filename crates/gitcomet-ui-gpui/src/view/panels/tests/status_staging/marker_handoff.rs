@@ -1,6 +1,7 @@
 use super::*;
 use crate::view::conflict_markers::{MarkerCheck, StageIntent};
 use gitcomet_state::msg::StageSelection;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 const MARKERS: &str = "<<<<<<< ours\nours\n=======\ntheirs\n>>>>>>> theirs\n";
 
@@ -39,7 +40,7 @@ fn conflicted_repository() -> tempfile::TempDir {
 fn open_conflict_window<'a>(
     cx: &'a mut gpui::TestAppContext,
     root: &Path,
-) -> (View, AppStore, &'a mut gpui::VisualTestContext) {
+) -> (View, AppStore, &'a mut VisualTestContext) {
     let backend = gitcomet_git_gix::GixBackend.open(root).unwrap();
     let status = backend
         .status(&gitcomet_core::services::CancellationToken::new())
@@ -56,7 +57,7 @@ fn open_conflict_window<'a>(
     store.disable_repo_monitors_for_test();
     let view_store = store.clone();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(view_store, events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(view_store, events, None, window, cx));
     crate::view::test_support::drain_store_worker(&view, cx);
     super::super::shortcuts::apply_state(cx, &view, app_state_with_repo(repo, REPO));
     store.insert_repo_for_test(REPO, backend);

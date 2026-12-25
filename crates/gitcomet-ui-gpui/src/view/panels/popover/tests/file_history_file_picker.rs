@@ -1,5 +1,6 @@
 use super::branch::{create_tracking_store, wait_until};
 use super::*;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 
 #[gpui::test]
 fn file_history_picker_loads_file_browser_with_current_source(cx: &mut gpui::TestAppContext) {
@@ -13,8 +14,8 @@ fn file_history_picker_loads_file_browser_with_current_source(cx: &mut gpui::Tes
         .map(|r| r.file_browser.source.clone())
         .expect("repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.execute_command("file-history", Some(window), cx);

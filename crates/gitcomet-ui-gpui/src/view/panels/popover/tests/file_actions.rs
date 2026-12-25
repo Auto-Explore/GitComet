@@ -4,6 +4,7 @@ use crate::view::panels::tests::{
     app_state_with_repo, opening_repo_state, push_test_state, set_test_file_status,
 };
 use crate::view::panels::tests::{diff_renderer, wait_for_main_pane_condition};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 fn context_menu_entry_disabled(model: &ContextMenuModel, label: &str) -> bool {
     model
@@ -2155,7 +2156,7 @@ fn copy_path_mnemonic_selects_the_relative_entry_in_every_menu(cx: &mut gpui::Te
 }
 
 fn lfs_status_menu_labels(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     repo_id: RepoId,
     path: &std::path::Path,
@@ -2644,7 +2645,7 @@ fn textconv_path_offers_hunk_actions_and_blame_only_for_stored_lines(
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let view_store = store.clone();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(view_store, events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(view_store, events, None, window, cx));
     let repo_id = RepoId(995);
     let target = DiffTarget::working_tree("notes.md".into(), DiffArea::Unstaged);
     let converted_side = |text: &str| {
@@ -2774,7 +2775,7 @@ fn status_file_menu_offers_git_annex_entries_by_presence(cx: &mut gpui::TestAppC
 }
 
 fn annex_menu_labels(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     repo_id: RepoId,
     support: gitcomet_core::large_files::LargeFileSupport,
@@ -2784,7 +2785,7 @@ fn annex_menu_labels(
 }
 
 fn annex_menu_labels_on(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     repo_id: RepoId,
     support: gitcomet_core::large_files::LargeFileSupport,
@@ -2984,7 +2985,7 @@ fn annex_unused_prompt_drops_only_a_loaded_listing(cx: &mut gpui::TestAppContext
         "gitcomet_ui_test_{}_annex_unused",
         std::process::id()
     ));
-    let push = |cx: &mut gpui::VisualTestContext,
+    let push = |cx: &mut VisualTestContext,
                 unused: Loadable<Arc<gitcomet_core::large_files::AnnexUnused>>| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
@@ -2996,7 +2997,7 @@ fn annex_unused_prompt_drops_only_a_loaded_listing(cx: &mut gpui::TestAppContext
         });
     };
     let prompt = PopoverKind::annex(repo_id, AnnexPopoverKind::Prompt(AnnexPrompt::Unused));
-    let open_and_submit = |cx: &mut gpui::VisualTestContext| {
+    let open_and_submit = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
                 this.popover_host.update(cx, |host, cx| {

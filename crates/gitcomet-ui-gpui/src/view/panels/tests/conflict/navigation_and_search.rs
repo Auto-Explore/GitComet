@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn build_multi_conflict_sides() -> (String, String, String, String) {
     let mut base = Vec::new();
@@ -321,7 +322,7 @@ fn conflict_resolver_materialized_output_parks_caret_at_the_start(cx: &mut gpui:
 /// output still renders conflict markers and the column/output anchor list is
 /// non-trivial.
 pub(super) fn seed_unresolved_conflict_state(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     workdir: &std::path::Path,
@@ -539,12 +540,12 @@ fn the_resolver_divider_follows_the_pointer_in_a_split(cx: &mut gpui::TestAppCon
     draw_and_drain_test_window(cx);
     draw_and_drain_test_window(cx);
 
-    let handle = |cx: &mut gpui::VisualTestContext| {
+    let handle = |cx: &mut VisualTestContext| {
         cx.debug_bounds("conflict_resolver_vsplit_handle")
             .expect("the resolver's divider")
             .center()
     };
-    let drag = |cx: &mut gpui::VisualTestContext, dy: f32| {
+    let drag = |cx: &mut VisualTestContext, dy: f32| {
         let start = handle(cx);
         let left = gpui::MouseButton::Left;
         cx.simulate_mouse_down(start, left, gpui::Modifiers::default());
@@ -656,7 +657,7 @@ fn the_resolved_output_wash_follows_conflict_navigation(cx: &mut gpui::TestAppCo
         + first
         + placeholder.len();
 
-    let washed_ranges = |cx: &mut gpui::VisualTestContext| -> Vec<std::ops::Range<usize>> {
+    let washed_ranges = |cx: &mut VisualTestContext| -> Vec<std::ops::Range<usize>> {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 this.diff_renderer.update(cx, |pane, cx| {
@@ -669,7 +670,7 @@ fn the_resolved_output_wash_follows_conflict_navigation(cx: &mut gpui::TestAppCo
                             input.debug_effective_highlights_for_range(0..len)
                         })
                         .into_iter()
-                        .filter(|(_, style)| style.background_color == Some(wash.into_color()))
+                        .filter(|(_, style)| style.background_color == Some(wash.into()))
                         .map(|(range, _)| range)
                         .collect()
                 })
@@ -797,7 +798,7 @@ fn build_repetitive_card_conflict_sides() -> (String, String, String, String) {
 /// used to be able to hand a block a range running to the end of the file,
 /// which painted the whole tail as one enormous selected conflict.
 fn assert_conflict_highlight_ranges_are_bounded(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     stage: &str,
 ) {
@@ -1156,8 +1157,7 @@ fn measure_resolved_output_typing_rerenders(cx: &mut gpui::TestAppContext) {
         // frame it schedules.
         crate::view::perf::reset();
         let settle_started = std::time::Instant::now();
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(600));
+        cx.advance_clock(std::time::Duration::from_millis(600));
         cx.run_until_parked();
         cx.update(|window, app| {
             let _ = window.draw(app);
@@ -1212,7 +1212,7 @@ pub(super) fn assert_resolved_output_carries_treesitter_classes(
             .and_then(|(_, style)| style.color);
         assert_eq!(
             found,
-            Some(expected.into_color()),
+            Some(expected.into()),
             "{needle:?} at {at} is a {class} and must carry its tree-sitter colour; \
              the heuristic tokenizer leaves it plain, so a mismatch here means the \
              resolved output never got a live document"
@@ -1614,12 +1614,12 @@ fn shift_f2_and_f3_step_over_resolved_conflicts(cx: &mut gpui::TestAppContext) {
     });
     draw_and_drain_test_window(cx);
 
-    let order_of = |cx: &mut gpui::VisualTestContext, target_ix: usize| -> usize {
+    let order_of = |cx: &mut VisualTestContext, target_ix: usize| -> usize {
         cx.update(|_window, app| {
             diff_renderer.read(app).conflict_resolver.nav_targets[target_ix].order
         })
     };
-    let anchor = |cx: &mut gpui::VisualTestContext| -> Option<usize> {
+    let anchor = |cx: &mut VisualTestContext| -> Option<usize> {
         cx.update(|_window, app| {
             diff_renderer
                 .read(app)
@@ -1628,8 +1628,8 @@ fn shift_f2_and_f3_step_over_resolved_conflicts(cx: &mut gpui::TestAppContext) {
                 .map(|anchor| anchor.order_hint)
         })
     };
-    let press = |cx: &mut gpui::VisualTestContext, chord: &str| -> bool {
-        let keystroke = gpui::Keystroke::parse(chord).expect("valid chord");
+    let press = |cx: &mut VisualTestContext, chord: &str| -> bool {
+        let keystroke = gitcomet_ui_kit::modifiers::parse_keystroke(chord).expect("valid chord");
         cx.update(|window, app| {
             diff_renderer.update(app, |pane, cx| {
                 pane.handle_diff_shortcut(&keystroke, window, cx)
@@ -1746,7 +1746,7 @@ fn shift_f2_and_f3_still_reach_the_last_unresolved_conflict(cx: &mut gpui::TestA
     draw_and_drain_test_window(cx);
 
     let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
-    let open_display_indices = |cx: &mut gpui::VisualTestContext| -> Vec<usize> {
+    let open_display_indices = |cx: &mut VisualTestContext| -> Vec<usize> {
         cx.update(|_window, app| {
             diff_renderer
                 .read(app)
@@ -1799,7 +1799,7 @@ fn shift_f2_and_f3_still_reach_the_last_unresolved_conflict(cx: &mut gpui::TestA
     });
     draw_and_drain_test_window(cx);
 
-    let anchor = |cx: &mut gpui::VisualTestContext| -> Option<usize> {
+    let anchor = |cx: &mut VisualTestContext| -> Option<usize> {
         cx.update(|_window, app| {
             diff_renderer
                 .read(app)
@@ -1808,8 +1808,8 @@ fn shift_f2_and_f3_still_reach_the_last_unresolved_conflict(cx: &mut gpui::TestA
                 .map(|anchor| anchor.order_hint)
         })
     };
-    let press = |cx: &mut gpui::VisualTestContext, chord: &str| -> bool {
-        let keystroke = gpui::Keystroke::parse(chord).expect("valid chord");
+    let press = |cx: &mut VisualTestContext, chord: &str| -> bool {
+        let keystroke = gitcomet_ui_kit::modifiers::parse_keystroke(chord).expect("valid chord");
         cx.update(|window, app| {
             diff_renderer.update(app, |pane, cx| {
                 pane.handle_diff_shortcut(&keystroke, window, cx)
@@ -1910,7 +1910,7 @@ fn resetting_the_markers_survives_the_resync_it_triggers(cx: &mut gpui::TestAppC
     );
     draw_and_drain_test_window(cx);
     let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
-    let protected = |cx: &mut gpui::VisualTestContext| -> bool {
+    let protected = |cx: &mut VisualTestContext| -> bool {
         cx.update(|_window, app| {
             diff_renderer
                 .read(app)
@@ -2069,7 +2069,7 @@ fn conflict_resolver_row_geometry_follows_ui_scale(cx: &mut gpui::TestAppContext
 
     // Source rows have a canvas path and a div path, and which one runs is an env
     // toggle -- pin it rather than inheriting the ambient default.
-    let set_canvas_rows = |cx: &mut gpui::VisualTestContext, enabled: bool| {
+    let set_canvas_rows = |cx: &mut VisualTestContext, enabled: bool| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 this.diff_renderer.update(cx, |pane, cx| {
@@ -2102,7 +2102,7 @@ fn conflict_resolver_row_geometry_follows_ui_scale(cx: &mut gpui::TestAppContext
         editor_line_height: Pixels,
     }
 
-    let sample = |cx: &mut gpui::VisualTestContext| {
+    let sample = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let pane = view.read(app).diff_renderer.read(app);
             Sample {
@@ -2248,7 +2248,7 @@ fn conflict_background_search_tracks_context_folds(cx: &mut gpui::TestAppContext
     });
     draw_and_drain_test_window(cx);
 
-    let assert_matches = |cx: &mut gpui::VisualTestContext, expected_lines: &[usize]| {
+    let assert_matches = |cx: &mut VisualTestContext, expected_lines: &[usize]| {
         cx.update(|_, app| {
             let pane = diff_renderer.read(app);
             assert!(!pane.diff_search_worker_running);
@@ -2264,7 +2264,7 @@ fn conflict_background_search_tracks_context_folds(cx: &mut gpui::TestAppContext
             assert_eq!(pane.diff_search_matches, expected);
         });
     };
-    let search = |cx: &mut gpui::VisualTestContext, query: &'static str, expected: &[usize]| {
+    let search = |cx: &mut VisualTestContext, query: &'static str, expected: &[usize]| {
         cx.update(|_, app| {
             diff_renderer.update(app, |pane, cx| {
                 let previous = std::mem::replace(&mut pane.diff_search_query, query.into());

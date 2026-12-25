@@ -1,4 +1,4 @@
-//! The theme each window draws with. Code running outside any window, and a
+//! The theme each window draws with. Code running before any window, and a
 //! window that has none yet, gets the default dark theme in the current
 //! appearance.
 
@@ -39,14 +39,14 @@ impl WindowThemes {
 
 /// The theme window `id` (or the window it follows) draws with, if set.
 fn drawn_with(cx: &App, id: WindowId) -> Option<(AppTheme, ThemeGeneration)> {
-    let themes = cx.try_read_global::<WindowThemes>()?;
+    let themes = cx.try_global::<WindowThemes>()?;
     themes.themes.get(&themes.leader(id)).copied()
 }
 
 impl AppTheme {
     /// The theme of the window being drawn or handling an event.
     pub fn current(cx: &App) -> AppTheme {
-        cx.current_window_id()
+        crate::current_window::id(cx)
             .and_then(|id| Self::for_window(cx, id))
             .unwrap_or_else(|| {
                 AppTheme::gitcomet_dark().with_appearance(crate::appearance::current(cx))
@@ -61,7 +61,7 @@ impl AppTheme {
     /// Changes whenever the theme [`AppTheme::current`] returns for the window
     /// being drawn changes; the default until that window has a theme.
     pub fn current_generation(cx: &App) -> ThemeGeneration {
-        cx.current_window_id()
+        crate::current_window::id(cx)
             .and_then(|id| drawn_with(cx, id))
             .map(|(_, generation)| generation)
             .unwrap_or_default()
@@ -87,7 +87,7 @@ pub fn set_window_theme(cx: &mut App, id: WindowId, theme: AppTheme) {
     cx.defer(move |cx| {
         for window in cx.windows() {
             let follows = cx
-                .try_read_global::<WindowThemes>()
+                .try_global::<WindowThemes>()
                 .is_some_and(|themes| themes.leader(window.window_id()) == id);
             if follows {
                 let _ = window.update(cx, |_, window, _| window.refresh());
@@ -106,7 +106,7 @@ pub fn follow_window_theme(cx: &mut App, follower: WindowId, leader: WindowId) {
 
 /// Drops a closed window's theme.
 pub fn forget_window_theme(cx: &mut App, id: WindowId) {
-    if let Some(themes) = cx.try_read_global::<WindowThemes>()
+    if let Some(themes) = cx.try_global::<WindowThemes>()
         && (themes.themes.contains_key(&id) || themes.leaders.contains_key(&id))
     {
         crate::globals::update::<WindowThemes, _>(cx, |themes| {
@@ -119,6 +119,7 @@ pub fn forget_window_theme(cx: &mut App, id: WindowId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{TestWindows as _, VisualTestContext};
 
     #[gpui::test]
     fn windows_draw_with_their_own_or_their_leaders_theme(cx: &mut gpui::TestAppContext) {
@@ -131,7 +132,7 @@ mod tests {
             assert_eq!(AppTheme::for_window(cx, first), Some(light));
             assert_eq!(AppTheme::for_window(cx, follower), Some(light));
             assert_eq!(AppTheme::for_window(cx, second), None);
-            // Outside a window update there is no current window.
+            // No window has drawn yet, so there is no current one.
             assert_eq!(
                 AppTheme::current(cx),
                 AppTheme::gitcomet_dark().with_appearance(crate::appearance::current(cx))
@@ -169,10 +170,11 @@ mod tests {
     impl gpui::Render for Root {
         fn render(
             &mut self,
-            _window: &mut gpui::Window,
-            _cx: &mut gpui::Context<Self>,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
         ) -> impl gpui::IntoElement {
             use gpui::{ParentElement as _, Styled as _};
+            crate::current_window::enter(window, cx);
             gpui::div().size_full().child(
                 gpui::AnyView::from(self.0.clone())
                     .cached(gpui::StyleRefinement::default().size_full()),
@@ -182,9 +184,9 @@ mod tests {
 
     fn leaf_window(
         cx: &mut gpui::TestAppContext,
-    ) -> (gpui::Entity<Leaf>, WindowId, &mut gpui::VisualTestContext) {
-        use gpui::context::AppContextEntity as _;
-        let (root, cx) = cx.add_window_view(|_, cx| {
+    ) -> (gpui::Entity<Leaf>, WindowId, &mut VisualTestContext) {
+        use gpui::AppContext as _;
+        let (root, cx) = cx.open_view(|_, cx| {
             Root(cx.new(|_| Leaf {
                 renders: Vec::new(),
                 cached: ThemeGeneration::default(),
@@ -226,7 +228,7 @@ mod tests {
     fn the_generation_changes_only_when_the_windows_theme_does(cx: &mut gpui::TestAppContext) {
         let (dark, light) = (AppTheme::gitcomet_dark(), AppTheme::gitcomet_light());
         let (leaf, id, cx) = leaf_window(cx);
-        let generation = |cx: &mut gpui::VisualTestContext| {
+        let generation = |cx: &mut VisualTestContext| {
             cx.run_until_parked();
             cx.update(|_, app| {
                 (

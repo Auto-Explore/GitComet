@@ -4,7 +4,8 @@ use super::{
     refresh_and_draw, stash_store, wait_for_stash_close, wait_for_stash_control, wait_until,
 };
 use gitcomet_state::msg::RepoExternalChange;
-use gpui::{Entity, VisualTestContext};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
+use gpui::Entity;
 use std::fs;
 
 fn report_change(
@@ -276,7 +277,7 @@ fn refresh_during_a_preview_load_resumes_the_queue_on_the_new_snapshot(
     use gitcomet_core::domain::{DiffArea, DiffTarget};
     let (dir, store, events, repo_id) = stash_store();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     open_named_stash(&view, cx, StashSeed::All);
     fs::write(dir.path().join("a.txt"), "base\nstaged\nupdated\n").unwrap();
     report_change(&view, cx, repo_id, RepoExternalChange::worktree());

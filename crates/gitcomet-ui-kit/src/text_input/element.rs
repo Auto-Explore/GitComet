@@ -4,7 +4,6 @@ use super::shaping::*;
 use super::state::*;
 use super::wrap::*;
 use super::*;
-use crate::text_layout::TextLayoutExt as _;
 
 pub(super) struct TextElement {
     pub(super) input: Entity<TextInput>,
@@ -46,11 +45,10 @@ fn caret_metrics(line_height: Pixels) -> (Pixels, Pixels) {
 
 fn caret_quad(origin: Point<Pixels>, line_height: Pixels, color: Rgba) -> PaintQuad {
     let (height, inset) = caret_metrics(line_height);
-    PaintQuad::new(Bounds::new(
-        point(origin.x, origin.y + inset),
-        size(px(1.0), height),
-    ))
-    .background(color)
+    gpui::fill(
+        Bounds::new(point(origin.x, origin.y + inset), size(px(1.0), height)),
+        color,
+    )
 }
 
 /// Rows shaped past the viewport. During a drag the text can scroll by one
@@ -122,14 +120,6 @@ impl PrepaintState {
             cx.notify();
         }
         rows_changed || reveal_continues
-    }
-}
-
-impl IntoElement for TextElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 
@@ -298,13 +288,13 @@ impl Element for TextElement {
                             if x1 <= x0 {
                                 continue;
                             }
-                            selections.push(
-                                PaintQuad::new(Bounds::from_corners(
+                            selections.push(gpui::fill(
+                                Bounds::from_corners(
                                     point(bounds.left() + x0, bounds.top()),
                                     point(bounds.left() + x1, bounds.top() + line_height),
-                                ))
-                                .background(style_colors.selection),
-                            );
+                                ),
+                                style_colors.selection,
+                            ));
                         }
                         (None, selections)
                     };
@@ -469,8 +459,7 @@ impl Element for TextElement {
                         );
                         for mut rect in line.selection_bounds(local_start..local_end, line_height) {
                             rect.origin += origin;
-                            selections
-                                .push(PaintQuad::new(rect).background(style_colors.selection));
+                            selections.push(gpui::fill(rect, style_colors.selection));
                         }
                     }
                     (None, selections)
@@ -635,7 +624,7 @@ impl Element for TextElement {
                     for mut rect in lines[ix].selection_bounds(local_start..local_end, line_height)
                     {
                         rect.origin += origin;
-                        selections.push(PaintQuad::new(rect).background(style_colors.selection));
+                        selections.push(gpui::fill(rect, style_colors.selection));
                     }
                 }
                 (None, selections)
@@ -760,13 +749,10 @@ impl Element for TextElement {
             && guide_top < bounds.bottom()
         {
             let x = bounds.left() + guide_x - prepaint.scroll_x;
-            window.paint_quad(
-                PaintQuad::new(Bounds::from_corners(
-                    point(x, guide_top),
-                    point(x + px(1.0), bounds.bottom()),
-                ))
-                .background(self.input.read(cx).style.guide),
-            );
+            window.paint_quad(gpui::fill(
+                Bounds::from_corners(point(x, guide_top), point(x + px(1.0), bounds.bottom())),
+                self.input.read(cx).style.guide,
+            ));
         }
         for selection in prepaint.selections.drain(..) {
             window.paint_quad(selection);

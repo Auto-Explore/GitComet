@@ -27,6 +27,7 @@ runs:
         rustup show active-toolchain
         rustc -vV
     - uses: ./.github/actions/setup-mold
+    - uses: ./.github/actions/setup-metal
     - name: Compute cache keys
       id: key
       shell: bash

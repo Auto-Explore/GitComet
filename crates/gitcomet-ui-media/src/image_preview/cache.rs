@@ -16,6 +16,7 @@ pub(super) struct TileKey {
     pub frame: usize,
     pub output: (u32, u32),
     pub sampling: filter::Sampling,
+    pub backing: Option<resample::Backing>,
     pub column: u32,
     pub row: u32,
 }
@@ -247,7 +248,11 @@ impl Cache {
             if self.peek(key).is_some() {
                 continue;
             }
-            let pixels = resample::tile(&original, key.output, key.column, key.row, key.sampling)?;
+            let mut pixels =
+                resample::tile(&original, key.output, key.column, key.row, key.sampling)?;
+            if let Some(backing) = key.backing {
+                backing.fill(&mut pixels, key.column, key.row);
+            }
             let image = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(pixels)]));
             let mut inner = self.inner.lock().unwrap();
             if inner.closed || generation.load(Ordering::Relaxed) != expected {

@@ -1,8 +1,10 @@
 //! Both side panels switch tabs with one header, and neither pane is
 //! narrower than its header.
+
 use super::*;
 use crate::view::extension_host;
 use gitcomet_extension_api::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 const TABS: usize = 8;
 
@@ -35,9 +37,7 @@ impl gpui::Render for Blank {
     }
 }
 
-fn open_window(
-    cx: &mut gpui::TestAppContext,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+fn open_window(cx: &mut gpui::TestAppContext) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let registry = Registry::build(vec![Box::new(Crowded)]).unwrap();
     cx.update(|app| extension_host::install(registry, app));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -70,7 +70,7 @@ fn open_window(
 #[gpui::test]
 fn both_panels_switch_tabs_with_the_same_header(cx: &mut gpui::TestAppContext) {
     let (_view, cx) = open_window(cx);
-    let bounds = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let bounds = |cx: &mut VisualTestContext, selector: &'static str| {
         cx.debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is drawn"))
     };
@@ -133,7 +133,7 @@ fn a_wide_details_header_widens_the_window_with_the_sidebar_collapsed(
     cx.run_until_parked();
     cx.update(|_, app| view.update(app, |view, cx| view.set_sidebar_collapsed(true, cx)));
     cx.run_until_parked();
-    cx.simulate_resize(gpui::size(px(500.0), px(450.0)));
+    cx.simulate_floating_resize(gpui::size(px(500.0), px(450.0)));
     for _ in 0..3 {
         test_support::redraw(cx);
     }

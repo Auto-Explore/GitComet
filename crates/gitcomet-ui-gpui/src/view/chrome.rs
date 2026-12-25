@@ -760,7 +760,7 @@ mod tests {
     #[test]
     fn configured_workspace_color_tints_the_title_bar_without_replacing_the_theme() {
         let distance = |a: gpui::Rgba, b: gpui::Rgba| {
-            (a.red - b.red).abs() + (a.green - b.green).abs() + (a.blue - b.blue).abs()
+            (a.r - b.r).abs() + (a.g - b.g).abs() + (a.b - b.b).abs()
         };
         for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
             let base = title_bar_background(theme, true, None);
@@ -802,9 +802,9 @@ mod tests {
                 let Some(color) = color else { continue };
                 let tint = workspace_row_tint(Some(color), theme).expect("a chosen colour tints");
                 // `InteractionStyle::on_surface` asserts an opaque backing.
-                assert_eq!(tint.alpha, 1.0, "{} {label}", option.key);
+                assert_eq!(tint.a, 1.0, "{} {label}", option.key);
                 let title_bar = title_bar_background(theme, true, Some(color));
-                if title_bar.alpha >= 1.0 {
+                if title_bar.a >= 1.0 {
                     assert_eq!(tint, title_bar, "{} {label}", option.key);
                 }
             }

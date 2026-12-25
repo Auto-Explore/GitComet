@@ -1,6 +1,7 @@
 //! Soft wrap: wrapped rows, column budgets, copy across continuations.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 /// Two change blocks; the first one's row wraps, so its continuation rows sit
 /// between the two navigation stops.
@@ -924,7 +925,7 @@ fn collapsed_diff_word_wrap_selection_survives_resize(cx: &mut gpui::TestAppCont
 /// Every row that did not wrap measures its own line, and at least one such
 /// row sits below a wrapped line, where row position and line number differ.
 fn assert_unwrapped_rows_measure_their_own_line(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
 ) {
     cx.update(|_window, app| {
@@ -1492,7 +1493,7 @@ async fn diff_word_wrap_columns_are_measured_in_the_editor_font(cx: &mut gpui::T
 }
 
 fn assert_full_diff_word_wrap_change_shortcuts_skip_continuations(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -1848,7 +1849,7 @@ fn full_diff_word_wrap_split_change_shortcuts_skip_continuation_rows(
 }
 
 fn assert_collapsed_diff_word_wrap_change_shortcuts_use_visual_block_starts(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,

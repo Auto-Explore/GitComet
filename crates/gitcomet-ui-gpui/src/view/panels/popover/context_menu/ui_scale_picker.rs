@@ -2,10 +2,8 @@ use super::*;
 
 /// The bottom bar's zoom menu: presets for this window, then a way back to
 /// the default UI scale once the window has its own zoom.
-pub(super) fn model(cx: &gpui::Context<PopoverHost>) -> ContextMenuModel {
-    let zoomed = cx
-        .current_window_id()
-        .and_then(|id| crate::ui_scale::window_override(cx, id));
+pub(super) fn model(window: gpui::WindowId, cx: &App) -> ContextMenuModel {
+    let zoomed = crate::ui_scale::window_override(cx, window);
     model_for(zoomed, crate::ui_scale::default_percent(cx))
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::TestWindows as _;
 use gpui::{Context, Render, ScrollHandle, TestAppContext, div, prelude::*};
 
 #[test]
@@ -61,7 +62,7 @@ impl Render for Nested {
 #[gpui::test]
 fn a_list_inside_a_scroller_builds_only_the_rows_it_shows(cx: &mut TestAppContext) {
     let outer = ScrollHandle::new();
-    let (view, cx) = cx.add_window_view(|_, _| Nested {
+    let (view, cx) = cx.open_view(|_, _| Nested {
         outer: outer.clone(),
         rows: UniformListScrollHandle::new(),
         built: Vec::new(),

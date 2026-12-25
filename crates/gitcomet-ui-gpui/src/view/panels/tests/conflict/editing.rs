@@ -119,7 +119,7 @@ fn assert_razor_conflict_output_styles(cx: &mut gpui::TestAppContext, filename: 
                     let actual = rendered.iter().find(|(range, _)| range.contains(&offset));
                     assert_eq!(
                         actual.and_then(|(_, style)| style.color),
-                        Some(color.into_color()),
+                        Some(color.into()),
                         "{filename}: {token:?} lost its language style after edit={edited}"
                     );
                 }
@@ -1058,7 +1058,7 @@ fn large_conflict_resolved_output_above_the_old_line_gate_is_highlighted(
                     highlights.iter().any(|(range, style)| {
                         range.start <= line_start
                             && range.end >= line_end
-                            && style.color == Some(comment_color.into_color())
+                            && style.color == Some(comment_color.into())
                     }),
                     "row {target_ix} continues a block comment and should be comment-coloured \
                      straight away: {highlights:?}"
@@ -1565,7 +1565,7 @@ fn edited_conflict_multiline_comment(
                     highlights.iter().any(|(range, style)| {
                         range.start <= line_start
                             && range.end >= line_end
-                            && style.color == Some(comment_color.into_color())
+                            && style.color == Some(comment_color.into())
                     }),
                     "the inserted block comment must have exact highlights: {highlights:?}"
                 );

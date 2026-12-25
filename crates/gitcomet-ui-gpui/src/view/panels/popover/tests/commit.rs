@@ -1,6 +1,7 @@
 use super::*;
 use gitcomet_core::domain::{Branch, RemoteBranch, RepoSpec};
 use gitcomet_state::model::{AppState, Loadable, RepoState};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 fn open_repo(repo_id: RepoId, workdir: &str) -> RepoState {
     let mut repo = RepoState::new_opening(
@@ -85,7 +86,7 @@ fn commit_prompt_shows_the_author_as_soon_as_git_answers(cx: &mut gpui::TestAppC
     };
     store.replace_snapshot_for_test(Arc::new(state.clone()));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
-    let push = |cx: &mut gpui::VisualTestContext, state: &AppState| {
+    let push = |cx: &mut VisualTestContext, state: &AppState| {
         let state = Arc::new(state.clone());
         cx.update(|_, app| {
             view.update(app, |this, cx| {
@@ -148,8 +149,8 @@ fn clean_repo_disables_commit_prompt_submission(cx: &mut gpui::TestAppContext) {
     }));
 
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -192,8 +193,8 @@ fn commit_prompt_restores_drafts_per_repo(cx: &mut gpui::TestAppContext) {
     }));
 
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -253,7 +254,7 @@ fn submit_prompt_with_staged_repo(
 ) -> (
     gpui::Entity<GitCometView>,
     RepoState,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let mut repo = open_repo(repo_id, "/tmp/commit-prompt-submit");
@@ -266,8 +267,8 @@ fn submit_prompt_with_staged_repo(
     }));
 
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -286,7 +287,7 @@ fn submit_prompt_with_staged_repo(
 
 fn reopened_prompt_text(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo_id: RepoId,
 ) -> String {
     cx.update(|window, app| {
@@ -356,7 +357,7 @@ fn failed_commit_prompt_submission_keeps_draft(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn merge_entry_names_and_gates_on_the_commits_own_repository(cx: &mut gpui::TestAppContext) {
     fn merge_entry(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<GitCometView>,
         repo_id: RepoId,
         commit_id: &CommitId,
@@ -399,7 +400,7 @@ fn merge_entry_names_and_gates_on_the_commits_own_repository(cx: &mut gpui::Test
     let other_id = RepoId(2);
     let commit_id = CommitId("0123456789abcdef".into());
 
-    let apply = |cx: &mut gpui::VisualTestContext, other_busy: bool| {
+    let apply = |cx: &mut VisualTestContext, other_busy: bool| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 let mut active = open_repo(active_id, "/tmp/merge-entry-active");
@@ -478,75 +479,74 @@ fn copy_branch_name_entries_follow_the_commits_branches(cx: &mut gpui::TestAppCo
         target: target.clone(),
     };
 
-    let copy_entries = |cx: &mut gpui::VisualTestContext,
-                        branches: Vec<Branch>,
-                        remote_branches: Vec<RemoteBranch>| {
-        cx.update(|_window, app| {
-            view.update(app, |this, cx| {
-                let mut repo = open_repo(repo_id, "/tmp/copy-branch-name");
-                repo.branches = Loadable::Ready(Arc::new(branches));
-                repo.remote_branches = Loadable::Ready(Arc::new(remote_branches));
-                let state = Arc::new(AppState {
-                    repos: vec![repo, open_repo(active_id, "/tmp/copy-branch-name-active")],
-                    active_repo: Some(active_id),
-                    ..AppState::test_default()
-                });
-                this.state = Arc::clone(&state);
-                this.ui_model
-                    .update(cx, |model, cx| model.set_state(state, cx));
-                cx.notify();
-            });
-        });
-        // The popover host picks up the new state once that update ends.
-        let model = cx
-            .update(|_window, app| {
+    let copy_entries =
+        |cx: &mut VisualTestContext, branches: Vec<Branch>, remote_branches: Vec<RemoteBranch>| {
+            cx.update(|_window, app| {
                 view.update(app, |this, cx| {
-                    this.popover_host.update(cx, |host, cx| {
-                        host.context_menu_model(
-                            &PopoverKind::CommitMenu {
-                                repo_id,
-                                commit_id: commit_id.clone(),
-                                refs: CommitMenuRefs::All,
-                            },
-                            cx,
-                        )
+                    let mut repo = open_repo(repo_id, "/tmp/copy-branch-name");
+                    repo.branches = Loadable::Ready(Arc::new(branches));
+                    repo.remote_branches = Loadable::Ready(Arc::new(remote_branches));
+                    let state = Arc::new(AppState {
+                        repos: vec![repo, open_repo(active_id, "/tmp/copy-branch-name-active")],
+                        active_repo: Some(active_id),
+                        ..AppState::test_default()
+                    });
+                    this.state = Arc::clone(&state);
+                    this.ui_model
+                        .update(cx, |model, cx| model.set_state(state, cx));
+                    cx.notify();
+                });
+            });
+            // The popover host picks up the new state once that update ends.
+            let model = cx
+                .update(|_window, app| {
+                    view.update(app, |this, cx| {
+                        this.popover_host.update(cx, |host, cx| {
+                            host.context_menu_model(
+                                &PopoverKind::CommitMenu {
+                                    repo_id,
+                                    commit_id: commit_id.clone(),
+                                    refs: CommitMenuRefs::All,
+                                },
+                                cx,
+                            )
+                        })
                     })
                 })
-            })
-            .expect("expected a commit context menu model");
-        let labels: Vec<String> = model
-            .entry_labels()
-            .into_iter()
-            .map(str::to_string)
-            .collect();
-        // The copy entries sit directly under "Copy commit SHA".
-        if let Some(first) = labels
-            .iter()
-            .position(|l| l.starts_with("Copy branch name"))
-        {
-            assert_eq!(labels[first - 1], "Copy commit SHA");
-        }
-        model
-            .items
-            .iter()
-            // No ref group is expanded here, so these are only the commit-level
-            // entries, not the "Copy branch name" inside a branch's own group.
-            .filter_map(|item| match item {
-                ContextMenuItem::Entry { label, action, .. }
-                    if label.starts_with("Copy branch name") =>
-                {
-                    match action.as_ref() {
-                        ContextMenuAction::CopyText {
-                            subject: "Branch name",
-                            text,
-                        } => Some((label.to_string(), text.clone())),
-                        _ => panic!("{label} must copy text"),
+                .expect("expected a commit context menu model");
+            let labels: Vec<String> = model
+                .entry_labels()
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+            // The copy entries sit directly under "Copy commit SHA".
+            if let Some(first) = labels
+                .iter()
+                .position(|l| l.starts_with("Copy branch name"))
+            {
+                assert_eq!(labels[first - 1], "Copy commit SHA");
+            }
+            model
+                .items
+                .iter()
+                // No ref group is expanded here, so these are only the commit-level
+                // entries, not the "Copy branch name" inside a branch's own group.
+                .filter_map(|item| match item {
+                    ContextMenuItem::Entry { label, action, .. }
+                        if label.starts_with("Copy branch name") =>
+                    {
+                        match action.as_ref() {
+                            ContextMenuAction::CopyText {
+                                subject: "Branch name",
+                                text,
+                            } => Some((label.to_string(), text.clone())),
+                            _ => panic!("{label} must copy text"),
+                        }
                     }
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    };
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
 
     // One local branch: a plain entry, preferred over its remote-tracking ref.
     assert_eq!(
@@ -624,7 +624,7 @@ fn submodule_at(path: &str, changed_inside: bool) -> gitcomet_core::domain::Subm
 /// Opens the palette's Commit on `repo_id` and submits `message`.
 fn submit_palette_commit(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo_id: RepoId,
     message: &str,
 ) {

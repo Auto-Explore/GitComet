@@ -4,6 +4,7 @@ use super::details_tests::{
 use super::*;
 use crate::view::panes::main::MainPaneContent;
 use crate::view::test_support;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn keyboard_fixture() -> Arc<AppState> {
     let mut state = details_with_submodule();
@@ -21,16 +22,16 @@ fn keyboard_fixture() -> Arc<AppState> {
     state
 }
 
-fn press(cx: &mut gpui::VisualTestContext, keys: &str) {
+fn press(cx: &mut VisualTestContext, keys: &str) {
     cx.simulate_keystrokes(keys);
 }
 
-fn focus_sidebar(cx: &mut gpui::VisualTestContext, pane: &Entity<SidebarPaneView>) {
+fn focus_sidebar(cx: &mut VisualTestContext, pane: &Entity<SidebarPaneView>) {
     cx.update(|window, app| window.focus(&pane.read(app).sidebar_focus.clone(), app));
     test_support::redraw(cx);
 }
 
-fn focus_rect(cx: &mut gpui::VisualTestContext, ix: usize) -> Bounds<Pixels> {
+fn focus_rect(cx: &mut VisualTestContext, ix: usize) -> Bounds<Pixels> {
     bounds(cx, format!("sidebar_keyboard_focus_{ix}"))
         .unwrap_or_else(|| panic!("missing keyboard focus on row {ix}"))
 }
@@ -714,7 +715,7 @@ fn the_search_field_keeps_its_arrow_and_space_keys(cx: &mut gpui::TestAppContext
     let (_store, _view, pane, cx) = open_with_state(cx, keyboard_fixture());
     focus_sidebar(cx, &pane);
     cx.update(|window, app| {
-        window.activate();
+        window.activate_window();
         app.clear_key_bindings();
         crate::app::bind_app_keys_for_test(app);
         crate::app::bind_text_input_keys_for_test(app);
@@ -776,7 +777,7 @@ fn the_first_arrow_moves_from_the_initial_outline_and_left_respects_a_search(
     ));
     let open_rows = list.rows.len();
     let matches = list.match_count;
-    let is_folded = |cx: &mut gpui::VisualTestContext, ix: usize| {
+    let is_folded = |cx: &mut VisualTestContext, ix: usize| {
         let list = rows(&pane, cx);
         crate::view::sidebar_sticky::header_fold(&list.rows[ix])
             .unwrap()
@@ -978,17 +979,17 @@ fn the_selected_worktree_follows_the_open_tabs_branch_and_tip_while_the_listing_
     let branch=list.rows.iter().position(|row|matches!(row,BranchSidebarRow::Branch{section:BranchSection::Local,name,..} if name.ends_with("000000"))).unwrap();
     let selector: &'static str = format!("branch_row_81_{branch}").leak();
     let theme = cx.update(|_, app| AppTheme::current(app));
-    let highlighted = |cx: &mut gpui::VisualTestContext| {
+    let highlighted = |cx: &mut VisualTestContext| {
         crate::test_support::painted_control_quads(cx, selector)
             .iter()
             .any(|(fill, _)| *fill == selected_row_bg(theme).into())
     };
-    let selected = |cx: &mut gpui::VisualTestContext| {
+    let selected = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             pane.read(app).selected_worktree_and_tip().0.as_deref() == Some(path.as_path())
         })
     };
-    let push = |cx: &mut gpui::VisualTestContext, state: &AppState| {
+    let push = |cx: &mut VisualTestContext, state: &AppState| {
         cx.update(|_, app| {
             view.update(app, |view, cx| {
                 test_support::push_test_state(view, Arc::new(state.clone()), cx)
@@ -1026,11 +1027,7 @@ fn the_selected_worktree_follows_the_open_tabs_branch_and_tip_while_the_listing_
     assert!(selected(cx));
 }
 
-fn sync_submodule_open(
-    store: &AppStore,
-    view: &Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-) {
+fn sync_submodule_open(store: &AppStore, view: &Entity<GitCometView>, cx: &mut VisualTestContext) {
     store
         .barrier_for_test()
         .recv_timeout(std::time::Duration::from_secs(30))
@@ -1038,7 +1035,7 @@ fn sync_submodule_open(
     test_support::redraw_from_store(view, cx);
 }
 
-fn focus_submodule(cx: &mut gpui::VisualTestContext, pane: &Entity<SidebarPaneView>) {
+fn focus_submodule(cx: &mut VisualTestContext, pane: &Entity<SidebarPaneView>) {
     let list = rows(pane, cx);
     let ix = list
         .rows
@@ -1207,7 +1204,7 @@ fn a_delayed_submodule_open_respects_new_focus_and_a_change_of_tab(cx: &mut gpui
         let cancel = matches!(action, SwitchTab);
         let state = with_submodule_tab(Loadable::Loading);
         let (store, view, pane, cx) = open_with_state(cx, Arc::new(state));
-        let barrier = |cx: &mut gpui::VisualTestContext| sync_submodule_open(&store, &view, cx);
+        let barrier = |cx: &mut VisualTestContext| sync_submodule_open(&store, &view, cx);
         focus_submodule(cx, &pane);
         press(cx, "enter");
         barrier(cx);
