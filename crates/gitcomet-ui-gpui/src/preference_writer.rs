@@ -21,7 +21,7 @@ impl PreferenceWriter {
             .wrapping_add(1)
     }
 
-    fn is_current(&self, sequence: u64) -> bool {
+    pub(crate) fn is_current(&self, sequence: u64) -> bool {
         self.0.sequence.load(Ordering::Acquire) == sequence
     }
 

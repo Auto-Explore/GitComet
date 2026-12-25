@@ -391,7 +391,7 @@ pub(super) fn hash_text_runs_for_benchmark(runs: &[TextRun], hasher: &mut FxHash
     for run in runs {
         total = total.saturating_add(run.len);
         run.len.hash(hasher);
-        run.color.alpha.to_bits().hash(hasher);
+        run.color.a.to_bits().hash(hasher);
     }
     total.hash(hasher);
 }

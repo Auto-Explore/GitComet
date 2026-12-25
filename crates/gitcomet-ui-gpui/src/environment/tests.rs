@@ -1,6 +1,5 @@
 use super::*;
 use gitcomet_ui_kit::test_support::TestWindows as _;
-use gpui::AppContext as _;
 
 #[test]
 fn selected_gpu_specs_cover_hardware_software_missing_and_partial() {

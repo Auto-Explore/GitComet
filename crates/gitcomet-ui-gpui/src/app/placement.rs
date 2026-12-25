@@ -61,6 +61,7 @@ pub(crate) fn open_placed_window<V: gpui::Render + 'static>(
         if let Some(state) = restored {
             restore_after_x11_map(window, state, 10);
         }
+        gitcomet_ui_kit::current_window::enter(window, cx);
         build(window, cx)
     });
     gitcomet_ui_kit::globals::update_default::<OpeningWindows, _>(cx, |opening| {

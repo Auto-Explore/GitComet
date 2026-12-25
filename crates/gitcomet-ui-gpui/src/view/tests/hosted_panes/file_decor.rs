@@ -4,7 +4,7 @@
 use super::*;
 use crate::view::hosted::diff_pane::DiffPaneView;
 use gitcomet_extension_api::{DiffFile, DiffFileDecor, DiffPaneEvent};
-use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::cell::RefCell;
 use std::rc::Rc;
 

@@ -1,6 +1,5 @@
 use super::*;
 use gitcomet_extension_api::{DiffLayout, DiffLineRange, DiffSelectionAction};
-use gitcomet_ui_kit::test_support::TestWindows as _;
 
 #[cfg(target_os = "linux")]
 #[path = "hosted_context_capture.rs"]

@@ -64,6 +64,7 @@ impl TitledWindow for PopOutView {
 
 impl Render for PopOutView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        crate::kit::current_window::enter(window, cx);
         // The window follows its opener's theme and zoom.
         let theme = AppTheme::current(cx);
         let percent = crate::ui_scale::UiScale::current(cx).percent();

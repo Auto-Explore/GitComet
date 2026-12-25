@@ -1,6 +1,5 @@
 use super::*;
 use crate::view::rows::history_shapes::vertical_ink;
-use gitcomet_ui_kit::test_support::TestWindows as _;
 
 const LOGIN: &str = "3d97c62fd9af662bf136855f81a7c0e37d758472";
 const WAIT: &str = "937ea81874d4436e4c10ffa06c082b760e9f3b3b";

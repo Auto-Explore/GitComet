@@ -66,8 +66,12 @@ Copy and Cut use the selected items, falling back to the focused item when nothi
 is selected. Paste uses the focused folder, the focused file's parent, or the
 repository root. Clicking empty explorer space focuses the root. This lets you
 select files, click a destination folder, and copy/paste without losing the selection.
-Context-menu commands use the clicked location. Native file clipboard contents
-from other applications can also be pasted.
+Context-menu commands use the clicked location.
+
+On macOS and Windows, files copied in another application can be pasted here,
+and files copied here can be pasted there. Between applications, Cut works like
+Copy: the files stay where they were. On Linux, files can only be copied and
+pasted within GitComet. Other applications receive their paths as text.
 
 Copy/paste uses saved disk contents. Pending cut items and descendants of cut
 folders are muted and marked until completed or cancelled. A folder receives
@@ -78,7 +82,8 @@ scrolls near viewport edges.
 
 Internal dragging moves by default; Ctrl on Windows/Linux or Option on macOS
 selects Copy. Incoming desktop file drops copy by default; Shift requests Move.
-Desktop clipboard payloads must contain native files, not plain text paths.
+Items can be dragged out to other applications on macOS, Windows and Wayland,
+but not on X11.
 Copying into the same folder or duplicating creates `name copy.ext`, followed by
 numbered variants. A move to the current location does nothing. Other collisions
 offer Keep Both, Replace, Skip, or Cancel; directory collisions also offer Merge.
@@ -252,9 +257,8 @@ Conflicting later changes are preserved and the operation remains retryable.
 Native Trash uses an exact restore receipt. A Trash error never triggers
 permanent deletion. Permanent deletion requires confirmation and has no Undo.
 Operations completed by another application are outside GitComet's journal.
-For incoming local Linux file URLs, GitComet performs the move and acknowledges
-the native transfer after completion; native completion alone does not remove
-the source file.
+The application a drop came from is told that its files were copied. For a Move,
+GitComet moves them itself.
 
 Rollback storage uses `.gitcomet-operation-*` directories on the affected
 filesystem. GitComet tries the temporary directory, the app state directory,
@@ -310,17 +314,11 @@ bwrap --bind / / --dev /dev --bind "$scratch" "$scratch" --setenv TMPDIR "$scrat
 rmdir "$scratch"
 ```
 
-Both GPUI dependencies use the same published commit. Platform implementation and
-CI results are in [GPUI PR #16](https://github.com/Havunen/gpui-ce/pull/16).
-
-The implementation was exercised against real Nautilus on an isolated X11
-display: clipboard copy/cut in both directions, conflict cancellation, outbound
-dragging, inbound file/folder drops, receiver-owned Move/Undo/Redo, and document
-opening. Linux Trash restoration and cross-filesystem Move/Undo/Redo were also
-exercised. GPUI's native CI runs cover Windows, macOS, Wayland, and X11 builds and
-automated tests. Finder, Windows
-Explorer, Dolphin, WSLg, and a real Wayland desktop still require their manual
-acceptance passes; a successful build does not substitute for those transfers.
+GPUI's own CI covers Windows, macOS, Wayland and X11 builds and automated tests.
+Transfers to and from other applications, such as Nautilus, Dolphin, Finder and
+Windows Explorer, need a manual acceptance pass; a successful build does not
+substitute for those transfers. The last pass, against Nautilus on X11, was
+before GitComet moved to the official GPUI in December 2026.
 
 The September 10, 2026 workspace run passed 6,420 tests, with 16 ignored. The final
 UI run against the published GPUI pin passed 3,617 tests, including the added

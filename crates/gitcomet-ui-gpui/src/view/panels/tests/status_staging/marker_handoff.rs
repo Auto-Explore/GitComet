@@ -1,7 +1,7 @@
 use super::*;
 use crate::view::conflict_markers::{MarkerCheck, StageIntent};
 use gitcomet_state::msg::StageSelection;
-use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 const MARKERS: &str = "<<<<<<< ours\nours\n=======\ntheirs\n>>>>>>> theirs\n";
 

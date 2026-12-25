@@ -25,6 +25,7 @@ use gitcomet_ui_kit::{
     appearance::{self, UiDensity},
     bundled_fonts,
     components::*,
+    current_window,
     focus_order::TabScope,
     font_preferences,
     icons::svg_icon,
@@ -57,21 +58,21 @@ fn main() -> anyhow::Result<()> {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     gitcomet_ui_kit::linux_gui_env::LinuxDisplay::install();
     ui_runtime::install(ui_runtime::UiRuntime::live());
-    let app = gpui_platform::application()
+    gpui_platform::application()
         .with_assets(GitCometAssets::default())
         .run(|cx| {
             bundled_fonts::register(cx).expect("register bundled fonts");
             gallery::bind_keys(cx);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
-            cx.open_window(gallery::window_options(&title(), cx), |window, cx| {
+            let opened = cx.open_window(gallery::window_options(&title(), cx), |window, cx| {
                 cx.new(|cx| Gallery::new(window, cx))
+            });
+            cx.spawn(async move |cx| {
+                opened.await.expect("open the component gallery");
+                cx.update(|cx| cx.activate(true));
             })
-            .expect("open the component gallery");
-            cx.activate(true);
+            .detach();
         });
-    if let Some(error) = app.event_loop_error() {
-        anyhow::bail!("Gallery event loop failed: {error:?}");
-    }
     Ok(())
 }
 
@@ -591,6 +592,7 @@ impl TitledWindow for Gallery {
 
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        current_window::enter(window, cx);
         let theme = AppTheme::current(cx);
         let scale = UiScale::current(cx);
         let narrow = window.viewport_size().width < scale.px(800.)

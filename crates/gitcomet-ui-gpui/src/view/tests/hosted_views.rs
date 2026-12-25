@@ -5,7 +5,7 @@ use crate::view::panes::diff::helpers::state::DiffHorizontalScrollColumn;
 use gitcomet_extension_api::{
     DiffAlign, DiffFile, DiffHostedView, DiffLayout, DiffLineRange, DiffScrollAnchor,
 };
-use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::cell::Cell;
 use std::rc::Rc;
 

@@ -491,6 +491,7 @@ impl TitledWindow for RepositoryWindow {
 
 impl Render for RepositoryWindow {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        crate::kit::current_window::enter(window, cx);
         let id = window.window_handle().window_id();
         let percent = ui_scale::percent_for_window(cx, id);
         let theme = self.theme.with_appearance(crate::appearance::current(cx));

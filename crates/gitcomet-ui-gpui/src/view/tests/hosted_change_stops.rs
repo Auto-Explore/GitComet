@@ -4,7 +4,7 @@
 use super::*;
 use gitcomet_core::domain::CommitId;
 use gitcomet_extension_api::{DiffChangeStops, DiffLayout, DiffPaneEvent};
-use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 type Sent = std::rc::Rc<std::cell::RefCell<Vec<DiffChangeStops>>>;
 

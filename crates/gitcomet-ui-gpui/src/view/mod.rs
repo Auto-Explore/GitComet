@@ -731,7 +731,7 @@ fn stable_overlay_view<V: Render>(view: Entity<V>) -> impl IntoElement {
 /// An overlay host behind a stable cache boundary. Overlays paint after the
 /// panes and their focused input, and replaying such a paint range panicked in
 /// gpui's `reuse_paint` until it stopped popping the frame's input handler
-/// (zed #50665, in gpui-ce since June 2026).
+/// (zed #50665).
 fn stable_cached_overlay_view<V: Render>(view: Entity<V>) -> gpui::Div {
     div()
         .absolute()

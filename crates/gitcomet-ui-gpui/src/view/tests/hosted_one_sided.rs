@@ -1,5 +1,4 @@
 use super::*;
-use gitcomet_ui_kit::test_support::TestWindows as _;
 
 #[gpui::test]
 fn a_commit_patch_only_highlights_changed_lines_in_existing_files(

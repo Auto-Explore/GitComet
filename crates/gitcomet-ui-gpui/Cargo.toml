@@ -55,7 +55,6 @@ gpui = { workspace = true, features = ["profiler"] }
 gpui_platform = { workspace = true }
 image = { workspace = true }
 memchr = { workspace = true }
-palette = { workspace = true }
 regex = { workspace = true }
 raw-window-handle = { workspace = true }
 rustc-hash = { workspace = true }

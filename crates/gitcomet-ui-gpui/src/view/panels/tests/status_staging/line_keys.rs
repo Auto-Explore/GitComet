@@ -4,7 +4,7 @@
 //! must now move exactly the selected lines, and only from the diff itself.
 
 use super::*;
-use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 const PATH: &str = "lines.txt";
 const BASE: &str = "one\ntwo\nthree\nfour\nfive\n";

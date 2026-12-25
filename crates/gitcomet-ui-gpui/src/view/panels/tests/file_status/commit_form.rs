@@ -866,10 +866,10 @@ fn commit_box_grows_in_the_frame_that_wraps_its_text(cx: &mut gpui::TestAppConte
 /// Typing into the focused commit box re-renders the details pane only. The
 /// bottom bar and the toast host paint after it, so a cached mount replays
 /// their paint after the focused input's handler slot on every keystroke.
-/// That replay panicked inside gpui's `reuse_paint` until gpui-ce took zed's
-/// fix (#50665: the frame's input handler was popped, shortening the list
-/// the cached ranges index), which is why both used to mount uncached and
-/// re-rendered on every frame.
+/// That replay panicked inside gpui's `reuse_paint` until zed #50665 (the
+/// frame's input handler was popped, shortening the list the cached ranges
+/// index), which is why both used to mount uncached and re-rendered on every
+/// frame.
 #[gpui::test]
 fn typing_in_the_commit_box_replays_the_cached_bottom_bar_and_toasts(
     cx: &mut gpui::TestAppContext,

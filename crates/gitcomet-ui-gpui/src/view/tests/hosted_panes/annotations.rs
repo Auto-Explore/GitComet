@@ -1,5 +1,5 @@
 use super::*;
-use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn pane_contributions_annotate_act_and_inset_without_touching_file_lines(

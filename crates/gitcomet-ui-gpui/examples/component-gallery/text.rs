@@ -1,11 +1,12 @@
 use crate::preview::{caption, column, section, with_tooltips};
 use gitcomet_ui_kit::{
-    components::*, icons::svg_icon, theme::AppTheme, tooltip_host::TooltipHost, ui_scale::UiScale,
+    components::*, icons::svg_icon, paint_hook::on_paint, theme::AppTheme,
+    tooltip_host::TooltipHost, ui_scale::UiScale,
 };
 use gpui::prelude::*;
 use gpui::{
-    Context, CursorStyle, DispatchPhase, Div, Entity, MouseButton, MouseDownEvent, Pixels, Window,
-    div,
+    Context, CursorStyle, DispatchPhase, Div, Entity, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Window, div,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -41,7 +42,7 @@ impl Text {
         cx: &mut Context<Self>,
     ) -> Div {
         let vertical = axis == ResizeGripAxis::Vertical;
-        let group = if vertical { "column-grip" } else { "row-grip" };
+        let name = if vertical { "column-grip" } else { "row-grip" };
         let dragging = self.drag.is_some_and(|(active, _, _)| active == axis);
         let hit = if vertical {
             div().w(scale.px(16.)).cursor(CursorStyle::ResizeLeftRight)
@@ -50,12 +51,10 @@ impl Text {
         };
         hit.flex_none()
             .relative()
-            .group(group)
-            .debug_selector(move || group.to_owned())
+            .debug_selector(move || name.to_owned())
             .child(resize_grip(
                 theme,
                 scale,
-                group,
                 axis,
                 dragging,
                 Some(theme.colors.stroke.default),
@@ -250,8 +249,6 @@ impl Render for Text {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = AppTheme::current(cx);
         let scale = UiScale::current(cx);
-        let view = cx.weak_entity();
-        let drag = self.drag;
         column()
             .child(section(
                 theme,
@@ -268,33 +265,34 @@ impl Render for Text {
                 self.fold(theme, scale, cx),
             ))
             .map(|column| with_tooltips(column, &self.tooltip))
-            .on_mouse_move_all(move |event, phase, _, _, cx| {
-                if phase != DispatchPhase::Capture { return; }
-                if let Some((axis, start, initial)) = drag {
-                    let _ = view.update(cx, |this, cx| {
-                        if event.pressed_button != Some(MouseButton::Left) {
-                            this.drag = None;
-                        } else {
-                            let size = |position| initial + scale.design_units_from_pixels(position - start);
-                            match axis {
-                                ResizeGripAxis::Vertical => this.width = size(event.position.x).clamp(150., 600.),
-                                ResizeGripAxis::Horizontal => this.height = size(event.position.y).clamp(30., 175.),
+            .when_some(self.drag, |column, (axis, start, initial)| {
+                let moved = cx.weak_entity();
+                let released = moved.clone();
+                column.child(on_paint(move |_, window, _| {
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                        if phase != DispatchPhase::Capture { return; }
+                        let _ = moved.update(cx, |this, cx| {
+                            if event.pressed_button != Some(MouseButton::Left) {
+                                this.drag = None;
+                            } else {
+                                let size = |position| initial + scale.design_units_from_pixels(position - start);
+                                match axis {
+                                    ResizeGripAxis::Vertical => this.width = size(event.position.x).clamp(150., 600.),
+                                    ResizeGripAxis::Horizontal => this.height = size(event.position.y).clamp(30., 175.),
+                                }
                             }
-                        }
-                        cx.notify();
-                    });
-                }
-            })
-            .when(drag.is_some(), |d| {
-                let view = cx.weak_entity();
-                d.on_mouse_up_all(move |event, phase, _, _, cx| {
-                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                        let _ = view.update(cx, |this, cx| {
-                            this.drag = None;
                             cx.notify();
                         });
-                    }
-                })
+                    });
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                            let _ = released.update(cx, |this, cx| {
+                                this.drag = None;
+                                cx.notify();
+                            });
+                        }
+                    });
+                }))
             })
     }
 }

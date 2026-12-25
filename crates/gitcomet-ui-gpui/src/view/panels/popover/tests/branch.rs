@@ -2368,7 +2368,7 @@ mod checkout_picker {
     use crate::view::test_support::{push_test_state, redraw};
     use gitcomet_core::domain::{RefMetadata, RemoteBranch};
     use gitcomet_state::model::{RepoId, RepoState};
-    use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
+    use gitcomet_ui_kit::test_support::VisualTestContext;
 
     fn commit_id(hex: &str) -> CommitId {
         CommitId(Arc::from(hex))

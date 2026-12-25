@@ -464,6 +464,7 @@ pub fn window_frame(
         // First child, so its capture listeners are registered before any
         // content listener and therefore run first; see `window_root_hook`.
         .child(WindowRootHook::new(|window| {
+            crate::current_window::follow_pointer(window);
             crate::press_gesture::install_reset(window);
             crate::text_selection_owner::install_reset(window);
         }))

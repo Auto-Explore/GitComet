@@ -3278,9 +3278,10 @@ impl ConflictResolvedOutputLiveSyntaxFixture {
         // Land the insert on a character boundary near the middle of the
         // document, which is where an incremental reparse has the most tree to
         // preserve on either side.
-        let at = self
-            .rope
-            .clip_offset(self.caret.min(self.rope.len()), gpui::sum_tree::Bias::Right);
+        let at = self.rope.clip_offset(
+            self.caret.min(self.rope.len()),
+            gitcomet_text::rope::Bias::Right,
+        );
         self.rope.replace(at..at, "x");
 
         let mask: Arc<[Range<usize>]> = self

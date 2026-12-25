@@ -1,5 +1,5 @@
 use super::*;
-use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn with_submodules() -> AppState {
     let mut state = interleaved();

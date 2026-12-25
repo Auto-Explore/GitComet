@@ -28,6 +28,7 @@ impl GitCometView {
 
 impl Render for GitCometView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        crate::kit::current_window::enter(window, cx);
         self.open_pending_filesystem_dialog(window, cx);
         #[cfg(test)]
         clear_visible_tooltip_text_for_test();

@@ -2647,16 +2647,16 @@ class InventoryTests(unittest.TestCase):
 class BoundaryTests(unittest.TestCase):
     def test_tree_output_yields_package_names_including_repeated_subtrees(self):
         output = ("gitcomet-ui-kit v0.2.6 (/x/crates/gitcomet-ui-kit)\n"
-                  "gpui-ce v0.2.2 (https://github.com/Havunen/gpui-ce.git?rev=1#1)\n"
+                  "gpui v0.3.0 (https://github.com/zed-industries/gpui?rev=1#1)\n"
                   "gitcomet-core v0.2.6 (/x/crates/gitcomet-core) (*)\n\n")
-        self.assertEqual(boundaries.parse_tree(output), {"gitcomet-ui-kit", "gpui-ce", "gitcomet-core"})
+        self.assertEqual(boundaries.parse_tree(output), {"gitcomet-ui-kit", "gpui", "gitcomet-core"})
 
     def test_forbidden_reachable_packages_are_reported_but_the_package_itself_is_not(self):
         rules = {package: forbidden for package, _, forbidden in boundaries.RULES}
-        self.assertEqual(boundaries.violations("gitcomet-ui-kit", {"gitcomet-ui-kit", "gpui-ce", "gitcomet-ui-gpui"},
+        self.assertEqual(boundaries.violations("gitcomet-ui-kit", {"gitcomet-ui-kit", "gpui", "gitcomet-ui-gpui"},
                                                rules["gitcomet-ui-kit"]), ["gitcomet-ui-gpui"])
         self.assertEqual(boundaries.violations("gitcomet", {"gitcomet", "gitcomet-core"}, rules["gitcomet"]), [])
-        self.assertIn("gpui-ce", rules["gitcomet-app"])
+        self.assertIn("gpui", rules["gitcomet-app"])
         self.assertIn("gitcomet-ui-gpui", rules["gitcomet-extension-api"])
 
     def test_glob_patterns_forbid_every_matching_package(self):
@@ -2667,13 +2667,13 @@ class BoundaryTests(unittest.TestCase):
         self.assertEqual(boundaries.violations("difftastic", {"difftastic", "tree-sitter"}, rules["difftastic"]), [])
 
     def test_missing_packages_are_skipped_and_violations_fail(self):
-        reached = {"gitcomet-core": {"gitcomet-core"}, "gitcomet": {"gitcomet", "gpui-ce"}}
+        reached = {"gitcomet-core": {"gitcomet-core"}, "gitcomet": {"gitcomet", "gpui"}}
         with patch.object(boundaries, "workspace_packages", return_value={"gitcomet-core", "gitcomet"}), \
                 patch.object(boundaries, "reachable", side_effect=lambda package, features: reached[package]), \
                 redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
             self.assertEqual(boundaries.main(), 1)
         self.assertIn("skip gitcomet-ui-kit", out.getvalue())
-        self.assertIn("gitcomet (--no-default-features --features gix) reaches forbidden packages: gpui-ce", err.getvalue())
+        self.assertIn("gitcomet (--no-default-features --features gix) reaches forbidden packages: gpui", err.getvalue())
 
 
 class GrammarSymbolTests(unittest.TestCase):
