@@ -103,7 +103,12 @@ fn ctrl_clicking_a_linked_badge_opens_the_browser(cx: &mut gpui::TestAppContext)
         .expect("the badge is drawn");
     crate::view::panes::diff::take_opened_web_links_for_tests();
 
-    simulate_modified_click(cx, badge.center(), 1, Modifiers::secondary_key());
+    simulate_modified_click(
+        cx,
+        badge.center(),
+        1,
+        gitcomet_ui_kit::modifiers::secondary(),
+    );
     cx.run_until_parked();
 
     assert_eq!(
@@ -456,8 +461,8 @@ fn first_wrap_offset(
             .expect("the row is drawn");
         let layout = &hitbox.wrapped.as_ref().expect("a wrapping row").layout;
         let line = layout.line_layout_for_index(0).expect("laid out");
-        assert!(line.line_count() > 1, "the row wraps");
-        line.visual_lines()[0].text_range.end
+        let wrap = line.wrap_boundaries().first().expect("the row wraps");
+        line.runs()[wrap.run_ix].glyphs[wrap.glyph_ix].index
     })
 }
 
@@ -623,7 +628,7 @@ fn ctrl_clicking_a_web_link_opens_the_browser_without_a_menu(cx: &mut gpui::Test
     let on_link = point(text_bounds.left() + px(4.0), text_bounds.center().y);
     crate::view::panes::diff::take_opened_web_links_for_tests();
 
-    simulate_modified_click(cx, on_link, 1, Modifiers::secondary_key());
+    simulate_modified_click(cx, on_link, 1, gitcomet_ui_kit::modifiers::secondary());
     cx.run_until_parked();
 
     assert_eq!(
@@ -865,7 +870,7 @@ fn ctrl_clicking_a_local_link_opens_the_file_without_a_menu(cx: &mut gpui::TestA
         .expect("expected preview text bounds");
     let on_link = point(text_bounds.left() + px(4.0), text_bounds.center().y);
 
-    simulate_modified_click(cx, on_link, 1, Modifiers::secondary_key());
+    simulate_modified_click(cx, on_link, 1, gitcomet_ui_kit::modifiers::secondary());
     cx.run_until_parked();
     let popover = popover_kind(cx, &view);
     assert!(
@@ -924,7 +929,7 @@ fn ctrl_clicking_a_link_to_a_missing_file_still_opens_the_menu(cx: &mut gpui::Te
         .expect("expected preview text bounds");
     let on_link = point(text_bounds.left() + px(4.0), text_bounds.center().y);
 
-    simulate_modified_click(cx, on_link, 1, Modifiers::secondary_key());
+    simulate_modified_click(cx, on_link, 1, gitcomet_ui_kit::modifiers::secondary());
     cx.run_until_parked();
 
     // Nothing to open, so the greyed-out entry is left to say why.
@@ -1328,7 +1333,7 @@ fn ctrl_clicking_an_anchor_link_scrolls_to_the_heading(cx: &mut gpui::TestAppCon
         .expect("the table row with the link");
     let on_link = point_on_link_in_row(cx, &view, link_row);
 
-    simulate_modified_click(cx, on_link, 1, Modifiers::secondary_key());
+    simulate_modified_click(cx, on_link, 1, gitcomet_ui_kit::modifiers::secondary());
     cx.run_until_parked();
     cx.update(|window, app| {
         window.run_next_frame_callbacks(app);
@@ -1865,7 +1870,7 @@ fn a_link_on_the_old_side_of_a_commit_diff_opens_the_parent_version(cx: &mut gpu
 
     // Ctrl/Cmd+click opens the parent version the menu would have offered.
     let on_link = point_on_link_in_region(cx, &view, row, DiffTextRegion::SplitLeft);
-    simulate_modified_click(cx, on_link, 1, Modifiers::secondary_key());
+    simulate_modified_click(cx, on_link, 1, gitcomet_ui_kit::modifiers::secondary());
     cx.run_until_parked();
     let popover = popover_kind(cx, &view);
     assert!(

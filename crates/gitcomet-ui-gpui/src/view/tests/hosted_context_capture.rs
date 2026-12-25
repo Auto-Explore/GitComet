@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::pictures;
 
 struct ReviewPreview {
     _owner: gpui::Entity<GitCometView>,
@@ -157,14 +158,23 @@ impl Render for ThreadPreview {
     }
 }
 
+/// Hosted views are measured in one frame and placed in the next ones.
+fn save_settled(cx: &mut gpui::TestAppContext, window: gpui::AnyWindowHandle, path: &Path) {
+    for _ in 0..4 {
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, app| {
+            window.refresh();
+            let _ = window.draw(app);
+        })
+        .unwrap();
+    }
+    pictures::save(cx, window, path);
+}
+
 #[test]
 #[ignore = "renders hosted views with native fonts and a GPU"]
 fn hosted_views_visual_capture() {
-    let mut cx = gpui::HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
-        Arc::new(crate::assets::GitCometAssets::default()),
-        || Some(Box::new(gpui_wgpu::WgpuHeadlessRenderer::new().unwrap())),
-    );
+    let mut cx = pictures::app();
     cx.update(|app| {
         gitcomet_ui_kit::bundled_fonts::register(app).unwrap();
         crate::view::extension_host::install(
@@ -190,7 +200,7 @@ fn hosted_views_visual_capture() {
             for layout in [DiffLayout::Inline, DiffLayout::Split] {
                 let (store, events) = AppStore::new_test(Arc::new(TestBackend));
                 let handle = cx
-                    .open_window(gpui::size(px(width), px(700.0)), move |window, app| {
+                    .open_headless_window(gpui::size(px(width), px(700.0)), move |window, app| {
                         ui_scale::apply_to_window(window, scale);
                         let owner =
                             app.new(|cx| GitCometView::new(store, events, None, window, cx));
@@ -293,18 +303,11 @@ fn hosted_views_visual_capture() {
                         })
                     })
                     .unwrap();
-                for _ in 0..4 {
-                    cx.run_until_parked();
-                    cx.update_window(handle.into(), |_, window, app| {
-                        window.refresh();
-                        let _ = window.draw(app);
-                    })
-                    .unwrap();
-                }
-                cx.capture_screenshot(handle.into())
-                    .unwrap()
-                    .save(directory.join(format!("{layout:?}-{scale}-{width}.png")))
-                    .unwrap();
+                save_settled(
+                    &mut cx,
+                    handle.into(),
+                    &directory.join(format!("{layout:?}-{scale}-{width}.png")),
+                );
                 if scale == 100 && width == 900.0 && layout == DiffLayout::Inline {
                     let quiet = handle
                         .read_with(&cx, |preview, _| preview.pane.clone())
@@ -315,18 +318,7 @@ fn hosted_views_visual_capture() {
                         policy.header_divider = false;
                         quiet.set_policy(policy, app);
                     });
-                    for _ in 0..4 {
-                        cx.run_until_parked();
-                        cx.update_window(handle.into(), |_, window, app| {
-                            window.refresh();
-                            let _ = window.draw(app);
-                        })
-                        .unwrap();
-                    }
-                    cx.capture_screenshot(handle.into())
-                        .unwrap()
-                        .save(directory.join("quiet-header.png"))
-                        .unwrap();
+                    save_settled(&mut cx, handle.into(), &directory.join("quiet-header.png"));
                     use gitcomet_extension_api::{HostedAction, HostedMenuItem};
                     let owner = handle
                         .read_with(&cx, |preview, _| preview._owner.clone())
@@ -366,18 +358,11 @@ fn hosted_views_visual_capture() {
                             host.open_menu(gpui::point(px(300.0), px(64.0)), items, app)
                                 .unwrap()
                         });
-                        for _ in 0..4 {
-                            cx.run_until_parked();
-                            cx.update_window(handle.into(), |_, window, app| {
-                                window.refresh();
-                                let _ = window.draw(app);
-                            })
-                            .unwrap();
-                        }
-                        cx.capture_screenshot(handle.into())
-                            .unwrap()
-                            .save(directory.join(format!("{name}.png")))
-                            .unwrap();
+                        save_settled(
+                            &mut cx,
+                            handle.into(),
+                            &directory.join(format!("{name}.png")),
+                        );
                         cx.update(|app| menu.close(app));
                         cx.run_until_parked();
                     }

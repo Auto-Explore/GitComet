@@ -492,7 +492,6 @@ fn people_annotations_draw_in_a_column_before_the_rows(cx: &mut gpui::TestAppCon
                     background_color: None,
                     underline: None,
                     strikethrough: None,
-                    letter_spacing: None,
                 };
                 window
                     .text_system()

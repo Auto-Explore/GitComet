@@ -275,7 +275,8 @@ fn the_examples_sidebar_row_shows_its_count_as_a_note_on_one_line(cx: &mut gpui:
     cx.run_until_parked();
     cx.update(|_, app| {
         assert_eq!(
-            app.read_from_clipboard().and_then(|item| item.text()),
+            app.read_clipboard(gpui::ClipboardKind::Standard)
+                .and_then(|item| item.text()),
             Some(workdir.path().to_string_lossy().into_owned())
         );
         assert_eq!(

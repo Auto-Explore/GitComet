@@ -32,8 +32,6 @@ mod startup_probe;
 mod view;
 #[cfg(test)]
 mod window_focus_tests;
-#[cfg(any(target_os = "windows", test))]
-mod windows_renderer;
 mod workspaces;
 
 #[cfg(feature = "component-gallery")]

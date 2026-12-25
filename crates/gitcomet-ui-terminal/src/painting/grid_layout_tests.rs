@@ -48,7 +48,7 @@ fn ascii_with_style_changes_keeps_each_glyph_on_its_cell(cx: &mut gpui::TestAppC
                     window,
                 );
                 let mut positions: Vec<_> = shaped
-                    .paint_fragments
+                    .runs
                     .iter()
                     .flat_map(|f| f.glyphs.iter())
                     .map(|g| g.position.x)
@@ -116,7 +116,7 @@ fn wide_and_combining_cells_keep_the_authoritative_grid(cx: &mut gpui::TestAppCo
         let (text, runs, _) = build_alacritty_row(&cells, 0, 5, &style, AppTheme::gitcomet_dark());
         let line = shape_terminal_grid_line(text, &runs, &cells, 0, 5, px(12.0), px(16.0), window);
         let positions: Vec<_> = line
-            .paint_fragments
+            .runs
             .iter()
             .flat_map(|fragment| fragment.glyphs.iter())
             .map(|glyph| glyph.position.x)
@@ -145,7 +145,7 @@ fn wide_and_combining_cells_keep_the_authoritative_grid(cx: &mut gpui::TestAppCo
         let (text, runs, _) = build_alacritty_row(&cells, 0, 2, &style, AppTheme::gitcomet_dark());
         let line = shape_terminal_grid_line(text, &runs, &cells, 0, 2, px(12.0), px(16.0), window);
         let positions: Vec<_> = line
-            .paint_fragments
+            .runs
             .iter()
             .flat_map(|fragment| fragment.glyphs.iter())
             .map(|glyph| glyph.position.x)

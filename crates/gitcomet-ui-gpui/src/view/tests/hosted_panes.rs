@@ -2501,7 +2501,7 @@ fn image_preview_hosted_panes_zoom_without_changing_window_scale(cx: &mut gpui::
             control: true,
             ..Default::default()
         },
-        gpui::Modifiers::secondary_key(),
+        gitcomet_ui_kit::modifiers::secondary(),
     ]) {
         let renderer = hosted_renderer(cx, pane);
         cx.update(|_, app| {
@@ -2527,6 +2527,7 @@ fn image_preview_hosted_panes_zoom_without_changing_window_scale(cx: &mut gpui::
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(60.0))),
             modifiers,
             touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
         });
         cx.update(|_, app| {
             assert_eq!(
@@ -2569,6 +2570,7 @@ fn image_preview_hosted_panes_zoom_without_changing_window_scale(cx: &mut gpui::
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| {
         assert_eq!(

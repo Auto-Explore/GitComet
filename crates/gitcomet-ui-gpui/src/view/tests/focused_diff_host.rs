@@ -140,8 +140,8 @@ fn focused_diff_redraw_replaces_the_fallback_face_and_then_reuses_the_shaped_row
             .text_system()
             .resolve_font(&gpui::font(crate::bundled_fonts::LILEX_FONT_FAMILY))
     });
-    assert_ne!(fallback.paint_fragments[0].font_id, editor);
-    assert_eq!(registered.paint_fragments[0].font_id, editor);
+    assert_ne!(fallback.runs[0].font_id, editor);
+    assert_eq!(registered.runs[0].font_id, editor);
     assert_ne!(fallback.width, registered.width);
     cx.run_until_parked();
     gitcomet_ui_kit::test_support::refresh_and_draw(cx);
@@ -174,7 +174,7 @@ fn focused_diff_cog_repaints_comments_in_the_regular_and_italic_faces(
     });
     let comment_font = |cx: &mut VisualTestContext| {
         let line = painted_row(&view, "// keep", cx)?;
-        Some(line.paint_fragments.first()?.font_id)
+        Some(line.runs.first()?.font_id)
     };
     pump_until(cx, "focused diff comment", |cx| comment_font(cx).is_some());
     assert_eq!(comment_font(cx), Some(regular));

@@ -6,6 +6,7 @@ fn key(source: &Source, output: (u32, u32)) -> TileKey {
         frame: 0,
         output,
         sampling: filter::Sampling::Nearest,
+        backing: None,
         column: 0,
         row: 0,
     }

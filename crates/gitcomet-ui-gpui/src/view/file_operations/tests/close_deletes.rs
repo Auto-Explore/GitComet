@@ -1328,9 +1328,7 @@ fn a_path_is_drawn_in_the_typeface_of_its_row(cx: &mut gpui::TestAppContext) {
     assert!(drawn(cx, "close_deletes_path_0"));
 
     // The label and note beside the path inherit the window's UI font.
-    let ui_family = cx
-        .cx
-        .update(|app| crate::font_preferences::current_ui_font(app).family);
+    let ui_family = cx.update_app(|app| crate::font_preferences::current_ui_font(app).family);
     assert_eq!(
         gitcomet_ui_kit::components::shaped_families::of("/work/typeface.txt"),
         Some(ui_family)

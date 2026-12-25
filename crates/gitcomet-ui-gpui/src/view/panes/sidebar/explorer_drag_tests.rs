@@ -465,7 +465,7 @@ fn explorer_preview_tracks_cursor_from_any_grab_position(cx: &mut gpui::TestAppC
         });
         test_support::redraw(cx);
         assert!(cx.debug_bounds("explorer_drag_copy_badge").is_none());
-        cx.update(|window, app| window.cancel_drag(app));
+        cx.update(|window, app| app.stop_active_drag(window));
         test_support::redraw(cx);
         assert!(cx.debug_bounds("explorer_drag_preview").is_none());
     }
@@ -534,7 +534,7 @@ fn explorer_autoscroll_survives_continuous_motion_and_cancels(cx: &mut gpui::Tes
     );
     drag_frame(cx, std::time::Duration::from_millis(32));
     assert_eq!(offset(cx), scrolled);
-    cx.update(|window, app| window.cancel_drag(app));
+    cx.update(|window, app| app.stop_active_drag(window));
     test_support::redraw(cx);
     drag_frame(cx, std::time::Duration::from_millis(32));
     cx.update(|_, app| {

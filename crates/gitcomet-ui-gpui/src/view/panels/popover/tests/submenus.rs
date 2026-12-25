@@ -277,11 +277,11 @@ fn the_active_descendant_tracks_the_keyboard_as_it_enters_and_leaves_reset(
     cx: &mut gpui::TestAppContext,
 ) {
     let (_view, cx) = open_reflog(cx, point(px(48.), px(72.)));
-    cx.update(|window, _| window.set_a11y_forced(true));
+    cx.simulate_accessibility_activation();
     redraw(cx);
     let focus = |cx: &mut VisualTestContext| {
         cx.update(|window, _| {
-            let tree = window.a11y_tree().unwrap();
+            let tree = window.last_a11y_tree_update().unwrap();
             let (_, node) = tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap();
             (
                 node.role(),

@@ -573,9 +573,13 @@ fn highlighted_arabic_truncates_to_fitting_clusters(cx: &mut gpui::TestAppContex
         };
         let full = shape(window, px(500.0));
         assert_eq!(full.text, text);
-        assert_eq!(
-            full.visual_lines[0].direction,
-            gpui::ResolvedDirection::RightToLeft
+        let ends = [
+            full.runs.first().unwrap().glyphs.first().unwrap(),
+            full.runs.last().unwrap().glyphs.last().unwrap(),
+        ];
+        assert!(
+            ends[0].index > ends[1].index,
+            "the line runs from right to left"
         );
         for width in [px(22.0), px(34.0), px(46.0), full.width - px(1.0)] {
             let cut = shape(window, width);
@@ -584,7 +588,7 @@ fn highlighted_arabic_truncates_to_fitting_clusters(cx: &mut gpui::TestAppContex
             assert!(text.starts_with(prefix));
             assert!(!text[prefix.len()..].starts_with(['\u{64e}', '\u{64f}', '\u{651}']));
             assert!(
-                cut.paint_fragments
+                cut.runs
                     .iter()
                     .flat_map(|run| run.glyphs.iter())
                     .all(|glyph| glyph.id != gpui::GlyphId(0))

@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 
 #[gpui::test]
 fn razor_view_editor_preserves_embedded_styles_after_live_edits(cx: &mut gpui::TestAppContext) {

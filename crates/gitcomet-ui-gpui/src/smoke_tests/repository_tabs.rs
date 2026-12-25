@@ -1147,5 +1147,6 @@ fn scroll_over(cx: &mut VisualTestContext, position: gpui::Point<Pixels>, delta_
         delta: ScrollDelta::Pixels(gpui::point(px(0.0), delta_y)),
         modifiers: Modifiers::default(),
         touch_phase: Default::default(),
+        ..Default::default()
     });
 }

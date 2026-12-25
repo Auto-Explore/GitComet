@@ -3077,6 +3077,7 @@ fn commit_card_with_many_refs_can_be_collapsed_in_a_short_pane(cx: &mut gpui::Te
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-100_000.))),
             modifiers: Default::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
         });
         draw_and_drain_test_window(cx);
         let toggle = cx.debug_bounds("commit_card_refs_toggle").unwrap();

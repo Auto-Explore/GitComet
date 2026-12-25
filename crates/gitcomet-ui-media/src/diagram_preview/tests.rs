@@ -559,6 +559,7 @@ fn wheel_scrolls_the_document_and_drag_capture_survives_outside_release(
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-60.0))),
         modifiers: Default::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     gitcomet_ui_kit::test_support::redraw(cx);
     cx.update(|_, app| {
@@ -604,6 +605,7 @@ fn smooth_ctrl_scroll_steps_the_diagram_zoom_once_per_40_px(cx: &mut gpui::TestA
                 ..Default::default()
             },
             touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
         });
     };
     let zoom =
@@ -666,6 +668,7 @@ fn a_zoomed_pane_requests_only_the_rows_inside_it(cx: &mut gpui::TestAppContext)
                 ..Default::default()
             },
             touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
         });
     }
     gitcomet_ui_kit::test_support::redraw(cx);
@@ -724,6 +727,7 @@ fn ctrl_scroll_keeps_the_point_under_the_pointer(cx: &mut gpui::TestAppContext) 
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     assert_eq!(
         cx.update(|_, app| state.read(app).viewport.borrow().zoom),
@@ -901,6 +905,7 @@ fn a_sideways_swipe_pans_a_wide_diagram(cx: &mut gpui::TestAppContext) {
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(-120.0), px(0.0))),
         modifiers: gpui::Modifiers::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     gitcomet_ui_kit::test_support::redraw(cx);
     cx.update(|_, app| {
@@ -1153,6 +1158,7 @@ fn embedded_diagram_uses_preview_code_and_markdown_source_fallback(cx: &mut gpui
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {

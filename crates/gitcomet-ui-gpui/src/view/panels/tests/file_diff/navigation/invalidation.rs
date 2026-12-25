@@ -12,7 +12,7 @@ fn pane_renders(
     view: &gpui::Entity<GitCometView>,
 ) -> ((usize, usize, usize), usize) {
     let diff = diff_renderer(cx, view);
-    cx.read(|app| {
+    cx.read_app(|app| {
         let root = view.read(app);
         (
             (

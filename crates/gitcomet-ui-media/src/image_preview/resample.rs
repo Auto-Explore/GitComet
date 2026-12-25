@@ -193,10 +193,84 @@ pub(super) fn tile(
     Ok(pixels)
 }
 
+/// A grid of two colours behind the transparent parts of an image, for a tile
+/// that hides what it covers.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(super) struct Backing {
+    even: [u8; 3],
+    odd: [u8; 3],
+    /// The side of a square, in thousandths of a device pixel.
+    square: u32,
+}
+
+impl Backing {
+    pub fn solid(color: gpui::Rgba) -> Self {
+        Self::grid(color, color, 1.0)
+    }
+
+    /// The squares [`gpui::checkerboard`] draws in `pattern` over `base`.
+    pub fn grid(base: gpui::Rgba, pattern: gpui::Rgba, square: f32) -> Self {
+        let bgr = |color: gpui::Rgba| {
+            [color.b, color.g, color.r].map(|channel| (channel * 255.0).round() as u8)
+        };
+        Self {
+            even: bgr(base),
+            odd: bgr(base.blend(pattern)),
+            square: (square * 1000.0) as u32,
+        }
+    }
+
+    pub fn fill(self, tile: &mut image::RgbaImage, column: u32, row: u32) {
+        let square = |tile: u32, pixel: u32| {
+            (u64::from(tile * TILE + pixel) * 1000 + 500) / u64::from(self.square)
+        };
+        for (x, y, pixel) in tile.enumerate_pixels_mut() {
+            let behind = match (square(column, x) + square(row, y)) % 2 {
+                0 => self.even,
+                _ => self.odd,
+            };
+            let alpha = u32::from(pixel.0[3]);
+            for (channel, behind) in pixel.0.iter_mut().zip(behind) {
+                let blended = u32::from(*channel) * alpha + u32::from(behind) * (255 - alpha);
+                *channel = ((blended + 127) / 255) as u8;
+            }
+            pixel.0[3] = 255;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::image_preview::filter::ImageSmoothFilter;
+
+    #[test]
+    fn a_backed_tile_is_opaque_and_its_grid_continues_from_tile_to_tile() {
+        let source = image::RgbaImage::from_fn(600, 600, |x, _| match x {
+            0 => image::Rgba([200, 100, 0, 255]),
+            1 => image::Rgba([200, 100, 0, 128]),
+            _ => image::Rgba([9, 9, 9, 0]),
+        });
+        let source = Decoded::Raster(source);
+        let backing = Backing::grid(gpui::rgb(0xffffff), gpui::rgba(0x00000080), 10.0);
+        let tile = |column, row| {
+            let mut pixels = tile(&source, (600, 600), column, row, Sampling::Nearest).unwrap();
+            backing.fill(&mut pixels, column, row);
+            pixels
+        };
+        let first = tile(0, 0);
+        assert_eq!(first.get_pixel(0, 0).0, [0, 100, 200, 255]);
+        assert_eq!(first.get_pixel(1, 0).0, [127, 177, 227, 255]);
+        assert_eq!(first.get_pixel(9, 0).0, [255; 4]);
+        assert_eq!(first.get_pixel(10, 0).0, [127, 127, 127, 255]);
+        assert_eq!(first.get_pixel(10, 10).0, [255; 4]);
+        // Pixel 512 of the image, 2 into its 52nd square.
+        let second = tile(1, 0);
+        assert_eq!(second.get_pixel(0, 0).0, [127, 127, 127, 255]);
+        assert_eq!(second.get_pixel(8, 0).0, [255; 4]);
+        assert_eq!(tile(1, 1).get_pixel(0, 0).0, [255; 4]);
+    }
+
     #[test]
     fn bounded_memory_accumulation_matches_convolution() {
         let source = image::RgbaImage::from_fn(100, 83, |x, y| {

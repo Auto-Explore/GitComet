@@ -63,27 +63,15 @@ fn connectors_off_the_pixel_grid_or_at_a_mask_edge_stay_paths(cx: &mut gpui::Tes
     use gitcomet_core::history_perf::{self, Work};
     let cx = cx.open_empty_window();
     let canvas = Bounds::new(point(px(0.0), px(0.0)), size(px(60.0), px(40.0)));
-    let unmasked = gpui::ContentMask {
-        bounds: canvas,
-        ..Default::default()
-    };
+    let unmasked = gpui::ContentMask { bounds: canvas };
     let clipped = gpui::ContentMask {
         bounds: Bounds::new(canvas.origin, size(px(20.0), px(40.0))),
-        ..Default::default()
-    };
-    let faded = gpui::ContentMask {
-        bounds: canvas,
-        fade_out: gpui::Edges {
-            right: px(8.0),
-            ..Default::default()
-        },
     };
     // A 2 px stroke at whole pixels has whole-pixel edges.
     for (case, mask, from_x, quads) in [
         ("aligned", unmasked, 10.0, 1),
         ("fractional", unmasked, 10.3, 0),
         ("clipped", clipped, 10.0, 0),
-        ("faded", faded, 10.0, 0),
     ] {
         let _capture = history_perf::capture();
         cx.draw(

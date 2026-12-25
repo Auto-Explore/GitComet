@@ -102,7 +102,6 @@ impl gpui::Render for DragFeedbackView {
             div()
                 .id(id)
                 .debug_selector(move || id.to_string())
-                .group(id)
                 .absolute()
                 .when(axis == ResizeGripAxis::Vertical, |d| {
                     d.left(px(210.0)).top_0().w(px(8.0)).h(px(120.0))
@@ -113,7 +112,6 @@ impl gpui::Render for DragFeedbackView {
                 .child(resize_grip(
                     self.theme,
                     100,
-                    id,
                     axis,
                     self.resizing == Some(axis),
                     Some(self.theme.colors.stroke.subtle),
@@ -346,10 +344,13 @@ fn resize_grips_suppress_text_and_gpui_drags_and_recover_after_a_missed_release(
     ));
 
     // GPUI drag-and-drop can enter a window without a local mouse-down event.
-    cx.update(|window, app| {
-        let ghost = app.new(|_| gpui::Empty);
-        app.start_drag(gpui::AnyDrag::new((), ghost));
-        window.refresh();
+    cx.simulate_event(gpui::FileDropEvent::Entered {
+        position: target,
+        paths: gpui::ExternalPaths(
+            [std::path::PathBuf::from("/tmp/dropped.txt")]
+                .into_iter()
+                .collect(),
+        ),
     });
     draw(cx);
     assert!(!painted_in(

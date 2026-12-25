@@ -115,7 +115,7 @@ fn descriptor_revisions_and_slot_notifications_are_independent(cx: &mut gpui::Te
     });
     // The Send notifier coalesces a worker's burst and wakes only this slot.
     let notifier = host.notifier();
-    cx.background_executor
+    cx.executor()
         .spawn(async move {
             for _ in 0..100 {
                 notifier.notify(Slot::Status);

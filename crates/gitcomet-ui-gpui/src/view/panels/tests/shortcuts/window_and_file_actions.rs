@@ -102,7 +102,7 @@ fn clearing_a_zoom_equal_to_the_default_rerenders_the_cached_footer(cx: &mut gpu
         cx.update(|_window, app| view.read(app).bottom_status_bar.read(app).render_count)
     };
     let set_zoom = |cx: &mut VisualTestContext, percent: Option<u32>| {
-        gpui::TestAppContext::update(cx, |app| {
+        cx.update_app(|app| {
             crate::app::set_window_ui_scale_percent(app, window_id, percent);
         });
         cx.update(|window, app| {
@@ -112,7 +112,7 @@ fn clearing_a_zoom_equal_to_the_default_rerenders_the_cached_footer(cx: &mut gpu
 
     set_zoom(cx, Some(125));
     // The default catches up with the window's zoom; the window keeps its own.
-    gpui::TestAppContext::update(cx, |app| {
+    cx.update_app(|app| {
         crate::ui_scale::set_default(app, 125);
         crate::app::apply_ui_scale_to_windows(app);
     });
@@ -122,7 +122,7 @@ fn clearing_a_zoom_equal_to_the_default_rerenders_the_cached_footer(cx: &mut gpu
         renders(cx) > before,
         "the footer must drop its percent label ({before} renders before)"
     );
-    gpui::TestAppContext::update(cx, |app| {
+    cx.update_app(|app| {
         crate::ui_scale::set_default(app, crate::ui_scale::DEFAULT_UI_SCALE_PERCENT);
     });
 }
@@ -288,12 +288,12 @@ fn bottom_status_bar_pro_link_describes_the_benefits_and_accepts_enter(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
-    cx.update(|window, _| window.set_a11y_forced(true));
+    cx.simulate_accessibility_activation();
     open_repo_for_bottom_status_bar_test(cx, &view, RepoId(710), "bottom_status_pro_keyboard");
 
-    cx.update(|window, app| {
+    let link = cx.update(|window, _| {
         let (id, link) = window
-            .a11y_tree()
+            .last_a11y_tree_update()
             .unwrap()
             .nodes
             .iter()
@@ -305,9 +305,19 @@ fn bottom_status_bar_pro_link_describes_the_benefits_and_accepts_enter(
                 .unwrap()
                 .contains("Review and merge pull requests")
         );
-        window.perform_a11y_action(*id, gpui::AccessibleAction::Focus, None, app);
+        *id
     });
-    draw_and_drain_test_window(cx);
+    let link_is_focused = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.last_a11y_tree_update().unwrap().focus == link)
+    };
+    for _ in 0..100 {
+        if link_is_focused(cx) {
+            break;
+        }
+        cx.update(|window, app| window.focus_next(app));
+        draw_and_drain_test_window(cx);
+    }
+    assert!(link_is_focused(cx), "Tab must reach the Pro link");
     cx.simulate_keystrokes("enter");
     cx.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
@@ -767,6 +777,7 @@ fn ui_scale_smooth_ctrl_scroll_steps_once_per_40_px(cx: &mut gpui::TestAppContex
                 ..Default::default()
             },
             touch_phase,
+            ..Default::default()
         });
         draw_and_drain_test_window(cx);
     };

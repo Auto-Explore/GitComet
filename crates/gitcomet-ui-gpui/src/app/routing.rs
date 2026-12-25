@@ -854,7 +854,7 @@ pub(super) fn handle_browser_open_request_and_activate(
     preferred_window: Option<gpui::WindowId>,
     // GPUI's headless platform ignores application activation; inject the
     // platform call so tests can verify it independently of window focus.
-    activate: impl FnOnce(&App, bool),
+    activate: impl FnOnce(&App, bool) + 'static,
 ) {
     // A denied path still brings a window forward, as an empty request does,
     // and that window shows why.
@@ -904,20 +904,19 @@ pub(super) fn handle_browser_open_request_and_activate(
             }
         },
     }
-    if let Some(reason) = denial {
-        when_windows_are_open(cx, move |cx| {
-            if let Some(window) = preferred_window
+    when_windows_are_open(cx, move |cx| {
+        if let Some(reason) = denial
+            && let Some(window) = preferred_window
                 .and_then(|id| normal_gitcomet_window_by_id(cx, id))
                 .or_else(|| find_normal_gitcomet_window(cx))
-            {
-                let _ = window.view.update(cx, |view, cx| {
-                    view.show_repository_entry_denial(reason, cx);
-                });
-            }
-        });
-    }
-    // On macOS, making a window key does not unhide or foreground the app.
-    activate(cx, true);
+        {
+            let _ = window.view.update(cx, |view, cx| {
+                view.show_repository_entry_denial(reason, cx);
+            });
+        }
+        // On macOS, making a window key does not unhide or foreground the app.
+        activate(cx, true);
+    });
 }
 
 pub(super) fn prompt_open_repository(cx: &mut App, backend: Arc<dyn GitBackend>) {

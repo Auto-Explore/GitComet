@@ -86,8 +86,7 @@ impl GitCometAssets {
 
     fn list_static(dir: &str) -> Vec<SharedString> {
         match dir.trim_end_matches('/') {
-            // GPUI's AssetRegistry registers only list(""); it does not recurse
-            // into directory entries. Include every embedded file here.
+            // Every embedded file.
             "" => BRAND_ASSETS
                 .into_iter()
                 .map(SharedString::from)
@@ -125,8 +124,8 @@ impl AssetSource for GitCometAssets {
 #[cfg(test)]
 mod tests {
     use super::{BRAND_ASSETS, GitCometAssets};
-    use gpui::{AssetRegistry, AssetSource, DevicePixels, SvgRenderer, SvgSize, size};
-    use std::{collections::BTreeSet, sync::Arc};
+    use gpui::{AssetSource, DevicePixels, SvgSize, size};
+    use std::collections::BTreeSet;
 
     fn expected_asset_paths() -> impl Iterator<Item = &'static str> {
         BRAND_ASSETS
@@ -150,34 +149,29 @@ mod tests {
     }
 
     #[test]
-    fn gpui_registry_preserves_every_asset() {
-        // Exercise the same conversion as Application::with_assets. Checking
-        // GitCometAssets::load alone misses paths omitted from the root listing.
-        let registry = AssetRegistry::from(GitCometAssets::default());
+    fn every_listed_asset_loads() {
+        let assets = GitCometAssets::default();
         for path in expected_asset_paths() {
-            let expected = GitCometAssets::default()
+            let bytes = assets
                 .load(path)
                 .expect("load embedded asset")
                 .unwrap_or_else(|| panic!("missing embedded asset: {path}"));
-            let actual = registry
-                .load(path)
-                .unwrap_or_else(|| panic!("GPUI registry cannot load {path}"));
-            assert!(!actual.is_empty(), "empty asset: {path}");
-            assert_eq!(actual, expected, "GPUI changed asset bytes: {path}");
+            assert!(!bytes.is_empty(), "empty asset: {path}");
         }
         for path in ["icons", "icons/file_icons", "icons/does-not-exist.svg"] {
-            assert!(registry.load(path).is_none(), "unexpected asset: {path}");
+            assert!(
+                assets.load(path).expect("load no asset").is_none(),
+                "unexpected asset: {path}"
+            );
         }
     }
 
-    #[test]
-    fn registered_svgs_render_visible_pixels() {
-        let registry = Arc::new(AssetRegistry::from(GitCometAssets::default()));
-        let renderer = SvgRenderer::default();
+    #[gpui::test]
+    fn embedded_svgs_render_visible_pixels(cx: &mut gpui::TestAppContext) {
+        let renderer = cx.read(|cx| cx.svg_renderer());
         for path in expected_asset_paths().filter(|path| path.ends_with(".svg")) {
-            let bytes = registry
-                .load(path)
-                .unwrap_or_else(|| panic!("GPUI registry cannot load {path}"));
+            let bytes = GitCometAssets::load_static(path)
+                .unwrap_or_else(|| panic!("missing embedded asset: {path}"));
             let parsed = renderer
                 .parse_svg(&bytes)
                 .unwrap_or_else(|err| panic!("cannot parse {path}: {err}"));
@@ -196,9 +190,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn status_bar_mark_has_even_padding_and_an_open_ring() {
-        let renderer = SvgRenderer::default();
+    #[gpui::test]
+    fn status_bar_mark_has_even_padding_and_an_open_ring(cx: &mut gpui::TestAppContext) {
+        let renderer = cx.read(|cx| cx.svg_renderer());
         let svg = renderer
             .parse_svg(super::brand_asset("brand/mark.svg").unwrap())
             .unwrap();
@@ -225,13 +219,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn submodule_hexagon_has_a_clear_center_at_row_and_badge_sizes() {
-        let registry = Arc::new(AssetRegistry::from(GitCometAssets::default()));
-        let renderer = SvgRenderer::default();
-        let bytes = registry
-            .load(gitcomet_ui_kit::icons::SUBMODULE_ICON_PATH)
-            .unwrap();
+    #[gpui::test]
+    fn submodule_hexagon_has_a_clear_center_at_row_and_badge_sizes(cx: &mut gpui::TestAppContext) {
+        let renderer = cx.read(|cx| cx.svg_renderer());
+        let bytes =
+            GitCometAssets::load_static(gitcomet_ui_kit::icons::SUBMODULE_ICON_PATH).unwrap();
         let svg = renderer.parse_svg(&bytes).unwrap();
         for edge in [14, 18] {
             let dimensions = size(DevicePixels(edge), DevicePixels(edge));
@@ -283,6 +275,6 @@ mod tests {
     #[test]
     fn the_window_icon_decodes() {
         let icon = super::window_icon().expect("the window icon decodes");
-        assert!(icon.width() > 0 && icon.height() > 0);
+        assert!(icon.size().width.0 > 0 && icon.size().height.0 > 0);
     }
 }

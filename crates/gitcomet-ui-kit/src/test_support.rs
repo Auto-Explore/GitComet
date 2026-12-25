@@ -2,8 +2,10 @@
 //! (`test-support` feature).
 
 mod painted_quads;
+mod scene_capture;
 mod window_context;
 pub use painted_quads::painted_quads;
+pub use scene_capture::SceneCapture;
 pub use window_context::{HasTestApp, TestWindows, VisualTestContext, draw_changed_windows};
 
 use gpui_renderer_wgpu::CosmicTextSystem;

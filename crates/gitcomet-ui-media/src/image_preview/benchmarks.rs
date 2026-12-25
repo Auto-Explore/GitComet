@@ -56,6 +56,7 @@ impl ImageInspectionFixture {
                 frame: 0,
                 output: (9600, 6400),
                 sampling: filter::Sampling::Nearest,
+                backing: None,
                 column,
                 row: 0,
             })

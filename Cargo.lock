@@ -2820,7 +2820,6 @@ dependencies = [
  "gitcomet-ui-terminal",
  "gpui",
  "gpui_platform",
- "gpui_renderer_wgpu",
  "image",
  "memchr",
  "metal",
@@ -3959,6 +3958,7 @@ dependencies = [
  "gpui_platform_macos",
  "gpui_platform_web",
  "gpui_platform_windows",
+ "gpui_renderer_wgpu",
 ]
 
 [[package]]

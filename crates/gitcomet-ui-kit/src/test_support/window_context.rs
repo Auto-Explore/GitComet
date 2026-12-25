@@ -189,9 +189,15 @@ impl VisualTestContext {
         result
     }
 
+    /// Runs `f` as if this window were handling input.
     #[track_caller]
     pub fn update<R>(&mut self, f: impl FnOnce(&mut Window, &mut App) -> R) -> R {
-        self.step(|cx| cx.update(f))
+        self.step(|cx| {
+            cx.update(|window, app| {
+                crate::current_window::enter(window, app);
+                f(window, app)
+            })
+        })
     }
 
     /// Runs every task that is ready, including those a redraw starts.
@@ -387,7 +393,12 @@ impl WindowContext for VisualTestContext {
         view: &Entity<V>,
         update: impl FnOnce(&mut V, &mut Window, &mut Context<V>) -> R,
     ) -> R {
-        self.step(|cx| cx.update_window_entity(view, update))
+        self.step(|cx| {
+            cx.update_window_entity(view, |view, window, cx| {
+                crate::current_window::enter(window, cx);
+                update(view, window, cx)
+            })
+        })
     }
 }
 

@@ -332,6 +332,7 @@ fn stash_split_scroll_keeps_the_columns_together_and_offscreen_rows_paged(
             delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
         });
         cx.run_until_parked();
         cx.update(|window, app| {
@@ -496,6 +497,7 @@ fn stash_and_main_diff_scroll_timing(cx: &mut gpui::TestAppContext) {
                         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-120.))),
                         modifiers: gpui::Modifiers::default(),
                         touch_phase: gpui::TouchPhase::Moved,
+                        ..Default::default()
                     });
                     cx.run_until_parked();
                     crate::view::test_support::redraw(cx);

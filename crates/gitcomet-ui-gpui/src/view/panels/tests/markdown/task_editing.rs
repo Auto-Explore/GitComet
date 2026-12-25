@@ -47,7 +47,7 @@ fn worktree_markdown_preview_draws_task_items_as_editable_checkboxes(
 
 #[gpui::test]
 fn toggling_a_task_invalidates_the_file_preview(cx: &mut gpui::TestAppContext) {
-    cx.background_executor.allow_parking();
+    cx.scheduler().allow_parking();
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
@@ -146,7 +146,7 @@ fn a_deleted_file_offers_no_editable_checkboxes(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn rapid_task_clicks_preserve_other_markers_and_in_flight_edits(cx: &mut gpui::TestAppContext) {
-    cx.background_executor.allow_parking();
+    cx.scheduler().allow_parking();
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);

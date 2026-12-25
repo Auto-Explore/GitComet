@@ -2818,7 +2818,9 @@ mod checkout_picker {
             .debug_bounds("picker_prompt_item_0")
             .expect("expected the first row of the long list to render");
 
-        let (_view, cx) = open_checkout_picker(cx, repo_with_many_branches(repo_id, 2), repo_id);
+        let mut app = cx.app_context();
+        let (_view, cx) =
+            open_checkout_picker(&mut app, repo_with_many_branches(repo_id, 2), repo_id);
         redraw(cx);
         let short = cx
             .debug_bounds("picker_prompt_item_0")

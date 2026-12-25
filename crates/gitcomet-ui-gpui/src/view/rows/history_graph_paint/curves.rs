@@ -540,7 +540,6 @@ mod tests {
     #[test]
     fn a_four_way_fan_keeps_the_two_middle_turns_distinct() {
         let node = point(px(0.0), px(0.0));
-        let grid = GraphGrid::for_scale(1.0, crate::ui_scale::UiScale::from_percent(110));
         let turns = [93.0, 155.0, 171.0, 217.0]
             .into_iter()
             .enumerate()

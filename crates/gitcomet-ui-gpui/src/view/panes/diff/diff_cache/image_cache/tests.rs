@@ -121,13 +121,13 @@ fn oriented_tiff_fixture() -> Vec<u8> {
     bytes
 }
 
-fn oriented_raster_fixture(format: gpui::ImageFormat) -> Vec<u8> {
+fn oriented_raster_fixture(format: &gpui::ImageFormat) -> Vec<u8> {
     use image::ImageEncoder as _;
 
     let mut encoded = Vec::new();
     let exif = rotate_90_exif();
-    match format {
-        gpui::ImageFormat::JPEG => {
+    match format.mime_type() {
+        "image/jpeg" => {
             let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut encoded);
             encoder.set_exif_metadata(exif).expect("JPEG EXIF metadata");
             encoder
@@ -139,7 +139,7 @@ fn oriented_raster_fixture(format: gpui::ImageFormat) -> Vec<u8> {
                 )
                 .expect("encode oriented JPEG");
         }
-        gpui::ImageFormat::PNG => {
+        "image/png" => {
             let mut encoder = image::codecs::png::PngEncoder::new(&mut encoded);
             encoder.set_exif_metadata(exif).expect("PNG EXIF metadata");
             encoder
@@ -151,8 +151,8 @@ fn oriented_raster_fixture(format: gpui::ImageFormat) -> Vec<u8> {
                 )
                 .expect("encode oriented PNG");
         }
-        gpui::ImageFormat::TIFF => return oriented_tiff_fixture(),
-        gpui::ImageFormat::WEBP => {
+        "image/tiff" => return oriented_tiff_fixture(),
+        "image/webp" => {
             let mut encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut encoded);
             encoder.set_exif_metadata(exif).expect("WebP EXIF metadata");
             encoder
@@ -338,8 +338,10 @@ fn raster_preview_gif_preserves_frames_delays_and_transparent_edge_color() {
         render_raster_image_diff_preview(&gpui::ImageFormat::GIF, &encoded).expect("render GIF");
 
     assert_eq!(render.frame_count(), 2);
-    assert_eq!(render.delay(0).numer_denom_ms(), (40, 1));
-    assert_eq!(render.delay(1).numer_denom_ms(), (70, 1));
+    assert_eq!(
+        [0, 1].map(|ix| render.frame_duration(ix).as_millis()),
+        [40, 70]
+    );
     assert_eq!(render_pixel_bgra(&render, 0, 0), [30, 20, 10, 255]);
     assert_eq!(render_pixel_bgra(&render, 1, 0), [30, 20, 10, 0]);
     assert_eq!(
@@ -568,7 +570,7 @@ fn static_raster_previews_apply_metadata_orientation() {
         gpui::ImageFormat::TIFF,
         gpui::ImageFormat::WEBP,
     ] {
-        let encoded = oriented_raster_fixture(format);
+        let encoded = oriented_raster_fixture(&format);
         let render = render_raster_image_diff_preview(&format, &encoded)
             .unwrap_or_else(|| panic!("render oriented {format:?}"));
         let size = render.size(0);

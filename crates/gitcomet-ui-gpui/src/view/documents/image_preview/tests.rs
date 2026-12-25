@@ -194,6 +194,7 @@ fn failed_image_preview_reload_releases_window_zoom(cx: &mut gpui::TestAppContex
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| {
         assert_eq!(
@@ -220,6 +221,7 @@ fn failed_image_preview_reload_releases_window_zoom(cx: &mut gpui::TestAppContex
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| {
         assert_eq!(
@@ -283,6 +285,7 @@ fn standalone_image_preview_has_sampling_zoom_and_pause_controls(cx: &mut gpui::
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| {
         assert_eq!(group.read(app).zoom_label(), "125%");
@@ -366,6 +369,7 @@ fn window_zoom_reaches_an_image_covered_by_a_menu(cx: &mut gpui::TestAppContext)
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| {
         assert!(group.read(app).zoom_label().starts_with("Fit"));

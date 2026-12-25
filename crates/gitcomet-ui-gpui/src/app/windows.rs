@@ -654,18 +654,6 @@ impl PendingRestart {
 }
 gitcomet_ui_kit::global_state!(PendingRestart);
 
-#[cfg(target_os = "windows")]
-pub(crate) fn request_restart(cx: &mut App) {
-    if cx
-        .try_global::<crate::windows_renderer::RendererSession>()
-        .is_none_or(|session| !session.0.borrow().restart_allowed)
-    {
-        return;
-    }
-    gitcomet_ui_kit::globals::set(cx, PendingRestart::Restart { executable: None });
-    quit_app_or_warn(cx);
-}
-
 /// Quits as the user's own quit does, every close guard asked, then starts
 /// `executable`. Cancelling a guard's prompt cancels the restart with it.
 pub(crate) fn request_restart_into(executable: std::path::PathBuf, cx: &mut App) {
@@ -986,32 +974,6 @@ mod restart_tests {
                 cx.try_global::<PendingRestart>(),
                 Some(&PendingRestart::None)
             );
-        });
-    }
-    #[cfg(target_os = "windows")]
-    #[gpui::test]
-    fn cancellation_retains_saved_renderer_for_the_next_launch(cx: &mut gpui::TestAppContext) {
-        use crate::windows_renderer::{RendererPreference, RendererSession, RendererState};
-        cx.update(|cx| {
-            let mut state = RendererState::new(RendererPreference::Auto, true);
-            state.saved = RendererPreference::Dx11;
-            let session = RendererSession(std::rc::Rc::new(std::cell::RefCell::new(state)));
-            gitcomet_ui_kit::globals::set(cx, session.clone());
-            gitcomet_ui_kit::globals::set(cx, PendingRestart::Restart { executable: None });
-            cancel_pending_restart(cx);
-            assert!(
-                !cx.try_global::<PendingRestart>()
-                    .expect("PendingRestart global")
-                    .is_pending()
-            );
-            cancel_pending_restart(cx);
-            assert!(
-                !cx.try_global::<PendingRestart>()
-                    .expect("PendingRestart global")
-                    .is_pending()
-            );
-            assert_eq!(session.0.borrow().saved, RendererPreference::Dx11);
-            assert!(session.0.borrow().restart_required());
         });
     }
 }

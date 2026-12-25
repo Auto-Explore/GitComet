@@ -290,6 +290,7 @@ fn wheel_over_stream(cx: &mut VisualTestContext, position: gpui::Point<Pixels>) 
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-48.0))),
         modifiers: Modifiers::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     draw_and_drain_test_window(cx);
 }

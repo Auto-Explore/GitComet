@@ -68,7 +68,6 @@ fn default_text_style() -> gpui::TextStyle {
         font_size: px(14.0).into(),
         font_style: FontStyle::Normal,
         font_weight: FontWeight::NORMAL,
-        font_width: Default::default(),
         line_height: px(20.0).into(),
         background_color: Some(gpui::Hsla::default()),
         white_space: WhiteSpace::Normal,
@@ -77,8 +76,6 @@ fn default_text_style() -> gpui::TextStyle {
         line_clamp: None,
         text_align: gpui::TextAlign::Left,
         text_overflow: Default::default(),
-        letter_spacing: None,
-        text_transform: None,
     }
 }
 

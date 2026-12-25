@@ -6,14 +6,33 @@ use gitcomet_ui_kit::test_support::VisualTestContext;
 struct GraphQuad {
     bounds: Bounds<gpui::ScaledPixels>,
     background: gpui::Background,
-    border_color: gpui::Background,
+    border_color: gpui::Hsla,
     corner_radii: gpui::Corners<gpui::ScaledPixels>,
     border_widths: gpui::Edges<gpui::ScaledPixels>,
 }
 
 struct GraphPaint {
     quads: Vec<GraphQuad>,
-    fade_opacities: Vec<f32>,
+    /// As the colour's last byte, as a background tells its stops only when it
+    /// is written out.
+    fade_opacities: Vec<u8>,
+}
+
+fn byte(opacity: f32) -> u8 {
+    (opacity * 255.0).round() as u8
+}
+
+/// The alphas of the first and last stop of a linear gradient.
+fn gradient_alphas(background: gpui::Background) -> Option<[u8; 2]> {
+    let written = serde_json::to_value(background).expect("write out a background");
+    (written["tag"] == "LinearGradient").then(|| {
+        [0, 1].map(|stop| {
+            let color = written["colors"][stop]["color"]
+                .as_str()
+                .expect("#rrggbbaa");
+            u8::from_str_radix(&color[7..], 16).expect("an alpha")
+        })
+    })
 }
 
 fn graph_paint(cx: &mut VisualTestContext, area: Bounds<Pixels>) -> GraphPaint {
@@ -31,11 +50,9 @@ fn graph_paint(cx: &mut VisualTestContext, area: Bounds<Pixels>) -> GraphPaint {
             if !area.contains(&center) {
                 continue;
             }
-            if let gpui::BackgroundKind::LinearGradient { stops, .. } = quad.background.kind() {
-                let start: gpui::Hsla = stops[0].color.into();
-                let end: gpui::Hsla = stops[1].color.into();
-                assert_eq!(start.alpha, 0.0);
-                paint.fade_opacities.push(end.alpha);
+            if let Some([start, end]) = gradient_alphas(quad.background) {
+                assert_eq!(start, 0);
+                paint.fade_opacities.push(end);
             } else {
                 paint.quads.push(GraphQuad {
                     bounds: quad.bounds,
@@ -201,7 +218,7 @@ fn assert_graph_gradient_changes_only_the_fade(cx: &mut gpui::TestAppContext, in
     let _cache_guard = crate::view::enable_stable_cached_views_for_test();
     cx.update(|window, _| window.refresh());
     let baseline = graph_paint(cx, area);
-    assert_eq!(baseline.fade_opacities, vec![0.10; 8]);
+    assert_eq!(baseline.fade_opacities, vec![byte(0.10); 8]);
     assert!(
         baseline
             .quads
@@ -239,7 +256,7 @@ fn assert_graph_gradient_changes_only_the_fade(cx: &mut gpui::TestAppContext, in
             if expected == 0.0 {
                 Vec::new()
             } else {
-                vec![expected; 8]
+                vec![byte(expected); 8]
             }
         );
         let mut remaining = paint.quads;

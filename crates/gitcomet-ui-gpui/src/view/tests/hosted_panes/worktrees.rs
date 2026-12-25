@@ -856,7 +856,8 @@ fn hosted_file_menu_names_each_kind_of_linked_worktree_path(cx: &mut gpui::TestA
         click_debug_selector(cx, selector);
         cx.update(|_, app| {
             assert_eq!(
-                app.read_from_clipboard().and_then(|item| item.text()),
+                app.read_clipboard(gpui::ClipboardKind::Standard)
+                    .and_then(|item| item.text()),
                 Some(expected.to_string_lossy().into_owned())
             );
             let notices = view.read(app).toast_host.read(app).toasts_for_tests(app);
@@ -910,7 +911,10 @@ fn linked_worktree_file_context_menu_opens_diff_and_uses_checkout_paths(
         .unwrap()
         .center();
     cx.simulate_click(copy, gpui::Modifiers::default());
-    let copied = cx.update(|_, app| app.read_from_clipboard().and_then(|item| item.text()));
+    let copied = cx.update(|_, app| {
+        app.read_clipboard(gpui::ClipboardKind::Standard)
+            .and_then(|item| item.text())
+    });
     assert_eq!(
         copied,
         Some(linked.join("a.rs").to_string_lossy().into_owned())

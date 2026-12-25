@@ -1829,13 +1829,12 @@ mod cancellation_tests {
     use gitcomet_ui_kit::test_support::VisualTestContext;
 
     fn finish_background_before_publication(cx: &VisualTestContext) {
-        while cx.dispatcher.scheduler().pending_task_counts().1 == 0 {
-            assert!(
-                cx.dispatcher.tick(false),
-                "history computation must be queued"
-            );
+        let app = cx.app_context();
+        let scheduler = app.scheduler();
+        while scheduler.pending_task_counts().1 == 0 {
+            assert!(scheduler.tick(), "history computation must be queued");
         }
-        while cx.dispatcher.tick(true) {}
+        while scheduler.tick_background_only() {}
     }
 
     #[gpui::test]

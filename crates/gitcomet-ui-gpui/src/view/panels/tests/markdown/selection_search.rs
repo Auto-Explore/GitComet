@@ -135,7 +135,7 @@ fn full_markdown_copy_and_search_respect_closed_disclosures(cx: &mut gpui::TestA
             pane.select_all_diff_text(window, cx);
             pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
             let copied = cx
-                .read_from_clipboard()
+                .read_clipboard(gpui::ClipboardKind::Standard)
                 .and_then(|item| item.text())
                 .unwrap();
             assert!(copied.contains("Before"));

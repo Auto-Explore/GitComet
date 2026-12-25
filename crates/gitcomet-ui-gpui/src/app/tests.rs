@@ -13,6 +13,57 @@ use std::time::{Duration, Instant};
 
 struct TestBackend;
 
+/// Opens a main window and waits until it is there.
+fn open_main_window(
+    cx: &mut gpui::TestAppContext,
+    backend: &Arc<dyn GitBackend>,
+    launch: &WindowLaunchConfig,
+) -> gpui::WindowHandle<GitCometView> {
+    let opened = std::rc::Rc::new(Cell::new(None));
+    cx.update(|app| {
+        let opened = opened.clone();
+        open_gitcomet_window(app, Arc::clone(backend), launch, move |window, _| {
+            opened.set(Some(window));
+        });
+    });
+    cx.run_until_parked();
+    opened.get().expect("a main window")
+}
+
+/// Brings a workspace's window forward, or opens one and waits for it.
+fn activate_workspace(
+    cx: &mut VisualTestContext,
+    workspace_id: session::WorkspaceId,
+) -> GitCometWindowEntry {
+    let window = std::rc::Rc::new(Cell::new(None));
+    cx.update_app(|app| {
+        let window = window.clone();
+        activate_or_open_workspace(app, workspace_id, move |entry, _| window.set(Some(entry)));
+    });
+    cx.run_until_parked();
+    window.take().expect("the workspace's window")
+}
+
+/// Starts with `workspaces` saved and waits for the first windows.
+fn open_startup_windows(
+    cx: &mut gpui::TestAppContext,
+    backend: &Arc<dyn GitBackend>,
+    launch: &WindowLaunchConfig,
+    workspaces: Vec<session::Workspace>,
+) {
+    cx.update(|app| {
+        crate::workspaces::initialize_for_test(app, workspaces.clone());
+        open_initial_gitcomet_windows_after_workspace_initialization(
+            app,
+            Arc::clone(backend),
+            launch,
+            workspaces,
+            |_| {},
+        );
+    });
+    cx.run_until_parked();
+}
+
 #[gpui::test]
 fn first_window_readiness_precedes_extension_window_hooks(cx: &mut gpui::TestAppContext) {
     use gitcomet_extension_api::{Extension, ExtensionId, Registrar, WindowExtension, WindowHost};
@@ -59,14 +110,11 @@ fn first_window_readiness_precedes_extension_window_hooks(cx: &mut gpui::TestApp
         crate::workspaces::initialize_for_test(app, Vec::new());
         crate::view::extension_host::install_registry(registry, app);
         readiness.watch(app);
-        for _ in 0..2 {
-            open_gitcomet_window(
-                app,
-                Arc::new(TestBackend),
-                &normal_empty_launch_config(None),
-            );
-        }
     });
+    let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
+    for _ in 0..2 {
+        open_main_window(cx, &backend, &normal_empty_launch_config(None));
+    }
     assert_eq!(calls.get(), 1);
     assert_eq!(hooks.get(), 2);
     assert!(readiness.result().is_ok());
@@ -83,28 +131,16 @@ fn window_startup_failure_retains_the_full_cause() {
     assert!(!message.contains("not a GitComet bug"));
 }
 
-#[cfg(target_os = "windows")]
 #[gpui::test]
-fn dismissing_a_restart_terminal_guard_retains_the_saved_renderer(cx: &mut gpui::TestAppContext) {
-    use crate::windows_renderer::{RendererPreference, RendererSession, RendererState};
-    let renderer = RendererSession(std::rc::Rc::new(std::cell::RefCell::new(
-        RendererState::new(RendererPreference::Auto, true),
-    )));
-    renderer.0.borrow_mut().saved = RendererPreference::Dx11;
+fn dismissing_a_terminal_guard_cancels_the_restart(cx: &mut gpui::TestAppContext) {
     cx.update(|app| {
-        gitcomet_ui_kit::globals::set(app, renderer.clone());
         gitcomet_ui_kit::globals::set(app, windows::PendingRestart::Restart { executable: None });
         crate::workspaces::initialize_for_test(app, Vec::new());
         bind_app_keys(app);
         bind_text_input_keys(app);
     });
-    let handle = cx.update(|app| {
-        open_gitcomet_window(
-            app,
-            Arc::new(TestBackend),
-            &normal_empty_launch_config(None),
-        )
-    });
+    let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
+    let handle = open_main_window(cx, &backend, &normal_empty_launch_config(None));
     cx.update(|app| {
         handle
             .update(app, |view, _, cx| {
@@ -122,8 +158,6 @@ fn dismissing_a_restart_terminal_guard_retains_the_saved_renderer(cx: &mut gpui:
                 .expect("PendingRestart global")
                 .is_pending()
         );
-        assert_eq!(renderer.0.borrow().saved, RendererPreference::Dx11);
-        assert!(renderer.0.borrow().restart_required());
         assert_eq!(app.windows().len(), 1);
     });
 }
@@ -415,15 +449,7 @@ fn cold_start_honors_new_window_browser_target_when_workspaces_restore(
     let mut launch = normal_launch_config(Some(requested_path), None);
     launch.browser_open_target = BrowserOpenTarget::NewWindow;
 
-    cx.update(|app| {
-        crate::workspaces::initialize_for_test(app, workspaces.clone());
-        open_initial_gitcomet_windows_after_workspace_initialization(
-            app,
-            Arc::clone(&backend),
-            &launch,
-            workspaces,
-        );
-    });
+    open_startup_windows(cx, &backend, &launch, workspaces);
 
     assert_eq!(
         cx.update(|app| app.windows().len()),
@@ -455,11 +481,8 @@ fn startup_path_uses_the_last_activated_restored_workspace(cx: &mut gpui::TestAp
     crate::ui_runtime::with_override(
         crate::ui_runtime::UiRuntime::deterministic_auto_restore(),
         || {
+            open_startup_windows(cx, &backend, &launch, workspaces);
             cx.update(|app| {
-                crate::workspaces::initialize_for_test(app, workspaces.clone());
-                open_initial_gitcomet_windows_after_workspace_initialization(
-                    app, backend, &launch, workspaces,
-                );
                 assert_eq!(app.windows().len(), 2);
                 let owner = find_normal_gitcomet_window_for_repo(app, &requested)
                     .expect("the startup request must have a window owner before focus events run");
@@ -474,8 +497,8 @@ fn startup_routing_does_not_depend_on_native_focus(cx: &mut gpui::TestAppContext
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let launch = normal_empty_launch_config(None);
-    let first = cx.update(|app| open_gitcomet_window(app, Arc::clone(&backend), &launch));
-    let second = cx.update(|app| open_gitcomet_window(app, Arc::clone(&backend), &launch));
+    let first = open_main_window(cx, &backend, &launch);
+    let second = open_main_window(cx, &backend, &launch);
     let mut window_cx = VisualTestContext::from_window(first.into(), cx);
     window_cx.deactivate_window();
 
@@ -549,17 +572,7 @@ fn startup_path_is_routed_when_no_workspace_restores(cx: &mut gpui::TestAppConte
 
     crate::ui_runtime::with_override(
         crate::ui_runtime::UiRuntime::deterministic_auto_restore(),
-        || {
-            cx.update(|app| {
-                crate::workspaces::initialize_for_test(app, Vec::new());
-                open_initial_gitcomet_windows_after_workspace_initialization(
-                    app,
-                    Arc::clone(&backend),
-                    &launch,
-                    Vec::new(),
-                );
-            });
-        },
+        || open_startup_windows(cx, &backend, &launch, Vec::new()),
     );
 
     let opened = opened_rx
@@ -618,7 +631,7 @@ fn manual_and_picker_opens_use_the_initiating_window(cx: &mut gpui::TestAppConte
             );
         })
         .expect("activate a closed repository-picker row");
-    cx.background_executor.run_until_parked();
+    cx.run_until_parked();
 
     assert_eq!(
         opened_rx
@@ -662,15 +675,7 @@ fn restoring_multiple_workspaces_runs_startup_hooks_once(cx: &mut gpui::TestAppC
     let expected_workspace = workspaces.last().unwrap().id;
     let launch = normal_empty_launch_config(None);
 
-    cx.update(|app| {
-        crate::workspaces::initialize_for_test(app, workspaces.clone());
-        open_initial_gitcomet_windows_after_workspace_initialization(
-            app,
-            Arc::clone(&backend),
-            &launch,
-            workspaces,
-        );
-    });
+    open_startup_windows(cx, &backend, &launch, workspaces);
 
     assert_eq!(
         cx.update(startup_hook_invocation_count_for_test),
@@ -698,9 +703,10 @@ fn browser_request_handler_closes_its_receiver_on_shutdown(cx: &mut gpui::TestAp
     let app = cx.new_app();
     let (requests, received) = smol::channel::unbounded();
     app.update(|app| register_browser_open_request_handler(app, Arc::new(TestBackend), received));
-    app.background_executor.run_until_parked();
+    app.run_until_parked();
     assert!(!requests.is_closed());
     app.quit();
+    app.run_until_parked();
     assert!(
         requests.is_closed(),
         "shutdown must stop accepting forwarded requests"
@@ -711,13 +717,12 @@ fn browser_request_handler_closes_its_receiver_on_shutdown(cx: &mut gpui::TestAp
 fn closing_last_main_window_with_settings_keeps_workspace_restorable(
     cx: &mut gpui::TestAppContext,
 ) {
+    cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
+    let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
+    let main = open_main_window(cx, &backend, &normal_empty_launch_config(None));
+    cx.update(crate::view::open_settings_window);
+    cx.run_until_parked();
     cx.update(|app| {
-        crate::workspaces::initialize_for_test(app, Vec::new());
-        let main = open_gitcomet_window(
-            app,
-            Arc::new(TestBackend),
-            &normal_empty_launch_config(None),
-        );
         let workspace = crate::workspaces::sync_window(
             app,
             main.window_id(),
@@ -726,7 +731,6 @@ fn closing_last_main_window_with_settings_keeps_workspace_restorable(
             None,
         )
         .unwrap();
-        crate::view::open_settings_window(app);
         assert_eq!(app.windows().len(), 2);
         mark_window_closing(app, main.window_id());
         assert!(
@@ -740,14 +744,13 @@ fn closing_last_main_window_with_settings_keeps_workspace_restorable(
 
 #[cfg(target_os = "macos")]
 fn close_last_main_window_on_macos(cx: &mut gpui::TestAppContext) -> session::WorkspaceId {
-    let (main, workspace) = cx.update(|app| {
+    let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
+    cx.update(|app| {
         crate::workspaces::initialize_for_test(app, Vec::new());
-        gitcomet_ui_kit::globals::set(app, GitCometBackendGlobal(Arc::new(TestBackend)));
-        let main = open_gitcomet_window(
-            app,
-            Arc::new(TestBackend),
-            &normal_empty_launch_config(None),
-        );
+        gitcomet_ui_kit::globals::set(app, GitCometBackendGlobal(Arc::clone(&backend)));
+    });
+    let main = open_main_window(cx, &backend, &normal_empty_launch_config(None));
+    let workspace = cx.update(|app| {
         let workspace = crate::workspaces::sync_window(
             app,
             main.window_id(),
@@ -757,7 +760,7 @@ fn close_last_main_window_on_macos(cx: &mut gpui::TestAppContext) -> session::Wo
         )
         .unwrap();
         mark_window_closing(app, main.window_id());
-        (main, workspace)
+        workspace
     });
     cx.update(|app| {
         let _ = main.update(app, |_, window, _| window.remove_window());
@@ -783,7 +786,11 @@ fn macos_closing_last_window_keeps_its_workspace_for_launch_and_dock(
     });
     let reopened = crate::ui_runtime::with_override(
         crate::ui_runtime::UiRuntime::deterministic_auto_restore(),
-        || cx.update(reopen_restorable_workspaces),
+        || {
+            let reopened = cx.update(reopen_restorable_workspaces);
+            cx.run_until_parked();
+            reopened
+        },
     );
     assert!(reopened);
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -823,15 +830,8 @@ fn restoring_overlapping_workspaces_keeps_both_windows(cx: &mut gpui::TestAppCon
     crate::ui_runtime::with_override(
         crate::ui_runtime::UiRuntime::deterministic_auto_restore(),
         || {
-            cx.update(|app| {
-                crate::workspaces::initialize_for_test(app, workspaces.clone());
-                open_initial_gitcomet_windows_after_workspace_initialization(
-                    app,
-                    backend,
-                    &normal_empty_launch_config(None),
-                    workspaces.clone(),
-                );
-            })
+            let launch = normal_empty_launch_config(None);
+            open_startup_windows(cx, &backend, &launch, workspaces.clone());
         },
     );
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -880,8 +880,8 @@ fn native_picker_keeps_its_initiating_window(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let launch = normal_empty_launch_config(None);
-    let first = cx.update(|app| open_gitcomet_window(app, Arc::clone(&backend), &launch));
-    let second = cx.update(|app| open_gitcomet_window(app, Arc::clone(&backend), &launch));
+    let first = open_main_window(cx, &backend, &launch);
+    let second = open_main_window(cx, &backend, &launch);
     let path = std::env::temp_dir().join("gitcomet-picker-shared");
     cx.update(|app| {
         let first_entry = normal_gitcomet_window_by_id(app, first.window_id()).unwrap();
@@ -1004,7 +1004,7 @@ fn forwarded_open_falls_back_to_the_last_focused_normal_window(cx: &mut gpui::Te
     first
         .update(cx, |_view, window, _cx| window.activate_window())
         .expect("activate a window before simulating app blur");
-    cx.background_executor.run_until_parked();
+    cx.run_until_parked();
     let mut first_context = VisualTestContext::from_window(first.into(), cx);
     first_context.deactivate_window();
     let arbitrary_fallback = cx
@@ -1020,7 +1020,7 @@ fn forwarded_open_falls_back_to_the_last_focused_normal_window(cx: &mut gpui::Te
     expected
         .update(cx, |_view, window, _cx| window.activate_window())
         .expect("activate the non-fallback window");
-    cx.background_executor.run_until_parked();
+    cx.run_until_parked();
     let mut expected_context = VisualTestContext::from_window(expected, cx);
     expected_context.deactivate_window();
 
@@ -1059,14 +1059,8 @@ fn recovering_a_saved_workspace_keeps_overlapping_repositories(cx: &mut gpui::Te
 
     let recovered = crate::ui_runtime::with_override(
         crate::ui_runtime::UiRuntime::deterministic_auto_restore(),
-        || {
-            cx.update_app(|app| {
-                activate_or_open_workspace(app, saved_id).expect("open the saved workspace")
-            })
-        },
+        || activate_workspace(cx, saved_id),
     );
-    cx.run_until_parked();
-
     assert_eq!(
         cx.update_app(|app| app.windows().len()),
         2,
@@ -1076,10 +1070,10 @@ fn recovering_a_saved_workspace_keeps_overlapping_repositories(cx: &mut gpui::Te
         let saved = crate::workspaces::workspace(app, saved_id).expect("retain saved workspace");
         assert_eq!(saved.repositories, vec![duplicate_path.clone()]);
         assert_eq!(recovered.workspace_id, Some(saved_id));
-        let again = activate_or_open_workspace(app, saved_id).expect("focus the workspace");
-        assert_eq!(again.handle.window_id(), recovered.handle.window_id());
-        assert_eq!(app.windows().len(), 2);
     });
+    let again = activate_workspace(cx, saved_id);
+    assert_eq!(again.handle.window_id(), recovered.handle.window_id());
+    assert_eq!(cx.update_app(|app| app.windows().len()), 2);
 }
 
 #[gpui::test]
@@ -1115,10 +1109,10 @@ fn move_to_a_saved_workspace_with_the_same_repository(cx: &mut gpui::TestAppCont
                     path.clone(),
                     Some(saved_id),
                 );
-            })
+            });
+            cx.run_until_parked();
         },
     );
-    cx.run_until_parked();
 
     let (window_count, owners) = cx.update_app(|app| {
         (
@@ -1236,73 +1230,75 @@ fn move_noop_check_ignores_closed_windows(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn forwarded_opens_activate_the_application_after_routing(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
-    cx.update(|app| {
-        crate::workspaces::initialize_for_test(app, Vec::new());
-        let window =
-            open_gitcomet_window(app, Arc::clone(&backend), &normal_empty_launch_config(None));
-        let existing = std::env::temp_dir().join("gitcomet-forwarded-existing");
-        let preferred = std::env::temp_dir().join("gitcomet-forwarded-preferred");
-        let new_window = std::env::temp_dir().join("gitcomet-forwarded-new");
-        let scenarios = [
-            (None, BrowserOpenTarget::ExistingWindow, None),
-            (
-                Some(existing.clone()),
-                BrowserOpenTarget::ExistingWindow,
-                None,
-            ),
-            (
-                Some(preferred),
-                BrowserOpenTarget::ExistingWindow,
-                Some(window.window_id()),
-            ),
-            (Some(existing), BrowserOpenTarget::NewWindow, None),
-            (Some(new_window), BrowserOpenTarget::NewWindow, None),
-        ];
-        for (path, target, preferred_window) in scenarios {
-            let activated = Cell::new(false);
+    cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
+    let window = open_main_window(cx, &backend, &normal_empty_launch_config(None));
+    let existing = std::env::temp_dir().join("gitcomet-forwarded-existing");
+    let preferred = std::env::temp_dir().join("gitcomet-forwarded-preferred");
+    let new_window = std::env::temp_dir().join("gitcomet-forwarded-new");
+    let scenarios = [
+        (None, BrowserOpenTarget::ExistingWindow, None),
+        (
+            Some(existing.clone()),
+            BrowserOpenTarget::ExistingWindow,
+            None,
+        ),
+        (
+            Some(preferred),
+            BrowserOpenTarget::ExistingWindow,
+            Some(window.window_id()),
+        ),
+        (Some(existing), BrowserOpenTarget::NewWindow, None),
+        (Some(new_window), BrowserOpenTarget::NewWindow, None),
+    ];
+    for (path, target, preferred_window) in scenarios {
+        let activated = std::rc::Rc::new(Cell::new(false));
+        let activate = {
+            let activated = activated.clone();
+            let path = path.clone();
+            move |app: &gpui::App, ignoring_other_apps: bool| {
+                assert!(
+                    ignoring_other_apps,
+                    "a forwarded open must foreground a backgrounded app"
+                );
+                let active = app
+                    .active_window()
+                    .expect("route to a window before activating the app");
+                if let Some(path) = path.as_ref() {
+                    let registry = app
+                        .try_global::<GitCometWindowRegistry>()
+                        .expect("GitCometWindowRegistry global");
+                    let owner = registry
+                        .windows
+                        .get(&active.window_id())
+                        .expect("active repository window");
+                    assert!(
+                        entry_contains_repo_path(owner, path),
+                        "open the repository before activating the app"
+                    );
+                }
+                activated.set(true);
+            }
+        };
+        cx.update(|app| {
             handle_browser_open_request_and_activate(
                 app,
                 Arc::clone(&backend),
-                BrowserOpenRequest {
-                    path: path.clone(),
-                    target,
-                },
+                BrowserOpenRequest { path, target },
                 preferred_window,
-                |app, ignoring_other_apps| {
-                    assert!(
-                        ignoring_other_apps,
-                        "a forwarded open must foreground a backgrounded app"
-                    );
-                    let active = app
-                        .active_window()
-                        .expect("route to a window before activating the app");
-                    if let Some(path) = path.as_ref() {
-                        let registry = app
-                            .try_global::<GitCometWindowRegistry>()
-                            .expect("GitCometWindowRegistry global");
-                        let owner = registry
-                            .windows
-                            .get(&active.window_id())
-                            .expect("active repository window");
-                        assert!(
-                            entry_contains_repo_path(owner, path),
-                            "open the repository before activating the app"
-                        );
-                    }
-                    activated.set(true);
-                },
+                activate,
             );
-            assert!(
-                activated.get(),
-                "every forwarded-open route must activate the application"
-            );
-        }
-        assert_eq!(
-            app.windows().len(),
-            3,
-            "every request targeting a new window creates one"
+        });
+        cx.run_until_parked();
+        assert!(
+            activated.get(),
+            "every forwarded-open route must activate the application"
         );
-    });
+    }
+    assert_eq!(
+        cx.update(|app| app.windows().len()),
+        3,
+        "every request targeting a new window creates one"
+    );
 }
 
 fn check_provisional_drop_window_locality(cx: &mut gpui::TestAppContext, succeeds: bool) {
@@ -1738,9 +1734,9 @@ fn cold_start_activates_a_requested_inactive_saved_tab(cx: &mut gpui::TestAppCon
     let saved_paths = saved.repositories.clone();
     let launch = normal_empty_launch_config(None);
 
-    let (window, view) = cx.update(|app| {
-        crate::workspaces::initialize_for_test(app, vec![saved]);
-        let window = open_gitcomet_window(app, Arc::clone(&backend), &launch);
+    cx.update(|app| crate::workspaces::initialize_for_test(app, vec![saved]));
+    let window = open_main_window(cx, &backend, &launch);
+    let view = cx.update(|app| {
         let owner = normal_gitcomet_window_by_id(app, window.window_id())
             .expect("normal window registry entry");
         sync_gitcomet_window_registry(
@@ -1771,7 +1767,7 @@ fn cold_start_activates_a_requested_inactive_saved_tab(cx: &mut gpui::TestAppCon
                 target: BrowserOpenTarget::ExistingWindow,
             },
         );
-        (window, owner.view.upgrade().expect("restoring window view"))
+        owner.view.upgrade().expect("restoring window view")
     });
     let mut window_cx = VisualTestContext::from_window(window.into(), cx);
     crate::view::test_support::drain_store_worker(&view, &mut window_cx);
@@ -1832,8 +1828,7 @@ fn closing_immediately_flushes_the_current_workspace_layout(cx: &mut gpui::TestA
     });
     seed_worktree_repo(cx, &store, view.clone());
     let workspace_id = cx
-        .cx
-        .update(|app| crate::workspaces::workspace_for_window(app, window_id))
+        .update_app(|app| crate::workspaces::workspace_for_window(app, window_id))
         .expect("durable live group")
         .id;
     let width = px(517.0);
@@ -1850,8 +1845,7 @@ fn closing_immediately_flushes_the_current_workspace_layout(cx: &mut gpui::TestA
     cx.run_until_parked();
 
     let saved = cx
-        .cx
-        .update(|app| crate::workspaces::workspace(app, workspace_id))
+        .update_app(|app| crate::workspaces::workspace(app, workspace_id))
         .expect("closed group remains recoverable");
     assert_eq!(saved.layout.sidebar_width, expected_width);
 }
@@ -1884,16 +1878,15 @@ fn colliding_restored_window_frames_are_cascaded(cx: &mut gpui::TestAppContext) 
         )
         .0
     });
-    let _first_window = cx.update(|app| {
-        app.open_window(
+    cx.application_handle()
+        .open_window(
             WindowOptions {
                 window_bounds: Some(first),
                 ..Default::default()
             },
             |_window, cx| cx.new(|_| gpui::Empty),
         )
-        .expect("open the first restored frame")
-    });
+        .expect("open the first restored frame");
     let second = cx.update(|app| {
         restored_window_bounds(
             &placement,
@@ -3217,7 +3210,7 @@ fn adopting_an_overlapping_workspace_reuses_the_empty_window(cx: &mut gpui::Test
     let (_view, cx, window_id) = empty_window_for_adoption(cx, vec![workspace]);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let other = cx
-        .cx
+        .app_context()
         .add_window(|window, cx| GitCometView::new(store, events, None, window, cx));
     other
         .update(cx, |view, _, cx| {
@@ -3260,7 +3253,7 @@ fn opening_a_workspace_owned_by_another_window_leaves_this_window_empty(
         ..crate::view::GitCometViewConfig::normal(None)
     };
     let owner = cx
-        .cx
+        .app_context()
         .add_window(|window, cx| GitCometView::new_with_config(store, events, config, window, cx));
     cx.update_app(|app| {
         let any_owner: gpui::AnyWindowHandle = owner.into();
@@ -3330,8 +3323,7 @@ fn closing_the_active_window_saves_a_layout_change_the_debounce_has_not_written(
     cx.update(|_window, app| close_active_window(app));
 
     let saved = cx
-        .cx
-        .update(|app| crate::workspaces::workspace(app, id))
+        .update_app(|app| crate::workspaces::workspace(app, id))
         .expect("a customized workspace outlives its window");
     assert_eq!(saved.layout.sidebar_width, Some(333));
     assert!(
@@ -3910,8 +3902,8 @@ fn a_detached_diff_opens_the_palette_in_its_own_workspace(cx: &mut gpui::TestApp
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let launch = normal_empty_launch_config(None);
-    let first = cx.update(|app| open_gitcomet_window(app, Arc::clone(&backend), &launch));
-    let second = cx.update(|app| open_gitcomet_window(app, Arc::clone(&backend), &launch));
+    let first = open_main_window(cx, &backend, &launch);
+    let second = open_main_window(cx, &backend, &launch);
     let external = cx.add_window(|_, _| gpui::Empty);
     cx.update(|app| {
         set_external_diff_window(external.window_id(), Some(first.window_id()), app);

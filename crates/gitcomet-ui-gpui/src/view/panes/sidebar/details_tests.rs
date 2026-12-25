@@ -5,7 +5,7 @@ use super::*;
 use crate::view::sidebar_details::DetailsToggle;
 use crate::view::test_support::{self, TestBackend};
 use gitcomet_core::domain::{StashEntry, Tag};
-use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
+use gitcomet_ui_kit::test_support::{SceneCapture, TestWindows as _, VisualTestContext};
 
 fn stash_id(index: usize) -> CommitId {
     CommitId(format!("c0ffee{index}").into())
@@ -261,7 +261,8 @@ fn a_double_click_runs_the_rows_action_and_leaves_the_row_under_the_pointer(
 }
 
 struct PaintedSidebar {
-    cx: gpui::HeadlessAppContext,
+    scene: SceneCapture,
+    cx: gpui::TestAppContext,
     handle: gpui::WindowHandle<GitCometView>,
     scale: f32,
 }
@@ -271,14 +272,12 @@ impl PaintedSidebar {
         state: Arc<AppState>,
         configure: impl FnOnce(&mut SidebarPaneView, &mut gpui::Context<SidebarPaneView>),
     ) -> (Self, SidebarPresentation, AppTheme) {
-        let mut cx = gpui::HeadlessAppContext::with_asset_source(
-            Arc::new(gpui::TestTextSystem),
-            Arc::new(crate::assets::GitCometAssets::default()),
-        );
+        let scene = SceneCapture::default();
+        let mut cx = scene.app_with_assets(crate::assets::GitCometAssets::default());
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         store.replace_snapshot_for_test(state.clone());
         let handle = cx
-            .open_window(gpui::size(px(1100.0), px(1100.0)), |window, app| {
+            .open_headless_window(gpui::size(px(1100.0), px(1100.0)), |window, app| {
                 app.new(|cx| GitCometView::new(store, events, None, window, cx))
             })
             .unwrap();
@@ -294,24 +293,32 @@ impl PaintedSidebar {
             })
             .unwrap();
         cx.run_until_parked();
-        (Self { cx, handle, scale }, list, theme)
+        let sidebar = Self {
+            scene,
+            cx,
+            handle,
+            scale,
+        };
+        (sidebar, list, theme)
     }
 
     /// The test font paints no glyphs, so this checks the SVG's colour
     /// even when the slot also contains a count.
     fn assert_icon(&mut self, selector: String, expected: gpui::Rgba) -> gpui::Point<Pixels> {
+        let window = self.handle.into();
+        self.cx.capture_screenshot(window).unwrap();
         let slot = self
             .cx
-            .debug_bounds(self.handle.into(), &selector)
+            .update_window(window, |_, window, _| window.debug_bounds(&selector))
             .unwrap()
             .unwrap_or_else(|| panic!("{selector}"));
-        let sprites = self
-            .cx
-            .glyph_bounds(self.handle.into(), expected.into())
-            .unwrap();
         let area = slot.scale(self.scale);
+        let color = gpui::Hsla::from(expected);
         assert!(
-            sprites.iter().any(|b| area.contains(&b.center())),
+            self.scene
+                .monochrome_sprites()
+                .iter()
+                .any(|icon| icon.color == color && area.contains(&icon.bounds.center())),
             "{selector} {slot:?} missing {expected:?}"
         );
         slot.center()

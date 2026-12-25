@@ -1,6 +1,6 @@
 use super::*;
+use gitcomet_ui_kit::test_support::SceneCapture;
 use gitcomet_ui_kit::theme::AppTheme;
-use gpui::Bounds;
 use gpui::Entity;
 use gpui::IntoElement;
 use gpui::Render;
@@ -12,100 +12,13 @@ use std::sync::Mutex;
 
 mod comparison;
 
-// Capture GPUI's actual scene and atlas rectangles without requiring a GPU.
-#[derive(Clone, Default)]
-struct SceneCapture {
-    sprites: Arc<Mutex<Vec<gpui::PolychromeSprite>>>,
-    quads: Arc<Mutex<Vec<gpui::Quad>>>,
-    groups: Arc<Mutex<Vec<gpui::FilterBoundary>>>,
-    atlas: Arc<ImageAtlas>,
-}
-
-impl gpui::PlatformHeadlessRenderer for SceneCapture {
-    fn render_scene_to_image(
-        &mut self,
-        scene: &gpui::Scene,
-        size: gpui::Size<gpui::DevicePixels>,
-    ) -> gpui::Result<image::RgbaImage> {
-        self.render_scene(scene, size)?;
-        Ok(image::RgbaImage::new(1, 1))
-    }
-
-    fn render_scene(
-        &mut self,
-        scene: &gpui::Scene,
-        _: gpui::Size<gpui::DevicePixels>,
-    ) -> gpui::Result<()> {
-        self.sprites
-            .lock()
-            .unwrap()
-            .clone_from(&scene.polychrome_sprites);
-        self.quads.lock().unwrap().clone_from(&scene.quads);
-        self.groups
-            .lock()
-            .unwrap()
-            .clone_from(&scene.filter_boundaries);
-        Ok(())
-    }
-
-    fn sprite_atlas(&self) -> Arc<dyn gpui::PlatformAtlas> {
-        self.atlas.clone()
-    }
-}
-
-#[derive(Default)]
-struct ImageAtlas(Mutex<std::collections::HashSet<gpui::AtlasKey>>);
-impl gpui::PlatformAtlas for ImageAtlas {
-    fn get_or_insert_with<'a>(
-        &self,
-        key: &gpui::AtlasKey,
-        build: &mut dyn FnMut() -> gpui::Result<
-            Option<(gpui::Size<gpui::DevicePixels>, std::borrow::Cow<'a, [u8]>)>,
-        >,
-    ) -> gpui::Result<Option<gpui::AtlasTile>> {
-        Ok(build()?.map(|(size, _)| {
-            self.0.lock().unwrap().insert(key.clone());
-            gpui::AtlasTile {
-                texture_id: gpui::AtlasTextureId {
-                    index: 0,
-                    kind: key.texture_kind(),
-                },
-                tile_id: gpui::TileId(0),
-                padding: 0,
-                bounds: Bounds::new(Default::default(), size),
-            }
-        }))
-    }
-
-    fn get_or_insert_glyph_with(
-        &self,
-        _: &gpui::RenderGlyphParams,
-        build: &mut dyn FnMut() -> gpui::Result<gpui::ValidatedRasterizedGlyph>,
-    ) -> gpui::Result<gpui::GlyphAtlasEntry> {
-        let glyph = build()?;
-        assert!(glyph.pixels.is_empty());
-        Ok(gpui::GlyphAtlasEntry {
-            tile: None,
-            bounds: glyph.bounds,
-            format: glyph.format,
-        })
-    }
-
-    fn remove(&self, key: &gpui::AtlasKey) {
-        self.0.lock().unwrap().remove(key);
-    }
-
-    fn contains(&self, key: &gpui::AtlasKey) -> bool {
-        self.0.lock().unwrap().contains(key)
-    }
-}
-
 fn tile_key(source: &Source, output: (u32, u32)) -> TileKey {
     TileKey {
         source: source.id,
         frame: 0,
         output,
         sampling: filter::Sampling::Nearest,
+        backing: None,
         column: 0,
         row: 0,
     }
@@ -122,13 +35,7 @@ impl Render for CloseCacheOnDraw {
 #[test]
 fn image_preview_lifecycle_evicted_and_closed_tiles_leave_the_window_atlas() {
     for close in [false, true] {
-        let capture = SceneCapture::default();
-        let renderer = capture.clone();
-        let mut cx = gpui::HeadlessAppContext::with_platform(
-            Arc::new(gpui::TestTextSystem),
-            Arc::new(()),
-            move || Some(Box::new(renderer.clone())),
-        );
+        let mut cx = SceneCapture::default().app();
         cx.update(|cx| {
             Preferences {
                 mode: ImageSamplingMode::Pixels,
@@ -162,7 +69,7 @@ fn image_preview_lifecycle_evicted_and_closed_tiles_leave_the_window_atlas() {
             .unwrap();
         let painted = cache.peek(&key).unwrap();
         let window = cx
-            .open_window(gpui::size(px(64.0), px(64.0)), |_, cx| {
+            .open_headless_window(gpui::size(px(64.0), px(64.0)), |_, cx| {
                 cx.new(|_| Harness {
                     group: group.clone(),
                 })
@@ -250,10 +157,9 @@ impl Render for ZoomLabelProbe {
 
 #[test]
 fn image_preview_lifecycle_cached_fit_updates_the_rendered_zoom_label() {
-    let mut cx = gpui::TestApp::with_text_system_and_assets(
-        Arc::new(gpui::TestTextSystem),
-        Arc::new(gitcomet_ui_kit::assets::KitAssets),
-    );
+    let mut cx = gpui::TestAppContext::builder()
+        .with_assets(Arc::new(gitcomet_ui_kit::assets::KitAssets))
+        .build();
     cx.update(|cx| {
         Preferences {
             mode: ImageSamplingMode::Pixels,
@@ -263,7 +169,7 @@ fn image_preview_lifecycle_cached_fit_updates_the_rendered_zoom_label() {
     });
     let first = source(200, 100);
     let second = source(1000, 1000);
-    let group = cx.new_entity(|cx| {
+    let group = cx.new(|cx| {
         let mut group = Group::new(cx);
         group.set_inputs(
             "first".into(),
@@ -280,7 +186,7 @@ fn image_preview_lifecycle_cached_fit_updates_the_rendered_zoom_label() {
         );
         group
     });
-    let cache = cx.read_entity(&group, |group, _| group.cache.clone());
+    let cache = group.read_with(&cx, |group, _| group.cache.clone());
     for (source, output) in [
         (&first, (250, 125)),
         (&first, (500, 250)),
@@ -292,49 +198,39 @@ fn image_preview_lifecycle_cached_fit_updates_the_rendered_zoom_label() {
             .unwrap();
     }
     let labels = Arc::new(Mutex::new(Vec::new()));
-    let mut window = cx.open_window_with_options(
-        gpui::WindowOptions::new().window_bounds(Some(gpui::WindowBounds::Windowed(Bounds::new(
-            gpui::point(px(0.0), px(0.0)),
-            gpui::size(px(250.0), px(180.0)),
-        )))),
-        |_, cx| {
-            cx.observe(&group, |_, _, cx| cx.notify()).detach();
-            ZoomLabelProbe {
-                group: group.clone(),
-                labels: labels.clone(),
-                target: "first".into(),
-                input: Input {
-                    source: Some(first.clone()),
-                    ..Default::default()
-                },
-            }
-        },
-    );
+    let window = cx.open_window(gpui::size(px(250.0), px(180.0)), |_, cx| {
+        cx.observe(&group, |_, _, cx| cx.notify()).detach();
+        ZoomLabelProbe {
+            group: group.clone(),
+            labels: labels.clone(),
+            target: "first".into(),
+            input: Input {
+                source: Some(first.clone()),
+                ..Default::default()
+            },
+        }
+    });
     for _ in 0..3 {
-        window.simulate_request_frame(gpui::RequestFrameOptions {
-            require_presentation: true,
-            ..Default::default()
-        });
+        cx.run_until_parked_with_frame();
     }
     for source in [second, first] {
         labels.lock().unwrap().clear();
-        window.update(|probe, _, cx| {
-            probe.target = "second".into();
-            probe.input = Input {
-                source: Some(source),
-                ..Default::default()
-            };
-            cx.notify();
-        });
+        window
+            .update(&mut cx, |probe, _, cx| {
+                probe.target = "second".into();
+                probe.input = Input {
+                    source: Some(source),
+                    ..Default::default()
+                };
+                cx.notify();
+            })
+            .unwrap();
         // The first switch resets the target; the second updates the same
         // target's dimensions. Neither needs a tile worker notification.
         for _ in 0..3 {
-            window.simulate_request_frame(gpui::RequestFrameOptions {
-                require_presentation: true,
-                ..Default::default()
-            });
+            cx.run_until_parked_with_frame();
         }
-        let expected = cx.read_entity(&group, |group, _| {
+        let expected = group.read_with(&cx, |group, _| {
             assert!(
                 group.sides[0].task.is_none(),
                 "cached tiles cannot provide a later worker notification"
@@ -353,12 +249,7 @@ fn image_preview_lifecycle_cached_fit_updates_the_rendered_zoom_label() {
 #[test]
 fn playing_image_preview_preserves_texture_mapping_across_tiles_and_panning() {
     let capture = SceneCapture::default();
-    let renderer = capture.clone();
-    let mut cx = gpui::HeadlessAppContext::with_platform(
-        Arc::new(gpui::TestTextSystem),
-        Arc::new(()),
-        move || Some(Box::new(renderer.clone())),
-    );
+    let mut cx = capture.app();
     let source = source(6000, 40);
     let preview = Arc::new(gpui::RenderImage::new(vec![
         image::Frame::new(image::RgbaImage::new(1920, 12)),
@@ -383,7 +274,7 @@ fn playing_image_preview_preserves_texture_mapping_across_tiles_and_panning() {
         group
     });
     let window = cx
-        .open_window(gpui::size(px(1024.0), px(128.0)), |_, cx| {
+        .open_headless_window(gpui::size(px(1024.0), px(128.0)), |_, cx| {
             cx.new(|_| Harness {
                 group: group.clone(),
             })
@@ -403,7 +294,7 @@ fn playing_image_preview_preserves_texture_mapping_across_tiles_and_panning() {
         })
         .unwrap();
         cx.capture_screenshot(window.into()).unwrap();
-        let sprites = capture.sprites.lock().unwrap();
+        let sprites = capture.polychrome_sprites();
         assert_eq!(sprites.len(), 1, "one preview covers every visible tile");
         for sprite in sprites.iter() {
             assert_eq!(

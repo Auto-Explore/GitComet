@@ -223,7 +223,8 @@ fn the_remote_delete_box_starts_off_then_follows_the_remembered_choice(
         .expect("the box shows for a published branch");
     drop((view, _temp));
 
-    let (_temp, view, cx) = open_finish(Some(true), facts(true, true), cx);
+    let mut app = cx.app_context();
+    let (_temp, view, cx) = open_finish(Some(true), facts(true, true), &mut app);
     assert!(options(&view, cx).delete_remote, "the remembered choice");
 }
 

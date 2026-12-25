@@ -884,22 +884,12 @@ fn the_split_uses_its_new_height_on_the_first_frame(cx: &mut gpui::TestAppContex
         window.bounds_changed(app);
         let _ = window.draw(app);
 
-        // Hit-test this frame before GPUI flushes any notifications from its paint.
+        // Look at this frame before GPUI flushes any notifications from its paint.
         let position = divider.center() + gpui::point(px(0.0), growth * 0.4);
-        window.dispatch_event(
-            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                position,
-                pressed_button: None,
-                modifiers: Default::default(),
-            }),
-            app,
-        );
-        let hits = window.mouse_hit_test();
+        let drawn = window.debug_bounds("main_split_divider").unwrap();
         assert!(
-            hits.iter_hovered()
-                .filter_map(|id| hits.entry(id))
-                .any(|hit| hit.tags().iter().any(|tag| tag == "main_split_divider")),
-            "the first frame must put the divider at {position:?}"
+            drawn.contains(&position),
+            "the first frame must put the divider at {position:?}, not {drawn:?}"
         );
     });
 }
@@ -920,16 +910,15 @@ fn global_settings_keeps_the_workspace_of_the_last_focused_detached_diff(
         .update(|_, app| view.read(app).main_pane.read(app).external_diff_window())
         .unwrap();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (_other, other) = cx
-        .cx
-        .open_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_other, other) =
+        cx.open_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let second = other.update(|window, _| {
         window.activate_window();
         window.window_handle()
     });
     other.run_until_parked();
     let routed_window = |cx: &mut VisualTestContext| {
-        cx.update(|app| {
+        cx.update_app(|app| {
             crate::app::update_active_or_existing_normal_gitcomet_window(app, |view, _| {
                 view.window_handle
             })

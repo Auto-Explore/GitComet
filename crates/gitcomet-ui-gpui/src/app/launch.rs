@@ -577,11 +577,6 @@ pub(super) fn run_windowed_app(
     let platform_stage = gitcomet_core::startup_trace::span("native_application");
     // AccessKit stays off on every platform: no view sets a role or label yet,
     // and an attached assistive client makes gpui re-render every view each frame.
-    #[cfg(target_os = "windows")]
-    let (application, renderer_session) = crate::windows_renderer::application(
-        launch.view_config.view_mode == GitCometViewMode::Normal,
-    );
-    #[cfg(not(target_os = "windows"))]
     let application = gpui::Application::new_inaccessible(gpui_platform::current_platform(false));
     drop(platform_stage);
     let http_stage = gitcomet_core::startup_trace::span("http_client");
@@ -634,8 +629,6 @@ pub(super) fn run_windowed_app(
         gitcomet_ui_kit::globals::set(cx, clean_shutdown_tracker);
         #[cfg(target_os = "linux")]
         crate::view::wslg::initialize(launch.view_config.view_mode, cx);
-        #[cfg(target_os = "windows")]
-        gitcomet_ui_kit::globals::set(cx, renderer_session);
         crate::ui_probe::start_if_enabled(cx);
         crate::environment::initialize(cx);
         gitcomet_ui_kit::globals::set(cx, GitCometBackendGlobal(Arc::clone(&backend)));

@@ -415,6 +415,7 @@ fn viewport_wheel_zoom_pan_drag_and_keyboard(cx: &mut gpui::TestAppContext) {
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-60.0))),
         modifiers: Default::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| {
         let camera = group.read(app).sides[0].camera;
@@ -429,6 +430,7 @@ fn viewport_wheel_zoom_pan_drag_and_keyboard(cx: &mut gpui::TestAppContext) {
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| assert_eq!(group.read(app).sides[0].camera.scale, 8.0));
     let outside = bounds.bottom_right() + gpui::point(px(30.0), px(30.0));
@@ -465,6 +467,7 @@ fn crafted_hash_collision_keeps_each_images_pixels() {
         frame: 0,
         output: (4, 4),
         sampling: filter::Sampling::Nearest,
+        backing: None,
         column: 0,
         row: 0,
     };
@@ -552,6 +555,7 @@ fn trackpad_ctrl_scroll_steps_by_distance(cx: &mut gpui::TestAppContext) {
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(4.0))),
             modifiers: ctrl,
             touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
         });
     }
     cx.update(|_, app| assert_eq!(group.read(app).zoom_label(), "150%"));
@@ -561,6 +565,7 @@ fn trackpad_ctrl_scroll_steps_by_distance(cx: &mut gpui::TestAppContext) {
         delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 3.0)),
         modifiers: ctrl,
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| assert_eq!(group.read(app).zoom_label(), "200%"));
 }
@@ -600,6 +605,7 @@ fn panes_share_decoded_originals(cx: &mut gpui::TestAppContext) {
             frame: 0,
             output,
             sampling: filter::Sampling::Nearest,
+            backing: None,
             column: 0,
             row: 0,
         };

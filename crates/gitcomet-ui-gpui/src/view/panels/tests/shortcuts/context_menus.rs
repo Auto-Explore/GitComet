@@ -355,7 +355,7 @@ fn diff_copy_preserves_whitespace_selections_and_requires_a_target(cx: &mut gpui
                     host.context_menu_activate_action(*action, window, cx);
                 });
                 assert_eq!(
-                    app.read_from_clipboard(),
+                    app.read_clipboard(gpui::ClipboardKind::Standard),
                     Some(gpui::ClipboardItem::new_string(text.to_owned()))
                 );
             }

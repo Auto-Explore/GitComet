@@ -2632,7 +2632,16 @@ fn store_for_seeded_file_browser() -> (AppStore, smol::channel::Receiver<StoreEv
 }
 
 #[gpui::test]
-fn native_file_drop_moves_before_acknowledgement_and_can_be_undone(cx: &mut gpui::TestAppContext) {
+fn files_dropped_from_another_application_are_copied(cx: &mut gpui::TestAppContext) {
+    drop_a_desktop_file_and_undo(cx, gpui::Modifiers::default());
+}
+
+#[gpui::test]
+fn shift_moves_files_dropped_from_another_application(cx: &mut gpui::TestAppContext) {
+    drop_a_desktop_file_and_undo(cx, gpui::Modifiers::shift());
+}
+
+fn drop_a_desktop_file_and_undo(cx: &mut gpui::TestAppContext, modifiers: gpui::Modifiers) {
     let directory = tempfile::tempdir().unwrap();
     let repository = directory.path().join("repository");
     let destination = repository.join("target");
@@ -2665,37 +2674,16 @@ fn native_file_drop_moves_before_acknowledgement_and_can_be_undone(cx: &mut gpui
             paths: gpui::ExternalPaths([source.clone()].into_iter().collect()),
         },
     );
-    let completions = Arc::new(Mutex::new(Vec::new()));
-    let completed = completions.clone();
-    let old = source.clone();
-    let new = target.clone();
-    dispatch_file_drop(
-        cx,
-        gpui::FileDropEvent::SubmitWithTransfer {
-            position,
-            transfer: gpui::FileDropTransfer {
-                operation: gpui::FileTransferOperation::Move,
-                // Native URI-list file managers let the receiving application
-                // move files, even though the wire protocol has a Move result.
-                source_owns_move: false,
-                completion: gpui::FilePaste::new(move |operation| {
-                    assert!(!old.exists(), "acknowledge only after source removal");
-                    assert_eq!(std::fs::read(&new).unwrap(), b"saved desktop contents");
-                    completed.lock().unwrap().push(operation);
-                }),
-            },
-        },
-    );
-    pump_until(cx, "native move result", |_| {
+    cx.simulate_modifiers_change(modifiers);
+    dispatch_file_drop(cx, gpui::FileDropEvent::Submit { position });
+    pump_until(cx, "the dropped file", |_| {
         !store.snapshot().filesystem.completed.is_empty()
     });
     // Deterministic UI tests apply store snapshots explicitly; the live app's
-    // store poller normally delivers the result that releases the native lease.
+    // store poller normally delivers the result.
     sync_view_snapshot(cx, &view);
-    assert_eq!(
-        *completions.lock().unwrap(),
-        [Some(gpui::FileTransferOperation::Move)]
-    );
+    assert_eq!(std::fs::read(&target).unwrap(), b"saved desktop contents");
+    assert_eq!(source.exists(), !modifiers.shift);
     cx.update(|window, app| {
         view.update(app, |view, cx| {
             view.submit_filesystem_operation(
@@ -2706,9 +2694,7 @@ fn native_file_drop_moves_before_acknowledgement_and_can_be_undone(cx: &mut gpui
             );
         });
     });
-    pump_until(cx, "undo native move", |_| {
-        source.exists() && !target.exists()
-    });
+    pump_until(cx, "undo the drop", |_| source.exists() && !target.exists());
     assert_eq!(std::fs::read(source).unwrap(), b"saved desktop contents");
 }
 
@@ -2863,7 +2849,7 @@ fn explorer_selection_keyboard_cut_and_document_navigation_are_focus_scoped(
     cx.update(|_, app| {
         view.update(app, |_, cx| {
             let files = crate::clipboard::read_files(cx).unwrap();
-            assert_eq!(files.intent, gpui::FileTransferOperation::Move);
+            assert_eq!(files.intent, crate::clipboard::FileTransferOperation::Move);
             assert_eq!(files.paths.len(), 3);
         })
     });
@@ -2876,7 +2862,7 @@ fn explorer_selection_keyboard_cut_and_document_navigation_are_focus_scoped(
         view.update(app, |_, cx| {
             assert_eq!(
                 crate::clipboard::read_files(cx).unwrap().intent,
-                gpui::FileTransferOperation::Copy
+                crate::clipboard::FileTransferOperation::Copy
             )
         })
     });
@@ -2977,7 +2963,7 @@ fn explorer_ctrl_x_after_a_plain_click_cuts_the_clicked_file(cx: &mut gpui::Test
             view.update(app, |_, cx| {
                 let files =
                     crate::clipboard::read_files(cx).expect("the cut reached the clipboard");
-                assert_eq!(files.intent, gpui::FileTransferOperation::Move);
+                assert_eq!(files.intent, crate::clipboard::FileTransferOperation::Move);
                 assert_eq!(files.paths, vec![workdir.join("a.txt")]);
             })
         });
@@ -3204,15 +3190,14 @@ fn explorer_chevron_click_keeps_the_selection_and_keyboard_paste_uses_focused_fo
     let external = tempfile::tempdir().unwrap();
     std::fs::write(external.path().join("external.txt"), "external clipboard").unwrap();
     cx.update(|_, app| {
-        app.write_to_clipboard(gpui::ClipboardItem {
-            entries: vec![gpui::ClipboardEntry::Files(gpui::FileTransfer {
-                paths: gpui::ExternalPaths(
+        app.write_clipboard(
+            gpui::ClipboardKind::Standard,
+            gpui::ClipboardItem {
+                entries: vec![gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(
                     [external.path().join("external.txt")].into_iter().collect(),
-                ),
-                operation: gpui::FileTransferOperation::Copy,
-                ownership: 0,
-            })],
-        })
+                ))],
+            },
+        )
     });
     cx.simulate_keystrokes(if cfg!(target_os = "macos") {
         "cmd-v"

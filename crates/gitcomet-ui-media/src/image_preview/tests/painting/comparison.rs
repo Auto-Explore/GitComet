@@ -2,18 +2,17 @@ use super::{AppTheme, Group, Harness, Input, Preferences, SceneCapture, Zoom, so
 use crate::image_preview::comparison::Slider;
 use crate::image_preview::{CompareMode, Source, overlay_viewport};
 use gpui::AppContext as _;
-use gpui::{
-    BackgroundKind, HeadlessAppContext, IntoElement, Render, TestTextSystem, Window, px, size,
-};
+use gpui::{IntoElement, Render, TestAppContext, Window, px, size};
 use std::sync::Arc;
 
-fn scene() -> (SceneCapture, HeadlessAppContext) {
+fn scene() -> (SceneCapture, TestAppContext) {
     let capture = SceneCapture::default();
-    let renderer = capture.clone();
-    let cx = HeadlessAppContext::with_platform(Arc::new(TestTextSystem), Arc::new(()), move || {
-        Some(Box::new(renderer.clone()))
-    });
+    let cx = capture.app();
     (capture, cx)
+}
+
+fn grid(dpr: f32) -> gpui::Background {
+    gpui::checkerboard(AppTheme::gitcomet_dark().colors.stroke.default, 8.0 * dpr)
 }
 
 #[test]
@@ -35,7 +34,7 @@ fn toggling_the_svg_grid_replaces_white_without_resampling() {
         group
     });
     let window = cx
-        .open_window(size(px(100.), px(100.)), |_, cx| {
+        .open_headless_window(size(px(100.), px(100.)), |_, cx| {
             cx.new(|cx| {
                 cx.observe(&group, |_, _, cx| cx.notify()).detach();
                 Harness {
@@ -61,10 +60,9 @@ fn toggling_the_svg_grid_replaces_white_without_resampling() {
                 quads.iter().any(|q| q.background == white),
                 !transparency_grid
             );
+            let grid = grid(window.scale_factor());
             assert_eq!(
-                quads
-                    .iter()
-                    .any(|q| matches!(q.background.kind(), BackgroundKind::Checkerboard { .. })),
+                quads.iter().any(|q| q.background == grid),
                 transparency_grid
             );
             for quad in quads {
@@ -119,53 +117,53 @@ fn transparency_fades_each_complete_image_and_drops_the_invisible_layer_at_the_e
         group
     });
     let window = cx
-        .open_window(size(px(420.), px(200.)), |_, cx| {
+        .open_headless_window(size(px(420.), px(200.)), |_, cx| {
             cx.new(|cx| {
                 cx.observe(&group, |_, _, cx| cx.notify()).detach();
                 Overlay(group.clone())
             })
         })
         .unwrap();
+    let canvas = gpui::Background::from(AppTheme::gitcomet_dark().colors.surface.canvas);
     for (opacity, expected_widths) in [(0., vec![384.]), (1., vec![96.]), (0.5, vec![96., 384.])] {
         group.update(&mut cx, |group, cx| {
             group.set_slider(Slider::Opacity, opacity, cx)
         });
-        let viewport = cx
-            .update_window(window.into(), |_, window, cx| {
-                let _ = window.draw(cx);
-                group.read(cx).sides[0].device_size
-            })
-            .unwrap();
+        // The first frame asks for the tiles that the second one shows.
+        cx.run_until_parked_with_frame();
+        let viewport = group.read_with(&cx, |group, _| group.sides[0].device_size);
         cx.capture_screenshot(window.into()).unwrap();
-        let sprites = capture.sprites.lock().unwrap();
+        let sprites = capture.polychrome_sprites();
         let mut widths: Vec<_> = sprites.iter().map(|s| s.bounds.size.width.0).collect();
         widths.sort_by(f32::total_cmp);
         assert_eq!(widths, expected_widths, "opacity {opacity}");
-        let quads = capture.quads.lock().unwrap();
-        let grids = quads
-            .iter()
-            .filter(|q| matches!(q.background.kind(), BackgroundKind::Checkerboard { .. }));
-        assert_eq!(grids.count(), widths.len());
-        let groups = capture.groups.lock().unwrap();
-        if opacity == 0.5 {
-            assert_eq!(groups.len(), 2);
-            assert_eq!(groups[0].opacity, opacity);
-            assert!(
-                quads.iter().any(|q| {
-                    q.order > groups[0].order
-                        && q.order < groups[1].order
-                        && q.bounds.size.width.0 == viewport.0 as f32
-                        && q.bounds.size.height.0 == viewport.1 as f32
-                        && q.background == AppTheme::gitcomet_dark().colors.surface.canvas.into()
-                }),
-                "the new layer must cover transparent and missing pixels before the fade"
-            );
-        } else {
-            assert!(
-                groups.is_empty(),
-                "a single visible image needs no opacity group"
-            );
+        let quads = capture.quads();
+        let grids = quads.iter().filter(|q| q.background == grid(2.0));
+        assert_eq!(
+            grids.count(),
+            widths.iter().filter(|width| **width == 384.).count(),
+            "the tiles of the new image contain its grid"
+        );
+        if opacity == 0. {
+            continue;
         }
+        let image = sprites.iter().find(|s| s.bounds.size.width.0 == 96.);
+        let image = image.expect("the new image");
+        assert_eq!(image.opacity, opacity);
+        let around = quads
+            .iter()
+            .filter(|q| q.background == canvas.opacity(opacity))
+            .map(|q| (q.bounds, q.content_mask.bounds));
+        let covered: f32 = around
+            .chain([(image.bounds, image.content_mask.bounds)])
+            .map(|(bounds, mask)| bounds.intersect(&mask).size)
+            .map(|size| size.width.0 * size.height.0)
+            .sum();
+        assert_eq!(
+            covered,
+            (viewport.0 * viewport.1) as f32,
+            "the new layer must cover each pixel of the old one exactly once"
+        );
     }
 }
 
@@ -192,7 +190,7 @@ fn a_4k_swipe_uses_spare_tiles_and_skips_the_short_edge_of_the_other_image() {
         group
     });
     let window = cx
-        .open_window(size(px(1920.), px(1080.)), |_, cx| {
+        .open_headless_window(size(px(1920.), px(1080.)), |_, cx| {
             cx.new(|cx| {
                 cx.observe(&group, |_, _, cx| cx.notify()).detach();
                 Overlay(group.clone())
@@ -246,7 +244,7 @@ fn a_large_panned_grid_uses_two_quads_anchored_to_the_image() {
         group
     });
     let window = cx
-        .open_window(size(px(1920.), px(1080.)), |_, cx| {
+        .open_headless_window(size(px(1920.), px(1080.)), |_, cx| {
             cx.new(|_| Harness {
                 group: group.clone(),
             })
@@ -268,16 +266,12 @@ fn a_large_panned_grid_uses_two_quads_anchored_to_the_image() {
     .unwrap();
     cx.capture_screenshot(window.into()).unwrap();
 
-    let quads = capture.quads.lock().unwrap();
+    let quads = capture.quads();
     assert_eq!(quads.len(), 2, "one solid fill and one GPU checkerboard");
-    let (pattern, square_size) = quads
+    let pattern = quads
         .iter()
-        .find_map(|q| match q.background.kind() {
-            BackgroundKind::Checkerboard { size, .. } => Some((q, size)),
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(square_size, 8.0 * dpr);
+        .find(|q| q.background == grid(dpr))
+        .expect("squares of 8 logical pixels");
     let expected = group.read_with(&cx, |group, _| {
         let side = &group.sides[0];
         side.camera.origin(side.device_size)

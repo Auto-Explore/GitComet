@@ -1,5 +1,5 @@
 use super::*;
-use gitcomet_ui_kit::test_support::VisualTestContext;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn navigation_during_filesystem_pauses_hides_the_outgoing_buffer(cx: &mut gpui::TestAppContext) {

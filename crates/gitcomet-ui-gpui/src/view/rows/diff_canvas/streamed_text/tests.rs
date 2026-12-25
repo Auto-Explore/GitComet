@@ -370,7 +370,7 @@ fn streamed_word_highlights_come_from_the_diff_palettes_own_token() {
             assert_eq!(highlight_ranges(&styled), vec![4..7]);
             let style = &styled.highlights[0].1;
             assert_eq!(style.background_color, Some(set.word_background.into()));
-            assert_eq!(style.color, foreground.map(IntoColor::into_color));
+            assert_eq!(style.color, foreground.map(gpui::Hsla::from));
         }
     }
 }

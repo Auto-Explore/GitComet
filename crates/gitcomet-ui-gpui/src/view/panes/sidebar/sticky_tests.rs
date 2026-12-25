@@ -8,6 +8,7 @@ fn scroll(cx: &mut VisualTestContext, position: Point<Pixels>, delta: Point<Pixe
         delta: gpui::ScrollDelta::Pixels(delta),
         modifiers: Default::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
 }
 

@@ -95,7 +95,9 @@ fn select_all_and_undo_span_the_entire_message(cx: &mut gpui::TestAppContext) {
     cx.simulate_input("Description");
     cx.simulate_keystrokes("secondary-a secondary-c");
     assert_eq!(
-        cx.update(|_, app| app.read_from_clipboard().and_then(|item| item.text())),
+        cx.update(|_, app| app
+            .read_clipboard(gpui::ClipboardKind::Standard)
+            .and_then(|item| item.text())),
         Some("Summary\n\nDescription".to_string())
     );
     cx.simulate_input("X");

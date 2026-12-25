@@ -1,5 +1,6 @@
 use super::*;
 use crate::view::markdown_preview::MarkdownPreviewRowKind;
+use gitcomet_ui_kit::modifiers::key_binding;
 use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 fn open_markdown<'a>(
@@ -8,14 +9,21 @@ fn open_markdown<'a>(
 ) -> (Entity<MarkdownView>, &'a mut VisualTestContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     cx.update(|app| {
-        app.bind_keys([
-            gpui::KeyBinding::new(
+        let bindings = [
+            key_binding(
                 "secondary-a",
                 crate::kit::SelectAll,
                 Some("MarkdownPreview"),
+                app,
             ),
-            gpui::KeyBinding::new("secondary-c", crate::kit::Copy, Some("MarkdownPreview")),
-        ]);
+            key_binding(
+                "secondary-c",
+                crate::kit::Copy,
+                Some("MarkdownPreview"),
+                app,
+            ),
+        ];
+        app.bind_keys(bindings);
     });
     let (view, cx) = cx.open_view(|_, cx| {
         let mut view = MarkdownView::new(
@@ -391,7 +399,7 @@ fn hosted_markdown_disclosure_summary_links_take_priority(cx: &mut gpui::TestApp
     );
     bounds(cx, "markdown_preview_text_box", body);
     crate::view::panes::diff::take_opened_web_links_for_tests();
-    click_count(cx, project, 1, gpui::Modifiers::secondary_key());
+    click_count(cx, project, 1, gitcomet_ui_kit::modifiers::secondary());
     assert_eq!(
         crate::view::panes::diff::take_opened_web_links_for_tests(),
         ["https://example.test/docs"]
@@ -623,7 +631,7 @@ fn hosted_markdown_web_links_use_menu_modifier_and_selection_gestures(
         matches!(menus.borrow().as_slice(), [PopoverKind::WebLinkMenu { url, .. }] if url.as_ref() == "https://example.test/docs")
     );
     crate::view::panes::diff::take_opened_web_links_for_tests();
-    click_count(cx, link_point, 1, gpui::Modifiers::secondary_key());
+    click_count(cx, link_point, 1, gitcomet_ui_kit::modifiers::secondary());
     assert_eq!(
         crate::view::panes::diff::take_opened_web_links_for_tests(),
         ["https://example.test/docs"]
@@ -634,7 +642,7 @@ fn hosted_markdown_web_links_use_menu_modifier_and_selection_gestures(
     assert_eq!(menus.borrow().len(), 1);
     let local = row_ix(&view, cx, "Local");
     let local_point = text_point(&view, cx, local, 1);
-    click_count(cx, local_point, 1, gpui::Modifiers::secondary_key());
+    click_count(cx, local_point, 1, gitcomet_ui_kit::modifiers::secondary());
     assert!(crate::view::panes::diff::take_opened_web_links_for_tests().is_empty());
     assert_eq!(menus.borrow().len(), 1);
     let from = text_point(&view, cx, link, 0);

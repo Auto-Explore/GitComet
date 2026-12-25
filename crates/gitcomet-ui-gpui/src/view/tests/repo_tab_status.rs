@@ -501,16 +501,8 @@ fn a_crowded_named_worktree_tab_keeps_its_trailing_icon_whole_and_inside(
 #[cfg(target_os = "linux")]
 #[ignore = "renders repository tab statuses using the native text backend and a GPU"]
 fn repo_tab_status_visual_capture() {
-    let text_system = gpui_platform::current_platform(true).text_system();
-    let mut cx = gpui::HeadlessAppContext::with_platform(
-        text_system,
-        Arc::new(crate::assets::GitCometAssets::default()),
-        || {
-            Some(Box::new(
-                gpui_wgpu::WgpuHeadlessRenderer::new().expect("headless GPU renderer"),
-            ))
-        },
-    );
+    use crate::test_support::pictures;
+    let mut cx = pictures::app();
     let decorators = Decorators::default();
     let statuses = [
         working("Reviewing"),
@@ -559,7 +551,7 @@ fn repo_tab_status_visual_capture() {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         store.replace_snapshot_for_test(state.clone());
         let handle = cx
-            .open_window(gpui::size(px(width), px(360.0)), |window, app| {
+            .open_headless_window(gpui::size(px(width), px(360.0)), |window, app| {
                 let view = app.new(|cx| GitCometView::new(store.clone(), events, None, window, cx));
                 super::super::extension_host::window_opened(&view, app);
                 view
@@ -575,16 +567,11 @@ fn repo_tab_status_visual_capture() {
                     view.set_theme(theme, cx);
                 })
                 .unwrap();
-            cx.run_until_parked();
-            cx.update_window(handle.into(), |_, window, app| {
-                window.refresh();
-                let _ = window.draw(app);
-            })
-            .unwrap();
-            cx.capture_screenshot(handle.into())
-                .unwrap()
-                .save(directory.join(format!("tab-status-{scene}-{name}.png")))
-                .unwrap();
+            pictures::save(
+                &mut cx,
+                handle.into(),
+                &directory.join(format!("tab-status-{scene}-{name}.png")),
+            );
         }
     }
 }

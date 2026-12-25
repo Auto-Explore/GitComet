@@ -1,7 +1,7 @@
 use super::super::controls::viewport;
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use gitcomet_ui_kit::test_support::redraw;
-use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use gitcomet_ui_kit::theme::AppTheme;
 use gpui::Entity;
 use gpui::IntoElement;

@@ -396,10 +396,7 @@ fn matching_lanes_share_strokes_across_the_center_but_style_changes_do_not(
     );
     for quad in quads {
         let changed = quad.bounds.center().x.0 == 156. && quad.bounds.top().0 == 16.;
-        assert_eq!(
-            vertical_color(&quad),
-            if changed { other } else { ink }.into()
-        );
+        assert_eq!(quad.background, if changed { other } else { ink }.into());
     }
 }
 

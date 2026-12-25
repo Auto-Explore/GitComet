@@ -79,8 +79,11 @@ fn the_placement_menu_can_detach_and_reattach_the_diff(cx: &mut gpui::TestAppCon
         .debug_bounds("context_menu_split_below")
         .expect("menu in the diff window");
     assert!(fixture.drawn(cx, "context_menu_split_below").is_none());
-    assert!(external.update(|_, app| crate::view::tooltip::tooltips_suppressed_by_overlay(app)));
-    assert!(!cx.update(|_, app| crate::view::tooltip::tooltips_suppressed_by_overlay(app)));
+    let suppressed = |cx: &mut VisualTestContext| {
+        cx.update(|window, app| crate::view::tooltip::tooltips_suppressed_by_overlay(window, app))
+    };
+    assert!(suppressed(&mut external));
+    assert!(!suppressed(cx));
     external.simulate_click(split.center(), gpui::Modifiers::default());
     assert_eq!(fixture.external_window(cx), None);
     assert_eq!(fixture.placement(cx), DiffPlacement::SplitBelow);

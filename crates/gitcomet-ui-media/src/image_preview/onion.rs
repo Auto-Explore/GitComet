@@ -101,7 +101,6 @@ pub(super) fn render(
                     .top_0()
                     .left_0()
                     .size_full()
-                    .bg(theme.colors.surface.canvas)
                     .opacity(opacity)
                     .child(group.render_viewport(new, theme, Span::Overlay, cx)),
             )

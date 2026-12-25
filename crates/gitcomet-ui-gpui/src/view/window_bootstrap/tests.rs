@@ -284,7 +284,7 @@ fn git_probe_handoff_loads_before_attachment_and_dispatches_only_once(
         .unwrap();
     let runtime = AppState::test_default().git_runtime;
     // Run completion on a worker without advancing the UI executor. This is
-    // the interval in which the real main thread is initializing DX12.
+    // the interval in which the real main thread is starting the renderer.
     std::thread::scope(|scope| {
         scope.spawn(|| handoff.complete(runtime.clone(), &runtime));
     });

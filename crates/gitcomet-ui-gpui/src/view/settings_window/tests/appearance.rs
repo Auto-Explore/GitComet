@@ -641,7 +641,7 @@ fn zoom_is_per_window_and_the_default_moves_only_unzoomed_windows(cx: &mut gpui:
             .unwrap()
     };
     let set_zoom = |cx: &mut VisualTestContext, percent: Option<u32>| {
-        gpui::TestAppContext::update(cx, |app| {
+        cx.update_app(|app| {
             crate::app::set_window_ui_scale_percent(app, first_window.window_id(), percent);
         });
         cx.run_until_parked();
@@ -717,29 +717,6 @@ fn density_and_font_geometry_remain_independent_across_scales() {
 
 #[test]
 fn appearance_page_owns_themes_fonts_scale_and_density_in_search() {
-    #[cfg(target_os = "windows")]
-    {
-        for query in [
-            "graphics",
-            "graphics renderer",
-            "directx 12",
-            "dx11",
-            "compatibility",
-        ] {
-            assert!(
-                SettingsCategory::General.matches_query(query),
-                "{query} should find the General page"
-            );
-            assert!(
-                !SettingsCategory::Appearance.matches_query(query),
-                "{query} moved off the Appearance page"
-            );
-        }
-        assert_eq!(
-            SettingsSection::GraphicsRenderer.category(),
-            SettingsCategory::General
-        );
-    }
     for query in [
         "theme",
         "solarized",

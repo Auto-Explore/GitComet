@@ -634,7 +634,7 @@ fn revision_only_refresh_joins_the_running_in_memory_parse(cx: &mut gpui::TestAp
         show(cx, &view, &state(1, 1));
         wait_settled(cx, &view, 1, path);
         let apply = |cx: &mut VisualTestContext, state: Arc<AppState>| {
-            let scheduler = Arc::clone(cx.dispatcher.scheduler());
+            let scheduler = Arc::clone(cx.app_context().scheduler());
             cx.update(|_, app| {
                 view.update(app, |this, cx| {
                     push_test_state(this, Arc::clone(&state), cx);
@@ -675,7 +675,7 @@ fn revision_only_refresh_joins_the_running_in_memory_parse(cx: &mut gpui::TestAp
             })
         };
         while !parse_running(cx) {
-            assert!(cx.dispatcher.tick(false), "the row build never finished");
+            assert!(cx.app_context().tick(), "the row build never finished");
         }
 
         let (queued_work, rev, same_rows) = apply(cx, state(3, 2));

@@ -906,7 +906,10 @@ fn browse_overrides_the_worktree_suggestion_only_after_choosing_a_path(
     let (view, cx) = open_view(cx, repo_with_default_branch(repo_id), repo_id);
     open_branch_in_new_worktree(&view, cx, repo_id, BranchMenuTarget::local("feat/free"));
     let name = host_read(&view, cx, |host, _| host.worktree_new_branch_input.clone());
-    browse_start(cx, "worktree_browse");
+    click(cx, "worktree_browse");
+    cx.platform().simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    redraw(cx);
     cx.update(|_, app| name.update(app, |input, cx| input.set_text("next", cx)));
     let chosen = sibling_folder("main-next");
     assert_eq!(
@@ -995,57 +998,6 @@ fn checking_out_a_remote_ref_says_the_worktree_starts_detached(cx: &mut gpui::Te
     assert!(
         cx.debug_bounds("worktree_add_detached").is_some(),
         "git checks a remote ref out detached"
-    );
-}
-
-/// Clicks `selector` and returns the folder the dialog it opens starts in.
-fn browse_start(cx: &mut VisualTestContext, selector: &'static str) -> Option<PathBuf> {
-    click(cx, selector);
-    assert!(
-        cx.platform().did_prompt_for_paths(),
-        "{selector} opens a dialog"
-    );
-    let mut directory = None;
-    cx.platform().simulate_path_prompt_response(|options| {
-        directory = options.directory.clone();
-        None
-    });
-    redraw(cx);
-    directory
-}
-
-#[gpui::test]
-fn browse_opens_at_the_typed_worktree_folder_when_it_exists(cx: &mut gpui::TestAppContext) {
-    let repo_id = RepoId(1);
-    let dir = tempfile::tempdir().expect("temp dir");
-    let workdir = dir.path().to_path_buf();
-    let (view, cx) = open_view(cx, opening_repo_state(repo_id, &workdir), repo_id);
-    open_popover(
-        &view,
-        cx,
-        PopoverKind::worktree(repo_id, WorktreePopoverKind::AddPrompt),
-    );
-
-    assert_eq!(
-        browse_start(cx, "worktree_browse"),
-        Some(workdir.clone()),
-        "the prefilled folder exists"
-    );
-
-    let missing = workdir.join("missing");
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            this.popover_host.update(cx, |host, cx| {
-                host.worktree_path_input.update(cx, |input, cx| {
-                    input.set_text(missing.display().to_string(), cx);
-                });
-            });
-        });
-    });
-    assert_eq!(
-        browse_start(cx, "worktree_browse"),
-        None,
-        "a missing folder keeps the platform default"
     );
 }
 
@@ -1669,6 +1621,7 @@ fn six_force_removals_in_a_small_window_scroll_to_every_action(cx: &mut gpui::Te
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), delta)),
             modifiers: gpui::Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
         });
         redraw(cx);
         assert!(

@@ -422,16 +422,12 @@ fn cancelled_transfer_releases_its_native_receipt_without_rendering(cx: &mut gpu
 }
 
 #[gpui::test]
-fn cancelling_before_a_conflict_is_delivered_releases_the_receipt_without_prompting(
-    cx: &mut gpui::TestAppContext,
-) {
+fn cancelling_before_a_conflict_is_delivered_does_not_prompt(cx: &mut gpui::TestAppContext) {
     transfer_without_rendering(cx, TransferOutcome::CancelledAfterConflict);
 }
 
 #[gpui::test]
-fn transfer_conflicts_release_editors_before_rendering_and_cancel_releases_the_receipt(
-    cx: &mut gpui::TestAppContext,
-) {
+fn transfer_conflicts_release_editors_before_rendering(cx: &mut gpui::TestAppContext) {
     transfer_without_rendering(cx, TransferOutcome::Conflict);
 }
 
@@ -502,23 +498,9 @@ fn transfer_without_rendering(cx: &mut gpui::TestAppContext, outcome: TransferOu
     if outcome == TransferOutcome::Cancelled {
         request.cancellation.cancel();
     }
-    let completions = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let completed = completions.clone();
     cx.update(|window, app| {
         root.update(app, |root, cx| {
-            root.submit_filesystem_drop(
-                request,
-                gpui::FileDropTransfer {
-                    operation: gpui::FileTransferOperation::Move,
-                    source_owns_move: false,
-                    completion: gpui::FilePaste::new(move |operation| {
-                        completed.lock().unwrap().push(operation)
-                    }),
-                },
-                TransferIntent::Move,
-                window,
-                cx,
-            );
+            root.submit_filesystem_operation(request, None, window, cx);
             if outcome != TransferOutcome::Cancelled {
                 for view in [&root.diff_renderer, &other.read(cx).diff_renderer] {
                     assert!(view.read(cx).editor_documents.paused_by(id));
@@ -613,10 +595,6 @@ fn transfer_without_rendering(cx: &mut gpui::TestAppContext, outcome: TransferOu
     });
     if outcome == TransferOutcome::Conflict {
         assert!(
-            completions.lock().unwrap().is_empty(),
-            "the native receipt must wait for a conflict decision"
-        );
-        assert!(
             cx.update(
                 |_, app| crate::view::test_support::popover_kind(root.read(app), app).is_none()
             ),
@@ -629,10 +607,6 @@ fn transfer_without_rendering(cx: &mut gpui::TestAppContext, outcome: TransferOu
         );
     }
     cx.update(|_, app| assert!(!root.read(app).file_operations.has_pending()));
-    assert_eq!(
-        *completions.lock().unwrap(),
-        vec![(outcome == TransferOutcome::Completed).then_some(gpui::FileTransferOperation::Move)]
-    );
     assert_eq!(source.exists(), outcome != TransferOutcome::Completed);
     cx.update(|_, app| {
         other_buffer.update(app, |buffer, cx| {

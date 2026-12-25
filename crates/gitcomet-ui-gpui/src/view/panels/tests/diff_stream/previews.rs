@@ -98,6 +98,7 @@ fn a_new_picture_has_a_viewport_and_the_wheel_scrolls_past_it(cx: &mut gpui::Tes
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-60.0))),
         modifiers: Modifiers::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     draw_and_drain_test_window(cx);
     assert!(stream_scroll(cx, &view).0 > px(0.0));
@@ -119,6 +120,7 @@ fn a_zoomed_picture_pans_until_its_edge_then_scrolls_the_stream(cx: &mut gpui::T
             delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(dy))),
             modifiers: Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
         });
         draw_and_drain_test_window(cx);
         stream_scroll(cx, &view).0
@@ -376,6 +378,7 @@ fn markdown_can_switch_between_collapsed_source_and_a_flowing_preview(
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-60.0))),
         modifiers: Modifiers::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     draw_and_drain_test_window(cx);
     let (offset, tops) = stream_scroll(cx, &view);

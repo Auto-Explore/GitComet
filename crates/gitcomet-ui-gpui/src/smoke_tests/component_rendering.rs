@@ -107,12 +107,7 @@ fn builds_pure_components_without_panics() {
 /// (`scripts/ci/run.py display`), where opening the window is the check.
 #[gpui::test]
 fn smoke_view_renders_without_panicking(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        cx.open_window(Default::default(), |window, cx| {
-            cx.new(|cx| SmokeView::new(window, cx))
-        })
-        .unwrap();
-    });
+    cx.open_view(SmokeView::new);
 }
 
 #[gpui::test]

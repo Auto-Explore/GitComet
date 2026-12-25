@@ -1,5 +1,5 @@
 use super::*;
-use gitcomet_ui_kit::test_support::VisualTestContext;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn crlf_editor_save_preserves_line_endings(cx: &mut gpui::TestAppContext) {

@@ -632,6 +632,7 @@ fn image_preview_controls_and_wheel_take_precedence_over_window_zoom(
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| {
         assert_eq!(crate::ui_scale::current(app).percent, before);
@@ -646,6 +647,7 @@ fn image_preview_controls_and_wheel_take_precedence_over_window_zoom(
             ..Default::default()
         },
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.update(|_, app| {
         assert_eq!(

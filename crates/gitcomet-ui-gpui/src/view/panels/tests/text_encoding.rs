@@ -182,7 +182,9 @@ fn whole_file_diagram_previews_use_decoded_utf16_and_legacy_text(cx: &mut gpui::
                     });
             });
             assert_eq!(
-                cx.update(|_, app| app.read_from_clipboard().and_then(|item| item.text())),
+                cx.update(|_, app| app
+                    .read_clipboard(gpui::ClipboardKind::Standard)
+                    .and_then(|item| item.text())),
                 Some(source.to_string()),
                 "{path}"
             );

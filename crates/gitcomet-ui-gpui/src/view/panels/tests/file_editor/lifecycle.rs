@@ -1,5 +1,5 @@
 use super::*;
-use gitcomet_ui_kit::test_support::VisualTestContext;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn leaving_a_detached_editor_flushes_only_auto_saved_edits_and_clears_input_focus(

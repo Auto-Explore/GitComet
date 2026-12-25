@@ -87,7 +87,10 @@ fn fixture(cx: &mut gpui::TestAppContext) -> (TerminalMenuFixture, &mut VisualTe
         term.scroll_display(Scroll::Delta(3));
     }
     cx.update(|window, app| {
-        app.write_to_clipboard(gpui::ClipboardItem::new_string("paste\npayload".into()));
+        app.write_clipboard(
+            gpui::ClipboardKind::Standard,
+            gpui::ClipboardItem::new_string("paste\npayload".into()),
+        );
         viewport.update(app, |viewport, cx| {
             viewport.select_all(window, cx);
             viewport.select_all_active = false;
@@ -482,7 +485,7 @@ fn terminal_menu_actions_restore_focus_and_share_clipboard_commands(cx: &mut gpu
                             )]
                         );
                         assert_eq!(
-                            app.read_from_clipboard()
+                            app.read_clipboard(gpui::ClipboardKind::Standard)
                                 .and_then(|item| item.text())
                                 .as_deref(),
                             Some(selected.as_str())
@@ -638,7 +641,7 @@ fn terminal_menu_mismatched_pointer_targets_do_not_activate(cx: &mut gpui::TestA
         assert!(fixture.menu_open(cx));
         cx.update(|_, app| {
             assert_eq!(
-                app.read_from_clipboard()
+                app.read_clipboard(gpui::ClipboardKind::Standard)
                     .and_then(|item| item.text())
                     .as_deref(),
                 Some("paste\npayload")
@@ -725,7 +728,7 @@ fn terminal_menu_keeps_its_origin_when_the_active_session_changes(cx: &mut gpui:
             match index {
                 0 => cx.update(|_, app| {
                     assert_eq!(
-                        app.read_from_clipboard()
+                        app.read_clipboard(gpui::ClipboardKind::Standard)
                             .and_then(|item| item.text())
                             .as_deref(),
                         Some(expected_copy.as_str())
@@ -826,7 +829,7 @@ fn terminal_session_disappearance_dismisses_menu_and_rejects_late_actions(
                 "a removed session must not reclaim focus"
             );
             assert_eq!(
-                app.read_from_clipboard()
+                app.read_clipboard(gpui::ClipboardKind::Standard)
                     .and_then(|item| item.text())
                     .as_deref(),
                 Some("paste\npayload")
@@ -859,7 +862,7 @@ fn terminal_copy_shortcut_without_a_selection_confirms_the_visible_screen(
     });
     cx.update(|_, app| {
         let text = app
-            .read_from_clipboard()
+            .read_clipboard(gpui::ClipboardKind::Standard)
             .and_then(|item| item.text())
             .unwrap();
         assert!(text.contains("line"));
@@ -904,7 +907,7 @@ fn terminal_clipboard_shortcuts_keep_full_buffer_copy_and_bracketed_paste(
             )]
         );
         let text = app
-            .read_from_clipboard()
+            .read_clipboard(gpui::ClipboardKind::Standard)
             .and_then(|item| item.text())
             .unwrap();
         assert_eq!(
