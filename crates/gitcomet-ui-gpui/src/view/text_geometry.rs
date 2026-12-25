@@ -199,6 +199,7 @@ impl TextGeometry<'_> {
         if let Some(wrapped) = &hitbox.wrapped {
             let rects = rows::markdown_flow_range_rects(
                 &wrapped.layout,
+                wrapped.align,
                 wrapped.painted_offset(start),
                 wrapped.painted_offset(end),
             );
