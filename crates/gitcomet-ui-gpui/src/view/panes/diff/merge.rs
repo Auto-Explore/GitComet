@@ -36,6 +36,7 @@ mod syntax;
 mod tests;
 mod tints;
 mod tones;
+mod unmarked;
 
 use super::marker_map::MarkerMap;
 use crate::kit::TextInput;
@@ -52,6 +53,7 @@ pub(in crate::view) use base::NO_BASE;
 pub use benchmarks::{MergeToolFixture, MergeToolMetrics};
 use cards::CardSizes;
 use excerpt::Excerpt;
+use gitcomet_core::merge::IgnoredDifferences;
 use gpui::{
     AnyWindowHandle, App, Context, Entity, EventEmitter, FocusHandle, Pixels, Point, SharedString,
     Subscription, Window,
@@ -75,6 +77,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 pub(super) use tones::Tone;
+use unmarked::Unmarked;
 
 /// What the view tells the pane that shows it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -145,6 +148,8 @@ pub(in crate::view) struct MergeDisplay {
     pub(in crate::view) layout: Option<MergeLayout>,
     /// Hide the lines that no side changed, but for some beside every change.
     pub(in crate::view) collapse_unchanged: bool,
+    /// What to leave out of the marks of changes.
+    pub(in crate::view) ignored: IgnoredDifferences,
 }
 
 pub(in crate::view) struct MergeView {
@@ -175,6 +180,7 @@ pub(in crate::view) struct MergeView {
     excerpts: FxHashMap<(usize, MergeInput), Excerpt>,
     /// Texts of cards that are closed now, one of which may have the keyboard.
     left_focus: Vec<FocusHandle>,
+    unmarked: Unmarked,
     /// The conflicts that need no choice between the sides.
     simple: Simple,
     /// Lines that are being put beside others by hand.
@@ -227,6 +233,7 @@ impl MergeView {
             toggled_bases: FxHashSet::default(),
             excerpts: FxHashMap::default(),
             left_focus: Vec::new(),
+            unmarked: Unmarked::default(),
             simple: Simple::default(),
             aligning: None,
             folds: Folds::default(),
@@ -443,6 +450,13 @@ impl MergeView {
         if collapsed != display.collapse_unchanged {
             self.keep_place();
             self.lines_moved(cx);
+        }
+        let ignored = previous.map(|previous| previous.ignored);
+        if ignored.unwrap_or_default() != display.ignored {
+            self.lines_moved(cx);
+            for pane in Pane::ALL {
+                self.bind_highlights(pane, cx);
+            }
         }
         cx.notify();
     }

@@ -56,6 +56,30 @@ fn a_text_without_markers_has_no_changes() {
 }
 
 #[test]
+fn a_change_can_be_only_about_whitespace_or_case() {
+    let editing = Editing::new(
+        "one  two\n1\nThree\n2\n3\nfour\n4\nFive\n5\nsix\n",
+        "one two\n1\nthree\n2\n\n3\n Four\n4\nFive\n5\n  SIX\n",
+        "one  two\n1\nThree\n2\n3\nfour\n4\nfive\n5\nsix 6\n",
+    );
+    let changed = |whitespace, case| {
+        let ignored = IgnoredDifferences { whitespace, case };
+        let changes = 0..editing.document.changes().len();
+        changes
+            .filter(|&index| editing.document.changes_only(index, ignored))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(editing.origins().len(), 6);
+    assert!(changed(false, false).is_empty());
+    // A space that is gone, and a new line without text.
+    assert_eq!(changed(true, false), [0, 2]);
+    // One side changed "Three" and the other one "Five".
+    assert_eq!(changed(false, true), [1, 4]);
+    // Remote says something else in the last line.
+    assert_eq!(changed(true, true), [0, 1, 2, 3, 4]);
+}
+
+#[test]
 fn a_session_opens_with_what_was_decided_for_it() {
     let mut session = session(
         "a\nx y\nc\nd\ne\n",

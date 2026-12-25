@@ -231,7 +231,7 @@ impl MergeView {
             ) else {
                 continue;
             };
-            if !change.origin.includes(side) {
+            if !change.origin.includes(side) || !self.is_marked(index) {
                 continue;
             }
             let (top, bottom) = (
@@ -429,6 +429,9 @@ impl MergeView {
         for index in changes {
             if self.is_card(index) {
                 placed.extend(self.card(index, &across, numbers, cx));
+                continue;
+            }
+            if !self.is_marked(index) {
                 continue;
             }
             let (Some(decision), Some(rows)) =

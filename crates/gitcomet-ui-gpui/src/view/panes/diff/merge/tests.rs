@@ -23,6 +23,7 @@ mod reopening;
 mod scrolling;
 mod searching;
 mod simple;
+mod unmarked;
 
 const LOCAL: MergeSide = MergeSide::Local;
 const REMOTE: MergeSide = MergeSide::Remote;
@@ -100,6 +101,7 @@ impl<'a> Merging<'a> {
                     base_pane: false,
                     layout: Some(MergeLayout::Columns),
                     collapse_unchanged: false,
+                    ignored: IgnoredDifferences::default(),
                 },
                 cx,
             );

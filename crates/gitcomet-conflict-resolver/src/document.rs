@@ -28,7 +28,7 @@ pub use output::{MarkerStyle, has_conflict_markers};
 pub use simple::{SimpleMerges, SimpleRule};
 
 use gitcomet_core::conflict_session::AutosolveRule;
-use gitcomet_core::merge::ManualAlignmentList;
+use gitcomet_core::merge::{IgnoredDifferences, ManualAlignmentList};
 use gitcomet_text::rope::{Point, Rope};
 use gpui_sum_tree::{Bias, ContextLessSummary, Dimension, Dimensions, Item, SumTree};
 use std::ops::Range;
@@ -466,6 +466,18 @@ impl MergeDocument {
     pub fn needs_decision(&self, index: usize) -> bool {
         self.decision(index)
             .is_some_and(|decision| !decision.is_resolved())
+    }
+
+    /// Whether all that a change does is `ignored`: both sides say the same as
+    /// the base otherwise.
+    pub fn changes_only(&self, index: usize, ignored: IgnoredDifferences) -> bool {
+        let Some(change) = self.change(index) else {
+            return false;
+        };
+        let text = |input| self.inputs.lines_text(input, change.lines(input));
+        let base = text(MergeInput::Base);
+        let mut sides = MergeSide::ALL.into_iter();
+        sides.all(|side| ignored.is_same(&base, &text(side.into())))
     }
 
     pub fn is_open_conflict(&self, index: usize) -> bool {

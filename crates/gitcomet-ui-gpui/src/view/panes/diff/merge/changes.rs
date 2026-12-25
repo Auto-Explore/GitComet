@@ -217,6 +217,7 @@ impl MergeView {
     pub(super) fn lines_moved(&mut self, cx: &mut Context<Self>) {
         self.revision = self.revision.wrapping_add(1);
         self.pointed_mark = None;
+        self.update_marks(cx);
         self.drop_needless_base_card(cx);
         self.drop_needless_excerpts(cx);
         let input = self.input(Pane::Result).clone();

@@ -81,6 +81,9 @@ impl MergeView {
             else {
                 continue;
             };
+            if self.unmarked.contains(document, index) {
+                continue;
+            }
             if tone == Tone::Conflict {
                 marks.conflicts.push(marks.edits.len());
             }

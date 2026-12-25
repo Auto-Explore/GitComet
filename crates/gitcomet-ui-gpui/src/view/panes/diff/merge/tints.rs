@@ -2,6 +2,7 @@
 
 use super::Pane;
 use super::tones::Tone;
+use super::unmarked::Unmarked;
 use crate::kit::rope::Rope;
 use crate::theme::AppTheme;
 use crate::view::conflict_resolver::document::{
@@ -20,6 +21,7 @@ type Highlights = Vec<(Range<usize>, HighlightStyle)>;
 /// view, and kept for as long as the text and the decisions stay the same.
 pub(super) struct WordTints {
     document: MergeDocument,
+    unmarked: Unmarked,
     pane: Pane,
     /// The text of the pane.
     text: Rope,
@@ -28,9 +30,16 @@ pub(super) struct WordTints {
 }
 
 impl WordTints {
-    pub(super) fn new(document: MergeDocument, pane: Pane, text: Rope, theme: AppTheme) -> Self {
+    pub(super) fn new(
+        document: MergeDocument,
+        unmarked: Unmarked,
+        pane: Pane,
+        text: Rope,
+        theme: AppTheme,
+    ) -> Self {
         Self {
             document,
+            unmarked,
             pane,
             text,
             theme,
@@ -42,7 +51,9 @@ impl WordTints {
     pub(super) fn paint(&self, mut highlights: Highlights, bytes: Range<usize>) -> Highlights {
         let mut tints: FxHashMap<Tone, Vec<Range<usize>>> = FxHashMap::default();
         for index in self.changes_in(&bytes) {
-            let Some(tone) = Tone::of(&self.document, index) else {
+            let Some(tone) = Tone::of(&self.document, index)
+                .filter(|_| !self.unmarked.contains(&self.document, index))
+            else {
                 continue;
             };
             let words = self.words(index);
@@ -102,7 +113,7 @@ impl WordTints {
                 .document
                 .inputs()
                 .lines_text(other, change.lines(other));
-            if let Some((own, _)) = differing_word_ranges(&text, &other) {
+            if let Some((own, _)) = differing_word_ranges(&text, &other, self.unmarked.ignored) {
                 words.extend(own.into_iter().flat_map(|range| printed(&text, range)));
             }
         }

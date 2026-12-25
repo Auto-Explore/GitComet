@@ -1,6 +1,8 @@
 //! Comparing and merging short texts word by word.
 
+use crate::word_diff::{fold_case, fold_case_char};
 use gix_imara_diff::{Algorithm, Diff, InternedInput};
+use std::borrow::Cow;
 use std::ops::Range;
 
 /// Texts longer than this together are not compared by word. A comparison
@@ -11,6 +13,32 @@ const MAX_COMPARED_BYTES: usize = 32 * 1024;
 /// Two texts with less of the shorter one in common than this are different
 /// texts, and pointing at the words they happen to share would not help.
 const MIN_COMMON_SHARE: f64 = 0.25;
+
+/// What two texts can differ in and still count as the same.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct IgnoredDifferences {
+    /// Spaces, tabs and the ends of lines.
+    pub whitespace: bool,
+    /// Upper and lower case.
+    pub case: bool,
+}
+
+impl IgnoredDifferences {
+    /// Whether two texts are the same but for what is ignored.
+    pub fn is_same(self, left: &str, right: &str) -> bool {
+        left == right || self != Self::default() && self.compared(left).eq(self.compared(right))
+    }
+
+    /// What of a text counts.
+    fn compared(self, text: &str) -> impl Iterator<Item = char> {
+        text.chars()
+            .filter(move |character| !(self.whitespace && character.is_whitespace()))
+            .map(move |character| match self.case {
+                true => fold_case_char(character),
+                false => character,
+            })
+    }
+}
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum CharKind {
@@ -62,31 +90,49 @@ fn words(mut text: &str) -> impl Iterator<Item = &str> {
 type Difference = (Range<usize>, Range<usize>);
 
 /// Where `right` differs from `left`, or `None` when they are too long.
-fn differences(left: &str, right: &str) -> Option<Vec<Difference>> {
+fn differences(left: &str, right: &str, ignored: IgnoredDifferences) -> Option<Vec<Difference>> {
     if left.len() + right.len() > MAX_COMPARED_BYTES {
         return None;
     }
+    let fold = |text| match ignored.case {
+        true => fold_case(text),
+        false => Cow::Borrowed(text),
+    };
+    // Every character keeps its place in a folded text.
+    let (left, right) = (fold(left), fold(right));
+    let places = |text: &str| -> Vec<Range<usize>> {
+        let mut end = 0;
+        let places = words(text).map(|word| {
+            let start = end;
+            end += word.len();
+            start..end
+        });
+        let counts = |place: &Range<usize>| {
+            !ignored.whitespace || !text[place.clone()].chars().all(char::is_whitespace)
+        };
+        places.filter(counts).collect()
+    };
+    let (in_left, in_right) = (places(&left), places(&right));
     let mut input = InternedInput::default();
-    input.update_before(words(left));
-    input.update_after(words(right));
+    input.update_before(in_left.iter().map(|place| &left[place.clone()]));
+    input.update_after(in_right.iter().map(|place| &right[place.clone()]));
     let mut diff = Diff::compute(Algorithm::Histogram, &input);
     diff.postprocess_no_heuristic(&input);
 
-    let starts = |text| {
-        let mut end = 0;
-        let ends = words(text).map(move |word: &str| {
-            end += word.len();
-            end
-        });
-        std::iter::once(0).chain(ends).collect::<Vec<usize>>()
-    };
-    let (left, right) = (starts(left), starts(right));
-    let bytes = |starts: &[usize], words: Range<u32>| {
-        starts[words.start as usize]..starts[words.end as usize]
+    let bytes = |text: &str, places: &[Range<usize>], words: Range<u32>| {
+        let words = words.start as usize..words.end as usize;
+        let below = places.get(words.start);
+        let start = below.map_or(text.len(), |place| place.start);
+        start..places[words].last().map_or(start, |place| place.end)
     };
     Some(
         diff.hunks()
-            .map(|hunk| (bytes(&left, hunk.before), bytes(&right, hunk.after)))
+            .map(|hunk| {
+                (
+                    bytes(&left, &in_left, hunk.before),
+                    bytes(&right, &in_right, hunk.after),
+                )
+            })
             .collect(),
     )
 }
@@ -94,11 +140,15 @@ fn differences(left: &str, right: &str) -> Option<Vec<Difference>> {
 /// Where words are in a text, in bytes.
 type WordRanges = Vec<Range<usize>>;
 
-/// The parts of `left` and of `right` that the other one does not have.
-/// `None` when that says nothing: for long texts, and for two that have little
-/// in common.
-pub fn differing_word_ranges(left: &str, right: &str) -> Option<(WordRanges, WordRanges)> {
-    let differences = differences(left, right)?;
+/// The parts of `left` and of `right` that the other one does not have, but for
+/// what is `ignored`. `None` when that says nothing: for long texts, and for two
+/// that have little in common.
+pub fn differing_word_ranges(
+    left: &str,
+    right: &str,
+    ignored: IgnoredDifferences,
+) -> Option<(WordRanges, WordRanges)> {
+    let differences = differences(left, right, ignored)?;
     let printed = |text: &str| text.chars().filter(|c| !c.is_whitespace()).count();
     let shorter = printed(left).min(printed(right));
     let only_left: usize = differences
@@ -144,7 +194,7 @@ pub fn differing_word_ranges(left: &str, right: &str) -> Option<(WordRanges, Wor
 /// compare.
 pub fn merge_words(base: &str, ours: &str, theirs: &str) -> Option<String> {
     let edits = |side: &str| {
-        let edits: Vec<_> = differences(base, side)?
+        let edits: Vec<_> = differences(base, side, IgnoredDifferences::default())?
             .into_iter()
             .map(|(range, replacement)| (range, side[replacement].to_string()))
             .collect();
@@ -207,12 +257,38 @@ mod tests {
         assert!(split("").is_empty());
     }
 
-    fn differing<'a>(left: &'a str, right: &'a str) -> (Vec<&'a str>, Vec<&'a str>) {
-        let (in_left, in_right) = differing_word_ranges(left, right).expect("comparable texts");
+    const NOTHING: IgnoredDifferences = IgnoredDifferences {
+        whitespace: false,
+        case: false,
+    };
+    const WHITESPACE: IgnoredDifferences = IgnoredDifferences {
+        whitespace: true,
+        case: false,
+    };
+    const CASE: IgnoredDifferences = IgnoredDifferences {
+        whitespace: false,
+        case: true,
+    };
+    const BOTH: IgnoredDifferences = IgnoredDifferences {
+        whitespace: true,
+        case: true,
+    };
+
+    fn differing_but_for<'a>(
+        ignored: IgnoredDifferences,
+        left: &'a str,
+        right: &'a str,
+    ) -> (Vec<&'a str>, Vec<&'a str>) {
+        let ranges = differing_word_ranges(left, right, ignored);
+        let (in_left, in_right) = ranges.expect("comparable texts");
         (
             in_left.into_iter().map(|range| &left[range]).collect(),
             in_right.into_iter().map(|range| &right[range]).collect(),
         )
+    }
+
+    fn differing<'a>(left: &'a str, right: &'a str) -> (Vec<&'a str>, Vec<&'a str>) {
+        differing_but_for(NOTHING, left, right)
     }
 
     #[test]
@@ -255,13 +331,79 @@ mod tests {
     }
 
     #[test]
+    fn space_is_no_difference_when_it_is_ignored() {
+        let left = "if (a) {\n\tcall(a,b);\n}\n";
+        let right = "if (a) {\r\n    call(a, c);\r\n}";
+        assert_eq!(
+            differing_but_for(WHITESPACE, left, right),
+            (vec!["b"], vec!["c"])
+        );
+        // One difference has the space between its words.
+        assert_eq!(
+            differing_but_for(WHITESPACE, "the quick brown fox", "the  slow   red fox"),
+            (vec!["quick brown"], vec!["slow   red"])
+        );
+        // A new word is where it is, at the end too.
+        assert_eq!(
+            differing_but_for(WHITESPACE, "one two", "one  two  three"),
+            (vec![], vec!["three"])
+        );
+        assert_eq!(
+            differing_but_for(WHITESPACE, "a b\n", " a\n\n b"),
+            (vec![], vec![])
+        );
+    }
+
+    #[test]
+    fn case_is_no_difference_when_it_is_ignored() {
+        assert_eq!(
+            differing_but_for(CASE, "SELECT Größe FROM a", "select GRÖßE from b"),
+            (vec!["a"], vec!["b"])
+        );
+        assert_eq!(
+            differing_but_for(CASE, "SELECT  a", "select a"),
+            (vec!["  "], vec![" "])
+        );
+        assert_eq!(
+            differing_but_for(BOTH, "SELECT  a\n", "select b"),
+            (vec!["a"], vec!["b"])
+        );
+    }
+
+    #[test]
+    fn texts_are_the_same_but_for_what_is_ignored() {
+        // Which of them are the same with nothing ignored, without the space,
+        // without the case, and without both.
+        for (left, right, same) in [
+            ("a b", "a b", [true, true, true, true]),
+            ("a b", " a\tb\r\n", [false, true, false, true]),
+            ("", "\n \n", [false, true, false, true]),
+            ("Straße Σ", "straße ς", [false, false, true, true]),
+            ("a b", "A  B", [false, false, false, true]),
+            ("a b", "a c", [false, false, false, false]),
+            ("a", "", [false, false, false, false]),
+            ("a", "a b", [false, false, false, false]),
+        ] {
+            let found = [NOTHING, WHITESPACE, CASE, BOTH].map(|ignored| {
+                assert_eq!(ignored.is_same(left, right), ignored.is_same(right, left));
+                ignored.is_same(left, right)
+            });
+            assert_eq!(found, same, "{left:?} and {right:?}");
+        }
+    }
+
+    #[test]
     fn different_or_long_texts_are_not_compared() {
         assert_eq!(
-            differing_word_ranges("return cache.get(key);", "import { sync } from './sync'"),
+            differing_word_ranges(
+                "return cache.get(key);",
+                "import { sync } from './sync'",
+                NOTHING
+            ),
             None
         );
         let long = "word ".repeat(MAX_COMPARED_BYTES / 5);
-        assert_eq!(differing_word_ranges(&long, "word"), None);
+        assert_eq!(differing_word_ranges(&long, "word", NOTHING), None);
         assert_eq!(merge_words(&long, &long, &long), None);
         // Nothing on one side is a difference like any other.
         assert_eq!(differing("", "new"), (vec![], vec!["new"]));
@@ -292,6 +434,11 @@ mod tests {
         assert_eq!(
             merge_words("a: 1\nb: 2\n", "a: 10\nb: 2\n", "a: 1\nb: 20\n").as_deref(),
             Some("a: 10\nb: 20\n")
+        );
+        // One side goes on where the text ends.
+        assert_eq!(
+            merge_words("one two", "one two three", "1 two").as_deref(),
+            Some("1 two three")
         );
     }
 

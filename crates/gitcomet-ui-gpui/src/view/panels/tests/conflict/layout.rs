@@ -90,6 +90,46 @@ fn unchanged_lines_are_folded_when_people_want_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_options_of_the_diff_view_say_which_changes_count(cx: &mut TestAppContext) {
+    let file = |path: &str| {
+        let others = [
+            (2, ("call(a, b)", "call(a,  b)", "call(a, b)")),
+            (6, ("let Name", "let Name", "let name")),
+            (10, ("base", "local", "remote")),
+        ];
+        Conflicted::long(path, 14, &others)
+    };
+    let mut opened = Opened::new(cx, &file("a.txt"));
+    opened.resize(3000.0);
+    let have_buttons = |opened: &mut Opened| {
+        [
+            "merge_undo_local_0",
+            "merge_undo_remote_1",
+            "merge_take_local_2",
+        ]
+        .map(|button| opened.is_shown(button))
+    };
+    assert_eq!(have_buttons(&mut opened), [true; 3]);
+    opened.click("mergetool_settings_menu");
+    opened.click("context_menu_show_whitespace_changes");
+    assert_eq!(have_buttons(&mut opened), [false, true, true]);
+    // The menu is still there for another option.
+    opened.click("context_menu_ignore_case");
+    opened.keys("escape");
+    assert_eq!(have_buttons(&mut opened), [false, false, true]);
+    let whitespace = |settings: UiSettings| settings.diff_whitespace_mode;
+    assert_eq!(opened.remembered(whitespace), ["ignore"]);
+
+    // The next file is shown the same way.
+    let next = file("b.txt");
+    opened.load(|repo| {
+        set_test_conflict_status(repo, &next.path, DiffArea::Unstaged);
+        next.load_into(repo);
+    });
+    assert_eq!(have_buttons(&mut opened), [false, false, true]);
+}
+
+#[gpui::test]
 fn whoever_types_in_the_result_goes_on_after_the_choice(cx: &mut TestAppContext) {
     let mut opened = Opened::new(cx, &Conflicted::twice("a.txt"));
     opened.resize(3000.0);

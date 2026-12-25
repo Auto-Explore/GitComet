@@ -1704,6 +1704,16 @@ pub(crate) struct DiffComparison {
     pub(crate) case: DiffCaseMode,
 }
 
+impl DiffComparison {
+    /// What two texts can differ in without a mark.
+    pub(crate) fn ignored(self) -> gitcomet_core::merge::IgnoredDifferences {
+        gitcomet_core::merge::IgnoredDifferences {
+            whitespace: self.whitespace == DiffWhitespaceMode::Ignore,
+            case: self.case == DiffCaseMode::Ignore,
+        }
+    }
+}
+
 impl From<DiffWhitespaceMode> for DiffComparison {
     fn from(whitespace: DiffWhitespaceMode) -> Self {
         Self {

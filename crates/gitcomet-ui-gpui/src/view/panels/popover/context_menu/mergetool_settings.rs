@@ -9,6 +9,7 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
     let pane = host.diff_renderer.read(cx);
     let mut model = model_for_mergetool_settings(
         pane.merge_tool,
+        pane.diff_comparison(),
         crate::session_ui::show_marker_map(cx),
         crate::appearance::current(cx).italic_comments,
     );
@@ -49,6 +50,7 @@ fn ways_back(can_restart: bool, can_reload: bool) -> [ContextMenuItem; 2] {
 
 fn model_for_mergetool_settings(
     preferences: MergeToolPreferences,
+    comparison: DiffComparison,
     show_marker_map: bool,
     italic_comments: bool,
 ) -> ContextMenuModel {
@@ -70,6 +72,7 @@ fn model_for_mergetool_settings(
             action: set(MergeSetting::CollapseUnchanged(collapse)),
         }
     };
+    let [whitespace_changes, ignored_case] = diff_actions::comparison_entries(comparison);
     ContextMenuModel::new(vec![
         ContextMenuItem::Header("Merge tool settings".into()),
         ContextMenuItem::Separator,
@@ -86,6 +89,8 @@ fn model_for_mergetool_settings(
             preferences.auto_advance,
             set(MergeSetting::AutoAdvance(!preferences.auto_advance)),
         ),
+        whitespace_changes,
+        ignored_case,
         toggle(
             "Show line numbers",
             preferences.show_line_numbers,
@@ -131,7 +136,8 @@ mod tests {
                 show_line_numbers: on,
                 ..Default::default()
             };
-            let model = model_for_mergetool_settings(preferences, on, on);
+            let model =
+                model_for_mergetool_settings(preferences, DiffComparison::default(), on, on);
             let (is_checked, action) = entry(&model, "Auto-advance to next unresolved after pick");
             assert_eq!(is_checked, on);
             assert!(
@@ -151,7 +157,12 @@ mod tests {
     fn the_settings_do_not_resolve_anything() {
         // Whitespace-only conflicts are the user's call, one block at a time;
         // the cog is for view options.
-        let model = model_for_mergetool_settings(MergeToolPreferences::default(), true, false);
+        let model = model_for_mergetool_settings(
+            MergeToolPreferences::default(),
+            DiffComparison::default(),
+            true,
+            false,
+        );
         let labels = model.entry_labels();
         assert!(
             !labels.iter().any(|label| label.contains("for all")),

@@ -113,6 +113,33 @@ pub(super) fn marker_map_entry(enabled: bool) -> ContextMenuItem {
     }
 }
 
+/// What counts as a change, in the diff view and in the merge tool.
+pub(super) fn comparison_entries(comparison: DiffComparison) -> [ContextMenuItem; 2] {
+    let entry = |label: &'static str, is_on: bool, action| ContextMenuItem::Entry {
+        label: label.into(),
+        icon: is_on.then_some("icons/check.svg".into()),
+        shortcut: None,
+        disabled_reason: None,
+        action: Box::new(action),
+    };
+    [
+        entry(
+            "Show whitespace changes",
+            comparison.whitespace == DiffWhitespaceMode::Show,
+            ContextMenuAction::SetDiffWhitespaceMode {
+                mode: comparison.whitespace.toggled(),
+            },
+        ),
+        entry(
+            "Ignore case",
+            comparison.case == DiffCaseMode::Ignore,
+            ContextMenuAction::SetDiffCaseMode {
+                mode: comparison.case.toggled(),
+            },
+        ),
+    ]
+}
+
 fn model_for_diff_actions(
     comparison: DiffComparison,
     reveal_whitespace_chars: bool,
@@ -121,29 +148,12 @@ fn model_for_diff_actions(
     show_marker_map: bool,
     italic_comments: bool,
 ) -> ContextMenuModel {
-    let show_whitespace = comparison.whitespace == DiffWhitespaceMode::Show;
-    let next_mode = comparison.whitespace.toggled();
-    let ignore_case = comparison.case == DiffCaseMode::Ignore;
-
+    let [whitespace_changes, ignored_case] = comparison_entries(comparison);
     ContextMenuModel::new(vec![
         ContextMenuItem::Header("Diff actions".into()),
         ContextMenuItem::Separator,
-        ContextMenuItem::Entry {
-            label: "Show whitespace changes".into(),
-            icon: show_whitespace.then_some("icons/check.svg".into()),
-            shortcut: None,
-            disabled_reason: None,
-            action: Box::new(ContextMenuAction::SetDiffWhitespaceMode { mode: next_mode }),
-        },
-        ContextMenuItem::Entry {
-            label: "Ignore case".into(),
-            icon: ignore_case.then_some("icons/check.svg".into()),
-            shortcut: None,
-            disabled_reason: None,
-            action: Box::new(ContextMenuAction::SetDiffCaseMode {
-                mode: comparison.case.toggled(),
-            }),
-        },
+        whitespace_changes,
+        ignored_case,
         ContextMenuItem::Entry {
             label: "Reveal whitespace characters".into(),
             icon: reveal_whitespace_chars.then_some("icons/check.svg".into()),

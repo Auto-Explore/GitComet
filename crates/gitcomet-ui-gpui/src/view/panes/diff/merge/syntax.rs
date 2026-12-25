@@ -225,10 +225,9 @@ impl MergeView {
             },
         };
         let matches = self.match_marks(pane, &text);
-        let tints = self
-            .document
-            .as_ref()
-            .map(|document| WordTints::new(document.clone(), pane, text, theme));
+        let tints = self.document.as_ref().map(|document| {
+            WordTints::new(document.clone(), self.unmarked.clone(), pane, text, theme)
+        });
         let provider = HighlightProvider::with_pending(
             move |bytes: Range<usize>| {
                 let mut highlights = colours.in_range(bytes.clone());

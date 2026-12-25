@@ -175,6 +175,9 @@ impl MergeView {
     /// How a change is marked in a pane, if it is there at all.
     pub(super) fn mark(&self, pane: Pane, change: usize) -> Option<Mark> {
         let document = self.document.as_ref()?;
+        if !self.is_marked(change) {
+            return None;
+        }
         let origin = document.change(change)?.origin;
         let decision = document.decision(change)?;
         let mark = |open| if open { Mark::Open } else { Mark::Decided };

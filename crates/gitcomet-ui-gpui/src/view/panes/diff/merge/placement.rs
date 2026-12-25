@@ -93,10 +93,18 @@ impl Placement {
         spans_in(&self.folds, pane, view)
     }
 
-    /// The change at height `y` of a pane. One without lines there counts for
-    /// `reach` above and below its place.
-    pub(super) fn change_at(&self, pane: Pane, y: Pixels, reach: Pixels) -> Option<usize> {
-        let near = self.changes_in(pane, &(y - reach..y + reach));
+    /// The change at height `y` of a pane, of those that `counts` accepts. One
+    /// without lines there counts for `reach` above and below its place.
+    pub(super) fn change_at(
+        &self,
+        pane: Pane,
+        y: Pixels,
+        reach: Pixels,
+        counts: impl Fn(&usize) -> bool + Copy,
+    ) -> Option<usize> {
+        let near = self
+            .changes_in(pane, &(y - reach..y + reach))
+            .filter(counts);
         let contains = |index: &usize| {
             self.change(pane, *index)
                 .is_some_and(|span| span.contains(&y))
