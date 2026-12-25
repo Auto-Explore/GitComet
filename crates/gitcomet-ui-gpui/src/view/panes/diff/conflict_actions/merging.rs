@@ -181,6 +181,7 @@ impl DiffRenderer {
             engine: self.effective_diff_engine(),
             reveal_whitespace: self.reveal_whitespace_chars,
             word_wrap: self.diff_word_wrap,
+            scroll_sync: self.diff_scroll_sync,
             borders: self.merge_tool.borders,
             blame: self.shows_blame_of_sides(),
             has_history: self.has_history(),

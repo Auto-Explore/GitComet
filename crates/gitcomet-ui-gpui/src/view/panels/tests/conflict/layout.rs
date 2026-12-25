@@ -178,6 +178,36 @@ fn long_lines_wrap_in_a_merge_too(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_texts_of_a_merge_scroll_as_the_settings_say(cx: &mut TestAppContext) {
+    let conflict = [(20, ("base", "local", "remote"))];
+    let mut opened = Opened::new(cx, &Conflicted::long("a.txt", 300, &conflict));
+    opened.resize(3000.0);
+    let buttons = |opened: &mut Opened| {
+        ["merge_take_local_0", "merge_take_remote_0"].map(|id| {
+            let bounds = opened.cx.debug_bounds(id);
+            bounds.unwrap_or_else(|| panic!("no {id}")).top()
+        })
+    };
+    for (sync, are_together) in [
+        (DiffScrollSync::Vertical, true),
+        (DiffScrollSync::Horizontal, false),
+    ] {
+        set_diff_scroll_sync_for_test(opened.cx, &opened.view, sync);
+        let [local, remote] = buttons(&mut opened);
+        let pane = opened.cx.debug_bounds("merge_local").expect("the pane");
+        opened.cx.simulate_event(gpui::ScrollWheelEvent {
+            position: pane.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-100.0))),
+            ..Default::default()
+        });
+        opened.draw();
+        let moved = if are_together { px(100.0) } else { px(0.0) };
+        let expected = [local - px(100.0), remote - moved];
+        assert_eq!(buttons(&mut opened), expected, "{sync:?}");
+    }
+}
+
+#[gpui::test]
 fn borders_stay_where_people_put_them(cx: &mut TestAppContext) {
     let mut opened = Opened::new(cx, &Conflicted::twice("a.txt"));
     opened.resize(3000.0);

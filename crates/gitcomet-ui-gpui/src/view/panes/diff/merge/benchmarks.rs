@@ -57,6 +57,7 @@ impl MergeToolFixture {
                 engine: Default::default(),
                 reveal_whitespace: false,
                 word_wrap: false,
+                scroll_sync: Default::default(),
                 borders: Default::default(),
                 blame: false,
                 has_history: false,

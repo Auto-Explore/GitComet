@@ -55,6 +55,8 @@ The width of the window decides how the texts are arranged, until the layout but
 
 Drag a border to give a pane more room, and double-click it to put it back. The layout, the borders and the open Base pane are remembered.
 
+The texts scroll together and show the same place of the file. **Scroll sync** in Global Settings → **Diff** can limit this to one direction, or let every text scroll on its own. A conflict that you go to always comes into view in all of them.
+
 The settings cog has the options of the diff viewer under the same names, from collapsed context and word wrap to blame and the marker map. Three of them work a little differently here:
 
 - Whitespace and case options only hide the marks of changes that do nothing else. A conflict always keeps its mark, and the merge stays the same.

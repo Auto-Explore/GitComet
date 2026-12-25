@@ -246,7 +246,15 @@ fn another_arrangement_keeps_the_place(cx: &mut TestAppContext) {
     assert!((after - before).abs() <= px(1.0), "{before:?} {after:?}");
     merging.arrange(COLUMNS);
 
-    // Also when the pane is gone that was scrolled last.
+    // Also when another pane was scrolled last, or is gone.
+    merging.arrange(STACKED);
+    merging.go_to_top();
+    let local = merging.find("merge_local").center();
+    merging.wheel(local, 10.0);
+    let top = merging.scroll_top(Pane::Result);
+    assert!(top > 0.0);
+    merging.arrange(COLUMNS);
+    assert_eq!(merging.scroll_top(Pane::Result), top);
     merging.arrange(STACKED);
     merging.show_base_pane(true);
     let base = merging.find("merge_base").center();

@@ -1,8 +1,10 @@
 //! Scrolls the panes together: whichever the user moves, the others follow.
 
+use super::layout::MergeLayout;
 use super::scroll_map::{PANES, PerPane};
 use super::search::SoughtMatch;
 use super::{MergeView, Pane};
+use crate::view::DiffScrollSync;
 use gpui::{App, Bounds, Context, Pixels, Point, ScrollHandle, Window, point, px};
 
 /// Clamping a pane to its text moves it by less than this.
@@ -21,10 +23,12 @@ pub(super) enum Place {
 /// the last frame.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Anchor {
-    pub(super) pane: Pane,
     pub(super) place: Place,
     pub(super) below_top: Pixels,
 }
+
+/// The place in every pane that stays where it is, if there is one.
+pub(super) type Anchors = [Option<Anchor>; PANES];
 
 /// What the next frame is to have in view.
 #[derive(Clone, Default)]
@@ -34,10 +38,27 @@ pub(super) struct Aim {
     /// Bring the card below it into view, also when the change is too high to
     /// be seen with it.
     pub(super) reveal_card: bool,
-    /// What to keep where it was, while everything is placed anew.
-    pub(super) anchor: Option<Anchor>,
+    /// What to keep where it was, while everything is placed anew. The panes
+    /// that scroll together follow the one that has something to keep.
+    pub(super) anchors: Anchors,
+    /// Bring the panes to one place, also when each scrolls on its own.
+    pub(super) level: bool,
     /// The match that a search goes to.
     pub(super) sought: Option<SoughtMatch>,
+}
+
+impl Aim {
+    /// Keep these `lines` in their place too, unless something else is kept:
+    /// anywhere, or in the same pane when each scrolls `apart`.
+    fn keep(&mut self, lines: Anchors, apart: bool) {
+        if apart {
+            for (own, line) in self.anchors.iter_mut().zip(lines) {
+                *own = own.or(line);
+            }
+        } else if self.anchors.iter().all(Option::is_none) {
+            self.anchors = lines;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -68,11 +89,11 @@ fn within_text(handle: &ScrollHandle, offset: Point<Pixels>) -> Point<Pixels> {
 }
 
 impl Scrolling {
-    /// The pane that was moved since the last frame.
+    /// The pane that was moved since the last frame, also by a part of a pixel.
     fn moved(&self, offsets: &[Point<Pixels>; PANES]) -> Option<Pane> {
         let moved = |pane: &Pane| {
             let index = pane.index();
-            differ(offsets[index], self.placed[index])
+            offsets[index] != self.placed[index]
         };
         self.leader
             .filter(moved)
@@ -81,6 +102,16 @@ impl Scrolling {
 }
 
 impl MergeView {
+    fn scroll_sync(&self) -> DiffScrollSync {
+        self.display
+            .map_or_else(DiffScrollSync::default, |display| display.scroll_sync)
+    }
+
+    /// Whether every pane goes up and down on its own.
+    pub(super) fn scrolls_apart(&self) -> bool {
+        !self.scroll_sync().includes_vertical() && self.layout() != MergeLayout::Cards
+    }
+
     fn scroll_offsets(&self) -> [Point<Pixels>; PANES] {
         Pane::ALL.map(|pane| self.panes[pane.index()].scroll.offset())
     }
@@ -98,7 +129,8 @@ impl MergeView {
     }
 
     /// Bring every pane to the same place in the file, before they are laid
-    /// out in `body`.
+    /// out in `body`. A pane that scrolls on its own stays where it is, but
+    /// comes along to a change that is shown, and starts beside the result.
     pub(super) fn scroll_together(
         &mut self,
         body: Bounds<Pixels>,
@@ -106,23 +138,30 @@ impl MergeView {
         cx: &mut Context<Self>,
     ) {
         let shown = self.shown_panes();
+        let were_shown = Pane::ALL.map(|pane| self.placement.is_shown(pane));
+        let apart = self.scrolls_apart();
         let heights = Pane::ALL.map(|pane| self.pane_height(pane, body, cx));
+        let first = self.first_lines_in_view();
         let is_placed = if self.wraps() {
             self.place_rows(&heights, window, cx)
         } else {
             self.place(shown, window, cx)
         };
+        if is_placed && (apart || self.wraps()) {
+            self.scrolling.aim.keep(first, apart);
+        }
         if is_placed || self.mapped_pane() != self.marked_pane {
             self.mark_changes();
         }
         self.map.clone().autoscroll(self, window, cx);
-        self.scroll_to_anchor();
+        self.scroll_to_anchors();
         self.scroll_to_sought(&heights, window, cx);
         let viewport: PerPane = heights.map(f64::from);
 
         let offsets = self.scroll_offsets();
         let moved = self.scrolling.moved(&offsets);
         let leader = self.leader();
+        let measured = if apart { Pane::Result } else { leader };
         let top_of = |pane: Pane| -f64::from(offsets[pane.index()].y);
 
         let to_card = std::mem::take(&mut self.scrolling.aim.reveal_card);
@@ -153,30 +192,38 @@ impl MergeView {
                 viewport[Pane::Result.index()],
                 f64::from(margin),
             ),
-            None => positions.shared_at(leader.index(), top_of(leader), near),
+            None => positions.shared_at(measured.index(), top_of(measured), near),
         };
         let tops = Pane::ALL.map(|pane| positions.top_at(pane.index(), shared));
         self.scrolling.shared = shared;
 
+        let is_level = std::mem::take(&mut self.scrolling.aim.level) || is_revealed || !apart;
+        let follows_sideways = moved.is_some() && self.scroll_sync().includes_horizontal();
         for pane in Pane::ALL {
             let index = pane.index();
-            if !shown[index] || (pane == leader && !is_revealed) {
+            if !shown[index] {
                 continue;
             }
-            let x = if moved.is_some() {
+            let own = offsets[index];
+            let x = if follows_sideways {
                 offsets[leader.index()].x
             } else {
-                offsets[index].x
+                own.x
             };
-            let top = window.pixel_snap(px(tops[index] as f32));
-            self.panes[index].scroll.set_offset(point(x, -top));
+            // One that was not on screen has no place of its own yet.
+            let comes_along = (is_level || !were_shown[index]) && pane != measured;
+            let y = if comes_along || is_revealed {
+                -window.pixel_snap(px(tops[index] as f32))
+            } else {
+                own.y
+            };
+            self.panes[index].scroll.set_offset(point(x, y));
         }
         self.scrolling.placed = self.scroll_offsets();
     }
 
     /// Place wrapped text. The lines near the view get their rows now, so that
-    /// everything is where they are when they are laid out. The first line in
-    /// view stays, whatever becomes of the rows above it.
+    /// everything is where they are when they are laid out.
     fn place_rows(
         &mut self,
         heights: &[Pixels; PANES],
@@ -184,19 +231,13 @@ impl MergeView {
         cx: &mut Context<Self>,
     ) -> bool {
         let shown = self.shown_panes();
-        let first = self.first_line_in_view();
         for pane in Pane::ALL.into_iter().filter(|pane| shown[pane.index()]) {
             let (top, height) = (self.text_in_view(pane).start, heights[pane.index()]);
             self.input(pane).clone().update(cx, |input, cx| {
                 input.measure_rows_in(top - height..top + height * 2.0, window, cx);
             });
         }
-        let is_placed = self.place(shown, window, cx);
-        if is_placed {
-            let anchor = &mut self.scrolling.aim.anchor;
-            *anchor = anchor.or(first);
-        }
-        is_placed
+        self.place(shown, window, cx)
     }
 
     /// Follow the texts once they are laid out, which can give wrapped lines
@@ -210,11 +251,11 @@ impl MergeView {
     }
 
     /// Bring into view with the next frame what this one was to have there, now
-    /// that more is known about the rows. It keeps its `first` line if it had
+    /// that more is known about the rows. It keeps its `first` lines if it had
     /// nothing to do but stay where it was.
-    pub(super) fn aim_again(&mut self, first: Option<Anchor>, window: &mut Window) {
+    pub(super) fn aim_again(&mut self, first: Anchors, window: &mut Window) {
         let mut aim = std::mem::take(&mut self.scrolling.aimed);
-        aim.anchor = aim.anchor.or(first);
+        aim.keep(first, self.scrolls_apart());
         self.scrolling.aim = aim;
         window.request_animation_frame();
     }
@@ -232,16 +273,19 @@ impl MergeView {
     /// A place that starts there in a pane, as it is with the last frame.
     pub(super) fn anchor_at(&self, pane: Pane, place: Place, start: Pixels) -> Anchor {
         Anchor {
-            pane,
             place,
             below_top: start + self.scrolling.placed[pane.index()].y,
         }
     }
 
-    /// The first line in view of the pane that the others follow.
-    pub(super) fn first_line_in_view(&mut self) -> Option<Anchor> {
-        let leader = self.leader();
-        self.first_line(leader)
+    /// The first line in view of the pane that the others follow, or of every
+    /// pane when each scrolls on its own.
+    pub(super) fn first_lines_in_view(&mut self) -> Anchors {
+        let leader = (!self.scrolls_apart()).then(|| self.leader());
+        Pane::ALL.map(|pane| {
+            let is_kept = leader.is_none_or(|leader| leader == pane);
+            is_kept.then(|| self.first_line(pane)).flatten()
+        })
     }
 
     /// The first line in view of a pane, with its place there.
@@ -251,32 +295,32 @@ impl MergeView {
         Some(self.anchor_at(pane, Place::Line(line), lines.line_top(line)))
     }
 
-    fn scroll_to_anchor(&mut self) {
+    fn scroll_to_anchors(&mut self) {
         let offsets = self.scroll_offsets();
-        let anchor = self.scrolling.aim.anchor.map(|anchor| {
-            // What was scrolled since the last frame moves it too.
-            let pane = anchor.pane.index();
-            let scrolled = offsets[pane].y - self.scrolling.placed[pane].y;
-            Anchor {
-                below_top: anchor.below_top + scrolled,
-                ..anchor
+        for (index, anchor) in self.scrolling.aim.anchors.iter_mut().enumerate() {
+            if let Some(anchor) = anchor {
+                // What was scrolled since the last frame moves it too.
+                anchor.below_top += offsets[index].y - self.scrolling.placed[index].y;
             }
-        });
-        self.scrolling.aim.anchor = anchor;
+        }
         self.scrolling.aimed = self.scrolling.aim.clone();
-        let Some(anchor) = self.scrolling.aim.anchor.take() else {
-            return;
-        };
-        let pane = anchor.pane;
-        let start = match anchor.place {
-            Place::Change(change) => self.placement.change(pane, change).map(|span| span.start),
-            Place::Line(line) => self.placement.lines(pane).map(|lines| lines.line_top(line)),
-        };
-        if let Some(start) = start {
-            let scroll = &self.panes[pane.index()].scroll;
-            let top = (start - anchor.below_top).max(px(0.0));
-            scroll.set_offset(point(scroll.offset().x, -top));
-            self.scrolling.leader = Some(pane);
+        let anchors = std::mem::take(&mut self.scrolling.aim.anchors);
+        for (pane, anchor) in Pane::ALL.into_iter().zip(anchors) {
+            let Some(anchor) = anchor else {
+                continue;
+            };
+            let start = match anchor.place {
+                Place::Change(change) => self.placement.change(pane, change).map(|span| span.start),
+                Place::Line(line) => self.placement.lines(pane).map(|lines| lines.line_top(line)),
+            };
+            if let Some(start) = start {
+                let scroll = &self.panes[pane.index()].scroll;
+                let top = (start - anchor.below_top).max(px(0.0));
+                scroll.set_offset(point(scroll.offset().x, -top));
+                if !self.scrolls_apart() {
+                    self.scrolling.leader = Some(pane);
+                }
+            }
         }
     }
 

@@ -1,7 +1,7 @@
 use super::*;
 
 /// 300 lines with conflicts at 40, 140 and 240, where Local has 30 lines more.
-fn long(cx: &mut TestAppContext) -> Merging<'_> {
+pub(super) fn long(cx: &mut TestAppContext) -> Merging<'_> {
     let text = |name: &str, extra: usize| {
         numbered(300, |at| {
             (at % 100 == 40).then(|| format!("{name} {at}\n").repeat(extra + 1))
@@ -30,6 +30,24 @@ fn the_panes_show_the_same_place_whichever_is_scrolled(cx: &mut TestAppContext) 
             (remote - result).abs() < px(2.0),
             "{pane:?}: {remote:?} {result:?}"
         );
+    }
+}
+
+/// A touchpad moves by parts of a pixel when the fingers are slow.
+#[gpui::test]
+fn a_slow_scroll_adds_up(cx: &mut TestAppContext) {
+    let mut merging = long(cx);
+    for sync in [DiffScrollSync::Both, DiffScrollSync::None] {
+        merging.scroll_as(sync);
+        for pane in [Pane::Local, Pane::Result, Pane::Remote] {
+            merging.go_to_top();
+            let at = merging.find(pane.id()).center();
+            for _ in 0..50 {
+                merging.wheel(at, 0.01);
+            }
+            let top = merging.scroll_top(pane);
+            assert!((top - 10.0).abs() < 0.1, "{sync:?} {pane:?}: {top}");
+        }
     }
 }
 

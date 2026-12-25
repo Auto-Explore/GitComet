@@ -54,7 +54,7 @@ impl MergeView {
     fn pane(&self, pane: Pane, part: f32, margin: Pixels, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = self.theme;
         let scroll = &self.panes[pane.index()].scroll;
-        let strip = self.strip();
+        let (strip, beside) = (self.strip(), self.side_strip());
         div()
             .id(("merge_pane", pane.index()))
             .debug_selector(move || pane.id().into())
@@ -65,6 +65,7 @@ impl MergeView {
             .min_w(px(0.0))
             .h_full()
             .pl(margin)
+            .pr(beside)
             .pb(strip)
             // The editor keeps the press for itself, so look at it before.
             .capture_any_mouse_down(cx.listener(move |this, event, _, cx| {
@@ -83,6 +84,7 @@ impl MergeView {
                 Self::beside_text(pane, cx)
                     .absolute()
                     .top_0()
+                    .bottom_0()
                     .left_0()
                     .w(margin),
             )
@@ -105,9 +107,21 @@ impl MergeView {
                     div()
                         .absolute()
                         .left(margin)
-                        .right_0()
+                        .right(beside)
                         .bottom_0()
                         .h(strip)
+                        .child(bar.render(theme)),
+                )
+            })
+            .when(beside > px(0.0), |area| {
+                let bar = Scrollbar::new(pane.vertical_scrollbar_id(), scroll.clone());
+                area.child(
+                    Self::beside_text(pane, cx)
+                        .absolute()
+                        .top_0()
+                        .bottom(strip)
+                        .right_0()
+                        .w(beside)
                         .child(bar.render(theme)),
                 )
             })
@@ -115,11 +129,9 @@ impl MergeView {
 
     /// A strip beside a text, over which a wheel scrolls it too.
     fn beside_text(pane: Pane, cx: &mut Context<Self>) -> Div {
-        div()
-            .h_full()
-            .on_scroll_wheel(cx.listener(move |this, event, window, cx| {
-                this.scroll_beside(pane, event, window, cx);
-            }))
+        div().on_scroll_wheel(cx.listener(move |this, event, window, cx| {
+            this.scroll_beside(pane, event, window, cx);
+        }))
     }
 
     /// The space between two panes.
@@ -132,6 +144,7 @@ impl MergeView {
             .id(id)
             .debug_selector(move || id.into())
             .flex_none()
+            .h_full()
             .w(gutter_width(UiScale::current(cx)))
     }
 
@@ -193,7 +206,7 @@ impl MergeView {
                 move |bounds, window, cx| {
                     view.update(cx, |view, cx| {
                         view.note_scroll_offsets(window);
-                        let first = view.first_line_in_view();
+                        let first = view.first_lines_in_view();
                         let has_new_rows = view.follow_rows(window, cx);
                         let overlay = view.prepaint_overlay(bounds, &numbers, window, cx);
                         if view.fit_cards(cx) || has_new_rows {

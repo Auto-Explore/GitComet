@@ -214,21 +214,20 @@ impl MergeView {
         width: Pixels,
         cx: &App,
     ) -> Pixels {
-        let edges = |pane: Pane| self.panes[pane.index()].scroll.bounds();
-        let own = edges(Pane::of_side(side));
+        let pane = Pane::of_side(side);
         if !row.is_joined {
+            let own = self.panes[pane.index()].scroll.bounds();
             return own.right() - BUTTON_MARGIN - width;
         }
-        let result = edges(Pane::Result);
-        let gutter = match side {
-            MergeSide::Local => own.right()..result.left() - numbers.margin(Pane::Result),
-            MergeSide::Remote => result.right()..own.left() - numbers.margin(Pane::Remote),
+        let (start, end) = match side {
+            MergeSide::Local => self.gutter_between(pane, Pane::Result, numbers),
+            MergeSide::Remote => self.gutter_between(Pane::Result, pane, numbers),
         };
         let both = self.button_size(cx).width * 2.0 + BUTTON_GAP;
-        let margin = ((gutter.end - gutter.start - both) / 2.0).max(px(0.0));
+        let margin = ((end - start - both) / 2.0).max(px(0.0));
         match side {
-            MergeSide::Local => gutter.start + margin,
-            MergeSide::Remote => gutter.end - margin - width,
+            MergeSide::Local => start + margin,
+            MergeSide::Remote => end - margin - width,
         }
     }
 

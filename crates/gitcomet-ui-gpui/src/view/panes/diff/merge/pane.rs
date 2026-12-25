@@ -81,6 +81,15 @@ impl Pane {
         }
     }
 
+    pub(super) fn vertical_scrollbar_id(self) -> &'static str {
+        match self {
+            Self::Local => "merge_local_scrollbar",
+            Self::Result => "merge_result_scrollbar",
+            Self::Remote => "merge_remote_scrollbar",
+            Self::Base => "merge_base_scrollbar",
+        }
+    }
+
     pub(super) fn horizontal_scrollbar_id(self) -> &'static str {
         match self {
             Self::Local => "merge_local_hscrollbar",

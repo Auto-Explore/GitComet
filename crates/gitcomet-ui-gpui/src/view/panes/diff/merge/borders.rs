@@ -181,9 +181,7 @@ impl MergeView {
                 continue;
             };
             for (position, panes) in row.panes.windows(2).enumerate() {
-                let bounds = |pane: Pane| self.panes[pane.index()].scroll.bounds();
-                let mut left = bounds(panes[0]).right();
-                let mut right = bounds(panes[1]).left() - numbers.margin(panes[1]);
+                let (mut left, mut right) = self.gutter_between(panes[0], panes[1], numbers);
                 if !row.is_joined {
                     let middle = (left + right) / 2.0;
                     (left, right) = (middle - thickness / 2.0, middle + thickness / 2.0);

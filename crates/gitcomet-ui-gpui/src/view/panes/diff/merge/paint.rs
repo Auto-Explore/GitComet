@@ -263,7 +263,7 @@ impl MergeView {
         };
         for &pane in row.panes {
             let bounds = self.panes[pane.index()].scroll.bounds();
-            let (left, right) = (bounds.left() - numbers.margin(pane), bounds.right());
+            let (left, right) = (bounds.left() - numbers.margin(pane), self.right_end(pane));
             if pane == Pane::Result {
                 backdrop.editable = Some(Bounds::from_corners(
                     point(left, backdrop.frame.top()),
@@ -343,11 +343,7 @@ impl MergeView {
         let in_left = self.placement.changes_in(left, &self.text_in_view(left));
         let in_right = self.placement.changes_in(right, &self.text_in_view(right));
         let side = if left == Pane::Result { right } else { left };
-        let edge = |pane: Pane| self.panes[pane.index()].scroll.bounds();
-        let (start, end) = (
-            edge(left).right(),
-            edge(right).left() - numbers.margin(right),
-        );
+        let (start, end) = self.gutter_between(left, right, numbers);
         let first = backdrop.bands.len();
         // Changes are in the same order everywhere, so those between the two
         // ranges pass through the view on their way from one to the other.

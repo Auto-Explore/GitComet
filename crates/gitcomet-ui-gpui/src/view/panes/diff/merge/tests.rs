@@ -10,6 +10,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 mod aligning;
+mod apart;
 mod base;
 mod blame;
 mod borders;
@@ -111,6 +112,7 @@ impl<'a> Merging<'a> {
                     engine: DiffEngine::LineByLine,
                     reveal_whitespace: false,
                     word_wrap: false,
+                    scroll_sync: DiffScrollSync::Both,
                     borders: Borders::default(),
                     blame: false,
                     has_history: true,

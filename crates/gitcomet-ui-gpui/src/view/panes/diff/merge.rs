@@ -46,6 +46,7 @@ use super::marker_map::MarkerMap;
 use crate::kit::TextInput;
 use crate::kit::text_model::TextModelSnapshot;
 use crate::theme::AppTheme;
+use crate::view::DiffScrollSync;
 use crate::view::conflict_resolver::document::{
     Folds, MarkerStyle, MergeDocument, MergeInput, MergeSide, MergeState, has_conflict_markers,
 };
@@ -222,6 +223,8 @@ pub(in crate::view) struct MergeDisplay {
     pub(in crate::view) reveal_whitespace: bool,
     /// Go on below where a line has no more room.
     pub(in crate::view) word_wrap: bool,
+    /// Which way the panes scroll together.
+    pub(in crate::view) scroll_sync: DiffScrollSync,
     /// Where the borders between the panes are.
     pub(in crate::view) borders: Borders,
     /// Say who wrote the lines of the sides.
@@ -454,7 +457,8 @@ impl MergeView {
         };
         let first_open = merge.document.next_open_conflict(None);
         self.selected = kept.conflict.or(first_open);
-        self.scrolling.aim.anchor = kept.anchor;
+        self.scrolling.aim.anchors = Default::default();
+        self.scrolling.aim.anchors[Pane::Result.index()] = kept.anchor;
         // The first one is not on screen yet when the texts are quick to load.
         self.scrolling.aim.reveal = self.scrolling.aim.reveal.and(self.selected);
         self.show(merge, path, cx);
@@ -528,6 +532,7 @@ impl MergeView {
         self.aligning = None;
         if !self.has_texts_of(&document) {
             self.folds.clear();
+            self.scrolling.aim.level = true;
         }
         self.document = Some(document);
         self.find_simple(cx);

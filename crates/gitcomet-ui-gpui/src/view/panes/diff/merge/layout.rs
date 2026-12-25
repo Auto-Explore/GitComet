@@ -181,13 +181,19 @@ impl MergeView {
     /// Show the same place of the file again, once everything is placed anew:
     /// the change that people are at if it is in view, and else the first line.
     pub(super) fn keep_place(&mut self) {
-        let view = self.text_in_view(Pane::Result);
-        let at = self.selected.filter(|&change| {
-            let span = self.placement.change(Pane::Result, change);
-            span.is_some_and(|span| view.contains(&span.start))
-        });
-        self.scrolling.aim.reveal = self.scrolling.aim.reveal.or(at);
-        self.scrolling.aim.anchor = self.first_line(Pane::Result);
+        let selected = self.anchor();
+        let first = self.first_line(Pane::Result);
+        let apart = self.scrolls_apart();
+        let aim = &mut self.scrolling.aim;
+        let kept = if apart {
+            // Showing the change would bring the other panes there too.
+            selected.or(first)
+        } else {
+            aim.reveal = aim.reveal.or(selected.and(self.selected));
+            first
+        };
+        aim.anchors = Default::default();
+        aim.anchors[Pane::Result.index()] = kept;
     }
 
     /// The panes on screen, from the top row to the bottom one.
@@ -231,6 +237,33 @@ impl MergeView {
         }
     }
 
+    /// The space for a scrollbar at the right of every text that goes up and
+    /// down on its own. The map beside all of them does for those that go
+    /// together.
+    pub(super) fn side_strip(&self) -> Pixels {
+        if self.scrolls_apart() {
+            Scrollbar::gutter()
+        } else {
+            px(0.0)
+        }
+    }
+
+    /// Where a pane ends at the right, with its scrollbar.
+    pub(super) fn right_end(&self, pane: Pane) -> Pixels {
+        self.panes[pane.index()].scroll.bounds().right() + self.side_strip()
+    }
+
+    /// Where the space between two panes beside each other starts and ends.
+    pub(super) fn gutter_between(
+        &self,
+        left: Pane,
+        right: Pane,
+        numbers: &Numbers,
+    ) -> (Pixels, Pixels) {
+        let next = self.panes[right.index()].scroll.bounds();
+        (self.right_end(left), next.left() - numbers.margin(right))
+    }
+
     /// The height of a pane's text in `body`, which has the headers of every
     /// row but the first in it.
     pub(super) fn pane_height(&self, pane: Pane, body: Bounds<Pixels>, cx: &App) -> Pixels {
@@ -244,20 +277,18 @@ impl MergeView {
     }
 
     /// The part of the window a row fills, with its line numbers and the
-    /// scrollbars below its texts.
+    /// scrollbars of its texts.
     pub(super) fn row_frame(&self, row: &PaneRow, numbers: &Numbers) -> Bounds<Pixels> {
-        let bounds = |pane: Option<&Pane>| {
-            pane.map(|pane| self.panes[pane.index()].scroll.bounds())
-                .unwrap_or_default()
+        let (Some(&first), Some(&last)) = (row.panes.first(), row.panes.last()) else {
+            return Bounds::default();
         };
-        let (first, last) = (bounds(row.panes.first()), bounds(row.panes.last()));
-        let margin = row
-            .panes
-            .first()
-            .map_or(px(0.0), |&pane| numbers.margin(pane));
+        let bounds = |pane: Pane| self.panes[pane.index()].scroll.bounds();
         Bounds::from_corners(
-            point(first.left() - margin, first.top()),
-            point(last.right(), last.bottom() + self.strip()),
+            point(
+                bounds(first).left() - numbers.margin(first),
+                bounds(first).top(),
+            ),
+            point(self.right_end(last), bounds(last).bottom() + self.strip()),
         )
     }
 }

@@ -25,7 +25,7 @@ fn prose(name: &str) -> String {
     })
 }
 
-fn plain(cx: &mut TestAppContext) -> Merging<'_> {
+pub(super) fn plain(cx: &mut TestAppContext) -> Merging<'_> {
     use_real_text_backend(cx);
     Merging::open(cx, &prose("base"), &prose("local"), &prose("remote"))
 }
@@ -555,10 +555,8 @@ fn no_wheel_step_is_lost_while_rows_are_measured(cx: &mut TestAppContext) {
         window.refresh();
         let _ = window.draw(app);
         view.update(app, |view, cx| {
-            assert!(
-                view.scrolling.aim.anchor.is_some(),
-                "another frame is to come"
-            );
+            let kept = view.scrolling.aim.anchors[Pane::Result.index()];
+            assert!(kept.is_some(), "another frame is to come");
             let scroll = &view.panes[Pane::Result.index()].scroll;
             scroll.set_offset(scroll.offset() + point(px(0.0), px(15.0)));
             cx.notify();

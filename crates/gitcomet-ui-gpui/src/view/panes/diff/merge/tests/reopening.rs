@@ -85,6 +85,28 @@ fn the_texts_that_were_still_loading_take_their_places(cx: &mut TestAppContext) 
     assert_eq!(merging.change_top(1), before);
 }
 
+/// Local has fewer lines than Git's file, which has those of Remote too.
+#[gpui::test]
+fn the_sides_come_to_the_conflict_also_when_each_scrolls_on_its_own(cx: &mut TestAppContext) {
+    let text = |conflict: String, has_more: bool| {
+        numbered(200, |at| match at {
+            100 if has_more => Some("more\n".repeat(60)),
+            150 => Some(conflict.clone()),
+            _ => None,
+        })
+    };
+    let marked = text(markers("local\n", "remote\n"), true);
+    let mut merging = Merging::open_document(cx, from_markers(&marked));
+    merging.scroll_as(DiffScrollSync::None);
+    let remote = merging.find(Pane::Remote.id()).center();
+    merging.wheel(remote, -10_000.0);
+    let [base, local] = ["base\n", "local\n"].map(|own| text(own.into(), false));
+    merging.take_sides(merge(Some(&base), &local, &text("remote\n".into(), true)));
+    for (pane, line) in [(Pane::Local, 150), (Pane::Result, 209), (Pane::Remote, 209)] {
+        assert!(merging.is_seen(pane, line), "{pane:?}");
+    }
+}
+
 /// Git marks conflicts that are close together as one, so there may be more of
 /// them than it looked like.
 #[gpui::test]
