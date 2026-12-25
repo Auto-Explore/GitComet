@@ -714,6 +714,89 @@ fn browser_request_handler_closes_its_receiver_on_shutdown(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn requests_in_a_row_share_the_window_the_first_one_opens(cx: &mut gpui::TestAppContext) {
+    let (requests, received) = smol::channel::unbounded();
+    cx.update(|app| {
+        crate::workspaces::initialize_for_test(app, Vec::new());
+        register_browser_open_request_handler(app, Arc::new(TestBackend), received);
+    });
+    let paths = ["gitcomet-first-request", "gitcomet-second-request"]
+        .map(|name| std::env::temp_dir().join(name));
+    for path in &paths {
+        requests
+            .try_send(BrowserOpenRequest {
+                path: Some(path.clone()),
+                target: BrowserOpenTarget::ExistingWindow,
+            })
+            .unwrap();
+    }
+    cx.run_until_parked();
+
+    let windows = cx.update(gitcomet_window_entries);
+    assert_eq!(windows.len(), 1);
+    for path in &paths {
+        assert!(entry_contains_repo_path(&windows[0], path), "{path:?}");
+    }
+}
+
+#[gpui::test]
+fn work_waits_for_the_window_that_is_being_opened(cx: &mut gpui::TestAppContext) {
+    let order = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = |step: &'static str| {
+        let order = order.clone();
+        move || order.borrow_mut().push(step)
+    };
+    cx.update(|app| {
+        let before = log("before");
+        when_windows_are_open(app, move |_| before());
+        let opened = log("opened");
+        open_placed_window(
+            app,
+            WindowOptions::default(),
+            |_, app| gpui::AppContext::new(app, |_| gpui::Empty),
+            move |window, _| {
+                window.expect("a window");
+                opened();
+            },
+        );
+        let after = log("after");
+        when_windows_are_open(app, move |_| after());
+        assert!(
+            windows_are_opening(app),
+            "closing the only other window now must not quit"
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(*order.borrow(), ["before", "opened", "after"]);
+    assert!(!cx.update(|app| windows_are_opening(app)));
+}
+
+/// GPUI does not say which window draws, so each root announces its own.
+/// Without that a window would use the theme and zoom of the one before it.
+#[gpui::test]
+fn every_window_announces_itself_before_it_draws(cx: &mut gpui::TestAppContext) {
+    cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
+    let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
+    for _ in 0..2 {
+        open_main_window(cx, &backend, &normal_empty_launch_config(None));
+    }
+    cx.update(crate::view::open_settings_window);
+    cx.run_until_parked();
+
+    let windows = cx.windows();
+    assert_eq!(windows.len(), 3);
+    for window in windows.iter().chain(&windows) {
+        window
+            .update(cx, |_, window, app| window.draw(app).clear(app))
+            .unwrap();
+        assert_eq!(
+            cx.update(|app| gitcomet_ui_kit::current_window::id(app)),
+            Some(window.window_id())
+        );
+    }
+}
+
+#[gpui::test]
 fn closing_last_main_window_with_settings_keeps_workspace_restorable(
     cx: &mut gpui::TestAppContext,
 ) {

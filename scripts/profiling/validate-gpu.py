@@ -21,12 +21,16 @@ import perf_metadata
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def is_gpui(name):
+    return name in ("gpui", "gpui-macros") or name.startswith("gpui_")
+
+
 def pinned_renderer(manifest, lock):
     """The one GPUI pin, once the lock resolves every GPUI package from it."""
     data = tomllib.loads(manifest.read_text(encoding="utf-8"))
     dependencies = data["workspace"]["dependencies"]
     pins = {(dependencies[name]["git"], dependencies[name]["rev"])
-            for name in ("gpui", "gpui_platform", "gpui_wgpu", "gpui_parley")}
+            for name in dependencies if is_gpui(name)}
     if len(pins) != 1:
         raise ValueError("all GPUI dependencies must use the same pinned revision")
     url, revision = pins.pop()
@@ -34,8 +38,7 @@ def pinned_renderer(manifest, lock):
         raise ValueError("GPUI crates must not be patched")
     pinned = f"git+{url}?rev={revision}#{revision}"
     packages = [package for package in tomllib.loads(lock.read_text(encoding="utf-8")).get("package", [])
-                if package["name"] in ("gpui-ce", "gpui_xim") or package["name"].startswith("gpui_ce_")
-                or url in package.get("source", "")]
+                if is_gpui(package["name"]) or f"{url}?" in package.get("source", "")]
     unpinned = sorted(package["name"] for package in packages if package.get("source") != pinned)
     if not packages or unpinned:
         raise ValueError(f"Cargo.lock resolves GPUI outside {revision}: {unpinned or 'no packages'}")
@@ -43,16 +46,14 @@ def pinned_renderer(manifest, lock):
 
 
 def native_tests(system):
-    commands = [("render-tests", ["-p", "gpui_ce_render", "--lib"])]
-    wgpu = ("wgpu-renderer-tests", ["-p", "gpui_ce_wgpu", "--features", "test-support", "--lib"])
-    if system == "Windows":
-        commands += [("windows-renderer-tests", ["-p", "gpui_ce_windows", "--features", "windows-wgpu", "--lib"]), wgpu]
-    elif system == "Darwin":
-        commands.append(("metal-renderer-tests", ["-p", "gpui_ce_apple", "--lib"]))
-    elif system == "Linux":
-        commands.append(wgpu)
-    else:
+    renderer = {"Windows": "d3d11", "Darwin": "metal", "Linux": "wgpu"}.get(system)
+    if renderer is None:
         raise ValueError(f"unsupported native validation host: {system}")
+    commands = [(f"{renderer}-renderer-tests",
+                 ["-p", f"gpui_renderer_{renderer}", "--features", "test-support", "--lib"])]
+    if system == "Windows":
+        commands.append(("windows-platform-tests",
+                         ["-p", "gpui_platform_windows", "--features", "test-support", "--lib"]))
     return commands
 
 
@@ -82,9 +83,9 @@ def main():
     def save():
         (args.output / "validation.json").write_text(json.dumps(manifest, indent=2, default=str) + "\n", encoding="utf-8")
 
-    # Do not inherit cross-compilation shortcuts.
+    # Test shaders built from this source, not precompiled ones.
     env = dict(os.environ)
-    env.pop("GPUI_RENDER_ALLOW_MISSING_DXBC", None)
+    env.pop("GPUI_SHADERS_DIR", None)
 
     def run(name, command):
         print(f"{name}: starting (log: {args.output / (name + '.log')})", flush=True)

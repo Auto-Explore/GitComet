@@ -10,7 +10,20 @@ fn ignores_gpui_window_notification_after_window_teardown() {
     ));
     assert!(!should_record_runtime_error(
         "gpui::window",
-        "  window not found\n"
+        "handling close for window WindowId(4294967297): window not found\n"
+    ));
+}
+
+#[test]
+fn ignores_a_locked_desktop_hiding_the_pointer() {
+    let target = "gpui_platform_windows::window";
+    assert!(!should_record_runtime_error(
+        target,
+        "unable to get cursor position: Access is denied. (0x80070005)"
+    ));
+    assert!(should_record_runtime_error(
+        target,
+        "unable to get cursor position: Invalid window handle. (0x80070578)"
     ));
 }
 

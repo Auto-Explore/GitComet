@@ -384,6 +384,35 @@ fn drawing_the_tree_does_not_read_the_platform_clipboard_each_frame(cx: &mut gpu
     );
 }
 
+#[gpui::test]
+fn a_drag_tells_other_applications_which_paths_are_folders(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let state = explorer_state();
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.store.replace_snapshot_for_test(Arc::clone(&state));
+            test_support::push_test_state(view, state, cx);
+        })
+    });
+    let root = PathBuf::from("/tmp/gitcomet-explorer-drag");
+    let folder = root.join("alpha");
+    let file = root.join("zulu/two.rs");
+    let drag = ExplorerDrag {
+        paths: [folder.clone(), file.clone()].into(),
+    };
+    let payload = cx.update(|_, app| {
+        let pane = view.read(app).sidebar_pane.read(app);
+        pane.explorer_drag_payload(&drag)
+    });
+    assert_eq!(
+        payload,
+        Some(gpui::ExternalDragPayload::Files(gpui::FileDragPaths::new(
+            [(folder, true), (file, false)]
+        )))
+    );
+}
+
 fn drag_frame(cx: &mut VisualTestContext, elapsed: std::time::Duration) {
     cx.run_until_parked();
     cx.advance_clock(elapsed);
