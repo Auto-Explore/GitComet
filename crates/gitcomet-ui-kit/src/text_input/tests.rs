@@ -19,6 +19,7 @@ mod line_starts;
 mod row_gaps;
 mod scrolling;
 mod selection_ime;
+mod whitespace;
 
 fn multiline_input(
     cx: &mut gpui::TestAppContext,

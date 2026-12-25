@@ -55,6 +55,7 @@ impl MergeToolFixture {
                 layout: Some(MergeLayout::Columns),
                 collapse_unchanged: false,
                 ignored: Default::default(),
+                reveal_whitespace: false,
             };
             view.show_as(display, cx);
             view

@@ -3,6 +3,7 @@ use super::highlight::*;
 use super::row_gaps::{LineGeometry, LineRuns};
 use super::shaping::*;
 use super::state::*;
+use super::whitespace::WhitespaceMarks;
 use super::wrap::*;
 use super::*;
 use crate::text_layout::TextLayoutExt as _;
@@ -65,6 +66,12 @@ fn guard_rows(selecting: bool, line_height: Pixels) -> usize {
     (step_rows as usize + 1).max(TEXT_INPUT_GUARD_ROWS)
 }
 
+/// A range of the text in the offsets of a line that starts at `start`. The
+/// line leaves out what is not in it.
+fn in_line(range: &Range<usize>, start: usize) -> Range<usize> {
+    range.start.saturating_sub(start)..range.end.saturating_sub(start)
+}
+
 pub(super) struct PrepaintState {
     layout: Option<TextInputLayout>,
     cursor: Option<PaintQuad>,
@@ -83,6 +90,7 @@ pub(super) struct PrepaintState {
     has_background_runs: bool,
     /// The guide column's line, from the left of the text.
     guide_x: Option<Pixels>,
+    whitespace: Option<WhitespaceMarks>,
 }
 
 /// The width given to a text whose widest line takes `units`: a monospace
@@ -97,6 +105,27 @@ pub(super) fn content_width(units: usize, font_size: Pixels) -> Pixels {
 }
 
 impl PrepaintState {
+    /// Paint a line of text with what is behind it and on top of it.
+    fn paint_line(
+        &self,
+        ix: usize,
+        line: &EditorLine,
+        origin: Point<Pixels>,
+        line_height: Pixels,
+        area: Option<Bounds<Pixels>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> gpui::Result<()> {
+        if self.has_background_runs {
+            let _ = line.paint_background(origin, line_height, TextAlign::Left, area, window, cx);
+        }
+        line.paint(origin, line_height, TextAlign::Left, area, window, cx)?;
+        if let Some(whitespace) = &self.whitespace {
+            whitespace.paint(ix, line, origin, line_height, window, cx);
+        }
+        Ok(())
+    }
+
     fn finish_layout(
         &mut self,
         input: &mut TextInput,
@@ -253,12 +282,18 @@ impl Element for TextElement {
                     .iter()
                     .any(|(_, style)| style.background_color.is_some())
             });
+            let reveal_whitespace = input.reveal_whitespace && has_content;
             let shape_style = TextShapeStyle {
                 base_font: &base_font,
                 text_color,
                 highlights: highlight_slice,
                 font_size,
+                reveal_whitespace,
             };
+            let whitespace = reveal_whitespace.then(|| {
+                let color = style_colors.placeholder;
+                WhitespaceMarks::shape(content.clone(), &base_font, font_size, color, window)
+            });
 
             if !soft_wrap {
                 if !input.multiline
@@ -323,6 +358,7 @@ impl Element for TextElement {
                         scroll_offset,
                         has_background_runs,
                         guide_x,
+                        whitespace: None,
                     };
                 }
 
@@ -438,23 +474,12 @@ impl Element for TextElement {
                             continue;
                         };
                         let start = line_starts.line_start(ix).unwrap_or(0);
-                        let next_start = line_starts.line_start(ix + 1).unwrap_or(display_len);
-                        let line_end = start + line.len();
-
-                        let seg_start = selected_range.start.max(start);
-                        let seg_end = selected_range.end.min(next_start);
-                        if seg_start >= seg_end {
-                            continue;
-                        }
-
-                        let local_start = seg_start.min(line_end) - start;
-                        let local_end = seg_end.min(line_end) - start;
-
+                        let selected = in_line(&selected_range, start);
                         let origin = point(
                             bounds.left() - scroll_x,
                             bounds.top() + geometry.line_top(ix),
                         );
-                        for mut rect in line.selection_bounds(local_start..local_end, line_height) {
+                        for mut rect in line.selection_bounds(selected, line_height) {
                             rect.origin += origin;
                             selections
                                 .push(PaintQuad::new(rect).background(style_colors.selection));
@@ -475,6 +500,7 @@ impl Element for TextElement {
                     scroll_offset,
                     has_background_runs,
                     guide_x,
+                    whitespace,
                 };
             }
 
@@ -606,22 +632,9 @@ impl Element for TextElement {
                 let mut selections = Vec::with_capacity(visible_lines.len().max(1));
                 for ix in visible_lines.lines() {
                     let start = line_starts.line_start(ix).unwrap_or(0);
-                    let next_start = line_starts.line_start(ix + 1).unwrap_or(display_len);
-                    let line_len = lines[ix].len();
-                    let line_end = start + line_len;
-
-                    let seg_start = selected_range.start.max(start);
-                    let seg_end = selected_range.end.min(next_start);
-                    if seg_start >= seg_end {
-                        continue;
-                    }
-
-                    let local_start = seg_start.min(line_end) - start;
-                    let local_end = seg_end.min(line_end) - start;
-
+                    let selected = in_line(&selected_range, start);
                     let origin = point(bounds.left(), bounds.top() + y_offsets[ix]);
-                    for mut rect in lines[ix].selection_bounds(local_start..local_end, line_height)
-                    {
+                    for mut rect in lines[ix].selection_bounds(selected, line_height) {
                         rect.origin += origin;
                         selections.push(PaintQuad::new(rect).background(style_colors.selection));
                     }
@@ -641,6 +654,7 @@ impl Element for TextElement {
                 scroll_offset,
                 has_background_runs,
                 guide_x,
+                whitespace,
             }
         })
     }
@@ -772,18 +786,8 @@ impl Element for TextElement {
                             bounds.origin.x - prepaint.scroll_x,
                             bounds.origin.y + prepaint.geometry.line_top(ix),
                         );
-                        if prepaint.has_background_runs {
-                            let _ = line.paint_background(
-                                origin,
-                                line_height,
-                                TextAlign::Left,
-                                None,
-                                window,
-                                cx,
-                            );
-                        }
                         let painted =
-                            line.paint(origin, line_height, TextAlign::Left, None, window, cx);
+                            prepaint.paint_line(ix, line, origin, line_height, None, window, cx);
                         debug_assert!(
                             painted.is_ok(),
                             "TextInput plain line paint failed at line index {ix}"
@@ -819,24 +823,9 @@ impl Element for TextElement {
                         };
                         let y = y_offsets.get(ix).copied().unwrap_or(Pixels::ZERO);
                         let origin = point(bounds.origin.x, bounds.origin.y + y);
-                        if prepaint.has_background_runs {
-                            let _ = line.paint_background(
-                                origin,
-                                line_height,
-                                TextAlign::Left,
-                                Some(bounds),
-                                window,
-                                cx,
-                            );
-                        }
-                        let _ = line.paint(
-                            origin,
-                            line_height,
-                            TextAlign::Left,
-                            Some(bounds),
-                            window,
-                            cx,
-                        );
+                        let area = Some(bounds);
+                        let _ =
+                            prepaint.paint_line(ix, line, origin, line_height, area, window, cx);
                     }
                 }
             }

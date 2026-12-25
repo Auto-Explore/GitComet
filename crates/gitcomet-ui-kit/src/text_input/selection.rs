@@ -771,6 +771,7 @@ impl TextInput {
                 text_color: self.style.text,
                 highlights: Some(highlights.as_slice()),
                 font_size,
+                reveal_whitespace: false,
             },
             window,
         ))

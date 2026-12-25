@@ -215,6 +215,7 @@ impl TextInput {
             runs,
             None,
             self.tab_size,
+            shape_style.reveal_whitespace,
             window,
         )
     }
@@ -360,6 +361,7 @@ impl TextInput {
                 text_color: self.style.text,
                 highlights: highlights.as_ref().map(|highlights| highlights.as_slice()),
                 font_size,
+                reveal_whitespace: false,
             };
             let wrapped = shape_wrapped_line(
                 LineShapeInput {

@@ -246,14 +246,9 @@ fn streamed_diff_text_visible_text_hash(
 }
 
 pub(super) fn whitespace_marker_len(ch: char) -> usize {
-    match ch {
-        ' ' => '\u{00B7}'.len_utf8(),
-        '\t' => '\u{2192}'.len_utf8(),
-        '\r' => '\u{240D}'.len_utf8(),
-        '\n' => '\u{21B5}'.len_utf8(),
-        _ if ch.is_whitespace() => '\u{2420}'.len_utf8(),
-        _ => ch.len_utf8(),
-    }
+    crate::text_runs::visible_whitespace(ch)
+        .unwrap_or(ch)
+        .len_utf8()
 }
 
 fn display_range_for_source_range(

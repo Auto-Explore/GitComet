@@ -118,6 +118,7 @@ mod shaping;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use shaping::take_wrapped_lines_shaped_for_tests;
 mod state;
+mod whitespace;
 mod wrap;
 
 pub use editing::utf8_edit_delta_between_texts;

@@ -48,6 +48,7 @@ impl TextInput {
             tab_size: TEXT_INPUT_WRAP_TAB_STOP_COLUMNS,
             hard_wrap_column: None,
             guide_column: None,
+            reveal_whitespace: false,
             style: TextInputStyle::from_theme(AppTheme::gitcomet_dark()),
             line_height_override: None,
             appearance_metrics: crate::appearance::current(cx),
@@ -537,6 +538,11 @@ impl TextInput {
         cx.notify();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn tab_size(&self) -> usize {
+        self.tab_size
+    }
+
     /// Columns a tab advances to. Tabs stay tab characters in the text.
     pub fn set_tab_size(&mut self, tab_size: usize, cx: &mut Context<Self>) {
         let tab_size = tab_size.max(1);
@@ -572,6 +578,21 @@ impl TextInput {
             return;
         }
         self.guide_column = column;
+        cx.notify();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reveals_whitespace(&self) -> bool {
+        self.reveal_whitespace
+    }
+
+    /// Mark spaces, tabs and the ends of lines.
+    pub fn set_reveal_whitespace(&mut self, reveal: bool, cx: &mut Context<Self>) {
+        if self.reveal_whitespace == reveal {
+            return;
+        }
+        self.reveal_whitespace = reveal;
+        self.bump_shape_style_epoch_preserving_wrap_rows();
         cx.notify();
     }
 

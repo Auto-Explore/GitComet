@@ -150,6 +150,8 @@ pub(in crate::view) struct MergeDisplay {
     pub(in crate::view) collapse_unchanged: bool,
     /// What to leave out of the marks of changes.
     pub(in crate::view) ignored: IgnoredDifferences,
+    /// Mark spaces, tabs and the ends of lines.
+    pub(in crate::view) reveal_whitespace: bool,
 }
 
 pub(in crate::view) struct MergeView {
@@ -436,9 +438,7 @@ impl MergeView {
         if previous == Some(display) {
             return;
         }
-        if previous.is_none_or(|previous| previous.tab_size != display.tab_size) {
-            self.dress_editors(cx);
-        }
+        self.dress_editors(cx);
         if self.theme != display.theme {
             self.theme = display.theme;
             self.recolour(cx);
@@ -469,7 +469,7 @@ impl MergeView {
         panes.chain(base).chain(excerpts)
     }
 
-    /// Give every editor the height of a line and the width of a tab.
+    /// Show the text of every editor as people want it.
     fn dress_editors(&self, cx: &mut Context<Self>) {
         for input in self.editors() {
             self.dress(input, cx);
@@ -478,11 +478,12 @@ impl MergeView {
 
     fn dress(&self, input: &Entity<TextInput>, cx: &mut Context<Self>) {
         let line_height = self.line_height(cx);
-        let tab_size = self.display.map(|display| display.tab_size);
+        let display = self.display;
         input.update(cx, |input, cx| {
             input.set_line_height(Some(line_height), cx);
-            if let Some(tab_size) = tab_size {
-                input.set_tab_size(tab_size, cx);
+            if let Some(display) = display {
+                input.set_tab_size(display.tab_size, cx);
+                input.set_reveal_whitespace(display.reveal_whitespace, cx);
             }
         });
     }

@@ -195,6 +195,7 @@ pub(super) fn shape_wrapped_line(
         runs,
         Some(wrap_width),
         tab_size,
+        shape_style.reveal_whitespace,
         window,
     )
 }

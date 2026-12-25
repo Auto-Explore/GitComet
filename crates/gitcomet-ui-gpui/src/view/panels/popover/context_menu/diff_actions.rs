@@ -113,8 +113,12 @@ pub(super) fn marker_map_entry(enabled: bool) -> ContextMenuItem {
     }
 }
 
-/// What counts as a change, in the diff view and in the merge tool.
-pub(super) fn comparison_entries(comparison: DiffComparison) -> [ContextMenuItem; 2] {
+/// What the diff view and the merge tool show of a text: which changes count,
+/// and whether its whitespace is to be seen.
+pub(super) fn text_entries(
+    comparison: DiffComparison,
+    reveal_whitespace_chars: bool,
+) -> [ContextMenuItem; 3] {
     let entry = |label: &'static str, is_on: bool, action| ContextMenuItem::Entry {
         label: label.into(),
         icon: is_on.then_some("icons/check.svg".into()),
@@ -137,6 +141,13 @@ pub(super) fn comparison_entries(comparison: DiffComparison) -> [ContextMenuItem
                 mode: comparison.case.toggled(),
             },
         ),
+        entry(
+            "Reveal whitespace characters",
+            reveal_whitespace_chars,
+            ContextMenuAction::SetDiffRevealWhitespaceChars {
+                enabled: !reveal_whitespace_chars,
+            },
+        ),
     ]
 }
 
@@ -148,21 +159,14 @@ fn model_for_diff_actions(
     show_marker_map: bool,
     italic_comments: bool,
 ) -> ContextMenuModel {
-    let [whitespace_changes, ignored_case] = comparison_entries(comparison);
+    let [whitespace_changes, ignored_case, whitespace_chars] =
+        text_entries(comparison, reveal_whitespace_chars);
     ContextMenuModel::new(vec![
         ContextMenuItem::Header("Diff actions".into()),
         ContextMenuItem::Separator,
         whitespace_changes,
         ignored_case,
-        ContextMenuItem::Entry {
-            label: "Reveal whitespace characters".into(),
-            icon: reveal_whitespace_chars.then_some("icons/check.svg".into()),
-            shortcut: None,
-            disabled_reason: None,
-            action: Box::new(ContextMenuAction::SetDiffRevealWhitespaceChars {
-                enabled: !reveal_whitespace_chars,
-            }),
-        },
+        whitespace_chars,
         ContextMenuItem::Entry {
             label: "Word wrap".into(),
             icon: word_wrap.then_some("icons/check.svg".into()),

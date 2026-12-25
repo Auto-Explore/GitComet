@@ -102,6 +102,7 @@ impl<'a> Merging<'a> {
                     layout: Some(MergeLayout::Columns),
                     collapse_unchanged: false,
                     ignored: IgnoredDifferences::default(),
+                    reveal_whitespace: false,
                 },
                 cx,
             );

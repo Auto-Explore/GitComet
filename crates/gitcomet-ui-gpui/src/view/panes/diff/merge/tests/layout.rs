@@ -256,3 +256,37 @@ fn another_arrangement_keeps_the_place(cx: &mut TestAppContext) {
     merging.show_base_pane(false);
     assert_eq!(merging.scroll_top(Pane::Result), top);
 }
+
+#[gpui::test]
+fn the_text_looks_the_same_in_every_editor(cx: &mut TestAppContext) {
+    let mut merging = sixty(cx);
+    let editors = |merging: &mut Merging| {
+        merging.draw();
+        merging.read(|view, cx| {
+            let editors = view.editors().map(|input| input.read(cx));
+            let looks = editors.map(|input| (input.tab_size(), input.reveals_whitespace()));
+            looks.collect::<Vec<_>>()
+        })
+    };
+    merging.click("merge_take_local_0");
+    merging.update(|view, cx| view.toggle_base_of(0, cx));
+    assert_eq!(editors(&mut merging), [(4, false); 5]);
+    merging.show_as(|display| {
+        display.tab_size = 3;
+        display.reveal_whitespace = true;
+    });
+    assert_eq!(editors(&mut merging), [(3, true); 5]);
+    // The base of a change is in an editor that comes and goes.
+    merging.update(|view, cx| view.toggle_base_of(0, cx));
+    assert_eq!(editors(&mut merging), [(3, true); 4]);
+    merging.update(|view, cx| view.toggle_base_of(0, cx));
+    assert_eq!(editors(&mut merging), [(3, true); 5]);
+
+    // The texts on a card are editors of their own.
+    merging.arrange(CARDS);
+    let on_cards = editors(&mut merging);
+    assert!(on_cards.len() > 5);
+    assert!(on_cards.iter().all(|look| *look == (3, true)));
+    merging.show_as(|display| display.reveal_whitespace = false);
+    assert!(editors(&mut merging).iter().all(|look| *look == (3, false)));
+}

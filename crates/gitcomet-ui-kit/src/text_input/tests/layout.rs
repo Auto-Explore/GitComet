@@ -342,6 +342,58 @@ fn multiline_crlf_drag_selection_paints_each_row(test_cx: &mut gpui::TestAppCont
     }
 }
 
+#[gpui::test]
+fn what_is_behind_a_text_covers_only_its_own_part_of_a_line(test_cx: &mut gpui::TestAppContext) {
+    crate::test_support::use_real_text_backend(test_cx);
+    for soft_wrap in [false, true] {
+        let text = "first\nsecond line\nthird line\nfourth\n";
+        let at = |word: &str| {
+            let start = text.find(word).unwrap();
+            start..start + word.len()
+        };
+        let options = TextInputOptions {
+            multiline: true,
+            soft_wrap,
+            ..Default::default()
+        };
+        let (input, cx) = test_cx.add_window_view(|_, cx| TextInput::new(options, cx));
+        let marked = gpui::HighlightStyle {
+            background_color: Some(gpui::red()),
+            ..Default::default()
+        };
+        cx.update(|window, app| {
+            input.update(app, |input, cx| {
+                input.set_text(text, cx);
+                input.set_highlights(vec![(at("our"), marked)], cx);
+                let selected = at("line").start..at("third").end;
+                input.set_selected_range(selected, false, window, cx);
+            });
+        });
+        crate::test_support::refresh_and_draw(cx);
+        cx.update(|window, app| {
+            let input = input.read(app);
+            let selection = input.theme_for_test().colors.editor.selection_background;
+            for (color, words) in [
+                (selection.into(), &["line", "third"][..]),
+                (gpui::red().into(), &["our"]),
+            ] {
+                let quads = window.painted_quads().into_iter();
+                let painted: Vec<_> = quads.filter(|quad| quad.background == color).collect();
+                assert_eq!(painted.len(), words.len());
+                for (quad, word) in painted.into_iter().zip(words) {
+                    let place = input.hotspot_bounds(&at(word)).unwrap();
+                    let place = place.scale(window.scale_factor());
+                    // Quads start and end with a pixel of the screen.
+                    let is_near = |a: gpui::ScaledPixels, b| (a - b).0.abs() < 1.0;
+                    assert!(is_near(quad.bounds.top(), place.top()), "{word}");
+                    assert!(is_near(quad.bounds.left(), place.left()), "{word}");
+                    assert!(is_near(quad.bounds.right(), place.right()), "{word}");
+                }
+            }
+        });
+    }
+}
+
 /// A plain multiline input inside a fixed-height scrolling viewport, the way
 /// the merge tool hosts its resolved-output editor.
 pub(super) struct ScrolledPlainInputView {

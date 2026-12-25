@@ -10,6 +10,7 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
     let mut model = model_for_mergetool_settings(
         pane.merge_tool,
         pane.diff_comparison(),
+        pane.reveal_whitespace_chars,
         crate::session_ui::show_marker_map(cx),
         crate::appearance::current(cx).italic_comments,
     );
@@ -51,6 +52,7 @@ fn ways_back(can_restart: bool, can_reload: bool) -> [ContextMenuItem; 2] {
 fn model_for_mergetool_settings(
     preferences: MergeToolPreferences,
     comparison: DiffComparison,
+    reveal_whitespace_chars: bool,
     show_marker_map: bool,
     italic_comments: bool,
 ) -> ContextMenuModel {
@@ -72,7 +74,8 @@ fn model_for_mergetool_settings(
             action: set(MergeSetting::CollapseUnchanged(collapse)),
         }
     };
-    let [whitespace_changes, ignored_case] = diff_actions::comparison_entries(comparison);
+    let [whitespace_changes, ignored_case, whitespace_chars] =
+        diff_actions::text_entries(comparison, reveal_whitespace_chars);
     ContextMenuModel::new(vec![
         ContextMenuItem::Header("Merge tool settings".into()),
         ContextMenuItem::Separator,
@@ -91,6 +94,7 @@ fn model_for_mergetool_settings(
         ),
         whitespace_changes,
         ignored_case,
+        whitespace_chars,
         toggle(
             "Show line numbers",
             preferences.show_line_numbers,
@@ -137,7 +141,7 @@ mod tests {
                 ..Default::default()
             };
             let model =
-                model_for_mergetool_settings(preferences, DiffComparison::default(), on, on);
+                model_for_mergetool_settings(preferences, DiffComparison::default(), on, on, on);
             let (is_checked, action) = entry(&model, "Auto-advance to next unresolved after pick");
             assert_eq!(is_checked, on);
             assert!(
@@ -160,6 +164,7 @@ mod tests {
         let model = model_for_mergetool_settings(
             MergeToolPreferences::default(),
             DiffComparison::default(),
+            false,
             true,
             false,
         );

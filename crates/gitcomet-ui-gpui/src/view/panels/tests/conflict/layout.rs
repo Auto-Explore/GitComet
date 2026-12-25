@@ -130,6 +130,32 @@ fn the_options_of_the_diff_view_say_which_changes_count(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn whitespace_characters_are_shown_in_a_merge_too(cx: &mut TestAppContext) {
+    let mut opened = Opened::new(cx, &Conflicted::twice("a.txt"));
+    opened.resize(3000.0);
+    let are_shown = |opened: &mut Opened| {
+        opened.read(|pane, cx| {
+            let result = pane.merge_result_input(cx).unwrap();
+            result.read(cx).reveals_whitespace()
+        })
+    };
+    assert!(!are_shown(&mut opened));
+    opened.keys("alt-w");
+    assert!(are_shown(&mut opened));
+    opened.click("mergetool_settings_menu");
+    opened.click("context_menu_reveal_whitespace_characters");
+    opened.keys("escape");
+    assert!(!are_shown(&mut opened));
+    let reveal = |settings: UiSettings| settings.diff_reveal_whitespace_chars;
+    assert_eq!(opened.remembered(reveal), [true, false]);
+
+    // A key belongs to the editor while somebody types there.
+    opened.focus_result();
+    opened.keys("alt-w");
+    assert!(!are_shown(&mut opened));
+}
+
+#[gpui::test]
 fn whoever_types_in_the_result_goes_on_after_the_choice(cx: &mut TestAppContext) {
     let mut opened = Opened::new(cx, &Conflicted::twice("a.txt"));
     opened.resize(3000.0);

@@ -139,16 +139,9 @@ pub(in crate::view) fn whitespace_visible_line_text(text: &str) -> SharedString 
 pub(in crate::view) fn whitespace_visible_multiline_text(text: &str) -> SharedString {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
-        match ch {
-            ' ' => out.push('\u{00B7}'),
-            '\t' => out.push('\u{2192}'),
-            '\r' => out.push('\u{240D}'),
-            '\n' => {
-                out.push('\u{21B5}');
-                out.push('\n');
-            }
-            _ if ch.is_whitespace() => out.push('\u{2420}'),
-            _ => out.push(ch),
+        out.push(crate::text_runs::visible_whitespace(ch).unwrap_or(ch));
+        if ch == '\n' {
+            out.push(ch);
         }
     }
     out.into()
@@ -488,14 +481,7 @@ fn whitespace_visible_text_and_highlights_impl(
 
     for (start, ch) in text.char_indices() {
         byte_map[start] = out.len();
-        match ch {
-            ' ' => out.push('\u{00B7}'),
-            '\t' => out.push('\u{2192}'),
-            '\r' => out.push('\u{240D}'),
-            '\n' => out.push('\u{21B5}'),
-            _ if ch.is_whitespace() => out.push('\u{2420}'),
-            _ => out.push(ch),
-        }
+        out.push(crate::text_runs::visible_whitespace(ch).unwrap_or(ch));
         let end = start + ch.len_utf8();
         let mapped_end = out.len();
         for mapped in byte_map.iter_mut().take(end + 1).skip(start + 1) {

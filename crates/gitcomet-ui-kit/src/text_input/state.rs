@@ -473,6 +473,7 @@ pub(super) struct TextShapeStyle<'a> {
     pub(super) text_color: gpui::Hsla,
     pub(super) highlights: Option<&'a [(Range<usize>, gpui::HighlightStyle)]>,
     pub(super) font_size: Pixels,
+    pub(super) reveal_whitespace: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -1196,6 +1197,7 @@ pub struct TextInput {
     pub(super) hard_wrap_column: Option<usize>,
     /// A vertical line drawn behind the text at this column.
     pub(super) guide_column: Option<usize>,
+    pub(super) reveal_whitespace: bool,
     pub(super) style: TextInputStyle,
     pub(super) line_height_override: Option<Pixels>,
     /// Design px; scaled with the window's UI zoom at render.
