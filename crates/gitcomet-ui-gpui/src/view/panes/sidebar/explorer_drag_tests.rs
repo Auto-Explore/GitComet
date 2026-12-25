@@ -398,7 +398,7 @@ fn a_drag_tells_other_applications_which_paths_are_folders(cx: &mut gpui::TestAp
     let root = PathBuf::from("/tmp/gitcomet-explorer-drag");
     let folder = root.join("alpha");
     let file = root.join("zulu/two.rs");
-    let drag = ExplorerDrag {
+    let drag = explorer_operations::ExplorerDrag {
         paths: [folder.clone(), file.clone()].into(),
     };
     let payload = cx.update(|_, app| {

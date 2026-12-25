@@ -81,9 +81,9 @@ its visible descendants are highlighted together. Hovering expands folders and
 scrolls near viewport edges.
 
 Internal dragging moves by default; Ctrl on Windows/Linux or Option on macOS
-selects Copy. Incoming desktop file drops copy by default; Shift requests Move.
-Items can be dragged out to other applications on macOS, Windows and Wayland,
-but not on X11.
+selects Copy. Incoming desktop file drops copy by default, also from another
+GitComet window; Shift requests Move. Items can be dragged out to other
+applications on macOS, Windows and Wayland, but not on X11.
 Copying into the same folder or duplicating creates `name copy.ext`, followed by
 numbered variants. A move to the current location does nothing. Other collisions
 offer Keep Both, Replace, Skip, or Cancel; directory collisions also offer Merge.
