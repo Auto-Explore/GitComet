@@ -38,6 +38,7 @@ mod file_place;
 pub(in crate::view) mod submodule_summary;
 mod surface;
 mod text_format;
+pub(in crate::view) use conflict_actions::ConflictStageSafetyCheck;
 pub(in crate::view) use file_place::{DiffViewport, FileList};
 pub(in crate::view) use text_format::TextEncodingMenuState;
 

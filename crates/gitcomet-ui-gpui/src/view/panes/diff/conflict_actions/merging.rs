@@ -6,10 +6,10 @@ use super::super::DiffRenderer;
 use super::super::merge::{
     MergeDisplay, MergeEvent, MergeStep, MergeVersion, MergeView, Pane, SideNames,
 };
+use super::ConflictStageSafetyCheck;
 use super::searching::MergeSearch;
 use crate::kit::TextInput;
 use crate::theme::AppTheme;
-use crate::view::conflict_resolver::ConflictStageSafetyCheck;
 use crate::view::conflict_resolver::document::{MarkerStyle, MergeAction, MergeDocument};
 use crate::view::merge_files::MergeFiles;
 use crate::view::preferences::patch::MergeSetting;

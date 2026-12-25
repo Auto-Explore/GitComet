@@ -7,3 +7,17 @@ mod searching;
 mod sync;
 
 pub(super) use merging::ShownMerge;
+
+/// What keeps the merge on screen from being staged.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(in crate::view) struct ConflictStageSafetyCheck {
+    /// Markers in the result that no conflict of the merge stands for.
+    pub(in crate::view) has_conflict_markers: bool,
+    pub(in crate::view) unresolved_blocks: usize,
+}
+
+impl ConflictStageSafetyCheck {
+    pub(in crate::view) fn blocks_save(self) -> bool {
+        self.has_conflict_markers || self.unresolved_blocks > 0
+    }
+}

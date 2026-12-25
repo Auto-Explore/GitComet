@@ -1,6 +1,7 @@
 //! The ways out of a merge, in the bottom bar.
 
 use super::super::*;
+use crate::view::panes::diff::ConflictStageSafetyCheck;
 use crate::view::panes::diff::services::DiffCommand;
 use gitcomet_core::conflict_session::ConflictResolverStrategy;
 use gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE;
@@ -87,7 +88,7 @@ impl ConflictSave {
     }
 
     /// What is left to do in the merge before it can be saved this way.
-    fn missing(self, check: conflict_resolver::ConflictStageSafetyCheck) -> Option<SharedString> {
+    fn missing(self, check: ConflictStageSafetyCheck) -> Option<SharedString> {
         if !self.finishes() {
             return None;
         }
@@ -223,7 +224,7 @@ impl DiffRenderer {
     fn conflict_save_blocker(
         &self,
         save: ConflictSave,
-        check: conflict_resolver::ConflictStageSafetyCheck,
+        check: ConflictStageSafetyCheck,
     ) -> Option<SharedString> {
         if self.conflict_save_pending() {
             return Some("Saving conflict…".into());
@@ -235,10 +236,7 @@ impl DiffRenderer {
     }
 
     /// What Ctrl+S does now: the furthest save the merge is ready for.
-    fn conflict_save_for_key(
-        &self,
-        check: conflict_resolver::ConflictStageSafetyCheck,
-    ) -> Option<ConflictSave> {
+    fn conflict_save_for_key(&self, check: ConflictStageSafetyCheck) -> Option<ConflictSave> {
         self.offered_conflict_saves()
             .filter(|&save| self.conflict_save_blocker(save, check).is_none())
             .last()
@@ -315,9 +313,8 @@ impl DiffRenderer {
 
 #[cfg(test)]
 mod tests {
-    use super::ConflictSave;
+    use super::{ConflictSave, ConflictStageSafetyCheck};
     use crate::view::GitCometViewMode;
-    use crate::view::conflict_resolver::ConflictStageSafetyCheck;
 
     #[test]
     fn only_the_main_window_stages_and_only_a_mergetool_closes() {

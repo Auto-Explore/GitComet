@@ -194,3 +194,26 @@ fn markers_in_the_text_itself_are_found_wherever_it_is_cut() {
     }
     assert!(!has_conflict_markers(&Rope::from("")));
 }
+
+#[test]
+fn only_a_conflict_with_all_of_its_markers_counts() {
+    let has_markers = |text: &str| has_conflict_markers(&Rope::from(text));
+    for text in [
+        "a\r\n<<<<<<< HEAD\r\nours\r\n=======\r\ntheirs\r\n>>>>>>> branch\r\n",
+        "<<<<<<< HEAD\nours\n||||||| base\nbase\n=======\ntheirs\n>>>>>>> branch\n",
+        "let shifted = value <<<<<<< 2;\n<<<<<<< HEAD\n=======\n>>>>>>> branch\n",
+        "<<<<<<< HEAD\nours\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\n",
+    ] {
+        assert!(has_markers(text), "{text}");
+    }
+    for text in [
+        "a\nb\n",
+        "<<<<<<< HEAD\nours\n",
+        "<<<<<<< HEAD\nours\n>>>>>>> branch\n",
+        "=======\n>>>>>>> branch\n<<<<<<< HEAD\nours\n",
+        "let shifted = value <<<<<<< 2;\n=======\n>>>>>>> branch\n",
+        "Markdown heading\n=======\nbody\n",
+    ] {
+        assert!(!has_markers(text), "{text}");
+    }
+}

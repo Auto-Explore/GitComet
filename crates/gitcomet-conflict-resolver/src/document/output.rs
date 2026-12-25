@@ -1,7 +1,6 @@
 //! Writing the result to a file while conflicts are still undecided.
 
 use super::{MergeChange, MergeDocument, MergeInput};
-use crate::provenance::text_contains_conflict_markers;
 use gitcomet_core::conflict_output::{
     ConflictMarkerLabels, ConflictOutputBlockRef, ConflictOutputChoice,
     render_unresolved_marker_block_with_size,
@@ -82,11 +81,31 @@ pub fn has_conflict_markers(text: &Rope) -> bool {
             }
             let start = offset + start;
             if text.text_for_range(start..start + OPENING.len()) == OPENING {
-                return text_contains_conflict_markers(&text.text_for_range(start..text.len()));
+                return holds_a_whole_conflict(&text.text_for_range(start..text.len()));
             }
         }
         starts_line = bytes.last().map_or(starts_line, |&last| last == b'\n');
         offset += bytes.len();
+    }
+    false
+}
+
+/// Whether one of the conflicts that `text` begins has all of its markers.
+/// Single marker lines, such as the one under a Markdown heading, mean nothing.
+fn holds_a_whole_conflict(text: &str) -> bool {
+    enum Within {
+        Nothing,
+        Ours,
+        Theirs,
+    }
+    let mut within = Within::Nothing;
+    for line in text.lines() {
+        within = match within {
+            _ if line.starts_with("<<<<<<<") => Within::Ours,
+            Within::Ours if line.starts_with("=======") => Within::Theirs,
+            Within::Theirs if line.starts_with(">>>>>>>") => return true,
+            within => within,
+        };
     }
     false
 }
