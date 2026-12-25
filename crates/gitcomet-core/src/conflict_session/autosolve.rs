@@ -4,7 +4,9 @@ use super::{
     AutosolvePickSide, AutosolveRule, ConflictRegion, ConflictRegionResolution,
     RegexAutosolveOptions,
 };
-use crate::merge::{MergeOptions, MergePlan, normalized_without_whitespace, render_merge_plan};
+use crate::merge::{
+    MergeOptions, MergePlan, MergeSource, normalized_without_whitespace, render_merge_plan,
+};
 use regex::{Regex, RegexBuilder};
 
 const USER_REGEX_SIZE_LIMIT: usize = 1_048_576; // 1 MiB
@@ -95,13 +97,6 @@ fn try_resolve_single_block(
 /// retain a [`MergePlan`] should use [`try_autosolve_merge_plan`] so whitespace
 /// decisions come from the planner's exact KDiff3-compatible classification.
 pub fn try_autosolve_merged_text(text: &str) -> Option<String> {
-    try_autosolve_merged_text_with_whitespace(text, true)
-}
-
-fn try_autosolve_merged_text_with_whitespace(
-    text: &str,
-    resolve_whitespace: bool,
-) -> Option<String> {
     let segments = parse_conflict_marker_segments(text);
 
     let has_conflicts = segments
@@ -122,7 +117,7 @@ fn try_autosolve_merged_text_with_whitespace(
                     block.base.as_deref(),
                     &block.ours,
                     &block.theirs,
-                    resolve_whitespace,
+                    true,
                 )?;
                 output.push_str(&resolved);
             }
@@ -134,9 +129,9 @@ fn try_autosolve_merged_text_with_whitespace(
 
 /// Auto-resolve a rendered merge plan using its KDiff3 block classification.
 ///
-/// Whitespace conflicts pick the local side. Remaining marker blocks still go
-/// through the non-whitespace safe rules and subchunk merge, but are not
-/// reclassified with a second whitespace predicate.
+/// Whitespace conflicts pick the local side. Remaining blocks still go through
+/// the non-whitespace safe rules and subchunk merge, but are not reclassified
+/// with a second whitespace predicate.
 pub fn try_autosolve_merge_plan(plan: &MergePlan, options: &MergeOptions) -> Option<String> {
     let mut autosolved = plan.clone();
     let local_source = autosolved.local_source();
@@ -154,19 +149,23 @@ pub fn try_autosolve_merge_plan(plan: &MergePlan, options: &MergeOptions) -> Opt
     if rendered.is_clean() {
         return Some(rendered.output);
     }
-    // Read the remaining blocks back from markers no line of the inputs can
-    // be mistaken for, whatever size the caller renders its own output with.
-    let mut readback = options.clone();
-    readback.marker_size = crate::merge::collision_free_marker_size(
-        [
-            plan.base.as_deref().unwrap_or_default(),
-            &plan.local,
-            &plan.remote,
-        ],
-        crate::merge::DEFAULT_MARKER_SIZE,
-    );
-    let rendered = render_merge_plan(&autosolved, &readback);
-    try_autosolve_merged_text_with_whitespace(&rendered.output, false)
+
+    let sources = [MergeSource::A, local_source, plan.remote_source()];
+    let lines = sources.map(|source| plan.source_lines(source));
+    for block_index in autosolved.unresolved_block_indices().to_vec() {
+        let block = &plan.blocks[block_index];
+        let [base, ours, theirs] = [0, 1, 2].map(|input| {
+            let own = plan.block_source_line_range(block, sources[input]);
+            plan.output_text(&lines[input][own])
+        });
+        // Not the base that merge markers show, which can also have lines of
+        // the changes beside a conflict.
+        let base = plan.has_base().then_some(base.as_str());
+        let resolved = try_resolve_single_block(base, &ours, &theirs, false)?;
+        autosolved.set_manual_content_deferred(block_index, resolved);
+    }
+    autosolved.refresh_unresolved_blocks();
+    Some(render_merge_plan(&autosolved, options).output)
 }
 
 /// Returns `true` if `a` and `b` differ only in whitespace.

@@ -965,22 +965,37 @@ impl ConflictSession {
                 session.region_plan_blocks.len(),
                 "each unresolved plan block should render as one marker region"
             );
-            let ancestor_ranges = plan.block_ancestor_ranges();
             session.region_source_ranges = session
                 .region_plan_blocks
                 .iter()
-                .filter_map(|block_index| {
-                    plan.blocks
-                        .get(*block_index)
-                        .map(|block| (block, ancestor_ranges[*block_index].clone()))
-                })
-                .map(|(block, base)| ConflictRegionSourceRanges {
-                    base,
+                .filter_map(|block_index| plan.blocks.get(*block_index))
+                .map(|block| ConflictRegionSourceRanges {
+                    base: plan
+                        .has_base()
+                        .then(|| plan.block_source_line_range(block, MergeSource::A)),
                     ours: plan.block_source_line_range(block, plan.local_source()),
                     theirs: plan.block_source_line_range(block, plan.remote_source()),
                 })
                 .collect();
+            session.keep_own_base_lines(&plan);
             session.merge_plan = Some(plan);
+        }
+    }
+
+    /// Leave out the base lines that belong to the changes beside a region.
+    ///
+    /// Merge markers show all lines of the base up to the next unchanged ones,
+    /// but only the sides of the conflict itself. Compared with all of them, a
+    /// line that one side repeated reads as if that side had changed nothing.
+    fn keep_own_base_lines(&mut self, plan: &MergePlan) {
+        let lines = plan.source_lines(MergeSource::A);
+        for (region, ranges) in self.regions.iter_mut().zip(&self.region_source_ranges) {
+            let (Some(base), Some(own)) = (&mut region.base, &ranges.base) else {
+                continue;
+            };
+            if base.lines().count() != own.len() {
+                *base = plan.output_text(&lines[own.clone()]).into();
+            }
         }
     }
 

@@ -2938,6 +2938,28 @@ fn plan_autosolve_with_a_short_marker_size_does_not_pass_markers_off_as_resolved
     );
 }
 
+/// One side repeated a line beside a line that the other side changed. That
+/// base line belongs to the change, so it says nothing about the conflict.
+#[test]
+fn a_line_repeated_beside_a_change_is_not_resolved_away() {
+    for (base, ours, theirs) in [
+        // Compared with `a`, only the remote side looks changed.
+        ("a\nb\n", "a\na\nb\n", "b\nx\nb\n"),
+        // Compared with `a` and `b`, both sides look like removals.
+        ("a\nb\n", "a\na\n", "x\nb\nb\n"),
+    ] {
+        let mut session = stage_session(base, ours, theirs);
+        assert_eq!(session.regions.len(), 1, "{ours:?}");
+        assert_eq!(session.regions[0].base.as_deref(), Some(""), "{ours:?}");
+        assert_eq!(session.auto_resolve_safe(), 0, "{ours:?}");
+        assert_eq!(session.auto_resolve_pass2(), 0, "{ours:?}");
+
+        let options = MergeOptions::default();
+        let plan = session.merge_plan.as_ref().expect("a merge plan");
+        assert_eq!(try_autosolve_merge_plan(plan, &options), None, "{ours:?}");
+    }
+}
+
 /// A budget the smallest three-way conflicts already exceed.
 const BUDGET_OF_FIVE_LINES: InteractiveMergePlanBudget =
     InteractiveMergePlanBudget { max_total_lines: 5 };

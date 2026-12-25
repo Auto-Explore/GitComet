@@ -511,12 +511,13 @@ impl MergePlan {
     }
 
     pub fn block_source_text(&self, block: &MergeBlock, source: MergeSource) -> String {
-        let mut text = String::new();
-        for line in self.block_source_lines(block, source) {
-            text.push_str(line);
-            text.push_str(self.line_ending);
-        }
-        text
+        self.output_text(&self.block_source_lines(block, source))
+    }
+
+    /// `lines` as they are written to the output.
+    pub(crate) fn output_text(&self, lines: &[&str]) -> String {
+        let lines = lines.iter();
+        lines.flat_map(|line| [line, self.line_ending]).collect()
     }
 
     /// Contiguous source-line coordinates covered by a block.
@@ -560,49 +561,6 @@ impl MergePlan {
                 .unwrap_or_else(|| self.base.as_deref().map_or(0, line_count));
             start.min(end)..end
         })
-    }
-
-    /// [`Self::block_ancestor_range`] for every block at once: one forward
-    /// pass over the rows instead of a backward and a forward scan per block.
-    pub fn block_ancestor_ranges(&self) -> Vec<Option<Range<usize>>> {
-        if !self.has_base() {
-            return vec![None; self.blocks.len()];
-        }
-        let base_len = self.base.as_deref().map_or(0, line_count);
-        // `before[i]`: one past the base line of the last three-way anchor
-        // strictly before row `i`, or 0. `after[i]`: the base line of the
-        // first anchor at or after row `i`, or the base length.
-        let mut before = Vec::with_capacity(self.rows.len() + 1);
-        let mut last = 0usize;
-        for row in &self.rows {
-            before.push(last);
-            if row.equal_ab
-                && row.equal_ac
-                && let Some(a) = row.a
-            {
-                last = a + 1;
-            }
-        }
-        before.push(last);
-        let mut after = vec![base_len; self.rows.len() + 1];
-        let mut next = base_len;
-        for (ix, row) in self.rows.iter().enumerate().rev() {
-            if row.equal_ab
-                && row.equal_ac
-                && let Some(a) = row.a
-            {
-                next = a;
-            }
-            after[ix] = next;
-        }
-        self.blocks
-            .iter()
-            .map(|block| {
-                let start = before[block.rows.start];
-                let end = after[block.rows.end];
-                Some(start.min(end)..end)
-            })
-            .collect()
     }
 
     pub fn block_ancestor_lines<'a>(&'a self, block: &MergeBlock) -> Vec<&'a str> {
