@@ -61,6 +61,15 @@ impl Pane {
         }
     }
 
+    pub(super) fn fold_id(self) -> &'static str {
+        match self {
+            Self::Local => "merge_fold_local",
+            Self::Result => "merge_fold_result",
+            Self::Remote => "merge_fold_remote",
+            Self::Base => "merge_fold_base",
+        }
+    }
+
     pub(super) fn horizontal_scrollbar_id(self) -> &'static str {
         match self {
             Self::Local => "merge_local_hscrollbar",
@@ -81,6 +90,8 @@ pub(super) struct PaneGap {
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum GapKind {
+    /// Unchanged lines above the change, or below the last one.
+    Fold,
     /// The card in place of a change that needs a decision.
     Card,
     /// The row that stands for an undecided conflict without text.

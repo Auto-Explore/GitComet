@@ -196,11 +196,12 @@ fn text_is_typed_beside_a_fold_and_not_into_it(cx: &mut gpui::TestAppContext) {
             assert_eq!(input.text(), "one\ntwox\ny\nthree\nfour\nx\nyfive\nsix");
             assert!(input.row_gaps.iter().eq([fold(3..5)]));
 
-            // Its owner may.
+            // Its owner may, and then they are in view.
             let hidden = offset(input, (3, 0))..offset(input, (4, 4));
             input.replace_utf8_range(hidden, "3\n4", cx);
             assert_eq!(input.text(), "one\ntwox\ny\n3\n4\nx\nyfive\nsix");
-            assert_eq!(place(input, input.cursor_offset()), (5, 0));
+            assert!(input.row_gaps.is_empty());
+            assert_eq!(place(input, input.cursor_offset()), (4, 1));
         });
     });
 }
@@ -234,11 +235,23 @@ fn a_fold_over_the_caret_sends_it_away(cx: &mut gpui::TestAppContext) {
             // Undo brings back where the caret was, which is hidden by now.
             input.set_row_gaps(Vec::new(), cx);
             input.set_caret(offset(input, (3, 0)), cx);
+            let last = offset(input, (5, 0))..offset(input, (5, 3));
+            input.replace_utf8_range(last, "6", cx);
+            input.set_row_gaps(vec![fold(MIDDLE)], cx);
+            input.undo(&Undo, window, cx);
+            assert_eq!(input.text(), LINES);
+            assert!(input.row_gaps.iter().eq([fold(MIDDLE)]));
+            assert_eq!(place(input, input.cursor_offset()), (4, 0));
+
+            // The lines that it changes are in view.
+            input.set_row_gaps(Vec::new(), cx);
+            input.set_caret(offset(input, (3, 0)), cx);
             input.replace_text_in_range(None, "x", window, cx);
             input.set_row_gaps(vec![fold(MIDDLE)], cx);
             input.undo(&Undo, window, cx);
             assert_eq!(input.text(), LINES);
-            assert_eq!(place(input, input.cursor_offset()), (4, 0));
+            assert!(input.row_gaps.is_empty());
+            assert_eq!(place(input, input.cursor_offset()), (3, 0));
         });
     });
 }

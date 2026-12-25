@@ -271,6 +271,8 @@ pub(super) struct MergeToolPreferences {
     pub(super) show_base: bool,
     /// How to arrange the texts. `None` does what fits the window.
     pub(super) layout: Option<MergeLayout>,
+    /// Hide the lines that no side changed.
+    pub(super) collapse_unchanged: bool,
 }
 
 impl Default for MergeToolPreferences {
@@ -280,6 +282,7 @@ impl Default for MergeToolPreferences {
             show_line_numbers: true,
             show_base: false,
             layout: None,
+            collapse_unchanged: false,
         }
     }
 }
@@ -624,6 +627,7 @@ impl UiPreferences {
                     .mergetool_layout
                     .as_deref()
                     .and_then(MergeLayout::from_key),
+                collapse_unchanged: session.mergetool_collapse_unchanged.unwrap_or(false),
             },
             history: HistoryPreferences {
                 branch_names: session

@@ -140,6 +140,7 @@ impl MergeView {
                 self.side_buttons(side, row, frame, numbers, window, cx, &mut placed);
             }
             self.result_labels(row, frame, numbers, window, cx, &mut placed);
+            placed.extend(self.fold_rows(row, numbers, cx));
             let elements = window.with_content_mask(Some(clip_to(frame)), |window| {
                 let prepaint = |(origin, mut element): Placed| {
                     element.prepaint_as_root(origin, AvailableSpace::min_size(), window, cx);

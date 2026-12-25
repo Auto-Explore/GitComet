@@ -143,6 +143,12 @@ fn geometry_matches_a_walk_down_the_text() {
         }
         let everything = geometry.lines_between(Pixels::ZERO, walked.height, 1);
         assert_eq!(everything.lines().collect::<Vec<_>>(), shown, "{context}");
+        let half = Pixels::ZERO..walked.height / 2.0;
+        let above: Vec<_> = geometry.lines_in(&half).collect();
+        assert!(shown.starts_with(&above), "{context}: {above:?}");
+        let starts_in_half = |line: &&usize| geometry.line_top(**line) < half.end;
+        let expected = shown.iter().filter(starts_in_half).count();
+        assert!((expected..expected + 2).contains(&above.len()), "{context}");
     }
 }
 
@@ -188,6 +194,37 @@ fn an_edit_moves_the_gaps_below_it() {
         [RowGap::space(1, px(5.0)), RowGap::space(7, px(5.0))],
         "a fold the edit reached into is gone"
     );
+    // Other lines are in its place, also when there are as many of them.
+    let replaced = gaps.after_edit(&(3..7), &(3..7), 12);
+    assert_eq!(
+        replaced.iter().collect::<Vec<_>>(),
+        [RowGap::space(1, px(5.0)), RowGap::space(9, px(5.0))]
+    );
+}
+
+#[test]
+fn a_gap_keeps_its_number_for_the_host() {
+    let gaps = [
+        RowGap::space(1, px(5.0)),
+        RowGap::fold(4..6, px(6.0)),
+        RowGap::space(9, px(7.0)),
+        // It reaches below the text.
+        RowGap::fold(11..14, px(8.0)),
+        RowGap::space(12, px(9.0)),
+    ];
+    let gaps = RowGaps::new(gaps, 12);
+    let numbered =
+        |gaps: &RowGaps| -> Vec<_> { (0..5).map(|index| Some(gaps.get(index)?.line)).collect() };
+    assert_eq!(numbered(&gaps), [Some(1), Some(4), Some(9), None, Some(12)]);
+    let edited = gaps.after_edit(&(3..7), &(3..5), 10);
+    assert_eq!(numbered(&edited), [Some(1), None, Some(7), None, Some(10)]);
+
+    let geometry = LineGeometry::new(10, px(20.0), edited, None);
+    let heights: Vec<_> = (0..5)
+        .map(|index| geometry.gap_span(index).map(|span| span.end - span.start))
+        .collect();
+    let height = |height: f32| Some(px(height));
+    assert_eq!(heights, [height(5.0), None, height(7.0), None, height(9.0)]);
 }
 
 struct FoldedEditor {
@@ -334,6 +371,24 @@ fn typing_moves_the_gaps_below_and_new_text_drops_them(cx: &mut gpui::TestAppCon
             assert!(input.row_gaps.is_empty());
         });
     });
+}
+
+/// Also where the rows of every wrapped line are measured already.
+#[gpui::test]
+fn an_edit_of_hidden_lines_shows_them(cx: &mut gpui::TestAppContext) {
+    for soft_wrap in [false, true] {
+        let (input, _, cx) = folded_editor(cx, soft_wrap);
+        cx.update(|window, app| {
+            input.update(app, |input, cx| {
+                let start = input.content.snapshot().line_range(500).start;
+                input.replace_utf8_range(start..start + 4, "text", cx);
+                assert!(input.row_gaps.iter().eq([RowGap::space(905, px(50.0))]));
+                let lines = input.line_geometry(window);
+                assert_eq!(lines.line_top(904), px(20.0 * 904.0));
+                assert_eq!(lines.line_top(905), px(20.0 * 905.0 + 50.0));
+            });
+        });
+    }
 }
 
 #[gpui::test]

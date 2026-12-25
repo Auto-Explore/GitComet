@@ -221,10 +221,13 @@ impl MergeView {
         self.drop_needless_excerpts(cx);
         let input = self.input(Pane::Result).clone();
         let result = input.read(cx).text_snapshot().rope();
-        let mut placed = Vec::new();
+        let lines = self
+            .document
+            .as_ref()
+            .map_or_else(Vec::new, |document| document.all_result_lines(&result));
+        let mut placed = self.fold_unchanged(&lines, &result, cx);
         if let Some(document) = &self.document {
             if self.layout() == MergeLayout::Cards {
-                let lines = document.all_result_lines(&result);
                 for change in document.open_changes() {
                     let kind = GapKind::Card;
                     let (lines, height) = (lines[change].clone(), self.card_height(change, cx));
@@ -237,23 +240,22 @@ impl MergeView {
                 }
             } else {
                 for change in document.open_conflicts_without_text() {
-                    if let Some(lines) = document.result_lines(change, &result) {
-                        let kind = GapKind::EmptyConflict;
-                        let gap = RowGap::space(lines.start, self.card_sizes.line);
-                        placed.push((PaneGap { change, kind }, gap));
-                    }
+                    let kind = GapKind::EmptyConflict;
+                    let gap = RowGap::space(lines[change].start, self.card_sizes.line);
+                    placed.push((PaneGap { change, kind }, gap));
                 }
             }
-            if let Some((change, height)) = self.base_card_place(cx)
-                && let Some(lines) = document.result_lines(change, &result)
-            {
-                let kind = GapKind::BaseCard;
-                let owner = PaneGap { change, kind };
-                let at = placed.partition_point(|(other, _)| *other < owner);
-                placed.insert(at, (owner, RowGap::space(lines.end, height)));
-            }
         }
+        if let Some((change, height)) = self.base_card_place(cx) {
+            let kind = GapKind::BaseCard;
+            let gap = RowGap::space(lines[change].end, height);
+            placed.push((PaneGap { change, kind }, gap));
+        }
+        placed.sort_by_key(|(owner, _)| *owner);
         let (owners, gaps): (Vec<_>, Vec<_>) = placed.into_iter().unzip();
+        let is_fold = |(_, owner): &(usize, &PaneGap)| owner.kind == GapKind::Fold;
+        let folds = owners.iter().enumerate().filter(is_fold);
+        self.fold_gaps = folds.map(|(gap, _)| gap).collect();
         self.caret = input.update(cx, |input, cx| {
             input.set_row_gaps(gaps, cx);
             // A card that took its place sent it away.

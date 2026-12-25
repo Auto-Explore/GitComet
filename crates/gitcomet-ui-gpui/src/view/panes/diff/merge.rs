@@ -15,6 +15,7 @@ mod cards;
 mod changes;
 mod clipboard;
 mod excerpt;
+mod folds;
 mod header;
 mod layout;
 mod map;
@@ -41,7 +42,7 @@ use crate::kit::TextInput;
 use crate::kit::text_model::TextModelSnapshot;
 use crate::theme::AppTheme;
 use crate::view::conflict_resolver::document::{
-    MarkerStyle, MergeDocument, MergeInput, MergeSide, MergeState, has_conflict_markers,
+    Folds, MarkerStyle, MergeDocument, MergeInput, MergeSide, MergeState, has_conflict_markers,
 };
 use crate::view::rows::DiffSyntaxLanguage;
 use align::Aligning;
@@ -142,6 +143,8 @@ pub(in crate::view) struct MergeDisplay {
     pub(in crate::view) base_pane: bool,
     /// How to arrange the panes. `None` does what fits the width.
     pub(in crate::view) layout: Option<MergeLayout>,
+    /// Hide the lines that no side changed, but for some beside every change.
+    pub(in crate::view) collapse_unchanged: bool,
 }
 
 pub(in crate::view) struct MergeView {
@@ -176,6 +179,10 @@ pub(in crate::view) struct MergeView {
     simple: Simple,
     /// Lines that are being put beside others by hand.
     aligning: Option<Aligning>,
+    /// The unchanged lines that every pane hides.
+    folds: Folds,
+    /// Which gap of the result's editor each fold is.
+    fold_gaps: Vec<usize>,
     scrolling: Scrolling,
     search: search::ShownSearch,
     placement: Placement,
@@ -222,6 +229,8 @@ impl MergeView {
             left_focus: Vec::new(),
             simple: Simple::default(),
             aligning: None,
+            folds: Folds::default(),
+            fold_gaps: Vec::new(),
             scrolling: Scrolling::default(),
             search: Default::default(),
             placement: Placement::default(),
@@ -335,11 +344,7 @@ impl MergeView {
         result: String,
         cx: &mut Context<Self>,
     ) {
-        let is_same_merge = self
-            .document
-            .as_ref()
-            .is_some_and(|own| own.inputs() == document.inputs());
-        if !is_same_merge {
+        if !self.has_texts_of(&document) {
             // The undo steps are about other texts.
             return self.replace(document, result, self.language, cx);
         }
@@ -352,6 +357,12 @@ impl MergeView {
         if let Some(first) = first {
             self.show_change(first, cx);
         }
+    }
+
+    /// Whether `document` merges the texts that are open already.
+    fn has_texts_of(&self, document: &MergeDocument) -> bool {
+        let own = self.document.as_ref();
+        own.is_some_and(|own| own.inputs() == document.inputs())
     }
 
     fn show(
@@ -391,6 +402,9 @@ impl MergeView {
         let excerpts = std::mem::take(&mut self.excerpts);
         self.drop_excerpts(excerpts.into_values(), cx);
         self.aligning = None;
+        if !self.has_texts_of(&document) {
+            self.folds.clear();
+        }
         self.document = Some(document);
         self.find_simple(cx);
         self.language = language;
@@ -424,6 +438,11 @@ impl MergeView {
         }
         if previous.is_some_and(|previous| previous.base_pane) != display.base_pane {
             self.panes_rearranged(cx);
+        }
+        let collapsed = previous.is_some_and(|previous| previous.collapse_unchanged);
+        if collapsed != display.collapse_unchanged {
+            self.keep_place();
+            self.lines_moved(cx);
         }
         cx.notify();
     }

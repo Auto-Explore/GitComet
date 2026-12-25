@@ -18,7 +18,7 @@ impl Merging<'_> {
     }
 
     /// Search for `query` and go to match `at`.
-    fn go_to(&mut self, query: &str, at: usize) -> MergeMatch {
+    pub(super) fn go_to(&mut self, query: &str, at: usize) -> MergeMatch {
         let matcher = Arc::new(DiffSearchMatcher::new(query, DiffSearchOptions::default()));
         let view = self.view.clone();
         let found = self.cx.update(|window, app| {

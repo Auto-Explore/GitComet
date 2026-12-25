@@ -60,8 +60,26 @@ fn model_for_mergetool_settings(
         disabled_reason: None,
         action: Box::new(action),
     };
+    let context = |id: &'static str, mode: DiffContentMode| {
+        let collapse = mode == DiffContentMode::Collapsed;
+        ContextMenuSegment {
+            id: id.into(),
+            label: mode.label().into(),
+            tooltip: None,
+            selected: preferences.collapse_unchanged == collapse,
+            action: set(MergeSetting::CollapseUnchanged(collapse)),
+        }
+    };
     ContextMenuModel::new(vec![
         ContextMenuItem::Header("Merge tool settings".into()),
+        ContextMenuItem::Separator,
+        ContextMenuItem::Segmented {
+            label: "Context".into(),
+            segments: vec![
+                context("merge_menu_full", DiffContentMode::Full),
+                context("merge_menu_collapsed", DiffContentMode::Collapsed),
+            ],
+        },
         ContextMenuItem::Separator,
         toggle(
             "Auto-advance to next unresolved after pick",

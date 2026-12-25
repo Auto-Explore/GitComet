@@ -15,13 +15,12 @@ impl Opened<'_> {
         self.draw();
     }
 
-    /// The layouts that were remembered since the last call.
-    fn remembered(&mut self) -> Vec<String> {
+    /// What a setting was remembered as since the last call.
+    fn remembered<T>(&mut self, setting: impl Fn(UiSettings) -> Option<T>) -> Vec<T> {
         let queued = self
             .cx
             .update(|_, app| crate::view::preferences::patch::take_queued(app));
-        let layout = |settings: UiSettings| settings.mergetool_layout;
-        queued.into_iter().filter_map(layout).collect()
+        queued.into_iter().filter_map(setting).collect()
     }
 }
 
@@ -39,7 +38,8 @@ fn the_window_decides_until_people_choose(cx: &mut TestAppContext) {
     opened.click("merge_layout");
     opened.click(entry);
     assert_eq!(opened.layout(), MergeLayout::Columns);
-    assert_eq!(opened.remembered(), ["columns"]);
+    let layouts = |settings: UiSettings| settings.mergetool_layout;
+    assert_eq!(opened.remembered(layouts), ["columns"]);
     assert_eq!(opened.cx.debug_bounds(entry), None, "the menu closes");
 
     // The next file is shown the same way.
@@ -53,7 +53,40 @@ fn the_window_decides_until_people_choose(cx: &mut TestAppContext) {
     opened.click("merge_layout");
     opened.click("context_menu_fit_to_window");
     assert_eq!(opened.layout(), MergeLayout::Stacked);
-    assert_eq!(opened.remembered(), ["fit"]);
+    assert_eq!(opened.remembered(layouts), ["fit"]);
+}
+
+#[gpui::test]
+fn unchanged_lines_are_folded_when_people_want_it(cx: &mut TestAppContext) {
+    // Only the lines above the conflict are enough for a fold.
+    let conflict = ("base", "local", "remote");
+    let file = |path: &str| Conflicted::long(path, 40, &[(36, conflict)]);
+    let mut opened = Opened::new(cx, &file("a.txt"));
+    opened.resize(3000.0);
+    let (menu, fold) = ("mergetool_settings_menu", "merge_fold_result_0");
+    assert!(!opened.is_shown(fold));
+    opened.click(menu);
+    opened.click("merge_menu_collapsed");
+    // The menu is still there for another option.
+    opened.keys("escape");
+    assert!(opened.is_shown(fold));
+    let collapses = |settings: UiSettings| settings.mergetool_collapse_unchanged;
+    assert_eq!(opened.remembered(collapses), [true]);
+
+    opened.click(fold);
+    assert!(!opened.is_shown(fold), "a press shows the lines");
+
+    // The next file is folded too.
+    let next = file("b.txt");
+    opened.load(|repo| {
+        set_test_conflict_status(repo, &next.path, DiffArea::Unstaged);
+        next.load_into(repo);
+    });
+    assert!(opened.is_shown(fold));
+    opened.click(menu);
+    opened.click("merge_menu_full");
+    assert!(!opened.is_shown(fold));
+    assert_eq!(opened.remembered(collapses), [false]);
 }
 
 #[gpui::test]

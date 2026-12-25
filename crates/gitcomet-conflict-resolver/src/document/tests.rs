@@ -8,6 +8,7 @@ use rustc_hash::FxHashMap;
 mod adopting;
 mod aligning;
 mod deciding;
+mod folding;
 mod inputs;
 mod opening;
 mod random;

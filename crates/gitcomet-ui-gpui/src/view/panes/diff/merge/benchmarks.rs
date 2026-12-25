@@ -53,6 +53,7 @@ impl MergeToolFixture {
                 auto_advance: true,
                 base_pane: false,
                 layout: Some(MergeLayout::Columns),
+                collapse_unchanged: false,
             };
             view.show_as(display, cx);
             view
@@ -133,6 +134,22 @@ impl MergeToolFixture {
             } else {
                 top >= scroll.max_offset().y
             }
+        });
+    }
+
+    /// Hide the lines that no side changed, or show them.
+    pub fn collapse_unchanged(&mut self, collapse_unchanged: bool) {
+        self.frame(|view, _, app| {
+            view.update(app, |view, cx| {
+                let display = view.display.expect("a merge on screen");
+                view.show_as(
+                    MergeDisplay {
+                        collapse_unchanged,
+                        ..display
+                    },
+                    cx,
+                );
+            });
         });
     }
 

@@ -7,7 +7,7 @@ type Step = fn(&mut MergeToolFixture);
 pub(crate) fn bench_merge_tool(c: &mut Criterion) {
     let large_lines = env_usize("GITCOMET_BENCH_MERGE_LINES", 55_000);
     let large_changes = env_usize("GITCOMET_BENCH_MERGE_CHANGES", 1_000);
-    let steps: [(&str, Step); 7] = [
+    let steps: [(&str, Step); 8] = [
         ("open", |fixture| {
             std::hint::black_box(fixture.open());
         }),
@@ -15,6 +15,11 @@ pub(crate) fn bench_merge_tool(c: &mut Criterion) {
         ("scroll", MergeToolFixture::scroll),
         ("decide", MergeToolFixture::decide),
         ("type", MergeToolFixture::type_letter),
+        ("fold", |fixture| {
+            for collapse in [true, false] {
+                fixture.collapse_unchanged(collapse);
+            }
+        }),
         ("search", |fixture| {
             std::hint::black_box(fixture.search("changed_"));
         }),

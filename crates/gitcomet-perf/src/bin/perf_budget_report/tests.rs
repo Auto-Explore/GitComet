@@ -478,7 +478,9 @@ fn perf_budgets_include_merge_tool_targets() {
         .iter()
         .map(|spec| spec.label)
         .collect::<Vec<_>>();
-    for step in ["open", "show", "scroll", "decide", "type", "search", "save"] {
+    for step in [
+        "open", "show", "scroll", "decide", "type", "fold", "search", "save",
+    ] {
         for size in ["small", "large"] {
             let label = format!("merge_tool/{step}/{size}");
             assert!(labels.contains(&label.as_str()), "{label}");

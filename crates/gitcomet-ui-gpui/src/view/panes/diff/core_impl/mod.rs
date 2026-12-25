@@ -1023,6 +1023,7 @@ impl DiffRenderer {
             MergeSetting::ShowLineNumbers(on) => next.show_line_numbers = on,
             MergeSetting::ShowBase(on) => next.show_base = on,
             MergeSetting::Layout(layout) => next.layout = layout,
+            MergeSetting::CollapseUnchanged(on) => next.collapse_unchanged = on,
         }
         if std::mem::replace(&mut self.merge_tool, next) == next {
             return;

@@ -1,6 +1,7 @@
 //! What is drawn behind the texts: the rows of every change, the line numbers,
 //! and the connectors between the panes.
 
+use super::folds::fold_background;
 use super::layout::PaneRow;
 use super::tones::Tone;
 use super::{MergeView, Pane};
@@ -40,7 +41,8 @@ struct Band {
     /// Its top and its bottom on the left, and on the right.
     from: (Pixels, Pixels),
     to: (Pixels, Pixels),
-    tone: Tone,
+    /// What kind of change it is, or `None` for the row of a fold.
+    tone: Option<Tone>,
     mark: Mark,
     /// Whether it has a line of its own above and below. Two changes that
     /// touch share one.
@@ -49,6 +51,20 @@ struct Band {
 }
 
 impl Band {
+    /// A fold across a pane, or from one pane to the next.
+    fn fold(across: Range<Pixels>, from: &Range<Pixels>, to: &Range<Pixels>) -> Self {
+        Self {
+            left: across.start,
+            right: across.end,
+            from: (from.start, from.end),
+            to: (to.start, to.end),
+            tone: None,
+            mark: Mark::Open,
+            has_line_above: false,
+            has_line_below: false,
+        }
+    }
+
     fn is_level(&self) -> bool {
         self.from == self.to
     }
@@ -94,15 +110,9 @@ impl Numbers {
         }
         let font = gpui::font(self.font_family.clone());
         let font_size = crate::appearance::editor_size(window, cx);
-        let mut above = None;
         let mut shaped = Vec::new();
-        for line in lines.line_at(view.start)..count.min(lines.line_at(view.end) + 1) {
+        for line in lines.lines_in(view).take_while(|&line| line < count) {
             let top = lines.line_top(line);
-            // The lines of a fold are all where the fold is.
-            if above == Some(top) || lines.line_bottom(line) == top {
-                continue;
-            }
-            above = Some(top);
             let text: SharedString = (first + line + 1).to_string().into();
             let run = TextRun {
                 len: text.len(),
@@ -262,7 +272,7 @@ impl MergeView {
                             right,
                             from: rows,
                             to: rows,
-                            tone,
+                            tone: Some(tone),
                             mark,
                             has_line_above: true,
                             has_line_below: true,
@@ -275,6 +285,11 @@ impl MergeView {
                     backdrop
                         .selection
                         .push(Bounds::new(point(left, top), size(SELECTION_WIDTH, height)));
+                }
+            }
+            for fold in self.placement.folds_in(pane, &self.text_in_view(pane)) {
+                if let Some(rows) = self.fold_in_window(pane, fold) {
+                    backdrop.bands.push(Band::fold(left..right, &rows, &rows));
                 }
             }
             if let Some(lines) = self.placement.lines(pane) {
@@ -333,13 +348,26 @@ impl MergeView {
                     right: end,
                     from,
                     to,
-                    tone,
+                    tone: Some(tone),
                     mark,
                     has_line_above: true,
                     has_line_below: true,
                 },
             );
         }
+        let in_left = self.placement.folds_in(left, &self.text_in_view(left));
+        let in_right = self.placement.folds_in(right, &self.text_in_view(right));
+        for fold in in_left.start.min(in_right.start)..in_left.end.max(in_right.end) {
+            let rows = |pane| self.fold_in_window(pane, fold);
+            if let (Some(from), Some(to)) = (rows(left), rows(right)) {
+                backdrop.bands.push(Band::fold(start..end, &from, &to));
+            }
+        }
+    }
+
+    fn fold_in_window(&self, pane: Pane, fold: usize) -> Option<Range<Pixels>> {
+        let span = self.placement.fold(pane, fold)?;
+        Some(self.window_y(pane, span.start)..self.window_y(pane, span.end))
     }
 
     /// Draw everything that belongs behind the texts.
@@ -428,20 +456,25 @@ pub(super) fn result_background(theme: AppTheme) -> Rgba {
 }
 
 fn paint_band(band: &Band, theme: AppTheme, window: &mut Window) {
+    let Some(tone) = band.tone else {
+        paint_filling(band, fold_background(theme), window);
+        return;
+    };
     if band.mark == Mark::Open {
-        paint_filling(band, band.tone.row(theme), window);
+        paint_filling(band, tone.row(theme), window);
     }
+    let color = tone.line(theme);
     // The lines are inside the rows, so that those of two changes with a line
     // between them never touch.
     if band.has_line_above {
-        paint_line(band, band.from.0, band.to.0, theme, window);
+        paint_line(band, band.from.0, band.to.0, color, window);
     }
     if band.has_line_below && !band.is_empty() {
         paint_line(
             band,
             (band.from.1 - LINE_WIDTH).max(band.from.0),
             (band.to.1 - LINE_WIDTH).max(band.to.0),
-            theme,
+            color,
             window,
         );
     }
@@ -482,8 +515,7 @@ fn paint_filling(band: &Band, color: Rgba, window: &mut Window) {
 
 /// Draw the line whose top is at `start` on the left and at `end` on the
 /// right.
-fn paint_line(band: &Band, start: Pixels, end: Pixels, theme: AppTheme, window: &mut Window) {
-    let color = band.tone.line(theme);
+fn paint_line(band: &Band, start: Pixels, end: Pixels, color: Rgba, window: &mut Window) {
     if start == end {
         let bounds = Bounds::from_corners(
             point(band.left, start),

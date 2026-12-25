@@ -41,6 +41,8 @@ impl RowGap {
 /// A gap with what the gaps above it hide and add.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PlacedGap {
+    /// Which one it is of those the host passed.
+    index: usize,
     gap: RowGap,
     hidden_before: usize,
     height_before: Pixels,
@@ -54,14 +56,18 @@ impl RowGaps {
     /// Keeps the gaps that fit a text of `line_count` lines and do not
     /// overlap an earlier one.
     pub(super) fn new(gaps: impl IntoIterator<Item = RowGap>, line_count: usize) -> Self {
+        Self::place(gaps.into_iter().enumerate(), line_count)
+    }
+
+    fn place(gaps: impl Iterator<Item = (usize, RowGap)>, line_count: usize) -> Self {
         let (mut next_line, mut hidden_before, mut height_before) = (0, 0, Pixels::ZERO);
         let placed = gaps
-            .into_iter()
-            .filter_map(|gap| {
+            .filter_map(|(index, gap)| {
                 if gap.line < next_line || gap.end() > line_count {
                     return None;
                 }
                 let placed = PlacedGap {
+                    index,
                     gap: RowGap {
                         height: gap.height.max(Pixels::ZERO),
                         ..gap
@@ -86,6 +92,18 @@ impl RowGaps {
         self.0.iter().map(|placed| placed.gap)
     }
 
+    /// The gap that the host passed as number `index`, unless it did not fit
+    /// or an edit removed it.
+    pub(super) fn get(&self, index: usize) -> Option<RowGap> {
+        Some(self.0[self.position(index)?].gap)
+    }
+
+    fn position(&self, index: usize) -> Option<usize> {
+        self.0
+            .binary_search_by_key(&index, |placed| placed.index)
+            .ok()
+    }
+
     /// The gaps after an edit replaced lines `old` by `new`: those below move
     /// with their lines. A gap inside the edit goes, since its lines did.
     pub(super) fn after_edit(
@@ -94,22 +112,20 @@ impl RowGaps {
         new: &Range<usize>,
         line_count: usize,
     ) -> Self {
-        if self.is_empty() || old.len() == new.len() {
+        let above = self
+            .0
+            .partition_point(|placed| placed.gap.end() <= old.start);
+        let (above, others) = self.0.split_at(above);
+        let inside = others.partition_point(|placed| placed.gap.line < old.end);
+        if inside == 0 && old.len() == new.len() {
             return self.clone();
         }
-        let moved = self.iter().filter_map(|gap| {
-            if gap.end() <= old.start || (gap.hidden == 0 && gap.line <= old.start) {
-                Some(gap)
-            } else if gap.line >= old.end {
-                Some(RowGap {
-                    line: gap.line - old.end + new.end,
-                    ..gap
-                })
-            } else {
-                None
-            }
+        let kept = above.iter().map(|placed| (placed.index, placed.gap));
+        let moved = others[inside..].iter().map(|placed| {
+            let line = placed.gap.line - old.end + new.end;
+            (placed.index, RowGap { line, ..placed.gap })
         });
-        Self::new(moved, line_count)
+        Self::place(kept.chain(moved), line_count)
     }
 
     /// The last gap starting at or above `line`.
@@ -358,36 +374,40 @@ impl LineGeometry {
     /// Where the gap `index`, as passed to
     /// [`set_row_gaps`](super::TextInput::set_row_gaps), keeps its space.
     pub fn gap_span(&self, index: usize) -> Option<Range<Pixels>> {
-        let placed = self.gaps.0.get(index)?;
+        Some(self.placed_span(self.gaps.position(index)?))
+    }
+
+    /// Where the gap at `position` among those that are placed is.
+    fn placed_span(&self, position: usize) -> Range<Pixels> {
+        let placed = &self.gaps.0[position];
         let top = match &self.wrapped {
             None => self.plain_gap_top(placed),
             Some(_) if placed.gap.hidden > 0 => self.line_top(placed.gap.line),
             Some(_) if placed.gap.line < self.line_count => {
                 // The line sits below every space above it, or in a fold that
                 // starts below them.
-                let spaces = self.gaps.0[index..]
+                let spaces = self.gaps.0[position..]
                     .iter()
                     .take_while(|other| other.gap.line == placed.gap.line && other.gap.hidden == 0);
                 self.line_top(placed.gap.line) - total_height(spaces)
             }
             Some(_) => {
-                let spaces = self.gaps.0[..index]
+                let spaces = self.gaps.0[..position]
                     .iter()
                     .rev()
                     .take_while(|other| other.gap.line == placed.gap.line);
                 self.text_bottom() + total_height(spaces)
             }
         };
-        Some(top..top + placed.gap.height)
+        top..top + placed.gap.height
     }
 
     /// `y` moved out of any gap it is in, down or up past the gap.
     pub(super) fn skip_gaps(&self, mut y: Pixels, down: bool) -> Pixels {
         let gaps = 0..self.gaps.0.len();
-        let mut skip = |index: usize| {
-            if let Some(span) = self.gap_span(index)
-                && span.contains(&y)
-            {
+        let mut skip = |position: usize| {
+            let span = self.placed_span(position);
+            if span.contains(&y) {
                 let height = span.end - span.start;
                 y += if down { height } else { -height };
             }
@@ -409,6 +429,12 @@ impl LineGeometry {
             .rev()
             .take_while(|placed| placed.gap.line >= self.line_count);
         self.text_bottom() + total_height(below)
+    }
+
+    /// The shown lines in `view`, and perhaps one below it.
+    pub fn lines_in(&self, view: &Range<Pixels>) -> impl Iterator<Item = usize> {
+        let runs = self.lines_between(view.start, view.end, 0);
+        runs.0.into_iter().flatten()
     }
 
     /// The shown lines from `top` to `bottom`, with `guard` rows either side.

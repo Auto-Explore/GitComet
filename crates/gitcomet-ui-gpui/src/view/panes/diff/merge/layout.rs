@@ -154,8 +154,18 @@ impl MergeView {
 
     /// Other panes are on screen now, or the same ones with another height.
     pub(super) fn panes_rearranged(&mut self, cx: &mut Context<Self>) {
+        self.keep_place();
+        // Every card follows the setting again.
+        self.toggled_bases.clear();
+        // Nobody may have seen the colours of the base yet.
+        self.sync_syntax(Pane::Base, None, cx);
+        self.lines_moved(cx);
+    }
+
+    /// Show the same place of the file again, once everything is placed anew:
+    /// the change that people are at if it is in view, and else the first line.
+    pub(super) fn keep_place(&mut self) {
         let view = self.text_in_view(Pane::Result);
-        // Keep the change in view that people are at, and else the first line.
         let at = self.selected.filter(|&change| {
             let span = self.placement.change(Pane::Result, change);
             span.is_some_and(|span| view.contains(&span.start))
@@ -168,11 +178,6 @@ impl MergeView {
                 below_top: lines.line_top(line) - view.start,
             }
         });
-        // Every card follows the setting again.
-        self.toggled_bases.clear();
-        // Nobody may have seen the colours of the base yet.
-        self.sync_syntax(Pane::Base, None, cx);
-        self.lines_moved(cx);
     }
 
     /// The panes on screen, from the top row to the bottom one.

@@ -14,6 +14,7 @@ mod aligning;
 mod base;
 mod cards;
 mod deciding;
+mod folding;
 mod highlighting;
 mod layout;
 mod outline;
@@ -98,6 +99,7 @@ impl<'a> Merging<'a> {
                     auto_advance: true,
                     base_pane: false,
                     layout: Some(MergeLayout::Columns),
+                    collapse_unchanged: false,
                 },
                 cx,
             );

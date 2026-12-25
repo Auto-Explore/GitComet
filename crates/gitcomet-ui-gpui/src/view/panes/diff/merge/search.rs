@@ -306,6 +306,10 @@ impl MergeView {
         };
         let MergeMatch { pane, bytes, .. } = found;
         let card = found.change.filter(|&index| self.is_card(index));
+        if card.is_none() {
+            let text = self.input(pane).read(cx).text_snapshot();
+            self.unfold_line(pane, text.row_for_offset(bytes.start), cx);
+        }
         let (input, bytes) = match card.zip(pane.input()) {
             Some((index, text)) => {
                 self.selected = Some(index);

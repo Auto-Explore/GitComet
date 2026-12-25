@@ -64,8 +64,9 @@ impl TextInput {
     /// Hides lines behind folds and keeps space free between lines, for a
     /// multiline input whose host draws there. In line order, without overlaps.
     ///
-    /// They belong to the current text: an edit moves them with their lines and
-    /// [`set_text`](Self::set_text) drops them, until the host sets them again.
+    /// They belong to the current text, until the host sets them again: an edit
+    /// moves those below it and drops those over lines that it changes, and
+    /// [`set_text`](Self::set_text) drops them all.
     pub fn set_row_gaps(&mut self, gaps: Vec<RowGap>, cx: &mut Context<Self>) {
         let gaps = RowGaps::new(gaps, self.content.snapshot().line_count());
         if self.row_gaps == gaps {
@@ -75,6 +76,12 @@ impl TextInput {
         self.leave_folds();
         self.wrap.invalidate_geometry();
         cx.notify();
+    }
+
+    /// The gap `index` of those passed to [`set_row_gaps`](Self::set_row_gaps),
+    /// where the edits since then moved it. `None` once an edit dropped it.
+    pub fn row_gap(&self, index: usize) -> Option<RowGap> {
+        self.row_gaps.get(index)
     }
 
     /// Where the lines of the current text sit. Wrapped text is placed by the

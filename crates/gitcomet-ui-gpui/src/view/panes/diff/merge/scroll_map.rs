@@ -6,6 +6,7 @@
 //! Where the view stands in that measure says where every pane is scrolled to,
 //! whichever of them the user scrolls.
 
+use gpui::{Pixels, px};
 use std::ops::Range;
 
 /// How many panes a merge can show: Local, Result, Remote and Base.
@@ -34,6 +35,12 @@ const RESTING: f64 = 4.0 * ROUNDING;
 pub(super) struct ChangeSpan {
     pub(super) top: PerPane,
     pub(super) bottom: PerPane,
+}
+
+impl ChangeSpan {
+    pub(super) fn in_pane(&self, pane: usize) -> Range<Pixels> {
+        px(self.top[pane] as f32)..px(self.bottom[pane] as f32)
+    }
 }
 
 /// One place in the file: in the shared measure and in every pane.

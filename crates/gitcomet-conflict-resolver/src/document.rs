@@ -13,6 +13,7 @@ mod align;
 mod build;
 mod decide;
 mod edit;
+mod folds;
 mod inputs;
 mod output;
 mod recompare;
@@ -21,6 +22,7 @@ mod simple;
 
 pub use align::MarkedLines;
 pub use decide::{MergeAction, MergeEdit};
+pub use folds::{Fold, FoldEdge, Folds};
 pub use inputs::{InputText, MergeInputs};
 pub use output::{MarkerStyle, has_conflict_markers};
 pub use simple::{SimpleMerges, SimpleRule};
@@ -546,6 +548,20 @@ impl MergeDocument {
             own.start < lines.end || (own.start == lines.end && own.is_empty())
         });
         first..first + count
+    }
+
+    /// The lines of an input that no side changed, between the change `below`
+    /// them and the one above. Those after the last change are below all of
+    /// them.
+    pub fn unchanged_lines(&self, input: MergeInput, below: usize) -> Range<usize> {
+        let changes = &self.state.changes;
+        let above = below.checked_sub(1).and_then(|above| changes.get(above));
+        let start = above.map_or(0, |change| change.lines(input).end);
+        let end = match changes.get(below) {
+            Some(change) => change.lines(input).start,
+            None => self.inputs.text(input).map_or(0, InputText::line_count),
+        };
+        start..end.max(start)
     }
 
     pub fn conflict_count(&self) -> usize {

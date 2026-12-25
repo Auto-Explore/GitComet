@@ -402,9 +402,13 @@ impl TextInput {
         let content = self.content.snapshot();
         let old_lines = Self::affected_lines(previous, old);
         let new_lines = Self::affected_lines(&content, new);
-        self.row_gaps = self
+        let gaps = self
             .row_gaps
             .after_edit(&old_lines, &new_lines, content.line_count());
+        if self.row_gaps != gaps {
+            self.row_gaps = gaps;
+            self.wrap.invalidate_geometry();
+        }
         self.mark_wrap_dirty_from_edit(old_lines.clone(), new_lines.clone());
         self.update_content_width_cache(&content, old_lines, new_lines);
     }

@@ -296,6 +296,121 @@ fn check_changes(document: &MergeDocument, seed: u64) {
     }
 }
 
+/// A merge with longer unchanged parts between its changes.
+fn long_merge(rng: &mut Rng) -> Editing {
+    let mut texts = [String::new(), String::new(), String::new()];
+    for _ in 0..1 + rng.below(3) {
+        let base = rng.text();
+        let (local, remote) = (rng.changed(&base), rng.changed(&base));
+        let lines: String = (0..rng.below(30)).map(|_| rng.line() + "\n").collect();
+        for (text, own) in texts.iter_mut().zip([base, local, remote]) {
+            text.push_str(&own);
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&lines);
+        }
+    }
+    let [base, local, remote] = texts;
+    let base = (!rng.one_in(5)).then_some(base);
+    Editing::with_base(base.as_deref(), &local, &remote)
+}
+
+/// Where an editor would move a line when `old` lines of its text become `new`
+/// ones, unless the line is among them.
+fn moved(line: usize, old: &Range<usize>, new: &Range<usize>) -> Option<usize> {
+    if line < old.start {
+        Some(line)
+    } else {
+        (line >= old.end).then(|| line - old.end + new.end)
+    }
+}
+
+#[test]
+fn folds_hide_the_same_unchanged_lines_everywhere() {
+    let mut found = 0;
+    for seed in 0..2_000 {
+        let mut rng = Rng::new(seed);
+        let mut editing = long_merge(&mut rng);
+        let mut folds = Folds::default();
+        // Where the lines of every fold went, if they are untouched.
+        let mut places: Vec<Option<usize>> = Vec::new();
+        for _ in 0..8 {
+            let lines = |document: &MergeDocument, result: &Rope| {
+                let own = document.all_result_lines(result);
+                (own, lines_of(0..result.len(), result).end)
+            };
+            let (own, end) = lines(&editing.document, &editing.result);
+            folds.update(&editing.document, &editing.result, &own, |index| {
+                places.get(index).copied().flatten()
+            });
+            let document = &editing.document;
+            let mut above = 0;
+            for fold in folds.iter() {
+                let lines = fold.lines(document, None);
+                assert!(lines.start >= above && lines.end <= end, "seed {seed}");
+                above = lines.end;
+                let next = fold.changes_above();
+                let is_beside =
+                    |index: usize| own.get(index).is_none_or(|own| lines.end + 3 <= own.start);
+                assert!(is_beside(next), "seed {seed}");
+                assert!(
+                    next == 0 || own[next - 1].end + 3 <= lines.start,
+                    "seed {seed}"
+                );
+                let hidden = |text: &str, lines: Range<usize>| {
+                    let lines = text.lines().skip(lines.start).take(lines.len());
+                    lines.map(str::to_string).collect::<Vec<_>>()
+                };
+                let expected = hidden(&editing.text(), lines);
+                assert_eq!(expected.len(), fold.len(), "seed {seed}");
+                for input in MergeInput::ALL {
+                    if let Some(text) = document.inputs().text(input) {
+                        let own = hidden(text.text(), fold.lines(document, Some(input)));
+                        assert_eq!(own, expected, "seed {seed}");
+                    }
+                }
+                found += 1;
+            }
+
+            let first = |fold: &Fold| fold.lines(&editing.document, None);
+            let before: Vec<_> = folds.iter().map(first).collect();
+            places = before.iter().map(|lines| Some(lines.start)).collect();
+            if rng.one_in(3) && !folds.is_empty() {
+                let index = rng.below(folds.len());
+                match rng.below(3) {
+                    0 => folds.open(index),
+                    1 => folds.open_edge(index, FoldEdge::Top),
+                    _ => {
+                        let line = before[index].start + rng.below(before[index].len());
+                        assert!(folds.open_line(&editing.document, None, line));
+                    }
+                }
+            } else if rng.one_in(2) && !editing.document.changes().is_empty() {
+                let index = rng.below(editing.document.changes().len());
+                let action = rng.action();
+                editing.act(index, action);
+                places.clear();
+            } else {
+                let row = rng.below(editing.result.line_count() as usize);
+                let at = editing.result.line_range(row as u32).end;
+                let typed = ["typed", "\n", "typed\n"][rng.below(3)];
+                editing.type_at(at..at, typed);
+                let old = row..row + 1;
+                let new = old.start..old.end + typed.matches('\n').count();
+                places = before
+                    .iter()
+                    .map(|lines| {
+                        let is_untouched = !lines.contains(&old.start);
+                        moved(lines.start, &old, &new).filter(|_| is_untouched)
+                    })
+                    .collect();
+            }
+        }
+    }
+    assert!(found > 10_000, "{found} folds");
+}
+
 #[test]
 fn split_and_joined_changes_fit_their_text() {
     for seed in 0..4_000 {

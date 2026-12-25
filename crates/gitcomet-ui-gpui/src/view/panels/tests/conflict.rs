@@ -213,6 +213,10 @@ impl<'a> Opened<'a> {
         self.draw();
     }
 
+    fn is_shown(&mut self, selector: &'static str) -> bool {
+        self.cx.debug_bounds(selector).is_some()
+    }
+
     fn click(&mut self, selector: &'static str) {
         let at = self
             .cx

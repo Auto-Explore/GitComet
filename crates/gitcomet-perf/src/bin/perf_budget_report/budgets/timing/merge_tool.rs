@@ -57,6 +57,17 @@ pub(crate) const PERF_BUDGETS: &[PerfBudgetSpec] = &[
         estimate_path: "merge_tool/type/large/new/estimates.json",
         threshold_ns: 80.0 * NANOS_PER_MILLISECOND,
     },
+    // Two frames: the unchanged lines are folded and shown again.
+    PerfBudgetSpec {
+        label: "merge_tool/fold/small",
+        estimate_path: "merge_tool/fold/small/new/estimates.json",
+        threshold_ns: 40.0 * NANOS_PER_MILLISECOND,
+    },
+    PerfBudgetSpec {
+        label: "merge_tool/fold/large",
+        estimate_path: "merge_tool/fold/large/new/estimates.json",
+        threshold_ns: 80.0 * NANOS_PER_MILLISECOND,
+    },
     // All three texts, on a worker thread.
     PerfBudgetSpec {
         label: "merge_tool/search/small",

@@ -151,6 +151,7 @@ pub(in crate::view) enum MergeSetting {
     ShowBase(bool),
     /// `None` arranges the texts as the window allows.
     Layout(Option<MergeLayout>),
+    CollapseUnchanged(bool),
 }
 
 impl MergeSetting {
@@ -164,6 +165,7 @@ impl MergeSetting {
                 let key = v.map_or("fit", MergeLayout::key);
                 patch.mergetool_layout = Some(key.to_string());
             }
+            Self::CollapseUnchanged(v) => patch.mergetool_collapse_unchanged = Some(v),
         }
         patch
     }

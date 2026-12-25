@@ -47,10 +47,6 @@ impl Opened<'_> {
             input.read(cx).text().to_string()
         })
     }
-
-    fn is_shown(&mut self, selector: &'static str) -> bool {
-        self.cx.debug_bounds(selector).is_some()
-    }
 }
 
 #[gpui::test]

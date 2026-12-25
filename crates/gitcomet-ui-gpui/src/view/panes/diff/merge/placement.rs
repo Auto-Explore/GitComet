@@ -23,12 +23,21 @@ pub(super) struct Placement {
     key: Option<PlacementKey>,
     lines: [Option<LineGeometry>; PANES],
     changes: Vec<ChangeSpan>,
+    folds: Vec<ChangeSpan>,
     /// The change of the result that has a card below it, and how high that is
     /// with the space around it.
     card: Option<(usize, Pixels)>,
     map: ScrollMap,
     viewport: PerPane,
     positions: ScrollPositions,
+}
+
+fn spans_in(spans: &[ChangeSpan], pane: Pane, view: &Range<Pixels>) -> Range<usize> {
+    let pane = pane.index();
+    let (top, bottom) = (f64::from(view.start), f64::from(view.end));
+    let first = spans.partition_point(|span| span.bottom[pane] < top);
+    let count = spans[first..].partition_point(|span| span.top[pane] <= bottom);
+    first..first + count
 }
 
 impl Placement {
@@ -56,9 +65,12 @@ impl Placement {
 
     /// Where a change is in a pane, with the card below it.
     pub(super) fn change(&self, pane: Pane, index: usize) -> Option<Range<Pixels>> {
-        let span = self.changes.get(index)?;
-        let pane = pane.index();
-        Some(px(span.top[pane] as f32)..px(span.bottom[pane] as f32))
+        Some(self.changes.get(index)?.in_pane(pane.index()))
+    }
+
+    /// Where a fold is in a pane.
+    pub(super) fn fold(&self, pane: Pane, index: usize) -> Option<Range<Pixels>> {
+        Some(self.folds.get(index)?.in_pane(pane.index()))
     }
 
     /// Where the rows of a change are in a pane.
@@ -73,13 +85,12 @@ impl Placement {
 
     /// The changes with a part inside `view` of a pane, or on its edge.
     pub(super) fn changes_in(&self, pane: Pane, view: &Range<Pixels>) -> Range<usize> {
-        let pane = pane.index();
-        let (top, bottom) = (f64::from(view.start), f64::from(view.end));
-        let first = self
-            .changes
-            .partition_point(|change| change.bottom[pane] < top);
-        let count = self.changes[first..].partition_point(|change| change.top[pane] <= bottom);
-        first..first + count
+        spans_in(&self.changes, pane, view)
+    }
+
+    /// The folds with a part inside `view` of a pane, or on its edge.
+    pub(super) fn folds_in(&self, pane: Pane, view: &Range<Pixels>) -> Range<usize> {
+        spans_in(&self.folds, pane, view)
     }
 
     /// The change at height `y` of a pane. One without lines there counts for
@@ -162,6 +173,20 @@ impl MergeView {
                 }
             }
         }
+        let place_fold = |index| {
+            let mut fold = ChangeSpan::default();
+            for pane in Pane::ALL {
+                if let Some(lines) = &lines[pane.index()]
+                    && let Some(gap) = self.fold_gap(pane, index)
+                    && let Some(span) = lines.gap_span(gap)
+                {
+                    fold.top[pane.index()] = f64::from(span.start);
+                    fold.bottom[pane.index()] = f64::from(span.end);
+                }
+            }
+            fold
+        };
+        let folds = (0..self.folds.len()).map(place_fold).collect();
         let map = ScrollMap::new(&changes, end, shown, f64::from(line_height));
         let result = &self.panes[Pane::Result.index()];
         let card = self.base_card.as_ref().and_then(|card| {
@@ -173,6 +198,7 @@ impl MergeView {
             key: Some(key),
             lines,
             changes,
+            folds,
             card,
             map,
             ..Placement::default()
