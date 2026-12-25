@@ -3,6 +3,7 @@
 use super::layout::{MergeLayout, PaneRow};
 use super::paint::Numbers;
 use super::{MergeView, Pane};
+use crate::kit::click::PointerClickExt as _;
 use crate::kit::{MINIMAP_COLUMN_WIDTH_PX, TextInput};
 use crate::theme::AppTheme;
 use crate::ui_scale::UiScale;
@@ -49,11 +50,12 @@ impl MergeView {
         }
     }
 
-    fn pane(&self, pane: Pane, numbers_width: Pixels, cx: &mut Context<Self>) -> Div {
+    fn pane(&self, pane: Pane, numbers_width: Pixels, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = self.theme;
         let scroll = &self.panes[pane.index()].scroll;
         let strip = Scrollbar::gutter();
         div()
+            .id(("merge_pane", pane.index()))
             .debug_selector(move || pane.id().into())
             .relative()
             .flex_1()
@@ -62,9 +64,15 @@ impl MergeView {
             .pl(numbers_width)
             .pb(strip)
             // The editor keeps the press for itself, so look at it before.
-            .capture_any_mouse_down(cx.listener(move |this, event, window, cx| {
-                this.pane_pressed(pane, event, window, cx);
+            .capture_any_mouse_down(cx.listener(move |this, event, _, cx| {
+                this.pane_pressed(pane, event, cx);
             }))
+            .on_pointer_click(
+                MouseButton::Right,
+                cx.listener(move |this, event, window, cx| {
+                    this.pane_right_clicked(pane, event, window, cx);
+                }),
+            )
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                 this.pane_hovered(pane, event.position, cx);
             }))
@@ -309,5 +317,6 @@ impl Render for MergeView {
                     .map(|row| self.header(row, map_width(cx), cx)),
             )
             .child(self.body(cx))
+            .children(self.aligning_strip(cx))
     }
 }

@@ -6,6 +6,7 @@
 //! saving the file, drafts and menus stay with the
 //! [`DiffRenderer`](super::DiffRenderer) that shows it.
 
+mod align;
 mod base;
 #[cfg(feature = "benchmarks")]
 mod benchmarks;
@@ -22,10 +23,12 @@ mod outline;
 mod paint;
 mod pane;
 mod placement;
+mod regroup;
 mod render;
 mod scroll_map;
 mod scrolling;
 mod search;
+mod selection;
 mod simple;
 mod syntax;
 #[cfg(test)]
@@ -41,13 +44,13 @@ use crate::view::conflict_resolver::document::{
     MarkerStyle, MergeDocument, MergeInput, MergeSide, MergeState, has_conflict_markers,
 };
 use crate::view::rows::DiffSyntaxLanguage;
+use align::Aligning;
 use base::BaseCard;
 pub(in crate::view) use base::NO_BASE;
 #[cfg(feature = "benchmarks")]
 pub use benchmarks::{MergeToolFixture, MergeToolMetrics};
 use cards::CardSizes;
 use excerpt::Excerpt;
-use gitcomet_core::text_utils::common_affix_len;
 use gpui::{
     AnyWindowHandle, App, Context, Entity, EventEmitter, FocusHandle, Pixels, Point, SharedString,
     Subscription, Window,
@@ -171,6 +174,8 @@ pub(in crate::view) struct MergeView {
     left_focus: Vec<FocusHandle>,
     /// The conflicts that need no choice between the sides.
     simple: Simple,
+    /// Lines that are being put beside others by hand.
+    aligning: Option<Aligning>,
     scrolling: Scrolling,
     search: search::ShownSearch,
     placement: Placement,
@@ -216,6 +221,7 @@ impl MergeView {
             excerpts: FxHashMap::default(),
             left_focus: Vec::new(),
             simple: Simple::default(),
+            aligning: None,
             scrolling: Scrolling::default(),
             search: Default::default(),
             placement: Placement::default(),
@@ -337,28 +343,8 @@ impl MergeView {
             // The undo steps are about other texts.
             return self.replace(document, result, self.language, cx);
         }
-        self.document = Some(document);
-        self.find_simple(cx);
-        let edited = self.input(Pane::Result).clone().update(cx, |input, cx| {
-            let text = input.text().to_string();
-            let (mut prefix, mut suffix) = common_affix_len(text.as_bytes(), result.as_bytes());
-            while !text.is_char_boundary(prefix) {
-                prefix -= 1;
-            }
-            while !text.is_char_boundary(text.len() - suffix) {
-                suffix -= 1;
-            }
-            let replaced = prefix..text.len() - suffix;
-            let inserted = &result[prefix..result.len() - suffix];
-            if replaced.is_empty() && inserted.is_empty() {
-                input.record_undo_step();
-            } else {
-                input.replace_utf8_range_preserving_view(replaced, inserted, cx);
-            }
-            changes::folded_edits(input)
-        });
-        self.record_state(cx);
-        self.result_changed(edited, cx);
+        self.aligning = None;
+        self.change_into(document, result, cx);
         let first = self
             .document
             .as_ref()
@@ -403,8 +389,8 @@ impl MergeView {
         self.drop_base_card(cx);
         self.toggled_bases.clear();
         let excerpts = std::mem::take(&mut self.excerpts);
-        let focus = |excerpt: Excerpt| excerpt.input.read(cx).focus_handle();
-        self.left_focus.extend(excerpts.into_values().map(focus));
+        self.drop_excerpts(excerpts.into_values(), cx);
+        self.aligning = None;
         self.document = Some(document);
         self.find_simple(cx);
         self.language = language;

@@ -1,12 +1,15 @@
 //! Deciding changes, and keeping the decisions with what is typed and undone
 //! in the result.
 
+use super::base::BaseCard;
 use super::layout::MergeLayout;
 use super::pane::{GapKind, PaneGap};
 use super::syntax::TextEdit;
 use super::{MergeEvent, MergeView, Pane};
 use crate::kit::{RowGap, TextInput, UndoCompanion};
-use crate::view::conflict_resolver::document::{MergeAction, MergeState};
+use crate::view::conflict_resolver::document::{
+    MergeAction, MergeChange, MergeDocument, MergeEdit, MergeState,
+};
 use crate::view::panes::diff::helpers::coalesce_edit_deltas;
 use gpui::{Context, Entity, Window};
 use std::sync::Arc;
@@ -34,8 +37,7 @@ impl MergeView {
         actions: impl IntoIterator<Item = (usize, MergeAction)>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let input = self.input(Pane::Result).clone();
-        let result = input.read(cx).text_snapshot().rope();
+        let result = self.input(Pane::Result).read(cx).text_snapshot().rope();
         let Some(edit) = self
             .document
             .as_mut()
@@ -43,7 +45,13 @@ impl MergeView {
         else {
             return false;
         };
-        let edited = input.update(cx, |input, cx| {
+        self.apply_edit(edit, cx);
+        true
+    }
+
+    /// Put an edit of the document into the result, as one step to undo.
+    pub(super) fn apply_edit(&mut self, edit: MergeEdit, cx: &mut Context<Self>) {
+        let edited = self.input(Pane::Result).clone().update(cx, |input, cx| {
             if edit.is_empty() {
                 // Another decision about the same text is a step of its own.
                 input.record_undo_step();
@@ -54,7 +62,75 @@ impl MergeView {
         });
         self.record_state(cx);
         self.result_changed(edited, cx);
-        true
+    }
+
+    /// Follow the merge when it has other changes now: some were split or
+    /// joined, or lines compared with others. What is about one of `previous`
+    /// goes along to the change in its place.
+    pub(super) fn follow_changes(&mut self, previous: &Arc<[MergeChange]>, cx: &mut Context<Self>) {
+        let Some(document) = &self.document else {
+            return;
+        };
+        if Arc::ptr_eq(previous, document.changes()) {
+            return;
+        }
+        let in_place = |index: usize| {
+            let last = document.changes().len().checked_sub(1)?;
+            Some(document.change_from(previous.get(index)?).min(last))
+        };
+        // Only the same lines have the same texts.
+        let same = |index: usize| {
+            in_place(index).filter(|&new| document.change(new) == previous.get(index))
+        };
+        self.selected = self.selected.and_then(in_place);
+        self.scrolling.reveal = self.scrolling.reveal.and_then(in_place);
+        self.hovered = None;
+        self.toggled_bases = self
+            .toggled_bases
+            .iter()
+            .copied()
+            .filter_map(same)
+            .collect();
+
+        let mut gone = Vec::new();
+        self.base_card = self
+            .base_card
+            .take()
+            .and_then(|card| match same(card.change) {
+                Some(change) => Some(BaseCard { change, ..card }),
+                None => {
+                    gone.extend(card.text);
+                    None
+                }
+            });
+        let excerpts = std::mem::take(&mut self.excerpts);
+        for ((index, input), excerpt) in excerpts {
+            match same(index) {
+                Some(index) => {
+                    self.excerpts.insert((index, input), excerpt);
+                }
+                None => gone.push(excerpt),
+            }
+        }
+        self.drop_excerpts(gone, cx);
+        self.find_simple(cx);
+    }
+
+    /// Show another state of the merge that is open, whose result reads
+    /// `result`, as one step to undo.
+    pub(super) fn change_into(
+        &mut self,
+        document: MergeDocument,
+        result: String,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.input(Pane::Result).read(cx).text_snapshot().rope();
+        let edit = MergeEdit::between(&text, result);
+        let previous = self.document.replace(document);
+        if let Some(previous) = previous {
+            self.follow_changes(previous.changes(), cx);
+        }
+        self.apply_edit(edit, cx);
     }
 
     /// The result's editor moved its caret, was typed in, or undid a step.
@@ -84,8 +160,10 @@ impl MergeView {
         match kept.flatten() {
             // An undo or a redo brought its text's decisions back.
             Some(state) => {
+                let previous = Arc::clone(document.changes());
                 document.restore(MergeState::clone(&state));
                 self.recorded = Some(state);
+                self.follow_changes(&previous, cx);
             }
             None => {
                 if let Some((replaced, inserted)) = &edited {

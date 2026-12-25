@@ -8,7 +8,8 @@ use super::outline::change_name;
 use super::paint::{LINE_WIDTH, Numbers};
 use super::render::map_width;
 use super::tones::Tone;
-use super::{BOTH_EDITS, MergeEvent, MergeView, NO_BASE, Pane};
+use super::{BOTH_EDITS, MergeView, NO_BASE, Pane};
+use crate::kit::click::PointerClickExt as _;
 use crate::ui_scale::UiScale;
 use crate::view::components::{Button, ButtonStyle, Scrollbar};
 use crate::view::conflict_resolver::document::{
@@ -16,10 +17,8 @@ use crate::view::conflict_resolver::document::{
 };
 use crate::view::icons::svg_icon;
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, App, Context, Div, MouseButton, MouseDownEvent, Pixels, Point, Window, div, point,
-    px,
-};
+use gpui::{AnyElement, App, Context, Div, MouseButton, Pixels, Point, Window, div, point, px};
+use rustc_hash::FxHashMap;
 use std::ops::Range;
 
 /// How many lines a card shows of one text. More are scrolled inside it.
@@ -260,19 +259,13 @@ impl MergeView {
         }
     }
 
-    /// Forget the excerpts of changes that are no cards any more. Whoever had
-    /// the keyboard in one goes on in the result.
+    /// Forget the excerpts of changes that are no cards any more.
     pub(super) fn drop_needless_excerpts(&mut self, cx: &App) {
-        let mut excerpts = std::mem::take(&mut self.excerpts);
-        excerpts.retain(|(index, _), excerpt| {
-            let is_needed = self.is_card(*index);
-            if !is_needed {
-                let focus = excerpt.input.read(cx).focus_handle();
-                self.left_focus.push(focus);
-            }
-            is_needed
-        });
-        self.excerpts = excerpts;
+        let excerpts = std::mem::take(&mut self.excerpts).into_iter();
+        let (needed, gone): (FxHashMap<_, _>, FxHashMap<_, _>) =
+            excerpts.partition(|((index, _), _)| self.is_card(*index));
+        self.excerpts = needed;
+        self.drop_excerpts(gone.into_values(), cx);
     }
 
     /// The card of a change, and where it goes in a row of panes that shows the
@@ -325,9 +318,13 @@ impl MergeView {
                     cx.notify();
                 }
             }))
-            .on_any_mouse_down(cx.listener(move |this, event, window, cx| {
-                this.card_pressed(index, event, window, cx);
-            }))
+            .on_any_mouse_down(cx.listener(|this, _, window, cx| this.card_pressed(window, cx)))
+            .on_pointer_click(
+                MouseButton::Right,
+                cx.listener(move |this, event, window, cx| {
+                    this.ask_for_menu(Pane::Result, Some(index), event, window, cx);
+                }),
+            )
             .child(title);
         for input in self.card_texts(index) {
             card = card
@@ -340,22 +337,8 @@ impl MergeView {
     }
 
     /// A press on a card that neither a button nor a text took.
-    pub(super) fn card_pressed(
-        &mut self,
-        index: usize,
-        event: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn card_pressed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_keyboard(window, cx);
-        if event.button == MouseButton::Right {
-            cx.emit(MergeEvent::Menu {
-                pane: Pane::Result,
-                change: Some(index),
-                position: event.position,
-                window: window.window_handle(),
-            });
-        }
         cx.stop_propagation();
     }
 
@@ -412,7 +395,7 @@ impl MergeView {
         change: &MergeChange,
         decision: ChangeDecision,
         numbers: &Numbers,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) -> Div {
         let theme = self.theme;
         let left = text_left(numbers, cx);
@@ -428,7 +411,8 @@ impl MergeView {
             Some(excerpt) => {
                 let id = format!("merge_card_{}_{index}", input_id(input));
                 let column = div().flex_none().w(left);
-                self.excerpt_area(excerpt, id, column, left, scrollbar, numbers)
+                let place = (index, input);
+                self.excerpt_area(place, excerpt, id, column, left, scrollbar, numbers, cx)
             }
             None => div()
                 .flex()

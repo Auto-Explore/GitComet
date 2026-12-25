@@ -7,6 +7,7 @@ use super::paint::{LINE_WIDTH, Numbers, paint_numbers, result_background};
 use super::{MergeView, Pane};
 use crate::clipboard::{CopySource, copy_text};
 use crate::kit::TextInput;
+use crate::kit::click::PointerClickExt as _;
 use crate::ui_scale::UiScale;
 use crate::view::components::{Button, ButtonStyle, Scrollbar};
 use crate::view::conflict_resolver::document::{MergeAction, MergeInput};
@@ -14,8 +15,8 @@ use crate::view::icons::svg_icon;
 use crate::view::tooltip::GitCometTooltipExt as _;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, Pixels, Point, SharedString, Stateful, canvas, div,
-    point, px,
+    AnyElement, App, Context, Div, Entity, MouseButton, Pixels, Point, SharedString, Stateful,
+    canvas, div, point, px,
 };
 use std::ops::Range;
 
@@ -142,11 +143,8 @@ impl MergeView {
 
     /// Forget the card, without placing the lines anew.
     pub(super) fn drop_base_card(&mut self, cx: &App) {
-        if let Some(card) = self.base_card.take()
-            && let Some(input) = card.input()
-        {
-            self.left_focus.push(input.read(cx).focus_handle());
-        }
+        let text = self.base_card.take().and_then(|card| card.text);
+        self.drop_excerpts(text, cx);
     }
 
     /// Forget the card once the result says the same as it, or another card
@@ -274,7 +272,7 @@ impl MergeView {
         let theme = self.theme;
         let scale = UiScale::current(cx);
         let body = match &card.text {
-            Some(text) => self.base_card_text(text, numbers, cx),
+            Some(text) => self.base_card_text(change, text, numbers, cx),
             None => div()
                 .px(scale.px(12.0))
                 .text_color(theme.colors.foreground.secondary)
@@ -297,9 +295,13 @@ impl MergeView {
             .font(crate::font_preferences::current_ui_font(cx))
             .text_size(scale.ui_text(12.0))
             .block_mouse_except_scroll()
-            .on_any_mouse_down(cx.listener(move |this, event, window, cx| {
-                this.card_pressed(change, event, window, cx);
-            }))
+            .on_any_mouse_down(cx.listener(|this, _, window, cx| this.card_pressed(window, cx)))
+            .on_pointer_click(
+                MouseButton::Right,
+                cx.listener(move |this, event, window, cx| {
+                    this.ask_for_menu(Pane::Result, Some(change), event, window, cx);
+                }),
+            )
             .child(self.base_card_header(card, cx))
             .child(body.pt(text_padding(cx)).flex_1().min_h(px(0.0)));
         let origin = point(edges.start, span.start + sizes.margin);
@@ -393,7 +395,13 @@ impl MergeView {
     }
 
     /// The lines of the card with their numbers.
-    fn base_card_text(&self, text: &Excerpt, numbers: &Numbers, cx: &App) -> Div {
+    fn base_card_text(
+        &self,
+        change: usize,
+        text: &Excerpt,
+        numbers: &Numbers,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let line_height = self.line_height(cx);
         let column = {
             let (input, scroll) = (text.input.clone(), text.scroll.clone());
@@ -417,12 +425,14 @@ impl MergeView {
             .h_full()
         };
         self.excerpt_area(
+            (change, MergeInput::Base),
             text,
             "merge_base_card_text".into(),
             column,
             numbers.width,
             Scrollbar::gutter(),
             numbers,
+            cx,
         )
     }
 }

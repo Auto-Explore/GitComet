@@ -1,5 +1,4 @@
 use super::*;
-use std::cell::RefCell;
 
 const BASE: &str = "one\ntwo\nthree\nfour\nfive\n";
 const OURS: &str = "one\nTWO\nthree\nFOUR\nfive\n";
@@ -135,31 +134,15 @@ fn open_conflicts_are_written_with_markers(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_right_click_asks_for_the_menu_of_the_change_there(cx: &mut TestAppContext) {
     let mut merging = Merging::open(cx, BASE, OURS, THEIRS);
-    let asked = Rc::new(RefCell::new(Vec::new()));
-    let _events = merging.cx.update(|_, app| {
-        let asked = asked.clone();
-        app.subscribe(&merging.view, move |_, event, _| {
-            if let MergeEvent::Menu { pane, change, .. } = event {
-                asked.borrow_mut().push((*pane, *change));
-            }
-        })
-    });
-    for (pane, line) in [(Pane::Remote, 3), (Pane::Result, 1), (Pane::Local, 4)] {
+    let asked = merging.asked_for();
+    for (pane, line, change) in [
+        (Pane::Remote, 3, Some(1)),
+        (Pane::Result, 1, Some(0)),
+        (Pane::Local, 4, None),
+    ] {
         let at = merging.line(pane, line);
-        merging
-            .cx
-            .simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
-        merging
-            .cx
-            .simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        merging.right_click(at);
+        assert_eq!(asked.take(), [Asked::Menu(pane, change)]);
     }
-    assert_eq!(
-        *asked.borrow(),
-        [
-            (Pane::Remote, Some(1)),
-            (Pane::Result, Some(0)),
-            (Pane::Local, None)
-        ]
-    );
     assert_eq!(merging.read(|view, _| view.selected()), Some(0));
 }

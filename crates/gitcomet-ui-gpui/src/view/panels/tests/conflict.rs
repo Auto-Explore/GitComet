@@ -6,7 +6,7 @@ use crate::view::conflict_resolver::document::{MergeAction, MergeSide};
 use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
 use gitcomet_core::domain::{DiffArea, FileConflictKind};
 use gitcomet_state::model::{ConflictFileLoadMode, RepoId, RepoState};
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
 use std::path::{Path, PathBuf};
 
 mod base;
@@ -16,6 +16,7 @@ mod loading;
 mod marker_map;
 mod merge_simple;
 mod previews;
+mod regrouping;
 mod searching;
 
 const REPO: RepoId = RepoId(176);
@@ -219,6 +220,13 @@ impl<'a> Opened<'a> {
             .unwrap_or_else(|| panic!("{selector} is not on screen"))
             .center();
         self.cx.simulate_click(at, Modifiers::default());
+        self.draw();
+    }
+
+    fn right_click(&mut self, at: Point<Pixels>) {
+        let (right, none) = (MouseButton::Right, Modifiers::default());
+        self.cx.simulate_mouse_down(at, right, none);
+        self.cx.simulate_mouse_up(at, right, none);
         self.draw();
     }
 

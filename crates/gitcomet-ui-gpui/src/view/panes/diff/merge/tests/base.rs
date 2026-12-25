@@ -2,8 +2,6 @@
 
 use super::super::base::NO_BASE;
 use super::*;
-use std::cell::RefCell;
-use std::rc::Rc;
 
 const SAME: &str = "The result shows the base text already.";
 
@@ -46,21 +44,6 @@ impl Merging<'_> {
         self.cx.simulate_mouse_move(at, None, Modifiers::default());
         self.draw();
     }
-
-    /// What the merge asks for from now on: "hide" or "menu".
-    pub(super) fn asked_for(&mut self) -> Rc<RefCell<Vec<&'static str>>> {
-        let asked = Rc::new(RefCell::new(Vec::new()));
-        self.cx.update(|_, app| {
-            let asked = Rc::clone(&asked);
-            app.subscribe(&self.view, move |_, event, _| match event {
-                MergeEvent::HideBasePane => asked.borrow_mut().push("hide"),
-                MergeEvent::Menu { .. } => asked.borrow_mut().push("menu"),
-                MergeEvent::Changed => {}
-            })
-            .detach();
-        });
-        asked
-    }
 }
 
 #[gpui::test]
@@ -88,7 +71,7 @@ fn the_pane_of_the_base_stands_above_the_others(cx: &mut TestAppContext) {
 
     let asked = merging.asked_for();
     merging.click("merge_base_hide");
-    assert_eq!(*asked.borrow(), ["hide"]);
+    assert_eq!(*asked.borrow(), [Asked::HideBase]);
     merging.show_base_pane(false);
     assert_eq!(merging.bounds("merge_base"), None);
     assert_eq!(merging.find("merge_local"), before);
@@ -366,18 +349,13 @@ fn a_press_on_the_card_is_not_one_on_the_result(cx: &mut TestAppContext) {
     };
     assert!(has_keyboard(&mut merging, true));
 
-    // Its text has a menu of its own.
+    // The menu there is about the base, not about the result below the card.
     let asked = merging.asked_for();
-    for (at, expected) in [
-        (at, Vec::new()),
-        (merging.line(Pane::Result, 15), vec!["menu"]),
-    ] {
-        let (right, none) = (MouseButton::Right, Modifiers::default());
-        merging.cx.simulate_mouse_down(at, right, none);
-        merging.cx.simulate_mouse_up(at, right, none);
-        merging.draw();
-        assert_eq!(*asked.borrow(), expected);
-    }
+    merging.right_click(at);
+    assert_eq!(asked.take(), [Asked::Menu(Pane::Base, Some(1))]);
+    let below = merging.line(Pane::Result, 15);
+    merging.right_click(below);
+    assert!(matches!(asked.take()[..], [Asked::Menu(Pane::Result, _)]));
     merging.cx.simulate_click(at, Modifiers::default());
     merging.draw();
 

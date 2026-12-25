@@ -41,14 +41,17 @@ impl DiffRenderer {
         self.merge_view().filter(|_| !is_hidden)
     }
 
-    /// Close the card with the base of a change. Returns whether one was open.
-    pub(in crate::view::panels::main) fn close_merge_base_card(
+    /// Stop aligning lines, or else close the card with the base of a change.
+    /// Returns whether there was something to leave.
+    pub(in crate::view::panels::main) fn escape_in_merge(
         &self,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        self.merge_on_screen()
-            .cloned()
-            .is_some_and(|view| view.update(cx, |view, cx| view.close_base_card(cx)))
+        self.merge_on_screen().cloned().is_some_and(|view| {
+            view.update(cx, |view, cx| {
+                view.stop_aligning(cx) || view.close_base_card(cx)
+            })
+        })
     }
 
     /// Whether the keyboard writes into the result of the merge on screen.
@@ -75,7 +78,20 @@ impl DiffRenderer {
         }
         let (key, mods) = (keystroke.key.as_str(), keystroke.modifiers);
         if key == "escape" && !mods.modified() {
-            return self.close_merge_base_card(cx);
+            return self.escape_in_merge(cx);
+        }
+        if is_command(mods) && key == "y" {
+            let Some(view) = self.merge_on_screen().cloned() else {
+                return false;
+            };
+            view.update(cx, |view, cx| {
+                if mods.shift {
+                    view.clear_alignments(cx);
+                } else {
+                    view.align(cx);
+                }
+            });
+            return true;
         }
         if is_command(mods) {
             if let Some(action) = action_for_digit(key) {

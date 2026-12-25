@@ -417,7 +417,7 @@ impl DiffRenderer {
         }
 
         if key == "escape" && !mods.control && !mods.alt && !mods.platform && !mods.function {
-            if self.dismiss_diff_search(window, cx) || self.close_merge_base_card(cx) {
+            if self.dismiss_diff_search(window, cx) || self.escape_in_merge(cx) {
                 return true;
             }
             if self.is_inline_submodule_diff_active()

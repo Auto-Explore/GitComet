@@ -1,14 +1,17 @@
 //! Some lines of a text in an editor of their own, to show them away from their
 //! place in the file.
 
-use super::MergeView;
 use super::paint::Numbers;
 use super::pane::editor;
+use super::{MergeView, Pane};
+use crate::kit::click::PointerClickExt as _;
 use crate::kit::{HighlightProvider, HighlightProviderResult, TextInput};
 use crate::view::components::Scrollbar;
-use crate::view::conflict_resolver::document::InputText;
+use crate::view::conflict_resolver::document::{InputText, MergeInput};
 use gpui::prelude::*;
-use gpui::{Context, Div, Entity, Pixels, Point, ScrollHandle, SharedString, div, px};
+use gpui::{
+    App, Context, Div, Entity, MouseButton, Pixels, Point, ScrollHandle, SharedString, div, px,
+};
 use std::ops::Range;
 
 pub(super) struct Excerpt {
@@ -31,11 +34,7 @@ impl Excerpt {
         let start = text.bytes(&lines).start;
         let scroll = ScrollHandle::new();
         let input = editor(true, &scroll, cx);
-        input.update(cx, |input, cx| {
-            input.set_text(own.to_string(), cx);
-            // No menu of the merge covers what is outside its panes.
-            input.set_suppress_right_click(false);
-        });
+        input.update(cx, |input, cx| input.set_text(own.to_string(), cx));
         Self {
             input,
             scroll,
@@ -88,17 +87,26 @@ fn follows_wheel(handle: &ScrollHandle, delta: Point<Pixels>) -> bool {
 }
 
 impl MergeView {
-    /// An excerpt and its scrollbars, with `column` at its left that is `left`
-    /// wide. The one below it takes `strip`, which is nothing when no line
-    /// needs it.
+    /// Forget some excerpts. Whoever has the keyboard in one goes on in the
+    /// result.
+    pub(super) fn drop_excerpts(&mut self, excerpts: impl IntoIterator<Item = Excerpt>, cx: &App) {
+        let focus = |excerpt: Excerpt| excerpt.input.read(cx).focus_handle();
+        self.left_focus.extend(excerpts.into_iter().map(focus));
+    }
+
+    /// The excerpt of a change from `input` and its scrollbars, with `column` at
+    /// its left that is `left` wide. The one below it takes `strip`, which is
+    /// nothing when no line needs it.
     pub(super) fn excerpt_area(
         &self,
+        (change, input): (usize, MergeInput),
         excerpt: &Excerpt,
         id: String,
         column: impl IntoElement,
         left: Pixels,
         strip: Pixels,
         numbers: &Numbers,
+        cx: &mut Context<Self>,
     ) -> Div {
         let theme = self.theme;
         let selector = id.clone();
@@ -116,7 +124,16 @@ impl MergeView {
             .flex()
             .flex_col()
             .items_start()
-            .child(excerpt.input.clone());
+            // The menu is about this text, not about the result below it.
+            .on_pointer_click(
+                MouseButton::Right,
+                cx.listener(move |this, event, window, cx| {
+                    let pane = Pane::of_input(input);
+                    this.ask_for_menu(pane, Some(change), event, window, cx);
+                }),
+            )
+            .child(excerpt.input.clone())
+            .children(self.excerpt_mark(input, &excerpt.lines));
         div()
             .relative()
             .font_family(numbers.font_family())

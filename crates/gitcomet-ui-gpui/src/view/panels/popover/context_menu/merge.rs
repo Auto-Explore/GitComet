@@ -41,8 +41,14 @@ fn change_menu(
         items.extend(decisions);
         items.push(base_card_entry(view, change, cx));
         items.push(ContextMenuItem::Separator);
+        items.extend(regrouping(view, change, cx));
     }
-    items.extend(clipboard(pane, view.selected_text(pane, cx)));
+    let selected = view.selected_text(pane, cx);
+    items.extend(aligning(view, pane, selected.is_some()));
+    if !items.is_empty() {
+        items.push(ContextMenuItem::Separator);
+    }
+    items.extend(clipboard(pane, selected));
     Some(ContextMenuModel::new(items))
 }
 
@@ -187,6 +193,76 @@ fn base_card_entry(view: &MergeView, change: usize, cx: &gpui::App) -> ContextMe
     }
 }
 
+/// Which lines a decision is about.
+fn regrouping(view: &MergeView, change: usize, cx: &gpui::App) -> Vec<ContextMenuItem> {
+    let document = view.document();
+    let is_conflict = document
+        .and_then(|document| document.change(change))
+        .is_some_and(|change| change.is_conflict());
+    let split = is_conflict.then(|| ContextMenuItem::Entry {
+        label: "Split selection into own conflict".into(),
+        icon: Some("icons/unlink.svg".into()),
+        shortcut: None,
+        disabled_reason: view.split_unavailable(change, cx).map(Into::into),
+        action: Box::new(ContextMenuAction::Merge(MergeMenuAction::Split {
+            conflict: change,
+        })),
+    });
+    let join = |label: &'static str, is_below, nothing: &'static str| {
+        let changes = view.with_neighbour(change, is_below);
+        ContextMenuItem::Entry {
+            label: label.into(),
+            icon: Some("icons/link.svg".into()),
+            shortcut: None,
+            disabled_reason: changes.is_none().then_some(nothing.into()),
+            action: Box::new(ContextMenuAction::Merge(MergeMenuAction::Join {
+                changes: changes.unwrap_or_default(),
+            })),
+        }
+    };
+    split
+        .into_iter()
+        .chain([
+            join(
+                "Join with previous",
+                false,
+                "There is no conflict further up.",
+            ),
+            join("Join with next", true, "There is no conflict further down."),
+        ])
+        .collect()
+}
+
+/// Which lines the texts are compared by.
+fn aligning(view: &MergeView, pane: Pane, is_selected: bool) -> Vec<ContextMenuItem> {
+    let entry = |label: String, icon: &'static str, key, action| ContextMenuItem::Entry {
+        label: label.into(),
+        icon: Some(icon.into()),
+        shortcut: Some(secondary_shortcut(key).into()),
+        disabled_reason: None,
+        action: Box::new(ContextMenuAction::Merge(action)),
+    };
+    let align = view.align_label(pane).map(|label| {
+        let mut align = entry(label, "icons/swap.svg", "Y", MergeMenuAction::Align);
+        if let ContextMenuItem::Entry {
+            disabled_reason, ..
+        } = &mut align
+        {
+            *disabled_reason = (!is_selected).then_some("Select the lines first.".into());
+        }
+        align
+    });
+    let clear = view.has_alignments().then(|| {
+        entry(
+            "Clear manual alignments".into(),
+            "icons/undo.svg",
+            "Shift+Y",
+            MergeMenuAction::ClearAlignments,
+        )
+    });
+    align.into_iter().chain(clear).collect()
+}
+
 fn clipboard(pane: Pane, selected: Option<String>) -> Vec<ContextMenuItem> {
     let nothing = selected.is_none().then_some(match pane {
         Pane::Result => "Select text in the result first.",
@@ -253,6 +329,16 @@ pub(super) fn activate(
         }
         MergeMenuAction::ToggleBase { change } => {
             update_merge(host, cx, |merge, cx| merge.toggle_base_of(change, cx));
+        }
+        MergeMenuAction::Split { conflict } => {
+            update_merge(host, cx, |merge, cx| merge.split(conflict, cx));
+        }
+        MergeMenuAction::Join { changes } => {
+            update_merge(host, cx, |merge, cx| merge.join(changes, cx));
+        }
+        MergeMenuAction::Align => update_merge(host, cx, MergeView::align),
+        MergeMenuAction::ClearAlignments => {
+            update_merge(host, cx, MergeView::clear_alignments);
         }
         MergeMenuAction::Set(setting) => {
             renderer.update(cx, |pane, cx| pane.change_merge_setting(setting, cx));

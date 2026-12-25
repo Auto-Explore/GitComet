@@ -150,7 +150,7 @@ const DIFF_ACTION_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(240.0, 
 const MERGETOOL_SETTINGS_MENU_WIDTH: PopoverWidthSpec =
     PopoverWidthSpec::range(320.0, 280.0, 420.0);
 const DIFF_EDITOR_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(260.0, 200.0, 340.0);
-const MERGE_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(280.0, 220.0, 340.0);
+const MERGE_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(320.0, 220.0, 380.0);
 /// Its rows are lines of code.
 const MERGE_CONFLICTS_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(480.0, 320.0, 640.0);
 const STASH_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(220.0, 180.0, 360.0);

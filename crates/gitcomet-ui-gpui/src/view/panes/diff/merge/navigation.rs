@@ -2,7 +2,7 @@
 
 use super::{MergeEvent, MergeLayout, MergeView, Pane};
 use crate::view::conflict_resolver::document::{MergeAction, MergeDocument, MergeSide};
-use gpui::{App, Context, MouseButton, MouseDownEvent, Pixels, Point, Window, px};
+use gpui::{App, Context, MouseDownEvent, Pixels, Point, Window, px};
 
 /// Where to go from the selected change.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -231,16 +231,20 @@ impl MergeView {
         }
     }
 
-    /// Select the change under the pointer. A right click asks for its menu.
+    /// Whether a place in a pane is not on the strip with the scrollbar below
+    /// its text.
+    fn is_over_text(&self, pane: Pane, position: Point<Pixels>) -> bool {
+        position.y < self.panes[pane.index()].scroll.bounds().bottom()
+    }
+
+    /// Select the change under the pointer.
     pub(super) fn pane_pressed(
         &mut self,
         pane: Pane,
         event: &MouseDownEvent,
-        window: &Window,
         cx: &mut Context<Self>,
     ) {
-        // The strip below the text has the scrollbar.
-        if event.position.y >= self.panes[pane.index()].scroll.bounds().bottom() {
+        if !self.is_over_text(pane, event.position) {
             return;
         }
         let pressed = self.change_under(pane, event.position, cx);
@@ -249,13 +253,35 @@ impl MergeView {
             self.selected = pressed;
             cx.notify();
         }
-        if event.button == MouseButton::Right {
-            cx.emit(MergeEvent::Menu {
-                pane,
-                change: pressed,
-                position: event.position,
-                window: window.window_handle(),
-            });
+    }
+
+    /// Ask for the menu of the change under the pointer.
+    pub(super) fn pane_right_clicked(
+        &mut self,
+        pane: Pane,
+        event: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_over_text(pane, event.position) {
+            let change = self.change_under(pane, event.position, cx);
+            self.ask_for_menu(pane, change, event, window, cx);
         }
+    }
+
+    pub(super) fn ask_for_menu(
+        &self,
+        pane: Pane,
+        change: Option<usize>,
+        event: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(MergeEvent::Menu {
+            pane,
+            change,
+            position: event.position,
+            window: window.window_handle(),
+        });
     }
 }

@@ -5,13 +5,18 @@ use gpui::{
     Bounds, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, px, size,
 };
 use rustc_hash::FxHashMap;
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
 
+mod aligning;
 mod base;
 mod cards;
 mod deciding;
 mod highlighting;
 mod layout;
 mod outline;
+mod regrouping;
 mod reopening;
 mod scrolling;
 mod searching;
@@ -28,6 +33,13 @@ const CARDS: Option<MergeLayout> = Some(MergeLayout::Cards);
 struct Merging<'a> {
     view: Entity<MergeView>,
     cx: &'a mut VisualTestContext,
+}
+
+/// What a merge asks the pane around it for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Asked {
+    HideBase,
+    Menu(Pane, Option<usize>),
 }
 
 fn merge(base: Option<&str>, local: &str, remote: &str) -> (MergeDocument, String) {
@@ -192,6 +204,45 @@ impl<'a> Merging<'a> {
         let at = self.line(Pane::Result, line);
         self.cx.simulate_click(at, Modifiers::default());
         self.draw();
+    }
+
+    /// Select whole lines of a pane with the mouse.
+    fn select(&mut self, pane: Pane, lines: Range<usize>) {
+        let (start, end) = (self.line(pane, lines.start), self.line(pane, lines.end - 1));
+        let end = point(self.text_area(pane).right() - px(20.0), end.y);
+        self.drag(point(start.x - px(3.0), start.y), end);
+    }
+
+    fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
+        let (left, none) = (MouseButton::Left, Modifiers::default());
+        self.cx.simulate_mouse_down(from, left, none);
+        self.cx.simulate_mouse_move(to, Some(left), none);
+        self.cx.simulate_mouse_up(to, left, none);
+        self.draw();
+    }
+
+    fn right_click(&mut self, at: Point<Pixels>) {
+        let (right, none) = (MouseButton::Right, Modifiers::default());
+        self.cx.simulate_mouse_down(at, right, none);
+        self.cx.simulate_mouse_up(at, right, none);
+        self.draw();
+    }
+
+    /// Everything the merge asks for from now on.
+    fn asked_for(&mut self) -> Rc<RefCell<Vec<Asked>>> {
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        self.cx.update(|_, app| {
+            let asked = Rc::clone(&asked);
+            app.subscribe(&self.view, move |_, event, _| match event {
+                MergeEvent::HideBasePane => asked.borrow_mut().push(Asked::HideBase),
+                MergeEvent::Menu { pane, change, .. } => {
+                    asked.borrow_mut().push(Asked::Menu(*pane, *change));
+                }
+                MergeEvent::Changed => {}
+            })
+            .detach();
+        });
+        asked
     }
 
     fn selected(&mut self) -> Option<usize> {

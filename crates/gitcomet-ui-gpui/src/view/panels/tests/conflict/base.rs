@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::view::panes::diff::merge::{NO_BASE, Pane};
-use gpui::MouseButton;
 
 /// The entry of the menu that opens the card.
 const SHOW: &str = "context_menu_show_base";
@@ -20,11 +19,7 @@ impl Opened<'_> {
         self.draw();
         let place = self.cx.debug_bounds(selector);
         let at = place.unwrap_or_else(|| panic!("{selector} is not on screen"));
-        let at = at.center();
-        let (right, none) = (MouseButton::Right, Modifiers::default());
-        self.cx.simulate_mouse_down(at, right, none);
-        self.cx.simulate_mouse_up(at, right, none);
-        self.draw();
+        self.right_click(at.center());
         self.click(entry);
     }
 

@@ -72,6 +72,17 @@ pub(in crate::view) enum MergeMenuAction {
     ToggleBase {
         change: usize,
     },
+    /// Give the selected lines a conflict of their own.
+    Split {
+        conflict: usize,
+    },
+    /// Make one conflict of several changes in a row.
+    Join {
+        changes: std::ops::Range<usize>,
+    },
+    /// Mark the selected lines, or put them beside those that are marked.
+    Align,
+    ClearAlignments,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Ord, PartialOrd)]

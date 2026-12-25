@@ -96,10 +96,7 @@ fn a_conflict_can_be_merged_from_its_menu(cx: &mut TestAppContext) {
         ("merge_base_tag_1", None),
     ] {
         let at = opened.cx.debug_bounds(tag).unwrap().center();
-        opened
-            .cx
-            .simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::default());
-        opened.draw();
+        opened.right_click(at);
         let before = opened.result();
         opened.click(entry);
         match both {

@@ -9,7 +9,7 @@ use crate::theme::AppTheme;
 use crate::view::components::Scrollbar;
 use crate::view::conflict_resolver::document::{InputText, MergeSide, SideState};
 use gpui::{
-    App, Bounds, ContentMask, PaintQuad, PathBuilder, Pixels, Point, Rgba, ShapedLine,
+    App, BorderStyle, Bounds, ContentMask, PaintQuad, PathBuilder, Pixels, Point, Rgba, ShapedLine,
     SharedString, TextAlign, TextRun, Window, checkerboard, point, px, size,
 };
 use palette::IntoColor as _;
@@ -18,6 +18,8 @@ use std::ops::Range;
 /// How long the dashes around a decided change are, and the space between two.
 const DASH: f32 = 3.0;
 pub(super) const LINE_WIDTH: Pixels = px(1.0);
+/// The frame around lines that are being aligned by hand.
+pub(super) const MARK_WIDTH: Pixels = px(2.0);
 /// The bar beside the selected change.
 const SELECTION_WIDTH: Pixels = px(3.0);
 
@@ -135,6 +137,8 @@ struct Backdrop {
     editable: Option<Bounds<Pixels>>,
     bands: Vec<Band>,
     selection: Vec<Bounds<Pixels>>,
+    /// Lines that are being aligned by hand.
+    marked: Vec<Bounds<Pixels>>,
     numbers: Vec<PlacedNumber>,
 }
 
@@ -274,6 +278,12 @@ impl MergeView {
                 }
             }
             if let Some(lines) = self.placement.lines(pane) {
+                if let Some(marked) = pane.input().and_then(|input| self.marked_lines(input)) {
+                    let span = lines.lines_span(marked);
+                    let at = |x, y| point(x, self.window_y(pane, y));
+                    let bounds = Bounds::from_corners(at(left, span.start), at(right, span.end));
+                    backdrop.marked.push(bounds);
+                }
                 // Nobody can type below the final newline of a side.
                 let text = pane.input().map(|input| document.inputs().text(input));
                 let count = match text {
@@ -288,14 +298,14 @@ impl MergeView {
         }
         if row.is_joined {
             for beside in row.panes.windows(2) {
-                self.join(beside[0], beside[1], numbers.width, &mut backdrop);
+                self.connect(beside[0], beside[1], numbers.width, &mut backdrop);
             }
         }
         backdrop
     }
 
     /// Join the rows of every change that is in view in `left` or in `right`.
-    fn join(&self, left: Pane, right: Pane, numbers_width: Pixels, backdrop: &mut Backdrop) {
+    fn connect(&self, left: Pane, right: Pane, numbers_width: Pixels, backdrop: &mut Backdrop) {
         let Some(document) = &self.document else {
             return;
         };
@@ -355,9 +365,17 @@ impl MergeView {
                     for band in &backdrop.bands {
                         paint_band(band, theme, window);
                     }
+                    let accent = theme.colors.accent.solid;
                     for bounds in backdrop.selection {
-                        let color = theme.colors.accent.solid;
-                        window.paint_quad(PaintQuad::new(bounds).background(color));
+                        window.paint_quad(PaintQuad::new(bounds).background(accent));
+                    }
+                    for bounds in backdrop.marked {
+                        window.paint_quad(
+                            PaintQuad::new(bounds)
+                                .border_widths(MARK_WIDTH)
+                                .border_color(accent)
+                                .border_style(BorderStyle::Dashed),
+                        );
                     }
                 });
                 // They end where the texts do, above the scrollbars.

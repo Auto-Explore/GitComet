@@ -26,7 +26,11 @@ impl Merging<'_> {
 
     /// The lines of a text on a card. `None` when the card is not there, or
     /// says that the text has nothing.
-    fn on_card(&mut self, change: usize, input: impl Into<MergeInput>) -> Option<String> {
+    pub(super) fn on_card(
+        &mut self,
+        change: usize,
+        input: impl Into<MergeInput>,
+    ) -> Option<String> {
         self.excerpt(change, input, |excerpt, cx| {
             excerpt.input.read(cx).text().to_string()
         })
@@ -271,20 +275,14 @@ fn a_press_on_a_card_selects_it_and_leaves_the_keyboard(cx: &mut TestAppContext)
     assert_eq!(merging.open_conflicts(), 2);
     assert!(asked.borrow().is_empty());
 
-    let title = merging.find("merge_card_title_0").center();
-    for (at, menus) in [
-        (title, 1),
-        // The text has the menu of an editor.
-        (merging.find("merge_card_local_0").center(), 1),
+    for (place, pane) in [
+        ("merge_card_title_0", Pane::Result),
+        ("merge_card_local_0", Pane::Local),
+        ("merge_card_remote_0", Pane::Remote),
     ] {
-        merging
-            .cx
-            .simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
-        merging
-            .cx
-            .simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
-        merging.draw();
-        assert_eq!(*asked.borrow(), vec!["menu"; menus]);
+        let at = merging.find(place).center();
+        merging.right_click(at);
+        assert_eq!(asked.take(), [Asked::Menu(pane, Some(0))], "{place}");
     }
 }
 
