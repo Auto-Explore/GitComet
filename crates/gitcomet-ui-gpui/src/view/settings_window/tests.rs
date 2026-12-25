@@ -30,6 +30,31 @@ fn wait_for_store(
     }
 }
 
+fn normalize_scroll_offset(raw_offset: Pixels, max_offset: Pixels) -> Pixels {
+    if max_offset <= px(0.0) {
+        return px(0.0);
+    }
+
+    if raw_offset < px(0.0) {
+        (-raw_offset).max(px(0.0)).min(max_offset)
+    } else {
+        raw_offset.max(px(0.0)).min(max_offset)
+    }
+}
+
+fn uniform_list_vertical_scroll_metrics(
+    handle: &UniformListScrollHandle,
+) -> (Pixels, Pixels, Pixels) {
+    let state = handle.0.borrow();
+    let max_offset = state
+        .last_item_size
+        .map(|size| (size.contents.height - size.item.height).max(px(0.0)))
+        .unwrap_or_else(|| state.base_handle.max_offset().y.max(px(0.0)));
+    let raw_offset = state.base_handle.offset().y;
+    let scroll_offset = normalize_scroll_offset(raw_offset, max_offset);
+    (raw_offset, scroll_offset, max_offset)
+}
+
 mod appearance;
 mod automatic_fetch;
 mod chrome_and_layout;

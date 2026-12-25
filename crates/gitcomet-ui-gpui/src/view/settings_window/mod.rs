@@ -1025,56 +1025,6 @@ fn settings_window_content_width(window: &Window, ui_scale_percent: u32) -> Pixe
     }
 }
 
-fn normalize_scroll_offset(raw_offset: Pixels, max_offset: Pixels) -> Pixels {
-    if max_offset <= px(0.0) {
-        return px(0.0);
-    }
-
-    if raw_offset < px(0.0) {
-        (-raw_offset).max(px(0.0)).min(max_offset)
-    } else {
-        raw_offset.max(px(0.0)).min(max_offset)
-    }
-}
-
-fn uniform_list_vertical_scroll_metrics(
-    handle: &UniformListScrollHandle,
-) -> (Pixels, Pixels, Pixels) {
-    let state = handle.0.borrow();
-    let max_offset = state
-        .last_item_size
-        .map(|size| (size.contents.height - size.item.height).max(px(0.0)))
-        .unwrap_or_else(|| state.base_handle.max_offset().y.max(px(0.0)));
-    let raw_offset = state.base_handle.offset().y;
-    let scroll_offset = normalize_scroll_offset(raw_offset, max_offset);
-    (raw_offset, scroll_offset, max_offset)
-}
-
-fn uniform_list_should_stop_scroll_propagation(
-    handle: &UniformListScrollHandle,
-    delta_y: Pixels,
-) -> bool {
-    if delta_y.is_zero() {
-        return false;
-    }
-
-    let (raw_offset_after, _scroll_offset_after, max_offset) =
-        uniform_list_vertical_scroll_metrics(handle);
-    if max_offset <= px(0.0) {
-        return false;
-    }
-
-    // This runs after the list's built-in wheel scroll listener, so reconstruct the pre-scroll
-    // position before deciding whether to keep the event inside the dropdown.
-    let raw_offset_before = raw_offset_after - delta_y;
-    let scroll_offset_before = normalize_scroll_offset(raw_offset_before, max_offset);
-    if delta_y < px(0.0) {
-        scroll_offset_before < max_offset
-    } else {
-        scroll_offset_before > px(0.0)
-    }
-}
-
 #[cfg(test)]
 use crate::view::components::settings_dropdown_background;
 use crate::view::components::{SettingsOptionLayout, settings_row_separator_color};
