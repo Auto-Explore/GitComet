@@ -83,19 +83,14 @@ impl Render for TextInput {
             let style = window.text_style();
             let text: SharedString = self.text().to_owned().into();
             let run = style.to_run(text.len());
-            let width = window
+            let font_size = style.font_size.to_pixels(window.rem_size());
+            let line = window
                 .text_system()
-                .shape_line(
-                    text,
-                    style.font_size.to_pixels(window.rem_size()),
-                    &[run],
-                    None,
-                )
-                .width;
+                .shape_line(text, font_size, &[run], None);
             // Explicit layout widths snap to the nearest device pixel. Round
             // intrinsic text widths up first so a fractional glyph advance
             // cannot shrink the label enough to trigger an ellipsis.
-            (width * window.scale_factor()).ceil() / window.scale_factor()
+            (line.width * window.scale_factor()).ceil() / window.scale_factor()
         });
         self.appearance_metrics = crate::appearance::current(cx);
         self.editor_line_height = crate::ui_scale::design_px_from_window(

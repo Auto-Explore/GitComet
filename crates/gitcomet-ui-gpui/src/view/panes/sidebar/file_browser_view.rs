@@ -276,15 +276,7 @@ impl SidebarPaneView {
                 scope
                     // One autoscroll driver for the whole tree rather than one
                     // per row.
-                    .on_drag_move(cx.listener(
-                        |this,
-                         event: &gpui::DragMoveEvent<explorer_operations::ExplorerDrag>,
-                         window,
-                         cx| {
-                            let dragged = Rc::clone(&event.drag(cx).paths);
-                            this.explorer_drag_move(Some(dragged), event.event.position, window, cx)
-                        },
-                    ))
+                    .on_drag_move(cx.listener(Self::explorer_own_drag_move))
                     .on_drag_move(cx.listener(
                         |this, event: &gpui::DragMoveEvent<gpui::ExternalPaths>, window, cx| {
                             this.explorer_drag_move(None, event.event.position, window, cx)

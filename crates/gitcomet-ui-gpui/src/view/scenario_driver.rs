@@ -26,6 +26,7 @@
 use super::*;
 use gitcomet_core::history_perf::{self, Work};
 use gitcomet_core::op_trace::{self, Stage};
+use gitcomet_ui_kit::modifiers::parse_keystroke;
 use gpui::{
     AnyWindowHandle, AsyncApp, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, TouchPhase,
@@ -615,8 +616,7 @@ impl Driver {
                 interval_ms,
                 witness,
             } => {
-                let keystroke =
-                    gitcomet_ui_kit::modifiers::parse_keystroke(key).map_err(|e| e.to_string())?;
+                let keystroke = parse_keystroke(key).map_err(|e| e.to_string())?;
                 self.scheduled(
                     *repeat,
                     *interval_ms,
@@ -670,8 +670,7 @@ impl Driver {
                     }
                     self.sleep(Duration::from_millis(10), cx).await;
                 }
-                let paste = gitcomet_ui_kit::modifiers::parse_keystroke("secondary-v")
-                    .map_err(|e| e.to_string())?;
+                let paste = parse_keystroke("secondary-v").map_err(|e| e.to_string())?;
                 self.scheduled(1, 0, witness.clone(), cx, |_, window, cx| {
                     window.dispatch_keystroke(paste.clone(), cx);
                 })
@@ -725,7 +724,6 @@ impl Driver {
                             PlatformInput::Scroll(ScrollEvent {
                                 position,
                                 delta: ScrollDelta::Pixels(point(px(0.0), px(delta))),
-                                modifiers: Modifiers::default(),
                                 touch_phase: TouchPhase::Moved,
                                 ..Default::default()
                             }),

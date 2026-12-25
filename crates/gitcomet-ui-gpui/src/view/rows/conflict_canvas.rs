@@ -404,26 +404,18 @@ pub(super) fn single_column_conflict_canvas(
 
             // Split: highlight rows in the drag selection.
             if row_selected {
-                window.paint_quad(gpui::fill(
-                    bounds,
-                    with_alpha(
-                        theme.colors.accent.foreground,
-                        if theme.is_dark { 0.20 } else { 0.14 },
-                    ),
-                ));
+                let alpha = if theme.is_dark { 0.20 } else { 0.14 };
+                let tint = with_alpha(theme.colors.accent.foreground, alpha);
+                window.paint_quad(gpui::fill(bounds, tint));
             }
 
             // kdiff3 manual diff help: marked lines use the warning hue so they
             // stay distinguishable from an accent-tinted split selection, which
             // can be active in the same columns at the same time.
             if alignment_marked {
-                window.paint_quad(gpui::fill(
-                    bounds,
-                    with_alpha(
-                        theme.colors.status.warning.foreground,
-                        if theme.is_dark { 0.22 } else { 0.16 },
-                    ),
-                ));
+                let alpha = if theme.is_dark { 0.22 } else { 0.16 };
+                let tint = with_alpha(theme.colors.status.warning.foreground, alpha);
+                window.paint_quad(gpui::fill(bounds, tint));
             }
 
             // Mark the active conflict's rows with an accent bar so a

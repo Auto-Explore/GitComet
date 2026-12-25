@@ -327,15 +327,17 @@ mod tests {
 
     #[gpui::test]
     fn a_window_zoom_overrides_the_default_until_reset(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            set_default(cx, 110);
+            assert_eq!(current(cx).percent, 110, "before any window: the default");
+        });
         let window = cx
             .open_empty_window()
             .update(|window, _| window.window_handle());
         let id = window.window_id();
         cx.update(|cx| {
-            set_default(cx, 110);
             set_window_percent(cx, id, Some(125));
             assert_eq!(percent_for_window(cx, id), 125);
-            assert_eq!(current(cx).percent, 110, "outside any window: the default");
 
             set_window_percent(cx, id, Some(110));
             assert_eq!(window_override(cx, id), None, "the default is no override");

@@ -443,15 +443,15 @@ pub(crate) enum AppVisibility {
     ShowAll,
 }
 
-/// The macOS commands that hide and show whole apps. No other platform has
-/// them.
+/// Runs one of the macOS commands that hide and show whole apps, after the
+/// current update. No other platform has them.
 pub(crate) fn set_app_visibility(change: AppVisibility, cx: &mut App) {
     #[cfg(target_os = "macos")]
-    match change {
+    cx.defer(move |cx| match change {
         AppVisibility::Hide => cx.hide(),
         AppVisibility::HideOthers => cx.hide_other_apps(),
         AppVisibility::ShowAll => cx.unhide_other_apps(),
-    }
+    });
     #[cfg(not(target_os = "macos"))]
     let _ = (change, cx);
 }

@@ -427,9 +427,9 @@ pub(in super::super) struct SidebarPaneView {
     explorer_cut_cache: ExplorerCutCache,
     explorer_drop_target: Option<PathBuf>,
     explorer_drop_region: std::cell::RefCell<Option<explorer_operations::DropRegion>>,
-    explorer_drag_repo: Option<RepoId>,
-    /// What a drag that started in this window carries.
-    explorer_dragged: Option<Rc<[PathBuf]>>,
+    /// The repository a drag is over, and what it carries if it started in
+    /// this window.
+    explorer_drag: Option<(RepoId, Option<Rc<[PathBuf]>>)>,
     /// The row that claimed `explorer_drop_target`. Rows are not one-to-one
     /// with destinations, so only this identifies the claimant.
     explorer_drop_row: Option<PathBuf>,
@@ -827,8 +827,7 @@ impl SidebarPaneView {
             explorer_cut_cache: std::cell::RefCell::new(None),
             explorer_drop_target: None,
             explorer_drop_region: Default::default(),
-            explorer_drag_repo: None,
-            explorer_dragged: None,
+            explorer_drag: None,
             explorer_drop_row: None,
             explorer_hover_task: None,
             explorer_scroll_task: None,
@@ -2629,11 +2628,11 @@ impl Render for SidebarPaneView {
         // the window. Clear transient targeting while that frame is rendered.
         if !cx.has_active_drag()
             || self
-                .explorer_drag_repo
-                .is_some_and(|id| self.active_repo_id() != Some(id))
+                .explorer_drag
+                .as_ref()
+                .is_some_and(|(id, _)| self.active_repo_id() != Some(*id))
         {
-            self.explorer_drag_repo = None;
-            self.explorer_dragged = None;
+            self.explorer_drag = None;
             self.explorer_drop_row = None;
             self.explorer_drop_target = None;
             self.explorer_hover_task = None;

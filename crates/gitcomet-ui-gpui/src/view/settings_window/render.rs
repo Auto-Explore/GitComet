@@ -6,7 +6,6 @@ use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 impl Render for SettingsWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         crate::view::perf::settings_rendered();
-        crate::kit::current_window::enter(window, cx);
         let theme = self.sync_appearance(window, cx);
         #[cfg(test)]
         let show_overflow_probe =
@@ -206,6 +205,7 @@ impl Render for SettingsWindowView {
 
 impl SettingsWindowView {
     fn sync_appearance(&mut self, window: &Window, cx: &mut gpui::Context<Self>) -> AppTheme {
+        crate::kit::current_window::enter(window, cx);
         let metrics = crate::appearance::current(cx);
         if self.appearance_metrics != metrics {
             self.appearance_metrics = metrics;

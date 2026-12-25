@@ -166,11 +166,9 @@ pub(super) fn install_app_actions(cx: &mut App, backend: Arc<dyn GitBackend>) {
     cx.on_window_closed(ui_scale::forget_window).detach();
     cx.on_window_closed(crate::theme::forget_window_theme)
         .detach();
-    cx.on_action(|_: &Hide, cx| cx.defer(|cx| set_app_visibility(AppVisibility::Hide, cx)));
-    cx.on_action(|_: &HideOthers, cx| {
-        cx.defer(|cx| set_app_visibility(AppVisibility::HideOthers, cx))
-    });
-    cx.on_action(|_: &ShowAll, cx| cx.defer(|cx| set_app_visibility(AppVisibility::ShowAll, cx)));
+    cx.on_action(|_: &Hide, cx| set_app_visibility(AppVisibility::Hide, cx));
+    cx.on_action(|_: &HideOthers, cx| set_app_visibility(AppVisibility::HideOthers, cx));
+    cx.on_action(|_: &ShowAll, cx| set_app_visibility(AppVisibility::ShowAll, cx));
     cx.on_action(|_: &Quit, cx| cx.defer(quit_app_or_warn));
 }
 
@@ -419,7 +417,21 @@ pub(crate) fn refresh_external_editor_app_surfaces_for_setting(
     refresh_macos_app_menus_for_external_editor(cx, configured);
 }
 
+fn commit_key_bindings(cx: &App) -> [KeyBinding; 2] {
+    let context = Some("TextInput");
+    [
+        key_binding("secondary-enter", TextInputCommitSubmit, context, cx),
+        key_binding(
+            "secondary-shift-enter",
+            TextInputCommitAndPushSubmit,
+            context,
+            cx,
+        ),
+    ]
+}
+
 pub(super) fn bind_text_input_keys(cx: &mut App) {
+    cx.bind_keys(commit_key_bindings(cx));
     cx.bind_keys([
         KeyBinding::new(
             "enter",
@@ -501,18 +513,6 @@ pub(super) fn bind_text_input_keys(cx: &mut App) {
             "shift-enter",
             HistoryFindPrevious,
             Some("HistoryFind > TextInput"),
-        ),
-        key_binding(
-            "secondary-enter",
-            TextInputCommitSubmit,
-            Some("TextInput"),
-            cx,
-        ),
-        key_binding(
-            "secondary-shift-enter",
-            TextInputCommitAndPushSubmit,
-            Some("TextInput"),
-            cx,
         ),
         KeyBinding::new("f1", TextInputDiffPrevFile, Some("TextInput")),
         KeyBinding::new("f4", TextInputDiffNextFile, Some("TextInput")),

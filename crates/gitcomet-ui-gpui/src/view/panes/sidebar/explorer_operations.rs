@@ -935,8 +935,7 @@ impl SidebarPaneView {
         let had_state = self.explorer_drop_target.is_some()
             || self.explorer_hover_task.is_some()
             || self.explorer_scroll_task.is_some();
-        self.explorer_drag_repo = None;
-        self.explorer_dragged = None;
+        self.explorer_drag = None;
         self.explorer_drop_row = None;
         self.explorer_drop_target = None;
         self.explorer_hover_task = None;
@@ -1069,7 +1068,8 @@ impl SidebarPaneView {
         if target.as_os_str().is_empty() {
             return false;
         }
-        let (Some(repo), Some(dragged)) = (self.active_repo(), &self.explorer_dragged) else {
+        let (Some(repo), Some((_, Some(dragged)))) = (self.active_repo(), &self.explorer_drag)
+        else {
             return false;
         };
         dragged
@@ -1195,6 +1195,16 @@ impl SidebarPaneView {
         }
     }
 
+    pub(super) fn explorer_own_drag_move(
+        &mut self,
+        event: &gpui::DragMoveEvent<ExplorerDrag>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let dragged = Rc::clone(&event.drag(cx).paths);
+        self.explorer_drag_move(Some(dragged), event.event.position, window, cx);
+    }
+
     /// One hover resolver and one frame-paced scroll task for the entire tree.
     /// Further moves update the pointer; they never restart the scroll clock.
     /// `dragged` are the paths of a drag that started in this window.
@@ -1205,11 +1215,11 @@ impl SidebarPaneView {
         window: &Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.explorer_drag_repo != self.active_repo_id() {
+        let repo_id = self.active_repo_id();
+        if self.explorer_drag.as_ref().map(|(id, _)| *id) != repo_id {
             self.clear_explorer_drag_state(cx);
-            self.explorer_drag_repo = self.active_repo_id();
         }
-        self.explorer_dragged = dragged;
+        self.explorer_drag = repo_id.map(|id| (id, dragged));
         self.explorer_hover_at(position, window, cx);
         if self.explorer_scroll_direction(position, cx) == 0.0 {
             self.explorer_scroll_task = None;
@@ -1218,7 +1228,6 @@ impl SidebarPaneView {
         if self.explorer_scroll_task.is_some() {
             return;
         }
-        let repo_id = self.active_repo_id();
         let mut previous_tick = cx.background_executor().now();
         self.explorer_scroll_task = Some(cx.spawn_in(window, async move |view, cx| {
             loop {
