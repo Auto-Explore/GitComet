@@ -594,14 +594,17 @@ fn simple_conflict_repo(
     let mut repo = shortcut_fixture_repo(repo_id, workdir, commit_id);
     set_test_conflict_status(&mut repo, path.clone(), DiffArea::Unstaged);
     set_test_conflict_file(&mut repo, path.clone(), base, ours, theirs, current);
-    repo.conflict_state.conflict_session = Some(ConflictSession::from_stage_inputs_with_current(
-        path,
-        gitcomet_core::domain::FileConflictKind::BothModified,
-        ConflictPayload::Text(base.into()),
-        ConflictPayload::Text(ours.into()),
-        ConflictPayload::Text(theirs.into()),
-        Some(ConflictPayload::Text(current.into())),
-    ));
+    repo.conflict_state.conflict_session = Some(
+        ConflictSession::from_stage_inputs_with_current(
+            path,
+            gitcomet_core::domain::FileConflictKind::BothModified,
+            ConflictPayload::Text(base.into()),
+            ConflictPayload::Text(ours.into()),
+            ConflictPayload::Text(theirs.into()),
+            Some(ConflictPayload::Text(current.into())),
+        )
+        .into(),
+    );
     repo.conflict_state.conflict_rev = 1;
     repo
 }

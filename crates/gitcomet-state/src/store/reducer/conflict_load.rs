@@ -6,6 +6,7 @@ use gitcomet_core::conflict_session::{ConflictPayload, ConflictResolverStrategy,
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatusKind};
 use gitcomet_core::error::Error;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const CONFLICT_RELOAD_EFFECT_COUNT: usize = 1;
 
@@ -16,7 +17,7 @@ pub(super) fn conflict_file_loaded(
     request: crate::model::ConflictLoadRequestId,
     path: PathBuf,
     result: std::result::Result<Option<crate::model::ConflictFile>, Error>,
-    conflict_session: Option<ConflictSession>,
+    conflict_session: Option<Arc<ConflictSession>>,
 ) -> Vec<Effect> {
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id)
         && repo_state.conflict_state.accepts_load(request, &path)
@@ -42,7 +43,7 @@ pub(super) fn conflict_file_loaded(
         let conflict_session =
             conflict_session.filter(|_| !require_readable || matches!(result, Ok(Some(_))));
         let session = conflict_session.or_else(|| match &result {
-            Ok(Some(file)) => build_conflict_session(repo_state, file),
+            Ok(Some(file)) => build_conflict_session(repo_state, file).map(Arc::new),
             _ => None,
         });
         let value = match result {

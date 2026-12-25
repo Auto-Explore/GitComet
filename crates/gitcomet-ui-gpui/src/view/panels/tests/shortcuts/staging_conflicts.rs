@@ -31,7 +31,7 @@ fn conflicts_among_changes_repo(repo_id: RepoId) -> RepoState {
         current,
     );
     repo.conflict_state.conflict_file_load_mode = gitcomet_state::model::ConflictFileLoadMode::Full;
-    repo.conflict_state.conflict_session = Some(session);
+    repo.conflict_state.conflict_session = Some(session.into());
     repo.conflict_state.conflict_rev = 1;
     repo
 }

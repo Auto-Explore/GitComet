@@ -490,7 +490,7 @@ fn a_text_conflict_without_stages_needs_the_text_of_the_file() {
         };
         complete_conflict_load(&mut repos, &id_alloc, &mut state, &load, Ok(Some(file)));
 
-        let session = state.repos[0].conflict_state.conflict_session.as_ref();
+        let session = state.repos[0].conflict_state.conflict_session.as_deref();
         assert_eq!(session.and_then(ConflictSession::current_text), current);
         assert_eq!(session.is_some(), current.is_some());
         assert!(session.is_none_or(|session| session.merge_plan.is_none()));
@@ -791,7 +791,7 @@ fn conflict_file_loaded_prefers_backend_session_when_provided() {
             repo_id,
             path: PathBuf::from("file.txt"),
             result: Box::new(Ok(Some(file))),
-            conflict_session: Some(Box::new(provided_session.clone())),
+            conflict_session: Some(Arc::new(provided_session.clone())),
         }),
     );
 
@@ -1091,7 +1091,7 @@ fn a_command_that_is_not_about_the_whole_file_leaves_the_conflict_loaded() {
     take_base(&mut state, "file.txt");
     assert!(is_loaded(&state), "a text conflict");
     let session = state.repos[0].conflict_state.conflict_session.as_mut();
-    session.unwrap().strategy = ConflictResolverStrategy::BinarySidePick;
+    Arc::make_mut(session.unwrap()).strategy = ConflictResolverStrategy::BinarySidePick;
     take_base(&mut state, "other.txt");
     assert!(is_loaded(&state), "another file");
     assert_eq!(state.repos[0].conflict_state.conflict_rev, revision);

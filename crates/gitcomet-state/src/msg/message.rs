@@ -1600,7 +1600,7 @@ pub enum InternalMsg {
         repo_id: RepoId,
         path: PathBuf,
         result: Box<Result<Option<crate::model::ConflictFile>, Error>>,
-        conflict_session: Option<Box<ConflictSession>>,
+        conflict_session: Option<Arc<ConflictSession>>,
     },
     WorktreesLoaded {
         repo_id: RepoId,

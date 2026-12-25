@@ -9,6 +9,7 @@ use gitcomet_core::filesystem::DiskVersion;
 use gitcomet_core::text_format::{TextEncoding, TextFormat};
 use gitcomet_state::model::{ConflictFileLoadMode, Loadable, RepoId, RepoState};
 use std::fs;
+use std::sync::Arc;
 
 fn pick_ours(
     cx: &mut gpui::VisualTestContext,
@@ -541,14 +542,17 @@ fn the_resolver_keeps_its_unresolved_blocks_and_side_picks_across_tab_changes(
         current,
     );
     super::super::set_test_conflict_status(&mut repo, path, DiffArea::Unstaged);
-    repo.conflict_state.conflict_session = Some(ConflictSession::from_stage_inputs_with_current(
-        path.to_owned(),
-        FileConflictKind::BothModified,
-        ConflictPayload::Text(base.into()),
-        ConflictPayload::Text(ours.into()),
-        ConflictPayload::Text(theirs.into()),
-        Some(ConflictPayload::Text(current.into())),
-    ));
+    repo.conflict_state.conflict_session = Some(
+        ConflictSession::from_stage_inputs_with_current(
+            path.to_owned(),
+            FileConflictKind::BothModified,
+            ConflictPayload::Text(base.into()),
+            ConflictPayload::Text(ours.into()),
+            ConflictPayload::Text(theirs.into()),
+            Some(ConflictPayload::Text(current.into())),
+        )
+        .into(),
+    );
     state.repos[0] = repo;
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
@@ -590,7 +594,7 @@ fn the_resolver_parks_an_encoding_choice_and_its_lossy_baseline_separately(
     .format;
     let conflict = &mut state.repos[0].conflict_state;
     let session = conflict.conflict_session.as_mut().unwrap();
-    session.output_format = Some(format);
+    Arc::make_mut(session).output_format = Some(format);
     conflict.conflict_rev += 1;
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {

@@ -59,7 +59,7 @@ impl Conflicted {
             *request,
             path.into(),
             read,
-            Some(session),
+            Some(session.into()),
         );
     }
 

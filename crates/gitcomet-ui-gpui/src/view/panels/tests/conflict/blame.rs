@@ -191,7 +191,7 @@ fn a_merge_without_a_plan_has_no_blame(cx: &mut TestAppContext) {
     let mut opened = Opened::showing(cx, &file.path, |repo| {
         file.load_into(repo);
         let session = repo.conflict_state.conflict_session.as_mut().unwrap();
-        session.merge_plan = None;
+        Arc::make_mut(session).merge_plan = None;
     });
     opened.resize(3000.0);
     opened.keys("alt-b");

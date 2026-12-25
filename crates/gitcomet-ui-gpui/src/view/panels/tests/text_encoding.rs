@@ -373,7 +373,7 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
         );
         repo.conflict_state.conflict_file_path = Some(FILE.into());
         repo.conflict_state.conflict_file = Loadable::Ready(Some(file));
-        repo.conflict_state.conflict_session = Some(session);
+        repo.conflict_state.conflict_session = Some(session.into());
         cx.update(|_, app| {
             view.update(app, |view, cx| {
                 push_test_state(view, app_state_with_repo(repo, repo_id), cx)
@@ -576,7 +576,7 @@ fn conflict_save_uses_output_encoding_without_reopening_sources(cx: &mut gpui::T
         .format,
     );
     session.output_format = Some(SideTextFormat::utf8(LineEndingStats::default()));
-    repo.conflict_state.conflict_session = Some(session);
+    repo.conflict_state.conflict_session = Some(session.into());
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             push_test_state(view, app_state_with_repo(repo, repo_id), cx)
@@ -1793,7 +1793,7 @@ fn review_conflict_returning_to_lossy_encoding_cannot_save(cx: &mut gpui::TestAp
         gitcomet_core::conflict_session::ConflictPayload::Text("theirs\n".into()),
     );
     session.current_format = Some(format);
-    repo.conflict_state.conflict_session = Some(session);
+    repo.conflict_state.conflict_session = Some(session.into());
     show(cx, &view, app_state_with_repo(repo, repo_id), false);
     cx.update(|_, app| {
         view.read(app)

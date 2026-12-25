@@ -21,6 +21,7 @@ use gitcomet_core::conflict_session::ConflictSession;
 use gitcomet_state::model::{ConflictFile, Loadable};
 use gpui::context::AppContextEntity as _;
 use gpui::{App, Context, Entity, FocusHandle, SharedString, Subscription, Window};
+use std::sync::Arc;
 
 /// A merge on screen, or one that waits in a draft until its file is opened
 /// again.
@@ -82,7 +83,7 @@ impl DiffRenderer {
     }
 
     /// What the store knows about the open conflict.
-    pub(in crate::view) fn conflict_session(&self) -> Option<&ConflictSession> {
+    pub(in crate::view) fn conflict_session(&self) -> Option<&Arc<ConflictSession>> {
         let path = self.conflict_resolver.path.as_ref()?;
         let session = self.active_repo()?.conflict_state.conflict_session.as_ref();
         session.filter(|session| session.path == *path)

@@ -213,7 +213,7 @@ impl DiffRenderer {
     ) {
         let session = conflict
             .conflict_session
-            .as_ref()
+            .as_deref()
             .filter(|session| session.path == file.path);
         let (strategy, is_binary_conflict) =
             Self::conflict_file_strategy(session, file, conflict_kind);

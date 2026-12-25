@@ -100,14 +100,17 @@ impl Conflicted {
         let text = |text: &str| ConflictPayload::Text(text.into());
         let conflict = &mut repo.conflict_state;
         conflict.conflict_file_load_mode = ConflictFileLoadMode::Full;
-        conflict.conflict_session = Some(ConflictSession::from_stage_inputs_with_current(
-            self.path.clone(),
-            FileConflictKind::BothModified,
-            text(&self.base),
-            text(&self.local),
-            text(&self.remote),
-            Some(text(&self.on_disk)),
-        ));
+        conflict.conflict_session = Some(
+            ConflictSession::from_stage_inputs_with_current(
+                self.path.clone(),
+                FileConflictKind::BothModified,
+                text(&self.base),
+                text(&self.local),
+                text(&self.remote),
+                Some(text(&self.on_disk)),
+            )
+            .into(),
+        );
         conflict.conflict_rev += 1;
     }
 
@@ -121,14 +124,17 @@ impl Conflicted {
             file.theirs = None;
         }
         conflict.conflict_file_load_mode = ConflictFileLoadMode::CurrentOnly;
-        conflict.conflict_session = Some(ConflictSession::from_stage_inputs_with_current(
-            self.path.clone(),
-            FileConflictKind::BothModified,
-            ConflictPayload::Absent,
-            ConflictPayload::Absent,
-            ConflictPayload::Absent,
-            Some(ConflictPayload::Text(self.on_disk.as_str().into())),
-        ));
+        conflict.conflict_session = Some(
+            ConflictSession::from_stage_inputs_with_current(
+                self.path.clone(),
+                FileConflictKind::BothModified,
+                ConflictPayload::Absent,
+                ConflictPayload::Absent,
+                ConflictPayload::Absent,
+                Some(ConflictPayload::Text(self.on_disk.as_str().into())),
+            )
+            .into(),
+        );
     }
 }
 

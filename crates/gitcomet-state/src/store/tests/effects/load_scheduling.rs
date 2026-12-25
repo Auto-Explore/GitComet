@@ -1203,7 +1203,7 @@ fn load_conflict_file_effect_records_trace_stages_and_sizes() {
                     conflict_session,
                 })) if rid == repo_id && path == rel => {
                     let session = conflict_session.expect("trace test should receive a session");
-                    let plan = session.merge_plan.expect("the plan of the stages");
+                    let plan = session.merge_plan.as_ref().expect("the plan of the stages");
                     assert_eq!(plan.unresolved_count(), 1);
                     break result.unwrap().unwrap();
                 }

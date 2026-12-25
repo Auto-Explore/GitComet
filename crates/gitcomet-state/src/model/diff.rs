@@ -452,7 +452,9 @@ pub struct ConflictState {
     pub conflict_file_path: Option<PathBuf>,
     pub conflict_file_load_mode: ConflictFileLoadMode,
     pub conflict_file: Loadable<Option<ConflictFile>>,
-    pub conflict_session: Option<ConflictSession>,
+    /// The versions of the file and the plan of their merge. Shared, since both
+    /// can be long and nothing changes them until the file is read again.
+    pub conflict_session: Option<Arc<ConflictSession>>,
     pub blame: ConflictBlame,
     pub conflict_rev: u64,
 }
@@ -717,7 +719,7 @@ impl RepoState {
         self.conflict_state.conflict_rev = self.conflict_state.conflict_rev.wrapping_add(1);
     }
 
-    pub(crate) fn set_conflict_session(&mut self, v: Option<ConflictSession>) {
+    pub(crate) fn set_conflict_session(&mut self, v: Option<Arc<ConflictSession>>) {
         if let Some(session) = &v {
             self.conflict_state.blame.follow(session);
         }

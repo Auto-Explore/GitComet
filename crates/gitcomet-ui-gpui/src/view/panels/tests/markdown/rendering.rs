@@ -1098,13 +1098,16 @@ fn conflict_markdown_preview_scroll_sync_matrix_covers_all_modes_and_axes(
                 theirs_text.clone(),
                 current_text.clone(),
             );
-            repo.conflict_state.conflict_session = Some(ConflictSession::from_stage_inputs(
-                file_rel.clone(),
-                gitcomet_core::domain::FileConflictKind::BothModified,
-                ConflictPayload::Text(base_text.clone().into()),
-                ConflictPayload::Text(ours_text.clone().into()),
-                ConflictPayload::Text(theirs_text.clone().into()),
-            ));
+            repo.conflict_state.conflict_session = Some(
+                ConflictSession::from_stage_inputs(
+                    file_rel.clone(),
+                    gitcomet_core::domain::FileConflictKind::BothModified,
+                    ConflictPayload::Text(base_text.clone().into()),
+                    ConflictPayload::Text(ours_text.clone().into()),
+                    ConflictPayload::Text(theirs_text.clone().into()),
+                )
+                .into(),
+            );
             // The rendered preview parses once all three sides are loaded.
             repo.conflict_state.conflict_file_load_mode =
                 gitcomet_state::model::ConflictFileLoadMode::Full;
