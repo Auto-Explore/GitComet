@@ -1,11 +1,13 @@
 //! What a [`DiffRenderer`](super::DiffRenderer) does about a conflicted file:
 //! follow the store's copy of it, and show its merge.
 
+mod comparing;
 mod fingerprint;
 mod merging;
 mod searching;
 mod sync;
 
+pub(in crate::view) use comparing::{COMPARED_VERSIONS, ComparedMerge, ComparedVersions};
 pub(super) use merging::ShownMerge;
 
 /// What keeps the merge on screen from being staged.

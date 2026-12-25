@@ -18,9 +18,10 @@ pub(super) fn model(
         PopoverKind::MergeHeaderMenu(menu) => {
             let pane = host.diff_renderer.read(cx);
             Some(match menu {
-                MergeHeaderMenu::Layout => merge_layout::model(pane),
+                MergeHeaderMenu::Layout => merge_layout::model(pane, cx),
                 MergeHeaderMenu::Simple => merge_simple::model(pane, cx),
                 MergeHeaderMenu::Files => merge_files::model(pane, cx),
+                MergeHeaderMenu::Versions => merge_compare::model(pane, cx),
             })
         }
         PopoverKind::MergetoolSettingsMenu => Some(mergetool_settings::model(host, cx)),
@@ -346,6 +347,9 @@ pub(super) fn activate(
         MergeMenuAction::Align => update_merge(host, cx, MergeView::align),
         MergeMenuAction::ClearAlignments => {
             update_merge(host, cx, MergeView::clear_alignments);
+        }
+        MergeMenuAction::Compare(versions) => {
+            renderer.update(cx, |pane, cx| pane.compare_versions(versions, cx));
         }
         MergeMenuAction::Set(setting) => {
             renderer.update(cx, |pane, cx| pane.change_merge_setting(setting, cx));

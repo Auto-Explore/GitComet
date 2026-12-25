@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::view::panes::diff::merge::{Borders, MergeLayout};
-use gitcomet_state::session::UiSettings;
 
 impl Opened<'_> {
     fn layout(&mut self) -> MergeLayout {
@@ -13,14 +12,6 @@ impl Opened<'_> {
     pub(super) fn resize(&mut self, width: f32) {
         self.cx.simulate_resize(size(px(width), px(900.0)));
         self.draw();
-    }
-
-    /// What a setting was remembered as since the last call.
-    fn remembered<T>(&mut self, setting: impl Fn(UiSettings) -> Option<T>) -> Vec<T> {
-        let queued = self
-            .cx
-            .update(|_, app| crate::view::preferences::patch::take_queued(app));
-        queued.into_iter().filter_map(setting).collect()
     }
 }
 
@@ -252,10 +243,7 @@ fn in_one_column_the_list_can_use_one_side_everywhere(cx: &mut TestAppContext) {
     opened.click("merge_conflicts_left");
     opened.click(button);
     assert_eq!(opened.cx.debug_bounds(button), None, "the list closes");
-    let result = opened.read(|pane, cx| {
-        let input = pane.merge_result_input(cx).unwrap();
-        input.read(cx).text().to_string()
-    });
+    let result = opened.result();
     assert!(result.contains("remote") && !result.contains("local"));
     opened.click("merge_conflicts_left");
     assert_eq!(opened.cx.debug_bounds(button), None, "nothing is left");

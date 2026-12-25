@@ -1,13 +1,18 @@
 //! The ways to arrange the texts of a merge.
 
-use super::{ContextMenuAction, ContextMenuItem, ContextMenuModel, DiffRenderer};
+use super::{ContextMenuAction, ContextMenuItem, ContextMenuModel, DiffRenderer, merge_compare};
 use crate::view::panels::MergeMenuAction;
 use crate::view::panes::diff::merge::MergeLayout;
 use crate::view::preferences::patch::MergeSetting;
 
-/// The layouts to choose from, with a tick at the one people chose.
-pub(super) fn model(pane: &DiffRenderer) -> ContextMenuModel {
-    model_for(pane.merge_tool.layout)
+/// The layouts to choose from, with a tick at the one people chose, and the
+/// diffs that can take the place of all of them.
+pub(super) fn model(pane: &DiffRenderer, cx: &gpui::App) -> ContextMenuModel {
+    let mut model = model_for(pane.merge_tool.layout);
+    if let Some(compare) = merge_compare::submenu(pane, cx) {
+        model.items.extend([ContextMenuItem::Separator, compare]);
+    }
+    model
 }
 
 pub(super) fn submenu(pane: &DiffRenderer) -> ContextMenuItem {

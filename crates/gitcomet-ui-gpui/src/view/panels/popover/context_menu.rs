@@ -36,6 +36,7 @@ mod history_refs;
 mod large_file;
 mod local_file_link;
 mod merge;
+mod merge_compare;
 mod merge_files;
 mod merge_layout;
 mod merge_simple;

@@ -60,6 +60,20 @@ impl DiffRenderer {
         self.set_diff_whitespace_mode(next, cx);
     }
 
+    /// The whitespace mode of another pane, which comes back once an override
+    /// ends that shows whitespace.
+    pub(in crate::view) fn follow_diff_whitespace_mode(
+        &mut self,
+        next: DiffWhitespaceMode,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let chosen = self.diff_engine_override.as_mut();
+        match chosen.and_then(|chosen| chosen.restores_whitespace.as_mut()) {
+            Some(restored) => *restored = next,
+            None => self.set_diff_whitespace_mode(next, cx),
+        }
+    }
+
     /// Drops the override, restoring the whitespace mode it replaced; the
     /// caller rebuilds.
     fn end_diff_engine_override(&mut self, cx: &mut gpui::Context<Self>) {

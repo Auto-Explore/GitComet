@@ -2,6 +2,7 @@
 //! space it keeps between its lines.
 
 use super::MergeView;
+use super::buttons::side_name;
 use super::scroll_map::PANES;
 use super::syntax::PaneSyntax;
 use crate::kit::HighlightProvider;
@@ -49,6 +50,16 @@ impl Pane {
             Self::Result => None,
             Self::Remote => Some(MergeInput::Remote),
             Self::Base => Some(MergeInput::Base),
+        }
+    }
+
+    /// What people call the text of this pane.
+    pub(in crate::view::panes::diff) fn name(self) -> &'static str {
+        match self {
+            Self::Local => side_name(MergeSide::Local),
+            Self::Result => "Result",
+            Self::Remote => side_name(MergeSide::Remote),
+            Self::Base => "Base",
         }
     }
 

@@ -1424,7 +1424,8 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::DiffStructuralMenu { .. } | PopoverKind::DiffEditorMenu { .. } => {
             Some(DIFF_EDITOR_MENU_WIDTH)
         }
-        PopoverKind::MergeMenu { .. } | PopoverKind::MergeHeaderMenu(MergeHeaderMenu::Simple) => {
+        PopoverKind::MergeMenu { .. }
+        | PopoverKind::MergeHeaderMenu(MergeHeaderMenu::Simple | MergeHeaderMenu::Versions) => {
             Some(MERGE_MENU_WIDTH)
         }
         PopoverKind::MergeConflicts | PopoverKind::MergeHeaderMenu(MergeHeaderMenu::Files) => {

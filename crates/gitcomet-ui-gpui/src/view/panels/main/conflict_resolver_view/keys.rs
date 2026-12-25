@@ -34,10 +34,11 @@ fn is_command(mods: gpui::Modifiers) -> bool {
 }
 
 impl DiffRenderer {
-    /// The merge the keys are for. A rendered preview hides it, and nobody
-    /// decides what they cannot see.
+    /// The merge the keys are for. A rendered preview hides it, and so does a
+    /// diff of two versions. Nobody decides what they cannot see.
     fn merge_on_screen(&self) -> Option<&Entity<MergeView>> {
-        let is_hidden = self.is_conflict_rendered_preview_active();
+        let is_hidden =
+            self.is_conflict_rendered_preview_active() || self.comparison_pane().is_some();
         self.merge_view().filter(|_| !is_hidden)
     }
 

@@ -40,13 +40,6 @@ impl Opened<'_> {
     fn simple_counts(&mut self) -> SimpleCounts {
         self.read(|pane, cx| pane.merge_view().unwrap().read(cx).simple_counts())
     }
-
-    fn result(&mut self) -> String {
-        self.read(|pane, cx| {
-            let input = pane.merge_result_input(cx).unwrap();
-            input.read(cx).text().to_string()
-        })
-    }
 }
 
 #[gpui::test]

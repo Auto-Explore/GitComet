@@ -44,6 +44,32 @@ impl StageAction {
     }
 }
 
+/// How many lines a diff adds and removes, "-3 +5".
+fn line_stats(
+    (added, removed): (usize, usize),
+    theme: AppTheme,
+    scale: crate::ui_scale::UiScale,
+) -> gpui::Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(scale.px(6.0))
+        .text_size(theme.ui_text(12.0))
+        .child(
+            div()
+                .debug_selector(|| "diff_bar_removed_stat".to_string())
+                .text_color(theme.colors.diff.removed.foreground)
+                .child(format!("-{removed}")),
+        )
+        .child(
+            div()
+                .debug_selector(|| "diff_bar_added_stat".to_string())
+                .text_color(theme.colors.diff.added.foreground)
+                .child(format!("+{added}")),
+        )
+}
+
 /// "3 of 43 files".
 pub(in crate::view) fn position_label(index: usize, count: usize) -> String {
     gitcomet_extension_api::DiffFilePosition::new(index, count).label()
@@ -286,7 +312,8 @@ impl DiffRenderer {
         window: &Window,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
-        if self.is_stream_section() {
+        // The bar of the stream or of the merge stays below it.
+        if self.is_stream_section() || self.compared_merge().is_some() {
             return self.image_bar(cx);
         }
         let theme = self.theme;
@@ -371,26 +398,6 @@ impl DiffRenderer {
                 .children(position)
         });
 
-        let stats = stats.map(|(added, removed)| {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(scale.px(6.0))
-                .text_size(theme.ui_text(12.0))
-                .child(
-                    div()
-                        .debug_selector(|| "diff_bar_removed_stat".to_string())
-                        .text_color(theme.colors.diff.removed.foreground)
-                        .child(format!("-{removed}")),
-                )
-                .child(
-                    div()
-                        .debug_selector(|| "diff_bar_added_stat".to_string())
-                        .text_color(theme.colors.diff.added.foreground)
-                        .child(format!("+{added}")),
-                )
-        });
         // Text chips stay centred between equal-width side slots until the
         // actions need more than their half: they never shrink, so the left
         // slot yields first, and a pane too narrow for both wraps them onto a
@@ -413,7 +420,7 @@ impl DiffRenderer {
                         .gap(scale.px(6.0))
                         .children(nav)
                         .children(viewer_nav)
-                        .children(stats),
+                        .children(stats.map(|stats| line_stats(stats, theme, scale))),
                 )
                 .children(chips.map(|chips| {
                     if image_toolbar {

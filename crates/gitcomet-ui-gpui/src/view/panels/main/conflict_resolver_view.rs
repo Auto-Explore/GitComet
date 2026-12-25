@@ -5,6 +5,7 @@
 //! the header, and shows the choices there are for the other kinds of
 //! conflicts.
 
+mod comparing;
 mod keys;
 mod previews;
 mod saving;
@@ -81,6 +82,9 @@ impl DiffRenderer {
         };
         if self.conflict_resolver.uses_side_picker() || conflict_file_is_binary(&file) {
             return self.render_binary_conflict_resolver(frame, repo_id, path, &file, window, cx);
+        }
+        if let Some(diff) = self.prepare_comparison(window, cx) {
+            return Self::measured_view(diff);
         }
         match self.conflict_resolver.strategy {
             Some(ConflictResolverStrategy::TwoWayKeepDelete) => {

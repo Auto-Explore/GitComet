@@ -172,6 +172,8 @@ pub(crate) enum MergeHeaderMenu {
     Simple,
     /// The files of the merge window.
     Files,
+    /// Two versions to compare.
+    Versions,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

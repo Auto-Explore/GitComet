@@ -1770,6 +1770,35 @@ fn the_save_shortcut_stages_only_a_finished_merge(cx: &mut gpui::TestAppContext)
     crate::view::test_support::drain_store_worker(&view, cx);
 }
 
+/// Ctrl+S saves the merge, also while two versions of it are compared.
+#[gpui::test]
+fn the_save_shortcut_works_while_versions_are_compared(cx: &mut gpui::TestAppContext) {
+    use crate::view::panes::diff::ComparedVersions;
+    let (dir, store, view, diff_renderer, cx) = open_text_resolver(cx);
+    wait_for_full_conflict(cx, &view, &store);
+    let versions = ComparedVersions::ALL[0];
+    cx.update(|_, app| {
+        crate::app::bind_app_keys_for_test(app);
+        crate::app::install_global_diff_shortcut_fallback_for_test(app);
+        diff_renderer.update(app, |pane, cx| {
+            pick_ours(pane, cx);
+            pane.compare_versions(versions, cx);
+        });
+    });
+    draw_and_drain_test_window(cx);
+    let compared = cx.update(|_, app| diff_renderer.read(app).compared_versions());
+    assert_eq!(compared, Some(versions));
+    cx.simulate_keystrokes("ctrl-s");
+    wait_for(cx, &view, &store, "save and stage the merge", |repo| {
+        repo.local_actions_in_flight == 0
+            && matches!(&repo.status, Loadable::Ready(status) if status.unstaged.is_empty())
+    });
+    let on_disk = std::fs::read_to_string(dir.path().join("a.txt")).unwrap();
+    assert_eq!(on_disk, "ours\n");
+    store.dispatch(Msg::CloseRepo { repo_id: REPO });
+    crate::view::test_support::drain_store_worker(&view, cx);
+}
+
 fn save_cached_resolver_during_reload(
     cx: &mut gpui::TestAppContext,
     external_contents: Option<&str>,

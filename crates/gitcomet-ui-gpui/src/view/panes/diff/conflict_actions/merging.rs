@@ -7,6 +7,7 @@ use super::super::merge::{
     MergeDisplay, MergeEvent, MergeStep, MergeVersion, MergeView, Pane, SideNames,
 };
 use super::ConflictStageSafetyCheck;
+use super::comparing::Comparison;
 use super::searching::MergeSearch;
 use crate::kit::TextInput;
 use crate::theme::AppTheme;
@@ -24,6 +25,8 @@ use gpui::{App, Context, Entity, FocusHandle, SharedString, Subscription, Window
 pub(in crate::view) struct ShownMerge {
     pub(super) view: Entity<MergeView>,
     pub(super) search: MergeSearch,
+    /// Two of its versions, on screen instead.
+    pub(super) comparison: Option<Comparison>,
     _events: Subscription,
 }
 
@@ -34,8 +37,15 @@ impl ShownMerge {
         Self {
             view,
             search: MergeSearch::default(),
+            comparison: None,
             _events: events,
         }
+    }
+
+    /// The merge as it waits for its file to be opened again.
+    pub(in crate::view::panes::diff) fn put_aside(mut self) -> Self {
+        self.comparison = None;
+        self
     }
 
     pub(in crate::view::panes::diff) fn version(&self, cx: &App) -> MergeVersion {
@@ -203,7 +213,7 @@ impl DiffRenderer {
 
     /// What the titles call the sides: as the tool that opened the window says,
     /// or as the conflict markers do. Git calls the branch it merges into HEAD.
-    fn merge_side_names(&self, cx: &App) -> SideNames {
+    pub(super) fn merge_side_names(&self, cx: &App) -> SideNames {
         let files = self.merge_files.as_ref().map(|files| files.read(cx));
         let config = files.and_then(MergeFiles::open_config);
         let style = self.conflict_resolver.marker_style.as_ref();

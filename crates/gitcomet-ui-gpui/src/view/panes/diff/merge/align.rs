@@ -1,14 +1,13 @@
 //! Putting lines beside each other by hand, where the comparison of the texts
 //! found others.
 
-use super::buttons::side_name;
 use super::paint::MARK_WIDTH;
 use super::{MergeView, Pane};
 use crate::kit::components::secondary_shortcut;
 use crate::ui_runtime::background_compute_with_priority;
 use crate::ui_scale::UiScale;
 use crate::view::components::{Button, ButtonStyle, content_header_height};
-use crate::view::conflict_resolver::document::{MarkedLines, MergeDocument, MergeInput, MergeSide};
+use crate::view::conflict_resolver::document::{MarkedLines, MergeDocument, MergeInput};
 use crate::view::icons::svg_icon;
 use gitcomet_core::merge::ManualAlignmentList;
 use gpui::prelude::*;
@@ -33,17 +32,9 @@ pub(super) enum Aligning {
     Refused(&'static str),
 }
 
-fn input_name(input: MergeInput) -> &'static str {
-    match input {
-        MergeInput::Base => "Base",
-        MergeInput::Local => side_name(MergeSide::Local),
-        MergeInput::Remote => side_name(MergeSide::Remote),
-    }
-}
-
 /// "line 4 of Local", or "lines 4–6 of Local".
 fn lines_name(input: MergeInput, lines: &Range<usize>) -> String {
-    let input = input_name(input);
+    let input = Pane::of_input(input).name();
     match lines.len() {
         1 => format!("line {} of {input}", lines.end),
         _ => format!("lines {}–{} of {input}", lines.start + 1, lines.end),
@@ -189,7 +180,7 @@ impl MergeView {
                 .into_iter()
                 .filter(|&input| Some(input) != except)
                 .filter(|&input| input != MergeInput::Base || self.has_base())
-                .map(input_name)
+                .map(|input| Pane::of_input(input).name())
                 .collect();
             match names.split_last() {
                 Some((last, [])) => last.to_string(),

@@ -190,7 +190,7 @@ impl DiffRenderer {
             repo_id,
             lifetime,
             resolver,
-            merge: self.merge.take(),
+            merge: self.merge.take().map(ShownMerge::put_aside),
             saved: session.saved,
             source_format: session.source_format,
             superseded: session.superseded,

@@ -76,6 +76,7 @@ use simple::BOTH_EDITS;
 use simple::Simple;
 pub(in crate::view) use simple::{MERGE_SIMPLE, SimpleCounts, merge_simple_label};
 use std::cell::RefCell;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 pub(super) use tones::Tone;
@@ -132,6 +133,34 @@ impl SideNames {
         match side {
             MergeSide::Local => self.local.as_ref(),
             MergeSide::Remote => self.remote.as_ref(),
+        }
+    }
+
+    /// `None` for the versions that come from no branch or commit alone.
+    pub(in crate::view::panes::diff) fn of_pane(&self, pane: Pane) -> Option<&SharedString> {
+        match pane {
+            Pane::Local => self.of(MergeSide::Local),
+            Pane::Remote => self.of(MergeSide::Remote),
+            Pane::Result | Pane::Base => None,
+        }
+    }
+}
+
+/// The whole text of a version. That of the result is only put together where
+/// it is read, since it may be long.
+pub(in crate::view::panes::diff) enum VersionText {
+    Input(Arc<str>),
+    Result(TextModelSnapshot),
+}
+
+impl VersionText {
+    pub(in crate::view::panes::diff) fn into_shared(self) -> Arc<str> {
+        match self {
+            Self::Input(text) => text,
+            Self::Result(text) => {
+                let text = text.rope();
+                text.text_for_range(0..text.len()).into()
+            }
         }
     }
 }
@@ -276,6 +305,41 @@ impl MergeView {
     /// The editor of a pane.
     pub(in crate::view) fn input(&self, pane: Pane) -> &Entity<TextInput> {
         &self.panes[pane.index()].input
+    }
+
+    /// What a version says. `None` without a merge, and for the base of a file
+    /// that both sides added.
+    pub(in crate::view::panes::diff) fn text_of(
+        &self,
+        pane: Pane,
+        cx: &App,
+    ) -> Option<VersionText> {
+        let document = self.document.as_ref()?;
+        Some(match pane.input() {
+            Some(input) => {
+                let text = document.inputs().text(input)?.text();
+                VersionText::Input(Arc::clone(text))
+            }
+            None => VersionText::Result(self.input(pane).read(cx).text_snapshot()),
+        })
+    }
+
+    /// The lines of a change in one of the versions. Empty, above the line it
+    /// stands before, where the change has no text.
+    pub(in crate::view::panes::diff) fn lines_of_change(
+        &self,
+        index: usize,
+        pane: Pane,
+        cx: &App,
+    ) -> Option<Range<usize>> {
+        let document = self.document.as_ref()?;
+        match pane.input() {
+            Some(input) => Some(document.change(index)?.lines(input).clone()),
+            None => {
+                let result = self.input(pane).read(cx).text_snapshot().rope();
+                document.result_lines(index, &result)
+            }
+        }
     }
 
     /// The result as it is now, and everything that was decided.

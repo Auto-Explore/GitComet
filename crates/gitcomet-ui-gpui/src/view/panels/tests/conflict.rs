@@ -6,10 +6,12 @@ use crate::view::conflict_resolver::document::{MergeAction, MergeSide};
 use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
 use gitcomet_core::domain::{DiffArea, FileConflictKind};
 use gitcomet_state::model::{ConflictFileLoadMode, RepoId, RepoState};
+use gitcomet_state::session::UiSettings;
 use gpui::{Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
 use std::path::{Path, PathBuf};
 
 mod base;
+mod comparing;
 mod conflict_list;
 mod layout;
 mod loading;
@@ -250,5 +252,21 @@ impl<'a> Opened<'a> {
 
     fn is_modified(&mut self) -> bool {
         self.read(|pane, _| pane.conflict_resolved_output_is_modified())
+    }
+
+    /// What the result says, with the base where a conflict is open.
+    fn result(&mut self) -> String {
+        self.read(|pane, cx| {
+            let input = pane.merge_result_input(cx).expect("a merge on screen");
+            input.read(cx).text().to_string()
+        })
+    }
+
+    /// What a setting was remembered as since the last call.
+    fn remembered<T>(&mut self, setting: impl Fn(UiSettings) -> Option<T>) -> Vec<T> {
+        let queued = self
+            .cx
+            .update(|_, app| crate::view::preferences::patch::take_queued(app));
+        queued.into_iter().filter_map(setting).collect()
     }
 }

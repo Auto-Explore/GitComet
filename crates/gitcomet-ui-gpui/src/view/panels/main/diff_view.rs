@@ -370,6 +370,9 @@ impl DiffRenderer {
         if self.is_stream_section() && is_stream_pane_key(keystroke) {
             return false;
         }
+        if self.handle_comparison_key(keystroke, window, cx) {
+            return true;
+        }
         let review_keys_focused = self.review_keys_focused(window, cx);
 
         let mut handled = false;
@@ -462,16 +465,7 @@ impl DiffRenderer {
             && !mods.platform
             && !mods.function
             && !self.is_file_editor_active()
-            && !self
-                .diff_raw_input
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
-            && !self
-                .diff_search_input
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
+            && !self.is_typing_beside_diff(window, cx)
         {
             handled = self.toggle_stage_shown_file(window, cx);
         }
@@ -514,16 +508,7 @@ impl DiffRenderer {
             && (mods.control || mods.platform)
             && !mods.alt
             && !mods.function
-            && !self
-                .diff_raw_input
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
-            && !self
-                .diff_search_input
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
+            && !self.is_typing_beside_diff(window, cx)
             && let Some(repo_id) = self.active_repo_id()
             && let Some(repo) = self.active_repo()
             && !self.bound_diff_state(repo).content_preview
@@ -580,16 +565,7 @@ impl DiffRenderer {
             && (mods.control || mods.platform)
             && !mods.alt
             && !mods.function
-            && !self
-                .diff_raw_input
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
-            && !self
-                .diff_search_input
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
+            && !self.is_typing_beside_diff(window, cx)
             && let Some(repo_id) = self.active_repo_id()
             && let Some(repo) = self.active_repo()
             && let Some(diff_target) = self.file_action_target(cx).cloned()
@@ -634,16 +610,7 @@ impl DiffRenderer {
         // acute-accent dead key, and the search and raw-diff inputs compose with
         // it exactly as the buffer does. The Ctrl/Cmd branch below excludes the
         // same two inputs for the same reason.
-        let text_input_focused = self
-            .diff_search_input
-            .read(cx)
-            .focus_handle()
-            .is_focused(window)
-            || self
-                .diff_raw_input
-                .read(cx)
-                .focus_handle()
-                .is_focused(window);
+        let text_input_focused = self.is_typing_beside_diff(window, cx);
         if mods.alt
             && !mods.control
             && !mods.platform
@@ -809,6 +776,33 @@ impl DiffRenderer {
         }
 
         handled
+    }
+
+    /// Whether the keyboard writes into the search, or selects in the raw diff.
+    fn is_typing_beside_diff(&self, window: &Window, cx: &App) -> bool {
+        [&self.diff_search_input, &self.diff_raw_input]
+            .into_iter()
+            .any(|input| input.read(cx).focus_handle().is_focused(window))
+    }
+
+    /// F1 and F4 in a text field.
+    fn step_file_from_text_field(
+        &mut self,
+        direction: i8,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.compared_merge().is_some() {
+            // The pane of the merge knows the files.
+            cx.propagate();
+            return;
+        }
+        if let Some(repo_id) = self.active_repo_id()
+            && self.try_select_adjacent_diff_file_preserving_focus(repo_id, direction, window, cx)
+        {
+            cx.notify();
+        }
+        cx.stop_propagation();
     }
 
     fn toggle_reveal_whitespace_chars(&mut self, cx: &mut gpui::Context<Self>) {
@@ -1143,7 +1137,7 @@ impl DiffRenderer {
             cx.notify();
         }
         self.set_diff_view_mode(mode, cx);
-        if self.hosted_decor.is_none() {
+        if self.keeps_settings() {
             self.commands
                 .defer(DiffCommand::Preference(DiffPreference::Layout(mode)), cx);
         }
@@ -1399,6 +1393,9 @@ impl DiffRenderer {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if let Some(diff) = self.comparison_pane().cloned() {
+            return diff.update(cx, |pane, cx| pane.open_search_for_active_view(window, cx));
+        }
         if !self.diff_search_available() {
             return false;
         }
@@ -1923,7 +1920,9 @@ impl DiffRenderer {
         let in_two_rows = if self.merge_view().is_some() {
             self.merge_header_room(scale).in_two_rows
         } else {
-            self.main_pane_content_width() < scale.px(700.)
+            // The versions of a merge need more room than the name of a file.
+            let is_comparison = self.compared_merge().is_some();
+            self.main_pane_content_width() < scale.px(if is_comparison { 820. } else { 700. })
         };
         let mut controls = div().flex().items_center().gap_1();
         let mut change_navigation = None;
@@ -2021,8 +2020,8 @@ impl DiffRenderer {
             return;
         }
         // A stream section the press landed in keeps the focus it just took,
-        // for its own keys.
-        let in_section = self.stream_body().is_some()
+        // for its own keys, and so does a diff in place of a merge.
+        let in_section = (self.stream_body().is_some() || self.comparison_pane().is_some())
             && self.diff_panel_focus_handle.contains_focused(window, cx)
             && !self.diff_panel_focus_handle.is_focused(window);
         if !in_section {
@@ -2055,7 +2054,9 @@ impl DiffRenderer {
             .map(|stream| self.prepare_stream(stream, theme, cx));
         let section = self.is_stream_section();
         let nav = self.diff_bar_nav(repo_id, cx);
-        let title = (!section).then(|| match &stream {
+        // A diff in place of a merge has a header of its own.
+        let has_header = !section && self.comparison_pane().is_none();
+        let title = has_header.then(|| match &stream {
             Some(stream) => stream_panel_title(stream.read(cx).title(), theme),
             None => self.diff_panel_title(theme, cx),
         });
@@ -2536,24 +2537,12 @@ impl DiffRenderer {
             .key_context("ReviewDiff")
             .on_action(
                 cx.listener(|this, _: &crate::view::TextInputDiffPrevFile, window, cx| {
-                    if let Some(repo_id) = this.active_repo_id()
-                        && this
-                            .try_select_adjacent_diff_file_preserving_focus(repo_id, -1, window, cx)
-                    {
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
+                    this.step_file_from_text_field(-1, window, cx);
                 }),
             )
             .on_action(
                 cx.listener(|this, _: &crate::view::TextInputDiffNextFile, window, cx| {
-                    if let Some(repo_id) = this.active_repo_id()
-                        && this
-                            .try_select_adjacent_diff_file_preserving_focus(repo_id, 1, window, cx)
-                    {
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
+                    this.step_file_from_text_field(1, window, cx);
                 }),
             )
             .on_action(cx.listener(
