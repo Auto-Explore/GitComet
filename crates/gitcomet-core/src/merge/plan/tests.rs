@@ -585,3 +585,102 @@ fn navigation_sets_are_distinct_and_resolution_sensitive() {
     assert_eq!(plan.original_conflict_block_indices(), original);
     assert!(plan.unresolved_block_indices().is_empty());
 }
+
+/// Numbers that are the same for the same seed.
+struct Random(u64);
+
+impl Random {
+    fn new(seed: u64) -> Self {
+        Self((seed + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15))
+    }
+
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as usize % limit
+    }
+
+    /// One of a few lines, so that most of them repeat.
+    fn line(&mut self) -> &'static str {
+        ["{", "}", "", "x", "y", " x", "same", "other"][self.below(8)]
+    }
+
+    /// `lines` with some of them changed, removed or added.
+    fn edited(&mut self, lines: &[&'static str]) -> Vec<&'static str> {
+        let mut edited = Vec::new();
+        for &line in lines {
+            match self.below(8) {
+                0 => {}
+                1 => edited.push(self.line()),
+                2 => edited.extend([self.line(), line]),
+                _ => edited.push(line),
+            }
+        }
+        edited
+    }
+
+    fn range(&mut self, count: usize) -> Range<usize> {
+        let start = self.below(count + 1);
+        start..(start + self.below(4)).min(count)
+    }
+}
+
+#[test]
+fn every_line_keeps_its_place_around_an_alignment() {
+    const SOURCES: [MergeSource; 3] = [MergeSource::A, MergeSource::B, MergeSource::C];
+    for seed in 0..5_000 {
+        let mut random = Random::new(seed);
+        let count = random.below(16);
+        let base: Vec<_> = (0..count).map(|_| random.line()).collect();
+        let (local, remote) = (random.edited(&base), random.edited(&base));
+        let has_base = random.below(4) > 0;
+        let mut alignments = ManualAlignmentList::new();
+        for _ in 0..1 + random.below(4) {
+            alignments.insert(ManualAlignment::new(
+                random.range(if has_base { base.len() } else { 0 }),
+                random.range(local.len()),
+                random.range(remote.len()),
+            ));
+        }
+        let options = MergeOptions {
+            align_contributors: random.below(2) == 0,
+            ..MergeOptions::default()
+        };
+        let text = |lines: &[&str]| {
+            lines
+                .iter()
+                .map(|line| format!("{line}\n"))
+                .collect::<String>()
+        };
+        let plan = build_merge_plan_with_alignments(
+            has_base.then(|| text(&base)).as_deref(),
+            &text(&local),
+            &text(&remote),
+            &options,
+            &alignments,
+        );
+        let rows: Vec<_> = plan.rows.iter().map(|row| (row.a, row.b, row.c)).collect();
+        for source in SOURCES {
+            let lines = plan.rows.iter().filter_map(|row| row.line(source));
+            assert!(
+                lines.eq(0..plan.source_lines(source).len()),
+                "seed {seed}, {source:?}: {rows:?}"
+            );
+        }
+        // No line in an alignment is beside one that is not.
+        for alignment in alignments.iter() {
+            for row in &plan.rows {
+                let lines = SOURCES.iter().filter_map(|&source| {
+                    let own = alignment.source_range(source, has_base);
+                    Some(own.contains(&row.line(source)?))
+                });
+                let (inside, outside): (Vec<_>, Vec<_>) = lines.partition(|&is_in| is_in);
+                assert!(
+                    inside.is_empty() || outside.is_empty(),
+                    "seed {seed}, {alignment:?}: {rows:?}"
+                );
+            }
+        }
+    }
+}

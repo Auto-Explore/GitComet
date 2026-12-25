@@ -85,15 +85,15 @@ impl ManualAlignment {
     }
 
     /// Whether every range of `self` ends at or before the matching range of
-    /// `other` starts, with at least one source strictly separated.
-    fn strictly_precedes(&self, other: &Self) -> bool {
+    /// `other` starts. Two entries that touch are in order too: neither is
+    /// empty, so only one of them can be the first.
+    fn precedes(&self, other: &Self) -> bool {
         let pairs = [
             (&self.base, &other.base),
             (&self.local, &other.local),
             (&self.remote, &other.remote),
         ];
         pairs.iter().all(|(left, right)| left.end <= right.start)
-            && pairs.iter().any(|(left, right)| left.end < right.start)
     }
 }
 
@@ -147,11 +147,11 @@ impl ManualAlignmentList {
         let before = self
             .entries
             .iter()
-            .take_while(|existing| existing.strictly_precedes(&entry))
+            .take_while(|existing| existing.precedes(&entry))
             .count();
         if self.entries[before..]
             .iter()
-            .any(|existing| !entry.strictly_precedes(existing))
+            .any(|existing| !entry.precedes(existing))
         {
             return false;
         }
@@ -1677,9 +1677,6 @@ fn trim_rows(
     let mut cursor_a = 0usize;
     let mut cursor_b = 0usize;
     let mut cursor_c = 0usize;
-    let mut line_a = 0usize;
-    let mut line_b = 0usize;
-    let mut line_c = 0usize;
 
     for look in 0..rows.len() {
         // Manual alignment: every row the segmented diff produced lies wholly
@@ -1696,7 +1693,7 @@ fn trim_rows(
             }
         }
 
-        if look > line_a
+        if look > cursor_a
             && rows[look].a.is_some()
             && rows[cursor_a].b.is_some()
             && rows[cursor_a].whitespace_equal_bc
@@ -1707,10 +1704,9 @@ fn trim_rows(
             recompute_row_metadata(&mut rows[cursor_a], a_lines, b_lines, c_lines);
             recompute_row_metadata(&mut rows[look], a_lines, b_lines, c_lines);
             cursor_a += 1;
-            line_a += 1;
         }
 
-        if look > line_b
+        if look > cursor_b
             && rows[look].b.is_some()
             && rows[cursor_b].a.is_some()
             && rows[cursor_b].whitespace_equal_ac
@@ -1721,10 +1717,9 @@ fn trim_rows(
             recompute_row_metadata(&mut rows[cursor_b], a_lines, b_lines, c_lines);
             recompute_row_metadata(&mut rows[look], a_lines, b_lines, c_lines);
             cursor_b += 1;
-            line_b += 1;
         }
 
-        if look > line_c
+        if look > cursor_c
             && rows[look].c.is_some()
             && rows[cursor_c].a.is_some()
             && rows[cursor_c].whitespace_equal_ab
@@ -1735,10 +1730,9 @@ fn trim_rows(
             recompute_row_metadata(&mut rows[cursor_c], a_lines, b_lines, c_lines);
             recompute_row_metadata(&mut rows[look], a_lines, b_lines, c_lines);
             cursor_c += 1;
-            line_c += 1;
         }
 
-        if look > line_a
+        if look > cursor_a
             && rows[look].a.is_some()
             && !rows[look].whitespace_equal_ab
             && !rows[look].whitespace_equal_ac
@@ -1748,10 +1742,9 @@ fn trim_rows(
             recompute_row_metadata(&mut rows[cursor_a], a_lines, b_lines, c_lines);
             recompute_row_metadata(&mut rows[look], a_lines, b_lines, c_lines);
             cursor_a += 1;
-            line_a += 1;
         }
 
-        if look > line_b
+        if look > cursor_b
             && rows[look].b.is_some()
             && !rows[look].whitespace_equal_ab
             && !rows[look].whitespace_equal_bc
@@ -1761,10 +1754,9 @@ fn trim_rows(
             recompute_row_metadata(&mut rows[cursor_b], a_lines, b_lines, c_lines);
             recompute_row_metadata(&mut rows[look], a_lines, b_lines, c_lines);
             cursor_b += 1;
-            line_b += 1;
         }
 
-        if look > line_c
+        if look > cursor_c
             && rows[look].c.is_some()
             && !rows[look].whitespace_equal_ac
             && !rows[look].whitespace_equal_bc
@@ -1774,17 +1766,16 @@ fn trim_rows(
             recompute_row_metadata(&mut rows[cursor_c], a_lines, b_lines, c_lines);
             recompute_row_metadata(&mut rows[look], a_lines, b_lines, c_lines);
             cursor_c += 1;
-            line_c += 1;
         }
 
         // A paired move lands both lines in one row, so both must stay inside
         // the manual segment that row belongs to.
-        let target_ab = if line_a > line_b { cursor_a } else { cursor_b };
-        let target_ac = if line_a > line_c { cursor_a } else { cursor_c };
-        let target_bc = if line_b > line_c { cursor_b } else { cursor_c };
+        let target_ab = cursor_a.max(cursor_b);
+        let target_ac = cursor_a.max(cursor_c);
+        let target_bc = cursor_b.max(cursor_c);
 
-        if look > line_a
-            && look > line_b
+        if look > cursor_a
+            && look > cursor_b
             && rows[look].a.is_some()
             && rows[look].whitespace_equal_ab
             && !rows[look].whitespace_equal_ac
@@ -1792,17 +1783,14 @@ fn trim_rows(
             && allows_move(MergeSource::B, rows[look].b, target_ab)
         {
             let target = target_ab;
-            let next_line = line_a.max(line_b) + 1;
             rows[target].a = rows[look].a.take();
             rows[target].b = rows[look].b.take();
             recompute_row_metadata(&mut rows[target], a_lines, b_lines, c_lines);
             recompute_row_metadata(&mut rows[look], a_lines, b_lines, c_lines);
             cursor_a = target + 1;
             cursor_b = target + 1;
-            line_a = next_line;
-            line_b = next_line;
-        } else if look > line_a
-            && look > line_c
+        } else if look > cursor_a
+            && look > cursor_c
             && rows[look].a.is_some()
             && rows[look].whitespace_equal_ac
             && !rows[look].whitespace_equal_ab
@@ -1810,17 +1798,14 @@ fn trim_rows(
             && allows_move(MergeSource::C, rows[look].c, target_ac)
         {
             let target = target_ac;
-            let next_line = line_a.max(line_c) + 1;
             rows[target].a = rows[look].a.take();
             rows[target].c = rows[look].c.take();
             recompute_row_metadata(&mut rows[target], a_lines, b_lines, c_lines);
             recompute_row_metadata(&mut rows[look], a_lines, b_lines, c_lines);
             cursor_a = target + 1;
             cursor_c = target + 1;
-            line_a = next_line;
-            line_c = next_line;
-        } else if look > line_b
-            && look > line_c
+        } else if look > cursor_b
+            && look > cursor_c
             && rows[look].b.is_some()
             && rows[look].whitespace_equal_bc
             && !rows[look].whitespace_equal_ac
@@ -1828,27 +1813,21 @@ fn trim_rows(
             && allows_move(MergeSource::C, rows[look].c, target_bc)
         {
             let target = target_bc;
-            let next_line = line_b.max(line_c) + 1;
             rows[target].b = rows[look].b.take();
             rows[target].c = rows[look].c.take();
             recompute_row_metadata(&mut rows[target], a_lines, b_lines, c_lines);
             recompute_row_metadata(&mut rows[look], a_lines, b_lines, c_lines);
             cursor_b = target + 1;
             cursor_c = target + 1;
-            line_b = next_line;
-            line_c = next_line;
         }
 
         if rows[look].a.is_some() {
-            line_a = look + 1;
             cursor_a = look + 1;
         }
         if rows[look].b.is_some() {
-            line_b = look + 1;
             cursor_b = look + 1;
         }
         if rows[look].c.is_some() {
-            line_c = look + 1;
             cursor_c = look + 1;
         }
     }
