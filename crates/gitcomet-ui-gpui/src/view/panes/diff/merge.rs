@@ -16,6 +16,7 @@ mod buttons;
 mod cards;
 mod changes;
 mod clipboard;
+mod difftastic;
 mod excerpt;
 mod folds;
 mod header;
@@ -47,7 +48,7 @@ use crate::theme::AppTheme;
 use crate::view::conflict_resolver::document::{
     Folds, MarkerStyle, MergeDocument, MergeInput, MergeSide, MergeState, has_conflict_markers,
 };
-use crate::view::rows::{BlameLabelCache, DiffSyntaxLanguage};
+use crate::view::rows::{BlameLabelCache, DiffSyntaxLanguage, diff_syntax_language_for_path};
 use align::Aligning;
 use base::BaseCard;
 pub(in crate::view) use base::NO_BASE;
@@ -56,7 +57,9 @@ pub use benchmarks::{MergeToolFixture, MergeToolMetrics};
 use blame::{BlameColumn, SideBlame};
 pub(in crate::view) use borders::Borders;
 use cards::CardSizes;
+use difftastic::Difftastic;
 use excerpt::Excerpt;
+use gitcomet_core::diff_engine::DiffEngine;
 use gitcomet_core::domain::CommitId;
 use gitcomet_core::merge::IgnoredDifferences;
 use gpui::{
@@ -80,6 +83,7 @@ use simple::Simple;
 pub(in crate::view) use simple::{MERGE_SIMPLE, SimpleCounts, merge_simple_label};
 use std::cell::RefCell;
 use std::ops::Range;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 pub(super) use tones::Tone;
@@ -188,6 +192,8 @@ pub(in crate::view) struct MergeDisplay {
     pub(in crate::view) collapse_unchanged: bool,
     /// What to leave out of the marks of changes.
     pub(in crate::view) ignored: IgnoredDifferences,
+    /// What says which words of a change are new.
+    pub(in crate::view) engine: DiffEngine,
     /// Mark spaces, tabs and the ends of lines.
     pub(in crate::view) reveal_whitespace: bool,
     /// Go on below where a line has no more room.
@@ -206,6 +212,7 @@ pub(in crate::view) struct MergeView {
     /// editor from something typed.
     recorded: Option<Arc<MergeState>>,
     panes: [MergePane; PANES],
+    path: Arc<Path>,
     language: Option<DiffSyntaxLanguage>,
     names: SideNames,
     theme: AppTheme,
@@ -237,6 +244,7 @@ pub(in crate::view) struct MergeView {
     /// Texts of cards that are closed now, one of which may have the keyboard.
     left_focus: Vec<FocusHandle>,
     unmarked: Unmarked,
+    difftastic: Difftastic,
     /// The conflicts that need no choice between the sides.
     simple: Simple,
     /// Lines that are being put beside others by hand.
@@ -276,6 +284,7 @@ impl MergeView {
             document: None,
             recorded: None,
             panes,
+            path: Path::new("").into(),
             language: None,
             names: SideNames::default(),
             theme,
@@ -295,6 +304,7 @@ impl MergeView {
             rows_on_cards: FxHashMap::default(),
             left_focus: Vec::new(),
             unmarked: Unmarked::default(),
+            difftastic: Difftastic::default(),
             simple: Simple::default(),
             aligning: None,
             folds: Folds::default(),
@@ -390,12 +400,13 @@ impl MergeView {
         }
     }
 
-    /// Show the merge `document`, whose result reads `result`.
+    /// Show the merge `document` of the file at `path`, whose result reads
+    /// `result`.
     pub(in crate::view) fn open(
         &mut self,
         document: MergeDocument,
         result: String,
-        language: Option<DiffSyntaxLanguage>,
+        path: &Path,
         cx: &mut Context<Self>,
     ) {
         self.selected = document.next_open_conflict(None);
@@ -405,7 +416,7 @@ impl MergeView {
         for pane in &self.panes {
             pane.scroll.set_offset(Point::default());
         }
-        self.show(document, result, language, cx);
+        self.show(document, result, path, cx);
     }
 
     /// Show the open merge made anew: once all of its texts are loaded, or
@@ -415,11 +426,11 @@ impl MergeView {
         &mut self,
         document: MergeDocument,
         result: String,
-        language: Option<DiffSyntaxLanguage>,
+        path: &Path,
         cx: &mut Context<Self>,
     ) {
         let Some(previous) = &self.document else {
-            return self.open(document, result, language, cx);
+            return self.open(document, result, path, cx);
         };
         let conflict = self
             .selected
@@ -437,7 +448,7 @@ impl MergeView {
         // The first one is not on screen yet when the texts are quick to load.
         self.scrolling.aim.reveal = self.scrolling.aim.reveal.and(selected);
         self.selected = selected;
-        self.show(document, result, language, cx);
+        self.show(document, result, path, cx);
     }
 
     /// Go back to how the merge started, as one step to undo.
@@ -449,7 +460,8 @@ impl MergeView {
     ) {
         if !self.has_texts_of(&document) {
             // The undo steps are about other texts.
-            return self.replace(document, result, self.language, cx);
+            let path = Arc::clone(&self.path);
+            return self.replace(document, result, &path, cx);
         }
         self.aligning = None;
         self.change_into(document, result, cx);
@@ -472,7 +484,7 @@ impl MergeView {
         &mut self,
         document: MergeDocument,
         result: String,
-        language: Option<DiffSyntaxLanguage>,
+        path: &Path,
         cx: &mut Context<Self>,
     ) {
         let line_ending = document.inputs().line_ending();
@@ -511,11 +523,13 @@ impl MergeView {
         }
         self.document = Some(document);
         self.find_simple(cx);
-        self.language = language;
+        self.path = path.into();
+        self.language = diff_syntax_language_for_path(path);
         self.put_caret_at_selected(cx);
         self.record_state(cx);
         self.lines_moved(cx);
         self.recolour(cx);
+        self.sync_difftastic(cx);
         cx.emit(MergeEvent::Changed);
         cx.notify();
     }
@@ -551,10 +565,9 @@ impl MergeView {
         let ignored = previous.map(|previous| previous.ignored);
         if ignored.unwrap_or_default() != display.ignored {
             self.lines_moved(cx);
-            for pane in Pane::ALL {
-                self.bind_highlights(pane, cx);
-            }
+            self.recolour_words(cx);
         }
+        self.sync_difftastic(cx);
         cx.notify();
     }
 

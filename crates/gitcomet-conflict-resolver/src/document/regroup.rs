@@ -43,18 +43,14 @@ impl MergeDocument {
         lines: &Range<usize>,
         result: &Rope,
     ) -> Option<(MergeInput, Range<usize>)> {
-        let (change, decision) = (self.change(index)?, self.decision(index)?);
+        let change = self.change(index)?;
         let all = self.result_lines(index, result)?;
         let lines = lines.start.max(all.start)..lines.end.min(all.end);
-        if lines.is_empty() || decision.edited {
+        if lines.is_empty() {
             return None;
         }
-        let mut inputs: Vec<_> = decision.applied().map(MergeInput::from).collect();
-        if inputs.is_empty() {
-            inputs.push(MergeInput::Base);
-        }
         let mut start = all.start;
-        inputs.into_iter().find_map(|input| {
+        self.sources(index)?.into_iter().find_map(|input| {
             let own = change.lines(input);
             let there = start..start + own.len();
             start = there.end;

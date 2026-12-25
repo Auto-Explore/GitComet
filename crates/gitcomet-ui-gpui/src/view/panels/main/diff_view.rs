@@ -2011,6 +2011,33 @@ impl DiffRenderer {
         }
     }
 
+    /// The row above a text that says something about the diff engine.
+    fn engine_notice_row(&self, text: SharedString, theme: AppTheme) -> gpui::Div {
+        div()
+            .debug_selector(|| "diff_engine_notice".to_string())
+            .w_full()
+            .flex_none()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .when(self.store.policy.header_divider, |notice| {
+                notice.border_b_1().border_color(theme.colors.stroke.subtle)
+            })
+            .child(
+                div()
+                    .debug_selector(|| "diff_engine_notice_label".to_string())
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .whitespace_normal()
+                    .text_xs()
+                    .text_color(theme.colors.foreground.secondary)
+                    .child(text),
+            )
+    }
+
     pub(in crate::view) fn diff_view(
         &mut self,
         window: &mut gpui::Window,
@@ -2108,29 +2135,7 @@ impl DiffRenderer {
             && !self.collapsed_difftastic_has_only_text_changes()
             && (self.store.policy.engine_label || matches!(engine_text, EngineNotice::Explained(_)))
         {
-            let mut notice = div()
-                .debug_selector(|| "diff_engine_notice".to_string())
-                .w_full()
-                .flex_none()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .py_1()
-                .when(self.store.policy.header_divider, |notice| {
-                    notice.border_b_1().border_color(theme.colors.stroke.subtle)
-                })
-                .child(
-                    div()
-                        .debug_selector(|| "diff_engine_notice_label".to_string())
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .whitespace_normal()
-                        .text_xs()
-                        .text_color(theme.colors.foreground.secondary)
-                        .child(engine_text.text()),
-                );
+            let mut notice = self.engine_notice_row(engine_text.text(), theme);
             if matches!(
                 self.diff_engine_status,
                 DiffEngineStatus::Difftastic {
@@ -2154,7 +2159,9 @@ impl DiffRenderer {
             }
             Some(notice)
         } else {
-            None
+            self.merge_engine_notice(cx)
+                .filter(|_| is_conflict_resolver && !section)
+                .map(|text| self.engine_notice_row(text, theme))
         };
         let header = title.map(|title| {
             self.diff_panel_header(

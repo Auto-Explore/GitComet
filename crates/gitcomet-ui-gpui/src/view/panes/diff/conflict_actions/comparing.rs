@@ -8,6 +8,7 @@ use crate::ui_runtime::run_background_compute;
 use crate::view::documents::buffers::DocumentOwner;
 use crate::view::pane_store::PaneStore;
 use crate::view::panes::diff::DiffRenderer;
+use crate::view::panes::diff::helpers::state::DiffEngineOverride;
 use crate::view::panes::diff::input::DiffPaneInput;
 use crate::view::panes::diff::services::{DiffCommand, DiffCommands, DiffPreference, DiffServices};
 use crate::view::{
@@ -206,7 +207,10 @@ impl DiffRenderer {
         let path = self.conflict_resolver.path.clone()?;
         // What was chosen for the two versions before goes on for these.
         let before = self.comparison_pane().map(|pane| pane.read(cx));
-        let engine = before.and_then(|pane| pane.diff_engine_override);
+        let engine = match before {
+            Some(pane) => pane.diff_engine_override,
+            None => self.diff_engine_override().map(DiffEngineOverride::new),
+        };
         let previews = match before {
             Some(pane) => pane.rendered_preview_modes,
             None => self.previews_as_in_merge(&path),

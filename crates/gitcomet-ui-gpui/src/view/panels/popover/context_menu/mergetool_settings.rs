@@ -17,6 +17,7 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
         crate::appearance::current(cx).italic_comments,
     );
     model.items.push(merge_layout::submenu(pane));
+    model.items.push(diff_actions::engine_submenu(pane));
     model.items.extend(merge_compare::submenu(pane, cx));
     model.items.extend(diff_placement::submenu(pane));
     model.items.push(ContextMenuItem::Separator);

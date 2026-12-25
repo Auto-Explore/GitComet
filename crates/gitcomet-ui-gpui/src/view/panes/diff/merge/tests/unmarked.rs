@@ -69,7 +69,7 @@ impl Merging<'_> {
     }
 
     /// The words that stand out in a line of a pane.
-    fn tinted(&mut self, pane: Pane, line: u32) -> Vec<String> {
+    pub(super) fn tinted(&mut self, pane: Pane, line: u32) -> Vec<String> {
         self.update(|view, cx| {
             view.input(pane).clone().update(cx, |input, _| {
                 let text = input.text_snapshot().rope();
@@ -212,7 +212,7 @@ fn the_marks_are_those_of_the_file_that_is_open(cx: &mut TestAppContext) {
         _ => None,
     });
     let (document, result) = merge(Some(&base), &local, &base);
-    merging.update(|view, cx| view.open(document, result, None, cx));
+    merging.update(|view, cx| view.open(document, result, Path::new("merge.txt"), cx));
     assert_eq!(merging.marked(), [0]);
 }
 

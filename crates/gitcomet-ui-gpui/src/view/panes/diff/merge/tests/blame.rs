@@ -396,7 +396,7 @@ fn a_card_says_who_wrote_its_texts(cx: &mut TestAppContext) {
 
     // A side without lines has nobody to name.
     let (document, result) = merge(Some(&base), &gone, &text("remote"));
-    merging.update(|view, cx| view.open(document, result, view.language, cx));
+    merging.update(|view, cx| view.open(document, result, Path::new("merge.rs"), cx));
     merging.know(LOCAL, blamed(&[(16, ada())]));
     assert!(merging.bounds("merge_card_0").is_some());
     assert_eq!(merging.bounds("merge_card_blame_local_0"), None);

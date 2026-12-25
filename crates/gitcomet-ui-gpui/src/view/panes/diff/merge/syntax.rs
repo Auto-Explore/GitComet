@@ -217,8 +217,14 @@ impl MergeView {
             },
         };
         let matches = self.match_marks(pane, &text);
-        let tints = self.document.as_ref().map(|document| {
-            WordTints::new(document.clone(), self.unmarked.clone(), pane, text, theme)
+        let tints = self.document.as_ref().map(|document| WordTints {
+            document: document.clone(),
+            unmarked: self.unmarked.clone(),
+            structural: self.difftastic.changes.clone(),
+            pane,
+            text,
+            theme,
+            found: Default::default(),
         });
         let provider = HighlightProvider::with_pending(
             move |bytes: Range<usize>| {

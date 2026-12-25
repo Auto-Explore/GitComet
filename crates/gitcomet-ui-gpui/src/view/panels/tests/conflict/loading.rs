@@ -192,17 +192,6 @@ fn a_conflict_of_an_unknown_kind_is_merged_as_text(cx: &mut TestAppContext) {
     opened.pick(0, MergeAction::TakeOnly(REMOTE));
     assert_eq!(opened.progress().result, "remote one\nmiddle\n");
     assert!(opened.cx.debug_bounds("conflict_save").is_some());
-    // Which diff engine is used has nothing to do with a merge.
-    opened.cx.update(|_, app| {
-        opened.renderer.clone().update(app, |pane, cx| {
-            let engine = gitcomet_core::diff_engine::DiffEngine::Difftastic;
-            pane.diff_engine_override =
-                Some(crate::view::panes::diff::helpers::state::DiffEngineOverride::new(engine));
-            cx.notify();
-        });
-    });
-    opened.draw();
-    assert!(opened.cx.debug_bounds("diff_engine_notice").is_none());
 }
 
 #[gpui::test]

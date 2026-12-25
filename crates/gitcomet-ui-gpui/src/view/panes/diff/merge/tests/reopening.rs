@@ -37,7 +37,7 @@ fn the_texts_that_were_still_loading_take_their_places(cx: &mut TestAppContext) 
     let before = top(&mut merging);
 
     let (document, result) = merge(Some(&two_conflicts("base")), &local, &remote);
-    merging.update(|view, cx| view.replace(document, result, None, cx));
+    merging.update(|view, cx| view.replace(document, result, Path::new("merge.txt"), cx));
     assert_eq!(merging.read(|view, _| view.selected()), Some(1));
     assert_eq!(top(&mut merging), before);
     assert_eq!(merging.result(), two_conflicts("base"));
@@ -52,9 +52,9 @@ fn a_merge_that_was_not_drawn_yet_still_shows_its_first_conflict(cx: &mut TestAp
     });
     merging.update(|view, cx| {
         let (document, result) = MergeDocument::from_markers(&marked);
-        view.open(document, result, None, cx);
+        view.open(document, result, Path::new("merge.txt"), cx);
         let (document, result) = merge(Some(&texts("base")), &texts("local"), &texts("remote"));
-        view.replace(document, result, None, cx);
+        view.replace(document, result, Path::new("merge.txt"), cx);
     });
     let conflict = merging.line(Pane::Result, 250);
     assert!(merging.find(Pane::Result.id()).contains(&conflict));
@@ -65,7 +65,7 @@ fn undo_stops_at_the_file_that_was_opened(cx: &mut TestAppContext) {
     let mut merging = Merging::open(cx, BASE, OURS, THEIRS);
     merging.click("merge_take_local_0");
     let (document, result) = merge(Some(BASE), OURS, THEIRS);
-    merging.update(|view, cx| view.replace(document, result, None, cx));
+    merging.update(|view, cx| view.replace(document, result, Path::new("merge.txt"), cx));
     let at = merging.line(Pane::Result, 0);
     merging.cx.simulate_click(at, Modifiers::default());
     merging.keys("secondary-z");

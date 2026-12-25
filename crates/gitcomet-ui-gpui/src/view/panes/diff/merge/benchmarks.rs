@@ -7,7 +7,6 @@ use crate::view::conflict_resolver::document::{
     MarkerStyle, MergeAction, MergeDocument, MergeSide,
 };
 use crate::view::panes::diff::diff_search::{DiffSearchMatcher, DiffSearchOptions};
-use crate::view::rows::DiffSyntaxLanguage;
 use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
 use gitcomet_core::domain::FileConflictKind;
 use gpui::context::AppContextWindow as _;
@@ -15,7 +14,7 @@ use gpui::{
     AnyWindowHandle, App, Entity, InputEvent as _, ScrollDelta, ScrollWheelEvent, TestAppContext,
     TouchPhase, Window, point, px,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// How big a merge is.
@@ -55,6 +54,7 @@ impl MergeToolFixture {
                 layout: Some(MergeLayout::Columns),
                 collapse_unchanged: false,
                 ignored: Default::default(),
+                engine: Default::default(),
                 reveal_whitespace: false,
                 word_wrap: false,
                 borders: Default::default(),
@@ -116,7 +116,7 @@ impl MergeToolFixture {
         let (document, result) = self.merge();
         self.frame(|view, _, app| {
             view.update(app, |view, cx| {
-                view.open(document, result, Some(DiffSyntaxLanguage::Rust), cx);
+                view.open(document, result, Path::new("merge.rs"), cx);
             });
         });
     }

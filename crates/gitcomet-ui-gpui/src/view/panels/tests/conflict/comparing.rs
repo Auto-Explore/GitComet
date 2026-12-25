@@ -390,6 +390,38 @@ fn the_engine_stays_for_the_next_two_versions(cx: &mut TestAppContext) {
     assert_eq!(of_diff(&mut opened), (None, ignored));
 }
 
+/// What is chosen for two versions does not hold for the merge.
+#[gpui::test]
+fn a_comparison_starts_with_the_engine_of_the_merge(cx: &mut TestAppContext) {
+    let difftastic = Some(DiffEngine::Difftastic);
+    let notice = "diff_engine_notice";
+    let mut opened = Opened::new(cx, &Conflicted::twice("a.txt"));
+    opened.renderer.update(opened.cx, |pane, cx| {
+        pane.set_diff_engine_override(difftastic, cx);
+    });
+    opened.draw();
+    assert!(opened.is_shown(notice));
+    let engine =
+        |opened: &mut Opened<'_>| opened.read_comparison(DiffRenderer::diff_engine_override);
+    opened.compare(BASE_AND_LOCAL);
+    assert_eq!(engine(&mut opened), difftastic);
+    let diff = opened.comparison().unwrap();
+    diff.update(opened.cx, |diff, cx| {
+        diff.set_diff_engine_override(None, cx)
+    });
+    opened.draw();
+    assert!(!opened.is_shown(notice), "it is about the merge");
+    opened.compare_instead(BASE_AND_REMOTE);
+    assert_eq!(engine(&mut opened), None);
+
+    opened.click(BACK);
+    assert_eq!(
+        opened.read(|pane, _| pane.diff_engine_override()),
+        difftastic
+    );
+    assert!(opened.is_shown(notice));
+}
+
 /// Three conflicts, far from each other.
 fn far_apart() -> Conflicted {
     Conflicted::long(

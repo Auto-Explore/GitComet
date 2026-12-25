@@ -149,17 +149,23 @@ impl MergeChange {
         }
     }
 
-    /// Append the text a decision gives this change, which is the base text
-    /// until a side is applied.
-    fn push_text(&self, decision: &ChangeDecision, inputs: &MergeInputs, out: &mut String) {
-        let mut sides = decision.applied().peekable();
-        if sides.peek().is_none() {
-            inputs.push_lines(MergeInput::Base, &self.base, out);
-        }
+    /// Which inputs a decision takes the text of this change from, in their
+    /// order: the base until a side is applied.
+    fn sources(&self, decision: &ChangeDecision) -> Vec<MergeInput> {
         // Sides that agree say the same thing once.
         let count = if self.is_conflict() { 2 } else { 1 };
-        for side in sides.take(count) {
-            inputs.push_lines(side.into(), self.lines(side.into()), out);
+        let sides = decision.applied().take(count).map(MergeInput::from);
+        let mut sources: Vec<_> = sides.collect();
+        if sources.is_empty() {
+            sources.push(MergeInput::Base);
+        }
+        sources
+    }
+
+    /// Append the text a decision gives this change.
+    fn push_text(&self, decision: &ChangeDecision, inputs: &MergeInputs, out: &mut String) {
+        for source in self.sources(decision) {
+            inputs.push_lines(source, self.lines(source), out);
         }
     }
 }
@@ -444,6 +450,13 @@ impl MergeDocument {
 
     pub fn decision(&self, index: usize) -> Option<ChangeDecision> {
         self.state.record(index).map(|(_, record)| record.decision)
+    }
+
+    /// Which inputs have the lines that a change has in the result, in their
+    /// order. `None` when its text was typed, or merged from both sides.
+    pub fn sources(&self, index: usize) -> Option<Vec<MergeInput>> {
+        let (change, decision) = (self.change(index)?, self.decision(index)?);
+        (!decision.edited).then(|| change.sources(&decision))
     }
 
     /// Whether nothing was decided about a change, not even about one side.

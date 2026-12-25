@@ -1,6 +1,7 @@
 //! Marks the words that make a change, in the changes that are in view.
 
 use super::Pane;
+use super::difftastic::StructuralChanges;
 use super::tones::Tone;
 use super::unmarked::Unmarked;
 use crate::kit::rope::Rope;
@@ -20,33 +21,18 @@ type Highlights = Vec<(Range<usize>, HighlightStyle)>;
 /// The changed words of one pane. They are looked for when a change comes into
 /// view, and kept for as long as the text and the decisions stay the same.
 pub(super) struct WordTints {
-    document: MergeDocument,
-    unmarked: Unmarked,
-    pane: Pane,
+    pub(super) document: MergeDocument,
+    pub(super) unmarked: Unmarked,
+    /// What Difftastic said, if it was asked.
+    pub(super) structural: StructuralChanges,
+    pub(super) pane: Pane,
     /// The text of the pane.
-    text: Rope,
-    theme: AppTheme,
-    found: Mutex<FxHashMap<usize, Arc<[Range<usize>]>>>,
+    pub(super) text: Rope,
+    pub(super) theme: AppTheme,
+    pub(super) found: Mutex<FxHashMap<usize, Arc<[Range<usize>]>>>,
 }
 
 impl WordTints {
-    pub(super) fn new(
-        document: MergeDocument,
-        unmarked: Unmarked,
-        pane: Pane,
-        text: Rope,
-        theme: AppTheme,
-    ) -> Self {
-        Self {
-            document,
-            unmarked,
-            pane,
-            text,
-            theme,
-            found: Mutex::default(),
-        }
-    }
-
     /// Put the tints in `bytes` over `highlights`.
     pub(super) fn paint(&self, mut highlights: Highlights, bytes: Range<usize>) -> Highlights {
         let mut tints: FxHashMap<Tone, Vec<Range<usize>>> = FxHashMap::default();
@@ -109,16 +95,66 @@ impl WordTints {
         };
         let mut words = Vec::new();
         for other in self.compared_with(index, change) {
-            let other = self
-                .document
-                .inputs()
-                .lines_text(other, change.lines(other));
-            if let Some((own, _)) = differing_word_ranges(&text, &other, self.unmarked.ignored) {
-                words.extend(own.into_iter().flat_map(|range| printed(&text, range)));
-            }
+            let own = self
+                .structural_words(index, change, &text, other)
+                .or_else(|| self.differing_words(change, &text, other));
+            words.extend(own.unwrap_or_default());
         }
         words.sort_by_key(|word| word.start);
         Some(joined(words, start))
+    }
+
+    /// The words that the text of a change has and `other` has not.
+    fn differing_words(
+        &self,
+        change: &MergeChange,
+        text: &str,
+        other: MergeInput,
+    ) -> Option<Vec<Range<usize>>> {
+        let inputs = self.document.inputs();
+        let other = inputs.lines_text(other, change.lines(other));
+        let (own, _) = differing_word_ranges(text, &other, self.unmarked.ignored)?;
+        Some(
+            own.into_iter()
+                .flat_map(|range| printed(text, range))
+                .collect(),
+        )
+    }
+
+    /// The words of a change that Difftastic sees as new, read against `other`.
+    /// `None` where it did not compare the two, or somebody typed the text.
+    fn structural_words(
+        &self,
+        index: usize,
+        change: &MergeChange,
+        text: &str,
+        other: MergeInput,
+    ) -> Option<Vec<Range<usize>>> {
+        let sources = match self.pane.input() {
+            Some(input) => vec![input],
+            None => self.document.sources(index)?,
+        };
+        let mut lines = text.split_inclusive('\n').scan(0, |end, line| {
+            let start = *end;
+            *end += line.len();
+            Some(start)
+        });
+        let mut words: Vec<Range<usize>> = Vec::new();
+        for source in sources {
+            let changed = self.structural.of(source, other)?;
+            for line in change.lines(source).clone() {
+                let start = lines.next()?;
+                let own = changed.get(&line).into_iter().flatten();
+                let own = own.map(|bytes| start + bytes.start..start + bytes.end);
+                for word in own.flat_map(|range| printed(text, range)) {
+                    match words.last_mut() {
+                        Some(last) if is_blank(text, last.end..word.start) => last.end = word.end,
+                        _ => words.push(word),
+                    }
+                }
+            }
+        }
+        Some(words)
     }
 
     /// The texts a change of this pane is read against.
@@ -160,6 +196,16 @@ impl WordTints {
                 .collect(),
         }
     }
+}
+
+/// Whether nothing but blanks is in `range`: one mark over all of it is easier
+/// to read than one before it and one after it.
+fn is_blank(text: &str, range: Range<usize>) -> bool {
+    text.get(range).is_some_and(|between| {
+        between
+            .chars()
+            .all(|character| matches!(character, ' ' | '\t'))
+    })
 }
 
 /// The parts of `range` with something to see, one for every line: without the

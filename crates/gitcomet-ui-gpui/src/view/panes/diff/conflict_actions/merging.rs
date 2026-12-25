@@ -11,12 +11,12 @@ use super::comparing::Comparison;
 use super::searching::MergeSearch;
 use crate::kit::TextInput;
 use crate::theme::AppTheme;
+use crate::view::PopoverKind;
 use crate::view::conflict_resolver::document::{
     MarkerStyle, MergeAction, MergeDocument, MergeSide,
 };
 use crate::view::merge_files::MergeFiles;
 use crate::view::preferences::patch::MergeSetting;
-use crate::view::{PopoverKind, rows};
 use gitcomet_core::conflict_session::ConflictSession;
 use gitcomet_state::model::{ConflictFile, Loadable};
 use gpui::context::AppContextEntity as _;
@@ -114,13 +114,12 @@ impl DiffRenderer {
         let (document, result) = session
             .and_then(|session| MergeDocument::from_session(session, text))
             .unwrap_or_else(|| MergeDocument::from_markers(text.unwrap_or_default()));
-        let language = rows::diff_syntax_language_for_path(&file.path);
         let merge = self
             .merge
             .take_if(|_| is_same_conflict)
             .unwrap_or_else(|| ShownMerge::new(self.theme, cx));
         merge.view.update(cx, |view, cx| {
-            view.replace(document, result, language, cx);
+            view.replace(document, result, &file.path, cx);
         });
         if unsaved.is_none() {
             // The text says what the file does. What was unsaved never does,
@@ -192,6 +191,7 @@ impl DiffRenderer {
             layout: self.merge_tool.layout,
             collapse_unchanged: self.merge_tool.collapse_unchanged,
             ignored: self.diff_comparison().ignored(),
+            engine: self.effective_diff_engine(),
             reveal_whitespace: self.reveal_whitespace_chars,
             word_wrap: self.diff_word_wrap,
             borders: self.merge_tool.borders,

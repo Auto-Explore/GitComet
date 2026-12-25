@@ -43,23 +43,37 @@ pub(in super::super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenu
     model
         .items
         .push(ContextMenuItem::Header("Diff engine".into()));
-    for engine in [
-        None,
-        Some(DiffEngine::LineByLine),
-        Some(DiffEngine::Difftastic),
-    ] {
+    model.items.extend(engine_entries(pane));
+    model
+}
+
+/// What can say how two texts differ, with a tick at the one in use.
+fn engine_entries(pane: &DiffRenderer) -> impl Iterator<Item = ContextMenuItem> {
+    let engines = DiffEngine::ALL.map(Some);
+    [None].into_iter().chain(engines).map(|engine| {
         let label = engine
             .map(|engine| engine.label().to_owned())
             .unwrap_or_else(|| format!("Use default ({})", pane.diff_engine_default.label()));
-        model.items.push(ContextMenuItem::Entry {
+        ContextMenuItem::Entry {
             label: label.into(),
             icon: (pane.diff_engine_override() == engine).then_some("icons/check.svg".into()),
             shortcut: None,
             disabled_reason: None,
             action: Box::new(ContextMenuAction::SetDiffEngineOverride { engine }),
-        });
-    }
-    model
+        }
+    })
+}
+
+/// The same choice for a merge, where it is only about the marks.
+pub(super) fn engine_submenu(pane: &DiffRenderer) -> ContextMenuItem {
+    let about = "Marks the changed words. Files are merged line by line.";
+    let about = ContextMenuItem::Description(about.into());
+    let items = [about].into_iter().chain(engine_entries(pane)).collect();
+    ContextMenuItem::submenu(
+        "Diff engine",
+        "icons/list_tree.svg",
+        ContextMenuModel::new(items),
+    )
 }
 
 fn mode_controls(pane: &DiffRenderer) -> Vec<ContextMenuItem> {

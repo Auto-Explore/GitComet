@@ -58,7 +58,7 @@ fn languages_inside_a_page_keep_their_colours_while_it_is_edited(cx: &mut TestAp
         )
     };
     let document = merge(Some(&page("base")), &page("local"), &page("remote"));
-    let mut merging = Merging::open_in(cx, document, DiffSyntaxLanguage::Razor);
+    let mut merging = Merging::open_in(cx, document, "page.razor");
     let syntax = merging.theme().syntax;
     for is_edited in [false, true] {
         if is_edited {

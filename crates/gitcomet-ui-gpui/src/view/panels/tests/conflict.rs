@@ -14,6 +14,7 @@ mod base;
 mod blame;
 mod comparing;
 mod conflict_list;
+mod engine;
 mod layout;
 mod loading;
 mod marker_map;

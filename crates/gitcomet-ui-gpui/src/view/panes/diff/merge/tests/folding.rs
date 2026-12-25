@@ -192,7 +192,7 @@ fn a_press_shows_the_lines_in_every_pane(cx: &mut TestAppContext) {
     let texts = [Pane::Base, Pane::Local, Pane::Remote].map(|pane| merging.text(pane));
     merging.update(|view, cx| {
         let (document, result) = merge(Some(&texts[0]), &texts[1], &texts[2]);
-        view.replace(document, result, None, cx);
+        view.replace(document, result, Path::new("merge.txt"), cx);
     });
     assert_eq!(merging.hidden(), left, "the same file is read again");
 
@@ -203,7 +203,7 @@ fn a_press_shows_the_lines_in_every_pane(cx: &mut TestAppContext) {
     merging.press_fold(Pane::Result, 3);
     merging.update(|view, cx| {
         let (document, result) = merge(Some(&texts[0]), &texts[2], &texts[1]);
-        view.replace(document, result, None, cx);
+        view.replace(document, result, Path::new("merge.txt"), cx);
     });
     assert_eq!(merging.hidden(), HIDDEN, "another merge");
 }

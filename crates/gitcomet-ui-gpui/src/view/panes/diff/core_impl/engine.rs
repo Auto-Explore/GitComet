@@ -131,6 +131,15 @@ impl DiffRenderer {
         cx.notify();
     }
 
+    /// Why the words of the merge on screen are not marked as the chosen engine
+    /// would mark them.
+    pub(in crate::view) fn merge_engine_notice(&self, cx: &gpui::App) -> Option<SharedString> {
+        let is_shown =
+            self.comparison_pane().is_none() && !self.is_conflict_rendered_preview_active();
+        let merge = self.merge_view().filter(|_| is_shown)?;
+        merge.read(cx).difftastic_fallback()
+    }
+
     /// What the notice above the diff says.
     pub(in crate::view) fn diff_engine_notice(&self) -> EngineNotice {
         if self.effective_diff_engine() == DiffEngine::LineByLine {

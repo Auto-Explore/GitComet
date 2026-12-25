@@ -15,6 +15,7 @@ mod blame;
 mod borders;
 mod cards;
 mod deciding;
+mod difftastic;
 mod folding;
 mod highlighting;
 mod layout;
@@ -68,26 +69,22 @@ impl<'a> Merging<'a> {
     }
 
     fn open_document(cx: &'a mut TestAppContext, merge: (MergeDocument, String)) -> Self {
-        Self::open_in(cx, merge, DiffSyntaxLanguage::Rust)
+        Self::open_in(cx, merge, "merge.rs")
     }
 
-    fn open_in(
-        cx: &'a mut TestAppContext,
-        merge: (MergeDocument, String),
-        language: DiffSyntaxLanguage,
-    ) -> Self {
-        Self::open_as(cx, merge, language, true)
+    fn open_in(cx: &'a mut TestAppContext, merge: (MergeDocument, String), path: &str) -> Self {
+        Self::open_as(cx, merge, path, true)
     }
 
     /// Open a merge whose colours have to be ready within a frame.
     fn open_with_budget(cx: &'a mut TestAppContext, merge: (MergeDocument, String)) -> Self {
-        Self::open_as(cx, merge, DiffSyntaxLanguage::Rust, false)
+        Self::open_as(cx, merge, "merge.rs", false)
     }
 
     fn open_as(
         cx: &'a mut TestAppContext,
         (document, result): (MergeDocument, String),
-        language: DiffSyntaxLanguage,
+        path: &str,
         parse_without_budget: bool,
     ) -> Self {
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -106,6 +103,7 @@ impl<'a> Merging<'a> {
                     layout: Some(MergeLayout::Columns),
                     collapse_unchanged: false,
                     ignored: IgnoredDifferences::default(),
+                    engine: DiffEngine::LineByLine,
                     reveal_whitespace: false,
                     word_wrap: false,
                     borders: Borders::default(),
@@ -121,7 +119,7 @@ impl<'a> Merging<'a> {
         cx.run_until_parked();
         cx.update(|_, app| {
             view.update(app, |view, cx| {
-                view.open(document, result, Some(language), cx);
+                view.open(document, result, Path::new(path), cx);
             });
         });
         let mut merging = Self { view, cx };
@@ -148,11 +146,11 @@ impl<'a> Merging<'a> {
         let texts = [Pane::Base, Pane::Local, Pane::Remote].map(|pane| self.text(pane));
         let (document, result) = merge(Some(&texts[0]), &texts[1], &texts[2]);
         self.view = self.update(|view, cx| {
-            let language = view.language;
+            let path = Arc::clone(&view.path);
             cx.new(|cx| {
                 let mut view = MergeView::new(display.theme, cx);
                 view.parse_without_budget = true;
-                view.open(document, result, language, cx);
+                view.open(document, result, &path, cx);
                 view.show_as(display, cx);
                 view
             })

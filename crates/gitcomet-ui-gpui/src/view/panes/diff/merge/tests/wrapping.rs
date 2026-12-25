@@ -431,7 +431,7 @@ fn a_long_file_opens_at_its_first_conflict(cx: &mut TestAppContext) {
         });
         merging.update(|view, cx| {
             let (document, result) = merge(Some(&base), &local, &remote);
-            view.open(document, result, view.language, cx);
+            view.open(document, result, Path::new("merge.rs"), cx);
             let display = MergeDisplay {
                 word_wrap: true,
                 ..view.display.unwrap()
@@ -506,7 +506,7 @@ fn text_moves_as_far_as_the_wheel_says(cx: &mut TestAppContext) {
     let (base, local, remote) = (long_file("base"), long_file("local"), long_file("remote"));
     merging.update(|view, cx| {
         let (document, result) = merge(Some(&base), &local, &remote);
-        view.open(document, result, view.language, cx);
+        view.open(document, result, Path::new("merge.rs"), cx);
     });
     for (pane, line) in PANES.into_iter().zip([700, 1_700, 2_700]) {
         merging.scroll_to(pane, line);
@@ -755,7 +755,7 @@ fn cards_out_of_view_keep_the_rows_they_had(cx: &mut TestAppContext) {
     }
     let short = |name: &str| numbered(320, |at| (at % 8 == 0).then(|| format!("{name} {at}\n")));
     let (document, result) = merge(Some(&short("base")), &short("local"), &short("remote"));
-    merging.update(|view, cx| view.open(document, result, view.language, cx));
+    merging.update(|view, cx| view.open(document, result, Path::new("merge.rs"), cx));
     let short = heights(&mut merging);
     assert!(short.iter().all(|height| *height == short[0]));
 }
