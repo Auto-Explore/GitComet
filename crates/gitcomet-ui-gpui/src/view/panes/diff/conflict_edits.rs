@@ -11,7 +11,7 @@ use gitcomet_core::filesystem::{
     absolute_identity,
 };
 use gitcomet_state::msg::{ContentBytes, Msg};
-use gpui::Context;
+use gpui::{Context, PromptButton, PromptLevel, Window};
 use std::path::{Path, PathBuf};
 
 mod reload;
@@ -121,24 +121,54 @@ impl DiffRenderer {
             .is_some_and(|files| files.read(cx).goes_on(self.active_repo()))
     }
 
-    /// Give up the file on screen for the one that waits. Without another
-    /// file, only its callers hear that it was cancelled, once the window
-    /// closes.
-    pub(super) fn cancel_merge_file(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(files) = self.merge_files.clone() else {
-            return false;
+    /// Give up the file on screen for the one that waits. Like closing the
+    /// window, this asks first when there is unsaved work. Returns whether
+    /// there is another file.
+    pub(super) fn cancel_merge_file(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let is_waiting = |files: &gpui::Entity<MergeFiles>| {
+            let files = files.read(cx);
+            files.next_waiting().is_some()
         };
-        if files.read(cx).next_waiting().is_some() {
+        if !self.merge_files.as_ref().is_some_and(is_waiting) {
+            return false;
+        }
+        if !self.conflict_resolved_output_is_modified() {
             self.finish_merge_file(MergeOutcome::Cancelled, cx);
             return true;
         }
-        files.update(cx, |files, _| files.close_as(MergeOutcome::Cancelled));
-        false
+        let given_up = self.merge_version(cx);
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Close this file without saving?",
+            Some("This discards unsaved edits and decisions. The file on disk stays unchanged."),
+            &[
+                PromptButton::cancel("Cancel"),
+                PromptButton::new("Close without saving"),
+            ],
+            cx,
+        );
+        cx.spawn(async move |pane, cx| {
+            if answer.await.ok() != Some(1) {
+                return;
+            }
+            let _ = pane.update(cx, |pane, cx| {
+                if pane.merge_version(cx) == given_up {
+                    pane.finish_merge_file(MergeOutcome::Cancelled, cx);
+                }
+            });
+        })
+        .detach();
+        true
     }
 
-    fn merge_file_fails(&mut self, cx: &mut Context<Self>) {
+    /// What the callers of the file on screen hear once the window closes.
+    pub(super) fn merge_file_closes_as(&mut self, outcome: MergeOutcome, cx: &mut Context<Self>) {
         if let Some(files) = &self.merge_files {
-            files.update(cx, |files, _| files.close_as(MergeOutcome::Failed));
+            files.update(cx, |files, _| files.close_as(outcome));
         }
     }
 
@@ -411,7 +441,7 @@ impl DiffRenderer {
                 }
                 if !this.holds_focused_output() {
                     this.conflict_edits.focused = FocusedSave::Idle;
-                    this.merge_file_fails(cx);
+                    this.merge_file_closes_as(MergeOutcome::Failed, cx);
                     cx.notify();
                     return;
                 }
@@ -447,7 +477,7 @@ impl DiffRenderer {
         }
         if !self.holds_focused_output() {
             self.conflict_edits.focused = FocusedSave::Idle;
-            self.merge_file_fails(cx);
+            self.merge_file_closes_as(MergeOutcome::Failed, cx);
             cx.notify();
             return true;
         }
@@ -499,7 +529,7 @@ impl DiffRenderer {
             "{error}\n\nCould not finish merging {}.",
             request.path.display()
         );
-        self.merge_file_fails(cx);
+        self.merge_file_closes_as(MergeOutcome::Failed, cx);
         self.conflict_edits.focused = FocusedSave::Failed(request);
         self.commands.defer(
             DiffCommand::Toast(components::ToastKind::Error, message.into()),

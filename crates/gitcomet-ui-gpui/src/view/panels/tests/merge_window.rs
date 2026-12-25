@@ -359,7 +359,11 @@ fn cancelling_goes_on_to_a_file_that_waits(cx: &mut gpui::TestAppContext) {
         ["a.txt (closed without saving)", "b.txt (1 conflict left) *"]
     );
 
-    // With nothing left to open, the window closes, and tells Git then.
+    // With nothing left to open, the window closes, and tells Git then. A save
+    // that failed before does not count any more.
+    let files = run.files();
+    run.cx
+        .update(|_, app| files.update(app, |files, _| files.close_as(MergeOutcome::Failed)));
     focus_diff_panel(run.cx, &run.view);
     run.cx.simulate_keystrokes("escape");
     assert_eq!(run.cx.cx.update(|app| app.windows().len()), 0);
@@ -369,6 +373,46 @@ fn cancelling_goes_on_to_a_file_that_waits(cx: &mut gpui::TestAppContext) {
         answers,
         [("a.txt".to_string(), 1), ("b.txt".to_string(), 1)]
     );
+}
+
+#[gpui::test]
+fn unsaved_work_is_not_given_up_for_the_next_file_without_asking(cx: &mut gpui::TestAppContext) {
+    let (mut run, _first) = MergeRun::start(cx, &["a.txt", "b.txt"]);
+    run.shows("a.txt");
+    let _second = run.ask("b.txt");
+    let before = run.on_disk("a.txt");
+    take_local(run.cx, &run.view);
+    shortcuts::bind_app_keys_and_global_diff_fallback_for_test(run.cx);
+    let ask = |run: &mut MergeRun| {
+        focus_diff_panel(run.cx, &run.view);
+        run.cx.simulate_keystrokes("escape");
+        assert!(run.cx.has_pending_prompt());
+    };
+    let answer = |run: &mut MergeRun, answer: &str| {
+        run.cx.simulate_prompt_answer(answer);
+        run.cx.run_until_parked();
+    };
+
+    ask(&mut run);
+    answer(&mut run, "Cancel");
+    run.shows("a.txt");
+    assert_eq!(merge_result(run.cx, &run.view), "ours\n");
+
+    // The question was not about what was done after it.
+    ask(&mut run);
+    let renderer = crate::view::test_support::diff_renderer(run.cx, &run.view);
+    run.cx
+        .update(|_, app| renderer.update(app, |pane, cx| type_at_end(pane, "more\n", cx)));
+    answer(&mut run, "Close without saving");
+    run.shows("a.txt");
+    assert_eq!(merge_result(run.cx, &run.view), "ours\nmore\n");
+    assert!(run.answers.lock().unwrap().is_empty());
+
+    ask(&mut run);
+    answer(&mut run, "Close without saving");
+    run.wait_for_answers(&[("a.txt", 1)]);
+    run.shows("b.txt");
+    assert_eq!(run.on_disk("a.txt"), before);
 }
 
 #[gpui::test]
