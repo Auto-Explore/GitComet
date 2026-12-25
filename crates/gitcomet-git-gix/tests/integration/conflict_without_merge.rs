@@ -31,8 +31,8 @@ fn utf16(text: &str) -> Vec<u8> {
 fn version(name: &str, who: &str) -> Vec<u8> {
     let text = format!("first\n{who}\nlast\n");
     match name {
-        "nul.txt" => text.replace("last", "\0last").into(),
-        "late-nul.txt" => format!("{text}{}\n\0\n", "x".repeat(8_000)).into(),
+        "zero.txt" => text.replace("last", "\0last").into(),
+        "late-zero.txt" => format!("{text}{}\n\0\n", "x".repeat(8_000)).into(),
         "wide.txt" => utf16(&text),
         _ => text.into(),
     }
@@ -81,7 +81,7 @@ fn session(repo: &dyn GitRepository, name: &str) -> ConflictSession {
 #[test]
 fn ours_is_no_decision_where_git_left_it() {
     let files = [
-        "nul.txt",
+        "zero.txt",
         "wide.txt",
         "yarn.lock",
         "windows.crlf",
@@ -111,7 +111,7 @@ fn ours_is_no_decision_where_git_left_it() {
 
 #[test]
 fn ours_is_a_decision_where_git_marked_the_conflict() {
-    let files = ["plain.txt", "late-nul.txt", "a.set", "a.text", "a.unknown"];
+    let files = ["plain.txt", "late-zero.txt", "a.set", "a.text", "a.unknown"];
     let (dir, repo) = conflicted(&files, &[]);
     for name in files {
         let path = dir.path().join(name);
