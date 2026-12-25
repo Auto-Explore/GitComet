@@ -10,6 +10,7 @@ mod align;
 mod base;
 #[cfg(feature = "benchmarks")]
 mod benchmarks;
+mod borders;
 mod buttons;
 mod cards;
 mod changes;
@@ -51,6 +52,7 @@ use base::BaseCard;
 pub(in crate::view) use base::NO_BASE;
 #[cfg(feature = "benchmarks")]
 pub use benchmarks::{MergeToolFixture, MergeToolMetrics};
+pub(in crate::view) use borders::Borders;
 use cards::CardSizes;
 use excerpt::Excerpt;
 use gitcomet_core::merge::IgnoredDifferences;
@@ -94,6 +96,8 @@ pub(in crate::view) enum MergeEvent {
     },
     /// The button that closes the pane of the base was pressed.
     HideBasePane,
+    /// Somebody moved a border between the panes.
+    BordersMoved(Borders),
 }
 
 /// What the result says and what was decided, to tell one moment from another.
@@ -154,6 +158,8 @@ pub(in crate::view) struct MergeDisplay {
     pub(in crate::view) reveal_whitespace: bool,
     /// Go on below where a line has no more room.
     pub(in crate::view) word_wrap: bool,
+    /// Where the borders between the panes are.
+    pub(in crate::view) borders: Borders,
 }
 
 pub(in crate::view) struct MergeView {
@@ -168,6 +174,8 @@ pub(in crate::view) struct MergeView {
     display: Option<MergeDisplay>,
     /// How the panes are arranged now.
     layout: MergeLayout,
+    /// The border between them that is being moved.
+    dragged: Option<borders::Drag>,
     /// The change that keys and the toolbar act on.
     selected: Option<usize>,
     /// Where the caret of the result is, to tell when somebody moves it.
@@ -231,6 +239,7 @@ impl MergeView {
             theme,
             display: None,
             layout: MergeLayout::default(),
+            dragged: None,
             selected: None,
             caret: 0,
             hovered: None,

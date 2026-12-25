@@ -38,19 +38,27 @@ fn hint(text: SharedString, theme: AppTheme) -> Div {
         .child(text)
 }
 
-/// The part of a header above one pane, which is at least as wide as `least`.
-fn cell(least: Pixels, scale: UiScale) -> Div {
+/// What a header says about one pane.
+fn cell(scale: UiScale) -> Div {
     div()
+        .size_full()
         .flex()
         .items_center()
         .gap(scale.px(8.0))
-        .flex_grow(1.0)
-        .flex_shrink(1.0)
-        .flex_basis(least)
-        .min_w(px(0.0))
-        .overflow_hidden()
-        .h_full()
         .px(scale.px(8.0))
+}
+
+/// Puts a cell above its pane, which has `part` of the width that the texts
+/// share, and `more` beside its text.
+fn above_pane(cell: Div, part: f32, more: Pixels) -> Div {
+    div()
+        .flex_grow(part)
+        .flex_shrink(1.0)
+        .flex_basis(more)
+        .min_w(px(0.0))
+        .h_full()
+        .overflow_hidden()
+        .child(cell)
 }
 
 impl MergeView {
@@ -68,42 +76,51 @@ impl MergeView {
             .border_color(theme.colors.stroke.subtle)
             .bg(theme.colors.surface.panel)
             .text_size(scale.ui_text(13.0));
+        let numbers = self.numbers(cx).width;
+        let parts = self.borders().parts(row.split);
         if row.is_joined {
-            return self.joined_header(header, beside, cx);
+            return self.joined_header(header, parts, numbers, beside, cx);
         }
         let last = row.panes.len() - 1;
         let mut header = header;
-        for (position, &pane) in row.panes.iter().enumerate() {
+        for (position, (&pane, part)) in row.panes.iter().zip(parts).enumerate() {
             if position > 0 {
                 header = header.child(divider(theme));
             }
-            let least = if position == last { beside } else { px(0.0) };
-            let cell = self.pane_header(pane, cell(least, scale), cx);
-            header = header.child(cell.pr(scale.px(8.0) + least));
+            let more = if position == last { beside } else { px(0.0) };
+            let cell = self.pane_header(pane, cell(scale), cx);
+            let cell = cell.pr(scale.px(8.0) + more);
+            header = header.child(above_pane(cell, part, numbers + more));
         }
         header
     }
 
     /// The titles above panes that connectors join. What takes a whole side is
     /// next to the result.
-    fn joined_header(&self, header: Div, beside: Pixels, cx: &mut Context<Self>) -> Div {
+    fn joined_header(
+        &self,
+        header: Div,
+        [local, result, remote]: [f32; 3],
+        numbers: Pixels,
+        beside: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let scale = UiScale::current(cx);
         let gutter = gutter_width(scale);
+        let above_local = cell(scale)
+            .child(self.side_header(MergeSide::Local, cx))
+            .child(div().flex_1())
+            .child(self.take_all(MergeSide::Local, cx));
+        let above_result = self.pane_header(Pane::Result, cell(scale), cx);
+        let above_remote = cell(scale)
+            .child(self.take_all(MergeSide::Remote, cx))
+            .child(div().flex_1())
+            .child(self.side_header(MergeSide::Remote, cx));
         header
             .debug_selector(|| "merge_headers".into())
-            .child(
-                cell(gutter, scale)
-                    .child(self.side_header(MergeSide::Local, cx))
-                    .child(div().flex_1())
-                    .child(self.take_all(MergeSide::Local, cx)),
-            )
-            .child(self.pane_header(Pane::Result, cell(px(0.0), scale), cx))
-            .child(
-                cell(gutter + beside, scale)
-                    .child(self.take_all(MergeSide::Remote, cx))
-                    .child(div().flex_1())
-                    .child(self.side_header(MergeSide::Remote, cx)),
-            )
+            .child(above_pane(above_local, local, numbers + gutter))
+            .child(above_pane(above_result, result, numbers))
+            .child(above_pane(above_remote, remote, numbers + gutter + beside))
     }
 
     /// The title of a pane, in a `cell` of the header.

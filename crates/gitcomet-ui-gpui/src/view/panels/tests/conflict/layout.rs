@@ -2,7 +2,7 @@
 //! people choose in the header.
 
 use super::*;
-use crate::view::panes::diff::merge::MergeLayout;
+use crate::view::panes::diff::merge::{Borders, MergeLayout};
 use gitcomet_state::session::UiSettings;
 
 impl Opened<'_> {
@@ -184,6 +184,47 @@ fn long_lines_wrap_in_a_merge_too(cx: &mut TestAppContext) {
     assert!(!wraps(&mut opened));
     let word_wrap = |settings: UiSettings| settings.diff_word_wrap;
     assert_eq!(opened.remembered(word_wrap), [true, false]);
+}
+
+#[gpui::test]
+fn borders_stay_where_people_put_them(cx: &mut TestAppContext) {
+    let mut opened = Opened::new(cx, &Conflicted::twice("a.txt"));
+    opened.resize(3000.0);
+    let width = |opened: &mut Opened| {
+        let local = opened.cx.debug_bounds("merge_local");
+        f32::from(local.expect("the pane of Local").size.width)
+    };
+    let before = width(&mut opened);
+    let border = opened.cx.debug_bounds("merge_border_texts_0");
+    let from = border.expect("a border").center();
+    let none = Modifiers::default();
+    opened.cx.simulate_mouse_down(from, MouseButton::Left, none);
+    for across in [50.0, 200.0] {
+        let to = from + gpui::point(px(across), px(0.0));
+        let held = Some(MouseButton::Left);
+        opened.cx.simulate_mouse_move(to, held, none);
+        opened.draw();
+    }
+    let to = from + gpui::point(px(200.0), px(0.0));
+    opened.cx.simulate_mouse_up(to, MouseButton::Left, none);
+    opened.draw();
+    let moved = width(&mut opened);
+    assert!((moved - before - 200.0).abs() < 1.5, "{before} {moved}");
+
+    // The next file is shown the same way.
+    let next = Conflicted::twice("b.txt");
+    opened.load(|repo| {
+        set_test_conflict_status(repo, &next.path, DiffArea::Unstaged);
+        next.load_into(repo);
+    });
+    assert_eq!(width(&mut opened), moved);
+    let remembered = opened.remembered(|settings| settings.mergetool_borders);
+    let [borders] = remembered.as_slice() else {
+        panic!("a drag is remembered once: {remembered:?}");
+    };
+    assert_eq!(borders.keys().collect::<Vec<_>>(), ["texts"]);
+    let borders = Borders::remembered(borders);
+    assert_eq!(opened.read(|pane, _| pane.merge_tool.borders), borders);
 }
 
 #[gpui::test]

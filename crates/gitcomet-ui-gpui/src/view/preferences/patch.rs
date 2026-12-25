@@ -1,6 +1,6 @@
 //! Encode the preference the user changed. An omitted setting belongs to
 //! another action or window. Nested options also distinguish explicit clears.
-use crate::view::panes::diff::merge::MergeLayout;
+use crate::view::panes::diff::merge::{Borders, MergeLayout};
 use crate::view::preference_change::PreferenceChange;
 use gitcomet_state::session::UiSettings;
 use gpui::App;
@@ -152,6 +152,7 @@ pub(in crate::view) enum MergeSetting {
     /// `None` arranges the texts as the window allows.
     Layout(Option<MergeLayout>),
     CollapseUnchanged(bool),
+    Borders(Borders),
 }
 
 impl MergeSetting {
@@ -166,6 +167,7 @@ impl MergeSetting {
                 patch.mergetool_layout = Some(key.to_string());
             }
             Self::CollapseUnchanged(v) => patch.mergetool_collapse_unchanged = Some(v),
+            Self::Borders(v) => patch.mergetool_borders = Some(v.chosen()),
         }
         patch
     }

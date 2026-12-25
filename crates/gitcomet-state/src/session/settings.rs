@@ -150,6 +150,7 @@ pub(super) fn apply_ui_settings(
     apply_setting!(annotate_enabled);
     apply_setting!(diff_reveal_whitespace_chars);
     apply_setting!(mergetool_auto_advance);
+    apply_setting!(mergetool_borders);
     apply_setting!(mergetool_collapse_unchanged);
     apply_setting!(mergetool_show_line_numbers);
     apply_setting!(mergetool_show_base);

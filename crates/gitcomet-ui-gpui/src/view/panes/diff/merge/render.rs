@@ -50,7 +50,14 @@ impl MergeView {
         }
     }
 
-    fn pane(&self, pane: Pane, numbers_width: Pixels, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// A pane with `part` of the width that those beside each other share.
+    fn pane(
+        &self,
+        pane: Pane,
+        part: f32,
+        numbers_width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let theme = self.theme;
         let scroll = &self.panes[pane.index()].scroll;
         let strip = self.strip();
@@ -58,7 +65,9 @@ impl MergeView {
             .id(("merge_pane", pane.index()))
             .debug_selector(move || pane.id().into())
             .relative()
-            .flex_1()
+            .flex_grow(part)
+            .flex_shrink(1.0)
+            .flex_basis(px(0.0))
             .min_w(px(0.0))
             .h_full()
             .pl(numbers_width)
@@ -120,17 +129,18 @@ impl MergeView {
             }))
     }
 
-    fn row(&self, row: &PaneRow, numbers: &Numbers, cx: &mut Context<Self>) -> Div {
+    /// A row of panes with `part` of the height that the rows share.
+    fn row(&self, row: &PaneRow, part: f32, numbers: &Numbers, cx: &mut Context<Self>) -> Div {
         let mut panes = div()
             .font_family(numbers.font_family())
             .flex()
             .w_full()
-            .flex_grow(row.share)
+            .flex_grow(part)
             .flex_shrink(1.0)
             .flex_basis(px(0.0))
             .min_h(px(0.0));
         let mut before = None;
-        for &pane in row.panes {
+        for (&pane, part) in row.panes.iter().zip(self.borders().parts(row.split)) {
             panes = panes.children(before.replace(pane).map(|before| {
                 if row.is_joined {
                     self.gutter(before, cx).into_any_element()
@@ -138,7 +148,7 @@ impl MergeView {
                     divider(self.theme).into_any_element()
                 }
             }));
-            panes = panes.child(self.pane(pane, numbers.width, cx));
+            panes = panes.child(self.pane(pane, part, numbers.width, cx));
         }
         panes
     }
@@ -174,12 +184,12 @@ impl MergeView {
             let view = cx.entity();
             let numbers = numbers.clone();
             canvas(
-                move |_, window, cx| {
+                move |bounds, window, cx| {
                     view.update(cx, |view, cx| {
                         view.note_scroll_offsets(window);
                         let first = view.first_line_in_view();
                         let has_new_rows = view.follow_rows(window, cx);
-                        let overlay = view.prepaint_overlay(&numbers, window, cx);
+                        let overlay = view.prepaint_overlay(bounds, &numbers, window, cx);
                         if view.fit_cards(cx) || has_new_rows {
                             view.aim_again(first, window);
                         }
@@ -198,11 +208,11 @@ impl MergeView {
             .size_full()
         };
         let mut rows = div().flex().flex_col().flex_1().min_w(px(0.0)).h_full();
-        for (position, row) in self.pane_rows().iter().enumerate() {
+        for (position, (row, part)) in self.rows_with_parts().enumerate() {
             if position > 0 {
                 rows = rows.child(self.header(row, px(0.0), cx).border_t_1());
             }
-            rows = rows.child(self.row(row, &numbers, cx));
+            rows = rows.child(self.row(row, part, &numbers, cx));
         }
         div()
             .id("merge_body")

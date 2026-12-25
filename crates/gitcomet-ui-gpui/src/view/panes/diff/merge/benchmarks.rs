@@ -57,6 +57,7 @@ impl MergeToolFixture {
                 ignored: Default::default(),
                 reveal_whitespace: false,
                 word_wrap: false,
+                borders: Default::default(),
             };
             view.show_as(display, cx);
             view

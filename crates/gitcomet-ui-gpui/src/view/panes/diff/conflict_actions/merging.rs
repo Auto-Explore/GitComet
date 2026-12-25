@@ -132,6 +132,9 @@ impl DiffRenderer {
             MergeEvent::HideBasePane => {
                 self.change_merge_setting(MergeSetting::ShowBase(false), cx);
             }
+            MergeEvent::BordersMoved(borders) => {
+                self.change_merge_setting(MergeSetting::Borders(borders), cx);
+            }
             MergeEvent::Menu {
                 pane,
                 change,
@@ -180,6 +183,7 @@ impl DiffRenderer {
             ignored: self.diff_comparison().ignored(),
             reveal_whitespace: self.reveal_whitespace_chars,
             word_wrap: self.diff_word_wrap,
+            borders: self.merge_tool.borders,
         };
         let names = self.merge_side_names();
         let handles: Vec<FocusHandle> = view.update(cx, |view, cx| {

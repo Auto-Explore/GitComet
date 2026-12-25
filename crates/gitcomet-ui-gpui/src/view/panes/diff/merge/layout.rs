@@ -1,5 +1,6 @@
 //! Which panes stand beside each other, and how much of the height they get.
 
+use super::borders::Split;
 use super::paint::Numbers;
 use super::render::{gutter_width, map_width};
 use super::scroll_map::PANES;
@@ -61,9 +62,8 @@ impl MergeLayout {
 #[derive(Debug)]
 pub(super) struct PaneRow {
     pub(super) panes: &'static [Pane],
-    /// Its part of the height that the rows have together. A layout fills all
-    /// of it only when the parts add up to one or more.
-    pub(super) share: f32,
+    /// What says how wide each of several panes is.
+    pub(super) split: Option<Split>,
     /// Whether connectors lead from one pane to the next, across a gutter that
     /// has the buttons too. Else the buttons are on top of the lines.
     pub(super) is_joined: bool,
@@ -71,26 +71,27 @@ pub(super) struct PaneRow {
 
 const BASE: PaneRow = PaneRow {
     panes: &[Pane::Base],
-    share: 35.0,
+    split: None,
     is_joined: false,
 };
 const TEXTS: PaneRow = PaneRow {
     panes: &[Pane::Local, Pane::Result, Pane::Remote],
-    share: 65.0,
+    split: Some(Split::Texts),
     is_joined: true,
 };
 const SIDES: PaneRow = PaneRow {
     panes: &[Pane::Local, Pane::Remote],
-    share: 40.0,
+    split: Some(Split::Sides),
     is_joined: false,
 };
 const SIDES_AND_BASE: PaneRow = PaneRow {
     panes: &[Pane::Local, Pane::Base, Pane::Remote],
-    ..SIDES
+    split: Some(Split::Inputs),
+    is_joined: false,
 };
 const RESULT: PaneRow = PaneRow {
     panes: &[Pane::Result],
-    share: 60.0,
+    split: None,
     is_joined: false,
 };
 
@@ -184,6 +185,21 @@ impl MergeView {
         }
     }
 
+    /// The rows of panes with how much of the height each of them has.
+    pub(super) fn rows_with_parts(&self) -> impl Iterator<Item = (&'static PaneRow, f32)> {
+        let parts = self.borders().parts(self.row_split());
+        self.pane_rows().iter().zip(parts)
+    }
+
+    /// What says how high each of the rows is, if there is more than one.
+    pub(super) fn row_split(&self) -> Option<Split> {
+        match (self.layout, self.shows_base()) {
+            (MergeLayout::Columns, true) => Some(Split::BaseAndTexts),
+            (MergeLayout::Stacked, _) => Some(Split::SidesAndResult),
+            (MergeLayout::Columns, false) | (MergeLayout::Cards, _) => None,
+        }
+    }
+
     /// Which panes are on screen.
     pub(super) fn shown_panes(&self) -> [bool; PANES] {
         let rows = self.pane_rows();
@@ -202,12 +218,12 @@ impl MergeView {
     /// The height of a pane's text in `body`, which has the headers of every
     /// row but the first in it.
     pub(super) fn pane_height(&self, pane: Pane, body: Bounds<Pixels>, cx: &App) -> Pixels {
-        let rows = self.pane_rows();
         let header = content_header_height(UiScale::current(cx));
-        let shared = body.size.height - header * (rows.len() - 1) as f32;
-        let total: f32 = rows.iter().map(|row| row.share).sum();
-        let own = rows.iter().find(|row| row.panes.contains(&pane));
-        let own = own.map_or(0.0, |row| row.share / total);
+        let shared = body.size.height - header * (self.pane_rows().len() - 1) as f32;
+        let total: f32 = self.rows_with_parts().map(|(_, part)| part).sum();
+        let mut rows = self.rows_with_parts();
+        let own = rows.find(|(row, _)| row.panes.contains(&pane));
+        let own = own.map_or(0.0, |(_, part)| part / total);
         (shared * own - self.strip()).max(px(0.0))
     }
 

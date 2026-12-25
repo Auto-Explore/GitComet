@@ -30,7 +30,7 @@ fn plain(cx: &mut TestAppContext) -> Merging<'_> {
     Merging::open(cx, &prose("base"), &prose("local"), &prose("remote"))
 }
 
-fn wrapped(cx: &mut TestAppContext) -> Merging<'_> {
+pub(super) fn wrapped(cx: &mut TestAppContext) -> Merging<'_> {
     let mut merging = plain(cx);
     merging.wrap(true);
     merging
@@ -56,7 +56,7 @@ impl Merging<'_> {
     }
 
     /// Scroll a pane until a line is at its top.
-    fn scroll_to(&mut self, pane: Pane, line: usize) {
+    pub(super) fn scroll_to(&mut self, pane: Pane, line: usize) {
         self.update(|view, cx| {
             let top = view.placement.lines(pane).unwrap().line_top(line);
             let scroll = &view.panes[pane.index()].scroll;
@@ -73,7 +73,7 @@ impl Merging<'_> {
     }
 
     /// How many rows every line of a pane has room for.
-    fn rows(&mut self, pane: Pane) -> Vec<usize> {
+    pub(super) fn rows(&mut self, pane: Pane) -> Vec<usize> {
         self.read(|view, _| {
             let lines = view.placement.lines(pane).unwrap();
             let height = |line| lines.line_bottom(line) - lines.line_top(line);
@@ -109,7 +109,7 @@ impl Merging<'_> {
     }
 
     /// Everything is placed for the rows that were drawn.
-    fn check_places(&mut self) {
+    pub(super) fn check_places(&mut self) {
         for pane in self.shown() {
             assert!(!self.drawn(pane).is_empty(), "{pane:?}");
         }

@@ -38,15 +38,26 @@ const BUTTON_MARGIN: Pixels = px(8.0);
 const BASE_WIDTH: f32 = 44.0;
 
 /// Something drawn on top of the texts, and where in the window.
-type Placed = (Point<Pixels>, AnyElement);
+pub(super) type Placed = (Point<Pixels>, AnyElement);
 
-/// What is drawn on top of a row of panes.
+/// What is drawn on top of the panes, or of a row of them.
 pub(super) struct RowOverlay {
     frame: Bounds<Pixels>,
     elements: Vec<AnyElement>,
 }
 
 impl RowOverlay {
+    fn new(frame: Bounds<Pixels>, placed: Vec<Placed>, window: &mut Window, cx: &mut App) -> Self {
+        let elements = window.with_content_mask(Some(clip_to(frame)), |window| {
+            let prepaint = |(origin, mut element): Placed| {
+                element.prepaint_as_root(origin, AvailableSpace::min_size(), window, cx);
+                element
+            };
+            placed.into_iter().map(prepaint).collect()
+        });
+        Self { frame, elements }
+    }
+
     pub(super) fn paint(self, window: &mut Window, cx: &mut App) {
         window.with_content_mask(Some(clip_to(self.frame)), |window| {
             for mut element in self.elements {
@@ -127,15 +138,19 @@ impl MergeView {
         }
     }
 
-    /// Lay out what belongs on top of the texts, for the changes in view.
+    /// Lay out what belongs on top of the texts in `body`: the borders, and what
+    /// there is for the changes in view.
     pub(super) fn prepaint_overlay(
         &mut self,
+        body: Bounds<Pixels>,
         numbers: &Numbers,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<RowOverlay> {
+        let strips = self.border_strips(numbers, cx);
+        let mut overlays = vec![RowOverlay::new(body, strips, window, cx)];
         let rows = self.pane_rows().iter();
-        rows.map(|row| {
+        overlays.extend(rows.map(|row| {
             let frame = self.row_frame(row, numbers);
             let mut placed = Vec::new();
             for side in [MergeSide::Local, MergeSide::Remote] {
@@ -143,16 +158,9 @@ impl MergeView {
             }
             self.result_labels(row, frame, numbers, window, cx, &mut placed);
             placed.extend(self.fold_rows(row, numbers, cx));
-            let elements = window.with_content_mask(Some(clip_to(frame)), |window| {
-                let prepaint = |(origin, mut element): Placed| {
-                    element.prepaint_as_root(origin, AvailableSpace::min_size(), window, cx);
-                    element
-                };
-                placed.into_iter().map(prepaint).collect()
-            });
-            RowOverlay { frame, elements }
-        })
-        .collect()
+            RowOverlay::new(frame, placed, window, cx)
+        }));
+        overlays
     }
 
     /// How large a button beside a change is: never taller than a line, so

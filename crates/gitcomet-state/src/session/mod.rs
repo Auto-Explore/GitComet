@@ -81,6 +81,9 @@ macro_rules! settings_struct {
             pub commit_summary_warning: Option<usize>,
             pub commit_line_limit: Option<usize>,
             pub mergetool_auto_advance: Option<bool>,
+            /// Where somebody moved the borders between the texts of a merge
+            /// to, by the names of the splits.
+            pub mergetool_borders: Option<BTreeMap<String, Vec<u16>>>,
             pub mergetool_collapse_unchanged: Option<bool>,
             pub mergetool_show_line_numbers: Option<bool>,
             pub mergetool_show_base: Option<bool>,
@@ -354,6 +357,8 @@ pub(crate) struct UiSessionFile {
     commit_line_limit: Option<usize>,
     #[serde(default, deserialize_with = "lenient")]
     mergetool_auto_advance: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    mergetool_borders: Option<BTreeMap<String, Vec<u16>>>,
     #[serde(default, deserialize_with = "lenient")]
     mergetool_collapse_unchanged: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
@@ -675,6 +680,7 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         commit_summary_warning: file.commit_summary_warning,
         commit_line_limit: file.commit_line_limit,
         mergetool_auto_advance: file.mergetool_auto_advance,
+        mergetool_borders: file.mergetool_borders,
         mergetool_collapse_unchanged: file.mergetool_collapse_unchanged,
         mergetool_show_line_numbers: file.mergetool_show_line_numbers,
         mergetool_show_base: file.mergetool_show_base,

@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 mod aligning;
 mod base;
+mod borders;
 mod cards;
 mod deciding;
 mod folding;
@@ -43,6 +44,7 @@ struct Merging<'a> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Asked {
     HideBase,
+    KeepBorders(Borders),
     Menu(Pane, Option<usize>),
 }
 
@@ -105,6 +107,7 @@ impl<'a> Merging<'a> {
                     ignored: IgnoredDifferences::default(),
                     reveal_whitespace: false,
                     word_wrap: false,
+                    borders: Borders::default(),
                 },
                 cx,
             );
@@ -262,6 +265,9 @@ impl<'a> Merging<'a> {
             let asked = Rc::clone(&asked);
             app.subscribe(&self.view, move |_, event, _| match event {
                 MergeEvent::HideBasePane => asked.borrow_mut().push(Asked::HideBase),
+                MergeEvent::BordersMoved(borders) => {
+                    asked.borrow_mut().push(Asked::KeepBorders(*borders));
+                }
                 MergeEvent::Menu { pane, change, .. } => {
                     asked.borrow_mut().push(Asked::Menu(*pane, *change));
                 }

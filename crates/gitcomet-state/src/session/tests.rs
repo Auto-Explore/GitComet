@@ -2714,6 +2714,7 @@ fn persist_ui_settings_round_trips_diff_render_settings() {
             diff_reveal_whitespace_chars: Some(true),
             diff_word_wrap: Some(true),
             diff_show_line_numbers: Some(false),
+            mergetool_borders: Some(BTreeMap::from([("texts".into(), vec![3_000, 9_000])])),
             mergetool_collapse_unchanged: Some(true),
             mergetool_show_line_numbers: Some(false),
             mergetool_show_base: Some(true),
@@ -2728,6 +2729,8 @@ fn persist_ui_settings_round_trips_diff_render_settings() {
     assert_eq!(loaded.diff_reveal_whitespace_chars, Some(true));
     assert_eq!(loaded.diff_word_wrap, Some(true));
     assert_eq!(loaded.diff_show_line_numbers, Some(false));
+    let borders = loaded.mergetool_borders.expect("remembered borders");
+    assert_eq!(borders["texts"], [3_000, 9_000]);
     assert_eq!(loaded.mergetool_collapse_unchanged, Some(true));
     assert_eq!(loaded.mergetool_show_line_numbers, Some(false));
     assert_eq!(loaded.mergetool_show_base, Some(true));

@@ -1024,6 +1024,7 @@ impl DiffRenderer {
             MergeSetting::ShowBase(on) => next.show_base = on,
             MergeSetting::Layout(layout) => next.layout = layout,
             MergeSetting::CollapseUnchanged(on) => next.collapse_unchanged = on,
+            MergeSetting::Borders(borders) => next.borders = borders,
         }
         if std::mem::replace(&mut self.merge_tool, next) == next {
             return;
