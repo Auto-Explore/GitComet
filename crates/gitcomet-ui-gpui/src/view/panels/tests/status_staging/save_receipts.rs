@@ -922,9 +922,11 @@ fn the_resolver_needs_no_sides_of_what_it_staged(cx: &mut gpui::TestAppContext) 
         });
     });
     wait_for_conflict_save(cx, &view);
+    // The status tells the store, and it is read after the save.
+    let is_forgotten = |repo: &RepoState| repo.conflict_state.conflict_file_path.is_none();
+    wait_for(cx, &view, &store, "the staged file", is_forgotten);
     crate::view::test_support::drain_store_worker(&view, cx);
-    let conflict = &store.snapshot().repos[0].conflict_state;
-    assert_eq!(conflict.conflict_file_path, None);
+    assert!(is_forgotten(&store.snapshot().repos[0]));
     assert_eq!(fs::read(dir.path().join("a.txt")).unwrap(), b"ours\n");
     finish(cx, &view, &store);
 }

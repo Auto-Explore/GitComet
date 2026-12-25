@@ -19,7 +19,7 @@ impl Opened<'_> {
     /// Type `query` into the search and wait until something is found.
     fn search(&mut self, query: &str, count: usize) {
         focus_diff_panel(self.cx, &self.view);
-        self.keys("ctrl-f");
+        self.keys("secondary-f");
         self.cx.simulate_input(query);
         self.wait_for_matches(count);
     }

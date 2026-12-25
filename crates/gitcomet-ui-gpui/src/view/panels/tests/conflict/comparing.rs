@@ -491,7 +491,7 @@ fn the_search_looks_into_the_versions_on_screen(cx: &mut TestAppContext) {
         if !is_in_diff {
             focus_diff_panel(opened.cx, &opened.view);
         }
-        opened.keys("ctrl-f");
+        opened.keys("secondary-f");
         opened.cx.simulate_input("local t");
         let diff = opened.comparison().unwrap();
         shortcuts::wait_until(opened.cx, "the matches in the diff", |cx| {
@@ -605,7 +605,7 @@ fn the_next_file_is_one_key_away(cx: &mut TestAppContext) {
         first.load_into(repo);
     };
     // The keyboard is in the diff, or in its search.
-    for keys in ["f4", "ctrl-f f4"] {
+    for keys in ["f4", "secondary-f f4"] {
         let mut opened = Opened::showing(cx, &first.path, show_first);
         opened.compare(BASE_AND_LOCAL);
         assert_eq!(opened.chosen_file(), Some("a.txt".into()));

@@ -1149,7 +1149,7 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
             wait_for_conflict_save(cx, &view);
             assert_eq!(std::fs::read_to_string(copy).unwrap(), checked_out);
             assert_eq!(std::fs::read(root.join(path)).unwrap(), original);
-            assert_eq!(exit_code.load(std::sync::atomic::Ordering::SeqCst), 2);
+            assert_eq!(closing_code(cx, &diff_renderer), Some(2));
             cx.update(|_, app| {
                 diff_renderer.update(app, |pane, cx| {
                     assert_eq!(pane.focused_retry_available(), Some(true));
