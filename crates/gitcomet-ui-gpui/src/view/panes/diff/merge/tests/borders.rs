@@ -200,7 +200,7 @@ fn two_clicks_put_a_border_back(cx: &mut TestAppContext) {
     assert_eq!(asked.borrow().len(), 1);
     twice(&mut merging, "merge_border_texts_1");
     is_about(&merging.widths(), &usual);
-    let last = asked.borrow().last().copied();
+    let last = asked.borrow().last().cloned();
     assert_eq!(last, Some(Asked::KeepBorders(Borders::default())));
 }
 

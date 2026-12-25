@@ -4,6 +4,7 @@ use gitcomet_core::domain::{DiffArea, DiffTarget, FileSource};
 use gitcomet_core::services::GitBackend;
 use std::path::PathBuf;
 
+mod conflict_blame;
 mod conflict_panels;
 mod fixture;
 mod line_keys;

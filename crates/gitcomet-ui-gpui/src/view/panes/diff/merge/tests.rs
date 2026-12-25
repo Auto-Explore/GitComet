@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 mod aligning;
 mod base;
+mod blame;
 mod borders;
 mod cards;
 mod deciding;
@@ -40,8 +41,9 @@ struct Merging<'a> {
 }
 
 /// What a merge asks the pane around it for.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Asked {
+    Commit(String),
     HideBase,
     KeepBorders(Borders),
     Menu(Pane, Option<usize>),
@@ -107,6 +109,8 @@ impl<'a> Merging<'a> {
                     reveal_whitespace: false,
                     word_wrap: false,
                     borders: Borders::default(),
+                    blame: false,
+                    has_history: true,
                 },
                 cx,
             );
@@ -269,6 +273,9 @@ impl<'a> Merging<'a> {
                 }
                 MergeEvent::Menu { pane, change, .. } => {
                     asked.borrow_mut().push(Asked::Menu(*pane, *change));
+                }
+                MergeEvent::ShowCommit(commit) => {
+                    asked.borrow_mut().push(Asked::Commit(commit.to_string()));
                 }
                 MergeEvent::Changed => {}
             })

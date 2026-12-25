@@ -68,6 +68,8 @@ pub(in crate::view) enum MergeMenuAction {
     /// Ask whether to drop the merge for what the file says.
     Reload,
     Set(crate::view::preferences::patch::MergeSetting),
+    /// Show or hide who wrote the lines of the sides.
+    ToggleBlame,
     /// Show two versions in a diff in place of the merge.
     Compare(crate::view::panes::diff::ComparedVersions),
     /// Open or close the card with the base of a change.

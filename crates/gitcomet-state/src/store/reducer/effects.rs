@@ -12,12 +12,14 @@ use crate::msg::{CommitSelectMode, Effect, WorktreeListRead};
 use crate::msg::{ReferenceEffect, RepoCommandEffect, StatusEffect};
 use crate::store::reducer::prepared::ReducerInputs;
 use gitcomet_core::domain::{
-    Branch, Commit, CommitDetails, CommitId, CommitSignature, FileEntry, FileSource,
+    BlameSource, Branch, Commit, CommitDetails, CommitId, CommitSignature, FileEntry, FileSource,
     FileStatusKind, RecentCommitMessage, RefMetadata, ReflogEntry, Remote, RemoteBranch, RemoteTag,
     RepoStatus, Submodule, Tag, UpstreamDivergence, Worktree, empty_tree_id_like, is_empty_tree_id,
 };
 use gitcomet_core::error::Error;
-use gitcomet_core::services::{InteractiveRebaseAction, InteractiveRebaseEntry};
+use gitcomet_core::services::{
+    BlameLine, ConflictSide, InteractiveRebaseAction, InteractiveRebaseEntry,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,9 +29,13 @@ pub(super) fn blame_loaded(
     state: &mut AppState,
     repo_id: RepoId,
     path: PathBuf,
-    source: gitcomet_core::domain::BlameSource,
-    result: std::result::Result<Vec<gitcomet_core::services::BlameLine>, Error>,
+    source: BlameSource,
+    result: std::result::Result<Vec<BlameLine>, Error>,
 ) -> Vec<Effect> {
+    if let BlameSource::ConflictSide(side) = source {
+        conflict_blame_loaded(inputs, state, repo_id, path, side, result);
+        return Vec::new();
+    }
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id)
         && repo_state.diff_state.blame_path.as_ref() == Some(&path)
         && repo_state.diff_state.blame_source.as_ref() == Some(&source)
@@ -47,6 +53,26 @@ pub(super) fn blame_loaded(
         };
     }
     Vec::new()
+}
+
+fn conflict_blame_loaded(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    path: PathBuf,
+    side: ConflictSide,
+    result: std::result::Result<Vec<BlameLine>, Error>,
+) {
+    let repo_state = state.repos.iter_mut().find(|repo| repo.id == repo_id);
+    if let Some(repo_state) = repo_state
+        && repo_state.conflict_state.conflict_file_path == Some(path)
+    {
+        let lines = match result {
+            Ok(lines) => Loadable::Ready(Arc::new(lines)),
+            Err(error) => error_loadable(inputs, repo_state, &error),
+        };
+        repo_state.conflict_state.blame.finish(side, lines);
+    }
 }
 
 pub(super) fn worktrees_loaded(
@@ -1471,15 +1497,37 @@ pub(super) fn recent_commit_messages_loaded(
     Vec::new()
 }
 
+/// Load the blame of a side of the open conflict.
+fn load_conflict_blame(
+    repo_state: &mut RepoState,
+    path: PathBuf,
+    side: ConflictSide,
+) -> Vec<Effect> {
+    let conflict = &mut repo_state.conflict_state;
+    let session = conflict.conflict_session.as_ref();
+    let session = session.filter(|session| session.path == path);
+    if !session.is_some_and(|session| conflict.blame.start(session, side)) {
+        return Vec::new();
+    }
+    vec![Effect::LoadBlame {
+        repo_id: repo_state.id,
+        path,
+        source: BlameSource::ConflictSide(side),
+    }]
+}
+
 pub(super) fn load_blame(
     state: &mut AppState,
     repo_id: RepoId,
     path: PathBuf,
-    source: gitcomet_core::domain::BlameSource,
+    source: BlameSource,
 ) -> Vec<Effect> {
     let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
         return Vec::new();
     };
+    if let BlameSource::ConflictSide(side) = source {
+        return load_conflict_blame(repo_state, path, side);
+    }
     // The view dispatches this from `MainPaneView::render` against an
     // asynchronously pushed `AppState` snapshot, and `AppStore::dispatch` is a
     // channel send, so several frames can ask for the same blame before the

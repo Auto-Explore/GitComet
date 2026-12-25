@@ -661,16 +661,10 @@ impl DiffRenderer {
                     handled = true;
                 }
                 "b" if !markdown_preview_active && !conflict_preview_active => {
-                    let next = !self.annotate_enabled;
-                    if !self.store.policy.allow_annotate || self.displays_converted_payload() {
+                    if !self.toggle_blame(cx) {
                         return false;
                     }
-                    self.set_annotate_enabled(next, cx);
                     handled = true;
-                    if self.hosted_decor.is_none() {
-                        self.commands
-                            .defer(DiffCommand::Preference(DiffPreference::Annotate(next)), cx);
-                    }
                 }
                 _ => {}
             }
@@ -999,10 +993,7 @@ impl DiffRenderer {
         let (tooltip, errored): (SharedString, bool) = match blame_status {
             _ if unavailable => (Self::CONVERTED_BLAME_REASON.into(), false),
             Some(Loadable::Loading) => ("Loading blame…".into(), false),
-            Some(Loadable::Error(message)) => (
-                format!("Blame failed: {message}\nToggle off and on to retry").into(),
-                true,
-            ),
+            Some(Loadable::Error(message)) => (rows::blame_failed_tooltip(message).into(), true),
             _ => {
                 shortcuts.push(crate::kit::components::alt_shortcut("B").into());
                 ("Toggle blame annotations".into(), false)
@@ -1032,18 +1023,9 @@ impl DiffRenderer {
     ) -> impl gpui::IntoElement {
         self.blame_button("diff_annotate", theme, selected_bg)
             .on_click(theme, cx, |this, _e, window, cx| {
-                let next = !this.annotate_enabled;
-                if !this.store.policy.allow_annotate {
-                    return;
+                if this.toggle_blame(cx) {
+                    this.restore_diff_panel_focus_after_toolbar_action(window, cx);
                 }
-                this.set_annotate_enabled(next, cx);
-                cx.notify();
-                this.restore_diff_panel_focus_after_toolbar_action(window, cx);
-                if this.hosted_decor.is_none() {
-                    this.commands
-                        .defer(DiffCommand::Preference(DiffPreference::Annotate(next)), cx);
-                }
-                cx.notify();
             })
             .debug_selector(|| "diff_annotate".to_string())
     }

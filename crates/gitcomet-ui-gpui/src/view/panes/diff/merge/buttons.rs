@@ -23,7 +23,7 @@ pub(super) fn side_name(side: MergeSide) -> &'static str {
     }
 }
 
-fn side_id(side: MergeSide) -> &'static str {
+pub(super) fn side_id(side: MergeSide) -> &'static str {
     match side {
         MergeSide::Local => "local",
         MergeSide::Remote => "remote",
@@ -157,6 +157,7 @@ impl MergeView {
                 self.side_buttons(side, row, frame, numbers, window, cx, &mut placed);
             }
             self.result_labels(row, frame, numbers, window, cx, &mut placed);
+            placed.extend(self.blame_labels(row, numbers, cx));
             placed.extend(self.fold_rows(row, numbers, cx));
             RowOverlay::new(frame, placed, window, cx)
         }));
@@ -220,8 +221,8 @@ impl MergeView {
         }
         let result = edges(Pane::Result);
         let gutter = match side {
-            MergeSide::Local => own.right()..result.left() - numbers.width,
-            MergeSide::Remote => result.right()..own.left() - numbers.width,
+            MergeSide::Local => own.right()..result.left() - numbers.margin(Pane::Result),
+            MergeSide::Remote => result.right()..own.left() - numbers.margin(Pane::Remote),
         };
         let both = self.button_size(cx).width * 2.0 + BUTTON_GAP;
         let margin = ((gutter.end - gutter.start - both) / 2.0).max(px(0.0));
@@ -453,6 +454,7 @@ impl MergeView {
         let line_height = self.line_height(cx);
         let changes = self.placement.changes_in(pane, &self.text_in_view(pane));
         self.prepare_excerpts(changes.clone(), window, cx);
+        self.note_commits();
         for index in changes {
             if self.is_card(index) {
                 placed.extend(self.card(index, &across, numbers, cx));

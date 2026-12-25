@@ -208,7 +208,7 @@ pub(crate) fn is_diff_shortcut_candidate(keystroke: &gpui::Keystroke) -> bool {
             && !mods.control
             && !mods.platform
             && !mods.function
-            && matches!(key, "e" | "i" | "s" | "w" | "up" | "down"))
+            && matches!(key, "b" | "e" | "i" | "s" | "w" | "up" | "down"))
         || ((mods.control || mods.platform)
             && !mods.alt
             && !mods.function

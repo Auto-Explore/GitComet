@@ -88,6 +88,7 @@ impl DiffRenderer {
                 .is_some()
                 .hash(&mut hasher);
             repo.conflict_state.conflict_rev.hash(&mut hasher);
+            repo.conflict_state.blame.rev().hash(&mut hasher);
             // The large-file card's buttons and "Where is it?" list.
             repo.annex_whereis_rev.hash(&mut hasher);
             state
@@ -618,6 +619,21 @@ impl DiffRenderer {
         cx.notify();
     }
 
+    /// Show who wrote the lines or hide it, as people ask for it here, and
+    /// remember that. Returns whether this pane can.
+    pub(in crate::view) fn toggle_blame(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        if !self.store.policy.allow_annotate || self.displays_converted_payload() {
+            return false;
+        }
+        let next = !self.annotate_enabled;
+        self.set_annotate_enabled(next, cx);
+        if self.hosted_decor.is_none() {
+            self.commands
+                .defer(DiffCommand::Preference(DiffPreference::Annotate(next)), cx);
+        }
+        true
+    }
+
     pub(in crate::view) fn annotate_column_limits(&self, ui_scale_percent: u32) -> (f32, f32) {
         let scale = crate::ui_scale::UiScale::from_percent(ui_scale_percent)
             .with_appearance(self.theme.metrics);
@@ -704,6 +720,11 @@ impl DiffRenderer {
         let Some(repo_id) = self.active_repo_id() else {
             return;
         };
+        if self.is_conflict_resolver_active() {
+            // The file has text of both sides, and markers that nobody wrote.
+            self.request_blame_of_sides(force);
+            return;
+        }
         if self.displays_converted_payload() {
             return;
         }
@@ -1837,7 +1858,7 @@ impl DiffRenderer {
 /// file/source. `force` requests a retry of a previous failure (an explicit user
 /// toggle); the per-frame Render path passes `false` so a persistent error does
 /// not cause a dispatch-every-frame loop.
-fn should_request_blame<T>(
+pub(in crate::view::panes::diff) fn should_request_blame<T>(
     same_target: bool,
     blame: &gitcomet_state::model::Loadable<T>,
     force: bool,

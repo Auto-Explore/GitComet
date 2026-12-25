@@ -16,9 +16,11 @@ use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 
 pub(super) mod cache;
+mod conflict;
 
 struct BlameCommitMetadata {
     commit_id_text: Arc<str>,
@@ -557,6 +559,37 @@ impl GixRepo {
         Ok(lines)
     }
 
+    fn porcelain_blame_cmd(&self) -> Command {
+        let mut cmd = self.git_workdir_cmd();
+        // `core.quotePath=false` leaves bytes outside ASCII raw in the porcelain
+        // paths; `parse_blame_porcelain` undoes the quoting Git still applies.
+        cmd.arg("-c")
+            .arg("core.quotePath=false")
+            .arg("blame")
+            .arg("--no-textconv")
+            .arg("--porcelain");
+        cmd
+    }
+
+    /// Blame `contents` as the text of `path`, which `HEAD` has as `at_head`.
+    fn blame_contents(
+        &self,
+        path: &Path,
+        at_head: &Path,
+        contents: Vec<u8>,
+    ) -> Result<Vec<BlameLine>> {
+        let mut cmd = self.porcelain_blame_cmd();
+        cmd.args(["--contents", "-", "--"]).arg(at_head);
+        let output = run_git_with_stdin_capture(
+            cmd,
+            contents,
+            "git blame --contents",
+            git_command_timeout(),
+            None,
+        )?;
+        Ok(parse_blame_porcelain(&output, path))
+    }
+
     /// Blame the working-tree content shown on the new side of a staged/unstaged
     /// diff via `git blame --porcelain`. Staged blobs and files renamed in the
     /// index use `--contents -` against their path in HEAD. Lines outside
@@ -569,16 +602,8 @@ impl GixRepo {
         let repo = self.repo();
         let at_head = path_exists_at_head(&repo, path)?;
 
-        let mut cmd = self.git_workdir_cmd();
-        // `core.quotePath=false` leaves bytes outside ASCII raw in the porcelain
-        // paths; `parse_blame_porcelain` undoes the quoting Git still applies.
-        cmd.arg("-c")
-            .arg("core.quotePath=false")
-            .arg("blame")
-            .arg("--no-textconv")
-            .arg("--porcelain");
-
         if area == DiffArea::Unstaged && at_head {
+            let mut cmd = self.porcelain_blame_cmd();
             cmd.arg("--").arg(path);
             return Ok(parse_blame_porcelain(
                 &run_git_capture_bytes(cmd, "git blame --porcelain")?,
@@ -605,16 +630,7 @@ impl GixRepo {
                 repo.object_hash().null(),
             ));
         }
-        cmd.args(["--contents", "-", "--"])
-            .arg(source.as_deref().unwrap_or(path));
-        let output = run_git_with_stdin_capture(
-            cmd,
-            contents,
-            "git blame --contents",
-            git_command_timeout(),
-            None,
-        )?;
-        let mut lines = parse_blame_porcelain(&output, path);
+        let mut lines = self.blame_contents(path, source.as_deref().unwrap_or(path), contents)?;
         if let Some(source) = source {
             for line in &mut lines {
                 if line.prior_commit.is_some() {

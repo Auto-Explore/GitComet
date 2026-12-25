@@ -11,7 +11,9 @@ use super::comparing::Comparison;
 use super::searching::MergeSearch;
 use crate::kit::TextInput;
 use crate::theme::AppTheme;
-use crate::view::conflict_resolver::document::{MarkerStyle, MergeAction, MergeDocument};
+use crate::view::conflict_resolver::document::{
+    MarkerStyle, MergeAction, MergeDocument, MergeSide,
+};
 use crate::view::merge_files::MergeFiles;
 use crate::view::preferences::patch::MergeSetting;
 use crate::view::{PopoverKind, rows};
@@ -135,15 +137,16 @@ impl DiffRenderer {
             // It waits in a draft.
             return;
         }
-        match *event {
+        match event {
             MergeEvent::Changed => self.merge_changed(cx),
             MergeEvent::HideBasePane => {
                 self.change_merge_setting(MergeSetting::ShowBase(false), cx);
             }
-            MergeEvent::BordersMoved(borders) => {
+            &MergeEvent::BordersMoved(borders) => {
                 self.change_merge_setting(MergeSetting::Borders(borders), cx);
             }
-            MergeEvent::Menu {
+            MergeEvent::ShowCommit(commit) => self.show_blamed_commit(commit.clone()),
+            &MergeEvent::Menu {
                 pane,
                 change,
                 position,
@@ -192,11 +195,17 @@ impl DiffRenderer {
             reveal_whitespace: self.reveal_whitespace_chars,
             word_wrap: self.diff_word_wrap,
             borders: self.merge_tool.borders,
+            blame: self.shows_blame_of_sides(),
+            has_history: self.has_history(),
         };
         let names = self.merge_side_names(cx);
+        let blames = MergeSide::ALL.map(|side| (side, self.blame_of_side(side)));
         let handles: Vec<FocusHandle> = view.update(cx, |view, cx| {
             view.show_as(display, cx);
             view.set_names(names, cx);
+            for (side, lines) in blames {
+                view.set_blame(side, lines, cx);
+            }
             let handle = |pane: &Pane| view.input(*pane).read(cx).focus_handle();
             Pane::ALL.iter().map(handle).collect()
         });

@@ -1,6 +1,6 @@
 //! Diff and conflict state for the selected file.
 
-use super::{Loadable, RepoState, Shared};
+use super::{ConflictBlame, Loadable, RepoState, Shared};
 use crate::msg::RepoPath;
 use gitcomet_core::conflict_session::{
     ConflictPayload, ConflictSession, ConflictStageParts, canonicalize_stage_parts,
@@ -453,6 +453,7 @@ pub struct ConflictState {
     pub conflict_file_load_mode: ConflictFileLoadMode,
     pub conflict_file: Loadable<Option<ConflictFile>>,
     pub conflict_session: Option<ConflictSession>,
+    pub blame: ConflictBlame,
     pub conflict_rev: u64,
 }
 
@@ -515,6 +516,7 @@ impl Default for ConflictState {
             conflict_file_load_mode: ConflictFileLoadMode::CurrentOnly,
             conflict_file: Loadable::NotLoaded,
             conflict_session: None,
+            blame: ConflictBlame::default(),
             conflict_rev: 0,
         }
     }
@@ -695,6 +697,9 @@ impl RepoState {
     }
 
     pub(crate) fn set_conflict_file_path(&mut self, v: Option<PathBuf>) {
+        if self.conflict_state.conflict_file_path != v {
+            self.conflict_state.blame.clear();
+        }
         self.conflict_state.conflict_file_path = v;
         self.conflict_state.conflict_rev = self.conflict_state.conflict_rev.wrapping_add(1);
     }
@@ -713,6 +718,9 @@ impl RepoState {
     }
 
     pub(crate) fn set_conflict_session(&mut self, v: Option<ConflictSession>) {
+        if let Some(session) = &v {
+            self.conflict_state.blame.follow(session);
+        }
         self.conflict_state.conflict_session = v;
         self.conflict_state.conflict_rev = self.conflict_state.conflict_rev.wrapping_add(1);
     }

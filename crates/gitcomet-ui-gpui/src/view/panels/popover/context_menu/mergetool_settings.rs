@@ -12,6 +12,7 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
         pane.diff_comparison(),
         pane.reveal_whitespace_chars,
         pane.diff_word_wrap,
+        pane.annotate_enabled,
         crate::session_ui::show_marker_map(cx),
         crate::appearance::current(cx).italic_comments,
     );
@@ -56,6 +57,7 @@ fn model_for_mergetool_settings(
     comparison: DiffComparison,
     reveal_whitespace_chars: bool,
     word_wrap: bool,
+    blame: bool,
     show_marker_map: bool,
     italic_comments: bool,
 ) -> ContextMenuModel {
@@ -79,6 +81,13 @@ fn model_for_mergetool_settings(
     };
     let [whitespace_changes, ignored_case, whitespace_chars, wrapping] =
         diff_actions::text_entries(comparison, reveal_whitespace_chars, word_wrap);
+    let blame = ContextMenuItem::Entry {
+        label: "Blame".into(),
+        icon: blame.then_some("icons/check.svg".into()),
+        shortcut: Some(components::alt_shortcut("B").into()),
+        disabled_reason: None,
+        action: Box::new(ContextMenuAction::Merge(MergeMenuAction::ToggleBlame)),
+    };
     ContextMenuModel::new(vec![
         ContextMenuItem::Header("Merge tool settings".into()),
         ContextMenuItem::Separator,
@@ -99,6 +108,7 @@ fn model_for_mergetool_settings(
         ignored_case,
         whitespace_chars,
         wrapping,
+        blame,
         toggle(
             "Show line numbers",
             preferences.show_line_numbers,
@@ -145,7 +155,7 @@ mod tests {
                 ..Default::default()
             };
             let comparison = DiffComparison::default();
-            let model = model_for_mergetool_settings(preferences, comparison, on, on, on, on);
+            let model = model_for_mergetool_settings(preferences, comparison, on, on, on, on, on);
             let (is_checked, action) = entry(&model, "Auto-advance to next unresolved after pick");
             assert_eq!(is_checked, on);
             assert!(
@@ -168,6 +178,7 @@ mod tests {
         let model = model_for_mergetool_settings(
             MergeToolPreferences::default(),
             DiffComparison::default(),
+            false,
             false,
             false,
             true,

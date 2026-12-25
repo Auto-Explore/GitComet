@@ -231,7 +231,7 @@ impl Msg {
             } => Some((
                 *repo_id,
                 match source {
-                    BlameSource::WorkingTree(_) => WorkingTree,
+                    BlameSource::WorkingTree(_) | BlameSource::ConflictSide(_) => WorkingTree,
                     BlameSource::Revision(_) => Repository,
                 },
             )),

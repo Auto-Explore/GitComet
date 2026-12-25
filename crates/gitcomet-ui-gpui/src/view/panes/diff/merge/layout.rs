@@ -1,5 +1,6 @@
 //! Which panes stand beside each other, and how much of the height they get.
 
+use super::blame::BlameColumn;
 use super::borders::Split;
 use super::paint::Numbers;
 use super::render::{gutter_width, map_width};
@@ -115,20 +116,35 @@ impl MergeView {
         let Some(display) = self.display else {
             return;
         };
+        let numbers = self.numbers(cx);
+        // Without the column that says who wrote the lines. It takes what is
+        // left, so nothing moves elsewhere when it comes and goes.
+        let text = character_width(&numbers, window, cx) * CHARACTERS + numbers.width;
+        let room = display.width - map_width(cx);
+        let scale = UiScale::current(cx);
+        let (gutter, buttons) = (gutter_width(scale), self.buttons_width(cx));
+        let needed = |row: &PaneRow| {
+            let beside = if row.is_joined { gutter } else { buttons };
+            text * row.panes.len() as f32 + beside * 2.0
+        };
         let layout = display.layout.unwrap_or_else(|| {
-            let numbers = self.numbers(cx);
-            let text = character_width(&numbers, window, cx) * CHARACTERS + numbers.width;
-            let gutters = gutter_width(UiScale::current(cx)) * 2.0;
-            let room = display.width - map_width(cx);
-            if room >= text * 3.0 + gutters {
+            if room >= needed(&TEXTS) {
                 MergeLayout::Columns
-            } else if room >= (text + self.buttons_width(cx)) * 2.0 {
+            } else if room >= needed(&SIDES) {
                 MergeLayout::Stacked
             } else {
                 MergeLayout::Cards
             }
         });
         let previous = std::mem::replace(&mut self.layout, layout);
+        let mut rows = self.pane_rows().iter();
+        let sides = rows.find(|row| row.panes.contains(&Pane::Local));
+        let dates = BlameColumn::Dates.width(scale) * 2.0;
+        self.blame_column = match sides.filter(|_| display.blame) {
+            Some(row) if room >= needed(row) + dates => BlameColumn::Dates,
+            Some(_) => BlameColumn::Initials,
+            None => BlameColumn::Hidden,
+        };
         if previous != layout {
             self.panes_rearranged(cx);
             if [previous, layout].contains(&MergeLayout::Cards) {
@@ -235,8 +251,12 @@ impl MergeView {
                 .unwrap_or_default()
         };
         let (first, last) = (bounds(row.panes.first()), bounds(row.panes.last()));
+        let margin = row
+            .panes
+            .first()
+            .map_or(px(0.0), |&pane| numbers.margin(pane));
         Bounds::from_corners(
-            point(first.left() - numbers.width, first.top()),
+            point(first.left() - margin, first.top()),
             point(last.right(), last.bottom() + self.strip()),
         )
     }

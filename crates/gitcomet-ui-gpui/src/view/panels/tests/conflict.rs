@@ -11,6 +11,7 @@ use gpui::{Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, Visual
 use std::path::{Path, PathBuf};
 
 mod base;
+mod blame;
 mod comparing;
 mod conflict_list;
 mod layout;

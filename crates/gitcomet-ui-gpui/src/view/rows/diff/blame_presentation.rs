@@ -3,7 +3,7 @@ use super::super::*;
 use gitcomet_core::domain::DiffPreviewTextSide;
 use std::rc::Rc;
 
-/// Per-view memo behind [`BlameRenderCtx`]. Relative times are keyed by
+/// What a view says about commits beside its lines. Relative times are keyed by
 /// timestamp within a ten-second bucket of "now", so a label is formatted once
 /// per bucket rather than once per run-start row per frame.
 #[derive(Default)]
@@ -13,39 +13,42 @@ pub(in crate::view) struct BlameLabelCache {
     initials: FxHashMap<std::sync::Arc<str>, SharedString>,
 }
 
-impl BlameRenderCtx {
-    fn relative_time_label(&self, author_time_unix: i64) -> SharedString {
-        let now_secs = self
-            .now
+impl BlameLabelCache {
+    /// How long ago a line was written.
+    pub(in crate::view) fn when(
+        &mut self,
+        author_time_unix: Option<i64>,
+        now: std::time::SystemTime,
+    ) -> SharedString {
+        let Some(author_time_unix) = author_time_unix else {
+            return "unknown".into();
+        };
+        let now_secs = now
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         let bucket = now_secs / 10;
-        let mut cache = self.labels.borrow_mut();
-        if cache.when_bucket != bucket {
-            cache.when_bucket = bucket;
-            cache.when.clear();
+        if self.when_bucket != bucket {
+            self.when_bucket = bucket;
+            self.when.clear();
         }
-        cache
-            .when
+        self.when
             .entry(author_time_unix)
             .or_insert_with(|| {
-                crate::view::date_time::format_relative_time(author_time_unix, self.now).into()
+                crate::view::date_time::format_relative_time(author_time_unix, now).into()
             })
             .clone()
     }
 
-    fn initials_label(&self, author: &std::sync::Arc<str>) -> SharedString {
-        let mut cache = self.labels.borrow_mut();
-        if let Some(label) = cache.initials.get(author) {
+    pub(in crate::view) fn initials(&mut self, author: &std::sync::Arc<str>) -> SharedString {
+        if let Some(label) = self.initials.get(author) {
             return label.clone();
         }
-        if cache.initials.len() >= 4_096 {
-            cache.initials.clear();
+        if self.initials.len() >= 4_096 {
+            self.initials.clear();
         }
         let label: SharedString = super::blame::author_initials(author).into();
-        cache
-            .initials
+        self.initials
             .insert(std::sync::Arc::clone(author), label.clone());
         label
     }
@@ -227,29 +230,23 @@ fn build_row_blame_paint_inner(
 
     let border = match group {
         BlameGroup::Local(local) => local_change_color(theme, local),
-        BlameGroup::Committed => {
-            let t = match (line.author_time_unix, ctx.range) {
-                (Some(ts), Some(range)) => super::blame::blame_recency_t(ts, range),
-                _ => 1.0,
-            };
-            crate::theme::blame_heat_color(theme.is_dark, t)
-        }
+        BlameGroup::Committed => super::blame::blame_age_color(line, ctx.range, theme.is_dark),
     };
     let label = ctx.label(is_run_start, || match group {
         BlameGroup::Local(local) => diff_canvas::BlameLabel {
             when: local_change_label(local).into(),
             ..Default::default()
         },
-        BlameGroup::Committed => diff_canvas::BlameLabel {
-            when: line
-                .author_time_unix
-                .map(|ts| ctx.relative_time_label(ts))
-                .unwrap_or_else(|| "unknown".into()),
-            initials: ctx.initials_label(&line.author),
-            summary: SharedString::from(line.summary.clone()),
-            body: line.body.clone().map(SharedString::from),
-            ..Default::default()
-        },
+        BlameGroup::Committed => {
+            let mut labels = ctx.labels.borrow_mut();
+            diff_canvas::BlameLabel {
+                when: labels.when(line.author_time_unix, ctx.now),
+                initials: labels.initials(&line.author),
+                summary: SharedString::from(line.summary.clone()),
+                body: line.body.clone().map(SharedString::from),
+                ..Default::default()
+            }
+        }
     });
     let paint = diff_canvas::RowBlamePaint {
         border,
@@ -369,7 +366,7 @@ impl DiffRenderer {
             lines,
             labels,
             range,
-            now: std::time::SystemTime::now(),
+            now: super::blame::blame_now(),
             path,
             viewed_commit,
             area,

@@ -119,14 +119,15 @@ impl MergeView {
         let mut rows = Vec::new();
         for &pane in row.panes {
             let bounds = self.panes[pane.index()].scroll.bounds();
-            let left = bounds.left() - numbers.width;
+            let margin = numbers.margin(pane);
+            let left = bounds.left() - margin;
             for index in self.placement.folds_in(pane, &self.text_in_view(pane)) {
                 let Some(span) = self.placement.fold(pane, index) else {
                     continue;
                 };
                 let size = size(bounds.right() - left, span.end - span.start);
                 let origin = point(left, self.window_y(pane, span.start));
-                rows.push((origin, self.fold_row(pane, index, size, numbers.width, cx)));
+                rows.push((origin, self.fold_row(pane, index, size, margin, cx)));
             }
         }
         rows
@@ -139,7 +140,7 @@ impl MergeView {
         pane: Pane,
         index: usize,
         size: Size<Pixels>,
-        numbers_width: Pixels,
+        margin: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (theme, scale) = (self.theme, UiScale::current(cx));
@@ -174,7 +175,7 @@ impl MergeView {
                     .flex()
                     .flex_none()
                     .justify_end()
-                    .min_w(numbers_width)
+                    .min_w(margin)
                     .children(arrows),
             )
             .child(label)

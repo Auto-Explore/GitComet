@@ -13,6 +13,7 @@ use gpui::{
     App, Context, Div, Entity, MouseButton, Pixels, Point, ScrollHandle, SharedString, div, px,
 };
 use std::ops::Range;
+use std::rc::Rc;
 
 /// What wrapped lines leave free at their end.
 pub(super) const WRAP_MARGIN: Pixels = px(8.0);
@@ -23,6 +24,9 @@ pub(super) struct Excerpt {
     pub(super) lines: Range<usize>,
     /// Where they are in the whole text, without the end of the last one.
     bytes: Range<usize>,
+    /// The commits they came with, each with the first line it wrote, once that
+    /// is known.
+    pub(super) commits: Option<Rc<[usize]>>,
 }
 
 /// `text` without the end of its last line.
@@ -46,6 +50,7 @@ impl Excerpt {
             scroll,
             lines,
             bytes: start..start + own.len(),
+            commits: None,
         }
     }
 

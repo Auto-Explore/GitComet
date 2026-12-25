@@ -2291,6 +2291,13 @@ impl GitRepository for GixRepo {
         self.blame_worktree_file_impl(path, area)
     }
 
+    fn blame_conflict_side(&self, path: &Path, side: ConflictSide) -> Result<Vec<BlameLine>> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        let _scope = git_ops_trace::scope(GitOpTraceKind::Blame);
+        self.blame_conflict_side_impl(path, side)
+    }
+
     fn resolve_file_path_at_commit(
         &self,
         path: &Path,

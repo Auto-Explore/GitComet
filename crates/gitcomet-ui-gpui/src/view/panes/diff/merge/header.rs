@@ -2,6 +2,7 @@
 
 use super::buttons::side_name;
 use super::layout::{MergeLayout, PaneRow};
+use super::paint::Numbers;
 use super::render::{divider, gutter_width};
 use super::{MergeEvent, MergeView, Pane};
 use crate::theme::AppTheme;
@@ -76,10 +77,10 @@ impl MergeView {
             .border_color(theme.colors.stroke.subtle)
             .bg(theme.colors.surface.panel)
             .text_size(scale.ui_text(13.0));
-        let numbers = self.numbers(cx).width;
+        let numbers = self.numbers(cx);
         let parts = self.borders().parts(row.split);
         if row.is_joined {
-            return self.joined_header(header, parts, numbers, beside, cx);
+            return self.joined_header(header, parts, &numbers, beside, cx);
         }
         let last = row.panes.len() - 1;
         let mut header = header;
@@ -90,7 +91,7 @@ impl MergeView {
             let more = if position == last { beside } else { px(0.0) };
             let cell = self.pane_header(pane, cell(scale), cx);
             let cell = cell.pr(scale.px(8.0) + more);
-            header = header.child(above_pane(cell, part, numbers + more));
+            header = header.child(above_pane(cell, part, numbers.margin(pane) + more));
         }
         header
     }
@@ -101,7 +102,7 @@ impl MergeView {
         &self,
         header: Div,
         [local, result, remote]: [f32; 3],
-        numbers: Pixels,
+        numbers: &Numbers,
         beside: Pixels,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -118,9 +119,21 @@ impl MergeView {
             .child(self.side_header(MergeSide::Remote, cx));
         header
             .debug_selector(|| "merge_headers".into())
-            .child(above_pane(above_local, local, numbers + gutter))
-            .child(above_pane(above_result, result, numbers))
-            .child(above_pane(above_remote, remote, numbers + gutter + beside))
+            .child(above_pane(
+                above_local,
+                local,
+                numbers.margin(Pane::Local) + gutter,
+            ))
+            .child(above_pane(
+                above_result,
+                result,
+                numbers.margin(Pane::Result),
+            ))
+            .child(above_pane(
+                above_remote,
+                remote,
+                numbers.margin(Pane::Remote) + gutter + beside,
+            ))
     }
 
     /// The title of a pane, in a `cell` of the header.

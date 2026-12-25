@@ -10,6 +10,7 @@ mod align;
 mod base;
 #[cfg(feature = "benchmarks")]
 mod benchmarks;
+mod blame;
 mod borders;
 mod buttons;
 mod cards;
@@ -46,15 +47,17 @@ use crate::theme::AppTheme;
 use crate::view::conflict_resolver::document::{
     Folds, MarkerStyle, MergeDocument, MergeInput, MergeSide, MergeState, has_conflict_markers,
 };
-use crate::view::rows::DiffSyntaxLanguage;
+use crate::view::rows::{BlameLabelCache, DiffSyntaxLanguage};
 use align::Aligning;
 use base::BaseCard;
 pub(in crate::view) use base::NO_BASE;
 #[cfg(feature = "benchmarks")]
 pub use benchmarks::{MergeToolFixture, MergeToolMetrics};
+use blame::{BlameColumn, SideBlame};
 pub(in crate::view) use borders::Borders;
 use cards::CardSizes;
 use excerpt::Excerpt;
+use gitcomet_core::domain::CommitId;
 use gitcomet_core::merge::IgnoredDifferences;
 use gpui::{
     AnyWindowHandle, App, Context, Entity, EventEmitter, FocusHandle, Pixels, Point, SharedString,
@@ -83,7 +86,7 @@ pub(super) use tones::Tone;
 use unmarked::Unmarked;
 
 /// What the view tells the pane that shows it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(in crate::view) enum MergeEvent {
     /// The result or a decision is another one now.
     Changed,
@@ -99,6 +102,8 @@ pub(in crate::view) enum MergeEvent {
     HideBasePane,
     /// Somebody moved a border between the panes.
     BordersMoved(Borders),
+    /// The commit that some lines came with was clicked.
+    ShowCommit(CommitId),
 }
 
 /// What the result says and what was decided, to tell one moment from another.
@@ -189,6 +194,10 @@ pub(in crate::view) struct MergeDisplay {
     pub(in crate::view) word_wrap: bool,
     /// Where the borders between the panes are.
     pub(in crate::view) borders: Borders,
+    /// Say who wrote the lines of the sides.
+    pub(in crate::view) blame: bool,
+    /// Whether there is a history to show their commits in.
+    pub(in crate::view) has_history: bool,
 }
 
 pub(in crate::view) struct MergeView {
@@ -205,6 +214,10 @@ pub(in crate::view) struct MergeView {
     layout: MergeLayout,
     /// The border between them that is being moved.
     dragged: Option<borders::Drag>,
+    /// Who wrote the lines of each side.
+    blames: [SideBlame; 2],
+    blame_column: BlameColumn,
+    blame_labels: RefCell<BlameLabelCache>,
     /// The change that keys and the toolbar act on.
     selected: Option<usize>,
     /// Where the caret of the result is, to tell when somebody moves it.
@@ -269,6 +282,9 @@ impl MergeView {
             display: None,
             layout: MergeLayout::default(),
             dragged: None,
+            blames: Default::default(),
+            blame_column: BlameColumn::default(),
+            blame_labels: RefCell::default(),
             selected: None,
             caret: 0,
             hovered: None,

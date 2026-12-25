@@ -290,7 +290,7 @@ impl CommandOutput {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ConflictSide {
     Ours,
     Theirs,
@@ -2328,6 +2328,15 @@ pub trait GitRepository: Send + Sync {
     fn blame_worktree_file(&self, _path: &Path, _area: DiffArea) -> Result<Vec<BlameLine>> {
         Err(Error::new(ErrorKind::Unsupported(
             "git blame of working-tree content is not implemented for this backend",
+        )))
+    }
+
+    /// Blame the text that `side` brings to the conflict of `path`. A text that
+    /// was never committed, such as that of a patch, has "Not Committed Yet"
+    /// entries for the lines that `HEAD` does not have.
+    fn blame_conflict_side(&self, _path: &Path, _side: ConflictSide) -> Result<Vec<BlameLine>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "git blame of a conflict is not implemented for this backend",
         )))
     }
 

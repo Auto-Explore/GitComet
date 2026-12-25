@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 mod app;
 mod auto_fetch;
+mod conflict_blame;
 mod diff;
 mod diff_stream;
 mod git_flow;
@@ -23,6 +24,7 @@ mod worktree_removal;
 
 pub use app::*;
 pub use auto_fetch::*;
+pub use conflict_blame::ConflictBlame;
 pub use diff::*;
 pub use diff_stream::*;
 pub use git_flow::*;

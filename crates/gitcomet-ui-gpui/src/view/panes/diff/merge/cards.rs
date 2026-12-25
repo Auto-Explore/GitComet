@@ -445,9 +445,12 @@ impl MergeView {
             SideState::Ignored => Some("· left out"),
         };
         let secondary = theme.colors.foreground.secondary;
+        // Both sides wrote these lines, so neither is the one to ask.
+        let blame = (change.origin != ChangeOrigin::Both).then(|| self.card_blame(side, index, cx));
         header
             .child(title)
             .children(state.map(|state| div().flex_none().text_color(secondary).child(state)))
+            .children(blame.flatten())
             .child(div().flex_1())
             .child(self.change_buttons(side, index, change, decision, cx))
     }

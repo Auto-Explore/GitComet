@@ -21,7 +21,7 @@ pub(super) const LINE_WIDTH: Pixels = px(1.0);
 /// The frame around lines that are being aligned by hand.
 pub(super) const MARK_WIDTH: Pixels = px(2.0);
 /// The bar beside the selected change.
-const SELECTION_WIDTH: Pixels = px(3.0);
+pub(super) const SELECTION_WIDTH: Pixels = px(3.0);
 
 /// How a change looks in one pane.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,6 +77,8 @@ impl Band {
 #[derive(Clone)]
 pub(super) struct Numbers {
     pub(super) width: Pixels,
+    /// The column beside that of a side, which says who wrote the lines.
+    blame_width: Pixels,
     /// The space between a number and its text.
     padding: Pixels,
     font_family: SharedString,
@@ -87,6 +89,14 @@ pub(super) struct Numbers {
 type PlacedNumber = (Point<Pixels>, ShapedLine);
 
 impl Numbers {
+    /// The space at the left of a pane's text.
+    pub(super) fn margin(&self, pane: Pane) -> Pixels {
+        match pane {
+            Pane::Local | Pane::Remote => self.blame_width + self.width,
+            Pane::Result | Pane::Base => self.width,
+        }
+    }
+
     pub(super) fn font_family(&self) -> SharedString {
         self.font_family.clone()
     }
@@ -145,6 +155,8 @@ struct Backdrop {
     /// The pane that can be typed in.
     editable: Option<Bounds<Pixels>>,
     bands: Vec<Band>,
+    /// How old the lines of the sides are.
+    ages: Vec<(Bounds<Pixels>, Rgba)>,
     selection: Vec<Bounds<Pixels>>,
     /// Lines that are being aligned by hand.
     marked: Vec<Bounds<Pixels>>,
@@ -228,6 +240,7 @@ impl MergeView {
                 is_shown,
                 scale,
             ),
+            blame_width: self.blame_column.width(scale),
             padding: scale.px(8.0),
             font_family: crate::font_preferences::current_editor_font_family(cx).into(),
             color: self.theme.colors.editor.line_number,
@@ -250,7 +263,7 @@ impl MergeView {
         };
         for &pane in row.panes {
             let bounds = self.panes[pane.index()].scroll.bounds();
-            let (left, right) = (bounds.left() - numbers.width, bounds.right());
+            let (left, right) = (bounds.left() - numbers.margin(pane), bounds.right());
             if pane == Pane::Result {
                 backdrop.editable = Some(Bounds::from_corners(
                     point(left, backdrop.frame.top()),
@@ -294,6 +307,7 @@ impl MergeView {
                     backdrop.bands.push(Band::fold(left..right, &rows, &rows));
                 }
             }
+            backdrop.ages.extend(self.blame_bars(pane, left));
             if let Some(lines) = self.placement.lines(pane) {
                 if let Some(marked) = pane.input().and_then(|input| self.marked_lines(input)) {
                     let span = lines.lines_span(marked);
@@ -307,7 +321,7 @@ impl MergeView {
                     Some(text) => text.map_or(0, InputText::line_count),
                     None => lines.line_count(),
                 };
-                let origin = point(left, self.window_y(pane, px(0.0)));
+                let origin = point(bounds.left() - numbers.width, self.window_y(pane, px(0.0)));
                 let view = self.text_in_view(pane);
                 let shaped = numbers.shape(lines, count, 0, &view, origin, window, cx);
                 backdrop.numbers.extend(shaped);
@@ -315,14 +329,14 @@ impl MergeView {
         }
         if row.is_joined {
             for beside in row.panes.windows(2) {
-                self.connect(beside[0], beside[1], numbers.width, &mut backdrop);
+                self.connect(beside[0], beside[1], numbers, &mut backdrop);
             }
         }
         backdrop
     }
 
     /// Join the rows of every change that is in view in `left` or in `right`.
-    fn connect(&self, left: Pane, right: Pane, numbers_width: Pixels, backdrop: &mut Backdrop) {
+    fn connect(&self, left: Pane, right: Pane, numbers: &Numbers, backdrop: &mut Backdrop) {
         let Some(document) = &self.document else {
             return;
         };
@@ -330,7 +344,10 @@ impl MergeView {
         let in_right = self.placement.changes_in(right, &self.text_in_view(right));
         let side = if left == Pane::Result { right } else { left };
         let edge = |pane: Pane| self.panes[pane.index()].scroll.bounds();
-        let (start, end) = (edge(left).right(), edge(right).left() - numbers_width);
+        let (start, end) = (
+            edge(left).right(),
+            edge(right).left() - numbers.margin(right),
+        );
         let first = backdrop.bands.len();
         // Changes are in the same order everywhere, so those between the two
         // ranges pass through the view on their way from one to the other.
@@ -394,6 +411,9 @@ impl MergeView {
                     }
                     for band in &backdrop.bands {
                         paint_band(band, theme, window);
+                    }
+                    for (bar, color) in backdrop.ages {
+                        window.paint_quad(PaintQuad::new(bar).background(color));
                     }
                     let accent = theme.colors.accent.solid;
                     for bounds in backdrop.selection {

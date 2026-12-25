@@ -351,6 +351,11 @@ pub(super) fn activate(
         MergeMenuAction::Compare(versions) => {
             renderer.update(cx, |pane, cx| pane.compare_versions(versions, cx));
         }
+        MergeMenuAction::ToggleBlame => {
+            renderer.update(cx, |pane, cx| pane.toggle_blame(cx));
+            cx.notify();
+            return false;
+        }
         MergeMenuAction::Set(setting) => {
             renderer.update(cx, |pane, cx| pane.change_merge_setting(setting, cx));
             cx.notify();

@@ -18,6 +18,7 @@ use gitcomet_core::error::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod conflict_blame;
 mod tracking;
 mod worktrees;
 

@@ -1167,6 +1167,9 @@ fn line_number_string(n: Option<u32>) -> SharedString {
 }
 
 mod blame;
+pub(in crate::view) use blame::{
+    blame_age_color, blame_failed_tooltip, blame_now, blame_time_range,
+};
 mod canvas;
 #[cfg(test)]
 mod canvas_tests;

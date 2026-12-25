@@ -330,14 +330,15 @@ impl MergeView {
             .is_some_and(|(span, rows)| rows.end >= top && span.end <= bottom)
     }
 
-    /// Scroll the result with a wheel that turns beside the panes.
+    /// Scroll a pane with a wheel that turns beside its text.
     pub(super) fn scroll_beside(
         &mut self,
+        pane: Pane,
         event: &gpui::ScrollWheelEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let handle = &self.panes[Pane::Result.index()].scroll;
+        let handle = &self.panes[pane.index()].scroll;
         let delta = event.delta.pixel_delta(window.line_height());
         let offset = handle.offset();
         let next = within_text(handle, point(offset.x, offset.y + delta.y));

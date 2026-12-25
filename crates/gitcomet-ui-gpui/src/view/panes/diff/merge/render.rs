@@ -51,13 +51,7 @@ impl MergeView {
     }
 
     /// A pane with `part` of the width that those beside each other share.
-    fn pane(
-        &self,
-        pane: Pane,
-        part: f32,
-        numbers_width: Pixels,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn pane(&self, pane: Pane, part: f32, margin: Pixels, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = self.theme;
         let scroll = &self.panes[pane.index()].scroll;
         let strip = self.strip();
@@ -70,7 +64,7 @@ impl MergeView {
             .flex_basis(px(0.0))
             .min_w(px(0.0))
             .h_full()
-            .pl(numbers_width)
+            .pl(margin)
             .pb(strip)
             // The editor keeps the press for itself, so look at it before.
             .capture_any_mouse_down(cx.listener(move |this, event, _, cx| {
@@ -85,6 +79,13 @@ impl MergeView {
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                 this.pane_hovered(pane, event.position, cx);
             }))
+            .child(
+                Self::beside_text(pane, cx)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w(margin),
+            )
             .child(
                 div()
                     .id(pane.id())
@@ -103,7 +104,7 @@ impl MergeView {
                 area.child(
                     div()
                         .absolute()
-                        .left(numbers_width)
+                        .left(margin)
                         .right_0()
                         .bottom_0()
                         .h(strip)
@@ -112,21 +113,26 @@ impl MergeView {
             })
     }
 
-    /// The space between two panes. A wheel over it scrolls them too.
+    /// A strip beside a text, over which a wheel scrolls it too.
+    fn beside_text(pane: Pane, cx: &mut Context<Self>) -> Div {
+        div()
+            .h_full()
+            .on_scroll_wheel(cx.listener(move |this, event, window, cx| {
+                this.scroll_beside(pane, event, window, cx);
+            }))
+    }
+
+    /// The space between two panes.
     fn gutter(&self, left: Pane, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = match left {
             Pane::Result => "merge_gutter_remote",
             Pane::Local | Pane::Remote | Pane::Base => "merge_gutter_local",
         };
-        div()
+        Self::beside_text(Pane::Result, cx)
             .id(id)
             .debug_selector(move || id.into())
             .flex_none()
             .w(gutter_width(UiScale::current(cx)))
-            .h_full()
-            .on_scroll_wheel(cx.listener(|this, event, window, cx| {
-                this.scroll_beside(event, window, cx);
-            }))
     }
 
     /// A row of panes with `part` of the height that the rows share.
@@ -148,7 +154,7 @@ impl MergeView {
                     divider(self.theme).into_any_element()
                 }
             }));
-            panes = panes.child(self.pane(pane, part, numbers.width, cx));
+            panes = panes.child(self.pane(pane, part, numbers.margin(pane), cx));
         }
         panes
     }
