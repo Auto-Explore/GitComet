@@ -254,7 +254,7 @@ impl DiffRenderer {
             .end_slot(svg_icon("icons/chevron_down.svg", color, scale.px(10.0)))
             .open(self.active_context_menu_invoker.as_deref() == Some(invoker))
             .no_focus()
-            .tooltip("The files that Git merges in this window")
+            .tooltip("The files to merge in this window")
             .on_click(theme, cx, move |this, event, window, cx| {
                 let menu =
                     PopoverKind::MergeHeaderMenu(MergeHeaderMenu::Files).invoked_by(invoker.into());

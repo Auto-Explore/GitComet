@@ -88,6 +88,7 @@ fn config_for(mode: GitCometViewMode) -> GitCometViewConfig {
  label_local: "LOCAL".into(),
  label_remote: "REMOTE".into(),
  label_base: "BASE".into(),
+ loose_sides: None,
 }),
             ..Default::default()
         },

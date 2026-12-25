@@ -134,6 +134,7 @@ impl DiffRenderer {
         let mergetool_path = path.clone();
 
         let focused_mergetool = self.view_mode == GitCometViewMode::FocusedMergetool;
+        let then = self.next_or_close(cx);
 
         let has_base = base_size.is_some();
         let has_ours = ours_size.is_some();
@@ -150,9 +151,9 @@ impl DiffRenderer {
                 components::Button::new(
                     "binary_use_base",
                     if focused_mergetool {
-                        "Use Base & close"
+                        format!("Use Base & {then}")
                     } else {
-                        "Use Base (ancestor)"
+                        "Use Base (ancestor)".to_string()
                     },
                 )
                 .style(components::ButtonStyle::Outlined)
@@ -165,9 +166,9 @@ impl DiffRenderer {
                 components::Button::new(
                     "binary_use_ours",
                     if focused_mergetool {
-                        "Use Ours & close"
+                        format!("Use Ours & {then}")
                     } else {
-                        "Use Ours (local)"
+                        "Use Ours (local)".to_string()
                     },
                 )
                 .style(components::ButtonStyle::Outlined)
@@ -180,9 +181,9 @@ impl DiffRenderer {
                 components::Button::new(
                     "binary_use_theirs",
                     if focused_mergetool {
-                        "Use Theirs & close"
+                        format!("Use Theirs & {then}")
                     } else {
-                        "Use Theirs (remote)"
+                        "Use Theirs (remote)".to_string()
                     },
                 )
                 .style(components::ButtonStyle::Outlined)

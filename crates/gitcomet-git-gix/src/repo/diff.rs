@@ -12,12 +12,12 @@ use gitcomet_core::conflict_session::{
 };
 use gitcomet_core::domain::{
     Diff, DiffArea, DiffPreviewTextFile, DiffPreviewTextSide, DiffSectionFormats, DiffTarget,
-    FileDiffImage, FileDiffText, FileDiffTextSource,
+    FileConflictKind, FileDiffImage, FileDiffText, FileDiffTextSource,
 };
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::path_utils::strip_windows_verbatim_prefix;
 use gitcomet_core::services::{CancellationToken, ConflictFileStages, Result};
-use gitcomet_core::text_format::{TextConversion, TextEncoding};
+use gitcomet_core::text_format::{SideTextFormat, TextAttributes, TextConversion, TextEncoding};
 use rustc_hash::FxHasher;
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
@@ -1350,88 +1350,18 @@ impl GixRepo {
                 Err(_) => (None, None),
             };
 
-        let is_binary = base.is_binary() || ours.is_binary() || theirs.is_binary();
-        let strategy = ConflictResolverStrategy::for_conflict(conflict_kind, is_binary);
-        let stage_formats = [base_format, ours_format, theirs_format];
-        let automatic_text = strategy == ConflictResolverStrategy::FullTextResolver
-            && encoding.is_none()
-            && attributes.working_tree_encoding().is_none()
-            && stage_formats
-                .into_iter()
-                .flatten()
-                .all(|format| format.is_writable());
-        let stages = [
-            (&base, base_format),
-            (&ours, ours_format),
-            (&theirs, theirs_format),
-        ];
-        // ASCII is shared by these encodings; detecting an ASCII base as UTF-8
-        // does not itself imply a conversion between the branches.
-        let non_ascii_encodings = || {
-            stages.into_iter().filter_map(|(payload, format)| {
-                payload.as_bytes().filter(|bytes| !bytes.is_ascii())?;
-                format.map(|format| format.format.encoding)
-            })
-        };
-        let mixed_encodings = non_ascii_encodings()
-            .any(|encoding| non_ascii_encodings().any(|other| encoding != other));
-        let decode_mixed = automatic_text
-            && mixed_encodings
-            && stage_formats
-                .into_iter()
-                .flatten()
-                .all(|format| format.format.encoding.is_ascii_compatible());
-        let mixed_current = if decode_mixed {
-            current.as_ref().and_then(|payload| {
-                super::text_decode::decode_mixed_conflict(
-                    payload,
-                    stage_formats,
-                    stages.map(|(payload, _)| payload),
-                    &attributes,
-                )
-            })
-        } else {
-            None
-        };
-        // A mixed marker document has no single source encoding. Its decoded
-        // output uses UTF-8; original bytes remain available in `current`.
-        let needs_utf8 = mixed_current.is_some()
-            || automatic_text
-                && current_format.is_some_and(|format| {
-                    format.is_writable()
-                        && stages.into_iter().any(|(payload, stage_format)| {
-                            stage_format.is_some_and(|stage| {
-                                stage.format.encoding != format.format.encoding
-                            }) && payload.as_text().is_some_and(|text| {
-                                !text.is_ascii()
-                                    && gitcomet_core::text_format::encode(text, format.format)
-                                        .is_err()
-                            })
-                        })
-                });
-        let ambiguous_mixed = decode_mixed && mixed_current.is_none()
-            && current.as_ref().and_then(ConflictPayload::as_bytes).is_some_and(|bytes| {
-                gitcomet_core::conflict_session::parse_conflict_marker_ranges_bytes(bytes).iter().any(|segment| {
-                    matches!(segment, gitcomet_core::conflict_session::ParsedConflictSegmentRanges::Conflict(_))
-                })
-            });
-        if let Some(decoded) = mixed_current {
-            current = Some(decoded);
-        }
-        let output_format = (needs_utf8 || ambiguous_mixed).then(|| {
-            let mut format = gitcomet_core::text_format::SideTextFormat::utf8(
-                gitcomet_core::text_format::LineEndingStats::from_bytes(
-                    current
-                        .as_ref()
-                        .and_then(ConflictPayload::as_text)
-                        .unwrap_or_default()
-                        .as_bytes(),
-                ),
-            );
-            // Unknown context cannot be safely saved as guessed text.
-            format.malformed = ambiguous_mixed;
-            format
-        });
+        let output_format = conflict_output_format(
+            conflict_kind,
+            [
+                (&base, base_format),
+                (&ours, ours_format),
+                (&theirs, theirs_format),
+            ],
+            &mut current,
+            current_format,
+            &attributes,
+            encoding,
+        );
         // Only the stages decide the merge plan of a text. The worktree payload,
         // which can be an absent one, stays as it was read.
         let mut session = ConflictSession::from_stage_inputs_with_current(
@@ -1631,6 +1561,107 @@ pub(super) fn worktree_encoding_to_git(
         }
     }
     Ok(if changed { out } else { text.to_vec() })
+}
+
+/// The format to save a merged file in when that is not the format it has. A
+/// marker document whose parts are in different encodings becomes readable text
+/// in `current`.
+pub(super) fn conflict_output_format(
+    conflict_kind: FileConflictKind,
+    stages: [(&ConflictPayload, Option<SideTextFormat>); 3],
+    current: &mut Option<ConflictPayload>,
+    current_format: Option<SideTextFormat>,
+    attributes: &TextAttributes,
+    encoding: Option<TextEncoding>,
+) -> Option<SideTextFormat> {
+    let is_binary = stages.iter().any(|(payload, _)| payload.is_binary());
+    let strategy = ConflictResolverStrategy::for_conflict(conflict_kind, is_binary);
+    let stage_formats = stages.map(|(_, format)| format);
+    let automatic_text = strategy == ConflictResolverStrategy::FullTextResolver
+        && encoding.is_none()
+        && attributes.working_tree_encoding().is_none()
+        && stage_formats
+            .into_iter()
+            .flatten()
+            .all(|format| format.is_writable());
+    // ASCII is shared by these encodings; detecting an ASCII base as UTF-8
+    // does not itself imply a conversion between the branches.
+    let non_ascii_encodings = || {
+        stages.into_iter().filter_map(|(payload, format)| {
+            payload.as_bytes().filter(|bytes| !bytes.is_ascii())?;
+            format.map(|format| format.format.encoding)
+        })
+    };
+    let mixed_encodings =
+        non_ascii_encodings().any(|encoding| non_ascii_encodings().any(|other| encoding != other));
+    let decode_mixed = automatic_text
+        && mixed_encodings
+        && stage_formats
+            .into_iter()
+            .flatten()
+            .all(|format| format.format.encoding.is_ascii_compatible());
+    let mixed_current = if decode_mixed {
+        current.as_ref().and_then(|payload| {
+            super::text_decode::decode_mixed_conflict(
+                payload,
+                stage_formats,
+                stages.map(|(payload, _)| payload),
+                attributes,
+            )
+        })
+    } else {
+        None
+    };
+    // A mixed marker document has no single source encoding. Its decoded
+    // output uses UTF-8; original bytes remain available in `current`.
+    let needs_utf8 = mixed_current.is_some()
+        || automatic_text
+            && current_format.is_some_and(|format| {
+                format.is_writable()
+                    && stages.into_iter().any(|(payload, stage_format)| {
+                        stage_format
+                            .is_some_and(|stage| stage.format.encoding != format.format.encoding)
+                            && payload.as_text().is_some_and(|text| {
+                                !text.is_ascii()
+                                    && gitcomet_core::text_format::encode(text, format.format)
+                                        .is_err()
+                            })
+                    })
+            });
+    let ambiguous_mixed = decode_mixed
+        && mixed_current.is_none()
+        && current
+            .as_ref()
+            .and_then(ConflictPayload::as_bytes)
+            .is_some_and(|bytes| {
+                gitcomet_core::conflict_session::parse_conflict_marker_ranges_bytes(bytes)
+                    .iter()
+                    .any(|segment| {
+                        matches!(
+                            segment,
+                            gitcomet_core::conflict_session::ParsedConflictSegmentRanges::Conflict(
+                                _
+                            )
+                        )
+                    })
+            });
+    if let Some(decoded) = mixed_current {
+        *current = Some(decoded);
+    }
+    (needs_utf8 || ambiguous_mixed).then(|| {
+        let mut format = gitcomet_core::text_format::SideTextFormat::utf8(
+            gitcomet_core::text_format::LineEndingStats::from_bytes(
+                current
+                    .as_ref()
+                    .and_then(ConflictPayload::as_text)
+                    .unwrap_or_default()
+                    .as_bytes(),
+            ),
+        );
+        // Unknown context cannot be safely saved as guessed text.
+        format.malformed = ambiguous_mixed;
+        format
+    })
 }
 
 pub(super) fn to_repo_path(path: &Path, workdir: &Path) -> Result<PathBuf> {

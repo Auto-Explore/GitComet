@@ -1,15 +1,16 @@
 use super::conflict_actions::Preparation;
-use super::helpers::checked_out_conflict_side;
 use super::merge::MergeVersion;
 use super::{DiffCommand, DiffRenderer};
 use crate::MergeOutcome;
 use crate::view::merge_files::MergeFiles;
+use crate::view::pane_store::PaneStore;
 use crate::view::{RepoId, ThreeWayColumn, components};
 use gitcomet_core::conflict_session::ConflictPayload;
 use gitcomet_core::filesystem::{
     DiskVersion, ItemOutcome, MergeOutput, Operation, OperationId, OperationResult, Request,
     absolute_identity,
 };
+use gitcomet_core::services::{CancellationToken, GitRepository};
 use gitcomet_state::msg::{ContentBytes, Msg};
 use gpui::{Context, PromptButton, PromptLevel, Window};
 use std::path::{Path, PathBuf};
@@ -114,11 +115,36 @@ impl DiffRenderer {
         }
     }
 
+    /// What a window that merges `files` may ask for. Nobody knows who wrote
+    /// the lines of files that are in no repository.
+    pub(super) fn store_for_merging(
+        mut store: PaneStore,
+        files: Option<&gpui::Entity<MergeFiles>>,
+        cx: &gpui::App,
+    ) -> PaneStore {
+        if files.is_some_and(|files| files.read(cx).are_loose()) {
+            let mut policy = store.policy;
+            policy.allow_annotate = false;
+            store.set_policy(policy);
+        }
+        store
+    }
+
     /// Whether the merge window opens another file after the one on screen.
     pub(in crate::view) fn merge_window_goes_on(&self, cx: &gpui::App) -> bool {
         self.merge_files
             .as_ref()
             .is_some_and(|files| files.read(cx).goes_on(self.active_repo()))
+    }
+
+    /// What the merge window does once the file on screen is done, as the
+    /// buttons that end it say.
+    pub(in crate::view) fn next_or_close(&self, cx: &gpui::App) -> &'static str {
+        if self.merge_window_goes_on(cx) {
+            "next"
+        } else {
+            "close"
+        }
     }
 
     /// Give up the file on screen for the one that waits. Like closing the
@@ -369,6 +395,7 @@ impl DiffRenderer {
             return;
         };
         let workdir = repo.spec.workdir.clone();
+        let read = self.store.repository_read(repo.id, repo.lifetime());
         let expected = if export.is_some() {
             None
         } else {
@@ -423,10 +450,12 @@ impl DiffRenderer {
         };
         cx.notify();
         cx.spawn(async move |view, cx| {
-            let operation = crate::ui_runtime::background_compute(move || {
-                prepare_focused_output(workdir, &submission, expected, contents, export)
-            })
-            .await;
+            let operation = read
+                .run(CancellationToken::new(), move |repo, _| {
+                    prepare_focused_output(workdir, &submission, expected, contents, export, repo)
+                })
+                .await
+                .unwrap_or_else(|| Err(std::io::Error::other("The save was cancelled.")));
             let _ = view.update(cx, |this, cx| {
                 let FocusedSave::Pending {
                     submission,
@@ -545,6 +574,7 @@ fn prepare_focused_output(
     expected: Option<DiskVersion>,
     contents: Option<ContentBytes>,
     export: Option<PathBuf>,
+    repo: Option<&dyn GitRepository>,
 ) -> std::io::Result<Operation> {
     let relative = gitcomet_core::path_utils::validated_repo_relative_path(&submission.path)?;
     let path = worktree.join(&relative);
@@ -576,7 +606,10 @@ fn prepare_focused_output(
             let bytes = payload.as_bytes().ok_or_else(|| {
                 std::io::Error::other("The selected side is unavailable. Reload the conflict.")
             })?;
-            MergeOutput::Write(checked_out_conflict_side(&worktree, &relative, bytes)?.into())
+            let repo = repo
+                .ok_or_else(|| std::io::Error::other("The repository is no longer available."))?;
+            let checked_out = repo.checked_out_conflict_side(&relative, bytes);
+            MergeOutput::Write(checked_out.map_err(std::io::Error::other)?.into())
         }
         Action::Save => MergeOutput::Write(
             contents

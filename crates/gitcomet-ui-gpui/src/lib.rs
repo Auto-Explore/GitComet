@@ -46,8 +46,8 @@ mod workspaces;
 #[cfg(feature = "component-gallery")]
 pub use app::gallery;
 pub use app::{
-    BrowserOpenRequest, BrowserOpenTarget, FocusedMergetoolConfig, UiLaunch, UiRunOutcome,
-    run_focused_mergetool,
+    BrowserOpenRequest, BrowserOpenTarget, FocusedMergetoolConfig, LooseSides, UiLaunch,
+    UiRunOutcome, run_focused_mergetool,
 };
 pub use app::{FocusedDiffConfig, FocusedDiffInput, run_focused_diff};
 pub use assets::{BRAND_ASSETS, GitCometAssets};

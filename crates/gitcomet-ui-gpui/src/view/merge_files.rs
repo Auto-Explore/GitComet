@@ -5,6 +5,9 @@
 //! the window waiting for a while, and the next file opens in it when Git
 //! asks. Other tools ask for several files at once; those wait in the list
 //! until the ones before them are done.
+//!
+//! Files that are in no repository come from other programs than Git. Nobody
+//! knows whether one more follows, so their window closes after the last.
 
 use super::FocusedMergetoolBootstrap;
 use crate::{FocusedMergetoolConfig, MergeCaller, MergeOutcome, MergeRequest};
@@ -56,6 +59,10 @@ impl MergeFile {
 
     pub(in crate::view) fn path(&self) -> &Path {
         &self.config.conflicted_file_path
+    }
+
+    fn is_same_file(&self, other: &FocusedMergetoolConfig) -> bool {
+        self.path() == other.conflicted_file_path && self.config.repo_path == other.repo_path
     }
 
     pub(in crate::view) fn state(&self) -> MergeFileState {
@@ -155,6 +162,19 @@ impl MergeFiles {
         self.open.and_then(|index| self.files.get(index))
     }
 
+    /// What the list calls `file`. Files of two folders can have one name, and
+    /// then the folder tells which is which.
+    pub(in crate::view) fn label(&self, file: &MergeFile) -> String {
+        let folder = &file.config.repo_path;
+        let is_elsewhere =
+            |other: &MergeFile| other.path() == file.path() && other.config.repo_path != *folder;
+        if self.files.iter().any(is_elsewhere) {
+            folder.join(file.path()).display().to_string()
+        } else {
+            file.path().display().to_string()
+        }
+    }
+
     /// What the file on screen was opened with.
     pub(in crate::view) fn open_config(&self) -> Option<&FocusedMergetoolConfig> {
         self.open_file().map(|file| &file.config)
@@ -175,12 +195,23 @@ impl MergeFiles {
             .position(|file| file.state == MergeFileState::Waiting)
     }
 
+    /// Whether the files are in no repository, and Git knows nothing of them.
+    pub(in crate::view) fn are_loose(&self) -> bool {
+        let first = self.files.first();
+        first.is_some_and(|first| first.config.loose_sides.is_some())
+    }
+
+    /// Whether Git is there to ask for another file.
+    fn git_may_ask(&self) -> bool {
+        self.takes_more && !self.abandoned && !self.are_loose()
+    }
+
     /// The conflicted files of `repo` that Git can still ask for, in its order.
     pub(in crate::view) fn to_come<'a>(
         &'a self,
         repo: Option<&'a RepoState>,
     ) -> impl Iterator<Item = &'a Path> {
-        repo.filter(|_| self.takes_more && !self.abandoned)
+        repo.filter(|_| self.git_may_ask())
             .and_then(|repo| repo.status_entries_for_area(DiffArea::Unstaged))
             .into_iter()
             .flatten()
@@ -193,8 +224,7 @@ impl MergeFiles {
     /// known, nobody knows what is left.
     pub(in crate::view) fn may_get_more(&self, repo: Option<&RepoState>) -> bool {
         let status = repo.and_then(|repo| repo.status_entries_for_area(DiffArea::Unstaged));
-        let gets_more = self.takes_more && !self.abandoned;
-        gets_more && (status.is_none() || self.to_come(repo).next().is_some())
+        self.git_may_ask() && (status.is_none() || self.to_come(repo).next().is_some())
     }
 
     /// Whether another file opens after the one on screen.
@@ -208,14 +238,14 @@ impl MergeFiles {
     }
 
     /// Take a file from another process. A file that is in the list already
-    /// gets another caller instead of a second place. One of another
-    /// repository is refused, because this window has only one open.
+    /// gets another caller instead of a second place. One that belongs in
+    /// another window is refused.
     pub(crate) fn add(&mut self, request: MergeRequest, cx: &mut Context<Self>) {
         let MergeRequest { file, mut caller } = request;
         if self
             .files
             .first()
-            .is_some_and(|first| first.config.repo_path != file.repo_path)
+            .is_some_and(|first| !first.config.shares_a_window_with(&file))
         {
             return;
         }
@@ -232,7 +262,7 @@ impl MergeFiles {
         let known = self
             .files
             .iter()
-            .position(|known| known.is_pending() && known.path() == file.conflicted_file_path);
+            .position(|known| known.is_pending() && known.is_same_file(&file));
         let index = known.unwrap_or_else(|| {
             self.files.push(MergeFile::new(file));
             self.files.len() - 1
@@ -373,6 +403,7 @@ pub(in crate::view) mod test_support {
             label_local: String::new(),
             label_remote: String::new(),
             label_base: String::new(),
+            loose_sides: None,
         }
     }
 
@@ -663,6 +694,58 @@ mod tests {
             assert_eq!(states(files), named(&[("a.txt", Saved)]));
         });
         assert!(answers.all().is_empty());
+    }
+
+    fn loose(folder: &str, path: &str) -> FocusedMergetoolConfig {
+        FocusedMergetoolConfig {
+            repo_path: folder.into(),
+            loose_sides: Some(crate::LooseSides {
+                base: None,
+                local: "/versions/left".into(),
+                remote: "/versions/right".into(),
+            }),
+            ..config(path)
+        }
+    }
+
+    #[gpui::test]
+    fn files_in_no_repository_share_a_window_that_closes_after_the_last(cx: &mut TestAppContext) {
+        let answers = Answers::default();
+        let files = cx.new(|cx| MergeFiles::new(loose("/one", "a.txt"), cx));
+        files.update(cx, |files, cx| {
+            for (name, file) in [
+                ("one", loose("/one", "a.txt")),
+                ("again", loose("/one", "a.txt")),
+                ("two", loose("/two", "b.txt")),
+                ("git", config("a.txt")),
+            ] {
+                let mut request = answers.request(name, "a.txt");
+                request.file = file;
+                files.add(request, cx);
+            }
+            assert_eq!(
+                states(files),
+                named(&[("a.txt", Open), ("b.txt", Waiting)]),
+                "a repository has a window of its own"
+            );
+            let label = |files: &MergeFiles, index: usize| files.label(&files.files()[index]);
+            assert_eq!([label(files, 0), label(files, 1)], ["a.txt", "b.txt"]);
+            assert!(files.goes_on(None));
+            files.finish(MergeOutcome::Saved, cx);
+            assert_eq!(answers.all(), [("one", 0), ("again", 0)]);
+
+            assert!(files.show(1, cx));
+            assert!(!files.goes_on(None) && !files.may_get_more(None));
+
+            let mut twin = answers.request("twin", "b.txt");
+            twin.file = loose("/one", "b.txt");
+            files.add(twin, cx);
+            let whole = |folder: &str| Path::new(folder).join("b.txt").display().to_string();
+            assert_eq!(
+                [label(files, 1), label(files, 2)],
+                [whole("/two"), whole("/one")]
+            );
+        });
     }
 
     #[gpui::test]

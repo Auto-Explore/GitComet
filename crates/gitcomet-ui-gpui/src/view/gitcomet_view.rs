@@ -1079,6 +1079,7 @@ impl GitCometView {
                     .then_some(now);
                 return;
             }
+            this.focus_open_merge_again(window, cx);
             crate::app::mark_gitcomet_window_focused(cx, this.window_handle.window_id());
             #[cfg(target_os = "macos")]
             cx.defer(crate::app::refresh_macos_app_menus);
@@ -1448,10 +1449,7 @@ impl GitCometView {
         if view.repository_views.is_some() && view.active_repo().is_some() {
             view.sync_extension_navigation(cx);
         }
-        if view.is_home_screen_active() {
-            let focus = view.home.read(cx).search_focus_handle(cx);
-            window.focus(&focus, cx);
-        }
+        view.focus_first_control(window, cx);
 
         view
     }

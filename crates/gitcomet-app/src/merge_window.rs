@@ -4,6 +4,9 @@
 //! exits. The first call starts the window in a process of its own and hands
 //! its file over. The next call finds that window and does the same. Each
 //! call then waits, and exits with the code that its file ended with.
+//!
+//! Every repository has a window of its own. The files that are in none, which
+//! come from other version control systems, share one.
 
 use crate::cli::{self, exit_code};
 use crate::local_broker::{
@@ -11,8 +14,9 @@ use crate::local_broker::{
     bind_candidate, connect_to_descriptor, greet_client, read_descriptor, read_request,
     upstream_product_id,
 };
+use crate::loose_merges::LooseMerges;
 use gitcomet_ui_gpui::{
-    CallerGone, FocusedMergetoolConfig, MergeCaller, MergeOutcome, MergeRequest,
+    CallerGone, FocusedMergetoolConfig, LooseSides, MergeCaller, MergeOutcome, MergeRequest,
     MergeRequestReceiver, MergeRequestSender, caller_presence, merge_request_channel,
 };
 use serde::{Deserialize, Serialize};
@@ -97,6 +101,33 @@ struct WireMerge {
     label_local: String,
     label_remote: String,
     label_base: String,
+    loose_sides: Option<WireSides>,
+}
+
+/// The versions of a file that is in no repository.
+#[derive(Debug, Deserialize, Serialize)]
+struct WireSides {
+    base: Option<WirePath>,
+    local: WirePath,
+    remote: WirePath,
+}
+
+impl WireSides {
+    fn new(sides: &LooseSides) -> Self {
+        Self {
+            base: sides.base.as_deref().map(WirePath::from_path),
+            local: WirePath::from_path(&sides.local),
+            remote: WirePath::from_path(&sides.remote),
+        }
+    }
+
+    fn into_sides(self) -> io::Result<LooseSides> {
+        Ok(LooseSides {
+            base: self.base.map(WirePath::into_path).transpose()?,
+            local: self.local.into_path()?,
+            remote: self.remote.into_path()?,
+        })
+    }
 }
 
 impl WireMerge {
@@ -110,6 +141,7 @@ impl WireMerge {
             label_local: file.label_local.clone(),
             label_remote: file.label_remote.clone(),
             label_base: file.label_base.clone(),
+            loose_sides: file.loose_sides.as_ref().map(WireSides::new),
         }
     }
 
@@ -120,15 +152,19 @@ impl WireMerge {
             label_local: self.label_local,
             label_remote: self.label_remote,
             label_base: self.label_base,
+            loose_sides: self.loose_sides.map(WireSides::into_sides).transpose()?,
         }
         .validated()
     }
 }
 
-/// Names the window of a repository. Windows on two displays are two windows.
-fn instance_key(repository: &Path, displays: [OsString; 2]) -> String {
+/// Names the window that `file` belongs in. Windows on two displays are two
+/// windows.
+fn instance_key(file: &FocusedMergetoolConfig, displays: [OsString; 2]) -> String {
     let mut key = Sha256::new();
-    key.update(repository.as_os_str().as_encoded_bytes());
+    if file.loose_sides.is_none() {
+        key.update(file.repo_path.as_os_str().as_encoded_bytes());
+    }
     for display in displays {
         key.update([0]);
         key.update(display.as_encoded_bytes());
@@ -136,12 +172,12 @@ fn instance_key(repository: &Path, displays: [OsString; 2]) -> String {
     crate::hex_encode(&key.finalize()[..16])
 }
 
-/// Merge `file` in the window of its repository, which `args` start when there
-/// is none. `None` when no window took it, so the caller has to open one.
+/// Merge `file` in the window that it belongs in, which `args` start when it
+/// is not open. `None` when no window took it, so the caller has to open one.
 pub(crate) fn merge(file: &FocusedMergetoolConfig, args: &[OsString]) -> Option<i32> {
     let displays = ["DISPLAY", "WAYLAND_DISPLAY"];
     let displays = displays.map(|name| std::env::var_os(name).unwrap_or_default());
-    let key = instance_key(&file.repo_path, displays);
+    let key = instance_key(file, displays);
     let instance = gitcomet_state::session::merge_window_file_path(&key)?;
     merge_at(&instance, file, || start_window(&instance, args))
 }
@@ -236,12 +272,14 @@ fn start_window(instance: &Path, args: &[OsString]) -> io::Result<Child> {
 }
 
 /// Be the window at `instance`: `open` gets the first file and those that come
-/// later, and returns once the window closed.
+/// later, and returns once the window closed. `loose` knows each of them before
+/// `open` gets it.
 pub(crate) fn serve_window(
     instance: &Path,
+    loose: &LooseMerges,
     open: impl FnOnce(MergeRequest, MergeRequestReceiver) -> i32,
 ) -> i32 {
-    match listen(instance) {
+    match listen(instance, loose) {
         Ok(Some((server, requests))) => {
             let Some(first) = requests.recv_timeout(FIRST_FILE_TIMEOUT) else {
                 return exit_code::SUCCESS;
@@ -261,7 +299,10 @@ pub(crate) fn serve_window(
 }
 
 /// Takes files at `instance`. `None` when another window does so already.
-fn listen(instance: &Path) -> io::Result<Option<(BrokerServer, MergeRequestReceiver)>> {
+fn listen(
+    instance: &Path,
+    loose: &LooseMerges,
+) -> io::Result<Option<(BrokerServer, MergeRequestReceiver)>> {
     let is_listening = || {
         read_descriptor(instance)
             .is_some_and(|descriptor| connect_to_descriptor(&descriptor, &PROTOCOL).is_ok())
@@ -271,6 +312,7 @@ fn listen(instance: &Path) -> io::Result<Option<(BrokerServer, MergeRequestRecei
         return Ok(None);
     };
     let (sender, requests) = merge_request_channel();
+    let loose = loose.clone();
     let server = BrokerServer::start(
         instance,
         bind_candidate(instance)?,
@@ -278,11 +320,12 @@ fn listen(instance: &Path) -> io::Result<Option<(BrokerServer, MergeRequestRecei
         &PROTOCOL,
         move |stream, descriptor| {
             let descriptor = descriptor.clone();
+            let loose = loose.clone();
             let sender = sender.clone();
             // The connection stays open until its file is merged.
             let _ = thread::Builder::new()
                 .name("merge-window-caller".to_string())
-                .spawn(move || serve(stream, &descriptor, &sender));
+                .spawn(move || serve(stream, &descriptor, &loose, &sender));
         },
     )?;
     Ok(Some((server, requests)))
@@ -292,6 +335,7 @@ fn listen(instance: &Path) -> io::Result<Option<(BrokerServer, MergeRequestRecei
 fn serve(
     mut stream: TcpStream,
     descriptor: &InstanceDescriptor,
+    loose: &LooseMerges,
     requests: &MergeRequestSender,
 ) -> io::Result<()> {
     greet_client(&mut stream, descriptor, &PROTOCOL)?;
@@ -304,6 +348,7 @@ fn serve(
         &wire.product,
     )?;
     let file = wire.into_file()?;
+    loose.add(&file);
     let (presence, gone) = caller_presence();
     let caller = Box::new(WaitingCall {
         stream: stream.try_clone()?,

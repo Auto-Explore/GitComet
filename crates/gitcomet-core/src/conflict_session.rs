@@ -301,9 +301,9 @@ pub struct ConflictSession {
     /// Format for resolved output, when it needs to differ from the working
     /// tree's encoding to represent text from every stage.
     pub output_format: Option<crate::text_format::SideTextFormat>,
-    /// Whether the file on disk only says what `ours` does because Git left it
-    /// at that. See [`Self::without_line_merge`].
-    pub is_left_as_ours: bool,
+    /// Whether the file on disk has nothing of the merge yet, so that what it
+    /// says is nobody's decision. See [`Self::left_unmerged`].
+    pub is_left_unmerged: bool,
     /// Shared KDiff3-compatible plan of a text conflict whose sides are both
     /// loaded. `None` too for more lines than
     /// [`InteractiveMergePlanBudget`] allows.
@@ -344,24 +344,38 @@ impl ConflictSession {
             current,
             current_format: None,
             output_format: None,
-            is_left_as_ours: false,
+            is_left_unmerged: false,
             merge_plan: None,
         };
         session.merge_plan = session.plan_within(InteractiveMergePlanBudget::default());
+        if matches!(session.current, Some(ConflictPayload::Absent)) {
+            return session.left_unmerged();
+        }
         session
     }
 
     /// This session of a file whose lines Git does not merge. It leaves `ours`
     /// on disk then, without markers, and only the index knows of the conflict.
     /// So that text is nobody's decision against `theirs`.
-    pub fn without_line_merge(mut self) -> Self {
+    pub fn without_line_merge(self) -> Self {
+        let texts = self.current_text().zip(self.ours.as_text());
+        if texts.is_some_and(|(text, ours)| text.lines().eq(ours.lines())) {
+            self.left_unmerged()
+        } else {
+            self
+        }
+    }
+
+    /// This session of a file that has nothing of the merge yet. Its texts are
+    /// merged from the start, or one of them is chosen when they are too long
+    /// to be compared.
+    pub fn left_unmerged(mut self) -> Self {
         if self.strategy != ConflictResolverStrategy::FullTextResolver {
             return self;
         }
-        let texts = self.current_text().zip(self.ours.as_text());
-        self.is_left_as_ours = texts.is_some_and(|(text, ours)| text.lines().eq(ours.lines()));
-        if self.is_left_as_ours && self.merge_plan.is_none() {
-            // Nothing in the file would show what `theirs` says.
+        self.is_left_unmerged = true;
+        if self.merge_plan.is_none() {
+            // Nothing in the file would show what the versions say.
             self.strategy = ConflictResolverStrategy::BinarySidePick;
         }
         self

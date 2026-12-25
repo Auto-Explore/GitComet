@@ -4,9 +4,11 @@
 use crate::cli;
 use crate::cli::{AppMode, exit_code};
 #[cfg(feature = "ui-gpui-runtime")]
-use crate::git_root::is_git_root_marker;
+use crate::git_root::{find_git_root, is_git_root_marker};
 #[cfg(all(target_os = "linux", feature = "ui-gpui-runtime"))]
 use crate::linux_wayland_fallback::maybe_relaunch_with_linux_x11_fallback;
+#[cfg(feature = "ui-gpui-runtime")]
+use crate::loose_merges::LooseMerges;
 #[cfg(feature = "ui-gpui-runtime")]
 use crate::merge_window::{self, MergeWindow};
 #[cfg(feature = "ui-gpui-runtime")]
@@ -190,15 +192,14 @@ pub(crate) fn run_mode(
         install_configured_git_executable_preference(&mode);
     }
     #[cfg(feature = "ui-gpui-runtime")]
-    let ui = |extensions| {
-        gitcomet_ui_gpui::UiLaunch::new(build_backend(
-            &repository_options,
-            backend_override.clone(),
-        ))
-        .extensions(extensions)
-        .git_tool_setup(std::sync::Arc::new(crate::setup_mode::settings::GitTools))
-        .on_fatal_panic(executable.then_some(crashlog::confirm_panic))
-        .on_shutdown(finish_ui_session)
+    let repositories = || build_backend(&repository_options, backend_override.clone());
+    #[cfg(feature = "ui-gpui-runtime")]
+    let ui = |backend, extensions| {
+        gitcomet_ui_gpui::UiLaunch::new(backend)
+            .extensions(extensions)
+            .git_tool_setup(std::sync::Arc::new(crate::setup_mode::settings::GitTools))
+            .on_fatal_panic(executable.then_some(crashlog::confirm_panic))
+            .on_shutdown(finish_ui_session)
     };
     #[cfg(not(feature = "ui-gpui-runtime"))]
     let _ = (
@@ -227,7 +228,7 @@ pub(crate) fn run_mode(
                 #[cfg(feature = "ui-gpui-runtime")]
                 Ok(result) if should_launch_focused_diff_gui(&config, &result) => {
                     let gui_config = focused_diff_config(config, result);
-                    let ui = ui(extensions);
+                    let ui = ui(repositories(), extensions);
                     begin_ui_session();
                     let code = ui.run_focused_diff(gui_config);
                     finish_ui_session();
@@ -239,7 +240,8 @@ pub(crate) fn run_mode(
         AppMode::Browser { path } => {
             #[cfg(feature = "ui-gpui-runtime")]
             {
-                run_browser(path, ui(extensions), on_ready, browser_probed)
+                let ui = ui(repositories(), extensions);
+                run_browser(path, ui, on_ready, browser_probed)
             }
 
             #[cfg(not(feature = "ui-gpui-runtime"))]
@@ -261,7 +263,9 @@ pub(crate) fn run_mode(
 
             #[cfg(feature = "ui-gpui-runtime")]
             if config.gui {
-                return run_mergetool_gui(&config, merge_window, || ui(extensions));
+                return run_mergetool_gui(&config, merge_window, |loose| {
+                    ui(loose.unwrap_or_else(repositories), extensions)
+                });
             }
 
             emit(mergetool_mode::run_mergetool(&config))
@@ -274,17 +278,21 @@ pub(crate) fn run_mode(
     }
 }
 
+/// `ui` gets the backend for a file that is in no repository.
 #[cfg(feature = "ui-gpui-runtime")]
 fn run_mergetool_gui(
     config: &cli::MergetoolConfig,
     window: MergeWindow,
-    ui: impl FnOnce() -> gitcomet_ui_gpui::UiLaunch,
+    ui: impl FnOnce(
+        Option<std::sync::Arc<dyn gitcomet_core::services::GitBackend>>,
+    ) -> gitcomet_ui_gpui::UiLaunch,
 ) -> i32 {
+    let loose = LooseMerges::default();
     // The call that started this window ran the headless merge, and hands its
     // file over like every other call.
     if let MergeWindow::Listening(instance) = window {
-        return merge_window::serve_window(&instance, |first, more| {
-            let ui = ui();
+        return merge_window::serve_window(&instance, &loose, |first, more| {
+            let ui = ui(loose.backend_for(&first.file));
             begin_ui_session();
             let code = ui.run_merge_window(first, more);
             finish_ui_session();
@@ -314,7 +322,8 @@ fn run_mergetool_gui(
     {
         return code;
     }
-    let ui = ui();
+    loose.add(&file);
+    let ui = ui(loose.backend_for(&file));
     begin_ui_session();
     let code = ui.run_focused_mergetool(file);
     finish_ui_session();
@@ -840,12 +849,30 @@ fn build_focused_mergetool_gui_config_from(
             repo_path = Some(directory.clone());
         }
     }
-    let Some(repo_path) = repo_path else {
+    let mut loose_sides = None;
+    let repo_path = match repo_path {
+        Some(repo_path) => repo_path,
+        None => {
+            // The way to the folder can have links, which may lead into a
+            // repository.
+            directory = std::fs::canonicalize(&directory)
+                .map_err(|error| format!("Cannot locate {}: {error}", directory.display()))?;
+            find_git_root(&directory).unwrap_or_else(|| {
+                loose_sides = Some(gitcomet_ui_gpui::LooseSides {
+                    base: config.base.as_deref().map(|base| cwd.join(base)),
+                    local: cwd.join(&config.local),
+                    remote: cwd.join(&config.remote),
+                });
+                directory.clone()
+            })
+        }
+    };
+    if loose_sides.is_some() && cfg!(not(feature = "gix")) {
         return Err(format!(
             "Failed to locate repository root for merged path {}",
             config.merged.display()
         ));
-    };
+    }
 
     let labels = mergetool_mode::mergetool_labels(config);
     let telling = |label: String, given: &Option<String>| match given {
@@ -858,6 +885,7 @@ fn build_focused_mergetool_gui_config_from(
         label_local: telling(labels.local, &config.label_local),
         label_remote: telling(labels.remote, &config.label_remote),
         label_base: telling(labels.base, &config.label_base),
+        loose_sides,
     }
     .validated()
     .map_err(|err| format!("Invalid merged path {}: {err}", config.merged.display()))
@@ -1356,22 +1384,73 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "ui-gpui-runtime")]
-    fn build_focused_mergetool_gui_config_errors_without_repo_root() {
-        let tmp = tempfile::Builder::new()
-            .prefix("gitcomet-mergetool-no-repo-")
-            .tempdir()
-            .expect("create temp dir outside repo");
-        let merged = tmp.path().join("outside-repo/merged.txt");
+    #[cfg(all(feature = "ui-gpui-runtime", feature = "gix"))]
+    fn focused_mergetool_knows_the_versions_of_a_file_in_no_repository() {
+        use std::path::Path;
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = gitcomet_core::path_utils::canonicalize_or_original(tmp.path().join("."));
+        let mut config = mergetool_config(Path::new(""), "merged.txt".into(), None);
+        for base in [None, Some("base.txt")] {
+            config.base = base.map(Into::into);
+            let gui = build_focused_mergetool_gui_config_from(&config, &folder).unwrap();
+            assert_eq!(gui.repo_path, folder);
+            assert_eq!(gui.conflicted_file_path, Path::new("merged.txt"));
+            assert_eq!(gui.label_local, "local.txt");
+            let sides = gui.loose_sides.expect("Git has none of them");
+            assert_eq!(sides.base, base.map(|base| folder.join(base)));
+            assert_eq!(sides.local, folder.join("local.txt"));
+            assert_eq!(sides.remote, folder.join("remote.txt"));
+        }
 
-        fs::create_dir_all(merged.parent().unwrap()).unwrap();
+        config.merged = "missing/merged.txt".into();
+        let error = build_focused_mergetool_gui_config_from(&config, &folder).unwrap_err();
+        assert!(error.contains("missing"), "{error}");
+    }
 
-        let config = mergetool_config(tmp.path(), merged.clone(), None);
-        let err =
-            build_focused_mergetool_gui_config(&config).expect_err("expected missing repo root");
+    /// The temporary folder of macOS is behind a link, and so are some home
+    /// folders.
+    #[test]
+    #[cfg(all(feature = "ui-gpui-runtime", feature = "gix", unix))]
+    fn focused_mergetool_follows_links_on_the_way_to_a_folder() {
+        use std::path::Path;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = gitcomet_core::path_utils::canonicalize_or_original(tmp.path().join("."));
+        fs::create_dir(root.join("loose")).unwrap();
+        create_git_root_marker(&root.join("repo"));
+        fs::create_dir(root.join("repo/nested")).unwrap();
+        for (link, target) in [("first", "loose"), ("second", "repo/nested")] {
+            std::os::unix::fs::symlink(root.join(target), root.join(link)).unwrap();
+        }
+        let ask = |merged: &str| {
+            let config = mergetool_config(&root, merged.into(), None);
+            build_focused_mergetool_gui_config_from(&config, &root)
+        };
+        let loose = ask("first/a.txt").unwrap();
+        assert_eq!(loose.repo_path, root.join("loose"));
+        assert_eq!(loose.conflicted_file_path, Path::new("a.txt"));
+        assert!(loose.loose_sides.is_some());
 
-        assert!(err.contains("Failed to locate repository root"));
-        assert!(err.contains(&merged.display().to_string()));
+        let in_repository = ask("second/a.txt").unwrap();
+        assert_eq!(in_repository.repo_path, root.join("repo"));
+        assert_eq!(
+            in_repository.conflicted_file_path,
+            Path::new("nested/a.txt")
+        );
+        assert_eq!(in_repository.loose_sides, None);
+
+        // The file itself is not followed, because saving would replace it.
+        std::os::unix::fs::symlink("b.txt", root.join("loose/a.txt")).unwrap();
+        assert!(ask("loose/a.txt").is_err());
+    }
+
+    #[test]
+    #[cfg(all(feature = "ui-gpui-runtime", not(feature = "gix")))]
+    fn focused_mergetool_needs_a_repository_in_a_build_without_a_backend() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = mergetool_config(tmp.path(), "merged.txt".into(), None);
+        let error = build_focused_mergetool_gui_config_from(&config, tmp.path()).unwrap_err();
+        assert!(error.contains("Failed to locate repository root"));
+        assert!(error.contains("merged.txt"));
     }
 
     #[test]

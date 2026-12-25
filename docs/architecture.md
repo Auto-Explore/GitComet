@@ -434,6 +434,8 @@ Git leaves our version, without markers, in a file whose lines it does not merge
 
 **The window of `git mergetool`.** Git starts `gitcomet mergetool --gui` once for every file and waits for it to exit. The first call [starts a process](../crates/gitcomet-app/src/merge_window.rs) for the window and hands its file over through a local socket. Later calls for the same repository and display find that window. Each call then waits, and exits with 0 when its file was saved, 1 when it was closed without saving and 2 after an error. The [window](../crates/gitcomet-ui-gpui/src/view/merge_files.rs) keeps the list of files, waits five seconds for the next one after a save, and lets unsaved work stay when the calling process ends.
 
+**Files in no repository.** Other version control systems hand a merge tool files that Git knows nothing of. A call for one names its versions too, and the process with the window gives them to a [backend of its own](../crates/gitcomet-git-gix/src/repo/loose_merge.rs). That opens the folder of the merged file like a repository which has these conflicts and nothing else, so the store and the merge view need no other way to load and save. No session remembers such a folder. All of these files share one window, which does not wait for another file.
+
 ### Diff stream
 
 **Layout.** In stream mode the [diff stream](../crates/gitcomet-ui-gpui/src/view/panes/diff/stream.rs) is the diff renderer's body (`DiffBody::Stream`), so the pane keeps its header and bottom bar. Each file has a compact heading above its session-bound renderer. The top heading stays pinned until the next one pushes it out.

@@ -63,6 +63,7 @@ impl DiffRenderer {
         let restore_theirs_path = path.clone();
         let mergetool_path = path.clone();
         let focused_mergetool = self.view_mode == GitCometViewMode::FocusedMergetool;
+        let then = self.next_or_close(cx);
 
         let action_section = div()
             .flex()
@@ -72,9 +73,9 @@ impl DiffRenderer {
                 components::Button::new(
                     "decision_accept_delete",
                     if focused_mergetool {
-                        "Accept Deletion & close"
+                        format!("Accept Deletion & {then}")
                     } else {
-                        "Accept Deletion"
+                        "Accept Deletion".to_string()
                     },
                 )
                 .style(components::ButtonStyle::Filled)
@@ -88,9 +89,9 @@ impl DiffRenderer {
                     components::Button::new(
                         "decision_restore_ours",
                         if focused_mergetool {
-                            "Restore Ours & close"
+                            format!("Restore Ours & {then}")
                         } else {
-                            "Restore Ours"
+                            "Restore Ours".to_string()
                         },
                     )
                     .style(components::ButtonStyle::Outlined)
@@ -105,9 +106,9 @@ impl DiffRenderer {
                     components::Button::new(
                         "decision_restore_theirs",
                         if focused_mergetool {
-                            "Restore Theirs & close"
+                            format!("Restore Theirs & {then}")
                         } else {
-                            "Restore Theirs"
+                            "Restore Theirs".to_string()
                         },
                     )
                     .style(components::ButtonStyle::Outlined)
@@ -122,9 +123,9 @@ impl DiffRenderer {
                     components::Button::new(
                         "decision_restore_base",
                         if focused_mergetool {
-                            "Restore Base & close"
+                            format!("Restore Base & {then}")
                         } else {
-                            "Restore from Base"
+                            "Restore from Base".to_string()
                         },
                     )
                     .style(components::ButtonStyle::Outlined)

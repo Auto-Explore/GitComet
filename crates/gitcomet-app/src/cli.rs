@@ -155,7 +155,7 @@ pub struct MergetoolArgs {
     pub auto: bool,
     #[arg(
         long,
-        help = "Resolve the worktree conflict at --merged interactively. With --auto only if it cannot be resolved without a choice. Omit the headless options --marker-size, --conflict-style and --diff-algorithm."
+        help = "Resolve the conflict at --merged interactively. With --auto only if it cannot be resolved without a choice. Omit the headless options --marker-size, --conflict-style and --diff-algorithm."
     )]
     pub gui: bool,
 }

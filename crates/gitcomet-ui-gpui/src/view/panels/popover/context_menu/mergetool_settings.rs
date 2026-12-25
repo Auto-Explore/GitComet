@@ -12,7 +12,10 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
         pane.diff_comparison(),
         pane.reveal_whitespace_chars,
         pane.diff_word_wrap,
-        pane.annotate_enabled,
+        pane.store
+            .policy
+            .allow_annotate
+            .then_some(pane.annotate_enabled),
         crate::session_ui::show_marker_map(cx),
         crate::appearance::current(cx).italic_comments,
     );
@@ -53,12 +56,13 @@ fn ways_back(can_restart: bool, can_reload: bool) -> [ContextMenuItem; 2] {
     ]
 }
 
+/// `blame` is whether that is on, and `None` for files that have none.
 fn model_for_mergetool_settings(
     preferences: MergeToolPreferences,
     comparison: DiffComparison,
     reveal_whitespace_chars: bool,
     word_wrap: bool,
-    blame: bool,
+    blame: Option<bool>,
     show_marker_map: bool,
     italic_comments: bool,
 ) -> ContextMenuModel {
@@ -84,9 +88,11 @@ fn model_for_mergetool_settings(
         diff_actions::text_entries(comparison, reveal_whitespace_chars, word_wrap);
     let blame = ContextMenuItem::Entry {
         label: "Blame".into(),
-        icon: blame.then_some("icons/check.svg".into()),
+        icon: (blame == Some(true)).then_some("icons/check.svg".into()),
         shortcut: Some(components::alt_shortcut("B").into()),
-        disabled_reason: None,
+        disabled_reason: blame
+            .is_none()
+            .then_some("This file is not in a Git repository.".into()),
         action: Box::new(ContextMenuAction::Merge(MergeMenuAction::ToggleBlame)),
     };
     ContextMenuModel::new(vec![
@@ -156,7 +162,8 @@ mod tests {
                 ..Default::default()
             };
             let comparison = DiffComparison::default();
-            let model = model_for_mergetool_settings(preferences, comparison, on, on, on, on, on);
+            let model =
+                model_for_mergetool_settings(preferences, comparison, on, on, Some(on), on, on);
             let (is_checked, action) = entry(&model, "Auto-advance to next unresolved after pick");
             assert_eq!(is_checked, on);
             assert!(
@@ -181,7 +188,7 @@ mod tests {
             DiffComparison::default(),
             false,
             false,
-            false,
+            None,
             true,
             false,
         );

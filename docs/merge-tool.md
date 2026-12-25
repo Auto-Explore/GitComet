@@ -1,6 +1,6 @@
 # Merge tool
 
-A text file with conflicts opens in the merge tool: **Local** on the left, an editable **Result** in the middle and **Remote** on the right. A connector joins every change of a side with its place in the Result. The main window and the window of [`git mergetool`](#git-mergetool) show the same tool. A binary file, or one that a side deleted, offers a choice between whole versions instead.
+A text file with conflicts opens in the merge tool: **Local** on the left, an editable **Result** in the middle and **Remote** on the right. A connector joins every change of a side with its place in the Result. The main window and the window that [`git mergetool`](#git-mergetool) or [another program](#other-version-control-systems) opens show the same tool. A binary file, or one that a side deleted, offers a choice between whole versions instead.
 
 The [shortcuts](shortcuts.md#merge-tool-shortcuts) list every key.
 
@@ -71,7 +71,7 @@ The settings cog has the options of the diff viewer under the same names, from c
 | --- | --- |
 | **Save** | Writes the file at any time. Open conflicts are written with conflict markers, never as their base text. |
 | **Save & stage** | Writes and stages the file once no conflict is left, and opens the next file with conflicts. |
-| **Save & close**, **Save & next** | The same in the window of `git mergetool`, which then closes or goes on to the next file. |
+| **Save & close**, **Save & next** | Writes the file once no conflict is left, in the window of `git mergetool` or another program. The window then closes or goes on to the next file. |
 
 After the last conflict, **Save & stage** opens another changed file, or closes the diff. It stays on the file when **Global Settings → Change tracking → Automatically open the next file when the current one has no changes left** is off.
 
@@ -88,6 +88,10 @@ Git leaves some files without a merge: those with NUL bytes, such as UTF-16, and
 Git starts a merge tool once for every file and waits for its answer. GitComet opens all of them in one window with a list of the files. After a file is saved, the window waits up to five seconds for Git to ask for the next one, and closes when none comes. Closing a file without saving tells Git that it is not resolved. Git then puts the file back as it was and asks whether to go on. A client that starts several files at once finds them all in the list, where they can be resolved in any order.
 
 If Git stops waiting, for example after `Ctrl-C` in its terminal, unsaved work stays open and can still be saved.
+
+## Other version control systems
+
+Jujutsu, Perforce and Subversion can open GitComet for files that are in no Git repository. The [README](../README.md#other-version-control-systems) has their settings. An empty or missing result opens with every conflict undecided, and closing it without saving leaves the conflict to the other program. All such files share one window, which closes after the last of them. There is no blame, because nobody knows who wrote the lines.
 
 ## Long files
 

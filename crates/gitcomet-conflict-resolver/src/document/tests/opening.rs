@@ -118,11 +118,24 @@ fn a_session_opens_with_the_text_its_file_has() {
 
 #[test]
 fn a_merge_that_starts_anew_has_the_line_endings_of_its_file() {
-    let mut session = session("a\nb\nc\n", "a\nlocal\nc\n", "a\nremote\nc\n");
+    let mut own = session("a\nb\nc\n", "a\nlocal\nc\n", "a\nremote\nc\n");
     let text = |session: &ConflictSession| MergeDocument::from_session(session, None).unwrap().1;
-    assert_eq!(text(&session), "a\nb\nc\n");
-    session.current = Some(ConflictPayload::Text("a\r\nlocal\r\nc\r\n".into()));
-    assert_eq!(text(&session), "a\r\nb\r\nc\r\n");
+    assert_eq!(text(&own), "a\nb\nc\n");
+    own.current = Some(ConflictPayload::Text("a\r\nlocal\r\nc\r\n".into()));
+    assert_eq!(text(&own), "a\r\nb\r\nc\r\n");
+
+    // Without one, or with an empty one, the local side tells.
+    for (local, others, ending) in [("\n", "\r\n", "\n"), ("\r\n", "\n", "\r\n")] {
+        let side = |line: &str, ending: &str| format!("a{ending}{line}{ending}c{ending}");
+        let mut own = session(
+            &side("b", others),
+            &side("local", local),
+            &side("remote", others),
+        );
+        assert_eq!(text(&own), side("b", ending));
+        own.current = Some(ConflictPayload::Text("".into()));
+        assert_eq!(text(&own), side("b", ending));
+    }
 }
 
 #[test]

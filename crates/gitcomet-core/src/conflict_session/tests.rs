@@ -1007,7 +1007,23 @@ fn a_session_keeps_the_text_of_the_worktree_beside_its_plan() {
     let deleted = with_current(Some(ConflictPayload::Absent));
     assert!(matches!(deleted.current, Some(ConflictPayload::Absent)));
     assert_eq!(deleted.current_text(), None);
-    assert!(with_current(None).current.is_none());
+    assert!(deleted.is_left_unmerged);
+    let unread = with_current(None);
+    assert!(unread.current.is_none());
+    assert!(!unread.is_left_unmerged);
+}
+
+#[test]
+fn a_version_is_chosen_for_a_file_with_nothing_of_a_merge_too_long_to_compare() {
+    let mut session = text_session("base\n", "ours\n", "theirs\n");
+    assert_eq!(
+        session.clone().left_unmerged().strategy,
+        ConflictResolverStrategy::FullTextResolver
+    );
+    session.merge_plan = None;
+    let session = session.left_unmerged();
+    assert!(session.is_left_unmerged);
+    assert_eq!(session.strategy, ConflictResolverStrategy::BinarySidePick);
 }
 
 #[test]
@@ -1024,7 +1040,7 @@ fn git_leaves_ours_in_a_file_whose_lines_it_does_not_merge() {
     let on_disk = |text: Option<&str>| {
         let mut session = text_session("a\nbase\nz\n", "a\nours\nz\n", "a\ntheirs\nz\n");
         session.current = text.map(|text| ConflictPayload::Text(text.into()));
-        assert!(!session.is_left_as_ours, "Git merges other files");
+        assert!(!session.is_left_unmerged, "Git merges other files");
         session
     };
     // Git can check it out with other line endings than it has in the stage.
@@ -1037,7 +1053,7 @@ fn git_leaves_ours_in_a_file_whose_lines_it_does_not_merge() {
         (None, false),
     ] {
         let session = on_disk(text).without_line_merge();
-        assert_eq!(session.is_left_as_ours, expected, "{text:?}");
+        assert_eq!(session.is_left_unmerged, expected, "{text:?}");
         assert_eq!(session.strategy, ConflictResolverStrategy::FullTextResolver);
     }
 
@@ -1064,7 +1080,7 @@ fn a_file_that_one_side_deleted_is_not_left_as_ours() {
         Some(text()),
     );
     let session = session.without_line_merge();
-    assert!(!session.is_left_as_ours);
+    assert!(!session.is_left_unmerged);
     assert_eq!(session.strategy, ConflictResolverStrategy::TwoWayKeepDelete);
 }
 

@@ -187,7 +187,7 @@ impl DiffRenderer {
         let mut pane = Self {
             #[cfg(any(test, feature = "benchmarks"))]
             render_count: 0,
-            store: services.store,
+            store: Self::store_for_merging(services.store, merge_files.as_ref(), cx),
             commands: services.commands,
             tooltip_host: services.tooltip,
             measured_content_width: None,

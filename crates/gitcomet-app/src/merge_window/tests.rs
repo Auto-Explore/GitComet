@@ -24,13 +24,27 @@ impl Fixture {
             label_local: "ours".into(),
             label_remote: "theirs".into(),
             label_base: "before".into(),
+            loose_sides: None,
         }
         .validated()
         .unwrap()
     }
 
+    /// The same file, from a program other than Git.
+    fn loose_file(&self, name: &str) -> FocusedMergetoolConfig {
+        let folder = self.directory.path();
+        FocusedMergetoolConfig {
+            loose_sides: Some(LooseSides {
+                base: Some(folder.join("base")),
+                local: folder.join("left"),
+                remote: folder.join("right"),
+            }),
+            ..self.file(name)
+        }
+    }
+
     fn listen(&self) -> (BrokerServer, MergeRequestReceiver) {
-        listen(&self.instance())
+        listen(&self.instance(), &LooseMerges::default())
             .unwrap()
             .expect("nobody else listens")
     }
@@ -38,8 +52,12 @@ impl Fixture {
     /// Hands `name` over as another process does, and tells what that process
     /// exits with.
     fn call(&self, name: &str) -> mpsc::Receiver<Option<i32>> {
+        self.call_for(self.file(name))
+    }
+
+    fn call_for(&self, file: FocusedMergetoolConfig) -> mpsc::Receiver<Option<i32>> {
         let (sender, answer) = mpsc::channel();
-        let (instance, file) = (self.instance(), self.file(name));
+        let instance = self.instance();
         thread::spawn(move || {
             let _ = sender.send(hand_over(&instance, &file));
         });
@@ -205,18 +223,33 @@ fn a_window_only_takes_files_of_a_worktree_from_whoever_read_its_descriptor() {
 fn only_one_process_is_the_window_of_a_repository() {
     let fixture = Fixture::new();
     let (server, requests) = fixture.listen();
-    assert!(listen(&fixture.instance()).unwrap().is_none());
-    let code = serve_window(&fixture.instance(), |_, _| panic!("the other one opens it"));
+    let loose = LooseMerges::default();
+    assert!(listen(&fixture.instance(), &loose).unwrap().is_none());
+    let code = serve_window(&fixture.instance(), &loose, |_, _| {
+        panic!("the other one opens it")
+    });
     assert_eq!(code, exit_code::SUCCESS);
     drop(requests);
     drop(server);
-    assert!(listen(&fixture.instance()).unwrap().is_some());
+    assert!(listen(&fixture.instance(), &loose).unwrap().is_some());
 }
 
 #[test]
 fn every_repository_and_display_has_a_window_of_its_own() {
+    let fixture = Fixture::new();
     let key = |repository: &str, displays: [&str; 2]| {
-        instance_key(Path::new(repository), displays.map(OsString::from))
+        let file = FocusedMergetoolConfig {
+            repo_path: repository.into(),
+            ..fixture.file("a.txt")
+        };
+        instance_key(&file, displays.map(OsString::from))
+    };
+    let loose = |folder: &str, displays: [&str; 2]| {
+        let file = FocusedMergetoolConfig {
+            repo_path: folder.into(),
+            ..fixture.loose_file("a.txt")
+        };
+        instance_key(&file, displays.map(OsString::from))
     };
     let first = key("/repo", [":0", ""]);
     assert_eq!(first, key("/repo", [":0", ""]));
@@ -224,15 +257,63 @@ fn every_repository_and_display_has_a_window_of_its_own() {
         key("/other", [":0", ""]),
         key("/repo", [":1", ""]),
         key("/repo", ["", ":0"]),
+        loose("/repo", [":0", ""]),
     ] {
         assert_ne!(first, other);
     }
+    // The files in no repository share one, wherever they are.
+    let shared = loose("/tmp/one", [":0", ""]);
+    assert_eq!(shared, loose("/tmp/two", [":0", ""]));
+    assert_ne!(shared, loose("/tmp/one", [":1", ""]));
+}
+
+/// Another program made these files, and the window has to know where their
+/// versions are before it opens them.
+#[test]
+#[cfg(feature = "gix")]
+fn a_file_in_no_repository_comes_with_its_versions() {
+    let fixture = Fixture::new();
+    let folder = fixture.directory.path();
+    for side in ["base", "left", "right"] {
+        std::fs::write(folder.join(side), side).unwrap();
+    }
+    let loose = LooseMerges::default();
+    let (_server, requests) = listen(&fixture.instance(), &loose).unwrap().unwrap();
+    let opened = |file: &FocusedMergetoolConfig| {
+        let repo = loose.backend_for(file)?.open(&file.repo_path).unwrap();
+        let session = repo.conflict_session(&file.conflicted_file_path, None);
+        let session = session.unwrap().expect("a conflict");
+        let sides = [&session.base, &session.ours, &session.theirs];
+        Some(sides.map(|side| side.as_text().map(str::to_string)))
+    };
+
+    let mut without_base = fixture.loose_file("second.txt");
+    without_base.loose_sides.as_mut().unwrap().base = None;
+    for (file, base) in [
+        (fixture.loose_file("first.txt"), Some("base")),
+        (without_base, None),
+    ] {
+        let answer = fixture.call_for(file.clone());
+        let mut request = next(&requests);
+        assert_eq!(request.file, file);
+        assert_eq!(
+            opened(&request.file),
+            Some([base, Some("left"), Some("right")].map(|side| side.map(str::to_string)))
+        );
+        request.caller.taken();
+        request.caller.answer(MergeOutcome::Saved);
+        assert_eq!(exit(&answer), Some(exit_code::SUCCESS));
+    }
+
+    let in_a_repository = fixture.file("a.txt");
+    loose.add(&in_a_repository);
+    assert_eq!(opened(&in_a_repository), None);
 }
 
 /// The window process of the test below: it saves every file, except for one
 /// that is cancelled, and closes after `last.txt`.
 fn be_a_window(instance: &Path) {
-    serve_window(instance, |first, more| {
+    serve_window(instance, &LooseMerges::default(), |first, more| {
         let mut request = Some(first);
         while let Some(MergeRequest { file, mut caller }) = request {
             caller.taken();

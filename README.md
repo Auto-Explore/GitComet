@@ -301,9 +301,10 @@ gitcomet mergetool <base> <remote> <local> <merged>
 Also reads `LOCAL`/`REMOTE`/`MERGED`/`BASE` from environment. Base is optional for add/add conflicts.
 Paths without names have the order that Perforce passes them in (`%b %1 %2 %r`). An empty `<base>` stands for none.
 
-Add `--gui` to resolve the Git worktree conflict at `--merged` interactively.
-Relative paths start in the directory where you run the command. The target must
-stay inside its worktree and cannot pass through a symlink or Git metadata.
+Add `--gui` to resolve the conflict at `--merged` interactively. Relative paths
+start in the directory where you run the command. In a Git repository, the
+target must stay inside its worktree and cannot pass through a symlink or Git
+metadata.
 With `--auto` (alias `--auto-merge`) as well, the window only opens for what
 cannot be resolved without a choice. Use `--marker-size`, `--conflict-style` and
 `--diff-algorithm` only for headless merges. The Git setup commands above work
@@ -312,18 +313,51 @@ with existing Git merge and diff preferences.
 `git mergetool` runs this command once for every file. The files of a repository
 open one after another in the same window, and each command waits until its own
 file is saved or closed. A program that starts several commands at once finds all
-of its files in the window's list. Set `GITCOMET_FOREGROUND=1` to open a window
-for one command alone, in its own process.
+of its files in the window's list. Files that are in no repository share one
+window too. Set `GITCOMET_FOREGROUND=1` to open a window for one command alone,
+in its own process.
 
 The focused editor stays open if it cannot write or delete the file. **Retry**
 checks the original file again. **Save As** exports a new copy and leaves the
-Git conflict unresolved. If another program changed the file, export your
+conflict unresolved. If another program changed the file, export your
 edits before reopening the conflict.
 
-Both modes refuse a symbolic link as the output file. Headless merges work
-outside a repository and write only the final result. Replacing an existing
-file preserves its permissions and leaves other hard links on the original
-contents.
+Both modes refuse a symbolic link as the output file and write only the final
+result. Replacing an existing file preserves its permissions and leaves other
+hard links on the original contents.
+
+#### Other version control systems
+
+Both modes also merge files that are in no Git repository, so GitComet can be
+the merge tool of other version control systems. It needs Git installed all the
+same. A new file gets the encoding and line endings of the local version, or
+UTF-8 when another version has characters that this encoding lacks.
+
+With `--gui`, a file anywhere below the folder of a Git repository counts as a
+conflict of that repository.
+
+**Jujutsu.** Add this to the file that `jj config edit --user` opens. Then
+`jj resolve` opens one conflict after another, until you close one without
+saving it:
+
+```toml
+[ui]
+merge-editor = "gitcomet"
+
+[merge-tools.gitcomet]
+merge-args = ["mergetool", "--gui", "--base", "$base", "--local", "$left", "--remote", "$right", "--merged", "$output"]
+```
+
+**Perforce.** Under **Merge** in the preferences of P4V, choose GitComet as
+**Other application** with the arguments `mergetool --gui %b %1 %2 %r`.
+
+**Subversion.** Set `merge-tool-cmd` in `~/.subversion/config` to a script like
+this one, and choose `m` when `svn` asks about a conflict:
+
+```sh
+#!/bin/sh
+exec gitcomet mergetool --gui "$1" "$2" "$3" "$4"
+```
 
 #### Compatibility
 

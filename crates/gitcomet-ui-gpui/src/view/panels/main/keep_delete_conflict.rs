@@ -99,6 +99,7 @@ impl DiffRenderer {
         let delete_path = path.clone();
         let mergetool_path = path;
         let focused_mergetool = self.view_mode == GitCometViewMode::FocusedMergetool;
+        let then = self.next_or_close(cx);
         let keep_column = match spec.keep_side {
             ConflictSide::Ours => ThreeWayColumn::Ours,
             ConflictSide::Theirs => ThreeWayColumn::Theirs,
@@ -118,7 +119,7 @@ impl DiffRenderer {
                 components::Button::new(
                     "keep_delete_keep",
                     if focused_mergetool {
-                        format!("{} & close", spec.keep_label)
+                        format!("{} & {then}", spec.keep_label)
                     } else {
                         spec.keep_label.to_string()
                     },
@@ -133,7 +134,7 @@ impl DiffRenderer {
                 components::Button::new(
                     "keep_delete_delete",
                     if focused_mergetool {
-                        format!("{} & close", spec.delete_label)
+                        format!("{} & {then}", spec.delete_label)
                     } else {
                         spec.delete_label.to_string()
                     },

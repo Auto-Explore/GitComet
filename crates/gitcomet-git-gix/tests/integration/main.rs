@@ -41,6 +41,7 @@ mod git_ops_trace;
 mod gitignore;
 mod large_files;
 mod log;
+mod loose_merge;
 mod maintenance;
 mod operation_identity;
 mod operation_lease_guard;

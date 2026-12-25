@@ -9,7 +9,8 @@ use super::{
 use crate::MergeOutcome;
 use crate::kit::interaction as controls;
 use crate::view::components::ControlInteractionExt as _;
-use gitcomet_state::msg::Msg;
+use gitcomet_core::domain::DiffArea;
+use gitcomet_state::msg::{ChangedPaths, Msg, RepoExternalChange};
 use gpui::prelude::*;
 use gpui::{AnyElement, Entity, FontWeight, SharedString, Window, div};
 
@@ -44,13 +45,40 @@ impl GitCometView {
                 if let Some(title) = title {
                     window.set_window_title(&title);
                 }
+                self.look_for_loose_merge(files.read(cx));
                 self.drive_merge_bootstrap(cx);
+                self.focus_open_merge(window, cx);
             }
             MergeFilesEvent::Finished => self.show_next_merge(files, window, cx),
             MergeFilesEvent::Abandoned => self.leave_abandoned_merge(files, cx),
             MergeFilesEvent::NothingCame => cx.quit(),
         }
         cx.notify();
+    }
+
+    /// Give the keys of a new window to what it opens with, so that nobody has
+    /// to click into it first.
+    pub(super) fn focus_first_control(&self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        if self.is_home_screen_active() {
+            let focus = self.home.read(cx).search_focus_handle(cx);
+            window.focus(&focus, cx);
+        }
+        self.focus_open_merge(window, cx);
+    }
+
+    /// Nothing has the focus in a window that comes to the front.
+    pub(super) fn focus_open_merge_again(&self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        if window.focused(cx).is_none() {
+            self.focus_open_merge(window, cx);
+        }
+    }
+
+    /// Give the keys to the merge that fills this window.
+    pub(super) fn focus_open_merge(&self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        if self.merge_files.is_some() && !self.background_hovers_blocked(cx) {
+            let focus = self.diff_renderer.read(cx).diff_panel_focus_handle.clone();
+            window.focus(&focus, cx);
+        }
     }
 
     /// Open the next file that waits, or wait for Git to ask for one, or quit
@@ -77,6 +105,31 @@ impl GitCometView {
         }
     }
 
+    /// The store reads which files of a folder conflict when it opens the
+    /// folder. In a folder that is in no repository, nothing but a request
+    /// tells that there is one more.
+    fn look_for_loose_merge(&self, files: &MergeFiles) {
+        let Some(file) = files.open_config().filter(|_| files.are_loose()) else {
+            return;
+        };
+        let path = &file.conflicted_file_path;
+        let mut repos = self.state.repos.iter();
+        let Some(repo) = repos.find(|repo| repo.spec.workdir == file.repo_path) else {
+            return;
+        };
+        if repo
+            .status_entry_for_path(DiffArea::Unstaged, path)
+            .is_none()
+        {
+            let mut change = RepoExternalChange::worktree();
+            change.paths = ChangedPaths::known(vec![path.clone()]);
+            self.store.dispatch(Msg::RepoExternallyChanged {
+                repo_id: repo.id,
+                change,
+            });
+        }
+    }
+
     /// The process that asked for the file on screen is gone, most likely with
     /// Git. A merge with unsaved work stays, because it can still be saved.
     fn leave_abandoned_merge(&mut self, files: &Entity<MergeFiles>, cx: &mut gpui::Context<Self>) {
@@ -96,14 +149,19 @@ impl GitCometView {
             });
             return;
         }
+        let files = files.read(cx);
         let name = files
-            .read(cx)
             .open_file()
             .map(|file| file.path().display().to_string())
             .unwrap_or_default();
+        let caller = if files.are_loose() {
+            "The other program"
+        } else {
+            "Git"
+        };
         self.push_toast(
             components::ToastKind::Warning,
-            format!("Git stopped waiting for {name}. Saving still writes the file."),
+            format!("{caller} stopped waiting for {name}. Saving still writes the file."),
             cx,
         );
     }

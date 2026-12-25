@@ -694,6 +694,43 @@ impl GixRepo {
         })
     }
 
+    /// Runs the stage's blob through the path's filters, line endings and
+    /// working-tree encoding, none of which the blob in the index has.
+    pub(super) fn checked_out_conflict_side_impl(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>> {
+        let relative = gitcomet_core::path_utils::validated_repo_relative_path(path)?;
+        let mut hash = self.git_workdir_cmd();
+        hash.args(["hash-object", "--no-filters", "--stdin"]);
+        let id = run_git_with_stdin_capture(
+            hash,
+            bytes.to_vec(),
+            "git hash-object",
+            git_command_timeout(),
+            None,
+        )?;
+        let id = gix::ObjectId::from_hex(id.trim_ascii()).map_err(|error| {
+            Error::new(ErrorKind::Backend(format!(
+                "git hash-object returned an invalid object id: {error}"
+            )))
+        })?;
+        let mut filter_path = std::ffi::OsString::from("--path=");
+        for (ix, component) in relative.components().enumerate() {
+            if ix > 0 {
+                filter_path.push("/");
+            }
+            filter_path.push(component.as_os_str());
+        }
+        let mut filters = self.git_workdir_cmd();
+        filters
+            .args(["--no-replace-objects", "cat-file", "--filters"])
+            .arg(filter_path)
+            .arg(id.to_string());
+        run_git_capture_bytes(filters, "git cat-file --filters")
+    }
+
     pub(super) fn accept_conflict_deletion_impl(&self, path: &Path) -> Result<CommandOutput> {
         let mut rm = self.git_workdir_cmd();
         rm.arg("rm");

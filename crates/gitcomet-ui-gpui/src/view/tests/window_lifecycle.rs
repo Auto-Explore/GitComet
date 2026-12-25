@@ -446,6 +446,7 @@ fn focused_mergetool_bounds_persist_legacy_size(cx: &mut gpui::TestAppContext) {
             label_local: "LOCAL".to_string(),
             label_remote: "REMOTE".to_string(),
             label_base: "BASE".to_string(),
+            loose_sides: None,
         }),
         ..GitCometViewConfig::default()
     };
@@ -745,6 +746,7 @@ fn focused_bootstrap(
         label_local: "LOCAL".to_string(),
         label_remote: "REMOTE".to_string(),
         label_base: "BASE".to_string(),
+        loose_sides: None,
     })
 }
 

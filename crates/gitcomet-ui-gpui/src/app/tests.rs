@@ -2306,26 +2306,21 @@ fn focused_mergetool_launch_config_sets_focused_view_mode_and_repo() {
         label_local: "LOCAL".to_string(),
         label_remote: "REMOTE".to_string(),
         label_base: "BASE".to_string(),
+        loose_sides: None,
     };
 
     let launch = focused_mergetool_launch_config(&config);
     assert_eq!(launch.app_id, "gitcomet-mergetool");
     assert_eq!(launch.title, "GitComet - Mergetool (conflict.txt)");
-    assert_eq!(launch.view_config.initial_path, Some(config.repo_path));
+    assert_eq!(
+        launch.view_config.initial_path.as_ref(),
+        Some(&config.repo_path)
+    );
     assert_eq!(
         launch.view_config.view_mode,
         GitCometViewMode::FocusedMergetool
     );
-    assert_eq!(
-        launch.view_config.focused_mergetool,
-        Some(crate::FocusedMergetoolConfig {
-            repo_path: PathBuf::from("/repo"),
-            conflicted_file_path: PathBuf::from("/repo/src/conflict.txt"),
-            label_local: "LOCAL".to_string(),
-            label_remote: "REMOTE".to_string(),
-            label_base: "BASE".to_string(),
-        })
-    );
+    assert_eq!(launch.view_config.focused_mergetool, Some(config));
 }
 
 #[test]
@@ -2737,6 +2732,7 @@ fn should_quit_when_all_windows_closed_depends_on_launch_mode() {
         label_local: "LOCAL".to_string(),
         label_remote: "REMOTE".to_string(),
         label_base: "BASE".to_string(),
+        loose_sides: None,
     });
 
     #[cfg(target_os = "macos")]

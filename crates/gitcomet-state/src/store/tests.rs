@@ -243,6 +243,7 @@ mod git_flow_shared;
 mod git_flow_start;
 mod history_hidden_refs;
 mod linked_commit;
+mod loose_merge;
 mod maintenance;
 mod prepared_inputs;
 mod reducer_diagnostics;

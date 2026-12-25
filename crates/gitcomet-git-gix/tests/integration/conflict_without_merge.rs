@@ -95,7 +95,7 @@ fn ours_is_no_decision_where_git_left_it() {
         let path = dir.path().join(name);
         let ours = String::from_utf8(version("", "ours")).unwrap();
         let session = session(&*repo, name);
-        assert!(session.is_left_as_ours, "{name}");
+        assert!(session.is_left_unmerged, "{name}");
         assert!(session.merge_plan.is_some(), "{name}");
         let current = session.current_text().unwrap();
         assert_eq!(current.replace(['\r', '\0'], ""), ours, "{name}");
@@ -103,9 +103,9 @@ fn ours_is_no_decision_where_git_left_it() {
         // Whatever else is in it was written by somebody.
         let written = fs::read(&path).unwrap();
         fs::write(&path, version(name, "by hand")).unwrap();
-        assert!(!self::session(&*repo, name).is_left_as_ours, "{name}");
+        assert!(!self::session(&*repo, name).is_left_unmerged, "{name}");
         fs::write(&path, written).unwrap();
-        assert!(self::session(&*repo, name).is_left_as_ours, "{name}");
+        assert!(self::session(&*repo, name).is_left_unmerged, "{name}");
     }
 }
 
@@ -117,11 +117,11 @@ fn ours_is_a_decision_where_git_marked_the_conflict() {
         let path = dir.path().join(name);
         let marked = fs::read(&path).unwrap();
         assert!(marked.windows(8).any(|line| line == b"<<<<<<< "), "{name}");
-        assert!(!session(&*repo, name).is_left_as_ours, "{name}");
+        assert!(!session(&*repo, name).is_left_unmerged, "{name}");
         run_git(dir.path(), &["checkout", "--ours", "--", name]);
         let session = session(&*repo, name);
         assert_eq!(session.current_text(), session.ours.as_text(), "{name}");
-        assert!(!session.is_left_as_ours, "{name}");
+        assert!(!session.is_left_unmerged, "{name}");
     }
 }
 
@@ -130,8 +130,8 @@ fn the_configuration_says_how_git_merges_other_files() {
     let files = ["plain.txt", "a.text"];
     let (_dir, repo) = conflicted(&files, &[["merge.default", "binary"]]);
     let session = |name| session(&*repo, name);
-    assert!(session("plain.txt").is_left_as_ours);
-    assert!(!session("a.text").is_left_as_ours);
+    assert!(session("plain.txt").is_left_unmerged);
+    assert!(!session("a.text").is_left_unmerged);
     assert!(
         matches!(session("a.text").current, Some(ConflictPayload::Text(text)) if text.contains("<<<<<<< "))
     );

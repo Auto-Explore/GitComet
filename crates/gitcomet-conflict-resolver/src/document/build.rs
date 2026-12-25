@@ -279,15 +279,18 @@ impl MergeDocument {
     /// Without one the merge starts anew. `None` when the session has no plan.
     ///
     /// The result has the line endings of `text`, or else of the file on disk:
-    /// Git stores LF in the stages of a file that it checks out with CRLF.
+    /// Git stores LF in the stages of a file that it checks out with CRLF. While
+    /// nothing is in the file, it gets those of the local side.
     pub fn from_session(
         session: &ConflictSession,
         text: Option<&str>,
     ) -> Option<(Self, String, MarkedConflicts)> {
-        let line_ending = text
-            .or_else(|| session.current_text())
-            .and_then(|text| LineEndingStats::from_bytes(text.as_bytes()).uniform())
-            .filter(|ending| *ending != LineEnding::Cr)
+        let own = text.or_else(|| session.current_text());
+        let line_ending = [own, session.ours.as_text()]
+            .into_iter()
+            .flatten()
+            .filter_map(|text| LineEndingStats::from_bytes(text.as_bytes()).uniform())
+            .find(|ending| *ending != LineEnding::Cr)
             .map(LineEnding::as_str);
         let plan = session.merge_plan.as_ref()?;
         let (document, fresh) = Self::from_plan(plan, line_ending.unwrap_or(plan.line_ending));

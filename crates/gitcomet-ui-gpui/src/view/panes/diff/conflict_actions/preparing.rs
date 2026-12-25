@@ -68,7 +68,7 @@ impl Versions {
         let unsaved = self.unsaved.map(TextToSave::put_together);
         let is_unsaved = unsaved.is_some();
         // Nobody chose Local's text where Git left it without a merge.
-        let starts_anew = !is_unsaved && session.is_some_and(|session| session.is_left_as_ours);
+        let starts_anew = !is_unsaved && session.is_some_and(|session| session.is_left_unmerged);
         let text = unsaved.as_deref().or(self.on_disk.as_deref());
         let (document, result, marked) = session
             .and_then(|session| MergeDocument::from_session(session, text.filter(|_| !starts_anew)))

@@ -21,6 +21,7 @@ fn mergetool(
             label_local: "LOCAL".to_string(),
             label_remote: "REMOTE".to_string(),
             label_base: "BASE".to_string(),
+            loose_sides: None,
         }),
         ..GitCometViewConfig::default()
     };

@@ -1,11 +1,17 @@
 //! The window of `git mergetool` on a real repository, from its first file to
 //! its last one.
 
+mod loose;
+
 use super::*;
 use crate::view::merge_files::{MergeFileState, MergeFiles, test_support};
 use crate::view::panes::diff::input::DiffPaneInput;
 use crate::view::panes::diff::merge::MergeLayout;
-use crate::{CallerGone, CallerPresence, MergeCaller, MergeOutcome, MergeRequest, caller_presence};
+use crate::{
+    CallerGone, CallerPresence, FocusedMergetoolConfig, MergeCaller, MergeOutcome, MergeRequest,
+    caller_presence,
+};
+use gitcomet_core::services::GitBackend;
 use std::sync::Mutex;
 
 type View = gpui::Entity<GitCometView>;
@@ -30,7 +36,7 @@ impl MergeCaller for Process {
     }
 }
 
-/// A merge window on a repository where every file has one conflict.
+/// A merge window on files that have one conflict each.
 struct MergeRun<'a> {
     // Declared first, so the window is gone before its folder.
     view: View,
@@ -45,7 +51,25 @@ impl<'a> MergeRun<'a> {
     fn start(cx: &'a mut gpui::TestAppContext, files: &[&str]) -> (Self, CallerPresence) {
         let directory = crate::test_support::canonical_tempdir();
         super::status_staging::conflicted_merge_files(directory.path(), false, files);
-        let (store, events) = AppStore::new_test(Arc::new(gitcomet_git_gix::GixBackend));
+        let first = Self::in_repository(directory.path(), files[0]);
+        Self::open(cx, directory, Arc::new(gitcomet_git_gix::GixBackend), first)
+    }
+
+    fn in_repository(root: &Path, file: &str) -> FocusedMergetoolConfig {
+        FocusedMergetoolConfig {
+            repo_path: root.to_path_buf(),
+            ..test_support::config(file)
+        }
+    }
+
+    /// Another process asks for `first`, and has the window for it.
+    fn open(
+        cx: &'a mut gpui::TestAppContext,
+        directory: tempfile::TempDir,
+        backend: Arc<dyn GitBackend>,
+        first: FocusedMergetoolConfig,
+    ) -> (Self, CallerPresence) {
+        let (store, events) = AppStore::new_test(backend);
         store.disable_repo_monitors_for_test();
         store.replace_snapshot_for_test(Arc::new(AppState {
             git_runtime: gitcomet_core::process::GitRuntimeState {
@@ -58,15 +82,15 @@ impl<'a> MergeRun<'a> {
         }));
         let config = GitCometViewConfig {
             view_mode: GitCometViewMode::FocusedMergetool,
-            focused_mergetool: Some(crate::FocusedMergetoolConfig {
-                repo_path: directory.path().to_path_buf(),
-                ..test_support::config(files[0])
-            }),
+            focused_mergetool: Some(first.clone()),
             ..GitCometViewConfig::default()
         };
         let window_store = store.clone();
         let (view, cx) = cx.add_window_view(|window, cx| {
-            GitCometView::new_with_config(window_store, events, config, window, cx)
+            let view = GitCometView::new_with_config(window_store, events, config, window, cx);
+            let focus = window.focused(cx);
+            assert!(focus.is_some(), "a window can be active from the start");
+            view
         });
         cx.simulate_resize(gpui::size(px(1280.0), px(800.0)));
         let mut run = Self {
@@ -76,23 +100,24 @@ impl<'a> MergeRun<'a> {
             directory,
             cx,
         };
-        let presence = run.ask(files[0]);
+        let presence = run.ask_for(first);
         (run, presence)
     }
 
     /// Another process asks for `file`, and waits until the presence drops.
     fn ask(&mut self, file: &str) -> CallerPresence {
+        self.ask_for(Self::in_repository(self.directory.path(), file))
+    }
+
+    fn ask_for(&mut self, file: FocusedMergetoolConfig) -> CallerPresence {
         let (presence, gone) = caller_presence();
         let request = MergeRequest {
-            file: crate::FocusedMergetoolConfig {
-                repo_path: self.directory.path().to_path_buf(),
-                ..test_support::config(file)
-            },
             caller: Box::new(Process {
-                file: file.to_string(),
+                file: file.conflicted_file_path.display().to_string(),
                 answers: Arc::clone(&self.answers),
                 gone: Some(gone),
             }),
+            file,
         };
         let files = self.files();
         self.cx
@@ -195,11 +220,25 @@ impl<'a> MergeRun<'a> {
         assert_eq!(answers, expected);
     }
 
-    /// Whether the button that saves says that another file comes.
+    /// Whether the buttons that end a file say that another one comes.
     fn goes_on(&mut self) -> bool {
         let renderer = crate::view::test_support::diff_renderer(self.cx, &self.view);
-        self.cx
-            .update(|_, app| renderer.read(app).merge_window_goes_on(app))
+        let (goes_on, then) = self.cx.update(|_, app| {
+            let pane = renderer.read(app);
+            (pane.merge_window_goes_on(app), pane.next_or_close(app))
+        });
+        assert_eq!(then, if goes_on { "next" } else { "close" });
+        goes_on
+    }
+
+    /// What the messages on screen say.
+    fn messages(&mut self) -> Vec<String> {
+        draw_and_drain_test_window(self.cx);
+        let toasts = self.cx.update(|_, app| {
+            let host = self.view.read(app).toast_host.read(app);
+            host.toasts_for_tests(app)
+        });
+        toasts.into_iter().map(|(_, text)| text).collect()
     }
 
     fn on_disk(&self, file: &str) -> String {
@@ -300,9 +339,42 @@ fn files_that_git_asks_for_one_by_one_open_in_the_same_window(cx: &mut gpui::Tes
     });
 }
 
+/// The first file, one that comes after it, and one that is on screen when the
+/// window gets the keyboard back from another program.
+#[gpui::test]
+fn the_merge_takes_keys_before_anybody_clicks_into_it(cx: &mut gpui::TestAppContext) {
+    let (mut run, _first) = MergeRun::start(cx, &["a.txt", "b.txt"]);
+    shortcuts::bind_app_keys_and_global_diff_fallback_for_test(run.cx);
+    run.shows("a.txt");
+    run.cx.simulate_keystrokes("b");
+    // Enter on a button, which goes away with its file.
+    let renderer = crate::view::test_support::diff_renderer(run.cx, &run.view);
+    run.cx.update(|window, app| {
+        let button = app.focus_handle();
+        window.focus(&button, app);
+        renderer.update(app, |pane, cx| {
+            let repo_id = pane.active_repo_id().unwrap();
+            pane.focused_mergetool_save_and_exit(repo_id, "a.txt".into(), cx);
+        });
+    });
+    run.wait_for_answers(&[("a.txt", 0)]);
+    assert_eq!(run.on_disk("a.txt"), "ours\n");
+
+    let _second = run.ask("b.txt");
+    run.shows("b.txt");
+    run.cx.simulate_keystrokes("b");
+    assert_eq!(merge_result(run.cx, &run.view), "ours\n");
+    run.cx.deactivate_window();
+    run.cx.update(|window, _| window.activate());
+    run.cx.run_until_parked();
+    run.cx.simulate_keystrokes("secondary-s");
+    run.wait_for_answers(&[("a.txt", 0), ("b.txt", 0)]);
+}
+
 #[gpui::test]
 fn files_asked_for_together_can_be_chosen_and_keep_unsaved_work(cx: &mut gpui::TestAppContext) {
     let (mut run, _first) = MergeRun::start(cx, &["a.txt", "b.txt"]);
+    shortcuts::bind_app_keys_and_global_diff_fallback_for_test(run.cx);
     run.shows("a.txt");
     // The open list follows what other processes ask for.
     run.click("merge_files");
@@ -337,7 +409,8 @@ fn files_asked_for_together_can_be_chosen_and_keep_unsaved_work(cx: &mut gpui::T
         "ours\n",
         "the choice is kept"
     );
-    run.click("conflict_save_close");
+    // The keys go to the file that was chosen.
+    run.cx.simulate_keystrokes("secondary-s");
     run.wait_for_answers(&[("a.txt", 0)]);
     run.shows("b.txt");
 }
@@ -349,7 +422,6 @@ fn cancelling_goes_on_to_a_file_that_waits(cx: &mut gpui::TestAppContext) {
     let _second = run.ask("b.txt");
     let before = run.on_disk("a.txt");
     shortcuts::bind_app_keys_and_global_diff_fallback_for_test(run.cx);
-    focus_diff_panel(run.cx, &run.view);
     run.cx.simulate_keystrokes("escape");
     run.wait_for_answers(&[("a.txt", 1)]);
     assert_eq!(run.on_disk("a.txt"), before);
@@ -364,7 +436,6 @@ fn cancelling_goes_on_to_a_file_that_waits(cx: &mut gpui::TestAppContext) {
     let files = run.files();
     run.cx
         .update(|_, app| files.update(app, |files, _| files.close_as(MergeOutcome::Failed)));
-    focus_diff_panel(run.cx, &run.view);
     run.cx.simulate_keystrokes("escape");
     assert_eq!(run.cx.cx.update(|app| app.windows().len()), 0);
     // Not `TestAppContext::quit`, which frees the context that `run` still has.
@@ -385,7 +456,6 @@ fn unsaved_work_is_not_given_up_for_the_next_file_without_asking(cx: &mut gpui::
     take_local(run.cx, &run.view);
     shortcuts::bind_app_keys_and_global_diff_fallback_for_test(run.cx);
     let ask = |run: &mut MergeRun| {
-        focus_diff_panel(run.cx, &run.view);
         run.cx.simulate_keystrokes("escape");
         assert!(run.cx.has_pending_prompt());
     };
@@ -423,15 +493,12 @@ fn unsaved_work_outlives_the_process_that_asked_for_it(cx: &mut gpui::TestAppCon
     take_local(run.cx, &run.view);
     drop(first);
     run.cx.run_until_parked();
-    let toasts = run.cx.update(|_, app| {
-        let host = run.view.read(app).toast_host.read(app);
-        host.toasts_for_tests(app)
-    });
+    let messages = run.messages();
     assert!(
-        toasts
+        messages
             .iter()
-            .any(|(_, text)| text.starts_with("Git stopped waiting for a.txt")),
-        "{toasts:?}"
+            .any(|text| text.starts_with("Git stopped waiting for a.txt")),
+        "{messages:?}"
     );
     run.shows("a.txt");
     assert_eq!(

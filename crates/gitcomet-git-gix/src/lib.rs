@@ -13,6 +13,7 @@ mod test_support;
 mod util;
 
 pub use backend::GixBackend;
+pub use repo::{LooseMergeBackend, LooseMergeFiles};
 
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]

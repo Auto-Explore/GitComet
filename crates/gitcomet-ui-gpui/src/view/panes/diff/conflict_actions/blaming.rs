@@ -24,8 +24,12 @@ impl DiffRenderer {
     /// The conflict whose sides are on screen as Git has them, with what is
     /// known about who wrote them. A merge that is not planned shows what the
     /// file with the markers says instead, and the pane of an extension only
-    /// asks for the blame of its own file.
+    /// asks for the blame of its own file. Files that are in no repository have
+    /// none.
     fn blamed_conflict(&self) -> Option<(&ConflictSession, &ConflictBlame)> {
+        if !self.store.policy.allow_annotate {
+            return None;
+        }
         let session = self.merge.as_ref()?.planned_session()?;
         let conflict = &self.active_repo()?.conflict_state;
         let is_open = conflict.conflict_file_path.as_ref() == Some(&session.path);

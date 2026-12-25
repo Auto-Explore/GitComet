@@ -5,13 +5,12 @@ use super::{ContextMenuAction, ContextMenuItem, ContextMenuModel, DiffRenderer};
 use crate::view::merge_files::MergeFileState;
 use crate::view::panels::MergeMenuAction;
 use gpui::SharedString;
-use std::path::Path;
 
 const SAVING: &str = "Saving conflict…";
 const GIT_OPENS_IT: &str = "Git opens this file when it is its turn.";
 
 fn entry(
-    path: &Path,
+    name: String,
     about: String,
     icon: Option<&'static str>,
     choose: Result<usize, &'static str>,
@@ -21,7 +20,7 @@ fn entry(
         Err(reason) => (usize::MAX, Some(SharedString::from(reason))),
     };
     ContextMenuItem::Entry {
-        label: format!("{} ({about})", path.display()).into(),
+        label: format!("{name} ({about})").into(),
         icon: icon.map(Into::into),
         shortcut: None,
         disabled_reason,
@@ -63,6 +62,11 @@ pub(super) fn model(pane: &DiffRenderer, cx: &gpui::App) -> ContextMenuModel {
     let files = files.read(cx);
     let repo = pane.active_repo();
     let saving = pane.conflict_save_pending().then_some(SAVING);
+    let asked_again = if files.are_loose() {
+        "Open this file again from the program that sent it."
+    } else {
+        "Git asks for this file again in its next run."
+    };
     let mut first = true;
     let asked = files.files().iter().enumerate().map(|(index, file)| {
         let (about, icon, choose) = match file.state() {
@@ -80,18 +84,17 @@ pub(super) fn model(pane: &DiffRenderer, cx: &gpui::App) -> ContextMenuModel {
             MergeFileState::Closed => (
                 "closed without saving".to_string(),
                 Some("icons/generic_close.svg"),
-                Err("Git asks for this file again in its next run."),
+                Err(asked_again),
             ),
         };
-        entry(file.path(), about, icon, choose)
+        entry(files.label(file), about, icon, choose)
     });
     let mut items = vec![ContextMenuItem::Header("Files to merge".into())];
     items.extend(asked);
-    items.extend(
-        files
-            .to_come(repo)
-            .map(|path| entry(path, turn(&mut first), None, Err(GIT_OPENS_IT))),
-    );
+    items.extend(files.to_come(repo).map(|path| {
+        let name = path.display().to_string();
+        entry(name, turn(&mut first), None, Err(GIT_OPENS_IT))
+    }));
     if files.to_come(repo).next().is_some() {
         items.push(ContextMenuItem::Separator);
         items.push(ContextMenuItem::Description(

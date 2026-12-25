@@ -7,14 +7,36 @@ use crate::{GitToolSetup, MergeCaller, MergeOutcome, MergeRequest};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FocusedMergetoolConfig {
+    /// The worktree of the file, or its folder when it is in no repository.
     pub repo_path: PathBuf,
     pub conflicted_file_path: PathBuf,
     pub label_local: String,
     pub label_remote: String,
     pub label_base: String,
+    /// The versions to merge when the file is in no repository. Git's index
+    /// has them otherwise.
+    pub loose_sides: Option<LooseSides>,
+}
+
+/// The versions of a file that is in no repository, by absolute path.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LooseSides {
+    pub base: Option<PathBuf>,
+    pub local: PathBuf,
+    pub remote: PathBuf,
 }
 
 impl FocusedMergetoolConfig {
+    /// Whether the window of this file can take `other` too. Every repository
+    /// has a window of its own, and the files that are in none share one.
+    pub fn shares_a_window_with(&self, other: &Self) -> bool {
+        match (&self.loose_sides, &other.loose_sides) {
+            (Some(_), Some(_)) => true,
+            (None, None) => self.repo_path == other.repo_path,
+            _ => false,
+        }
+    }
+
     pub fn validated(mut self) -> std::io::Result<Self> {
         use gitcomet_core::path_utils::{
             strip_windows_verbatim_prefix, symlink_free_write_target, validated_repo_relative_path,
@@ -556,13 +578,7 @@ pub(super) fn focused_mergetool_launch_config(
             initial_repository_launch_mode: InitialRepositoryLaunchMode::RestoreSession,
             view_mode: GitCometViewMode::FocusedMergetool,
             focused_diff: None,
-            focused_mergetool: Some(crate::FocusedMergetoolConfig {
-                repo_path: config.repo_path.clone(),
-                conflicted_file_path: config.conflicted_file_path.clone(),
-                label_local: config.label_local.clone(),
-                label_remote: config.label_remote.clone(),
-                label_base: config.label_base.clone(),
-            }),
+            focused_mergetool: Some(config.clone()),
             startup_crash_report: None,
             workspace: WorkspaceBootstrap::LegacySession,
         },
