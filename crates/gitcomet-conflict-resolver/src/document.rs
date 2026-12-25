@@ -15,6 +15,7 @@ mod decide;
 mod edit;
 mod folds;
 mod inputs;
+mod line_map;
 mod marked;
 mod output;
 mod recompare;

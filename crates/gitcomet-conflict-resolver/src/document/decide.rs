@@ -1,8 +1,8 @@
 //! Decisions about changes, and the edits that put them into the result.
 
 use super::{
-    ChangeDecision, ChangeOrigin, ChangeRecord, MergeChange, MergeDocument, MergeInputs, MergeSide,
-    MergeState, SideState, resize_last_piece, trailing_newline,
+    ChangeDecision, ChangeOrigin, ChangeRecord, MergeDocument, MergeInputs, MergeSide, MergeState,
+    SideState, resize_last_piece, trailing_newline,
 };
 use gitcomet_core::conflict_session::AutosolveRule;
 use gitcomet_core::text_utils::common_affix_len;
@@ -192,35 +192,6 @@ impl ChangeDecision {
         };
         let same_text = matches!(text, DecidedText::Sides | DecidedText::Kept);
         (next != self || !same_text).then_some((next, text))
-    }
-}
-
-impl MergeChange {
-    /// The decision that gives this change exactly these lines, or `None` when
-    /// no choice of sides does.
-    pub(super) fn decision_with_lines(
-        &self,
-        lines: &[&str],
-        inputs: &MergeInputs,
-    ) -> Option<ChangeDecision> {
-        let decisions = [
-            MergeAction::TakeOnly(MergeSide::Local),
-            MergeAction::TakeOnly(MergeSide::Remote),
-            MergeAction::TakeBoth {
-                first: MergeSide::Local,
-            },
-            MergeAction::TakeBoth {
-                first: MergeSide::Remote,
-            },
-            MergeAction::TakeBase,
-        ];
-        decisions.into_iter().find_map(|action| {
-            let open = ChangeDecision::open(self.origin);
-            let (decision, _) = open.after(&action, self.origin)?;
-            let mut text = String::new();
-            self.push_text(&decision, inputs, &mut text);
-            lines.iter().copied().eq(text.lines()).then_some(decision)
-        })
     }
 }
 

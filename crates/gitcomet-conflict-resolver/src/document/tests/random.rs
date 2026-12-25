@@ -273,6 +273,7 @@ fn a_saved_file_opens_as_it_was() {
         }
         let saved = editing.with_markers();
         let adopted = editing.adopt(&saved);
+        check_changes(&adopted.document, seed);
         assert_eq!(adopted.with_markers(), saved, "seed {seed}");
         assert_eq!(
             adopted.document.open_conflict_count(),
@@ -282,22 +283,67 @@ fn a_saved_file_opens_as_it_was() {
     }
 }
 
+fn split_somewhere(editing: &mut Editing, index: usize, rng: &mut Rng) {
+    let input = MergeInput::ALL[rng.below(3)];
+    let own = editing.document.change(index).unwrap().lines(input);
+    let lines = rng.lines(own.len());
+    editing.split(index, input, own.start + lines.start..own.start + lines.end);
+}
+
+fn join_some(editing: &mut Editing, first: usize, rng: &mut Rng) {
+    let count = editing.document.changes().len();
+    let end = (first + 2 + rng.below(2)).min(count);
+    editing.join(first..end);
+}
+
+/// Tools compare lines in other ways, so what they mark can be more or less
+/// than a conflict of this merge.
+#[test]
+fn conflicts_marked_by_another_tool_open_undecided() {
+    let mut wrong = Vec::new();
+    for seed in 0..4_000 {
+        let mut rng = Rng::new(seed);
+        let mut other = editing(&mut rng);
+        for _ in 0..rng.below(4) {
+            let count = other.document.changes().len();
+            let index = rng.below(count);
+            match rng.below(2) {
+                0 if count > 0 => split_somewhere(&mut other, index, &mut rng),
+                1 if count > 0 => join_some(&mut other, index, &mut rng),
+                _ => {}
+            }
+        }
+        let mut file = other.with_markers();
+        let places = places_outside_of_marks(&file);
+        let typed = if rng.one_in(2) && !places.is_empty() {
+            file.insert_str(places[rng.below(places.len())], "typed\n");
+            "typed\n"
+        } else {
+            ""
+        };
+        let adopted = other.adopt(&file);
+        check_changes(&adopted.document, seed);
+        let is_side = |side: MergeSide| {
+            let text = adopted.text_for(side, 0..adopted.document.changes().len());
+            let own = other.document.inputs().side(side).text();
+            text.replacen(typed, "", 1).trim_end() == own.trim_end()
+        };
+        if adopted.text().contains("<<<<<<<") || !MergeSide::ALL.into_iter().all(is_side) {
+            wrong.push(seed);
+        }
+    }
+    // Lines that repeat this often fit to several places.
+    assert!(wrong.len() <= 1, "seeds {wrong:?}");
+}
+
 /// Decide, type, split and join a few times.
 fn edit(editing: &mut Editing, rng: &mut Rng) {
     for _ in 0..rng.below(10) {
         let count = editing.document.changes().len();
         let index = rng.below(count);
         match rng.below(4) {
-            0 if count > 0 => {
-                let input = MergeInput::ALL[rng.below(3)];
-                let own = editing.document.change(index).unwrap().lines(input);
-                let lines = rng.lines(own.len());
-                editing.split(index, input, own.start + lines.start..own.start + lines.end);
-            }
-            1 if count > 0 => {
-                let end = (index + 2 + rng.below(2)).min(count);
-                editing.join(index..end);
-            }
+            0 if count > 0 => split_somewhere(editing, index, rng),
+            1 if count > 0 => join_some(editing, index, rng),
             2 if count > 0 => {
                 let action = rng.action();
                 editing.act(index, action);

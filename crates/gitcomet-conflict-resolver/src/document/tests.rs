@@ -27,7 +27,27 @@ fn with_base() -> MarkerStyle {
     }
 }
 
+/// The places in a file that are not within a conflict it marks.
+fn places_outside_of_marks(file: &str) -> Vec<usize> {
+    let mut places = Vec::new();
+    let mut is_marked = false;
+    let mut start = 0;
+    for line in file.split_inclusive('\n') {
+        is_marked |= line.starts_with("<<<<<<<");
+        if !is_marked {
+            places.push(start);
+        }
+        is_marked &= !line.starts_with(">>>>>>>");
+        start += line.len();
+    }
+    if file.ends_with('\n') {
+        places.push(start);
+    }
+    places
+}
+
 /// A document together with the text of its result.
+#[derive(Clone)]
 struct Editing {
     document: MergeDocument,
     result: Rope,
@@ -58,6 +78,15 @@ impl Editing {
     fn change_text(&self, index: usize) -> String {
         let range = self.document.result_range(index).unwrap();
         self.result.text_for_range(range)
+    }
+
+    /// The text when some changes are decided for a side.
+    fn text_for(&self, side: MergeSide, changes: impl IntoIterator<Item = usize>) -> String {
+        let mut decided = self.clone();
+        for index in changes {
+            decided.act(index, MergeAction::TakeOnly(side));
+        }
+        decided.text()
     }
 
     fn origins(&self) -> Vec<ChangeOrigin> {

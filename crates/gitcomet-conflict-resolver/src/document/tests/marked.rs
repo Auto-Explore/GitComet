@@ -13,9 +13,7 @@ impl Reopened {
     /// Open `text` as it is, do something with it, and open the outcome with
     /// the changes of `merge`.
     fn new(text: &str, merge: &Editing, edit: impl FnOnce(&mut Editing)) -> Self {
-        let (document, result, marked) = MergeDocument::from_markers(text);
-        assert_eq!(marked, MarkedConflicts::all_of(&document));
-        let mut before = Editing::from((document, result));
+        let mut before = Editing::from(MergeDocument::from_markers(text));
         edit(&mut before);
         let (document, fresh) = &merge.fresh;
         let (document, result, marked) = document.adopt(fresh, &before.with_markers());
@@ -32,8 +30,7 @@ impl Reopened {
     }
 
     fn place(&self, offset: usize) -> Option<usize> {
-        self.marked
-            .place(&self.before.document, &self.now.document, offset)
+        self.marked.place(&self.before.document, offset)
     }
 
     /// The text below every place outside of the conflicts, in both merges.
@@ -104,24 +101,6 @@ fn a_place_has_the_same_text_in_another_merge_of_the_file() {
     }
 }
 
-#[test]
-fn nothing_is_found_beside_a_conflict_that_became_no_change() {
-    let merge = merge();
-    let (before, ..) = MergeDocument::from_markers(&merge.with_markers());
-    let now = &merge.document;
-    // The second and the third conflict are one, and nobody knows the others.
-    let marked = MarkedConflicts::new([(1..3, 1..4)].into_iter());
-    let place = |offset| marked.place(&before, now, offset);
-    let below = |index| place(before.result_range(index).unwrap().end);
-    assert_eq!(place(0), Some(0));
-    let end = now.result_range(3).unwrap().end;
-    assert_eq!([0, 1, 2, 3].map(below), [None, None, Some(end), None]);
-    let within = |index| place(before.result_range(index).unwrap().start + 1);
-    assert_eq!([0, 1, 2, 3].map(within), [None; 4]);
-    let became = [0, 1, 2, 3].map(|index| marked.change(&before, now, index));
-    assert_eq!(became, [None, Some(1), Some(1), None]);
-}
-
 /// Git takes lines that are next to each other for one conflict.
 #[test]
 fn a_conflict_is_found_among_what_is_marked_with_it() {
@@ -145,6 +124,48 @@ fn a_conflict_is_found_among_what_is_marked_with_it() {
     let reopened = Reopened::new(text, &merge, |_| {});
     assert_eq!(reopened.now.document.open_conflict_count(), 0);
     assert_eq!(reopened.change(0), Some(0));
+}
+
+/// The text of a side can have markers, too.
+#[test]
+fn a_conflict_is_found_below_markers_that_are_text() {
+    let lines = "<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n";
+    let text = |x: &str| format!("{lines}middle\n{x}end\n");
+    let merge = Editing::new(&text("x\n"), &text("l\n"), &text("r\n"));
+    let file = text("<<<<<<< ours\nl\n=======\nr\n>>>>>>> theirs\n");
+    let reopened = Reopened::new(&file, &merge, |_| {});
+    assert_eq!(reopened.before.document.open_conflict_count(), 2);
+    assert_eq!(reopened.now.text(), merge.text());
+    assert_eq!([0, 1].map(|index| reopened.change(index)), [None, Some(0)]);
+    let within = |editing: &Editing| editing.text().find("iddle").unwrap();
+    let place = reopened.place(within(&reopened.before));
+    assert_eq!(place, Some(within(&reopened.now)));
+}
+
+/// Its text can be longer than what the file has for it.
+#[test]
+fn a_place_within_a_conflict_is_nowhere() {
+    let base = format!("top\n{}end\n", "a line of the base\n".repeat(3));
+    let before = Editing::new(&base, "top\nend\n", "top\nr\nend\n");
+    let style = MarkerStyle::default();
+    let file = before.document.text_with_markers(&before.result, &style);
+    let (_, _, marked) = before.document.adopt(&before.fresh.1, &file);
+    let conflict = before.document.result_range(0).unwrap();
+    for offset in 0..=before.result.len() {
+        let place = marked.place(&before.document, offset);
+        let is_within = conflict.start < offset && offset < conflict.end;
+        assert_eq!(place.is_none(), is_within, "{offset}");
+    }
+}
+
+/// Only what `before` says is in the file.
+#[test]
+fn nothing_is_found_in_a_merge_of_another_text() {
+    let merge = merge();
+    let mut reopened = Reopened::new(MARKED, &merge, |_| {});
+    assert_eq!(reopened.place(0), Some(0));
+    reopened.before.act(0, MergeAction::TakeOnly(LOCAL));
+    assert_eq!(reopened.place(0), None);
 }
 
 #[test]

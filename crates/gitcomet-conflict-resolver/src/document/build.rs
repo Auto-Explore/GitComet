@@ -1,5 +1,6 @@
 //! Making a document from a merge plan or from conflict markers.
 
+use super::marked::{KeptText, Mark};
 use super::{
     ChangeDecision, ChangeKind, ChangeOrigin, ChangeRecord, MarkedConflicts, MergeChange,
     MergeDocument, MergeInput, MergeInputs, MergeSide, MergeState, resize_last_piece,
@@ -24,6 +25,23 @@ pub(super) struct InputLines {
 }
 
 impl InputLines {
+    pub(super) fn new(lines: impl Fn(MergeInput) -> Range<usize>) -> Self {
+        let [base, local, remote] = MergeInput::ALL.map(lines);
+        Self {
+            base,
+            local,
+            remote,
+        }
+    }
+
+    pub(super) fn of(&self, input: MergeInput) -> &Range<usize> {
+        match input {
+            MergeInput::Base => &self.base,
+            MergeInput::Local => &self.local,
+            MergeInput::Remote => &self.remote,
+        }
+    }
+
     /// The stretch right after this one, with so many lines of every input.
     fn following(&self, base: usize, local: usize, remote: usize) -> Self {
         let after = |previous: &Range<usize>, count: usize| previous.end..previous.end + count;
@@ -164,11 +182,17 @@ impl<'a> Builder<'a> {
 
     fn push_unchanged(&mut self, lines: &InputLines) {
         let input = self.inputs.unchanged();
-        let lines = match input {
-            MergeInput::Base => &lines.base,
-            _ => &lines.local,
-        };
+        let lines = lines.of(input);
         self.inputs.push_lines(input, lines, &mut self.text);
+    }
+
+    /// Bytes in the text so far.
+    pub(super) fn len(&self) -> usize {
+        self.text.len()
+    }
+
+    pub(super) fn change_count(&self) -> usize {
+        self.changes.len()
     }
 
     /// Add text that belongs to no change.
@@ -227,16 +251,13 @@ impl<'a> Builder<'a> {
         self.gap_start = self.text.len();
     }
 
-    /// End the text the way `other` ends, with a newline or without one.
-    pub(super) fn end_like(&mut self, other: &str) {
-        if other.ends_with('\n') {
-            self.end_line();
-        } else {
-            self.cut_newline();
+    /// End the text the way its last line does in the inputs, with a newline or
+    /// without one.
+    pub(super) fn end_like_inputs(&mut self) {
+        let last_line = self.text.lines().next_back().unwrap_or_default();
+        if self.inputs.ends_with_newline(last_line) {
+            return self.end_line();
         }
-    }
-
-    fn cut_newline(&mut self) {
         let newline = trailing_newline(&self.text).len();
         if self.gap_start == self.text.len() {
             resize_last_piece(&mut self.records, 0, newline);
@@ -248,16 +269,6 @@ impl<'a> Builder<'a> {
     pub(super) fn finish(self) -> (MergeState, String) {
         let state = MergeState::new(self.changes, self.records, self.text.len());
         (state, self.text)
-    }
-
-    /// The state and the text, which ends the way its last line does in the
-    /// inputs.
-    fn finish_from_inputs(mut self) -> (MergeState, String) {
-        let last_line = self.text.lines().next_back().unwrap_or_default();
-        if !self.inputs.ends_with_newline(last_line) {
-            self.cut_newline();
-        }
-        self.finish()
     }
 }
 
@@ -298,6 +309,21 @@ impl MergeDocument {
         Self::from_aligned_plan(plan, &ManualAlignmentList::new(), line_ending)
     }
 
+    /// The changes in some lines, going by nothing else.
+    pub(super) fn changes_in(&self, lines: &InputLines) -> Vec<MergeChange> {
+        let plan = lines.plan(&self.inputs);
+        let (document, _) = Self::from_plan(&plan, self.inputs.line_ending());
+        let changes = document.state.changes.iter().map(|change| {
+            let own = InputLines::new(|input| {
+                let first = lines.of(input).start;
+                let own = change.lines(input);
+                first + own.start..first + own.end
+            });
+            own.change(change.origin, change.whitespace_only)
+        });
+        changes.collect()
+    }
+
     /// The document of a plan that was made with some lines aligned by hand.
     pub(super) fn from_aligned_plan(
         plan: &MergePlan,
@@ -327,7 +353,8 @@ impl MergeDocument {
                 }
             }
         }
-        let (state, text) = builder.finish_from_inputs();
+        builder.end_like_inputs();
+        let (state, text) = builder.finish();
         let mut document = Self {
             inputs: Arc::new(inputs),
             state,
@@ -367,26 +394,35 @@ impl MergeDocument {
         let count = |range: &Range<usize>| text[range.clone()].lines().count();
         let mut builder = Builder::new(&inputs, text.len());
         let mut lines = InputLines::default();
+        let (mut marks, mut kept) = (Vec::new(), Vec::new());
         for segment in &segments {
             match segment {
                 Segment::Text(range) => {
                     let count = count(range);
                     lines = lines.following(count, count, count);
+                    kept.push(KeptText {
+                        bytes: range.clone(),
+                        start: builder.len(),
+                    });
                     builder.push_unchanged(&lines);
                 }
                 Segment::Conflict(block) => {
                     let base = block.base.as_ref().filter(|_| has_base).map_or(0, count);
                     lines = lines.following(base, count(&block.ours), count(&block.theirs));
                     let change = lines.change(ChangeOrigin::Conflict, false);
+                    marks.push(Mark {
+                        bytes: block.marker_start..block.marker_end,
+                        changes: marks.len()..marks.len() + 1,
+                    });
                     builder.push_change(&Part::open_conflict(change));
                 }
             }
         }
-        let (state, text) = builder.finish_from_inputs();
+        builder.end_like_inputs();
+        let (state, text) = builder.finish();
         let inputs = Arc::new(inputs);
         let document = Self { inputs, state };
-        let marked = MarkedConflicts::all_of(&document);
-        (document, text, marked)
+        (document, text, MarkedConflicts::new(marks, kept))
     }
 }
 

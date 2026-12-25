@@ -1,10 +1,9 @@
 //! Taking over the changes that another comparison of the same inputs found,
 //! without losing what was decided and typed elsewhere.
 
-use super::adopt::LineMap;
 use super::build::{Builder, Part};
+use super::line_map::LineMap;
 use super::{ChangeRecord, MergeChange, MergeDocument, MergeInput};
-use gitcomet_core::merge::differing_line_ranges;
 use gitcomet_text::rope::Rope;
 use std::sync::Arc;
 
@@ -178,11 +177,11 @@ impl<'a> Pieces<'a> {
         };
         let line = cut[input as usize].saturating_sub(start);
         let original = inputs.lines_text(input, &(start..end));
-        let map = LineMap(differing_line_ranges(original.lines(), text.lines()));
+        let map = LineMap::new(original.lines(), text.lines());
         let line = if with_typed {
-            map.start(line, false)
+            map.start(line)
         } else {
-            map.end(line, false)
+            map.end(line)
         };
         text.split_inclusive('\n').take(line).map(str::len).sum()
     }
@@ -264,7 +263,7 @@ impl MergeDocument {
         }
         own.pass(&end, true, |text, change| joined.push(text, change));
         if ends_anew {
-            joined.builder.end_like(fresh);
+            joined.builder.end_like_inputs();
         }
         let (mut state, text) = joined.builder.finish();
         state.compared = Arc::clone(&other.state.compared);

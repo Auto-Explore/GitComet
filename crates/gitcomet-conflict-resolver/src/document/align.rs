@@ -5,7 +5,7 @@ use super::build::InputLines;
 use super::{MergeChange, MergeDocument, MergeInput, MergeInputs};
 use gitcomet_core::merge::{
     AlignedRow, InteractiveMergePlanBudget, ManualAlignment, ManualAlignmentList, MergeOptions,
-    MergeSource, build_merge_plan_with_optional_base,
+    MergePlan, MergeSource, build_merge_plan_with_optional_base,
     try_build_interactive_merge_plan_with_alignments,
 };
 use std::ops::Range;
@@ -19,15 +19,22 @@ pub(super) struct ChangeRows {
     has_base: bool,
 }
 
-impl ChangeRows {
-    pub(super) fn new(change: &MergeChange, inputs: &MergeInputs) -> Self {
-        let text = |input| Some(inputs.text(input)?.slice(change.lines(input)));
-        let plan = build_merge_plan_with_optional_base(
+impl InputLines {
+    /// How these lines merge on their own.
+    pub(super) fn plan(&self, inputs: &MergeInputs) -> MergePlan {
+        let text = |input| Some(inputs.text(input)?.slice(self.of(input)));
+        build_merge_plan_with_optional_base(
             text(MergeInput::Base),
             text(MergeInput::Local).unwrap_or_default(),
             text(MergeInput::Remote).unwrap_or_default(),
             &MergeOptions::default(),
-        );
+        )
+    }
+}
+
+impl ChangeRows {
+    pub(super) fn new(change: &MergeChange, inputs: &MergeInputs) -> Self {
+        let plan = InputLines::new(|input| change.lines(input).clone()).plan(inputs);
         Self {
             has_base: plan.has_base(),
             rows: plan.rows,

@@ -67,7 +67,7 @@ impl MergeView {
         let marked = merge.marked.as_ref();
         Some(Kept {
             conflict,
-            caret: marked.and_then(|marked| marked.place(open, now, self.caret)),
+            caret: marked.and_then(|marked| marked.place(open, self.caret)),
             anchor: selected.or_else(|| self.first_line_in(merge, cx)),
         })
     }
@@ -83,7 +83,7 @@ impl MergeView {
         };
         let result = self.input(pane).read(cx).text_snapshot();
         let start = result.line_range(line).start;
-        if let Some(start) = marked.place(open, now, start) {
+        if let Some(start) = marked.place(open, start) {
             let result = merge.texts[pane.index()].snapshot();
             let place = Place::Line(result.row_for_offset(start));
             return Some(Anchor { place, ..first });
