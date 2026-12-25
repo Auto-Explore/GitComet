@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 async fn word_wrap_reaches_the_buffer(cx: &mut gpui::TestAppContext) {
@@ -667,7 +668,7 @@ async fn file_editor_search_scrolls_sideways_to_a_match_far_along_a_line(
 #[gpui::test]
 async fn ctrl_f_and_escape_walk_in_and_out_of_the_editor(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         window.activate_window();
         super::super::GitCometView::new(store, events, None, window, cx)
     });
@@ -845,7 +846,7 @@ async fn file_editor_occurrences_do_not_depend_on_the_direction_of_approach(
         );
     });
 
-    let set_cursor = |cx: &mut gpui::VisualTestContext, offset: usize| {
+    let set_cursor = |cx: &mut VisualTestContext, offset: usize| {
         cx.update(|_window, app| {
             diff_renderer.update(app, |pane, cx| {
                 pane.file_editor_input.update(cx, |input, cx| {
@@ -891,7 +892,7 @@ async fn file_editor_occurrences_do_not_depend_on_the_direction_of_approach(
 /// Put `contents` on disk and show it in the editor.
 fn seed_editor(
     view: &gpui::Entity<super::super::GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo_id: u64,
     label: &str,
     contents: &str,
@@ -917,7 +918,7 @@ fn seed_editor(
 /// followed by typing does. Returns once the reveal has been drawn.
 fn search_the_editor_for(
     view: &gpui::Entity<super::super::GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     query: &str,
 ) {
     cx.update(|window, app| {
@@ -946,7 +947,7 @@ fn search_the_editor_for(
 
 fn editor_search_matches(
     view: &gpui::Entity<super::super::GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Vec<std::ops::Range<usize>> {
     cx.update(|_window, app| {
         view.read(app)
@@ -959,7 +960,7 @@ fn editor_search_matches(
 
 fn editor_selected_range(
     view: &gpui::Entity<super::super::GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> std::ops::Range<usize> {
     cx.update(|_window, app| {
         let diff_renderer = view.read(app).diff_renderer.clone();
@@ -972,7 +973,7 @@ fn editor_selected_range(
 
 fn set_editor_text(
     view: &gpui::Entity<super::super::GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     text: &str,
 ) {
     cx.update(|_window, app| {

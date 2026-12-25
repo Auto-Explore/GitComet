@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use gpui::{
     Action, Context, FocusHandle, InteractiveElement, IntoElement, Render, Styled, Window, div,
 };
@@ -111,7 +112,7 @@ fn dismissing_a_restart_terminal_guard_retains_the_saved_renderer(cx: &mut gpui:
             })
             .unwrap();
     });
-    let mut window_cx = gpui::VisualTestContext::from_window(handle.into(), cx);
+    let mut window_cx = VisualTestContext::from_window(handle.into(), cx);
     window_cx.run_until_parked();
     window_cx.simulate_keystrokes("escape");
     window_cx.run_until_parked();
@@ -192,15 +193,15 @@ fn manual_update_check_activates_its_feedback_window(cx: &mut gpui::TestAppConte
         window.window_handle().window_id()
     });
 
-    cx.cx.update(crate::view::open_settings_window);
+    cx.update_app(crate::view::open_settings_window);
     cx.run_until_parked();
-    let settings_window = cx.cx.update(|app| {
+    let settings_window = cx.update_app(|app| {
         app.windows()
             .into_iter()
             .find(|window| window.window_id() != main_window_id)
             .expect("Settings window should open")
     });
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         let _ = settings_window.update(app, |_view, window, _cx| window.activate_window());
         assert_ne!(
             app.active_window().map(|window| window.window_id()),
@@ -369,7 +370,7 @@ fn macos_repository_settings_and_apply_patch_follow_the_active_checkout() {
 }
 
 fn seed_worktree_repo(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     store: &AppStore,
     view: gpui::Entity<GitCometView>,
 ) {
@@ -475,7 +476,7 @@ fn startup_routing_does_not_depend_on_native_focus(cx: &mut gpui::TestAppContext
     let launch = normal_empty_launch_config(None);
     let first = cx.update(|app| open_gitcomet_window(app, Arc::clone(&backend), &launch));
     let second = cx.update(|app| open_gitcomet_window(app, Arc::clone(&backend), &launch));
-    let mut window_cx = gpui::VisualTestContext::from_window(first.into(), cx);
+    let mut window_cx = VisualTestContext::from_window(first.into(), cx);
     window_cx.deactivate_window();
 
     cx.update(|app| {
@@ -890,8 +891,9 @@ fn native_picker_keeps_its_initiating_window(cx: &mut gpui::TestAppContext) {
         // Focus can change while the native dialog is open.
         activate_gitcomet_window(app, first.into());
     });
-    assert!(cx.did_prompt_for_paths());
-    cx.simulate_path_prompt_response(|_| Some(vec![path.clone()]));
+    assert!(cx.platform().did_prompt_for_paths());
+    cx.platform()
+        .simulate_path_prompt_response(|_| Some(vec![path.clone()]));
     cx.run_until_parked();
     cx.update(|app| {
         let owners = windows_owning_repo_for_test(app, &path);
@@ -1003,7 +1005,7 @@ fn forwarded_open_falls_back_to_the_last_focused_normal_window(cx: &mut gpui::Te
         .update(cx, |_view, window, _cx| window.activate_window())
         .expect("activate a window before simulating app blur");
     cx.background_executor.run_until_parked();
-    let mut first_context = gpui::VisualTestContext::from_window(first.into(), cx);
+    let mut first_context = VisualTestContext::from_window(first.into(), cx);
     first_context.deactivate_window();
     let arbitrary_fallback = cx
         .update(find_normal_gitcomet_window)
@@ -1019,7 +1021,7 @@ fn forwarded_open_falls_back_to_the_last_focused_normal_window(cx: &mut gpui::Te
         .update(cx, |_view, window, _cx| window.activate_window())
         .expect("activate the non-fallback window");
     cx.background_executor.run_until_parked();
-    let mut expected_context = gpui::VisualTestContext::from_window(expected, cx);
+    let mut expected_context = VisualTestContext::from_window(expected, cx);
     expected_context.deactivate_window();
 
     let selected = cx
@@ -1043,23 +1045,22 @@ fn recovering_a_saved_workspace_keeps_overlapping_repositories(cx: &mut gpui::Te
 
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     cx.update(|window, app| {
         install_app_shortcuts_for_test(app, Arc::clone(&backend));
         let _ = window.draw(app);
         window.activate_window();
     });
     seed_worktree_repo(cx, &store, view);
-    assert!(
-        cx.cx
-            .update(|app| { find_normal_gitcomet_window_for_repo(app, &duplicate_path).is_some() })
-    );
+    assert!(cx.update_app(|app| {
+        find_normal_gitcomet_window_for_repo(app, &duplicate_path).is_some()
+    }));
 
     let recovered = crate::ui_runtime::with_override(
         crate::ui_runtime::UiRuntime::deterministic_auto_restore(),
         || {
-            cx.cx.update(|app| {
+            cx.update_app(|app| {
                 activate_or_open_workspace(app, saved_id).expect("open the saved workspace")
             })
         },
@@ -1067,11 +1068,11 @@ fn recovering_a_saved_workspace_keeps_overlapping_repositories(cx: &mut gpui::Te
     cx.run_until_parked();
 
     assert_eq!(
-        cx.cx.update(|app| app.windows().len()),
+        cx.update_app(|app| app.windows().len()),
         2,
         "each workspace needs its own window even when its repositories overlap"
     );
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         let saved = crate::workspaces::workspace(app, saved_id).expect("retain saved workspace");
         assert_eq!(saved.repositories, vec![duplicate_path.clone()]);
         assert_eq!(recovered.workspace_id, Some(saved_id));
@@ -1092,8 +1093,8 @@ fn move_to_a_saved_workspace_with_the_same_repository(cx: &mut gpui::TestAppCont
 
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let source_window_id = cx.update(|window, app| {
         install_app_shortcuts_for_test(app, Arc::clone(&backend));
         let _ = window.draw(app);
@@ -1106,7 +1107,7 @@ fn move_to_a_saved_workspace_with_the_same_repository(cx: &mut gpui::TestAppCont
     crate::ui_runtime::with_override(
         crate::ui_runtime::UiRuntime::deterministic_auto_restore(),
         || {
-            cx.cx.update(|app| {
+            cx.update_app(|app| {
                 move_repository_to_workspace(
                     app,
                     source_window_id,
@@ -1119,7 +1120,7 @@ fn move_to_a_saved_workspace_with_the_same_repository(cx: &mut gpui::TestAppCont
     );
     cx.run_until_parked();
 
-    let (window_count, owners) = cx.cx.update(|app| {
+    let (window_count, owners) = cx.update_app(|app| {
         (
             app.windows().len(),
             gitcomet_window_entries(app)
@@ -1132,7 +1133,7 @@ fn move_to_a_saved_workspace_with_the_same_repository(cx: &mut gpui::TestAppCont
     assert_eq!(window_count, 1, "moving the only tab closes the source");
     assert_eq!(owners.len(), 1);
     assert_ne!(owners[0], source_window_id);
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         let destination = normal_gitcomet_window_by_id(app, owners[0]).unwrap();
         assert_eq!(destination.workspace_id, Some(saved_id));
         assert_eq!(destination.repo_paths.as_ref(), &[path]);
@@ -1194,8 +1195,8 @@ fn move_noop_check_ignores_closed_windows(cx: &mut gpui::TestAppContext) {
 
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let source_window_id = cx.update(|window, app| {
         install_app_shortcuts_for_test(app, Arc::clone(&backend));
         let _ = window.draw(app);
@@ -1208,7 +1209,7 @@ fn move_noop_check_ignores_closed_windows(cx: &mut gpui::TestAppContext) {
         .update(cx, |_, window, _| window.remove_window())
         .expect("close the stale window");
     cx.run_until_parked();
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         gitcomet_ui_kit::globals::update_default::<GitCometWindowRegistry, _>(app, |registry| {
             registry.windows.insert(
                 closed_handle.window_id(),
@@ -1227,8 +1228,7 @@ fn move_noop_check_ignores_closed_windows(cx: &mut gpui::TestAppContext) {
     });
 
     assert!(
-        !cx.cx
-            .update(|app| repository_move_target_is_noop(app, source_window_id, Some(saved_id))),
+        !cx.update_app(|app| repository_move_target_is_noop(app, source_window_id, Some(saved_id))),
         "a closed workspace with the same repository is a valid move destination"
     );
 }
@@ -1589,14 +1589,14 @@ fn failed_open_releases_pending_path(cx: &mut gpui::TestAppContext) {
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
 
     let path = std::env::temp_dir().join("gitcomet-failed-pending-open");
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         handle_browser_open_request(
             app,
             Arc::clone(&backend),
@@ -1623,7 +1623,7 @@ fn failed_open_releases_pending_path(cx: &mut gpui::TestAppContext) {
             });
         });
         cx.run_until_parked();
-        let released = cx.cx.update(|app| {
+        let released = cx.update_app(|app| {
             gitcomet_window_entries(app)
                 .iter()
                 .all(|entry| !entry_contains_repo_path(entry, &path))
@@ -1661,14 +1661,14 @@ fn existing_window_open_waits_for_git_recovery(cx: &mut gpui::TestAppContext) {
         ..AppState::test_default()
     }));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
 
     let path = std::env::temp_dir().join("gitcomet-broker-open-after-git-recovery");
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         handle_browser_open_request(
             app,
             Arc::clone(&backend),
@@ -1773,7 +1773,7 @@ fn cold_start_activates_a_requested_inactive_saved_tab(cx: &mut gpui::TestAppCon
         );
         (window, owner.view.upgrade().expect("restoring window view"))
     });
-    let mut window_cx = gpui::VisualTestContext::from_window(window.into(), cx);
+    let mut window_cx = VisualTestContext::from_window(window.into(), cx);
     crate::view::test_support::drain_store_worker(&view, &mut window_cx);
 
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -1822,8 +1822,8 @@ fn closing_immediately_flushes_the_current_workspace_layout(cx: &mut gpui::TestA
     });
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let window_id = cx.update(|window, app| {
         install_app_shortcuts_for_test(app, Arc::clone(&backend));
         let _ = window.draw(app);
@@ -1846,8 +1846,7 @@ fn closing_immediately_flushes_the_current_workspace_layout(cx: &mut gpui::TestA
         })
     });
 
-    cx.cx
-        .update(|app| close_window_by_id_or_warn(app, window_id));
+    cx.update_app(|app| close_window_by_id_or_warn(app, window_id));
     cx.run_until_parked();
 
     let saved = cx
@@ -2207,7 +2206,7 @@ fn repository_command_shortcuts_resolve_from_views_and_text_inputs(cx: &mut gpui
     for context in [None, Some("TextInput")] {
         let observed = Arc::new(Mutex::new(Vec::new()));
         let (view, cx) =
-            cx.add_window_view(|_, cx| KeyBindingProbe::new(context, Arc::clone(&observed), cx));
+            cx.open_view(|_, cx| KeyBindingProbe::new(context, Arc::clone(&observed), cx));
         cx.update(|window, app| {
             app.clear_key_bindings();
             bind_app_keys(app);
@@ -2252,7 +2251,7 @@ fn commit_step_shortcuts_leave_text_inputs_alone(cx: &mut gpui::TestAppContext) 
     ] {
         let observed = Arc::new(Mutex::new(Vec::new()));
         let (view, cx) =
-            cx.add_window_view(|_, cx| KeyBindingProbe::new(context, Arc::clone(&observed), cx));
+            cx.open_view(|_, cx| KeyBindingProbe::new(context, Arc::clone(&observed), cx));
         cx.update(|window, app| {
             app.clear_key_bindings();
             bind_app_keys(app);
@@ -2271,7 +2270,7 @@ fn repository_command_shortcuts_leave_terminal_and_nested_prompt_inputs_alone(
 ) {
     for outer in ["Terminal", "PopoverPrompt", "ContextMenu"] {
         let observed = Arc::new(Mutex::new(Vec::new()));
-        let (view, cx) = cx.add_window_view(|_, cx| {
+        let (view, cx) = cx.open_view(|_, cx| {
             KeyBindingProbe::nested(outer, "TextInput", Arc::clone(&observed), cx)
         });
         cx.update(|window, app| {
@@ -2351,7 +2350,7 @@ fn tab_moves_focus_except_where_an_element_keeps_it(cx: &mut gpui::TestAppContex
     ] {
         let observed = Arc::new(Mutex::new(Vec::new()));
         let (view, cx) =
-            cx.add_window_view(|_, cx| KeyBindingProbe::new(context, Arc::clone(&observed), cx));
+            cx.open_view(|_, cx| KeyBindingProbe::new(context, Arc::clone(&observed), cx));
         cx.update(|window, app| {
             app.clear_key_bindings();
             bind_app_keys(app);
@@ -2367,7 +2366,7 @@ fn tab_moves_focus_except_where_an_element_keeps_it(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn text_input_keybindings_resolve_expected_actions(cx: &mut gpui::TestAppContext) {
     let observed_actions: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let (view, cx) = cx.add_window_view(|_window, cx| {
+    let (view, cx) = cx.open_view(|_window, cx| {
         KeyBindingProbe::new(Some("TextInput"), Arc::clone(&observed_actions), cx)
     });
 
@@ -2494,7 +2493,7 @@ fn history_find_text_input_shift_enter_resolves_to_previous_match(cx: &mut gpui:
         (Some("DiffSearch"), crate::kit::ShiftEnter.name()),
     ] {
         let observed_actions: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-        let (view, cx) = cx.add_window_view(|_window, cx| match outer {
+        let (view, cx) = cx.open_view(|_window, cx| match outer {
             Some(outer) => {
                 KeyBindingProbe::nested(outer, "TextInput", Arc::clone(&observed_actions), cx)
             }
@@ -2549,7 +2548,7 @@ fn text_input_diff_keybindings_stay_scoped_when_app_keys_are_installed(
     cx: &mut gpui::TestAppContext,
 ) {
     let observed_actions: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let (view, cx) = cx.add_window_view(|_window, cx| {
+    let (view, cx) = cx.open_view(|_window, cx| {
         KeyBindingProbe::new(Some("TextInput"), Arc::clone(&observed_actions), cx)
     });
 
@@ -2601,7 +2600,7 @@ fn text_input_diff_keybindings_stay_scoped_when_app_keys_are_installed(
 #[gpui::test]
 fn terminal_keybindings_resolve_expected_actions(cx: &mut gpui::TestAppContext) {
     let observed_actions: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let (view, cx) = cx.add_window_view(|_window, cx| {
+    let (view, cx) = cx.open_view(|_window, cx| {
         KeyBindingProbe::new(Some("Terminal"), Arc::clone(&observed_actions), cx)
     });
 
@@ -2665,9 +2664,8 @@ fn terminal_keybindings_resolve_expected_actions(cx: &mut gpui::TestAppContext) 
 
 #[gpui::test]
 fn text_input_command_shortcuts_trigger_undo_and_redo(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
-        crate::kit::TextInput::new(crate::kit::TextInputOptions::default(), cx)
-    });
+    let (input, cx) = cx
+        .open_view(|_, cx| crate::kit::TextInput::new(crate::kit::TextInputOptions::default(), cx));
 
     cx.update(|window, app| {
         app.clear_key_bindings();
@@ -2698,9 +2696,8 @@ fn text_input_command_shortcuts_trigger_undo_and_redo(cx: &mut gpui::TestAppCont
 
 #[gpui::test]
 fn text_input_control_redo_shortcut_triggers_redo(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
-        crate::kit::TextInput::new(crate::kit::TextInputOptions::default(), cx)
-    });
+    let (input, cx) = cx
+        .open_view(|_, cx| crate::kit::TextInput::new(crate::kit::TextInputOptions::default(), cx));
 
     cx.update(|window, app| {
         app.clear_key_bindings();
@@ -2884,9 +2881,8 @@ fn recent_repository_label_falls_back_to_display_when_file_name_is_missing() {
 fn app_keybindings_resolve_expected_actions(cx: &mut gpui::TestAppContext) {
     let _external_editor_guard = crate::external_editor::configured_setting_override_test_guard();
     let observed_actions: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let (view, cx) = cx.add_window_view(|_window, cx| {
-        KeyBindingProbe::new(None, Arc::clone(&observed_actions), cx)
-    });
+    let (view, cx) =
+        cx.open_view(|_window, cx| KeyBindingProbe::new(None, Arc::clone(&observed_actions), cx));
 
     cx.update(|window, app| {
         app.clear_key_bindings();
@@ -2991,9 +2987,8 @@ fn app_keybindings_resolve_expected_actions(cx: &mut gpui::TestAppContext) {
 fn external_editor_shortcut_respects_configured_setting_override(cx: &mut gpui::TestAppContext) {
     let _external_editor_guard = crate::external_editor::configured_setting_override_test_guard();
     let observed_actions: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let (view, cx) = cx.add_window_view(|_window, cx| {
-        KeyBindingProbe::new(None, Arc::clone(&observed_actions), cx)
-    });
+    let (view, cx) =
+        cx.open_view(|_window, cx| KeyBindingProbe::new(None, Arc::clone(&observed_actions), cx));
 
     cx.update(|window, app| {
         let focus = view.update(app, |view, _cx| view.focus_handle());
@@ -3044,8 +3039,8 @@ fn settings_shortcut_opens_a_window(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         install_app_shortcuts_for_test(app, Arc::clone(&backend));
@@ -3077,7 +3072,7 @@ fn settings_shortcut_reuses_existing_window_and_activates_it(cx: &mut gpui::Test
     cx.simulate_keystrokes("secondary-,");
     cx.run_until_parked();
 
-    let settings_window_id = cx.cx.update(|app| {
+    let settings_window_id = cx.update_app(|app| {
         assert_eq!(app.windows().len(), 2);
         app.windows()
             .into_iter()
@@ -3086,7 +3081,7 @@ fn settings_shortcut_reuses_existing_window_and_activates_it(cx: &mut gpui::Test
             .expect("expected the settings window to be open")
     });
 
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         let _ = main_window.update(app, |_, window, _cx| {
             window.activate_window();
         });
@@ -3100,7 +3095,7 @@ fn settings_shortcut_reuses_existing_window_and_activates_it(cx: &mut gpui::Test
     cx.simulate_keystrokes("secondary-,");
     cx.run_until_parked();
 
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         assert_eq!(app.windows().len(), 2);
         assert_eq!(
             app.active_window().map(|window| window.window_id()),
@@ -3115,8 +3110,8 @@ fn recent_picker_shortcut_toggles_the_popover(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         install_app_shortcuts_for_test(app, Arc::clone(&backend));
@@ -3148,8 +3143,8 @@ fn new_window_shortcuts_open_new_windows(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         install_app_shortcuts_for_test(app, Arc::clone(&backend));
@@ -3162,7 +3157,7 @@ fn new_window_shortcuts_open_new_windows(cx: &mut gpui::TestAppContext) {
     cx.simulate_keystrokes("secondary-n");
     cx.run_until_parked();
     assert_eq!(cx.update(|_window, app| app.windows().len()), 2);
-    let mut repo_counts = cx.cx.update(|app| {
+    let mut repo_counts = cx.update_app(|app| {
         gitcomet_window_entries(app)
             .into_iter()
             .map(|entry| entry.repo_paths.len())
@@ -3178,7 +3173,7 @@ fn new_window_shortcuts_open_new_windows(cx: &mut gpui::TestAppContext) {
     cx.simulate_keystrokes("secondary-shift-n");
     cx.run_until_parked();
     assert_eq!(cx.update(|_window, app| app.windows().len()), 3);
-    let mut repo_counts = cx.cx.update(|app| {
+    let mut repo_counts = cx.update_app(|app| {
         gitcomet_window_entries(app)
             .into_iter()
             .map(|entry| entry.repo_paths.len())
@@ -3193,7 +3188,7 @@ fn empty_window_for_adoption(
     workspaces: Vec<session::Workspace>,
 ) -> (
     gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
     gpui::WindowId,
 ) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
@@ -3225,14 +3220,14 @@ fn adopting_an_overlapping_workspace_reuses_the_empty_window(cx: &mut gpui::Test
         .cx
         .add_window(|window, cx| GitCometView::new(store, events, None, window, cx));
     other
-        .update(&mut cx.cx, |view, _, cx| {
+        .update(cx, |view, _, cx| {
             view.open_repo_path_locally(repositories[0].clone(), cx)
         })
         .unwrap();
 
     cx.update(|_window, app| open_workspace_in_window(app, window_id, id));
 
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         assert_eq!(
             app.windows().len(),
             2,
@@ -3267,7 +3262,7 @@ fn opening_a_workspace_owned_by_another_window_leaves_this_window_empty(
     let owner = cx
         .cx
         .add_window(|window, cx| GitCometView::new_with_config(store, events, config, window, cx));
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         let any_owner: gpui::AnyWindowHandle = owner.into();
         let _ = any_owner.update(app, |_root, window, cx| {
             let _ = window.draw(cx);
@@ -3278,7 +3273,7 @@ fn opening_a_workspace_owned_by_another_window_leaves_this_window_empty(
     });
     cx.run_until_parked();
     assert_eq!(
-        cx.cx.update(|app| {
+        cx.update_app(|app| {
             normal_gitcomet_window_by_id(app, owner.window_id()).and_then(|e| e.workspace_id)
         }),
         Some(id),
@@ -3287,7 +3282,7 @@ fn opening_a_workspace_owned_by_another_window_leaves_this_window_empty(
 
     cx.update(|_window, app| open_workspace_in_window(app, window_id, id));
 
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         assert!(crate::workspaces::workspace_for_window(app, window_id).is_none());
         assert_eq!(
             crate::workspaces::workspace_for_window(app, owner.window_id()).map(|w| w.id),
@@ -3306,7 +3301,7 @@ fn adopting_an_empty_customized_workspace_keeps_the_window_on_home(cx: &mut gpui
 
     cx.update(|_window, app| open_workspace_in_window(app, window_id, id));
 
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         assert_eq!(app.windows().len(), 1);
         let adopted = crate::workspaces::workspace_for_window(app, window_id).expect("adopted");
         assert_eq!(adopted.id, id);
@@ -3355,9 +3350,9 @@ fn deleting_a_workspace_closes_its_window_when_another_window_remains(
     let (view, cx, window_id) = empty_window_for_adoption(cx, vec![alpha.clone()]);
     cx.update(|_window, app| view.update(app, |view, cx| view.adopt_workspace(alpha, cx)));
     crate::view::test_support::drain_store_worker(&view, cx);
-    cx.cx.update(open_new_empty_window);
+    cx.update_app(open_new_empty_window);
     cx.run_until_parked();
-    let other = cx.cx.update(|app| {
+    let other = cx.update_app(|app| {
         app.windows()
             .into_iter()
             .map(|window| window.window_id())
@@ -3365,10 +3360,10 @@ fn deleting_a_workspace_closes_its_window_when_another_window_remains(
             .expect("a second window")
     });
 
-    cx.cx.update(|app| delete_workspace(app, alpha_id));
+    cx.update_app(|app| delete_workspace(app, alpha_id));
     cx.run_until_parked();
 
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         let open: Vec<_> = app
             .windows()
             .iter()
@@ -3388,8 +3383,8 @@ fn deleting_the_last_windows_workspace_returns_it_to_home(cx: &mut gpui::TestApp
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let window_id = cx.update(|window, app| {
         crate::workspaces::initialize_for_test(app, Vec::new());
         install_app_shortcuts_for_test(app, Arc::clone(&backend));
@@ -3397,16 +3392,15 @@ fn deleting_the_last_windows_workspace_returns_it_to_home(cx: &mut gpui::TestApp
         window.window_handle().window_id()
     });
     seed_worktree_repo(cx, &store, view.clone());
-    let workspace_id = cx.cx.update(|app| {
+    let workspace_id = cx.update_app(|app| {
         crate::workspaces::workspace_for_window(app, window_id)
             .expect("the seeded repository makes the window durable")
             .id
     });
-    cx.cx
-        .update(|app| crate::workspaces::set_workspace_name(app, workspace_id, "Alpha"));
+    cx.update_app(|app| crate::workspaces::set_workspace_name(app, workspace_id, "Alpha"));
 
     crate::view::test_support::drain_store_worker(&view, cx);
-    cx.cx.update(|app| delete_workspace(app, workspace_id));
+    cx.update_app(|app| delete_workspace(app, workspace_id));
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         cx.update(|window, app| {
@@ -3416,7 +3410,7 @@ fn deleting_the_last_windows_workspace_returns_it_to_home(cx: &mut gpui::TestApp
             let _ = window.draw(app);
         });
         cx.run_until_parked();
-        let emptied = cx.cx.update(|app| {
+        let emptied = cx.update_app(|app| {
             normal_gitcomet_window_by_id(app, window_id)
                 .is_some_and(|entry| entry.repo_paths.is_empty())
         });
@@ -3427,7 +3421,7 @@ fn deleting_the_last_windows_workspace_returns_it_to_home(cx: &mut gpui::TestApp
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         assert!(
             app.windows()
                 .iter()
@@ -3452,10 +3446,10 @@ fn deleting_a_saved_workspace_only_forgets_it(cx: &mut gpui::TestAppContext) {
     let saved_id = saved.id;
     let (_view, cx, window_id) = empty_window_for_adoption(cx, vec![saved]);
 
-    cx.cx.update(|app| delete_workspace(app, saved_id));
+    cx.update_app(|app| delete_workspace(app, saved_id));
     cx.run_until_parked();
 
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         assert!(crate::workspaces::workspace(app, saved_id).is_none());
         let open: Vec<_> = app
             .windows()
@@ -3473,8 +3467,8 @@ fn moving_the_last_repository_out_of_a_customized_workspace_keeps_the_window(
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let source_window_id = cx.update(|window, app| {
         crate::workspaces::initialize_for_test(app, Vec::new());
         install_app_shortcuts_for_test(app, Arc::clone(&backend));
@@ -3486,13 +3480,12 @@ fn moving_the_last_repository_out_of_a_customized_workspace_keeps_the_window(
     let snapshot = store.snapshot();
     let repo = snapshot.repos.first().expect("source repo");
     let (repo_id, path) = (repo.id, repo.spec.workdir.clone());
-    let source_workspace = cx.cx.update(|app| {
+    let source_workspace = cx.update_app(|app| {
         crate::workspaces::workspace_for_window(app, source_window_id)
             .expect("the seeded repository makes the window durable")
             .id
     });
-    cx.cx
-        .update(|app| crate::workspaces::set_workspace_name(app, source_workspace, "Alpha"));
+    cx.update_app(|app| crate::workspaces::set_workspace_name(app, source_workspace, "Alpha"));
 
     cx.update(|_window, app| {
         view.update(app, |_view, cx| {
@@ -3508,7 +3501,7 @@ fn moving_the_last_repository_out_of_a_customized_workspace_keeps_the_window(
 
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        cx.cx.update(|app| {
+        cx.update_app(|app| {
             for entry in gitcomet_window_entries(app) {
                 let _ = entry.view.update(app, |view, cx| {
                     crate::view::test_support::sync_store_snapshot(view, cx);
@@ -3516,7 +3509,7 @@ fn moving_the_last_repository_out_of_a_customized_workspace_keeps_the_window(
             }
         });
         cx.run_until_parked();
-        let settled = cx.cx.update(|app| {
+        let settled = cx.update_app(|app| {
             let entries = gitcomet_window_entries(app);
             entries.iter().any(|entry| {
                 entry.handle.window_id() != source_window_id
@@ -3535,7 +3528,7 @@ fn moving_the_last_repository_out_of_a_customized_workspace_keeps_the_window(
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    let (source_open, kept) = cx.cx.update(|app| {
+    let (source_open, kept) = cx.update_app(|app| {
         (
             app.windows()
                 .iter()
@@ -3558,8 +3551,8 @@ fn moving_the_only_repository_to_a_new_window_closes_the_source(cx: &mut gpui::T
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let source_window_id = cx.update(|window, app| {
         install_app_shortcuts_for_test(app, Arc::clone(&backend));
         let _ = window.draw(app);
@@ -3585,7 +3578,7 @@ fn moving_the_only_repository_to_a_new_window_closes_the_source(cx: &mut gpui::T
 
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        cx.cx.update(|app| {
+        cx.update_app(|app| {
             for entry in gitcomet_window_entries(app) {
                 let _ = entry.view.update(app, |view, cx| {
                     crate::view::test_support::sync_store_snapshot(view, cx);
@@ -3593,7 +3586,7 @@ fn moving_the_only_repository_to_a_new_window_closes_the_source(cx: &mut gpui::T
             }
         });
         cx.run_until_parked();
-        let moved = cx.cx.update(|app| {
+        let moved = cx.update_app(|app| {
             app.windows().len() == 1
                 && gitcomet_window_entries(app)
                     .iter()
@@ -3603,7 +3596,7 @@ fn moving_the_only_repository_to_a_new_window_closes_the_source(cx: &mut gpui::T
             break;
         }
         if Instant::now() >= deadline {
-            let diagnostics = cx.cx.update(|app| {
+            let diagnostics = cx.update_app(|app| {
                 let entries = gitcomet_window_entries(app)
                     .into_iter()
                     .map(|entry| format!("{:?}: {:?}", entry.handle.window_id(), entry.repo_paths))
@@ -3618,7 +3611,7 @@ fn moving_the_only_repository_to_a_new_window_closes_the_source(cx: &mut gpui::T
     }
 
     assert!(
-        cx.cx.update(|app| {
+        cx.update_app(|app| {
             app.windows()
                 .iter()
                 .all(|window| window.window_id() != source_window_id)
@@ -3633,8 +3626,8 @@ fn final_tab_move_reserves_durable_target_first(cx: &mut gpui::TestAppContext) {
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let source_window_id = cx.update(|window, app| {
         install_app_shortcuts_for_test(app, Arc::clone(&backend));
         let _ = window.draw(app);
@@ -3645,7 +3638,7 @@ fn final_tab_move_reserves_durable_target_first(cx: &mut gpui::TestAppContext) {
     let repo = snapshot.repos.first().expect("source repo");
     let (repo_id, path) = (repo.id, repo.spec.workdir.clone());
 
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         move_repository_to_workspace(app, source_window_id, repo_id, path.clone(), None);
 
         assert!(
@@ -3688,7 +3681,7 @@ fn close_button_closes_only_the_clicked_window_after_opening_a_new_window(
     cx.simulate_keystrokes("secondary-n");
     cx.run_until_parked();
 
-    let second_window_id = cx.cx.update(|app| {
+    let second_window_id = cx.update_app(|app| {
         assert_eq!(app.windows().len(), 2, "expected two GitComet windows");
         app.windows()
             .into_iter()
@@ -3717,7 +3710,7 @@ fn close_button_closes_only_the_clicked_window_after_opening_a_new_window(
     );
     cx.run_until_parked();
 
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         let remaining_windows = app.windows();
         assert_eq!(
             remaining_windows.len(),
@@ -3749,7 +3742,7 @@ fn close_shortcut_closes_the_active_window_when_no_repo_tab_can_close(
     assert_eq!(cx.update(|_window, app| app.windows().len()), 1);
     cx.simulate_keystrokes("secondary-w");
     cx.run_until_parked();
-    assert_eq!(cx.cx.update(|app| app.windows().len()), 0);
+    assert_eq!(cx.update_app(|app| app.windows().len()), 0);
 }
 
 #[gpui::test]
@@ -3767,7 +3760,7 @@ fn close_window_shortcut_closes_the_active_window(cx: &mut gpui::TestAppContext)
     assert_eq!(cx.update(|_window, app| app.windows().len()), 1);
     cx.simulate_keystrokes("secondary-shift-w");
     cx.run_until_parked();
-    assert_eq!(cx.cx.update(|app| app.windows().len()), 0);
+    assert_eq!(cx.update_app(|app| app.windows().len()), 0);
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -3776,8 +3769,8 @@ fn ctrl_tab_shortcuts_cycle_repository_tabs_in_the_main_window(cx: &mut gpui::Te
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let repos = vec![
         PathBuf::from("/tmp/gitcomet-app-test-repo-1"),
@@ -3808,7 +3801,7 @@ fn ctrl_tab_shortcuts_cycle_repository_tabs_in_the_main_window(cx: &mut gpui::Te
 
         let snapshot = store.snapshot();
         if snapshot.repos.len() == repos.len()
-            && !view.read_with(&cx.cx, |view, _| view.blocks_non_repository_actions())
+            && !view.read_with(cx, |view, _| view.blocks_non_repository_actions())
         {
             break snapshot
                 .repos
@@ -3872,13 +3865,13 @@ fn repository_picker_fallback_reuses_existing_normal_window(cx: &mut gpui::TestA
         window.activate_window();
     });
 
-    assert_eq!(cx.cx.update(|app| app.windows().len()), 1);
-    cx.cx.update(|app| {
+    assert_eq!(cx.update_app(|app| app.windows().len()), 1);
+    cx.update_app(|app| {
         show_open_repository_manual_entry_in_existing_or_new_window(app, Arc::clone(&backend));
     });
     cx.run_until_parked();
 
-    assert_eq!(cx.cx.update(|app| app.windows().len()), 1);
+    assert_eq!(cx.update_app(|app| app.windows().len()), 1);
     cx.update(|_window, app| {
         assert!(crate::view::test_support::open_repo_panel_visible(
             view.read(app)
@@ -3985,7 +3978,7 @@ fn macos_clone_repository_action_opens_native_clone_prompt(cx: &mut gpui::TestAp
         let _ = window.draw(app);
         window.activate_window();
     });
-    cx.cx.update(|app| app.dispatch_action(&CloneRepository));
+    cx.update_app(|app| app.dispatch_action(&CloneRepository));
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -4009,15 +4002,14 @@ fn macos_initialize_repository_action_requests_folder_picker(cx: &mut gpui::Test
         let _ = window.draw(app);
         window.activate_window();
     });
-    cx.cx
-        .update(|app| app.dispatch_action(&InitializeRepository));
+    cx.update_app(|app| app.dispatch_action(&InitializeRepository));
     cx.run_until_parked();
 
     assert!(
-        cx.did_prompt_for_paths(),
+        cx.platform().did_prompt_for_paths(),
         "Initialize repository should request a destination folder"
     );
-    cx.simulate_path_prompt_response(|options| {
+    cx.platform().simulate_path_prompt_response(|options| {
         assert!(options.directories);
         assert!(!options.files);
         assert!(!options.multiple);
@@ -4061,16 +4053,16 @@ fn macos_repository_actions_validate_background_normal_window(cx: &mut gpui::Tes
         window.window_handle().window_id()
     });
 
-    cx.cx.update(crate::view::open_settings_window);
+    cx.update_app(crate::view::open_settings_window);
     cx.run_until_parked();
-    let settings_window = cx.cx.update(|app| {
+    let settings_window = cx.update_app(|app| {
         app.windows()
             .into_iter()
             .find(|window| window.window_id() != main_window_id)
             .expect("Settings window should open")
     });
     let settings_window_id = settings_window.window_id();
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         let _ = settings_window.update(app, |_view, window, _cx| window.activate_window());
         assert_eq!(
             app.active_window().map(|window| window.window_id()),
@@ -4080,7 +4072,7 @@ fn macos_repository_actions_validate_background_normal_window(cx: &mut gpui::Tes
     });
     assert_ne!(settings_window_id, main_window_id);
 
-    cx.cx.update(|app| app.dispatch_action(&CloneRepository));
+    cx.update_app(|app| app.dispatch_action(&CloneRepository));
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -4090,11 +4082,10 @@ fn macos_repository_actions_validate_background_normal_window(cx: &mut gpui::Tes
         "Clone repository must stay blocked by the target window's unavailable runtime"
     );
 
-    cx.cx
-        .update(|app| app.dispatch_action(&InitializeRepository));
+    cx.update_app(|app| app.dispatch_action(&InitializeRepository));
     cx.run_until_parked();
     assert!(
-        !cx.did_prompt_for_paths(),
+        !cx.platform().did_prompt_for_paths(),
         "Initialize repository must stay blocked by the target window's unavailable runtime"
     );
 }
@@ -4112,16 +4103,16 @@ fn locate_file_action_activates_background_normal_window(cx: &mut gpui::TestAppC
         window.activate_window();
         window.window_handle().window_id()
     });
-    cx.cx.update(crate::view::open_settings_window);
+    cx.update_app(crate::view::open_settings_window);
     cx.run_until_parked();
-    let settings_window = cx.cx.update(|app| {
+    let settings_window = cx.update_app(|app| {
         app.windows()
             .into_iter()
             .find(|window| window.window_id() != main_window_id)
             .expect("Settings window should open")
     });
     let settings_window_id = settings_window.window_id();
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         let _ = settings_window.update(app, |_view, window, _cx| window.activate_window());
         assert_eq!(
             app.active_window().map(|window| window.window_id()),
@@ -4131,11 +4122,10 @@ fn locate_file_action_activates_background_normal_window(cx: &mut gpui::TestAppC
     });
     assert_ne!(settings_window_id, main_window_id);
 
-    cx.cx
-        .update(|app| app.dispatch_action(&LocateFileInExplorer));
+    cx.update_app(|app| app.dispatch_action(&LocateFileInExplorer));
     cx.run_until_parked();
 
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         assert_eq!(
             app.active_window().map(|window| window.window_id()),
             Some(main_window_id),
@@ -4160,7 +4150,7 @@ fn focus_existing_repository_window_for_path_avoids_reading_the_active_window_on
     });
 
     let repo_path = PathBuf::from("/tmp/gitcomet-not-open");
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         let result = window_handle.update(app, |_root_view, _window, app| {
             focus_existing_repository_window_for_path(app, repo_path.as_path())
         });
@@ -4183,7 +4173,7 @@ fn update_active_normal_gitcomet_window_avoids_reading_the_active_window_on_stac
         window.window_handle()
     });
 
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         let result = window_handle.update(app, |_root_view, _window, app| {
             update_active_normal_gitcomet_window(app, |view, cx| view.close_active_repo_tab(cx))
         });

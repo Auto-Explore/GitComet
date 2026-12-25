@@ -1,11 +1,12 @@
 use super::*;
 use alacritty_terminal::index::{Column, Line, Point as AlacPoint};
 use alacritty_terminal::term::cell::{Cell, Flags};
+use gitcomet_ui_kit::test_support::TestWindows as _;
 
 #[gpui::test]
 fn ascii_with_style_changes_keeps_each_glyph_on_its_cell(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
-    let cx = cx.add_empty_window();
+    let cx = cx.open_empty_window();
     cx.update(|window, _| {
         for family in ["Lilex", "IBM Plex Sans"] {
             for text in [
@@ -68,7 +69,7 @@ fn ascii_with_style_changes_keeps_each_glyph_on_its_cell(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn wide_and_combining_cells_keep_the_authoritative_grid(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
-    let cx = cx.add_empty_window();
+    let cx = cx.open_empty_window();
     cx.update(|window, _| {
         let mut wide = Cell {
             c: '日',

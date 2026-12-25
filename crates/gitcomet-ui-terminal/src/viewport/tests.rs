@@ -1,5 +1,6 @@
 use super::*;
 use crate::backend::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 mod input;
 
@@ -86,8 +87,8 @@ fn test_term_with_lines_and_events(
 fn test_viewport(
     term_lock: AlacrittyTermLock,
     cx: &mut gpui::TestAppContext,
-) -> (Entity<TerminalViewportView>, &mut gpui::VisualTestContext) {
-    cx.add_window_view(|_window, cx| {
+) -> (Entity<TerminalViewportView>, &mut VisualTestContext) {
+    cx.open_view(|_window, cx| {
         let focus = cx.focus_handle();
         let mut view = TerminalViewportView::with_backend(focus, Some(term_lock), None, cx);
         view.viewport_bounds = Some(test_viewport_bounds());
@@ -100,7 +101,7 @@ fn test_viewport(
 /// own so the test does not depend on the test window's actual size.
 fn with_viewport<R>(
     view: &Entity<TerminalViewportView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     f: impl FnOnce(
         &mut TerminalViewportView,
         &mut Window,
@@ -126,10 +127,7 @@ fn test_mouse_down(position: Point<Pixels>) -> MouseDownEvent {
     }
 }
 
-fn display_offset_of(
-    view: &Entity<TerminalViewportView>,
-    cx: &mut gpui::VisualTestContext,
-) -> usize {
+fn display_offset_of(view: &Entity<TerminalViewportView>, cx: &mut VisualTestContext) -> usize {
     with_viewport(view, cx, |this, _window, _cx| {
         this.grid_geometry().expect("live term").display_offset
     })
@@ -384,7 +382,7 @@ fn a_drag_after_a_multi_click_extends_by_word_or_line(cx: &mut gpui::TestAppCont
     let below = test_cell_pos(TEST_ROWS - 1, 3);
     let above = test_cell_pos(TEST_ROWS - 3, 3);
 
-    let dragged_text = |cx: &mut gpui::VisualTestContext, click_count, to| {
+    let dragged_text = |cx: &mut VisualTestContext, click_count, to| {
         with_viewport(&view, cx, |this, window, cx| {
             this.handle_mouse_down(
                 &test_multi_click(middle, click_count),
@@ -407,7 +405,7 @@ fn a_drag_after_a_multi_click_extends_by_word_or_line(cx: &mut gpui::TestAppCont
         Some("line027\nline028")
     );
 
-    let dragged_span = |cx: &mut gpui::VisualTestContext, to| {
+    let dragged_span = |cx: &mut VisualTestContext, to| {
         with_viewport(&view, cx, |this, window, cx| {
             this.handle_mouse_down(&test_multi_click(middle, 3), window, cx, MouseButton::Left);
             let row = this.selection_start.expect("a line is selected").row;
@@ -494,7 +492,7 @@ fn the_autoscroll_ticker_does_not_collapse_a_word_or_line_selection(cx: &mut gpu
 #[gpui::test]
 fn the_grid_stops_short_of_the_scrollbar_gutter(cx: &mut gpui::TestAppContext) {
     let term_lock = test_term_with_lines(3);
-    let (view, cx) = cx.add_window_view(|_window, cx| {
+    let (view, cx) = cx.open_view(|_window, cx| {
         let focus = cx.focus_handle();
         TerminalViewportView::with_backend(focus, Some(term_lock), None, cx)
     });
@@ -907,7 +905,7 @@ fn a_busy_parser_does_not_block_paint_or_scrollbar_reads(cx: &mut gpui::TestAppC
 fn a_window_theme_change_rebuilds_the_cached_layout_and_rows(cx: &mut gpui::TestAppContext) {
     let (view, cx) = test_viewport(test_term_with_lines(3), cx);
     let window_id = cx.update(|window, _| window.window_handle().window_id());
-    let paint = |cx: &mut gpui::VisualTestContext| {
+    let paint = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             view.update(app, |view, cx| {
                 let state =

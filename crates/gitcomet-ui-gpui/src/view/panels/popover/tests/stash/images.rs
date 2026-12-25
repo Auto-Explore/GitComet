@@ -3,7 +3,8 @@ use super::{
     wait_for_stash_close, wait_for_stash_control,
 };
 use gitcomet_core::domain::DiffTarget;
-use gpui::{Entity, VisualTestContext};
+use gitcomet_ui_kit::test_support::VisualTestContext;
+use gpui::Entity;
 use std::fs;
 
 fn png(red: u8) -> Vec<u8> {

@@ -497,41 +497,43 @@ fn font_option_catalog(window: &Window) -> &'static FontOptionCatalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
 
     #[gpui::test]
     fn custom_fallback_order_changes_painted_font_but_keeps_primary(cx: &mut gpui::TestAppContext) {
         crate::test_support::use_real_text_backend_with_startup_font(cx);
         cx.update(|app| bundled_fonts::register_after_first_frame(app).unwrap());
-        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        let (_, cx) = cx.open_view(|_, _| gpui::Empty);
         cx.update(|window, app| {
             let missing = "Uninstalled Test Font".to_string();
             let systems = window.text_system();
-            let plex = systems.resolve_font(&gpui::font("IBM Plex Sans"));
-            for (first, second, text) in [
-                ("Fira Code", "Lilex", "A\u{e0b0}"),
-                ("Lilex", "Fira Code", "A\u{e0b0}"),
-                ("Noto Sans CJK SC", "Noto Sans CJK JP", "A骨"),
-                ("Noto Sans CJK JP", "Noto Sans CJK SC", "A骨"),
+            let shape = |text: &str, font: gpui::Font| {
+                let run = gpui::TextRun {
+                    len: text.len(),
+                    font,
+                    ..Default::default()
+                };
+                let line = systems.shape_line(text.to_string().into(), gpui::px(14.), &[run], None);
+                let glyphs = line.runs.iter().flat_map(|run| run.glyphs.iter());
+                glyphs.map(|glyph| glyph.id).collect::<Vec<_>>()
+            };
+            for (first, second, character) in [
+                ("Fira Code", "Lilex", "\u{e0b0}"),
+                ("Lilex", "Fira Code", "\u{e0b0}"),
+                ("Noto Sans CJK SC", "Noto Sans CJK JP", "骨"),
+                ("Noto Sans CJK JP", "Noto Sans CJK SC", "骨"),
             ] {
-                let expected = systems.resolve_font(&gpui::font(first));
+                let alone = |family: &str| shape(character, gpui::font(family.to_string()));
+                assert_ne!(alone(first), alone(second), "both draw {character} alike");
+                assert_ne!(alone(first), [gpui::GlyphId(0)]);
                 let before = bundled_fonts::FontGeneration::current();
                 let prefs =
                     set_fallback_families(app, &[missing.clone(), first.into(), second.into()]);
                 assert_eq!(prefs.fallback_families(), [missing.as_str(), first, second]);
                 assert_ne!(before, bundled_fonts::FontGeneration::current());
-                let run = gpui::TextRun {
-                    len: text.len(),
-                    font: current_ui_font(app),
-                    ..Default::default()
-                };
-                let shaped = systems.shape_line(text.into(), gpui::px(14.), &[run], None);
-                let families: Vec<_> = shaped
-                    .paint_fragments
-                    .iter()
-                    .map(|run| run.font_id)
-                    .collect();
-                assert_eq!(families, [plex, expected]);
-                assert_ne!(shaped.paint_fragments[1].glyphs[0].id, gpui::GlyphId(0));
+                let shaped = shape(&format!("A{character}"), current_ui_font(app));
+                let expected = [shape("A", gpui::font("IBM Plex Sans")), alone(first)];
+                assert_eq!(shaped, expected.concat());
             }
         });
     }
@@ -542,7 +544,7 @@ mod tests {
     ) {
         crate::test_support::use_real_text_backend_with_startup_font(cx);
         cx.update(|app| bundled_fonts::register_after_first_frame(app).unwrap());
-        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        let (_, cx) = cx.open_view(|_, _| gpui::Empty);
         cx.update(|window, app| {
             for weight in [gpui::FontWeight::NORMAL, gpui::FontWeight::SEMIBOLD] {
                 let mut font = current_ui_font(app);
@@ -557,12 +559,8 @@ mod tests {
                     window
                         .text_system()
                         .shape_line(text.into(), gpui::px(14.), &[run], None);
-                assert!(shaped.paint_fragments.len() >= 3);
-                for glyph in shaped
-                    .paint_fragments
-                    .iter()
-                    .flat_map(|run| run.glyphs.iter())
-                {
+                assert!(shaped.runs.len() >= 3);
+                for glyph in shaped.runs.iter().flat_map(|run| run.glyphs.iter()) {
                     assert_ne!(glyph.id, gpui::GlyphId(0), "missing glyph in {text}");
                 }
             }
@@ -578,7 +576,7 @@ mod tests {
 
         crate::test_support::use_real_text_backend_with_startup_font(cx);
         cx.update(|app| bundled_fonts::register_after_first_frame(app).unwrap());
-        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        let (_, cx) = cx.open_view(|_, _| gpui::Empty);
         cx.update(|window, app| {
             let style = TextStyle {
                 font_family: DEFAULT_UI_FONT_FAMILY.into(),
@@ -593,7 +591,7 @@ mod tests {
                     None,
                 );
                 let glyphs: Vec<_> = shaped
-                    .paint_fragments
+                    .runs
                     .iter()
                     .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.id))
                     .collect();

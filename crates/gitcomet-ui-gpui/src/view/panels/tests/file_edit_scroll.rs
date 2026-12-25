@@ -2,6 +2,7 @@
 //! so the top visible line is handed from one to the other in both directions.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 const LINES: usize = 400;
 /// Lines the diff's old side has and the file does not, and where.
@@ -21,7 +22,7 @@ impl Harness {
         cx: &'a mut gpui::TestAppContext,
         label: &str,
         repo_id: u64,
-    ) -> (Self, &'a mut gpui::VisualTestContext) {
+    ) -> (Self, &'a mut VisualTestContext) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
         let repo_id = gitcomet_state::model::RepoId(repo_id);
@@ -58,22 +59,22 @@ impl Harness {
 
     /// Publish the repo with the editor on or off — the Edit toggle, as far as
     /// the pane can tell — and draw until the surface settles.
-    fn show(&self, cx: &mut gpui::VisualTestContext, edit: bool) {
+    fn show(&self, cx: &mut VisualTestContext, edit: bool) {
         self.show_file(cx, "main.rs", edit);
     }
 
-    fn show_file(&self, cx: &mut gpui::VisualTestContext, file: &str, edit: bool) {
+    fn show_file(&self, cx: &mut VisualTestContext, file: &str, edit: bool) {
         self.show_surface(cx, file, true, edit);
     }
 
     /// The file's diff rather than its whole content.
-    fn show_diff(&self, cx: &mut gpui::VisualTestContext, file: &str) {
+    fn show_diff(&self, cx: &mut VisualTestContext, file: &str) {
         self.show_surface(cx, file, false, false);
     }
 
     fn show_surface(
         &self,
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         file: &str,
         content_preview: bool,
         edit: bool,
@@ -104,7 +105,7 @@ impl Harness {
     /// The file's diff in the full view: what is on disk against a version
     /// with `REMOVED` more lines above line `REMOVED_AT`, so every later line
     /// sits that many rows further down than its number.
-    fn show_full_diff(&self, cx: &mut gpui::VisualTestContext, rev: u64) {
+    fn show_full_diff(&self, cx: &mut VisualTestContext, rev: u64) {
         self.show_full_diff_with(
             cx,
             rev,
@@ -116,7 +117,7 @@ impl Harness {
 
     fn show_full_diff_with(
         &self,
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         rev: u64,
         area: gitcomet_core::domain::DiffArea,
         removed: usize,
@@ -191,7 +192,7 @@ impl Harness {
 
     /// Scroll the list showing the file's side, and only that one: split
     /// shows it on the right, inline in the one list there is.
-    fn scroll_diff_to(&self, cx: &mut gpui::VisualTestContext, row: usize, past: Pixels) {
+    fn scroll_diff_to(&self, cx: &mut VisualTestContext, row: usize, past: Pixels) {
         let y = self.row_height(cx) * row as f32 + past;
         cx.update(|_window, app| {
             self.renderer.update(app, |pane, cx| {
@@ -207,7 +208,7 @@ impl Harness {
     }
 
     /// Where the list showing the file's side is scrolled to.
-    fn diff_scroll_y(&self, cx: &mut gpui::VisualTestContext) -> Pixels {
+    fn diff_scroll_y(&self, cx: &mut VisualTestContext) -> Pixels {
         cx.update(|_window, app| {
             let pane = self.renderer.read(app);
             assert!(!pane.is_file_editor_active());
@@ -219,7 +220,7 @@ impl Harness {
         })
     }
 
-    fn set_diff_view(&self, cx: &mut gpui::VisualTestContext, mode: DiffViewMode) {
+    fn set_diff_view(&self, cx: &mut VisualTestContext, mode: DiffViewMode) {
         cx.update(|_window, app| {
             self.renderer.update(app, |pane, cx| {
                 pane.diff_view = mode;
@@ -229,7 +230,7 @@ impl Harness {
         self.settle(cx);
     }
 
-    fn scroll_x(&self, cx: &mut gpui::VisualTestContext) -> Pixels {
+    fn scroll_x(&self, cx: &mut VisualTestContext) -> Pixels {
         cx.update(|_window, app| {
             let pane = self.renderer.read(app);
             if pane.is_file_editor_active() {
@@ -245,7 +246,7 @@ impl Harness {
         })
     }
 
-    fn set_preview_x(&self, cx: &mut gpui::VisualTestContext, x: Pixels) {
+    fn set_preview_x(&self, cx: &mut VisualTestContext, x: Pixels) {
         cx.update(|_window, app| {
             self.renderer.update(app, |pane, cx| {
                 let y = uniform_list_offset(&pane.worktree_preview_scroll).y;
@@ -258,7 +259,7 @@ impl Harness {
 
     /// Write the file as `edit` turns its text and tell the preview, as a save
     /// landing does.
-    fn save_landed(&self, cx: &mut gpui::VisualTestContext, edit: impl FnOnce(String) -> String) {
+    fn save_landed(&self, cx: &mut VisualTestContext, edit: impl FnOnce(String) -> String) {
         let file = self.workdir.join("main.rs");
         let text = std::fs::read_to_string(&file).expect("read fixture");
         std::fs::write(&file, edit(text)).expect("write fixture");
@@ -271,7 +272,7 @@ impl Harness {
         self.settle(cx);
     }
 
-    fn set_word_wrap(&self, cx: &mut gpui::VisualTestContext) {
+    fn set_word_wrap(&self, cx: &mut VisualTestContext) {
         cx.update(|_window, app| {
             self.renderer
                 .update(app, |pane, cx| pane.set_diff_word_wrap(true, cx));
@@ -280,7 +281,7 @@ impl Harness {
     }
 
     /// Add `lines` lines to the end of the editor's buffer, unsaved.
-    fn append_lines(&self, cx: &mut gpui::VisualTestContext, lines: usize) {
+    fn append_lines(&self, cx: &mut VisualTestContext, lines: usize) {
         cx.update(|_window, app| {
             self.renderer.update(app, |pane, cx| {
                 pane.file_editor_input.update(cx, |input, cx| {
@@ -292,19 +293,19 @@ impl Harness {
         self.settle(cx);
     }
 
-    fn settle(&self, cx: &mut gpui::VisualTestContext) {
+    fn settle(&self, cx: &mut VisualTestContext) {
         cx.run_until_parked();
         for _ in 0..4 {
             draw_and_drain_test_window(cx);
         }
     }
 
-    fn row_height(&self, cx: &mut gpui::VisualTestContext) -> Pixels {
+    fn row_height(&self, cx: &mut VisualTestContext) -> Pixels {
         cx.update(|_window, app| self.renderer.read(app).file_editor_gutter_row_height)
     }
 
     /// The preview's top line, with `past` pixels of it scrolled away.
-    fn scroll_preview_to(&self, cx: &mut gpui::VisualTestContext, line: usize, past: Pixels) {
+    fn scroll_preview_to(&self, cx: &mut VisualTestContext, line: usize, past: Pixels) {
         let y = self.row_height(cx) * line as f32 + past;
         cx.update(|_window, app| {
             self.renderer.update(app, |pane, cx| {
@@ -319,7 +320,7 @@ impl Harness {
         self.settle(cx);
     }
 
-    fn scroll_editor_to(&self, cx: &mut gpui::VisualTestContext, line: usize, past: Pixels) {
+    fn scroll_editor_to(&self, cx: &mut VisualTestContext, line: usize, past: Pixels) {
         let y = self.row_height(cx) * line as f32 + past;
         cx.update(|_window, app| {
             self.renderer.update(app, |pane, cx| {
@@ -330,7 +331,7 @@ impl Harness {
         self.settle(cx);
     }
 
-    fn preview_scroll_y(&self, cx: &mut gpui::VisualTestContext) -> Pixels {
+    fn preview_scroll_y(&self, cx: &mut VisualTestContext) -> Pixels {
         cx.update(|_window, app| {
             let pane = self.renderer.read(app);
             assert!(!pane.is_file_editor_active());
@@ -345,7 +346,7 @@ impl Harness {
         })
     }
 
-    fn editor_scroll_y(&self, cx: &mut gpui::VisualTestContext) -> Pixels {
+    fn editor_scroll_y(&self, cx: &mut VisualTestContext) -> Pixels {
         cx.update(|_window, app| {
             let pane = self.renderer.read(app);
             assert!(pane.is_file_editor_active());
@@ -355,7 +356,7 @@ impl Harness {
     }
 
     /// Type `text` at the caret, as a keystroke does.
-    fn type_at_caret(&self, cx: &mut gpui::VisualTestContext, text: &str) {
+    fn type_at_caret(&self, cx: &mut VisualTestContext, text: &str) {
         cx.update(|_window, app| {
             self.renderer.update(app, |pane, cx| {
                 pane.file_editor_input.update(cx, |input, cx| {
@@ -367,7 +368,7 @@ impl Harness {
         self.settle(cx);
     }
 
-    fn assert_preview_has(&self, cx: &mut gpui::VisualTestContext, text: &str) {
+    fn assert_preview_has(&self, cx: &mut VisualTestContext, text: &str) {
         cx.update(|_window, app| {
             let pane = self.renderer.read(app);
             assert!(
@@ -377,7 +378,7 @@ impl Harness {
         });
     }
 
-    fn set_caret_line(&self, cx: &mut gpui::VisualTestContext, line: usize) {
+    fn set_caret_line(&self, cx: &mut VisualTestContext, line: usize) {
         cx.update(|_window, app| {
             self.renderer.update(app, |pane, cx| {
                 pane.file_editor_input.update(cx, |input, cx| {
@@ -394,7 +395,7 @@ impl Harness {
     }
 
     /// The line the caret is on.
-    fn caret_line(&self, cx: &mut gpui::VisualTestContext) -> usize {
+    fn caret_line(&self, cx: &mut VisualTestContext) -> usize {
         cx.update(|_window, app| {
             let input = self.renderer.read(app).file_editor_input.read(app);
             let caret = input.cursor_offset();
@@ -596,7 +597,7 @@ async fn the_place_is_a_line_when_word_wrap_is_on(cx: &mut gpui::TestAppContext)
     harness.settle(cx);
     let row = harness.row_height(cx);
     // The row each view starts a line on.
-    let preview_row = |cx: &mut gpui::VisualTestContext, line: usize| {
+    let preview_row = |cx: &mut VisualTestContext, line: usize| {
         cx.update(|_window, app| {
             harness
                 .renderer
@@ -604,7 +605,7 @@ async fn the_place_is_a_line_when_word_wrap_is_on(cx: &mut gpui::TestAppContext)
                 .diff_visual_ix_for_source_visible_ix(line)
         })
     };
-    let editor_row = |cx: &mut gpui::VisualTestContext, line: usize| {
+    let editor_row = |cx: &mut VisualTestContext, line: usize| {
         cx.update(|_window, app| harness.renderer.read(app).file_editor_wrap.line_starts()[line])
     };
     let preview_150 = preview_row(cx, 150);
@@ -677,7 +678,7 @@ async fn leaving_the_editor_returns_the_diff_to_the_same_line(cx: &mut gpui::Tes
 async fn the_collapsed_diff_hands_over_the_line_its_rows_show(cx: &mut gpui::TestAppContext) {
     let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_collapsed", 9724);
     let row = harness.row_height(cx);
-    let collapse = |cx: &mut gpui::VisualTestContext| {
+    let collapse = |cx: &mut VisualTestContext| {
         set_diff_content_mode_for_test(cx, &harness.view, DiffContentMode::Collapsed);
         harness.settle(cx);
         cx.update(|_window, app| {
@@ -944,7 +945,7 @@ async fn the_sideways_scroll_is_kept(cx: &mut gpui::TestAppContext) {
 async fn a_save_landing_forgets_the_old_lines_widths(cx: &mut gpui::TestAppContext) {
     let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_widths", 9722);
     harness.scroll_preview_to(cx, 150, px(0.0));
-    let width = |cx: &mut gpui::VisualTestContext| {
+    let width = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| harness.renderer.read(app).diff_horizontal_content_width())
     };
     let wide = width(cx);
@@ -1107,7 +1108,7 @@ async fn an_unsynced_split_keeps_its_old_side(cx: &mut gpui::TestAppContext) {
     harness.show_full_diff(cx, 1);
     harness.set_diff_view(cx, DiffViewMode::Split);
     set_diff_scroll_sync_for_test(cx, &harness.view, DiffScrollSync::None);
-    let old_side_y = |cx: &mut gpui::VisualTestContext| {
+    let old_side_y = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| uniform_list_offset(&harness.renderer.read(app).diff_scroll).y)
     };
     cx.update(|_window, app| {
@@ -1181,7 +1182,7 @@ async fn edit_from_a_rendered_diagram_opens_at_the_top(cx: &mut gpui::TestAppCon
         format!("flowchart LR\n{}A-->B\n", "%% comment\n".repeat(400)),
     )
     .expect("write fixture");
-    let set_mode = |cx: &mut gpui::VisualTestContext, mode| {
+    let set_mode = |cx: &mut VisualTestContext, mode| {
         cx.update(|_window, app| {
             harness.renderer.update(app, |pane, cx| {
                 pane.rendered_preview_modes

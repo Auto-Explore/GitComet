@@ -1,8 +1,9 @@
 use super::*;
 use gitcomet_core::identity::HistoryRefPreset;
 use gitcomet_state::model::{HiddenRefPrefix, HiddenRefPrefixError};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
-fn settings_window_for(cx: &mut gpui::VisualTestContext) -> gpui::WindowHandle<SettingsWindowView> {
+fn settings_window_for(cx: &mut VisualTestContext) -> gpui::WindowHandle<SettingsWindowView> {
     cx.update(|_, app| open_settings_window(app));
     cx.run_until_parked();
     cx.update(|_, app| {
@@ -13,9 +14,8 @@ fn settings_window_for(cx: &mut gpui::VisualTestContext) -> gpui::WindowHandle<S
     })
 }
 
-fn draw_frames(cx: &mut gpui::VisualTestContext) {
-    let handle = cx.update(|window, _| window.window_handle());
-    let platform_window = cx.test_window(handle);
+fn draw_frames(cx: &mut VisualTestContext) {
+    let platform_window = cx.platform_window();
     for _ in 0..8 {
         if !platform_window.simulate_scheduled_frame() {
             break;
@@ -28,7 +28,7 @@ fn draw_frames(cx: &mut gpui::VisualTestContext) {
 fn a_window_starts_with_the_default_hidden_refs(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (_main, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     wait_for_store(cx, &store, "hidden refs bootstrapped", |state| {
         !state.history_hidden_refs.is_empty()
     });
@@ -58,9 +58,9 @@ fn hidden_ref_settings_reach_the_store_and_rules_apply_only_on_enter(
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (_main, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let settings = settings_window_for(cx);
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings.deref(), cx);
     settings
         .update(&mut settings_cx, |settings, window, cx| {
             settings.select_category(SettingsCategory::GitLog, cx);
@@ -125,7 +125,7 @@ fn hidden_ref_settings_reach_the_store_and_rules_apply_only_on_enter(
 
 #[gpui::test]
 fn an_invalid_custom_ref_prefix_shows_why_and_keeps_the_saved_rules(cx: &mut gpui::TestAppContext) {
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     settings.update(cx, |settings, cx| {
         settings.select_category(SettingsCategory::GitLog, cx);
         settings.toggle_section(SettingsSection::GitLogHiddenRefs, cx);
@@ -155,7 +155,7 @@ fn an_invalid_custom_ref_prefix_shows_why_and_keeps_the_saved_rules(cx: &mut gpu
 
 #[gpui::test]
 fn the_hidden_refs_section_lists_every_preset_when_expanded(cx: &mut gpui::TestAppContext) {
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     settings.update(cx, |settings, cx| {
         settings.select_category(SettingsCategory::GitLog, cx);
     });
@@ -201,7 +201,7 @@ fn hidden_refs_are_discoverable_in_settings_search() {
 
 #[gpui::test]
 fn hidden_ref_rows_explain_what_the_refs_are_and_why_to_hide_them(cx: &mut gpui::TestAppContext) {
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     settings.update(cx, |settings, cx| {
         settings.select_category(SettingsCategory::GitLog, cx);
         settings.toggle_section(SettingsSection::GitLogHiddenRefs, cx);

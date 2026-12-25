@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn restart_cancellation_only_applies_to_application_close_prompts(cx: &mut gpui::TestAppContext) {
@@ -12,7 +13,7 @@ fn restart_cancellation_only_applies_to_application_close_prompts(cx: &mut gpui:
             app,
         );
     });
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     use crate::app::PendingRestart;
     let into = || PendingRestart::Restart {
         executable: Some("/opt/example/example-app".into()),
@@ -170,7 +171,7 @@ fn settings_window_options_request_client_chrome_and_resize_behavior(
 
 #[gpui::test]
 fn settings_window_blur_requires_deliberate_input_focus(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (view, cx) = cx.open_view(SettingsWindowView::new);
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     let input = cx.update(|window, app| {
@@ -215,7 +216,7 @@ fn settings_window_sets_platform_title(cx: &mut gpui::TestAppContext) {
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
 
     assert_eq!(
@@ -245,7 +246,7 @@ fn expanded_diff_content_mode_section_renders_before_scroll_sync_row(
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
     settings_cx.run_until_parked();
@@ -293,7 +294,7 @@ fn expanded_history_columns_section_renders_detail_container(cx: &mut gpui::Test
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
     settings_cx.run_until_parked();
@@ -334,7 +335,7 @@ fn expanded_git_log_default_mode_section_renders_modes_in_order_and_updates_sele
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
     settings_cx.run_until_parked();
@@ -423,7 +424,7 @@ fn expanded_git_log_default_mode_section_renders_before_history_columns_row(
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
     settings_cx.run_until_parked();
@@ -467,7 +468,7 @@ fn settings_window_open_source_licenses_row_switches_content(cx: &mut gpui::Test
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
     settings_cx.run_until_parked();
@@ -577,7 +578,7 @@ fn settings_window_professional_edition_upgrade_row_opens_editions_page(
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
     settings_cx.run_until_parked();
@@ -606,7 +607,7 @@ fn settings_window_professional_edition_upgrade_row_opens_editions_page(
     settings_cx.run_until_parked();
 
     assert_eq!(
-        cx.opened_url(),
+        cx.platform().opened_url(),
         Some(crate::view::editions_url().unwrap().to_string())
     );
 }
@@ -615,7 +616,7 @@ fn settings_window_professional_edition_upgrade_row_opens_editions_page(
 fn short_settings_windows_scroll_the_navigation_without_squeezing_rows(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     let mut row_size = None;
     for (height, scrollable) in [(860., false), (460., true), (860., false)] {
         cx.simulate_resize(size(px(620.), px(height)));
@@ -636,7 +637,7 @@ fn short_settings_windows_scroll_the_navigation_without_squeezing_rows(
 fn settings_content_keeps_its_width_when_sections_start_and_stop_scrolling(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     cx.simulate_resize(size(
         px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX),
         px(SETTINGS_WINDOW_MIN_HEIGHT_PX),
@@ -700,7 +701,7 @@ fn settings_window_root_view_renders_visible_scrollbar(cx: &mut gpui::TestAppCon
         });
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.simulate_resize(size(
         px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX),
@@ -746,7 +747,7 @@ fn settings_window_rows_clamp_under_lilex_at_minimum_width(cx: &mut gpui::TestAp
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
 
     let _ = settings_window.update(&mut settings_cx, |settings, _window, cx| {
@@ -890,7 +891,7 @@ fn settings_window_containers_fill_available_width_when_content_wraps(
         .collect::<Vec<_>>()
         .into();
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
 
     let _ = settings_window.update(&mut settings_cx, |settings, _window, cx| {
@@ -1016,7 +1017,7 @@ fn settings_window_renders_every_category_within_a_bounded_stack() {
                     .expect("settings window should be open")
             });
             let view = window.root(&mut app).unwrap();
-            let cx = &mut gpui::VisualTestContext::from_window(*window.deref(), &app);
+            let cx = &mut VisualTestContext::from_window(*window.deref(), &app);
             for &category in SettingsCategory::ALL {
                 view.update(cx, |view, cx| {
                     view.expanded_section = None;
@@ -1033,7 +1034,7 @@ fn settings_window_renders_every_category_within_a_bounded_stack() {
 }
 
 fn assert_debug_bounds_within(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     outer_selector: &'static str,
     inner_selector: &'static str,
 ) {
@@ -1056,7 +1057,7 @@ fn assert_debug_bounds_within(
 }
 
 fn assert_debug_matching_horizontal_insets(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     outer_selector: &'static str,
     inner_selector: &'static str,
 ) {

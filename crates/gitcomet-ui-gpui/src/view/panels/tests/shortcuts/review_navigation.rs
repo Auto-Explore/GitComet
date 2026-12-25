@@ -1,6 +1,7 @@
 use super::*;
 use crate::view::rows::FileListId;
 use gitcomet_core::text_search::TextSearchOptions;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[path = "review_regressions.rs"]
 mod regressions;
@@ -31,7 +32,7 @@ fn review_repo() -> RepoState {
     repo
 }
 
-fn prepare(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) {
+fn prepare(cx: &mut VisualTestContext, view: &Entity<GitCometView>) {
     apply_state(cx, view, app_state_with_active_repo(review_repo()));
     bind_app_keys_and_global_diff_fallback_for_test(cx);
     cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
@@ -50,7 +51,7 @@ fn prepare(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) {
     draw_and_drain_test_window(cx);
 }
 
-fn files_focused(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) -> bool {
+fn files_focused(cx: &mut VisualTestContext, view: &Entity<GitCometView>) -> bool {
     cx.update(|window, app| {
         view.read(app)
             .details_pane
@@ -60,7 +61,7 @@ fn files_focused(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) 
     })
 }
 
-fn graph_focused(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) -> bool {
+fn graph_focused(cx: &mut VisualTestContext, view: &Entity<GitCometView>) -> bool {
     cx.update(|window, app| {
         view.read(app)
             .main_pane
@@ -73,7 +74,7 @@ fn graph_focused(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) 
 }
 
 fn selected_path(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
 ) -> Option<std::path::PathBuf> {
     cx.update(|_, app| {
@@ -86,19 +87,19 @@ fn selected_path(
     })
 }
 
-fn wait_for_review_file(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>, path: &str) {
+fn wait_for_review_file(cx: &mut VisualTestContext, view: &Entity<GitCometView>, path: &str) {
     wait_until_store_diff_target_path(cx, view, std::path::Path::new(path));
     sync_store_snapshot(cx, view);
 }
 
-fn wait_for_review_diff_to_close(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) {
+fn wait_for_review_diff_to_close(cx: &mut VisualTestContext, view: &Entity<GitCometView>) {
     wait_until(cx, "review diff to close", |cx| {
         selected_path(cx, view).is_none()
     });
     sync_store_snapshot(cx, view);
 }
 
-fn open_file(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>, path: &str) {
+fn open_file(cx: &mut VisualTestContext, view: &Entity<GitCometView>, path: &str) {
     cx.simulate_keystrokes("enter");
     wait_for_review_file(cx, view, path);
     assert!(files_focused(cx, view));
@@ -108,7 +109,7 @@ fn open_file(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>, path
 }
 
 fn close_commit_details(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
     area: Option<DiffArea>,
 ) {
@@ -265,11 +266,7 @@ fn working_copy_repo(staged: &[&str], unstaged: &[&str]) -> RepoState {
     repo
 }
 
-fn focus_status(
-    cx: &mut gpui::VisualTestContext,
-    view: &Entity<GitCometView>,
-    section: StatusSection,
-) {
+fn focus_status(cx: &mut VisualTestContext, view: &Entity<GitCometView>, section: StatusSection) {
     cx.update(|window, app| {
         let focus = view
             .read(app)
@@ -516,7 +513,7 @@ fn review_cycle_focuses_the_mounted_document_canvas(cx: &mut gpui::TestAppContex
 }
 
 fn diff_content(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
     loading: bool,
     empty: bool,
@@ -791,10 +788,7 @@ fn review_tree_and_pane_cycle_respect_focus_and_modals(cx: &mut gpui::TestAppCon
     assert_eq!(cx.update(|window, app| window.focused(app)), focus);
 }
 
-fn review_search_input_focused(
-    cx: &mut gpui::VisualTestContext,
-    view: &Entity<GitCometView>,
-) -> bool {
+fn review_search_input_focused(cx: &mut VisualTestContext, view: &Entity<GitCometView>) -> bool {
     cx.update(|window, app| {
         view.read(app)
             .details_pane
@@ -873,7 +867,7 @@ fn review_file_filter_steps_through_matches_and_honours_options(cx: &mut gpui::T
     wait_for_review_file(cx, &view, "a.rs");
     cx.simulate_keystrokes("secondary-f");
     draw_and_drain_test_window(cx);
-    let shown = |cx: &mut gpui::VisualTestContext| {
+    let shown = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             view.read(app)
                 .details_pane
@@ -887,7 +881,7 @@ fn review_file_filter_steps_through_matches_and_honours_options(cx: &mut gpui::T
     draw_and_drain_test_window(cx);
     assert_eq!(shown(cx), 2, "case-insensitive by default");
 
-    let set_options = |cx: &mut gpui::VisualTestContext, options: TextSearchOptions| {
+    let set_options = |cx: &mut VisualTestContext, options: TextSearchOptions| {
         cx.update(|_, app| {
             view.read(app).details_pane.clone().update(app, |pane, cx| {
                 pane.file_controller(RepoId(9071), FileListId::CommitFiles)
@@ -1024,7 +1018,7 @@ fn comparison_repo() -> RepoState {
     repo
 }
 
-fn range_files_focused(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) -> bool {
+fn range_files_focused(cx: &mut VisualTestContext, view: &Entity<GitCometView>) -> bool {
     cx.update(|window, app| {
         view.read(app)
             .details_pane

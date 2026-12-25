@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 
 #[derive(Clone, Copy, Debug)]
 enum Modal {
@@ -99,8 +100,8 @@ fn arm_hovers(view: &mut GitCometView, cx: &mut gpui::Context<GitCometView>) {
 fn check_modal_hovers(cx: &mut gpui::TestAppContext, modal: Modal, pending: bool) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     store.replace_snapshot_for_test(Arc::new(view_state_with_active_ready_repo(RepoId(1))));
     sync_view_snapshot(cx, &view);
 
@@ -115,7 +116,7 @@ fn check_modal_hovers(cx: &mut gpui::TestAppContext, modal: Modal, pending: bool
         })
     });
     if !pending {
-        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.advance_clock(Duration::from_secs(1));
         test_support::redraw(cx);
         assert!(cx.debug_bounds("commit_message_hover").is_some());
         cx.update(|_, app| {
@@ -150,7 +151,7 @@ fn check_modal_hovers(cx: &mut gpui::TestAppContext, modal: Modal, pending: bool
         // Closing before the original delay expires must not resurrect a card.
         cx.update(|window, app| view.update(app, |view, cx| modal.close(view, window, cx)));
         test_support::redraw(cx);
-        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.advance_clock(Duration::from_secs(1));
         test_support::redraw(cx);
         assert!(
             cx.debug_bounds("commit_message_hover").is_none(),
@@ -170,7 +171,7 @@ fn check_modal_hovers(cx: &mut gpui::TestAppContext, modal: Modal, pending: bool
 
     // Window-level history listeners can still fire behind a modal.
     cx.update(|_, app| view.update(app, arm_hovers));
-    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.advance_clock(Duration::from_secs(1));
     test_support::redraw(cx);
     assert!(
         cx.debug_bounds("commit_message_hover").is_none(),
@@ -186,7 +187,7 @@ fn check_modal_hovers(cx: &mut gpui::TestAppContext, modal: Modal, pending: bool
         )
     });
     cx.update(|window, app| view.update(app, |view, cx| modal.close(view, window, cx)));
-    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.advance_clock(Duration::from_secs(1));
     test_support::redraw(cx);
     assert!(
         cx.debug_bounds("commit_message_hover").is_none(),
@@ -195,7 +196,7 @@ fn check_modal_hovers(cx: &mut gpui::TestAppContext, modal: Modal, pending: bool
 
     // Dismissal must allow fresh hovers after the modal closes.
     cx.update(|_, app| view.update(app, arm_hovers));
-    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.advance_clock(Duration::from_secs(1));
     test_support::redraw(cx);
     assert!(
         cx.debug_bounds("commit_message_hover").is_some(),
@@ -225,7 +226,7 @@ fn modals_take_tab_after_the_window_is_reactivated(cx: &mut gpui::TestAppContext
     for modal in [Modal::Palette, Modal::GoTo, Modal::Documents] {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let store_for_view = store.clone();
-        let (view, cx) = cx.add_window_view(|window, cx| {
+        let (view, cx) = cx.open_view(|window, cx| {
             window.activate_window();
             GitCometView::new(store_for_view, events, None, window, cx)
         });

@@ -1037,7 +1037,7 @@ mod tests {
                 theme.colors.scrollbar.thumb_hover,
                 theme.colors.scrollbar.thumb_pressed,
             ] {
-                assert!(c.alpha >= 0.0 && c.alpha <= 1.0);
+                assert!(c.a >= 0.0 && c.a <= 1.0);
             }
         }
     }

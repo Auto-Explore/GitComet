@@ -199,6 +199,7 @@ pub fn fit_author_initials(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
     use crate::theme::AppTheme;
     use gpui::{Hsla, px};
 
@@ -263,7 +264,7 @@ mod tests {
     ) {
         crate::test_support::use_real_text_backend_with_startup_font(cx);
         cx.update(|app| crate::bundled_fonts::register_after_first_frame(app).unwrap());
-        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        let (_, cx) = cx.open_view(|_, _| gpui::Empty);
         cx.update(|window, app| {
             let font = crate::font_preferences::current_ui_font(app);
             let style = gpui::TextStyle {
@@ -291,7 +292,7 @@ mod tests {
             let missing =
                 fit_author_initials(&"\u{0378}\u{0379}".into(), px(7.5), limit, &style, window);
             assert_eq!(missing.text.as_ref(), "?");
-            assert_ne!(missing.paint_fragments[0].glyphs[0].id, GlyphId(0));
+            assert_ne!(missing.runs[0].glyphs[0].id, GlyphId(0));
         });
     }
 

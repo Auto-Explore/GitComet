@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::VisualTestContext;
 
 #[test]
 fn mask_text_preserves_length_and_newlines() {
@@ -78,7 +79,7 @@ fn final_cr_display_prefix_is_borrowed_without_changing_source_ranges() {
 fn final_cr_without_lf_matches_crlf_selection_geometry(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
     for soft_wrap in [false, true] {
-        let (input, cx) = cx.add_window_view(|_, cx| {
+        let (input, cx) = cx.open_view(|_, cx| {
             TextInput::new(
                 TextInputOptions {
                     multiline: true,
@@ -132,8 +133,7 @@ fn final_cr_without_lf_matches_crlf_selection_geometry(cx: &mut gpui::TestAppCon
                 }
                 let color = input.theme_for_test().colors.editor.selection_background;
                 assert!(
-                    window
-                        .painted_quads()
+                    crate::test_support::painted_quads(window)
                         .iter()
                         .any(|q| q.background == color.into() && q.bounds.size.width.0 > 0.0)
                 );
@@ -174,7 +174,7 @@ fn multiline_crlf_plain_layout_draws_without_painting_carriage_returns(
     cx: &mut gpui::TestAppContext,
 ) {
     let text = "[server]\r\nhost=local-api.internal\r\nport=8181\r\n";
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
@@ -235,7 +235,7 @@ fn copying_mixed_script_text_keeps_its_original_order_and_bytes(
 #[gpui::test]
 fn cr_only_content_has_no_phantom_selection_rows(test_cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(test_cx);
-    let (input, cx) = test_cx.add_window_view(|_, cx| {
+    let (input, cx) = test_cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
@@ -275,8 +275,7 @@ fn cr_only_content_has_no_phantom_selection_rows(test_cx: &mut gpui::TestAppCont
         assert!(last.left() > start.left());
         let color = input.theme_for_test().colors.editor.selection_background;
         assert!(
-            window
-                .painted_quads()
+            crate::test_support::painted_quads(window)
                 .iter()
                 .any(|q| q.background == color.into() && q.bounds.size.width.0 > 0.0)
         );
@@ -289,7 +288,7 @@ fn multiline_crlf_drag_selection_paints_each_row(test_cx: &mut gpui::TestAppCont
     for soft_wrap in [false, true] {
         let text = "alpha\r\nbeta\té🙂 a\rb\r\n\r\ngamma\r\n";
         let end = text.find("gamma").unwrap() + 3;
-        let (input, cx) = test_cx.add_window_view(|_, cx| {
+        let (input, cx) = test_cx.open_view(|_, cx| {
             TextInput::new(
                 TextInputOptions {
                     multiline: true,
@@ -323,7 +322,7 @@ fn multiline_crlf_drag_selection_paints_each_row(test_cx: &mut gpui::TestAppCont
                 assert_eq!(input.text(), text);
                 let color = input.theme_for_test().colors.editor.selection_background;
                 let scale = window.scale_factor();
-                let quads = window.painted_quads();
+                let quads = crate::test_support::painted_quads(window);
                 for offset in [1, text.find("beta").unwrap(), text.find("gamma").unwrap()] {
                     let row = input.hotspot_bounds(&(offset..offset + 1)).unwrap();
                     let y = f32::from(row.center().y) * scale;
@@ -390,7 +389,7 @@ impl Render for ScrolledPlainInputView {
 
 #[gpui::test]
 fn mouse_drag_resolves_its_press_after_an_invalidated_layout(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
@@ -481,7 +480,7 @@ fn plain_multiline_layout_shapes_only_the_viewport_of_a_large_document(
         .map(|ix| format!("fn line_{ix:05}(value: usize) -> usize {{ value + {ix} }}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let (view, cx) = cx.add_window_view(ScrolledPlainInputView::new);
+    let (view, cx) = cx.open_view(ScrolledPlainInputView::new);
     let input = cx.update(|_window, app| view.read(app).input.clone());
 
     cx.update(|window, app| {
@@ -581,7 +580,7 @@ fn line_display_columns_expands_tabs_to_tab_stops() {
 
 #[gpui::test]
 fn content_width_cache_updates_only_edited_lines(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
@@ -619,7 +618,7 @@ fn content_width_cache_updates_only_edited_lines(cx: &mut gpui::TestAppContext) 
 fn maintaining_the_content_width_cache_does_not_flatten_the_document(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
@@ -659,7 +658,7 @@ fn maintaining_the_content_width_cache_does_not_flatten_the_document(
 
 #[gpui::test]
 fn content_width_cache_tracks_line_splits_joins_and_undo(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
@@ -799,7 +798,7 @@ fn text_input_hotspot_ranges() -> Vec<Range<usize>> {
 
 #[gpui::test]
 fn hotspot_hit_test_finds_range_at_pointer_position(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 read_only: true,
@@ -828,7 +827,7 @@ fn hotspot_hit_test_finds_range_at_pointer_position(cx: &mut gpui::TestAppContex
 
 #[gpui::test]
 fn hotspot_hit_test_includes_right_side_of_final_glyph(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 read_only: true,
@@ -882,7 +881,7 @@ fn hotspot_hit_test_includes_right_side_of_final_glyph(cx: &mut gpui::TestAppCon
 
 #[gpui::test]
 fn hotspot_hit_test_returns_none_outside_bounds(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 read_only: true,
@@ -915,7 +914,7 @@ fn hotspot_hit_test_returns_none_outside_bounds(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn hotspot_hit_test_ignores_trailing_blank_space_after_link(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 read_only: true,
@@ -956,7 +955,7 @@ fn hotspot_hit_test_ignores_trailing_blank_space_after_link(cx: &mut gpui::TestA
 
 #[gpui::test]
 fn hotspot_bounds_match_range_extent(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 read_only: true,
@@ -987,7 +986,7 @@ fn hotspot_bounds_match_range_extent(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn hotspot_bounds_report_only_the_first_line_of_a_range_that_wraps(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
@@ -1037,7 +1036,7 @@ fn truncated_line_hit_testing_snaps_ellipsis_to_hidden_range_boundaries(
     cx: &mut gpui::TestAppContext,
 ) {
     let text: SharedString = "0123456789abcdef0123456789abcdef".into();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let line = shape_truncated_line_cached(
@@ -1080,7 +1079,7 @@ fn focused_truncated_line_hit_testing_snaps_both_ellipsis_segments_to_hidden_bou
 ) {
     let text: SharedString = "prefix-aaaaaaaaaa-suffix".into();
     let focus = 7..17;
-    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
 
     cx.update(|window, app| {
         let style = window.text_style();
@@ -1155,7 +1154,7 @@ fn focused_truncated_line_hit_testing_snaps_both_ellipsis_segments_to_hidden_bou
 
 #[gpui::test]
 fn replace_utf8_range_clears_shaped_row_caches(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
@@ -1207,7 +1206,7 @@ fn drawing_a_plain_multiline_frame_does_not_materialize_the_document(
         .map(|ix| format!("fn line_{ix:05}(value: usize) -> usize {{ value + {ix} }}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let (view, cx) = cx.add_window_view(ScrolledPlainInputView::new);
+    let (view, cx) = cx.open_view(ScrolledPlainInputView::new);
     let input = cx.update(|_window, app| view.read(app).input.clone());
 
     cx.update(|window, app| {
@@ -1317,7 +1316,7 @@ fn windowed_and_whole_row_text_agree_including_an_unterminated_final_row() {
 
 #[gpui::test]
 fn inputs_restyle_when_their_window_theme_changes(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 placeholder: "theme".into(),
@@ -1328,7 +1327,10 @@ fn inputs_restyle_when_their_window_theme_changes(cx: &mut gpui::TestAppContext)
     });
     let window_id = cx.update(|window, _| window.window_handle().window_id());
     for theme in [AppTheme::gitcomet_light(), AppTheme::gitcomet_dark()] {
-        cx.update(|_, app| crate::theme::set_window_theme(app, window_id, theme));
+        cx.update(|window, app| {
+            crate::current_window::enter(window, app);
+            crate::theme::set_window_theme(app, window_id, theme);
+        });
         crate::test_support::refresh_and_draw(cx);
         let color = cx.update(|_, app| input.read(app).debug_text_color());
         assert_eq!(color, TextInputStyle::from_theme(theme).text);
@@ -1345,7 +1347,7 @@ fn selection_capacity_painted(
 ) -> (usize, usize) {
     use crate::text_input::element::take_selection_quad_capacity_for_tests;
 
-    let (input, cx) = cx.add_window_view(|_, cx| TextInput::new(options, cx));
+    let (input, cx) = cx.open_view(|_, cx| TextInput::new(options, cx));
     cx.update(|_, app| {
         input.update(app, |input, cx| {
             input.set_text(text, cx);
@@ -1404,7 +1406,7 @@ fn caret_frame_reserves_no_selection_quads_in_a_truncated_line(cx: &mut gpui::Te
 
 #[gpui::test]
 fn a_new_placeholder_is_drawn_in_place_of_the_old(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 placeholder: "Ask the agent".into(),
@@ -1415,7 +1417,7 @@ fn a_new_placeholder_is_drawn_in_place_of_the_old(cx: &mut gpui::TestAppContext)
             cx,
         )
     });
-    let drawn = |cx: &mut gpui::VisualTestContext| {
+    let drawn = |cx: &mut VisualTestContext| {
         crate::test_support::refresh_and_draw(cx);
         cx.update(|_, app| match input.read(app).layout.last.as_ref() {
             Some(TextInputLayout::Wrapped { lines, .. }) => lines[0].text.to_string(),
@@ -1445,7 +1447,7 @@ fn editor_font_input_shapes_in_the_editor_family(cx: &mut gpui::TestAppContext) 
     crate::test_support::redraw(cx);
     let editor_family =
         cx.update(|_, app| crate::font_preferences::current_editor_font_family(app));
-    let shaped_family = |cx: &mut gpui::VisualTestContext| {
+    let shaped_family = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             input
                 .read(app)
@@ -1469,7 +1471,7 @@ fn monospace_input_shapes_in_the_editor_family_at_the_ui_size(cx: &mut gpui::Tes
     crate::test_support::redraw(cx);
     let editor_family =
         cx.update(|_, app| crate::font_preferences::current_editor_font_family(app));
-    let shaped = |cx: &mut gpui::VisualTestContext| {
+    let shaped = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let (font, size) = input.read(app).layout.shape_font.clone().unwrap();
             (font.family.to_string(), size)
@@ -1501,11 +1503,10 @@ fn a_guide_column_paints_a_line_at_that_column(test_cx: &mut gpui::TestAppContex
         })
     });
     crate::test_support::redraw(cx);
-    let guide_quads = |cx: &mut gpui::VisualTestContext| {
+    let guide_quads = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             let color = input.read(app).style.guide;
-            window
-                .painted_quads()
+            crate::test_support::painted_quads(window)
                 .into_iter()
                 .filter(|quad| quad.background == color.into())
                 .map(|quad| quad.bounds)

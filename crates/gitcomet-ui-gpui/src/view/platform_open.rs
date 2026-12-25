@@ -725,6 +725,7 @@ mod launch_validation_tests {
 #[cfg(test)]
 mod spawn_launch_tests {
     use super::spawn_launch;
+    use gitcomet_ui_kit::test_support::TestWindows as _;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -754,7 +755,7 @@ mod spawn_launch_tests {
     #[gpui::test]
     fn spawn_launch_defers_the_launch_out_of_the_calling_handler(cx: &mut gpui::TestAppContext) {
         let launched = Arc::new(AtomicBool::new(false));
-        let (view, cx) = cx.add_window_view(|_window, _cx| LaunchProbe {
+        let (view, cx) = cx.open_view(|_window, _cx| LaunchProbe {
             on_result_ran: false,
         });
 

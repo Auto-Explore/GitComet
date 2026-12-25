@@ -1,5 +1,6 @@
 use super::*;
-use gpui::{Bounds, Context, Pixels, TestAppContext, VisualTestContext};
+use crate::test_support::{TestWindows as _, VisualTestContext};
+use gpui::{Bounds, Context, Pixels, TestAppContext};
 
 const LONG_TEXT: &str = "Pull is unavailable while a rebase is in progress: finish or abort the rebase first, then pull the latest changes from the upstream branch.";
 
@@ -57,7 +58,7 @@ fn bubble(cx: &mut VisualTestContext, target: &'static str) -> Bounds<Pixels> {
 #[gpui::test]
 fn tooltips_grow_to_their_text_and_wrap_only_at_the_max_width(cx: &mut TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
-    let (_, cx) = cx.add_window_view(|_, _| Tooltips);
+    let (_, cx) = cx.open_view(|_, _| Tooltips);
     cx.simulate_resize(gpui::size(px(1200.0), px(600.0)));
 
     let word = bubble(cx, "word");
@@ -79,7 +80,7 @@ fn tooltips_grow_to_their_text_and_wrap_only_at_the_max_width(cx: &mut TestAppCo
 
 #[gpui::test]
 fn an_anchored_tooltip_clears_a_control_at_the_top_of_the_window(cx: &mut TestAppContext) {
-    let (_, cx) = cx.add_window_view(|_, _| Tooltips);
+    let (_, cx) = cx.open_view(|_, _| Tooltips);
     let bubble = bubble(cx, "anchored");
     let control = cx.debug_bounds("anchored").unwrap();
     assert_eq!(bubble.right(), control.right());
@@ -104,7 +105,7 @@ impl Render for MovingOwner {
 fn an_open_card_follows_its_control_and_leaves_once_it_moves_off_the_pointer(
     cx: &mut TestAppContext,
 ) {
-    let (view, cx) = cx.add_window_view(|_, _| MovingOwner(0.0));
+    let (view, cx) = cx.open_view(|_, _| MovingOwner(0.0));
     let opened = bubble(cx, "moving");
     let mut move_owner = |by: f32| {
         cx.update(|_, app| {

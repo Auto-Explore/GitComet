@@ -236,6 +236,7 @@ pub fn install_reset(window: &mut Window) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
 
     fn owner_for(window_id: WindowId, cx: &App) -> Option<u64> {
         cx.try_global::<TextSelectionOwners>()
@@ -244,7 +245,7 @@ mod tests {
 
     #[gpui::test]
     fn adopting_mints_a_fresh_token_and_stales_the_previous_owner(cx: &mut gpui::TestAppContext) {
-        let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+        let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
         cx.update(|window, app| {
             let mut first = SelectionOwnerToken::default();
             assert!(first.is_stale(app), "a default token never owns anything");
@@ -307,7 +308,7 @@ mod tests {
 
     #[gpui::test]
     fn a_press_nobody_adopts_drops_the_selection(cx: &mut gpui::TestAppContext) {
-        let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+        let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
         let token = cx.update(|window, app| {
             let mut owner = SelectionOwnerToken::default();
             owner.adopt(window, app);
@@ -326,7 +327,7 @@ mod tests {
 
     #[gpui::test]
     fn preserving_a_press_keeps_the_selection(cx: &mut gpui::TestAppContext) {
-        let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+        let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
         let token = cx.update(|window, app| {
             let mut owner = SelectionOwnerToken::default();
             owner.adopt(window, app);
@@ -345,7 +346,7 @@ mod tests {
 
     #[gpui::test]
     fn adopting_during_a_press_survives_that_press(cx: &mut gpui::TestAppContext) {
-        let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+        let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
         let token = cx.update(|window, app| {
             let mut previous = SelectionOwnerToken::default();
             previous.adopt(window, app);
@@ -366,7 +367,7 @@ mod tests {
 
     #[gpui::test]
     fn re_adopting_with_no_press_in_flight_is_a_no_op(cx: &mut gpui::TestAppContext) {
-        let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+        let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
         cx.update(|window, app| {
             let mut owner = SelectionOwnerToken::default();
             owner.adopt(window, app);
@@ -384,7 +385,7 @@ mod tests {
 
     #[gpui::test]
     fn re_adopting_during_a_press_still_survives_it(cx: &mut gpui::TestAppContext) {
-        let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+        let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
         let token = cx.update(|window, app| {
             let mut owner = SelectionOwnerToken::default();
             owner.adopt(window, app);
@@ -404,7 +405,7 @@ mod tests {
 
     #[gpui::test]
     fn a_press_with_nothing_at_stake_writes_no_global(cx: &mut gpui::TestAppContext) {
-        let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+        let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
         cx.update(|window, app| {
             release_for_press(window, app);
             assert!(
@@ -416,7 +417,7 @@ mod tests {
 
     #[gpui::test]
     fn a_stray_preserve_cannot_resurrect_a_dropped_owner(cx: &mut gpui::TestAppContext) {
-        let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+        let (_view, cx) = cx.open_view(|_window, _cx| gpui::Empty);
         let (token, window_id) = cx.update(|window, app| {
             let mut owner = SelectionOwnerToken::default();
             owner.adopt(window, app);

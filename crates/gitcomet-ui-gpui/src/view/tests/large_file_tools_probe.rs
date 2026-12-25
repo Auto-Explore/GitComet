@@ -5,6 +5,7 @@ use crate::view::large_file_tools_probe::{
 };
 use crate::view::preference_change::PreferenceChange;
 use gitcomet_core::large_file_tools::{LargeFileToolsState, ToolAvailability};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn runtime(name: &str) -> GitRuntimeState {
     GitRuntimeState {
@@ -26,7 +27,7 @@ fn tools(version: &str) -> LargeFileToolsState {
 
 fn unpresented_fixture(
     cx: &mut gpui::TestAppContext,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.dispatch(Msg::SetGitRuntimeState(runtime("A")));
     // A repository keeps these request-lifecycle fixtures eligible for automatic
@@ -47,13 +48,13 @@ fn unpresented_fixture(
     (view, cx)
 }
 
-fn next_frame(cx: &mut gpui::VisualTestContext) {
+fn next_frame(cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
-        window.simulate_next_frame(cx);
+        window.run_next_frame_callbacks(cx);
     });
 }
 
-fn fixture(cx: &mut gpui::TestAppContext) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+fn fixture(cx: &mut gpui::TestAppContext) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (view, cx) = unpresented_fixture(cx);
     next_frame(cx);
     next_frame(cx);
@@ -63,7 +64,7 @@ fn fixture(cx: &mut gpui::TestAppContext) -> (Entity<GitCometView>, &mut gpui::V
 
 fn requests(
     view: &Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Vec<LargeFileToolsProbeRequest> {
     cx.update(|_, app| {
         view.read(app)
@@ -77,7 +78,7 @@ fn requests(
 
 fn change_runtime(
     view: &Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     runtime: GitRuntimeState,
 ) {
     cx.update(|window, app| {
@@ -91,7 +92,7 @@ fn change_runtime(
     });
 }
 
-fn publish_store(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+fn publish_store(view: &Entity<GitCometView>, cx: &mut VisualTestContext) {
     test_support::drain_store_worker(view, cx);
     view.update(cx, |view, cx| {
         view.apply_state_snapshot(view.store.snapshot(), cx);
@@ -100,7 +101,7 @@ fn publish_store(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) 
 
 fn accept_settings_tools(
     view: &Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     tools: LargeFileToolsState,
 ) {
     cx.update(|window, app| {
@@ -124,10 +125,7 @@ fn accept_settings_tools(
     });
 }
 
-fn stored_tools(
-    view: &Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-) -> LargeFileToolsState {
+fn stored_tools(view: &Entity<GitCometView>, cx: &mut VisualTestContext) -> LargeFileToolsState {
     test_support::drain_store_worker(view, cx);
     cx.update(|_, app| view.read(app).store.snapshot().large_file_tools.clone())
 }
@@ -138,15 +136,14 @@ fn large_file_probe_waits_for_initial_platform_frame_without_another_snapshot(
 ) {
     let (view, cx) = unpresented_fixture(cx);
     publish_store(&view, cx);
-    let handle = cx.update(|window, _| window.window_handle());
-    let platform_window = cx.cx.test_window(handle);
-    assert_eq!(platform_window.presents(), 0);
+    let platform_window = cx.platform_window();
+    assert_eq!(platform_window.draw_count(), 0);
     assert!(requests(&view, cx).is_empty());
     platform_window.simulate_frame_request(gpui::RequestFrameOptions {
         require_presentation: true,
         ..Default::default()
     });
-    assert_eq!(platform_window.presents(), 1);
+    assert_eq!(platform_window.draw_count(), 1);
     assert!(
         requests(&view, cx).is_empty(),
         "the first callback runs before the platform presents"
@@ -323,7 +320,7 @@ fn large_file_probe_window_close_cancels_even_while_view_is_retained(
         "closed window still owns a running probe"
     );
     // A retained view and an already queued snapshot must not restart discovery.
-    cx.cx.update(|app| {
+    cx.update_app(|app| {
         view.update(app, |view, cx| {
             view.complete_large_file_tools_probe(&request, tools("closed window completion"));
             view.apply_state_snapshot(view.state.clone(), cx);
@@ -363,8 +360,8 @@ fn large_file_probe_drop_cancels_the_owned_request(cx: &mut gpui::TestAppContext
         .unwrap();
     let window = cx.add_window(|window, cx| GitCometView::new(store, events, None, window, cx));
     cx.update_window(window.into(), |_, window, cx| {
-        window.simulate_next_frame(cx);
-        window.simulate_next_frame(cx);
+        window.run_next_frame_callbacks(cx);
+        window.run_next_frame_callbacks(cx);
     })
     .unwrap();
     let (request, weak) = window

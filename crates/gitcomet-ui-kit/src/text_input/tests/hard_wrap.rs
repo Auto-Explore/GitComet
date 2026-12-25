@@ -1,8 +1,9 @@
 use super::*;
+use crate::test_support::VisualTestContext;
 fn wrapping_input(
     cx: &mut gpui::TestAppContext,
     column: usize,
-) -> (Entity<TextInput>, &mut gpui::VisualTestContext) {
+) -> (Entity<TextInput>, &mut VisualTestContext) {
     let (input, cx) = multiline_input(cx);
     cx.update(|_, app| {
         input.update(app, |input, cx| {

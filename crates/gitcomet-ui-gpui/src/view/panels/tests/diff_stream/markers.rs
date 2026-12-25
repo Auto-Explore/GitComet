@@ -1,6 +1,7 @@
 use super::*;
 use gitcomet_core::domain::{Diff, FileDiffText};
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
+use gpui::{Entity, TestAppContext};
 
 mod drag;
 mod loading;
@@ -90,13 +91,17 @@ fn one_sided_sections_get_a_background_only_in_mixed_lists(cx: &mut TestAppConte
             } else {
                 colors.removed.foreground
             };
-            color.alpha = 0.3;
-            assert!(window.painted_quads().iter().any(|quad| {
-                quad.background == color.into()
-                    && quad.bounds.size.width.0 == 12. * scale
-                    && quad.bounds.left().0 >= f32::from(bar.left()) * scale
-                    && quad.bounds.size.height.0 > 2. * scale
-            }));
+            color.a = 0.3;
+            assert!(
+                gitcomet_ui_kit::test_support::painted_quads(window)
+                    .iter()
+                    .any(|quad| {
+                        quad.background == color.into()
+                            && quad.bounds.size.width.0 == 12. * scale
+                            && quad.bounds.left().0 >= f32::from(bar.left()) * scale
+                            && quad.bounds.size.height.0 > 2. * scale
+                    })
+            );
         });
         assert!(painted_markers(cx).is_empty());
     }
@@ -635,8 +640,7 @@ fn an_offscreen_markdown_neighbor_reflows_with_the_pane_and_split_divider(cx: &m
 fn rendered_markdown_markers_follow_the_drawn_block_in_a_later_section(cx: &mut TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = cx.open_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let path = "notes.md";
     apply_state(
         cx,
@@ -767,7 +771,7 @@ pub(super) fn changed_files<'a>(
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.disable_repo_monitors_for_test();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut state = (*previews::counted_stream(paths, FileStatusKind::Modified, 1)).clone();
     state.repos[0].spec = repo.spec().clone();
     cx.update(|_, app| {
@@ -920,8 +924,7 @@ fn detecting_an_image_removes_the_map_even_when_the_section_height_is_unchanged(
     cx: &mut TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = cx.open_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let path = "first";
     apply_state(
         cx,

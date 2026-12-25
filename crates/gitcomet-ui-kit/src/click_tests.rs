@@ -1,9 +1,10 @@
 use super::{canvas_target, on_canvas_click, on_click};
 use crate::test_support::refresh_and_draw;
+use crate::test_support::{TestWindows as _, VisualTestContext};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, ElementId, Entity, HitboxBehavior, Modifiers, MouseButton, Render,
-    TestAppContext, VisualTestContext, Window, canvas, div, point, px,
+    TestAppContext, Window, canvas, div, point, px,
 };
 
 #[test]
@@ -108,7 +109,7 @@ fn fixture(
     button: MouseButton,
     window_reset: bool,
 ) -> (Entity<PointerFixture>, &mut VisualTestContext) {
-    let (view, cx) = cx.add_window_view(|_, _| PointerFixture {
+    let (view, cx) = cx.open_view(|_, _| PointerFixture {
         targets,
         button,
         window_reset,

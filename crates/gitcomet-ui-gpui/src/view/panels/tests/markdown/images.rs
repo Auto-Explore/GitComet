@@ -1,6 +1,7 @@
 //! Pictures and the remote-image policy: loading, sizing, approval, copy.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn markdown_preview_draws_an_inline_picture_beside_its_heading(cx: &mut gpui::TestAppContext) {
@@ -700,7 +701,7 @@ fn an_svg_root_background_is_painted_under_the_picture(cx: &mut gpui::TestAppCon
 }
 
 fn diff_scroll_offset_y(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
 ) -> Pixels {
     cx.update(|_window, app| {
@@ -958,7 +959,7 @@ fn an_aligned_html_picture_moves_across_the_document(cx: &mut gpui::TestAppConte
             fixture.row_ix("Body.")
         )))
         .expect("the paragraph's row spans the column");
-    let picture = |cx: &mut gpui::VisualTestContext, row_ix: usize| {
+    let picture = |cx: &mut VisualTestContext, row_ix: usize| {
         cx.debug_bounds(leaked_selector(format!(
             "markdown_preview_block_image_{row_ix}"
         )))
@@ -1007,7 +1008,7 @@ fn centred_text_beside_a_logo_wraps_inside_the_pane(cx: &mut gpui::TestAppContex
     .expect("write the picture the document points at");
     draw_frames(cx, 3);
 
-    let bounds = |cx: &mut gpui::VisualTestContext, selector: String| {
+    let bounds = |cx: &mut VisualTestContext, selector: String| {
         cx.debug_bounds(leaked_selector(selector.clone()))
             .unwrap_or_else(|| panic!("{selector} is drawn"))
     };
@@ -1149,7 +1150,7 @@ fn a_centred_row_of_badges_is_centred_exactly(cx: &mut gpui::TestAppContext) {
 /// return the fixture and the column a full-width paragraph spans. `source`
 /// must start with a `Body.` paragraph.
 fn open_with_pictures(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: u64,
     name: &str,
@@ -1181,7 +1182,7 @@ fn open_with_pictures(
 }
 
 fn inline_pictures(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     fixture: &RenderedPreviewFixture,
 ) -> Vec<Bounds<Pixels>> {
     fixture

@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::VisualTestContext;
 
 struct ScrollableField {
     input: Entity<TextInput>,
@@ -13,11 +14,9 @@ impl Render for ScrollableField {
     }
 }
 
-fn fixture(
-    cx: &mut gpui::TestAppContext,
-) -> (Entity<ScrollableField>, &mut gpui::VisualTestContext) {
+fn fixture(cx: &mut gpui::TestAppContext) -> (Entity<ScrollableField>, &mut VisualTestContext) {
     crate::test_support::use_real_text_backend(cx);
-    cx.add_window_view(|window, cx| {
+    cx.open_view(|window, cx| {
         window.activate_window();
         let scroll = ScrollHandle::new();
         let input = cx.new(|cx| {
@@ -37,7 +36,7 @@ fn fixture(
     })
 }
 
-fn settle(cx: &mut gpui::VisualTestContext) {
+fn settle(cx: &mut VisualTestContext) {
     for _ in 0..4 {
         crate::test_support::refresh_and_draw(cx);
     }
@@ -85,13 +84,17 @@ fn internal_scrolling_keeps_the_border_full_width_and_wrapping_stable(
             );
             let scale = window.scale_factor();
             assert!(
-                window.painted_quads().iter().any(|quad| {
-                    quad.border_color == input.style.focus_border.into()
-                        && (quad.bounds.size.width.0 - f32::from(field.size.width) * scale).abs()
-                            < 1.0
-                        && (quad.bounds.size.height.0 - f32::from(field.size.height) * scale).abs()
-                            < 1.0
-                }),
+                crate::test_support::painted_quads(window)
+                    .iter()
+                    .any(|quad| {
+                        quad.border_color == input.style.focus_border.into()
+                            && (quad.bounds.size.width.0 - f32::from(field.size.width) * scale)
+                                .abs()
+                                < 1.0
+                            && (quad.bounds.size.height.0 - f32::from(field.size.height) * scale)
+                                .abs()
+                                < 1.0
+                    }),
                 "the focus outline must enclose the whole field, including the scrollbar"
             );
         });
@@ -142,7 +145,7 @@ fn line_top_below_viewport(
     input: &Entity<TextInput>,
     scroll: &ScrollHandle,
     line: usize,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Pixels {
     cx.update(|_, app| {
         let input = input.read(app);
@@ -173,11 +176,7 @@ fn tall_text() -> String {
 fn tall_fixture(
     cx: &mut gpui::TestAppContext,
     soft_wrap: bool,
-) -> (
-    Entity<TextInput>,
-    ScrollHandle,
-    &mut gpui::VisualTestContext,
-) {
+) -> (Entity<TextInput>, ScrollHandle, &mut VisualTestContext) {
     let (view, cx) = fixture(cx);
     let (input, scroll) = cx.update(|_, app| {
         let view = view.read(app);
@@ -275,7 +274,7 @@ fn replacing_the_text_drops_a_top_reveal(cx: &mut gpui::TestAppContext) {
     assert_eq!(scroll.offset().y, px(0.0));
 }
 
-fn caret_line(input: &Entity<TextInput>, cx: &mut gpui::VisualTestContext) -> usize {
+fn caret_line(input: &Entity<TextInput>, cx: &mut VisualTestContext) -> usize {
     cx.update(|_, app| {
         let input = input.read(app);
         input.text()[..input.cursor_offset()].matches('\n').count()
@@ -442,7 +441,7 @@ fn a_top_reveal_is_asked_again_when_a_wrap_estimate_lands(cx: &mut gpui::TestApp
         line_count: 201,
         wrap_columns: 20,
     };
-    let finish_job = |cx: &mut gpui::VisualTestContext| {
+    let finish_job = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             input.update(app, |input, cx| {
                 assert_eq!(input.wrap.row_counts.len(), job.line_count);

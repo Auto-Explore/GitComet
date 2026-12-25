@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn repo_tabs_can_drag_reorder_by_right_half(cx: &mut gpui::TestAppContext) {
@@ -327,7 +328,7 @@ fn repo_tab_strip_plus_button_opens_add_repo_menu(cx: &mut gpui::TestAppContext)
     }
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         crate::view::GitCometView::new(store_for_view, events, None, window, cx)
     });
     seed_worktree_repo(
@@ -637,7 +638,7 @@ fn the_title_bar_and_repository_tabs_hold_their_size_at_every_ui_scale(
     // Width matters as much as height here: the scale parameter this change
     // dropped from `Tab::natural_width` governs the strip's widths.
     fn box_of(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         selector: &'static str,
         at: u32,
     ) -> gpui::Size<gpui::Pixels> {
@@ -731,7 +732,7 @@ fn repository_tabs_shrink_long_names_before_short_names(cx: &mut gpui::TestAppCo
     );
     sync_view_for_tests(cx, &view);
 
-    let tab_widths = |cx: &mut gpui::VisualTestContext| {
+    let tab_widths = |cx: &mut VisualTestContext| {
         repo_ids
             .iter()
             .map(|repo_id| {
@@ -1119,7 +1120,7 @@ fn wait_for_repo_order(store: &AppStore, expected: &[RepoId]) {
 }
 
 fn resize_repo_tab_strip_to(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<crate::view::GitCometView>,
     target_width: Pixels,
 ) {
@@ -1139,7 +1140,7 @@ fn resize_repo_tab_strip_to(
     }
 }
 
-fn scroll_over(cx: &mut gpui::VisualTestContext, position: gpui::Point<Pixels>, delta_y: Pixels) {
+fn scroll_over(cx: &mut VisualTestContext, position: gpui::Point<Pixels>, delta_y: Pixels) {
     cx.simulate_mouse_move(position, None, Modifiers::default());
     cx.simulate_event(ScrollEvent {
         position,

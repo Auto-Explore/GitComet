@@ -1,10 +1,11 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn automatic_fetch_blur_repaints_validation_without_another_input_event(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     settings.update(cx, |settings, cx| {
         settings.select_category(SettingsCategory::Remotes, cx);
         settings.auto_fetch_interval_input.update(cx, |input, cx| {
@@ -20,8 +21,7 @@ fn automatic_fetch_blur_repaints_validation_without_another_input_event(
         );
     });
     cx.run_until_parked();
-    let handle = cx.update(|window, _| window.window_handle());
-    let platform_window = cx.test_window(handle);
+    let platform_window = cx.platform_window();
     for _ in 0..8 {
         if !platform_window.simulate_scheduled_frame() {
             break;
@@ -78,7 +78,7 @@ fn automatic_fetch_interval_commits_on_enter_or_blur_and_rejects_invalid_values(
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("settings window")
     });
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings.deref(), cx);
     settings
         .update(&mut settings_cx, |settings, window, cx| {
             settings.select_category(SettingsCategory::Remotes, cx);
@@ -166,7 +166,7 @@ fn automatic_fetch_preferences_reach_every_window_and_preserve_pruning(
     cx: &mut gpui::TestAppContext,
 ) {
     let (first_store, first_events) = AppStore::new_test(Arc::new(TestBackend));
-    let (_, first_cx) = cx.add_window_view(|window, cx| {
+    let (_, first_cx) = cx.open_view(|window, cx| {
         GitCometView::new(first_store.clone(), first_events, None, window, cx)
     });
     first_cx.update(|_, app| open_settings_window(app));
@@ -178,10 +178,10 @@ fn automatic_fetch_preferences_reach_every_window_and_preserve_pruning(
             .expect("settings window")
     });
     let (second_store, second_events) = AppStore::new_test(Arc::new(TestBackend));
-    let (_, second_cx) = cx.add_window_view(|window, cx| {
+    let (_, second_cx) = cx.open_view(|window, cx| {
         GitCometView::new(second_store.clone(), second_events, None, window, cx)
     });
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings.deref(), second_cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings.deref(), second_cx);
     settings
         .update(&mut settings_cx, |settings, _, cx| {
             settings.set_prune_deleted_remote_branches_on_fetch(false, cx);
@@ -241,13 +241,12 @@ fn automatic_fetch_is_discoverable_in_settings_search() {
 fn remotes_settings_explain_the_schedule_and_how_it_limits_remote_load(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
     settings.update(cx, |settings, cx| {
         settings.select_category(SettingsCategory::Remotes, cx);
     });
     cx.run_until_parked();
-    let handle = cx.update(|window, _| window.window_handle());
-    let platform_window = cx.test_window(handle);
+    let platform_window = cx.platform_window();
     for _ in 0..8 {
         if !platform_window.simulate_scheduled_frame() {
             break;
@@ -269,10 +268,9 @@ fn remotes_settings_explain_the_schedule_and_how_it_limits_remote_load(
 fn tag_fetching_is_a_remotes_setting_independent_of_history_tags(cx: &mut gpui::TestAppContext) {
     assert!(SettingsCategory::Remotes.matches_query("fetch tags"));
     assert!(!SettingsCategory::Tags.matches_query("fetch tags"));
-    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
-    let draw = |cx: &mut gpui::VisualTestContext| {
-        let handle = cx.update(|window, _| window.window_handle());
-        let platform_window = cx.test_window(handle);
+    let (settings, cx) = cx.open_view(SettingsWindowView::new);
+    let draw = |cx: &mut VisualTestContext| {
+        let platform_window = cx.platform_window();
         cx.run_until_parked();
         for _ in 0..8 {
             if !platform_window.simulate_scheduled_frame() {

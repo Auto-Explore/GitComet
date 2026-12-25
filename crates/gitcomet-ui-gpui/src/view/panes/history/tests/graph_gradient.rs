@@ -1,5 +1,6 @@
 use super::*;
 use gitcomet_core::domain::{FileStatus, FileStatusKind, RepoStatus};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[derive(Debug, PartialEq)]
 struct GraphQuad {
@@ -15,7 +16,7 @@ struct GraphPaint {
     fade_opacities: Vec<f32>,
 }
 
-fn graph_paint(cx: &mut gpui::VisualTestContext, area: Bounds<Pixels>) -> GraphPaint {
+fn graph_paint(cx: &mut VisualTestContext, area: Bounds<Pixels>) -> GraphPaint {
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -24,7 +25,7 @@ fn graph_paint(cx: &mut gpui::VisualTestContext, area: Bounds<Pixels>) -> GraphP
             quads: Vec::new(),
             fade_opacities: Vec::new(),
         };
-        for quad in window.painted_quads() {
+        for quad in gitcomet_ui_kit::test_support::painted_quads(window) {
             let center = quad.bounds.center();
             let center = point(px(center.x.0 / scale), px(center.y.0 / scale));
             if !area.contains(&center) {
@@ -79,7 +80,7 @@ fn assert_scroll_hover_clears(cx: &mut gpui::TestAppContext, worktree: bool) {
     let at = point(header.center().x, row.center().y);
     let _guard = crate::view::enable_stable_cached_views_for_test();
     cx.update(|window, _| window.refresh());
-    let highlighted = |cx: &mut gpui::VisualTestContext| {
+    let highlighted = |cx: &mut VisualTestContext| {
         graph_paint(cx, row)
             .quads
             .iter()

@@ -1,6 +1,7 @@
 //! Clicks and selection: bracket matching, hunk-header menus, row selection.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn crlf_full_inline_diff_drag_selection(cx: &mut gpui::TestAppContext) {
@@ -922,7 +923,7 @@ fn collapsed_diff_hunk_header_click_does_not_create_row_selection(cx: &mut gpui:
 }
 
 fn assert_collapsed_diff_reveal_click_preserves_horizontal_scroll(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,

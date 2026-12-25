@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use gpui::{MouseButton, Pixels, Point};
 use std::time::Duration;
 
@@ -8,8 +9,8 @@ fn activate(cx: &mut VisualTestContext) {
 }
 
 fn advance_frame(cx: &mut VisualTestContext) {
-    cx.executor().advance_clock(Duration::from_millis(32));
-    cx.update(|window, app| window.simulate_next_frame(app));
+    cx.advance_clock(Duration::from_millis(32));
+    cx.update(|window, app| window.run_next_frame_callbacks(app));
     cx.run_until_parked();
 }
 

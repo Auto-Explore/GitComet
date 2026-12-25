@@ -1,6 +1,7 @@
 use super::*;
 use crate::view::panels::tests::{app_state_with_repo, opening_repo_state};
 use crate::view::test_support::{push_test_state, redraw};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 const REPO: RepoId = RepoId(22);
 const TARGET: &str = "0123456789abcdef";
@@ -9,9 +10,9 @@ fn open_menu(
     cx: &mut gpui::TestAppContext,
     at: Point<Pixels>,
     kind: PopoverKind,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         window.activate_window();
         GitCometView::new(store, events, None, window, cx)
     });
@@ -31,7 +32,7 @@ fn open_menu(
 fn open_reflog(
     cx: &mut gpui::TestAppContext,
     at: Point<Pixels>,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, &mut VisualTestContext) {
     open_menu(
         cx,
         at,
@@ -43,9 +44,7 @@ fn open_reflog(
     )
 }
 
-fn open_rebase(
-    cx: &mut gpui::TestAppContext,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+fn open_rebase(cx: &mut gpui::TestAppContext) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (view, cx) = open_menu(
         cx,
         point(px(48.), px(72.)),
@@ -62,7 +61,7 @@ fn open_rebase(
     (view, cx)
 }
 
-fn popover(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> Option<PopoverKind> {
+fn popover(view: &Entity<GitCometView>, cx: &mut VisualTestContext) -> Option<PopoverKind> {
     cx.update(|_, app| {
         view.read(app)
             .popover_host
@@ -71,14 +70,14 @@ fn popover(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> Opt
     })
 }
 
-fn key(cx: &mut gpui::VisualTestContext, key: &str) {
+fn key(cx: &mut VisualTestContext, key: &str) {
     simulate_key_press(cx, key);
     redraw(cx);
 }
 
 fn refresh_repo(
     view: &Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     change: impl FnOnce(&mut RepoState),
 ) {
     cx.update(|_, app| {
@@ -176,8 +175,7 @@ fn hovering_opens_reset_after_a_delay_and_clicking_hard_still_prompts(
     cx.run_until_parked();
     redraw(cx);
     assert!(cx.debug_bounds("context_menu_reset_hard").is_none());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(300));
+    cx.advance_clock(std::time::Duration::from_millis(300));
     cx.run_until_parked();
     redraw(cx);
     let hard = cx.debug_bounds("context_menu_reset_hard").unwrap();
@@ -243,8 +241,7 @@ fn narrow_windows_provide_a_back_row_and_keep_the_submenu_inside_the_viewport(
     cx.simulate_click(back.center(), gpui::Modifiers::default());
     redraw(cx);
     cx.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(350));
+    cx.advance_clock(std::time::Duration::from_millis(350));
     cx.run_until_parked();
     redraw(cx);
     assert!(cx.debug_bounds("context_submenu_1").is_none());
@@ -258,10 +255,9 @@ fn narrow_windows_provide_a_back_row_and_keep_the_submenu_inside_the_viewport(
 fn leaving_a_row_or_dismissing_the_menu_cancels_the_hover_timer(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open_reflog(cx, point(px(48.), px(72.)));
     let position = cx.debug_bounds("context_menu_reset").unwrap().center();
-    let advance = |cx: &mut gpui::VisualTestContext| {
+    let advance = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(350));
+        cx.advance_clock(std::time::Duration::from_millis(350));
         cx.run_until_parked();
         redraw(cx);
     };
@@ -283,7 +279,7 @@ fn the_active_descendant_tracks_the_keyboard_as_it_enters_and_leaves_reset(
     let (_view, cx) = open_reflog(cx, point(px(48.), px(72.)));
     cx.update(|window, _| window.set_a11y_forced(true));
     redraw(cx);
-    let focus = |cx: &mut gpui::VisualTestContext| {
+    let focus = |cx: &mut VisualTestContext| {
         cx.update(|window, _| {
             let tree = window.a11y_tree().unwrap();
             let (_, node) = tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap();

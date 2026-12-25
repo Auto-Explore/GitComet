@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 mod blame;
 mod images;
@@ -10,7 +11,7 @@ mod yaml_regressions;
 /// Opens an unstaged text diff so the diff toolbar (Inline/Split + Blame)
 /// renders, and puts the pane in `mode`.
 fn push_unstaged_text_diff_for_blame_toggle(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,

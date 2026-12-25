@@ -1,11 +1,12 @@
 pub(super) use super::*;
 pub(super) use gitcomet_core::error::{Error, ErrorKind};
 pub(super) use gitcomet_core::services::{GitBackend, GitRepository, Result};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 pub(super) use std::path::Path;
 pub(super) use std::sync::Arc;
 pub(super) use std::time::SystemTime;
 
-fn drain_and_sync_store(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+fn drain_and_sync_store(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) {
     crate::view::test_support::drain_store_worker(view, cx);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
@@ -24,7 +25,7 @@ pub(super) fn assert_window_focus(
     assert_eq!(window.focused(app), Some(expected), "{message}");
 }
 
-pub(super) fn simulate_key_press(cx: &mut gpui::VisualTestContext, key: &str) {
+pub(super) fn simulate_key_press(cx: &mut VisualTestContext, key: &str) {
     let keystroke = gitcomet_ui_kit::modifiers::parse_keystroke(key)
         .unwrap_or_else(|err| panic!("failed to parse test keystroke `{key}`: {err}"))
         .with_simulated_ime();
@@ -50,7 +51,7 @@ pub(super) fn simulate_key_press(cx: &mut gpui::VisualTestContext, key: &str) {
 fn check_filtered_row_menu_enter(
     selector: &'static str,
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) {
     use crate::view::test_support::redraw;
 
@@ -66,7 +67,7 @@ fn check_filtered_row_menu_enter(
     cx.run_until_parked();
     redraw(cx);
     let host = cx.update(|_, app| view.read(app).popover_host.clone());
-    let highlighted = |cx: &mut gpui::VisualTestContext| {
+    let highlighted = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             host.update(app, |host, _| {
                 assert!(

@@ -1,5 +1,6 @@
 use super::*;
 use crate::view::test_support::{StandaloneBackend, TestBackend};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn a_detached_document_outside_the_active_bare_repository_still_saves(
@@ -236,7 +237,7 @@ fn adopted_documents_keep_their_line_endings_when_enter_is_pressed(cx: &mut gpui
 
 fn check_document_line_endings(cx: &mut gpui::TestAppContext, adopted: bool) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) = cx.add_window_view(|window, cx| {
+    let (root, cx) = cx.open_view(|window, cx| {
         // Text input only accepts typing in the active window.
         window.activate_window();
         GitCometView::new(store, events, None, window, cx)
@@ -691,7 +692,7 @@ fn replace_asks_about_unsaved_edits_in_a_themed_dialog(cx: &mut gpui::TestAppCon
     cx.run_until_parked();
 
     // Feeds store results to the view and renders until `done` holds.
-    let pump_until = |cx: &mut gpui::VisualTestContext,
+    let pump_until = |cx: &mut VisualTestContext,
                       done: &dyn Fn(&GitCometView, &gpui::App) -> bool| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while std::time::Instant::now() < deadline {
@@ -714,7 +715,7 @@ fn replace_asks_about_unsaved_edits_in_a_themed_dialog(cx: &mut gpui::TestAppCon
     };
     let popover =
         |root: &GitCometView, app: &gpui::App| crate::view::test_support::popover_kind(root, app);
-    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let click = |cx: &mut VisualTestContext, selector: &'static str| {
         let center = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} must be drawn"))
@@ -844,7 +845,7 @@ fn open_editable_document(
 ) -> (
     Entity<GitCometView>,
     Entity<StandaloneBuffer>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (root, cx) = GitCometView::open_test_window(cx, store, events);
@@ -970,8 +971,8 @@ fn clean_save_as_offers_replacement_and_preserves_source(cx: &mut gpui::TestAppC
         .center();
     cx.simulate_mouse_down(replace, gpui::MouseButton::Left, gpui::Modifiers::default());
     cx.simulate_mouse_up(replace, gpui::MouseButton::Left, gpui::Modifiers::default());
-    assert!(cx.has_pending_prompt());
-    cx.simulate_prompt_answer("Replace");
+    assert!(cx.platform().has_pending_prompt());
+    cx.platform().simulate_prompt_answer("Replace");
     drain(&root, cx);
     assert_eq!(std::fs::read_to_string(&source).unwrap(), "source contents");
     assert_eq!(
@@ -1065,7 +1066,7 @@ fn oversized_documents_show_the_size_error_without_loading_a_baseline(
     }
 }
 
-fn drain(root: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+fn drain(root: &Entity<GitCometView>, cx: &mut VisualTestContext) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while std::time::Instant::now() < deadline {
         cx.run_until_parked();
@@ -1251,7 +1252,7 @@ fn unsaved_svg_is_editable_and_discarded_missing_files_stay_clean(cx: &mut gpui:
     assert!(!path.exists());
 }
 
-fn click_status_bar_documents_button(cx: &mut gpui::VisualTestContext) {
+fn click_status_bar_documents_button(cx: &mut VisualTestContext) {
     crate::view::test_support::redraw(cx);
     let button = cx
         .debug_bounds("bottom_documents")
@@ -1263,7 +1264,7 @@ fn click_status_bar_documents_button(cx: &mut gpui::VisualTestContext) {
     crate::view::test_support::redraw(cx);
 }
 
-fn document_picker_open(root: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> bool {
+fn document_picker_open(root: &Entity<GitCometView>, cx: &mut VisualTestContext) -> bool {
     cx.update(|_, app| root.read(app).document_picker_open(app))
 }
 
@@ -1272,7 +1273,7 @@ fn status_bar_documents_button_opens_a_picker_that_opens_typed_paths(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(StandaloneBackend));
-    let (root, cx) = cx.add_window_view(|window, cx| {
+    let (root, cx) = cx.open_view(|window, cx| {
         // Text input only accepts typing in the active window.
         window.activate_window();
         GitCometView::new(store, events, None, window, cx)
@@ -1333,7 +1334,7 @@ fn repository_windows_keep_their_panes_around_documents_until_the_repository_nav
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) = cx.add_window_view({
+    let (root, cx) = cx.open_view({
         let store = store.clone();
         |window, cx| GitCometView::new(store, events, None, window, cx)
     });
@@ -1376,7 +1377,7 @@ fn repository_windows_keep_their_panes_around_documents_until_the_repository_nav
     assert!(canvas.left() >= sidebar.right() && canvas.right() <= details.left());
     assert!(!cx.update(|_, app| root.read(app).documents.read(app).buffers.is_empty()));
 
-    let push = |state: &gitcomet_state::model::AppState, cx: &mut gpui::VisualTestContext| {
+    let push = |state: &gitcomet_state::model::AppState, cx: &mut VisualTestContext| {
         store.replace_snapshot_for_test(Arc::new(state.clone()));
         cx.update(|_, app| {
             root.update(app, |root, cx| {
@@ -1461,7 +1462,7 @@ fn standalone_caret_notifies_do_not_refingerprint_the_document(cx: &mut gpui::Te
 #[gpui::test]
 fn a_theme_change_during_a_reload_restyles_unchanged_text(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) = cx.add_window_view({
+    let (root, cx) = cx.open_view({
         let store = store.clone();
         |window, cx| GitCometView::new(store, events, None, window, cx)
     });
@@ -1504,7 +1505,7 @@ fn a_theme_change_during_a_reload_restyles_unchanged_text(cx: &mut gpui::TestApp
     });
     drain(&root, cx);
 
-    let assert_restyled = |cx: &mut gpui::VisualTestContext, theme: AppTheme, case: &str| {
+    let assert_restyled = |cx: &mut VisualTestContext, theme: AppTheme, case: &str| {
         cx.update(|_, app| {
             let b = buffer.read(app);
             let snapshot = b.input.read(app).text_snapshot();
@@ -1535,7 +1536,7 @@ fn a_theme_change_during_a_reload_restyles_unchanged_text(cx: &mut gpui::TestApp
 #[gpui::test]
 fn gutter_wheel_redraws_only_the_document(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) = cx.add_window_view({
+    let (root, cx) = cx.open_view({
         let store = store.clone();
         |window, cx| GitCometView::new(store, events, None, window, cx)
     });
@@ -1578,7 +1579,7 @@ fn gutter_wheel_redraws_only_the_document(cx: &mut gpui::TestAppContext) {
     });
     cx.run_until_parked();
 
-    let probe = |cx: &mut gpui::VisualTestContext| {
+    let probe = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let root = root.read(app);
             let buffer = buffer.read(app);

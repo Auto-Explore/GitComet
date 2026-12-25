@@ -194,6 +194,7 @@ impl Element for OverflowProbe {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
     use gpui::rgba;
 
     const LONG_LABEL: &str = "a-very-long-repository-name-that-cannot-possibly-fit";
@@ -255,7 +256,7 @@ mod tests {
 
     #[gpui::test]
     fn fade_only_marks_text_that_runs_out_of_room(cx: &mut gpui::TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_window, _cx| FadeProbeTestView::new());
+        let (view, cx) = cx.open_view(|_window, _cx| FadeProbeTestView::new());
 
         cx.update(|window, app| {
             window.refresh();

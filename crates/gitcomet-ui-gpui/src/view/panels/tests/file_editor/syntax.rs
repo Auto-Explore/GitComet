@@ -803,7 +803,7 @@ fn syntax_builds_coalesce_edits_and_file_switch_discards_obsolete_completion(
     });
     drop(pane);
     drop(view);
-    cx.cx.update(|_| {});
+    cx.update_app(|_| {});
     cx.run_until_parked();
     assert!(weak.upgrade().is_none());
     let _ = release.try_send(());

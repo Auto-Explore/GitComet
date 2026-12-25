@@ -1,6 +1,7 @@
 use super::shortcuts::{app_state_with_active_repo, apply_state, shortcut_fixture_repo};
 use super::*;
 use crate::test_support::{painted_control_quads as paint, refresh_and_draw};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn toolbar_repo() -> RepoState {
     let mut repo = shortcut_fixture_repo(RepoId(1), Path::new("/tmp"), &CommitId("abc123".into()));
@@ -30,7 +31,7 @@ fn toolbar_repo() -> RepoState {
     repo
 }
 
-fn leave_controls(cx: &mut gpui::VisualTestContext) {
+fn leave_controls(cx: &mut VisualTestContext) {
     cx.simulate_mouse_move(point(px(400.0), px(300.0)), None, Modifiers::default());
     cx.run_until_parked();
     refresh_and_draw(cx);

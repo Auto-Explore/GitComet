@@ -1,4 +1,5 @@
 //! History through the real store and asynchronous file renderers.
+
 use super::{GitCometView, choose_row, cursor, dispatch, menu_rows, settle, step};
 use crate::view::test_support::{diff_renderer, redraw};
 use crate::view::tests::hosted_panes::{open_repository_of, settle as draw_until};
@@ -6,7 +7,8 @@ use crate::view::{DiffContentMode, DiffScrollSync, DiffViewMode};
 use gitcomet_core::domain::{DiffArea, DiffTarget};
 use gitcomet_state::model::{Loadable, RepoId};
 use gitcomet_state::msg::Msg;
-use gpui::{Entity, Pixels, TestAppContext, VisualTestContext, point, px};
+use gitcomet_ui_kit::test_support::VisualTestContext;
+use gpui::{Entity, Pixels, TestAppContext, point, px};
 use std::sync::Arc;
 
 mod blame;

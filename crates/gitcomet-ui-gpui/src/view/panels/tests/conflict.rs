@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn build_conflict_scroll_matrix_current_text(ours_text: &str, theirs_text: &str) -> String {
     format!("<<<<<<< ours\n{ours_text}\n=======\n{theirs_text}\n>>>>>>> theirs\n")
@@ -12,7 +13,7 @@ fn build_conflict_scroll_matrix_text(label: &str, fill: char) -> String {
 }
 
 fn seed_conflict_scroll_matrix_state(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     workdir: &std::path::Path,
@@ -60,7 +61,7 @@ fn seed_conflict_scroll_matrix_state(
 }
 
 fn publish_conflict_actions(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) {
     let pane = crate::view::test_support::diff_renderer(cx, view);
@@ -372,7 +373,7 @@ impl SyntheticWholeFileConflictFixture {
 }
 
 fn load_synthetic_whole_file_conflict(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture: &SyntheticWholeFileConflictFixture,
@@ -472,7 +473,7 @@ fn conflict_scroll_snapshot(pane: &DiffRenderer) -> ConflictScrollSnapshot {
 }
 
 fn read_conflict_scroll_snapshot(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> ConflictScrollSnapshot {
     cx.update(|_window, app| conflict_scroll_snapshot(view.read(app).diff_renderer.read(app)))

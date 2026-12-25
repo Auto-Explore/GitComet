@@ -2,6 +2,7 @@
 
 use super::*;
 use gitcomet_core::domain::{CommitDetails, CommitFileChange, CommitId};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use std::path::PathBuf;
 
 /// `paths` as modified unstaged files, `special` with its own kind.
@@ -276,7 +277,7 @@ fn file_keys_step_through_a_card_without_selecting_it(cx: &mut gpui::TestAppCont
     }
 }
 
-fn wait_for_stream_to_close(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) {
+fn wait_for_stream_to_close(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) {
     wait_until(cx, "the stream to close", |cx| {
         sync_store_snapshot(cx, view);
         cx.update(|_, app| {
@@ -342,7 +343,7 @@ fn a_stream_card_without_a_selected_file_follows_diff_placement(cx: &mut gpui::T
             placement == DiffPlacement::ExternalWindow
         );
         if let Some(window) = external {
-            let mut external = gpui::VisualTestContext::from_window(window, cx);
+            let mut external = VisualTestContext::from_window(window, cx);
             draw_and_drain_test_window(&mut external);
             assert!(external.debug_bounds("diff_stream_card").is_some());
         } else {
@@ -359,7 +360,7 @@ fn a_stream_card_without_a_selected_file_follows_diff_placement(cx: &mut gpui::T
 fn switching_to_single_file_on_a_card_removes_the_stream(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     apply_state(cx, &view, conflict_card_state());
     draw_and_drain_test_window(cx);
     assert!(cx.debug_bounds("diff_stream_card").is_some());
@@ -460,7 +461,7 @@ fn a_selected_file_that_left_the_status_keeps_the_streams_section(cx: &mut gpui:
     untracked.repos[0].status = Loadable::Ready(status.into());
     apply_state(cx, &view, Arc::new(untracked));
     draw_and_drain_test_window(cx);
-    let keys = |cx: &mut gpui::VisualTestContext| {
+    let keys = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
             stream.section_keys()
@@ -604,7 +605,7 @@ fn a_commit_stream_keeps_its_files_while_its_list_is_unavailable(cx: &mut gpui::
     let paths: Vec<String> = (0..6).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, commit_stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
-    let keys = |cx: &mut gpui::VisualTestContext| {
+    let keys = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
             stream.section_keys()
@@ -633,7 +634,7 @@ fn the_commit_file_list_follows_the_viewed_file(cx: &mut gpui::TestAppContext) {
     draw_and_drain_test_window(cx);
     let (_, tops) = stream_scroll(cx, &view);
     // The row the commit's file list was last asked to show.
-    let asked = |cx: &mut gpui::VisualTestContext| {
+    let asked = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let details = view.read(app).details_pane.read(app);
             let scroll = details.commit_files_scroll.0.borrow();

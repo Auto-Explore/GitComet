@@ -1,12 +1,13 @@
 use super::*;
 use crate::view::branch_actions::LOCAL_BRANCH_COMPARISONS;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 
 #[gpui::test]
 fn command_decisions_resolve_only_the_branch_they_need(cx: &mut gpui::TestAppContext) {
     const COUNT: usize = 10_000;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.git_runtime = available_git_runtime_state();
     let repo = &mut state.repos[0];

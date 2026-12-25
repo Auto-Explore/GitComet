@@ -1,5 +1,6 @@
 use super::*;
 use gitcomet_core::history_index::{HISTORY_BLOCK_SIZE as BLOCK, HistoryRange};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn graph_bytes(rows: &[history_graph::GraphRow]) -> usize {
     std::mem::size_of_val(rows)
@@ -42,7 +43,7 @@ fn indexed_window_shares_only_displayed_geometry_when_text_arrives_late(
     for start in [0, BLOCK, 2 * BLOCK, 4 * BLOCK] {
         load(&mut state, start);
     }
-    let publish = |cx: &mut gpui::VisualTestContext, state: &AppState| {
+    let publish = |cx: &mut VisualTestContext, state: &AppState| {
         let snapshot = Arc::new(state.clone());
         store.replace_snapshot_for_test(snapshot.clone());
         set_history_view_state_for_tests(cx, &view, snapshot);
@@ -67,9 +68,8 @@ fn indexed_window_shares_only_displayed_geometry_when_text_arrives_late(
         window.refresh();
         let _ = window.draw(app);
     });
-    let current = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_, app| history.read(app).indexed.window.clone())
-    };
+    let current =
+        |cx: &mut VisualTestContext| cx.update(|_, app| history.read(app).indexed.window.clone());
     wait_until(cx, "block boundary without text", |cx| {
         current(cx).is_some_and(|window| {
             window.start == DISPLAY.start

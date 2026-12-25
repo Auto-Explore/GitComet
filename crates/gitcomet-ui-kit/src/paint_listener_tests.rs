@@ -3,12 +3,13 @@
 
 use crate::interaction::{InteractionState, InteractionStyle};
 use crate::interaction_paint::InteractionPaint;
+use crate::test_support::{TestWindows as _, VisualTestContext};
 use crate::theme::AppTheme;
 use crate::{MinimapColumn, MinimapEvent, Scrollbar, ScrollbarMinimap};
 use gpui::prelude::*;
 use gpui::{
     AnyView, Context, Entity, Modifiers, MouseButton, Pixels, Point, ScrollHandle, StyleRefinement,
-    TestAppContext, VisualTestContext, Window, div, point, px,
+    TestAppContext, Window, div, point, px,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -162,7 +163,7 @@ struct Fixture<'a> {
 
 impl Fixture<'_> {
     fn new(cx: &mut TestAppContext, subject: Subject) -> Fixture<'_> {
-        let (root, cx) = cx.add_window_view(|_, cx| Root {
+        let (root, cx) = cx.open_view(|_, cx| Root {
             owner: cx.new(|_| Owner {
                 subject,
                 theme: AppTheme::gitcomet_light(),
@@ -182,7 +183,8 @@ impl Fixture<'_> {
             });
         }
         let subject = cx.debug_bounds("subject").expect("subject bounds");
-        cx.run_until_parked();
+        // The pointer entering the window redraws all of it.
+        cx.simulate_mouse_move(point(px(900.0), px(600.0)), None, Modifiers::default());
         Fixture { cx, root, subject }
     }
 

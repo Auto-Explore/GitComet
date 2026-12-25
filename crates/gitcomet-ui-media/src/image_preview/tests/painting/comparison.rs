@@ -55,7 +55,7 @@ fn toggling_the_svg_grid_replaces_white_without_resampling() {
         });
         cx.update_window(window.into(), |_, window, cx| {
             let _ = window.draw(cx);
-            let quads = window.painted_quads();
+            let quads = gitcomet_ui_kit::test_support::painted_quads(window);
             let white = gpui::Background::from(gpui::white());
             assert_eq!(
                 quads.iter().any(|q| q.background == white),

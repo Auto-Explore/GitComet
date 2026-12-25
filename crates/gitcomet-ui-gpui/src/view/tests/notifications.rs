@@ -1,6 +1,7 @@
 //! Notifications: toasts, error routing, crash reports, auth prompts, tooltips.
 
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn startup_crash_report_is_visible_after_relaunch(cx: &mut gpui::TestAppContext) {
@@ -11,9 +12,8 @@ fn startup_crash_report_is_visible_after_relaunch(cx: &mut gpui::TestAppContext)
         summary: "WSLg clipboard copy terminated unexpectedly".to_string(),
         crash_log_path: PathBuf::from("/tmp/gitcomet-crash.log"),
     }));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        GitCometView::new_with_config(store, events, config, window, cx)
-    });
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new_with_config(store, events, config, window, cx));
 
     test_support::redraw(cx);
 
@@ -42,9 +42,8 @@ fn ignoring_startup_crash_report_deletes_it_and_hides_notification(cx: &mut gpui
         summary: "WSLg clipboard copy terminated unexpectedly".to_string(),
         crash_log_path: crash_log_path.clone(),
     }));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        GitCometView::new_with_config(store, events, config, window, cx)
-    });
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new_with_config(store, events, config, window, cx));
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -78,9 +77,8 @@ fn reporting_startup_crash_keeps_report_and_notification(cx: &mut gpui::TestAppC
         summary: "previous crash".to_string(),
         crash_log_path: crash_log_path.clone(),
     }));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        GitCometView::new_with_config(store, events, config, window, cx)
-    });
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new_with_config(store, events, config, window, cx));
 
     // Drive the button's real handler with a stub launcher standing in for the
     // browser, so the assertions below describe a report page that was actually
@@ -432,7 +430,7 @@ fn removed_repo_tab_close_tooltip_does_not_reappear_after_hover_target_disappear
 
 /// The errors on screen as `(repo, message)`, newest first.
 fn error_toasts(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
 ) -> Vec<(Option<RepoId>, String)> {
     cx.update(|_window, app| {
@@ -734,7 +732,7 @@ fn shown_feedback_is_released_with_the_next_store_change(cx: &mut gpui::TestAppC
         notifications_seq: 1,
         ..AppState::test_default()
     }));
-    let show_store_state = |cx: &mut gpui::VisualTestContext| {
+    let show_store_state = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| test_support::sync_store_snapshot(this, cx));
         });
@@ -874,7 +872,7 @@ fn successful_pull_attempt() -> gitcomet_state::model::CommandLogEntry {
 }
 
 fn apply_notification_snapshot(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
     state: &AppState,
 ) {
@@ -886,7 +884,7 @@ fn apply_notification_snapshot(
 }
 
 fn all_toasts(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
 ) -> Vec<(components::ToastKind, String)> {
     cx.update(|_window, app| view.read(app).toast_host.read(app).toasts_for_tests(app))
@@ -901,10 +899,7 @@ fn first_auth_input(view: &GitCometView, kind: AuthPromptKind) -> Entity<compone
 }
 
 /// Moves the keyboard to the diff panel, somewhere that is not a text field.
-fn focus_diff_panel(
-    cx: &mut gpui::VisualTestContext,
-    view: &Entity<GitCometView>,
-) -> gpui::FocusHandle {
+fn focus_diff_panel(cx: &mut VisualTestContext, view: &Entity<GitCometView>) -> gpui::FocusHandle {
     cx.update(|window, app| {
         let focus = view
             .read(app)
@@ -977,12 +972,12 @@ fn authentication_prompt_tabs_between_its_fields_and_buttons(cx: &mut gpui::Test
             AuthPromptKind::UsernamePassword => vec![username.clone(), secret.clone()],
             _ => vec![secret.clone()],
         };
-        let press = |cx: &mut gpui::VisualTestContext, key: &str| {
+        let press = |cx: &mut VisualTestContext, key: &str| {
             cx.simulate_keystrokes(key);
             cx.run_until_parked();
             test_support::redraw(cx);
         };
-        let on_a_button = |cx: &mut gpui::VisualTestContext| {
+        let on_a_button = |cx: &mut VisualTestContext| {
             cx.update(|window, app| {
                 let scope = &view.read(app).auth_prompt_tab_scope;
                 scope.contains_focused(window, app)
@@ -1979,9 +1974,8 @@ fn a_native_crash_report_action_is_available_without_an_issue_url_or_repository(
         crash_log_path: crash_log_path.clone(),
     }));
     config.workspace = WorkspaceBootstrap::Empty;
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        GitCometView::new_with_config(store, events, config, window, cx)
-    });
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new_with_config(store, events, config, window, cx));
     test_support::redraw(cx);
     let button = cx
         .debug_bounds("startup_crash_report_open")
@@ -2060,9 +2054,8 @@ fn explicit_crash_dismissal_retries_private_cleanup_before_acknowledging(
         summary: "Unexpected exit".into(),
         crash_log_path: path.clone(),
     }));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        GitCometView::new_with_config(store, events, config, window, cx)
-    });
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new_with_config(store, events, config, window, cx));
     cx.update(|_, app| view.update(app, |this, cx| this.ignore_startup_crash_report(cx)));
     cx.run_until_parked();
     assert!(path.exists());
@@ -2116,7 +2109,7 @@ fn auth_prompt_is_a_toast_that_stays_until_answered(cx: &mut gpui::TestAppContex
     });
 
     // Unlike other toasts it never times out.
-    cx.executor().advance_clock(Duration::from_secs(60));
+    cx.advance_clock(Duration::from_secs(60));
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);

@@ -129,6 +129,7 @@ pub(super) fn paint_selection_glow(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
     #[test]
     fn history_glow_fits_inside_rows_and_pinned_columns() {
@@ -242,16 +243,15 @@ mod tests {
     /// its node, instead of dropping it or shrinking it frame by frame.
     #[gpui::test]
     fn history_glow_is_clipped_not_resized_by_scrolling(cx: &mut gpui::TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| ClippedGlowView { mask_top: px(0.0) });
-        let rings = |cx: &mut gpui::VisualTestContext, mask_top: f32| {
+        let (view, cx) = cx.open_view(|_, _| ClippedGlowView { mask_top: px(0.0) });
+        let rings = |cx: &mut VisualTestContext, mask_top: f32| {
             cx.update(|window, app| {
                 view.update(app, |view, cx| {
                     view.mask_top = px(mask_top);
                     cx.notify();
                 });
                 let _ = window.draw(app);
-                window
-                    .painted_quads()
+                gitcomet_ui_kit::test_support::painted_quads(window)
                     .iter()
                     .map(|quad| quad.bounds)
                     .collect::<Vec<_>>()

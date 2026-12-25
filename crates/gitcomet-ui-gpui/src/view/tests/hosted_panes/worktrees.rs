@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 struct TwoPanes(gpui::AnyView, gpui::AnyView);
 
@@ -50,20 +51,20 @@ fn a_linked_worktree_pane_offers_and_runs_no_staging_or_editing(cx: &mut gpui::T
     };
     let (main_view, linked_view) = (entity(&main), entity(&linked_pane));
     let views = (main.view(), linked_pane.view());
-    let (_holder, cx) = cx.add_window_view(move |_, _| TwoPanes(views.0, views.1));
+    let (_holder, cx) = cx.open_view(move |_, _| TwoPanes(views.0, views.1));
     for _ in 0..3 {
         cx.update(|window, app| {
             let _ = window.draw(app);
         });
         cx.run_until_parked();
     }
-    let offers = |cx: &mut gpui::VisualTestContext, pane: &gpui::Entity<DiffPaneView>| {
+    let offers = |cx: &mut VisualTestContext, pane: &gpui::Entity<DiffPaneView>| {
         cx.update(|_, app| pane.read(app).renderer_offers(app))
     };
     assert_eq!(offers(cx, &main_view), Some((true, true)));
     assert_eq!(offers(cx, &linked_view), Some((false, false)));
     // Previews and the editor read the linked checkout, not the main one.
-    let workdir = |cx: &mut gpui::VisualTestContext, pane: &gpui::Entity<DiffPaneView>| {
+    let workdir = |cx: &mut VisualTestContext, pane: &gpui::Entity<DiffPaneView>| {
         cx.update(|_, app| pane.read(app).renderer_workdir(app))
     };
     assert_eq!(
@@ -200,7 +201,7 @@ fn a_pane_without_staging_drops_a_save_that_stages(cx: &mut gpui::TestAppContext
         .downcast::<DiffPaneView>()
         .unwrap_or_else(|_| panic!("a hosted diff pane"));
     let shown = pane.view();
-    let (_holder, cx) = cx.add_window_view(move |_, _| PaneHolder(shown));
+    let (_holder, cx) = cx.open_view(move |_, _| PaneHolder(shown));
     for _ in 0..3 {
         cx.update(|window, app| {
             let _ = window.draw(app);
@@ -209,7 +210,7 @@ fn a_pane_without_staging_drops_a_save_that_stages(cx: &mut gpui::TestAppContext
     }
 
     let repo_id = repository.repo_id();
-    let save = |contents: &str, stage: bool, cx: &mut gpui::VisualTestContext| {
+    let save = |contents: &str, stage: bool, cx: &mut VisualTestContext| {
         let (saved_tx, saved_rx) = smol::channel::bounded(1);
         cx.update(|_, app| {
             entity.read(app).renderer_dispatch(
@@ -278,7 +279,7 @@ fn a_linked_worktree_list_reloads_when_its_worktree_changes(cx: &mut gpui::TestA
         let watch = host.watch_worktree(&repository, &linked, app).unwrap();
         (list, watch)
     });
-    let listed = |cx: &mut gpui::VisualTestContext| {
+    let listed = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             list.files(app)
                 .into_iter()
@@ -402,7 +403,7 @@ fn open_linked_worktree_changes(
     PathBuf,
     AppStore,
     gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let dir = repository_with_edits();
     let linked = dir.path().join("linked");
@@ -437,8 +438,8 @@ fn open_linked_worktree_changes(
     store.dispatch(Msg::SetGitRuntimeState(available_git_runtime_state()));
     store.dispatch(Msg::OpenRepo(dir.path().to_path_buf()));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     settle(cx, &view, &store, "origin checkout to open", |cx| {
         cx.update(|_, app| {
             view.read(app).active_repo().is_some_and(|repo| {
@@ -473,7 +474,7 @@ fn open_linked_worktree_changes(
     (dir, linked, store, view, cx)
 }
 
-fn click_linked_file(cx: &mut gpui::VisualTestContext, row: usize, button: gpui::MouseButton) {
+fn click_linked_file(cx: &mut VisualTestContext, row: usize, button: gpui::MouseButton) {
     let position = cx
         .debug_bounds(Box::leak(format!("worktree_file_1_{row}").into_boxed_str()))
         .expect("worktree file row visible")
@@ -498,7 +499,7 @@ fn main_diff_contains(pane: &DiffRenderer, target: &DiffTarget, needle: &str) ->
 }
 
 fn assert_linked_diff(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
     linked: &Path,
@@ -695,11 +696,10 @@ fn linked_worktree_file_selection_repaints_without_mouse_movement(cx: &mut gpui:
     // enabling the same cache boundaries used in the application.
     let staged_bounds = cx.debug_bounds("worktree_file_1_0").unwrap();
     let unstaged_bounds = cx.debug_bounds("worktree_file_1_1").unwrap();
-    let paint = |cx: &mut gpui::VisualTestContext, bounds: gpui::Bounds<gpui::Pixels>| {
+    let paint = |cx: &mut VisualTestContext, bounds: gpui::Bounds<gpui::Pixels>| {
         cx.update(|window, _| {
             let scale = window.scale_factor();
-            window
-                .painted_quads()
+            gitcomet_ui_kit::test_support::painted_quads(window)
                 .into_iter()
                 .filter(|quad| {
                     let rect = quad.bounds;
@@ -725,7 +725,7 @@ fn linked_worktree_file_selection_repaints_without_mouse_movement(cx: &mut gpui:
     // file navigation and closing. No mouse event can repair a stale highlight.
     cx.simulate_click(staged_bounds.center(), gpui::Modifiers::default());
     let pane = cx.update(|_, app| view.read(app).diff_renderer.clone());
-    let selected_ix = |cx: &mut gpui::VisualTestContext| {
+    let selected_ix = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             view.read(app)
                 .details_pane

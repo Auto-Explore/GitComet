@@ -1,10 +1,11 @@
 use super::*;
 use crate::view::markdown_preview::MarkdownPreviewRowKind;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 fn open_markdown<'a>(
     cx: &'a mut gpui::TestAppContext,
     source: &str,
-) -> (Entity<MarkdownView>, &'a mut gpui::VisualTestContext) {
+) -> (Entity<MarkdownView>, &'a mut VisualTestContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     cx.update(|app| {
         app.bind_keys([
@@ -16,7 +17,7 @@ fn open_markdown<'a>(
             gpui::KeyBinding::new("secondary-c", crate::kit::Copy, Some("MarkdownPreview")),
         ]);
     });
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         let mut view = MarkdownView::new(
             Rc::new(Cell::new(AppTheme::gitcomet_dark())),
             Default::default(),
@@ -30,16 +31,16 @@ fn open_markdown<'a>(
     (view, cx)
 }
 
-fn redraw(cx: &mut gpui::VisualTestContext) {
+fn redraw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
 }
 
-fn draw_scheduled_frames(cx: &mut gpui::VisualTestContext) {
+fn draw_scheduled_frames(cx: &mut VisualTestContext) {
     for _ in 0..16 {
-        if cx.update(|window, app| window.simulate_next_frame(app)) == 0 {
+        if cx.update(|window, app| window.run_next_frame_callbacks(app)) == 0 {
             return;
         }
         redraw(cx);
@@ -47,7 +48,7 @@ fn draw_scheduled_frames(cx: &mut gpui::VisualTestContext) {
     panic!("Markdown layout did not settle");
 }
 
-fn row_ix(view: &Entity<MarkdownView>, cx: &mut gpui::VisualTestContext, text: &str) -> usize {
+fn row_ix(view: &Entity<MarkdownView>, cx: &mut VisualTestContext, text: &str) -> usize {
     cx.update(|_, app| {
         view.read(app)
             .document
@@ -61,13 +62,13 @@ fn row_ix(view: &Entity<MarkdownView>, cx: &mut gpui::VisualTestContext, text: &
 }
 
 #[track_caller]
-fn bounds(cx: &mut gpui::VisualTestContext, prefix: &str, row: usize) -> Bounds<Pixels> {
+fn bounds(cx: &mut VisualTestContext, prefix: &str, row: usize) -> Bounds<Pixels> {
     cx.debug_bounds(Box::leak(format!("{prefix}_{row}").into_boxed_str()))
         .expect("row is drawn")
 }
 
 fn click_count(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     position: Point<Pixels>,
     count: usize,
     modifiers: gpui::Modifiers,
@@ -89,11 +90,11 @@ fn click_count(
     redraw(cx);
 }
 
-fn clipboard(view: &Entity<MarkdownView>, cx: &mut gpui::VisualTestContext) -> Option<String> {
+fn clipboard(view: &Entity<MarkdownView>, cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|_, app| view.update(app, |_, cx| crate::clipboard::read_text(cx)))
 }
 
-fn activate_key(cx: &mut gpui::VisualTestContext, key: &str) {
+fn activate_key(cx: &mut VisualTestContext, key: &str) {
     cx.simulate_keystrokes(key);
     cx.update(|window, app| {
         window.dispatch_event(
@@ -108,7 +109,7 @@ fn activate_key(cx: &mut gpui::VisualTestContext, key: &str) {
 
 fn text_point(
     view: &Entity<MarkdownView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     row: usize,
     offset: usize,
 ) -> Point<Pixels> {
@@ -266,7 +267,7 @@ fn hosted_markdown_multi_click_drag_extends_by_word_and_row(cx: &mut gpui::TestA
     let (view, cx) = open_markdown(cx, "First alpha words\n\nSecond beta words");
     let first = row_ix(&view, cx, "First alpha words");
     let second = row_ix(&view, cx, "Second beta words");
-    let hold = |cx: &mut gpui::VisualTestContext, position, click_count| {
+    let hold = |cx: &mut VisualTestContext, position, click_count| {
         cx.simulate_mouse_move(position, None, Default::default());
         cx.simulate_event(gpui::MouseDownEvent {
             position,
@@ -276,10 +277,10 @@ fn hosted_markdown_multi_click_drag_extends_by_word_and_row(cx: &mut gpui::TestA
             first_mouse: false,
         });
     };
-    let drag_to = |cx: &mut gpui::VisualTestContext, position| {
+    let drag_to = |cx: &mut VisualTestContext, position| {
         cx.simulate_mouse_move(position, Some(MouseButton::Left), Default::default());
     };
-    let copied = |cx: &mut gpui::VisualTestContext| {
+    let copied = |cx: &mut VisualTestContext| {
         redraw(cx);
         cx.simulate_keystrokes("secondary-c");
         clipboard(&view, cx)
@@ -421,7 +422,7 @@ fn hosted_markdown_compact_list_geometry_scales_with_the_preview(cx: &mut gpui::
             let outer = row_ix(&view, cx, "Outer");
             let inner = row_ix(&view, cx, "Inner");
             let deep = row_ix(&view, cx, "Deep");
-            let left = |cx: &mut gpui::VisualTestContext, row| {
+            let left = |cx: &mut VisualTestContext, row| {
                 bounds(cx, "markdown_preview_text_box", row).left()
             };
             let step = AppTheme::gitcomet_dark().markdown_px(16.0, percent);
@@ -840,9 +841,9 @@ impl Render for ScrollHost {
 fn open_scrolled_markdown<'a>(
     cx: &'a mut gpui::TestAppContext,
     source: &str,
-) -> (Entity<ScrollHost>, &'a mut gpui::VisualTestContext) {
+) -> (Entity<ScrollHost>, &'a mut VisualTestContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
-    let (host, cx) = cx.add_window_view(|_, cx| {
+    let (host, cx) = cx.open_view(|_, cx| {
         let entity = cx.new(|cx| {
             let mut view = MarkdownView::new(
                 Rc::new(Cell::new(AppTheme::gitcomet_dark())),

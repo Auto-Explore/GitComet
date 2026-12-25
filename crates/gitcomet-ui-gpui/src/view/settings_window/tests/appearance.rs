@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[test]
 fn theme_orbs_paint_each_themes_chrome_accent_and_keyword() {
@@ -6,9 +7,9 @@ fn theme_orbs_paint_each_themes_chrome_accent_and_keyword() {
     let hex = |color: gpui::Rgba| {
         format!(
             "#{:02x}{:02x}{:02x}",
-            (color.red * 255.0).round() as u8,
-            (color.green * 255.0).round() as u8,
-            (color.blue * 255.0).round() as u8
+            (color.r * 255.0).round() as u8,
+            (color.g * 255.0).round() as u8,
+            (color.b * 255.0).round() as u8
         )
     };
     let tokyo = crate::theme::theme_preview_colors("tokyo_night").expect("bundled theme");
@@ -63,8 +64,8 @@ fn orb_image_cache_stays_bounded_across_palette_edits() {
     let base = crate::theme::theme_preview_colors("tokyo_night").expect("bundled theme");
     for step in 0..300u32 {
         let mut glow = base.glow;
-        glow.red = (step % 256) as f32 / 255.0;
-        glow.green = (step / 256) as f32 / 255.0;
+        glow.r = (step % 256) as f32 / 255.0;
+        glow.g = (step / 256) as f32 / 255.0;
         let _ = cache.get(OrbPaint::Single(crate::theme::ThemePreviewColors {
             glow,
             ..base
@@ -142,7 +143,7 @@ fn appearance_card_puts_ligatures_between_the_font_pickers_and_the_sizes(
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(2400.0)));
     settings_cx.run_until_parked();
@@ -224,7 +225,7 @@ fn appearance_page_renders_theme_utilities_and_opens_theme_guide(cx: &mut gpui::
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
     settings_cx.run_until_parked();
@@ -276,7 +277,7 @@ fn appearance_page_renders_theme_utilities_and_opens_theme_guide(cx: &mut gpui::
     settings_cx.simulate_click(guide_bounds.center(), Modifiers::default());
     settings_cx.run_until_parked();
 
-    assert_eq!(cx.opened_url(), themes_guide_url());
+    assert_eq!(cx.platform().opened_url(), themes_guide_url());
 }
 
 #[gpui::test]
@@ -297,7 +298,7 @@ fn settings_window_links_card_includes_theme_guide_row(cx: &mut gpui::TestAppCon
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
     settings_cx.run_until_parked();
@@ -360,7 +361,7 @@ fn ui_font_dropdown_wheel_scrolls_inner_list_before_outer_window(cx: &mut gpui::
         });
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(460.0)));
     settings_cx.run_until_parked();
@@ -529,9 +530,8 @@ fn appearance_sizes_apply_live_to_every_main_window_and_keep_ui_scale_independen
     cx: &mut gpui::TestAppContext,
 ) {
     let (first_store, first_events) = AppStore::new_test(Arc::new(TestBackend));
-    let (first, first_cx) = cx.add_window_view(|window, cx| {
-        GitCometView::new(first_store, first_events, None, window, cx)
-    });
+    let (first, first_cx) =
+        cx.open_view(|window, cx| GitCometView::new(first_store, first_events, None, window, cx));
     first_cx.update(|_, app| open_settings_window(app));
     first_cx.run_until_parked();
     let settings = first_cx.update(|_, app| {
@@ -542,9 +542,8 @@ fn appearance_sizes_apply_live_to_every_main_window_and_keep_ui_scale_independen
     });
     // A second window participates in the same application-wide preferences.
     let (second_store, second_events) = AppStore::new_test(Arc::new(TestBackend));
-    let (second, second_cx) = cx.add_window_view(|window, cx| {
-        GitCometView::new(second_store, second_events, None, window, cx)
-    });
+    let (second, second_cx) =
+        cx.open_view(|window, cx| GitCometView::new(second_store, second_events, None, window, cx));
     let before_rem = second_cx.update(|window, _| window.rem_size());
     settings
         .update(second_cx, |settings, _, cx| {
@@ -607,9 +606,8 @@ fn appearance_sizes_apply_live_to_every_main_window_and_keep_ui_scale_independen
 #[gpui::test]
 fn zoom_is_per_window_and_the_default_moves_only_unzoomed_windows(cx: &mut gpui::TestAppContext) {
     let (first_store, first_events) = AppStore::new_test(Arc::new(TestBackend));
-    let (first, first_cx) = cx.add_window_view(|window, cx| {
-        GitCometView::new(first_store, first_events, None, window, cx)
-    });
+    let (first, first_cx) =
+        cx.open_view(|window, cx| GitCometView::new(first_store, first_events, None, window, cx));
     let first_window = first_cx.window_handle();
     first_cx.update(|_, app| open_settings_window(app));
     first_cx.run_until_parked();
@@ -620,19 +618,18 @@ fn zoom_is_per_window_and_the_default_moves_only_unzoomed_windows(cx: &mut gpui:
             .unwrap()
     });
     let (second_store, second_events) = AppStore::new_test(Arc::new(TestBackend));
-    let (second, cx) = cx.add_window_view(|window, cx| {
-        GitCometView::new(second_store, second_events, None, window, cx)
-    });
+    let (second, cx) =
+        cx.open_view(|window, cx| GitCometView::new(second_store, second_events, None, window, cx));
     let second_window = cx.window_handle();
 
-    let scales = |cx: &mut gpui::VisualTestContext| {
+    let scales = |cx: &mut VisualTestContext| {
         (
             first.read_with(cx, |view, _| view.ui_scale_percent),
             second.read_with(cx, |view, _| view.ui_scale_percent),
         )
     };
     // What a window's own reads resolve to, and its rem size.
-    let window_scale = |cx: &mut gpui::VisualTestContext, handle: gpui::AnyWindowHandle| {
+    let window_scale = |cx: &mut VisualTestContext, handle: gpui::AnyWindowHandle| {
         handle
             .update(cx, |_, window, app| {
                 assert_eq!(
@@ -643,7 +640,7 @@ fn zoom_is_per_window_and_the_default_moves_only_unzoomed_windows(cx: &mut gpui:
             })
             .unwrap()
     };
-    let set_zoom = |cx: &mut gpui::VisualTestContext, percent: Option<u32>| {
+    let set_zoom = |cx: &mut VisualTestContext, percent: Option<u32>| {
         gpui::TestAppContext::update(cx, |app| {
             crate::app::set_window_ui_scale_percent(app, first_window.window_id(), percent);
         });
@@ -825,7 +822,7 @@ fn appearance_page_does_not_count_an_override_whose_theme_is_gone(cx: &mut gpui:
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("settings window should be open")
     });
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     let _ = settings_window.update(&mut settings_cx, |settings, _window, cx| {
         settings.select_category(SettingsCategory::Appearance, cx);
     });
@@ -872,9 +869,9 @@ fn theme_pages_read_the_themes_folder_once_per_draw(cx: &mut gpui::TestAppContex
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("settings window should be open")
     });
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(2400.0)));
-    let lookups_per_draw = |settings_cx: &mut gpui::VisualTestContext| {
+    let lookups_per_draw = |settings_cx: &mut VisualTestContext| {
         settings_cx.run_until_parked();
         settings_cx.update(|window, app| {
             let _ = window.draw(app);

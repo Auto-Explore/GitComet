@@ -660,22 +660,20 @@ mod tests {
         let read = |cx: &mut gpui::TestAppContext| {
             reader.update(cx, |_, cx| super::read_image(cx).map(|image| image.bytes))
         };
-        cx.write_clipboard(
-            ClipboardKind::Standard,
-            gpui::ClipboardItem::new_string("notes".into()),
-        );
+        let write = |cx: &mut gpui::TestAppContext, item| {
+            cx.update(|app| app.write_clipboard(gpui::ClipboardKind::Standard, item));
+        };
+        write(cx, gpui::ClipboardItem::new_string("notes".into()));
         assert_eq!(read(cx), None);
 
         let png = gpui::Image::from_bytes(gpui::ImageFormat::PNG, b"\x89PNG\r\n\x1a\n".to_vec());
-        cx.write_clipboard(
-            ClipboardKind::Standard,
-            gpui::ClipboardItem {
-                entries: vec![
-                    gpui::ClipboardEntry::String(gpui::ClipboardString::new("caption".into())),
-                    gpui::ClipboardEntry::Image(png),
-                ],
-            },
-        );
+        let item = gpui::ClipboardItem {
+            entries: vec![
+                gpui::ClipboardEntry::String(gpui::ClipboardString::new("caption".into())),
+                gpui::ClipboardEntry::Image(png),
+            ],
+        };
+        write(cx, item);
         assert_eq!(read(cx), Some(b"\x89PNG\r\n\x1a\n".to_vec()));
     }
 
@@ -706,7 +704,7 @@ mod tests {
             })
         );
         let reader = cx.new(|_| ());
-        cx.write_clipboard(ClipboardKind::Standard, foreign);
+        cx.update(|app| app.write_clipboard(gpui::ClipboardKind::Standard, foreign));
         let text = reader.update(cx, |_, cx| super::read_text(cx));
         assert_eq!(text.as_deref(), Some("/one\n/two words"));
     }

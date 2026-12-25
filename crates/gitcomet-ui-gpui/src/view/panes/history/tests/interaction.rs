@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn refresh_keeps_the_top_visible_commit_at_the_same_pixel(cx: &mut gpui::TestAppContext) {
@@ -127,7 +128,7 @@ fn selecting_the_working_tree_preserves_a_file_preview_when_following(
 
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     cx.run_until_parked();
     // Drain the startup settings on the store's own worker before seeding it.
     store.dispatch(Msg::SetFileBrowserSettings(FileBrowserSettings {
@@ -457,7 +458,7 @@ fn a_stash_list_arriving_replans_the_worktree_rows(cx: &mut gpui::TestAppContext
     /// The visible row `base` renders on, and the list row its worktree
     /// sits on, read back after the cache has settled at `visible_len` rows.
     fn anchored_rows(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<GitCometView>,
         visible_len: usize,
     ) -> (usize, usize, usize) {
@@ -584,7 +585,7 @@ fn a_new_branch_recolours_the_selected_lane(cx: &mut gpui::TestAppContext) {
     };
 
     fn selected_lane_colour(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<GitCometView>,
     ) -> (
         Option<crate::view::rows::history_graph_paint::SelectedLane>,
@@ -707,7 +708,7 @@ fn switching_same_graph_workspaces_highlights_the_new_heads_lane(cx: &mut gpui::
     });
     ensure_history_cache_for_tests(cx, &view, state_for(RepoId(1)));
 
-    let node_colours = |cx: &mut gpui::VisualTestContext| {
+    let node_colours = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let history = view.read(app).main_pane.read(app).history_view.read(app);
             let rows = &history.history_cache.as_ref().unwrap().base.graph_rows;
@@ -1024,13 +1025,13 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
         cx.debug_bounds("history_row_1").is_some()
     });
 
-    let redraw = |cx: &mut gpui::VisualTestContext| {
+    let redraw = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             let _ = window.draw(app);
         });
     };
 
-    let refs_column_point = |cx: &mut gpui::VisualTestContext, row_ix: usize| {
+    let refs_column_point = |cx: &mut VisualTestContext, row_ix: usize| {
         let selector = match row_ix {
             0 => "history_row_0",
             1 => "history_row_1",
@@ -1050,23 +1051,23 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
         point(left, row.center().y)
     };
 
-    let away_from_refs_column_point = |cx: &mut gpui::VisualTestContext| {
+    let away_from_refs_column_point = |cx: &mut VisualTestContext| {
         let row = cx
             .debug_bounds("history_row_0")
             .expect("history row should be rendered");
         point(row.right() - px(8.0), row.center().y)
     };
 
-    let move_to_refs_column = |cx: &mut gpui::VisualTestContext| {
+    let move_to_refs_column = |cx: &mut VisualTestContext| {
         let point = refs_column_point(cx, 0);
         cx.simulate_mouse_move(point, None, gpui::Modifiers::default());
         cx.run_until_parked();
         redraw(cx);
     };
 
-    let open_refs_hover = |cx: &mut gpui::VisualTestContext| {
+    let open_refs_hover = |cx: &mut VisualTestContext| {
         move_to_refs_column(cx);
-        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.advance_clock(Duration::from_millis(200));
         cx.run_until_parked();
         redraw(cx);
     };
@@ -1074,15 +1075,17 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
     // The first chip represents both `main` and `origin/main`. It stays
     // highlighted while the menu offers the commit's full set of refs.
     let combined_chip_point = refs_column_point(cx, 0);
-    let chip_is_open = |cx: &mut gpui::VisualTestContext| {
+    let chip_is_open = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             let open = crate::view::lane_colors::ChipColors::menu_open(view.read(app).theme);
             let at = combined_chip_point.scale(window.scale_factor());
-            window.painted_quads().iter().any(|quad| {
-                quad.bounds.contains(&at)
-                    && quad.background == open.bg.into()
-                    && quad.border_color == open.border.into()
-            })
+            gitcomet_ui_kit::test_support::painted_quads(window)
+                .iter()
+                .any(|quad| {
+                    quad.bounds.contains(&at)
+                        && quad.background == open.bg.into()
+                        && quad.border_color == open.border.into()
+                })
         })
     };
     assert!(!chip_is_open(cx));
@@ -1134,7 +1137,7 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
 
     let away = away_from_refs_column_point(cx);
     cx.simulate_mouse_move(away, None, gpui::Modifiers::default());
-    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.advance_clock(Duration::from_millis(200));
     cx.run_until_parked();
     redraw(cx);
     assert!(cx.debug_bounds("history_refs_hover_panel").is_none());
@@ -1163,7 +1166,7 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
         .expect("expected feature ref item in debug bounds")
         .center();
     cx.simulate_mouse_move(feature_center, None, gpui::Modifiers::default());
-    cx.executor().advance_clock(Duration::from_millis(150));
+    cx.advance_clock(Duration::from_millis(150));
     cx.run_until_parked();
     redraw(cx);
     assert!(cx.debug_bounds("history_refs_hover_panel").is_some());
@@ -1185,7 +1188,7 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
     );
 
     let click_hover_item =
-        |cx: &mut gpui::VisualTestContext, selector: &'static str, button: gpui::MouseButton| {
+        |cx: &mut VisualTestContext, selector: &'static str, button: gpui::MouseButton| {
             let center = cx
                 .debug_bounds(selector)
                 .unwrap_or_else(|| panic!("expected {selector} in debug bounds"))
@@ -1452,7 +1455,7 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
 
     let other_commit_ref_point = refs_column_point(cx, 1);
     cx.simulate_mouse_move(other_commit_ref_point, None, gpui::Modifiers::default());
-    cx.executor().advance_clock(Duration::from_millis(250));
+    cx.advance_clock(Duration::from_millis(250));
     cx.run_until_parked();
     redraw(cx);
     cx.update(|_window, app| {
@@ -1512,7 +1515,7 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
     let away = point(away_x, source_bounds.center().y);
     assert!(!source_bounds.contains(&away));
     cx.simulate_mouse_move(away, None, gpui::Modifiers::default());
-    cx.executor().advance_clock(Duration::from_millis(150));
+    cx.advance_clock(Duration::from_millis(150));
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -1629,7 +1632,7 @@ fn history_row_click_and_drag(cx: &mut gpui::TestAppContext, cached: bool) {
             .find(|repo| repo.id == repo_id)
             .and_then(|repo| repo.history_state.selected_commit.clone())
     };
-    let row = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let row = |cx: &mut VisualTestContext, selector: &'static str| {
         cx.debug_bounds(selector)
             .unwrap_or_else(|| panic!("expected {selector} to be rendered"))
             .center()
@@ -1754,12 +1757,12 @@ fn history_rows_ignore_overlay_clicks(cx: &mut gpui::TestAppContext, cached: boo
     // Draw only: every step here is synchronous, and pumping the executor
     // (or advancing the clock) would let store background work race the
     // deliberately deterministic test scheduler.
-    let settle = |cx: &mut gpui::VisualTestContext| {
+    let settle = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             let _ = window.draw(app);
         });
     };
-    let right_click = |cx: &mut gpui::VisualTestContext, at: Point<Pixels>| {
+    let right_click = |cx: &mut VisualTestContext, at: Point<Pixels>| {
         cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
         cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
         cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::default());
@@ -1869,7 +1872,7 @@ fn history_refs_hover_closes_when_history_scrolls_without_mouse_move(
         .expect("history row should be rendered");
     let hover_point = point(row.left() + px(24.0), row.center().y);
     cx.simulate_mouse_move(hover_point, None, gpui::Modifiers::default());
-    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.advance_clock(Duration::from_millis(200));
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -1883,7 +1886,7 @@ fn history_refs_hover_closes_when_history_scrolls_without_mouse_move(
         ));
     });
 
-    let scroll_y = |cx: &mut gpui::VisualTestContext| {
+    let scroll_y = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let main_pane = view.read(app).main_pane.clone();
             let history_view = main_pane.read(app).history_view.clone();
@@ -1994,7 +1997,7 @@ fn history_refs_hover_does_not_open_while_overlay_is_open(cx: &mut gpui::TestApp
     // the history canvas handles mouse-move at the window level, so it still fires
     // under the overlay, but the trigger is now guarded.
     cx.simulate_mouse_move(refs_column_point, None, gpui::Modifiers::default());
-    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.advance_clock(Duration::from_millis(200));
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -2068,7 +2071,7 @@ fn history_refs_hover_closes_when_click_selects_another_commit_without_mouse_mov
         .expect("history row should be rendered");
     let hover_point = point(hover_row.left() + px(24.0), hover_row.center().y);
     cx.simulate_mouse_move(hover_point, None, gpui::Modifiers::default());
-    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.advance_clock(Duration::from_millis(200));
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -2179,7 +2182,7 @@ fn history_refs_hover_item_click_keeps_existing_history_selection(cx: &mut gpui:
         .expect("history row should be rendered");
     let hover_point = point(hover_row.left() + px(24.0), hover_row.center().y);
     cx.simulate_mouse_move(hover_point, None, gpui::Modifiers::default());
-    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.advance_clock(Duration::from_millis(200));
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -2312,7 +2315,7 @@ fn history_refs_hover_and_item_menu_close_when_history_page_changes_without_mous
         ..AppState::test_default()
     });
 
-    let apply_state = |cx: &mut gpui::VisualTestContext, state: Arc<AppState>| {
+    let apply_state = |cx: &mut VisualTestContext, state: Arc<AppState>| {
         cx.update(|window, app| {
             let ui_model = view.read(app).ui_model.clone();
             ui_model.update(app, |model, cx| {
@@ -2338,7 +2341,7 @@ fn history_refs_hover_and_item_menu_close_when_history_page_changes_without_mous
         cx.debug_bounds("history_row_0").is_some() && cx.debug_bounds("history_row_1").is_some()
     });
 
-    let refs_column_point = |cx: &mut gpui::VisualTestContext| {
+    let refs_column_point = |cx: &mut VisualTestContext| {
         let row = cx
             .debug_bounds("history_row_0")
             .expect("history row should be rendered");
@@ -2346,7 +2349,7 @@ fn history_refs_hover_and_item_menu_close_when_history_page_changes_without_mous
     };
     let hover_point = refs_column_point(cx);
     cx.simulate_mouse_move(hover_point, None, gpui::Modifiers::default());
-    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.advance_clock(Duration::from_millis(200));
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -2530,7 +2533,7 @@ fn history_refs_hover_closes_when_history_scrolls_programmatically(cx: &mut gpui
         .expect("history row should be rendered");
     let hover_point = point(row.left() + px(24.0), row.center().y);
     cx.simulate_mouse_move(hover_point, None, gpui::Modifiers::default());
-    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.advance_clock(Duration::from_millis(200));
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -2544,7 +2547,7 @@ fn history_refs_hover_closes_when_history_scrolls_programmatically(cx: &mut gpui
         ));
     });
 
-    let scroll_y = |cx: &mut gpui::VisualTestContext| {
+    let scroll_y = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let main_pane = view.read(app).main_pane.clone();
             let history_view = main_pane.read(app).history_view.clone();
@@ -2630,12 +2633,12 @@ fn history_refs_hover_survives_index_build_progress(cx: &mut gpui::TestAppContex
         None,
         gpui::Modifiers::default(),
     );
-    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.advance_clock(Duration::from_millis(200));
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
-    let hover_open = |cx: &mut gpui::VisualTestContext| {
+    let hover_open = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             crate::view::test_support::history_refs_hover_is_open(view.read(app), app)
         })
@@ -2865,7 +2868,7 @@ fn hiding_a_remote_drops_its_branch_labels_from_the_graph(cx: &mut gpui::TestApp
             ..AppState::test_default()
         })
     };
-    let shown_cache = |cx: &mut gpui::VisualTestContext| {
+    let shown_cache = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let main_pane = view.read(app).main_pane.clone();
             let history_view = main_pane.read(app).history_view.clone();
@@ -2882,7 +2885,7 @@ fn hiding_a_remote_drops_its_branch_labels_from_the_graph(cx: &mut gpui::TestApp
                 })
         })
     };
-    let branches_text = |cx: &mut gpui::VisualTestContext| shown_cache(cx).map(|(_, text)| text);
+    let branches_text = |cx: &mut VisualTestContext| shown_cache(cx).map(|(_, text)| text);
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -3679,7 +3682,7 @@ fn history_bounds_belong_to_the_active_repository(cx: &mut gpui::TestAppContext)
             ..AppState::test_default()
         })
     };
-    let bounds = |cx: &mut gpui::VisualTestContext| {
+    let bounds = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let history = view.read(app).main_pane.read(app).history_view.clone();
             history.read(app).history_viewport_bounds()

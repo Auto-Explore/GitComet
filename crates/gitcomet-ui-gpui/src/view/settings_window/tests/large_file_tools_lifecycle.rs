@@ -1,6 +1,7 @@
 use super::*;
 use crate::view::large_file_tools_probe::settings_tool_probe_generation;
 use gitcomet_core::large_file_tools::{LargeFileToolsState, ToolAvailability};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn tools(version: &str) -> LargeFileToolsState {
     LargeFileToolsState {
@@ -16,7 +17,7 @@ fn fixture(
 ) -> (
     gpui::Entity<GitCometView>,
     gpui::WindowHandle<SettingsWindowView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (main, cx) = GitCometView::open_test_window(cx, store, events);
@@ -34,7 +35,7 @@ fn fixture(
 
 fn stored_tools(
     main: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> LargeFileToolsState {
     cx.run_until_parked();
     crate::view::test_support::drain_store_worker(main, cx);

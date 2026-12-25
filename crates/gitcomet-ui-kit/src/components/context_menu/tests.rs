@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::TestWindows as _;
 
 struct HeadingBlock {
     theme: AppTheme,
@@ -42,7 +43,7 @@ impl gpui::Render for HeadingBlock {
 #[gpui::test]
 fn secondary_heading_renders_smaller_than_the_primary(cx: &mut gpui::TestAppContext) {
     let theme = crate::theme::AppTheme::gitcomet_dark();
-    let (_view, cx) = cx.add_window_view(|_window, _cx| HeadingBlock { theme });
+    let (_view, cx) = cx.open_view(|_window, _cx| HeadingBlock { theme });
     crate::test_support::redraw(cx);
 
     // The primary heading's outer box is a row, so measure the text box
@@ -165,15 +166,15 @@ impl gpui::Render for RowKinds {
 fn accessible_menu_distinguishes_keyboard_bindings_and_descriptive_hints(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (_, cx) = cx.add_window_view(|window, _| {
-        window.set_a11y_forced(true);
-        RowKinds {
-            theme: AppTheme::gitcomet_dark(),
-        }
+    let (_, cx) = cx.open_view(|_, _| RowKinds {
+        theme: AppTheme::gitcomet_dark(),
     });
-    crate::test_support::redraw(cx);
+    cx.simulate_accessibility_activation();
+    crate::test_support::refresh_and_draw(cx);
     cx.update(|window, _| {
-        let tree = window.a11y_tree().expect("menu accessibility tree");
+        let tree = window
+            .last_a11y_tree_update()
+            .expect("menu accessibility tree");
         let entry = |label| {
             tree.nodes
                 .iter()
@@ -227,7 +228,7 @@ impl gpui::Render for ExtensionIcon {
 #[gpui::test]
 fn extension_menu_icons_draw_their_asset(cx: &mut gpui::TestAppContext) {
     let theme = AppTheme::gitcomet_dark();
-    let (_view, cx) = cx.add_window_view(|_, _| ExtensionIcon { theme });
+    let (_view, cx) = cx.open_view(|_, _| ExtensionIcon { theme });
     crate::test_support::redraw(cx);
     assert!(
         cx.debug_bounds("context_menu_entry_icon_Mark reviewed")
@@ -239,7 +240,7 @@ fn extension_menu_icons_draw_their_asset(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn review_collapse_commands_do_not_inherit_group_header_background(cx: &mut gpui::TestAppContext) {
     let theme = AppTheme::from_key("sunset_veil").unwrap();
-    let (_view, cx) = cx.add_window_view(|_, _| RowKinds { theme });
+    let (_view, cx) = cx.open_view(|_, _| RowKinds { theme });
     crate::test_support::redraw(cx);
     assert!(
         !crate::test_support::painted_control_quads(cx, "row_collapse_command")
@@ -253,7 +254,7 @@ fn menu_keycaps_distinguish_the_slash_key_from_an_alternative_separator(
     cx: &mut gpui::TestAppContext,
 ) {
     let theme = crate::theme::AppTheme::gitcomet_dark();
-    let (_view, cx) = cx.add_window_view(|_, _| RowKinds { theme });
+    let (_view, cx) = cx.open_view(|_, _| RowKinds { theme });
     crate::test_support::redraw(cx);
     let plate = crate::theme::with_alpha(theme.colors.foreground.secondary, 0.14);
     for (row, count) in [
@@ -285,7 +286,7 @@ fn every_menu_row_kind_shares_one_height(cx: &mut gpui::TestAppContext) {
         let theme = cx.update(|app| {
             crate::theme::AppTheme::gitcomet_dark().with_appearance(crate::appearance::current(app))
         });
-        let (_view, cx) = cx.add_window_view(|_window, _cx| RowKinds { theme });
+        let (_view, cx) = cx.open_view(|_window, _cx| RowKinds { theme });
         crate::test_support::redraw(cx);
 
         let plain = cx
@@ -461,7 +462,7 @@ impl gpui::Render for TwoLineRow {
 #[gpui::test]
 fn entry_detail_is_a_smaller_second_line_under_the_label(cx: &mut gpui::TestAppContext) {
     let theme = AppTheme::gitcomet_dark();
-    let (_view, cx) = cx.add_window_view(|_, _| TwoLineRow { theme });
+    let (_view, cx) = cx.open_view(|_, _| TwoLineRow { theme });
     crate::test_support::redraw(cx);
 
     let plain = cx.debug_bounds("row_plain").expect("plain row");

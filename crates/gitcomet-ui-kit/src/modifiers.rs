@@ -15,6 +15,15 @@ pub fn is_secondary(modifiers: &Modifiers) -> bool {
     }
 }
 
+/// [`is_secondary`]'s modifier, held on its own.
+pub fn secondary() -> Modifiers {
+    if cfg!(target_os = "macos") {
+        Modifiers::command()
+    } else {
+        Modifiers::control()
+    }
+}
+
 /// Parses a keystroke, reading `secondary-` as the modifier [`is_secondary`]
 /// looks for.
 pub fn parse_keystroke(source: &str) -> Result<Keystroke, InvalidKeystrokeError> {

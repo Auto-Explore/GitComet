@@ -938,7 +938,7 @@ mod restart_tests {
     async fn approved_restart_uses_the_existing_helper_without_replaying_arguments(
         cx: &mut gpui::TestAppContext,
     ) {
-        let restart = cx.expect_restart();
+        let restart = cx.platform().expect_restart();
         cx.update(|cx| {
             gitcomet_ui_kit::globals::set(cx, PendingRestart::Restart { executable: None });
             finish_quit_or_restart(cx);
@@ -956,7 +956,7 @@ mod restart_tests {
     #[gpui::test]
     async fn a_restart_into_another_executable_starts_that_one_once(cx: &mut gpui::TestAppContext) {
         let installed = std::path::PathBuf::from("/opt/example/example-app");
-        let restart = cx.expect_restart();
+        let restart = cx.platform().expect_restart();
         cx.update(|cx| {
             request_restart_into(installed.clone(), cx);
             assert_eq!(

@@ -508,6 +508,7 @@ impl Element for TruncatedTextElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{TestWindows as _, VisualTestContext};
 
     #[test]
     fn path_leaf_color_colours_the_last_component_under_the_highlights() {
@@ -613,7 +614,7 @@ mod tests {
     /// so the face has to be taken while the element is still inside them.
     #[gpui::test]
     fn the_ancestors_font_family_reaches_the_shaped_line(cx: &mut gpui::TestAppContext) {
-        let (_view, cx) = cx.add_window_view(|_window, _cx| FamilyBlock);
+        let (_view, cx) = cx.open_view(|_window, _cx| FamilyBlock);
         crate::test_support::redraw(cx);
 
         assert_eq!(
@@ -652,7 +653,7 @@ mod tests {
     /// constructed size reached the shaping.
     #[gpui::test]
     fn the_constructed_size_drives_the_line_box_not_the_ancestor(cx: &mut gpui::TestAppContext) {
-        let (_view, cx) = cx.add_window_view(|_window, _cx| SizedTextBlock);
+        let (_view, cx) = cx.open_view(|_window, _cx| SizedTextBlock);
         crate::test_support::redraw(cx);
 
         let small = cx
@@ -684,7 +685,7 @@ mod tests {
         );
     }
 
-    fn draw_once(cx: &mut gpui::VisualTestContext) {
+    fn draw_once(cx: &mut VisualTestContext) {
         cx.update(|window, app| {
             window.refresh();
             let _ = window.draw(app);
@@ -693,9 +694,8 @@ mod tests {
 
     #[gpui::test]
     fn path_tooltip_tracks_truncation_and_clears_on_leave(cx: &mut gpui::TestAppContext) {
-        let (view, cx) =
-            cx.add_window_view(|_window, cx| TruncatedTextPathAlignmentTestView::new(cx));
-        let current = |cx: &mut gpui::VisualTestContext| {
+        let (view, cx) = cx.open_view(|_window, cx| TruncatedTextPathAlignmentTestView::new(cx));
+        let current = |cx: &mut VisualTestContext| {
             cx.update(|_, app| view.read(app).tooltip.read(app).tooltip_text_for_test())
         };
         for (width, expected) in [(px(110.0), Some(PATH_A)), (px(600.0), None)] {
@@ -720,8 +720,7 @@ mod tests {
     #[gpui::test]
     fn truncated_text_paths_align_in_the_frame_that_draws_them(cx: &mut gpui::TestAppContext) {
         clear_truncated_layout_cache_for_test();
-        let (view, cx) =
-            cx.add_window_view(|_window, cx| TruncatedTextPathAlignmentTestView::new(cx));
+        let (view, cx) = cx.open_view(|_window, cx| TruncatedTextPathAlignmentTestView::new(cx));
 
         for width in [px(190.0), px(230.0)] {
             cx.update(|_window, app| {

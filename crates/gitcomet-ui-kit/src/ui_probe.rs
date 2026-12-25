@@ -870,6 +870,9 @@ mod tests {
                 invalidations: 2,
                 draw_start: origin + Duration::from_millis(8),
                 draw_end: origin + Duration::from_millis(12),
+                refresh_interval: None,
+                signal_at: None,
+                phases: Default::default(),
             }),
             FrameEvent::Present(PresentTiming {
                 window_id: 1_u64.into(),

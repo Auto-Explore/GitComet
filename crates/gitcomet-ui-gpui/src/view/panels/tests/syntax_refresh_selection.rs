@@ -5,6 +5,7 @@ use crate::view::panes::diff::input::DiffPaneInput;
 use gitcomet_core::domain::{DiffArea, DiffTarget};
 use gitcomet_core::services::{CancellationToken, GitBackend};
 use gitcomet_state::model::Loadable;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 use std::sync::atomic::AtomicBool;
 
 #[gpui::test]
@@ -70,7 +71,7 @@ fn assert_reselection_keeps_source_backed_syntax(cx: &mut gpui::TestAppContext, 
         let repository = gitcomet_git_gix::GixBackend.open(workdir).unwrap();
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         store.disable_repo_monitors_for_test();
-        let (view, cx) = cx.add_window_view(|window, cx| {
+        let (view, cx) = cx.open_view(|window, cx| {
             super::super::GitCometView::new(store.clone(), events, None, window, cx)
         });
         let repo_id = gitcomet_state::model::RepoId(754);

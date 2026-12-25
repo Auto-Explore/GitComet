@@ -6,6 +6,7 @@ use super::*;
 use gitcomet_core::text_format::{
     EncodingAttr, FormatSource, TextAttributes, TextEncoding, TextOverride,
 };
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::path::PathBuf;
 
 const FILE: &str = "menu.txt";
@@ -57,7 +58,7 @@ fn file_state_for_path(
 }
 
 fn show(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     state: Arc<AppState>,
     edit: bool,
@@ -81,7 +82,7 @@ fn open_window(
     cx: &mut gpui::TestAppContext,
 ) -> (
     gpui::Entity<super::super::GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     super::super::GitCometView::open_test_window(cx, store, events)
@@ -1375,7 +1376,7 @@ async fn the_editor_rereads_when_the_files_attributes_change(cx: &mut gpui::Test
 /// A Latin-1 file open in the editor with a character windows-1252 has no
 /// byte for, so nothing can be written until the encoding changes.
 fn open_unencodable_edit(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     workdir: &Path,
@@ -1400,7 +1401,7 @@ fn open_unencodable_edit(
 }
 
 fn sync_and_read_editor_state(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> (bool, bool, bool) {
     crate::view::test_support::drain_store_worker(view, cx);
@@ -1661,7 +1662,7 @@ async fn the_error_dialog_goes_to_the_character_and_saves_as_utf8(cx: &mut gpui:
         ]
     );
 
-    let open_dialog = |cx: &mut gpui::VisualTestContext| {
+    let open_dialog = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
                 this.open_popover_centered(PopoverKind::ErrorDetails { toast_id }, window, cx)
@@ -1673,7 +1674,7 @@ async fn the_error_dialog_goes_to_the_character_and_saves_as_utf8(cx: &mut gpui:
             let _ = window.draw(app);
         });
     };
-    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let click = |cx: &mut VisualTestContext, selector: &'static str| {
         let bounds = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} must be drawn"));

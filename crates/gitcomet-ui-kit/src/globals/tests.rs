@@ -1,5 +1,5 @@
 use super::*;
-use gpui::{Empty, Render, TestAppContext, Window};
+use gpui::{AppContext as _, Empty, IntoElement, Render, TestAppContext, Window};
 use std::cell::Cell;
 use std::rc::Rc;
 

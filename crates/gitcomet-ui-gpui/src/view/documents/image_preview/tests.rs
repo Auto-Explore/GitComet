@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[test]
 fn image_preview_lifecycle_document_keeps_valid_images_over_the_detail_budget() {
@@ -125,7 +126,7 @@ fn standalone_image_preview_keeps_svg_and_rejects_invalid_bytes() {
 fn open_image(
     root: &Entity<GitCometView>,
     path: PathBuf,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Entity<StandaloneBuffer> {
     cx.update(|_, app| {
         root.update(app, |root, cx| {
@@ -139,7 +140,7 @@ fn open_image(
     })
 }
 
-fn wait_for_load(buffer: &Entity<StandaloneBuffer>, cx: &mut gpui::VisualTestContext) {
+fn wait_for_load(buffer: &Entity<StandaloneBuffer>, cx: &mut VisualTestContext) {
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         cx.run_until_parked();
@@ -166,7 +167,7 @@ fn failed_image_preview_reload_releases_window_zoom(cx: &mut gpui::TestAppContex
     let buffer = open_image(&root, path.clone(), cx);
     wait_for_load(&buffer, cx);
     let position = cx.debug_bounds("image_viewport").unwrap().center();
-    let contains = |cx: &mut gpui::VisualTestContext| {
+    let contains = |cx: &mut VisualTestContext| {
         crate::view::test_support::redraw(cx);
         cx.debug_bounds("image_viewport")
             .is_some_and(|bounds| bounds.contains(&position))

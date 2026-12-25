@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 
 #[test]
 fn errors_stay_until_closed_and_other_toasts_expire() {
@@ -31,14 +32,13 @@ fn expiring_toasts_fade_out_then_leave(cx: &mut gpui::TestAppContext) {
     let shown = toast_fade_in_duration()
         + toast_ttl(components::ToastKind::Success).expect("success toasts expire");
 
-    cx.executor()
-        .advance_clock(shown - Duration::from_millis(1));
+    cx.advance_clock(shown - Duration::from_millis(1));
     cx.run_until_parked();
     assert_eq!(leaving(cx), [false], "shown through its fade-in and TTL");
-    cx.executor().advance_clock(Duration::from_millis(1));
+    cx.advance_clock(Duration::from_millis(1));
     cx.run_until_parked();
     assert_eq!(leaving(cx), [true], "then fades out");
-    cx.executor().advance_clock(toast_fade_out_duration());
+    cx.advance_clock(toast_fade_out_duration());
     cx.run_until_parked();
     assert!(leaving(cx).is_empty(), "and is removed");
 }
@@ -533,7 +533,7 @@ fn toast_inputs_follow_their_window_theme(cx: &mut gpui::TestAppContext) {
     let light = AppTheme::gitcomet_light();
     let dark = AppTheme::gitcomet_dark();
 
-    let (host, cx) = cx.add_window_view(|_, cx| {
+    let (host, cx) = cx.open_view(|_, cx| {
         let mut host = ToastHost::new(None);
         host.push_survey_toast(
             "survey-id",
@@ -586,7 +586,7 @@ fn progress_cards_use_a_subtle_accent_border() {
 
 #[gpui::test]
 fn toast_stack_anchor_is_bottom_left(cx: &mut gpui::TestAppContext) {
-    let (_host, cx) = cx.add_window_view(|_, cx| {
+    let (_host, cx) = cx.open_view(|_, cx| {
         let mut host = ToastHost::new(Some(gpui::WeakEntity::new_invalid()));
         host.push_toast(components::ToastKind::Success, "Saved".into(), cx);
         host
@@ -608,7 +608,7 @@ fn toast_stack_anchor_is_bottom_left(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn a_multi_line_success_summary_shows_its_first_line_as_the_title(cx: &mut gpui::TestAppContext) {
-    let (host, cx) = cx.add_window_view(|_, cx| {
+    let (host, cx) = cx.open_view(|_, cx| {
         let mut host = ToastHost::new(None);
         host.push_success_toast(
             "Git Flow: Finished feature/x\n• Check out develop\n• Delete feature/x".to_owned(),

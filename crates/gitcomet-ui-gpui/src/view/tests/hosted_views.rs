@@ -5,6 +5,7 @@ use crate::view::panes::diff::helpers::state::DiffHorizontalScrollColumn;
 use gitcomet_extension_api::{
     DiffAlign, DiffFile, DiffHostedView, DiffLayout, DiffLineRange, DiffScrollAnchor,
 };
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -52,7 +53,7 @@ struct Mounted<'a> {
     thread: gpui::Entity<Thread>,
     renderer: gpui::Entity<DiffRenderer>,
     id: u64,
-    cx: &'a mut gpui::VisualTestContext,
+    cx: &'a mut VisualTestContext,
 }
 
 /// A view's frame, as pane `id` draws it.
@@ -63,10 +64,10 @@ fn view_frame<V: 'static>(id: u64, thread: &gpui::Entity<V>) -> &'static str {
     ))
 }
 
-fn draw(cx: &mut gpui::VisualTestContext) {
+fn draw(cx: &mut VisualTestContext) {
     for _ in 0..3 {
         cx.update(|window, app| {
-            window.simulate_next_frame(app);
+            window.run_next_frame_callbacks(app);
             let _ = window.draw(app);
         });
         cx.run_until_parked();
@@ -123,7 +124,7 @@ fn mount_views<T>(
     TestPane,
     gpui::Entity<DiffRenderer>,
     u64,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     mount_views_in(cx, layout, old, new, views, false)
 }
@@ -155,7 +156,7 @@ fn mount_views_in<T>(
     TestPane,
     gpui::Entity<DiffRenderer>,
     u64,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -192,9 +193,9 @@ fn mount_views_in<T>(
     });
     let mounted = pane.view();
     let cx = if cached {
-        cx.add_window_view(move |_, _| CachedPaneHolder(mounted)).1
+        cx.open_view(move |_, _| CachedPaneHolder(mounted)).1
     } else {
-        cx.add_window_view(move |_, _| PaneHolder(mounted)).1
+        cx.open_view(move |_, _| PaneHolder(mounted)).1
     };
     // An input takes typing only in the active window.
     cx.update(|window, _| window.activate_window());
@@ -209,7 +210,7 @@ fn three_lines() -> (String, String) {
 
 /// Where `text` is painted in `region`.
 fn painted(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     renderer: &gpui::Entity<DiffRenderer>,
     region: DiffTextRegion,
     text: &str,
@@ -225,7 +226,7 @@ fn painted(
     })
 }
 
-fn row_height(cx: &mut gpui::VisualTestContext, renderer: &gpui::Entity<DiffRenderer>) -> Pixels {
+fn row_height(cx: &mut VisualTestContext, renderer: &gpui::Entity<DiffRenderer>) -> Pixels {
     cx.update(|_, app| renderer.read(app).theme.editor_row_height(100))
 }
 
@@ -251,7 +252,7 @@ fn block_views_draw_after_their_line_in_rows_that_follow_their_height(
         };
         let view = view_frame(id, &thread);
         let height = row_height(cx, &renderer);
-        let reserved = |cx: &mut gpui::VisualTestContext| {
+        let reserved = |cx: &mut VisualTestContext| {
             let rows = cx.update(|_, app| renderer.update(app, |r, _| r.diff_list_len()));
             let document = cx.update(|_, app| renderer.read(app).diff_visible_len());
             rows - document
@@ -320,7 +321,7 @@ fn block_views_draw_after_their_line_in_rows_that_follow_their_height(
 }
 
 /// The rows a mounted view reserves: the list's rows past the document's.
-fn reserved(cx: &mut gpui::VisualTestContext, renderer: &gpui::Entity<DiffRenderer>) -> usize {
+fn reserved(cx: &mut VisualTestContext, renderer: &gpui::Entity<DiffRenderer>) -> usize {
     let rows = cx.update(|_, app| renderer.update(app, |r, _| r.diff_list_len()));
     let document = cx.update(|_, app| renderer.read(app).diff_visible_len());
     rows - document
@@ -373,7 +374,7 @@ fn mount_block_hint(
     TestPane,
     gpui::Entity<DiffRenderer>,
     u64,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (old, new) = three_lines();
     mount_views(cx, DiffLayout::Inline, old, new, |app| {
@@ -407,7 +408,7 @@ fn a_block_view_notifying_at_its_height_keeps_the_rows_placed(cx: &mut gpui::Tes
     let (hint, _pane, renderer, _, cx) = mount_block_hint(cx);
     let rows = reserved(cx, &renderer);
     assert!(rows > 1, "60px takes more than one row");
-    let builds = |cx: &mut gpui::VisualTestContext| {
+    let builds = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             renderer
                 .read(app)
@@ -554,7 +555,7 @@ fn new_side_scroll(renderer: &DiffRenderer, layout: DiffLayout) -> &gpui::Unifor
 
 /// Scrolls the column new lines are drawn in sideways to `x`, and draws.
 fn scroll_new_side_x(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     renderer: &gpui::Entity<DiffRenderer>,
     layout: DiffLayout,
     x: Pixels,
@@ -674,7 +675,7 @@ fn replaced_and_removed_hosted_views_leave_nothing_behind(cx: &mut gpui::TestApp
     );
 
     // The thread is no longer watched: its notify redraws nothing.
-    let renders = |cx: &mut gpui::VisualTestContext| {
+    let renders = |cx: &mut VisualTestContext| {
         cx.update(|_, app| pane_view.read(app).rendered_statuses().len())
     };
     let before = renders(cx);
@@ -843,14 +844,14 @@ fn stale_list_metrics_do_not_request_frames_without_a_list(cx: &mut gpui::TestAp
         2,
     );
     cx.update(|window, app| {
-        window.simulate_next_frame(app);
+        window.run_next_frame_callbacks(app);
     });
     cx.update(|window, app| {
         renderer.update(app, |pane, cx| {
             pane.diff_list_built.row_height = px(1.0);
             pane.sync_hosted_row_height(window, cx);
         });
-        assert_eq!(window.simulate_next_frame(app), 0);
+        assert_eq!(window.run_next_frame_callbacks(app), 0);
     });
 }
 
@@ -870,7 +871,7 @@ fn edit_marker_moves_with_a_growing_hosted_block(cx: &mut gpui::TestAppContext) 
             2,
         );
         let height = row_height(cx, &renderer);
-        let marker = |cx: &mut gpui::VisualTestContext| {
+        let marker = |cx: &mut VisualTestContext| {
             cx.update(|_, app| {
                 let pane = renderer.read(app);
                 let spans = pane.marker_spans().unwrap();
@@ -914,7 +915,7 @@ fn the_top_line_holds_when_a_view_above_it_grows(cx: &mut gpui::TestAppContext) 
         2,
     );
     let height = row_height(cx, &renderer);
-    let top = |cx: &mut gpui::VisualTestContext| {
+    let top = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let renderer = renderer.read(app);
             let document = (0..renderer.diff_visible_len())
@@ -1077,7 +1078,7 @@ fn mount_hint(
     TestPane,
     gpui::Entity<DiffRenderer>,
     u64,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     mount_views(cx, layout, old, new, |app| {
         let hint = new_hint(app, width);
@@ -1090,7 +1091,7 @@ fn mount_hint(
 /// where its text ends: its shaped line's width, or its monospace cells'
 /// when the line was streamed.
 fn text_end(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     renderer: &gpui::Entity<DiffRenderer>,
     region: DiffTextRegion,
     text: &str,
@@ -1222,7 +1223,7 @@ fn measuring_line_end_text_requests_a_frame_for_the_scrollbar(cx: &mut gpui::Tes
         4000.0,
     );
     cx.update(|window, app| {
-        window.simulate_next_frame(app);
+        window.run_next_frame_callbacks(app);
     });
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
@@ -1233,13 +1234,13 @@ fn measuring_line_end_text_requests_a_frame_for_the_scrollbar(cx: &mut gpui::Tes
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
-    assert!(cx.update(|window, app| window.simulate_next_frame(app)) > 0);
+    assert!(cx.update(|window, app| window.run_next_frame_callbacks(app)) > 0);
 }
 
 /// The horizontal offset and furthest offset of the column a hint after a
 /// new line is drawn in.
 fn hint_column_scroll(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     renderer: &gpui::Entity<DiffRenderer>,
     layout: DiffLayout,
 ) -> (Pixels, Pixels) {
@@ -1261,7 +1262,7 @@ fn mount_wide_hint_scrolled_right(
     gpui::Entity<Hint>,
     TestPane,
     gpui::Entity<DiffRenderer>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (old, new) = three_lines();
     let (hint, pane, renderer, _, cx) = mount_hint(cx, layout, old, new, 2, 4000.0);
@@ -1544,7 +1545,7 @@ fn an_end_of_line_view_is_measured_once_until_it_notifies(cx: &mut gpui::TestApp
     );
     let frame = view_frame(id, &hint);
     let renders = cx.update(|_, app| hint.read(app).renders.clone());
-    let one_frame = |cx: &mut gpui::VisualTestContext| {
+    let one_frame = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             window.refresh();
             let _ = window.draw(app);
@@ -1581,7 +1582,7 @@ fn an_end_of_line_view_is_measured_once_until_it_notifies(cx: &mut gpui::TestApp
     assert_eq!(cx.debug_bounds(frame).unwrap().size.width, px(90.0));
 
     let height = row_height(cx, &renderer);
-    let scroll_to = |cx: &mut gpui::VisualTestContext, y: Pixels| {
+    let scroll_to = |cx: &mut VisualTestContext, y: Pixels| {
         cx.update(|_, app| {
             renderer.update(app, |renderer, cx| {
                 renderer
@@ -1698,7 +1699,7 @@ fn end_of_line_views_follow_old_lines_too(cx: &mut gpui::TestAppContext) {
             DiffLayout::Split => (DiffTextRegion::SplitLeft, DiffTextRegion::SplitRight),
             _ => (DiffTextRegion::Inline, DiffTextRegion::Inline),
         };
-        let frame = |cx: &mut gpui::VisualTestContext, view: &gpui::Entity<Hint>| {
+        let frame = |cx: &mut VisualTestContext, view: &gpui::Entity<Hint>| {
             cx.debug_bounds(view_frame(id, view)).unwrap()
         };
         let (two, end) = text_end(cx, &renderer, old_region, "two");
@@ -1786,7 +1787,7 @@ fn mount_over(
     TestPane,
     gpui::Entity<DiffRenderer>,
     u64,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     mount_views(cx, layout, old, new, |app| {
         let hint = new_hint(app, width);
@@ -1801,7 +1802,7 @@ fn over_layer(id: u64, region: DiffTextRegion) -> &'static str {
 }
 
 /// Scrolls the inline list to `y`, and draws.
-fn scroll_to(cx: &mut gpui::VisualTestContext, renderer: &gpui::Entity<DiffRenderer>, y: Pixels) {
+fn scroll_to(cx: &mut VisualTestContext, renderer: &gpui::Entity<DiffRenderer>, y: Pixels) {
     cx.update(|_, app| {
         renderer.update(app, |renderer, cx| {
             let scroll = renderer.diff_scroll.0.borrow();
@@ -1814,11 +1815,7 @@ fn scroll_to(cx: &mut gpui::VisualTestContext, renderer: &gpui::Entity<DiffRende
 }
 
 /// Where new line `line`'s row is in the inline list, counted in rows.
-fn list_row(
-    cx: &mut gpui::VisualTestContext,
-    renderer: &gpui::Entity<DiffRenderer>,
-    line: u32,
-) -> usize {
+fn list_row(cx: &mut VisualTestContext, renderer: &gpui::Entity<DiffRenderer>, line: u32) -> usize {
     cx.update(|_, app| {
         let renderer = renderer.read(app);
         let document = (0..renderer.diff_visible_len())
@@ -2083,7 +2080,7 @@ fn over_views_are_measured_again_when_they_notify(cx: &mut gpui::TestAppContext)
 
 /// Where `region`'s text starts, as a row painted it.
 fn text_left(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     renderer: &gpui::Entity<DiffRenderer>,
     region: DiffTextRegion,
 ) -> Pixels {
@@ -2361,7 +2358,7 @@ fn over_views_start_past_the_annotation_column(cx: &mut gpui::TestAppContext) {
             .view_id()
     });
     let mounted = pane.view();
-    let (_, cx) = cx.add_window_view(move |_, _| PaneHolder(mounted));
+    let (_, cx) = cx.open_view(move |_, _| PaneHolder(mounted));
     draw(cx);
     assert!(cx.update(|_, app| renderer.read(app).annotation_active()));
     let annotation = cx.update(|_, app| renderer.read(app).annotate_column_width_px(100));
@@ -2413,7 +2410,7 @@ fn the_rows_under_an_over_view_still_scroll_and_take_clicks_beside_it(
         120.0,
     );
     let frame = cx.debug_bounds(view_frame(id, &hint)).unwrap();
-    let offset = |cx: &mut gpui::VisualTestContext| {
+    let offset = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             renderer
                 .read(app)
@@ -2536,7 +2533,7 @@ fn the_scroll_anchor_names_the_top_line_at_a_fractional_row_height(cx: &mut gpui
 }
 
 /// The line at the top of the rows, as the pane's scroll anchor names it.
-fn top_line(cx: &mut gpui::VisualTestContext, pane: &DiffPane) -> Option<DiffScrollAnchor> {
+fn top_line(cx: &mut VisualTestContext, pane: &DiffPane) -> Option<DiffScrollAnchor> {
     cx.update(|_, app| pane.scroll_anchor(app))
 }
 
@@ -2610,10 +2607,7 @@ fn a_growing_block_view_keeps_the_top_line_at_a_fractional_row_height(
 }
 
 /// The row height the pane places its rows at: the list's own.
-fn row_height_of(
-    cx: &mut gpui::VisualTestContext,
-    renderer: &gpui::Entity<DiffRenderer>,
-) -> Pixels {
+fn row_height_of(cx: &mut VisualTestContext, renderer: &gpui::Entity<DiffRenderer>) -> Pixels {
     cx.update(|_, app| renderer.read(app).hosted_row_height())
 }
 
@@ -2639,7 +2633,7 @@ fn the_top_row_of_a_block_view_holds_when_an_earlier_view_goes_and_returns(
         },
     );
     let answer_id = answer.entity_id();
-    let at_answer = |cx: &mut gpui::VisualTestContext| {
+    let at_answer = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             renderer.update(app, |renderer, _| {
                 renderer.hosted_view_row_index(answer_id, 8).unwrap()
@@ -2729,7 +2723,7 @@ fn start_views_in_a_split_fit_their_column(cx: &mut gpui::TestAppContext) {
             .view_id()
     });
     let mounted = pane.view();
-    let (_, cx) = cx.add_window_view(move |_, _| PaneHolder(mounted));
+    let (_, cx) = cx.open_view(move |_, _| PaneHolder(mounted));
     draw(cx);
     assert!(cx.update(|_, app| renderer.read(app).annotation_active()));
     for (region, [start, end]) in [
@@ -2809,7 +2803,7 @@ fn a_row_height_change_places_the_rows_in_the_frame_that_redraws(cx: &mut gpui::
     // The frame it asks for, which counts in the list's own pitch.
     cx.update(|window, app| {
         assert!(
-            window.simulate_next_frame(app) > 0,
+            window.run_next_frame_callbacks(app) > 0,
             "a next frame is asked for"
         );
         let _ = window.draw(app);
@@ -2832,7 +2826,7 @@ fn the_split_divider_follows_the_pointer(cx: &mut gpui::TestAppContext) {
     // Wide enough for the divider to move.
     cx.update(|_, app| pane.set_content_width(Some(1600.0), app));
     draw(cx);
-    let left_width = |cx: &mut gpui::VisualTestContext| {
+    let left_width = |cx: &mut VisualTestContext| {
         cx.update(|_, app| renderer.read(app).diff_columns().widths[0])
     };
     let before = left_width(cx);

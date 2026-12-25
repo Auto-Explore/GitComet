@@ -1,6 +1,7 @@
 //! Selection reconciliation and home-screen selection.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[test]
 fn reconcile_status_multi_selection_prunes_missing_paths_and_anchors() {
@@ -96,7 +97,7 @@ fn home_search_finds_aliases_and_paths_and_keeps_keyboard_selection(cx: &mut gpu
         vec![path.clone(), existing.clone()],
     );
     let home = cx.update(|_, app| view.read(app).home.clone());
-    let search = |cx: &mut gpui::VisualTestContext, query: &str| {
+    let search = |cx: &mut VisualTestContext, query: &str| {
         cx.update(|_, app| {
             home.read(app)
                 .search_input
@@ -132,10 +133,7 @@ fn home_search_finds_aliases_and_paths_and_keeps_keyboard_selection(cx: &mut gpu
     cx.update(|_, app| assert_eq!(home.read(app).rows.repositories, [path]));
 }
 
-fn home_selected(
-    view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-) -> Option<usize> {
+fn home_selected(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) -> Option<usize> {
     cx.update(|_window, app| view.read(app).home.read(app).selected)
 }
 
@@ -403,8 +401,8 @@ fn home_cross_deletes_a_saved_workspace_but_not_an_open_one(cx: &mut gpui::TestA
     open.restore_on_launch = true;
     let open_id = open.id;
     let (_view, cx) = home_view_with(cx, vec![open, saved], Vec::new());
-    let other = cx.cx.add_window(|_, _| gpui::Empty);
-    cx.cx.update(|app| {
+    let other = cx.app_context().add_window(|_, _| gpui::Empty);
+    cx.update_app(|app| {
         crate::workspaces::sync_window(
             app,
             other.window_id(),

@@ -464,6 +464,7 @@ fn mark_text(scale: UiScale, text: SharedString, ink: gpui::Rgba) -> impl IntoEl
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
 
     #[gpui::test]
     fn tracking_arrows_have_solid_stems_at_each_display_scale(cx: &mut gpui::TestAppContext) {
@@ -488,13 +489,12 @@ mod tests {
             }
         }
 
-        let (_, cx) = cx.add_window_view(|_, _| Marks);
+        let (_, cx) = cx.open_view(|_, _| Marks);
         for scale in [1.0, 1.25, 1.5, 2.0] {
             let stems = cx.update(|window, app| {
                 window.set_scale_factor(scale);
                 let _ = window.draw(app);
-                window
-                    .painted_quads()
+                crate::test_support::painted_quads(window)
                     .into_iter()
                     .map(|quad| quad.bounds)
                     .filter(|bounds| bounds.size.height > bounds.size.width)

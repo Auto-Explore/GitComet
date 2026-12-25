@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::VisualTestContext;
 
 #[test]
 fn detected_line_endings_prefer_file_contents_over_platform_default() {
@@ -63,7 +64,7 @@ fn multiline_submit_on_enter_keeps_shift_enter_as_line_break(cx: &mut gpui::Test
 
 #[gpui::test]
 fn single_line_shift_enter_is_a_noop(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
@@ -117,7 +118,7 @@ fn undo_history_keeps_no_whole_document_caches(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn redo_restores_text_after_undo(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
@@ -146,7 +147,7 @@ fn redo_restores_text_after_undo(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn edit_delta_queue_retains_multiple_edits_and_undo_redo(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
@@ -180,7 +181,7 @@ fn edit_delta_queue_retains_multiple_edits_and_undo_redo(cx: &mut gpui::TestAppC
 
 #[gpui::test]
 fn redo_is_cleared_by_a_new_edit_after_undo(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
@@ -214,7 +215,7 @@ fn redo_is_cleared_by_a_new_edit_after_undo(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn redo_is_noop_when_input_is_read_only(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
@@ -254,7 +255,7 @@ fn locked_field_explains_the_edit_block_until_it_is_released(cx: &mut gpui::Test
     cx.simulate_mouse_move(point(px(14.0), px(14.0)), None, gpui::Modifiers::default());
     crate::tooltip::clear_visible_tooltip_text_for_test();
     cx.run_until_parked();
-    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.advance_clock(Duration::from_millis(500));
     cx.run_until_parked();
     crate::test_support::redraw(cx);
     assert_eq!(
@@ -336,7 +337,7 @@ fn protected_sample_span() -> Range<usize> {
 
 fn protected_sample_input(
     cx: &mut gpui::TestAppContext,
-) -> (Entity<TextInput>, &mut gpui::VisualTestContext) {
+) -> (Entity<TextInput>, &mut VisualTestContext) {
     let (input, cx) = multiline_input(cx);
     cx.update(|_window, app| {
         input.update(app, |input, cx| {

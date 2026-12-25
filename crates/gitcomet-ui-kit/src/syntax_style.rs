@@ -119,6 +119,7 @@ pub fn syntax_highlight_palette(theme: AppTheme) -> SyntaxHighlightPalette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
 
     fn theme_with_italic_comments(italic_comments: bool) -> AppTheme {
         AppTheme::gitcomet_dark().with_appearance(crate::appearance::Appearance {
@@ -164,7 +165,7 @@ mod tests {
 
         crate::test_support::use_real_text_backend_with_startup_font(cx);
         cx.update(|app| crate::bundled_fonts::register_after_first_frame(app).unwrap());
-        let cx = cx.add_empty_window();
+        let cx = cx.open_empty_window();
         cx.update(|window, _| {
             let system = window.text_system();
             for family in ["Lilex", "IBM Plex Sans", "Fira Code"] {
@@ -189,13 +190,11 @@ mod tests {
                         let runs =
                             crate::text_runs::text_runs_for_highlights(text, &base, &highlights);
                         let line = system.shape_line(text.into(), px(14.), &runs, None);
-                        let faces: Vec<_> =
-                            line.paint_fragments.iter().map(|r| r.font_id).collect();
-                        assert_eq!(
-                            faces,
-                            [regular, regular, comment],
-                            "{family} {kind:?}, italic {enabled}"
-                        );
+                        // Shaping joins neighbours that share a face.
+                        let faces: Vec<_> = line.runs.iter().map(|r| r.font_id).collect();
+                        let mut expected = vec![regular, comment];
+                        expected.dedup();
+                        assert_eq!(faces, expected, "{family} {kind:?}, italic {enabled}");
                     }
                 }
             }

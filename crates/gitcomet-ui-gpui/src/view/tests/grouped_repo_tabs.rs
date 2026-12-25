@@ -1,6 +1,7 @@
 use super::*;
 use gitcomet_state::model::RepositoryKey;
 use gitcomet_state::store::repository_settings::RepositorySettingsTarget;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 mod submodules;
 
@@ -100,7 +101,7 @@ fn a_flat_restored_submodule_gets_its_badge_without_opening_its_parent(
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut repo = checkout(4, child, "HEAD", child);
     repo.open = Loadable::NotLoaded;
     repo.common_dir = None;
@@ -144,7 +145,7 @@ fn home_refreshes_recent_and_pinned_submodule_badges_without_custom_names(
     });
     let (view, cx) = home_view_with(cx, vec![], vec![child.clone()]);
     let home = cx.update(|_, app| view.read(app).home.clone());
-    let refresh = |cx: &mut gpui::VisualTestContext| {
+    let refresh = |cx: &mut VisualTestContext| {
         home.update(cx, |home, cx| {
             home.set_active(false, cx);
             home.pinned_repos = vec![pin.clone()];
@@ -232,7 +233,7 @@ fn submodule_badges_refresh_when_the_parent_gitlink_changes(cx: &mut gpui::TestA
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut state = interleaved();
     state.repos.push(checkout(4, child, "HEAD", child));
     store.replace_snapshot_for_test(Arc::new(state));
@@ -336,7 +337,7 @@ fn restored_repo_tab_refreshes_stale_identity_without_an_alias_or_activation(
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut state = interleaved();
     for repo in &mut state.repos[1..] {
         repo.common_dir = None;
@@ -374,7 +375,7 @@ fn restored_repo_tab_refreshes_stale_identity_without_an_alias_or_activation(
     );
 }
 
-fn publish_tabs(view: &Entity<GitCometView>, state: AppState, cx: &mut gpui::VisualTestContext) {
+fn publish_tabs(view: &Entity<GitCometView>, state: AppState, cx: &mut VisualTestContext) {
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             test_support::push_test_state(view, Arc::new(state), cx)
@@ -385,7 +386,7 @@ fn publish_tabs(view: &Entity<GitCometView>, state: AppState, cx: &mut gpui::Vis
 }
 
 fn assert_inactive_mark(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     selector: &'static str,
     lane: Option<crate::view::history_graph::LaneColorIx>,
 ) {
@@ -501,7 +502,7 @@ fn repo_tab_groups_match_the_inactive_sidebar_tabs(cx: &mut gpui::TestAppContext
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut theme = AppTheme::gitcomet_dark();
     let mut sidebar = *theme.colors.sidebar;
-    sidebar.background.alpha = 0.5;
+    sidebar.background.a = 0.5;
     sidebar.tab_track = gpui::rgb(0x223344);
     theme.colors.sidebar = Box::leak(Box::new(sidebar));
     cx.update(|window, app| {
@@ -522,7 +523,7 @@ fn repo_tab_groups_match_the_inactive_sidebar_tabs(cx: &mut gpui::TestAppContext
     }
 }
 
-fn activate_with_reduced_motion(cx: &mut gpui::VisualTestContext) {
+fn activate_with_reduced_motion(cx: &mut VisualTestContext) {
     cx.update(|window, app| {
         app.set_reduce_motion(true);
         window.activate_window();
@@ -574,7 +575,7 @@ fn grouped_repo_tabs_fold_around_the_active_checkout_and_split_on_close(
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = interleaved();
     publish_tabs(&view, state.clone(), cx);
-    let bounds = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+    let bounds = |cx: &mut VisualTestContext, id: &'static str| {
         cx.debug_bounds(id)
             .unwrap_or_else(|| panic!("missing {id}"))
     };
@@ -608,11 +609,7 @@ fn grouped_repo_tabs_fold_around_the_active_checkout_and_split_on_close(
     assert!(cx.debug_bounds("repo_tab_3").is_some());
 }
 
-fn hold_tab_at(
-    cx: &mut gpui::VisualTestContext,
-    source: &'static str,
-    end: gpui::Point<gpui::Pixels>,
-) {
+fn hold_tab_at(cx: &mut VisualTestContext, source: &'static str, end: gpui::Point<gpui::Pixels>) {
     let start = cx.debug_bounds(source).expect("drag source").center();
     let modifiers = gpui::Modifiers::default();
     let left = gpui::MouseButton::Left;
@@ -623,12 +620,7 @@ fn hold_tab_at(
     cx.simulate_mouse_move(end, Some(left), modifiers);
 }
 
-fn drag_tab(
-    cx: &mut gpui::VisualTestContext,
-    source: &'static str,
-    target: &'static str,
-    fraction: f32,
-) {
+fn drag_tab(cx: &mut VisualTestContext, source: &'static str, target: &'static str, fraction: f32) {
     let bounds = cx.debug_bounds(target).expect("drag target");
     let end = gpui::point(
         bounds.left() + bounds.size.width * fraction,
@@ -668,10 +660,10 @@ fn reduced_motion_keeps_a_dragged_repo_tab_group_under_the_pointer(cx: &mut gpui
 fn dragging_grouped_repo_tabs_moves_siblings_and_whole_groups(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     store.replace_snapshot_for_test(Arc::new(interleaved()));
     sync_view_snapshot(cx, &view);
-    let expect_order = |cx: &mut gpui::VisualTestContext, order: [u64; 3]| {
+    let expect_order = |cx: &mut VisualTestContext, order: [u64; 3]| {
         store.barrier_for_test().recv().unwrap();
         let state = store.snapshot();
         assert_eq!(
@@ -748,7 +740,7 @@ fn oversized_repo_tab_group_keeps_its_header_and_reveals_the_active_checkout(
     });
     publish_tabs(&view, state.clone(), cx);
     let viewport = cx.update(|_, app| test_support::repo_tab_strip_viewport(view.read(app), app));
-    let visible = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let visible = |cx: &mut VisualTestContext, selector: &'static str| {
         let header = cx.debug_bounds("repo_tab_group_1").unwrap();
         let tab = cx.debug_bounds(selector).unwrap();
         assert!(
@@ -850,7 +842,7 @@ fn folding_a_distant_repo_tab_group_keeps_the_manual_scroll_position(
     assert!(scroll > px(0.0));
 }
 
-fn middle_click_header(cx: &mut gpui::VisualTestContext) {
+fn middle_click_header(cx: &mut VisualTestContext) {
     let point = cx.debug_bounds("repo_tab_group_1").unwrap().center();
     let modifiers = gpui::Modifiers::default();
     cx.simulate_mouse_move(point, None, modifiers);
@@ -865,7 +857,7 @@ fn repo_tab_close_group_lists_hidden_members_and_only_closes_after_consent(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
     let mut state = interleaved();
     state.git_runtime = available_git_runtime_state();
@@ -910,7 +902,7 @@ fn repo_tab_close_group_lists_hidden_members_and_only_closes_after_consent(
 fn repo_tab_group_keyboard_disclosure_and_context_menu(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
     let mut state = interleaved();
     state.git_runtime = available_git_runtime_state();
@@ -944,7 +936,7 @@ fn repo_tab_group_menu_edits_the_originating_workspace_even_in_a_short_settings_
     use std::ops::Deref;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut state = interleaved();
     state.git_runtime = available_git_runtime_state();
     let paths = state
@@ -970,7 +962,7 @@ fn repo_tab_group_menu_edits_the_originating_workspace_even_in_a_short_settings_
             .find_map(|window| window.downcast::<settings_window::SettingsWindowView>())
             .unwrap()
     });
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings.deref(), cx);
     settings_cx.update(|window, _| window.activate_window());
     settings_cx.simulate_resize(gpui::size(px(660.), px(460.)));
     test_support::redraw(&mut settings_cx);
@@ -1002,7 +994,7 @@ fn repo_tab_group_menu_edits_the_originating_workspace_even_in_a_short_settings_
     test_support::redraw(cx);
     cx.simulate_keystrokes("enter");
     settings_cx.run_until_parked();
-    let platform = settings_cx.cx.test_window(*settings.deref());
+    let platform = settings_cx.platform_window();
     for _ in 0..4 {
         test_support::redraw(&mut settings_cx);
         platform.simulate_scheduled_frame();
@@ -1046,7 +1038,7 @@ fn repo_tab_close_group_rejects_an_outdated_list_even_before_the_next_draw(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut state = interleaved();
     state.git_runtime = available_git_runtime_state();
     store.replace_snapshot_for_test(Arc::new(state.clone()));
@@ -1069,7 +1061,7 @@ fn repo_tab_close_group_asks_about_running_git_operations_after_consent(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut state = interleaved();
     state.git_runtime = available_git_runtime_state();
     store.replace_snapshot_for_test(Arc::new(state.clone()));
@@ -1092,7 +1084,7 @@ fn repo_tab_close_group_rechecks_membership_after_a_second_confirmation(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut state = interleaved();
     state.git_runtime = available_git_runtime_state();
     state.repos[2].push_in_flight = 1;
@@ -1116,7 +1108,7 @@ fn repo_tab_close_group_keeps_every_checkout_and_both_actions_in_a_long_list(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut state = interleaved();
     state.git_runtime = available_git_runtime_state();
     for index in 4..=24 {

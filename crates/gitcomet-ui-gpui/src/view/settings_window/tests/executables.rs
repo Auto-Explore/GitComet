@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[test]
 fn git_reprobe_preserves_system_and_graphics_environment() {
@@ -43,7 +44,7 @@ fn git_reprobe_preserves_system_and_graphics_environment() {
 
 #[gpui::test]
 fn environment_copy_matches_displayed_rows_and_refreshes_windows(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(SettingsWindowView::new);
+    let (view, cx) = cx.open_view(SettingsWindowView::new);
     cx.run_until_parked();
     cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
     view.update(cx, |settings, cx| {
@@ -89,7 +90,7 @@ fn environment_values_select_with_the_mouse_and_copy(cx: &mut gpui::TestAppConte
     let (_view, cx) = open_environment_page(cx);
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("stale".into()));
 
-    let drag = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let drag = |cx: &mut VisualTestContext, selector: &'static str| {
         let value = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("expected `{selector}` bounds"));
@@ -125,7 +126,7 @@ fn environment_copy_button_sits_compact_in_the_card_header(cx: &mut gpui::TestAp
     let (view, cx) = open_environment_page(cx);
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("stale".into()));
 
-    let bounds = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let bounds = |cx: &mut VisualTestContext, selector: &'static str| {
         cx.debug_bounds(selector)
             .unwrap_or_else(|| panic!("expected `{selector}` bounds"))
     };
@@ -263,7 +264,7 @@ fn custom_git_executable_mode_renders_detail_container(cx: &mut gpui::TestAppCon
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
     settings_cx.run_until_parked();
@@ -304,7 +305,7 @@ fn custom_external_editor_renders_detail_container(cx: &mut gpui::TestAppContext
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
     settings_cx.run_until_parked();
@@ -356,7 +357,7 @@ fn external_editor_detection_waits_for_the_row_to_expand(cx: &mut gpui::TestAppC
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("settings window should be open")
     });
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
 
     // Opening the window must not pay for the installed-editor scan: the list
@@ -414,7 +415,7 @@ fn browsed_external_editor_path_updates_custom_setting_and_notifies(cx: &mut gpu
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
 
     let editor_path = PathBuf::from("/tmp/gitcomet-custom-editor");
@@ -622,7 +623,7 @@ fn the_executables_page_links_to_the_signature_guide(cx: &mut gpui::TestAppConte
             .expect("settings window should be open")
     });
 
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.run_until_parked();
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
     settings_cx.run_until_parked();
@@ -641,7 +642,7 @@ fn the_executables_page_links_to_the_signature_guide(cx: &mut gpui::TestAppConte
     settings_cx.simulate_click(guide_bounds.center(), Modifiers::default());
     settings_cx.run_until_parked();
 
-    assert_eq!(cx.opened_url(), signature_guide_url());
+    assert_eq!(cx.platform().opened_url(), signature_guide_url());
 }
 
 /// "Recheck" re-probes `git lfs` / `git annex` from this window. The main
@@ -670,7 +671,7 @@ fn large_file_tools_recheck_reaches_the_main_windows(cx: &mut gpui::TestAppConte
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("settings window should be open")
     });
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
 
     let installed = LargeFileToolsState {
         git_lfs: ToolAvailability::Available {
@@ -721,8 +722,8 @@ fn large_file_tool_rows_report_found_missing_and_detecting() {
 
 fn open_environment_page(
     cx: &mut gpui::TestAppContext,
-) -> (Entity<SettingsWindowView>, &mut gpui::VisualTestContext) {
-    let (view, cx) = cx.add_window_view(SettingsWindowView::new);
+) -> (Entity<SettingsWindowView>, &mut VisualTestContext) {
+    let (view, cx) = cx.open_view(SettingsWindowView::new);
     cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
     cx.run_until_parked();
     cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
@@ -745,7 +746,7 @@ fn open_environment_page(
     (view, cx)
 }
 
-fn clipboard_text(cx: &mut gpui::VisualTestContext) -> Option<String> {
+fn clipboard_text(cx: &mut VisualTestContext) -> Option<String> {
     cx.read_from_clipboard().and_then(|item| item.text())
 }
 
@@ -782,7 +783,7 @@ fn git_executable_browse_opens_beside_the_typed_executable(cx: &mut gpui::TestAp
             .find_map(|window| window.downcast::<SettingsWindowView>())
             .expect("settings window should be open")
     });
-    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), cx);
+    let mut settings_cx = VisualTestContext::from_window(*settings_window.deref(), cx);
     settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
     settings_cx.run_until_parked();
 
@@ -811,13 +812,15 @@ fn git_executable_browse_opens_beside_the_typed_executable(cx: &mut gpui::TestAp
     settings_cx.run_until_parked();
 
     assert!(
-        settings_cx.did_prompt_for_paths(),
+        settings_cx.platform().did_prompt_for_paths(),
         "Browse opens a file dialog"
     );
     let mut directory = None;
-    settings_cx.simulate_path_prompt_response(|options| {
-        directory = options.directory.clone();
-        None
-    });
+    settings_cx
+        .platform()
+        .simulate_path_prompt_response(|options| {
+            directory = options.directory.clone();
+            None
+        });
     assert_eq!(directory, Some(dir.path().to_path_buf()));
 }

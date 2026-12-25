@@ -6,6 +6,7 @@ use super::*;
 use crate::view::extension_host;
 use gitcomet_extension_api::*;
 use gitcomet_extension_example::review::{self, ReviewExtension};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -29,7 +30,7 @@ fn open_view<'a>(
     cx: &'a mut gpui::TestAppContext,
     registry: Registry,
     workdir: &Path,
-) -> (gpui::Entity<GitCometView>, &'a mut gpui::VisualTestContext) {
+) -> (gpui::Entity<GitCometView>, &'a mut VisualTestContext) {
     cx.update(|app| extension_host::install(registry, app));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);

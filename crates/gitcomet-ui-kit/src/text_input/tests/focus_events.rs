@@ -125,7 +125,7 @@ fn context_menu_leaves_room_for_redo_beside_its_shortcut_at_large_fonts(
 fn window_blur_stops_text_input_until_deliberately_refocused(cx: &mut gpui::TestAppContext) {
     crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
         for multiline in [false, true] {
-            let (input, cx) = cx.add_window_view(|window, cx| {
+            let (input, cx) = cx.open_view(|window, cx| {
                 window.activate_window();
                 cx.observe_window_activation(window, |_input, window, cx| {
                     crate::window_focus::reset_on_deactivation(window, cx);
@@ -146,7 +146,7 @@ fn window_blur_stops_text_input_until_deliberately_refocused(cx: &mut gpui::Test
                 let _ = window.draw(app);
             });
             cx.run_until_parked();
-            cx.executor().advance_clock(Duration::from_millis(800));
+            cx.advance_clock(Duration::from_millis(800));
             cx.run_until_parked();
             cx.update(|window, app| {
                 input.update(app, |input, cx| {
@@ -185,7 +185,7 @@ fn window_blur_stops_text_input_until_deliberately_refocused(cx: &mut gpui::Test
             cx.run_until_parked();
             crate::test_support::refresh_and_draw(cx);
             cx.simulate_keystrokes("x");
-            cx.executor().advance_clock(Duration::from_secs(2));
+            cx.advance_clock(Duration::from_secs(2));
             cx.run_until_parked();
             cx.update(|window, app| {
                 assert!(window.focused(app).is_none());
@@ -219,7 +219,7 @@ fn window_blur_stops_text_input_until_deliberately_refocused(cx: &mut gpui::Test
 fn idle_caret_stops_blinking_until_the_next_edit(cx: &mut gpui::TestAppContext) {
     use super::render::{CURSOR_BLINK_INTERVAL, CURSOR_BLINK_TIMEOUT};
     crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
-        let (input, cx) = cx.add_window_view(|window, cx| {
+        let (input, cx) = cx.open_view(|window, cx| {
             window.activate_window();
             TextInput::new(TextInputOptions::default(), cx)
         });
@@ -228,15 +228,14 @@ fn idle_caret_stops_blinking_until_the_next_edit(cx: &mut gpui::TestAppContext) 
             let _ = window.draw(app);
         });
         cx.run_until_parked();
-        cx.executor()
-            .advance_clock(CURSOR_BLINK_TIMEOUT - CURSOR_BLINK_INTERVAL);
+        cx.advance_clock(CURSOR_BLINK_TIMEOUT - CURSOR_BLINK_INTERVAL);
         cx.run_until_parked();
         cx.update(|_, app| {
             assert!(input.read(app).interaction.cursor_blink_task.is_some());
         });
 
         // Each blink redraws the window, so an idle caret rests, shown.
-        cx.executor().advance_clock(CURSOR_BLINK_INTERVAL * 2);
+        cx.advance_clock(CURSOR_BLINK_INTERVAL * 2);
         cx.run_until_parked();
         crate::test_support::refresh_and_draw(cx);
         cx.update(|_, app| {
@@ -247,7 +246,7 @@ fn idle_caret_stops_blinking_until_the_next_edit(cx: &mut gpui::TestAppContext) 
 
         cx.simulate_keystrokes("a");
         crate::test_support::refresh_and_draw(cx);
-        cx.executor().advance_clock(CURSOR_BLINK_INTERVAL);
+        cx.advance_clock(CURSOR_BLINK_INTERVAL);
         cx.run_until_parked();
         cx.update(|_, app| {
             let input = input.read(app);
@@ -338,7 +337,7 @@ fn content_events_exclude_focus_selection_and_identical_replacements(
 
 #[gpui::test]
 fn escape_key_flags_escape_pressed(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| TextInput::new(TextInputOptions::default(), cx));
+    let (input, cx) = cx.open_view(|_, cx| TextInput::new(TextInputOptions::default(), cx));
 
     cx.update(|_window, app| {
         input.update(app, |input, cx| {
@@ -371,7 +370,7 @@ fn escape_key_flags_escape_pressed(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn modified_escape_keystroke_does_not_flag_escape_pressed(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| TextInput::new(TextInputOptions::default(), cx));
+    let (input, cx) = cx.open_view(|_, cx| TextInput::new(TextInputOptions::default(), cx));
 
     cx.update(|_window, app| {
         input.update(app, |input, cx| {
@@ -396,7 +395,7 @@ fn modified_escape_keystroke_does_not_flag_escape_pressed(cx: &mut gpui::TestApp
 
 #[gpui::test]
 fn single_line_enter_flags_enter_pressed(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|_, cx| {
+    let (input, cx) = cx.open_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,

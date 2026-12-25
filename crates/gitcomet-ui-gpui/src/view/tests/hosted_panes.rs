@@ -2,6 +2,7 @@
 //! each independent of the others and of History.
 
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 mod annotations;
 mod file_decor;
@@ -185,7 +186,7 @@ fn open_repository(
     tempfile::TempDir,
     AppStore,
     gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     open_repository_with(cx, Arc::new(TestBackend))
 }
@@ -199,7 +200,7 @@ fn open_repository_with(
     tempfile::TempDir,
     AppStore,
     gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     open_repository_of(cx, backend, 30, [3, 20])
 }
@@ -215,7 +216,7 @@ pub(super) fn open_repository_of(
     tempfile::TempDir,
     AppStore,
     gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     open_repository_in(cx, backend, repository_with_edits_of(lines, edits))
 }
@@ -246,7 +247,7 @@ fn open_repository_in(
     tempfile::TempDir,
     AppStore,
     gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let root = dir.path();
 
@@ -271,17 +272,13 @@ fn open_repository_in(
     store.replace_snapshot_for_test(Arc::clone(&state));
     store.insert_repo_for_test(repo_id, repo);
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     publish(cx, &view, state);
     (dir, store, view, cx)
 }
 
-fn publish(
-    cx: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<GitCometView>,
-    state: Arc<AppState>,
-) {
+fn publish(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>, state: Arc<AppState>) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.ui_model
@@ -293,11 +290,11 @@ fn publish(
 
 /// Hands the store's state to the window until `ready` holds for it.
 pub(super) fn settle(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
     what: &str,
-    mut ready: impl FnMut(&mut gpui::VisualTestContext) -> bool,
+    mut ready: impl FnMut(&mut VisualTestContext) -> bool,
 ) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -310,7 +307,7 @@ pub(super) fn settle(
     }
 }
 
-fn rows_with(cx: &mut gpui::VisualTestContext, pane: &DiffPane, needle: &str) -> usize {
+fn rows_with(cx: &mut VisualTestContext, pane: &DiffPane, needle: &str) -> usize {
     let needle = needle.to_string();
     cx.update(|_window, app| {
         pane.set_search(needle, app);
@@ -483,7 +480,7 @@ fn selector(text: String) -> &'static str {
 }
 
 fn hosted_editor(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
 ) -> (DiffPane, gpui::Entity<DiffRenderer>) {
@@ -491,7 +488,7 @@ fn hosted_editor(
 }
 
 fn hosted_editor_at(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
     path: &str,
@@ -536,11 +533,7 @@ fn hosted_editor_at(
     (pane, renderer)
 }
 
-fn edit_hosted(
-    renderer: &gpui::Entity<DiffRenderer>,
-    text: &str,
-    cx: &mut gpui::VisualTestContext,
-) {
+fn edit_hosted(renderer: &gpui::Entity<DiffRenderer>, text: &str, cx: &mut VisualTestContext) {
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             pane.file_editor_input.update(cx, |input, cx| {
@@ -992,7 +985,7 @@ fn disposing_a_hosted_editor_keeps_its_pending_write_receipt(cx: &mut gpui::Test
 
 /// A hosted pane's environment in `view`'s window, without staging or saving.
 fn read_only_environment(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
 ) -> crate::view::hosted::environment::DiffPaneEnvironment {
     cx.update(|window, app| {
@@ -1228,7 +1221,7 @@ fn retargeting_ignores_old_notifications_and_clears_files_before_loading(
 
 /// Opens the example's Changes view and waits for its file list.
 fn open_changes_view(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
 ) -> (
@@ -1265,7 +1258,7 @@ fn open_changes_view(
 fn the_example_changes_view_shows_picks_in_two_panes(cx: &mut gpui::TestAppContext) {
     let (_dir, store, view, cx) = open_repository(cx);
     let (list_id, changes) = open_changes_view(cx, &view, &store);
-    let shown = |cx: &mut gpui::VisualTestContext| {
+    let shown = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let changes = changes.read(app);
             let target = |pane: Option<&DiffPane>| {
@@ -1409,7 +1402,7 @@ fn the_example_changes_view_shows_picks_in_two_panes(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn a_hosted_list_header_lines_up_with_the_status_headers(cx: &mut gpui::TestAppContext) {
     let (_dir, store, view, cx) = open_repository(cx);
-    let bounds = |cx: &mut gpui::VisualTestContext, name: String| {
+    let bounds = |cx: &mut VisualTestContext, name: String| {
         cx.debug_bounds(selector(name.clone()))
             .unwrap_or_else(|| panic!("{name} is drawn"))
     };
@@ -1454,7 +1447,7 @@ fn a_hosted_list_header_lines_up_with_the_status_headers(cx: &mut gpui::TestAppC
 }
 
 /// Whether display row `row` of pane `id` is drawn: in its visible window.
-fn row_drawn(cx: &mut gpui::VisualTestContext, id: u64, row: usize) -> bool {
+fn row_drawn(cx: &mut VisualTestContext, id: u64, row: usize) -> bool {
     cx.debug_bounds(selector(format!("hosted_diff_{id}_row_{row}")))
         .is_some()
 }
@@ -1466,7 +1459,7 @@ fn row_drawn(cx: &mut gpui::VisualTestContext, id: u64, row: usize) -> bool {
 fn a_pane_shows_the_first_change_of_each_file_it_is_given(cx: &mut gpui::TestAppContext) {
     let (_dir, store, view, cx) = open_repository_of(cx, Arc::new(TestBackend), 400, [300, 250]);
     let (list_id, changes) = open_changes_view(cx, &view, &store);
-    let current = |cx: &mut gpui::VisualTestContext| {
+    let current = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             changes
                 .read(app)
@@ -1682,7 +1675,7 @@ fn difftastic_file<'a>(
     tempfile::TempDir,
     AppStore,
     gpui::Entity<GitCometView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
     gpui::Entity<crate::view::panes::diff::DiffRenderer>,
 ) {
     difftastic_file_in(cx, path, rows, gitcomet_extension_api::DiffLayout::Inline)
@@ -1697,7 +1690,7 @@ fn difftastic_file_in<'a>(
     tempfile::TempDir,
     AppStore,
     gpui::Entity<GitCometView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
     gpui::Entity<crate::view::panes::diff::DiffRenderer>,
 ) {
     let (dir, store, view, cx) = open_repository_in(cx, Arc::new(TestBackend), rust_repository());
@@ -1883,7 +1876,7 @@ fn row_clicks_after_a_difftastic_right_click_start_from_its_row(cx: &mut gpui::T
     let id = first_session(&store);
     let pair = row_with_lines(&renderer, (Some(1), Some(1)), cx);
     let added = row_with_lines(&renderer, (None, Some(2)), cx);
-    let right_click = |cx: &mut gpui::VisualTestContext| {
+    let right_click = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             renderer.update(app, |pane, cx| {
                 pane.open_diff_editor_context_menu(
@@ -1980,7 +1973,7 @@ fn a_click_in_hosted_text_drops_the_selection_without_selecting_the_row(
 fn row_with_lines(
     renderer: &gpui::Entity<crate::view::panes::diff::DiffRenderer>,
     lines: (Option<u32>, Option<u32>),
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> usize {
     cx.update(|_window, app| {
         let renderer = renderer.read(app);
@@ -2176,7 +2169,7 @@ fn the_file_keys_in_an_extension_view_step_its_pane_not_history(cx: &mut gpui::T
         crate::app::install_global_diff_navigation_actions_for_test(app);
     });
     let (list_id, changes) = open_changes_view(cx, &view, &store);
-    let current = |cx: &mut gpui::VisualTestContext| {
+    let current = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             changes
                 .read(app)
@@ -2285,7 +2278,7 @@ fn the_search_key_in_an_extension_view_opens_its_panes_search_not_history(
     let id = first_session(&store);
     let pane = cx.update(|_, app| changes.read(app).current().cloned().unwrap());
     let renderer = hosted_renderer(cx, &pane);
-    let history_find_open = |cx: &mut gpui::VisualTestContext| {
+    let history_find_open = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             view.read(app)
                 .main_pane
@@ -2385,7 +2378,7 @@ fn comparison_blame_toggles_retries_and_follows_the_file(cx: &mut gpui::TestAppC
     let renderer = hosted_renderer(cx, &pane);
     assert!(!cx.update(|_, app| renderer.read(app).annotate_enabled));
     click_debug_selector(cx, "diff_annotate");
-    let ready = |cx: &mut gpui::VisualTestContext| {
+    let ready = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let pane = renderer.read(app);
             pane.annotation_active()
@@ -2443,10 +2436,7 @@ fn comparison_blame_toggles_retries_and_follows_the_file(cx: &mut gpui::TestAppC
     ));
 }
 
-fn hosted_renderer(
-    cx: &mut gpui::VisualTestContext,
-    pane: &DiffPane,
-) -> gpui::Entity<DiffRenderer> {
+fn hosted_renderer(cx: &mut VisualTestContext, pane: &DiffPane) -> gpui::Entity<DiffRenderer> {
     let view = pane
         .view()
         .downcast::<crate::view::hosted::diff_pane::DiffPaneView>()
@@ -2596,7 +2586,7 @@ fn image_preview_hosted_panes_zoom_without_changing_window_scale(cx: &mut gpui::
 type BarNav = (Option<(usize, usize)>, bool, bool);
 
 /// What a hosted pane's bar shows.
-fn hosted_bar_nav(cx: &mut gpui::VisualTestContext, pane: &DiffPane) -> Option<BarNav> {
+fn hosted_bar_nav(cx: &mut VisualTestContext, pane: &DiffPane) -> Option<BarNav> {
     let pane_view = pane
         .view()
         .downcast::<crate::view::hosted::diff_pane::DiffPaneView>()
@@ -2688,7 +2678,7 @@ fn hosted_raw_bytes_finish_across_metadata_updates_and_reject_replaced_content(
     let renderer = hosted_renderer(cx, &pane);
     let binding = cx.update(|_, app| renderer.read(app).store.binding.unwrap());
     let mut state = (*store.snapshot()).clone();
-    let publish_without_running_tasks = |cx: &mut gpui::VisualTestContext, state: AppState| {
+    let publish_without_running_tasks = |cx: &mut VisualTestContext, state: AppState| {
         cx.update(|_, app| {
             view.read(app).ui_model.clone().update(app, |model, cx| {
                 model.set_state(Arc::new(state), cx);
@@ -2823,7 +2813,7 @@ fn patch_snapshot_only_materializes_visible_pairs_and_split_pages(
             )
             .unwrap()
     });
-    let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    let (_, cx) = test_cx.open_view(|_, _| PaneHolder(pane.view()));
     crate::view::test_support::redraw(cx);
     let renderer = hosted_renderer(cx, &pane);
     cx.update(|_, app| {
@@ -3112,7 +3102,7 @@ fn snapshot_markdown_images_resolve_relative_and_absolute_document_paths(
         (pane, renderer)
     });
     for (pane, renderer) in panes {
-        let (_, pane_cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+        let (_, pane_cx) = test_cx.open_view(|_, _| PaneHolder(pane.view()));
         for _ in 0..3 {
             pane_cx.run_until_parked();
             crate::view::test_support::redraw(pane_cx);
@@ -3240,7 +3230,7 @@ fn a_pane_at_the_default_layout_follows_the_diff_setting(cx: &mut gpui::TestAppC
         .unwrap()
     });
     let view_any = pane.view();
-    let (_holder, cx) = cx.add_window_view(move |_, _| PaneHolder(view_any));
+    let (_holder, cx) = cx.open_view(move |_, _| PaneHolder(view_any));
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -3250,7 +3240,7 @@ fn a_pane_at_the_default_layout_follows_the_diff_setting(cx: &mut gpui::TestAppC
         .view()
         .downcast::<crate::view::hosted::diff_pane::DiffPaneView>()
         .unwrap();
-    let mode = |cx: &mut gpui::VisualTestContext| {
+    let mode = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| entity.read(app).view_mode_for_test(app))
     };
     assert_eq!(mode(cx), Some(DiffViewMode::Inline), "as the user set it");
@@ -3461,7 +3451,7 @@ fn diff_engine_override_is_local_and_survives_snapshot_navigation(cx: &mut gpui:
          host.create_snapshot_pane(snapshot(), DiffPaneOptions::default(), app).unwrap())
     });
     let any = pane.view();
-    let (_holder, cx) = cx.add_window_view(move |_, _| PaneHolder(any));
+    let (_holder, cx) = cx.open_view(move |_, _| PaneHolder(any));
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -3477,7 +3467,7 @@ fn diff_engine_override_is_local_and_survives_snapshot_navigation(cx: &mut gpui:
         .view()
         .downcast::<crate::view::hosted::diff_pane::DiffPaneView>()
         .unwrap();
-    let engine = |cx: &mut gpui::VisualTestContext| {
+    let engine = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             entity
                 .read(app)
@@ -3509,11 +3499,7 @@ impl Render for PaneHolder {
     }
 }
 
-fn click_with(
-    cx: &mut gpui::VisualTestContext,
-    selector: &'static str,
-    modifiers: gpui::Modifiers,
-) {
+fn click_with(cx: &mut VisualTestContext, selector: &'static str, modifiers: gpui::Modifiers) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector} to be rendered"))
@@ -3524,7 +3510,7 @@ fn click_with(
 }
 
 fn review_hosted_panes(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
     store: &AppStore,
 ) -> [DiffPane; 2] {
@@ -3567,7 +3553,7 @@ fn hosted_layout_changes_leave_window_preferences_alone(test_cx: &mut gpui::Test
     });
     let panes = review_hosted_panes(cx, &view, &store);
     for pane in panes {
-        let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+        let (_, cx) = test_cx.open_view(|_, _| PaneHolder(pane.view()));
         for _ in 0..3 {
             crate::view::test_support::redraw(cx);
             cx.run_until_parked();
@@ -3596,7 +3582,7 @@ fn hosted_settings_follow_the_invoker_and_restore_the_primary_pane(
     let (_dir, store, view, cx) = open_repository(test_cx);
     let panes = review_hosted_panes(cx, &view, &store);
     for pane in panes {
-        let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+        let (_, cx) = test_cx.open_view(|_, _| PaneHolder(pane.view()));
         for _ in 0..3 {
             crate::view::test_support::redraw(cx);
             cx.run_until_parked();
@@ -3707,7 +3693,7 @@ fn hosted_text_selection_obeys_the_live_policy_for_repository_and_snapshot_panes
     let (_dir, store, view, cx) = open_repository_of(test_cx, Arc::new(TestBackend), 2, [0, 1]);
     let panes = review_hosted_panes(cx, &view, &store);
     for pane in panes {
-        let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+        let (_, cx) = test_cx.open_view(|_, _| PaneHolder(pane.view()));
         for _ in 0..3 {
             crate::view::test_support::redraw(cx);
             cx.run_until_parked();
@@ -3799,8 +3785,8 @@ fn grouped_file_lists_pin_the_current_group_without_replanning(cx: &mut gpui::Te
         .downcast::<crate::view::hosted::file_list::FileListView>()
         .unwrap_or_else(|_| panic!("a hosted file list"));
     let view_any = list.view();
-    let (_holder, cx) = cx.add_window_view(move |_, _| PaneHolder(view_any));
-    let draw = |cx: &mut gpui::VisualTestContext| {
+    let (_holder, cx) = cx.open_view(move |_, _| PaneHolder(view_any));
+    let draw = |cx: &mut VisualTestContext| {
         for _ in 0..2 {
             cx.update(|window, app| {
                 let _ = window.draw(app);
@@ -3956,7 +3942,7 @@ fn the_example_pops_its_pane_out_and_back(cx: &mut gpui::TestAppContext) {
         cx.debug_bounds(row).is_some()
     });
     // App-level: the last check runs after the main window has gone.
-    let windows = |cx: &mut gpui::VisualTestContext| cx.cx.update(|app| app.windows());
+    let windows = |cx: &mut VisualTestContext| cx.update_app(|app| app.windows());
     let before = windows(cx);
 
     click_debug_selector(cx, "example_changes_pop_out");
@@ -3972,7 +3958,7 @@ fn the_example_pops_its_pane_out_and_back(cx: &mut gpui::TestAppContext) {
         cx.debug_bounds(row).is_none(),
         "the pane left the main window"
     );
-    let mut pop_cx = gpui::VisualTestContext::from_window(popped, cx);
+    let mut pop_cx = VisualTestContext::from_window(popped, cx);
     for _ in 0..2 {
         pop_cx.update(|window, app| {
             let _ = window.draw(app);
@@ -4110,8 +4096,8 @@ fn a_pane_draws_its_owners_bar(cx: &mut gpui::TestAppContext) {
             .view_id()
     });
     let view_any = pane.view();
-    let (_holder, cx) = cx.add_window_view(move |_, _| PaneHolder(view_any));
-    let draw = |cx: &mut gpui::VisualTestContext| {
+    let (_holder, cx) = cx.open_view(move |_, _| PaneHolder(view_any));
+    let draw = |cx: &mut VisualTestContext| {
         for _ in 0..3 {
             cx.update(|window, app| {
                 let _ = window.draw(app);
@@ -4271,9 +4257,9 @@ fn a_focused_pane_steps_through_changes_into_the_next_file(cx: &mut gpui::TestAp
     settle(cx, &view, &store, "the diff", |cx| {
         cx.update(|_, app| !pane.is_loading(app))
     });
-    let (_holder, cx) = cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    let (_holder, cx) = cx.open_view(|_, _| PaneHolder(pane.view()));
     cx.update(|window, app| pane.focus(window, app));
-    let draw = |cx: &mut gpui::VisualTestContext| {
+    let draw = |cx: &mut VisualTestContext| {
         for _ in 0..3 {
             cx.run_until_parked();
             crate::view::test_support::redraw(cx);

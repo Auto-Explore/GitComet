@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn active_search_switches_to_source_on_mermaid_navigation(cx: &mut gpui::TestAppContext) {
@@ -7,7 +8,7 @@ fn active_search_switches_to_source_on_mermaid_navigation(cx: &mut gpui::TestApp
     let directory = tempfile::tempdir().unwrap();
     let repo_id = gitcomet_state::model::RepoId(94);
     let revision = std::cell::Cell::new(0);
-    let select = |cx: &mut gpui::VisualTestContext, path: &str, source: &str| {
+    let select = |cx: &mut VisualTestContext, path: &str, source: &str| {
         cx.update(|_, app| {
             view.update(app, |view, cx| {
                 let mut repo = opening_repo_state(repo_id, directory.path());
@@ -83,7 +84,7 @@ fn mermaid_file_modes_follow_current_target_and_removed_formats_stay_code(
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let repo_id = gitcomet_state::model::RepoId(93);
-    let select = |cx: &mut gpui::VisualTestContext, path: &str, source: &str| {
+    let select = |cx: &mut VisualTestContext, path: &str, source: &str| {
         cx.update(|_, app| {
             view.update(app, |view, cx| {
                 let mut repo = opening_repo_state(repo_id, directory.path());

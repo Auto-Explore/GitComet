@@ -1,6 +1,7 @@
 //! Change navigation: block stops, shortcuts, and the focused-block bar.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 /// Three change blocks; the first spans two lines so navigation can start mid-block.
 fn build_full_diff_multi_block_fixture_texts() -> (String, String, String) {
@@ -52,7 +53,7 @@ index 1111111..2222222 100644
 }
 
 fn set_diff_text_selection_for_test(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     start_visible_ix: usize,
     end_visible_ix: usize,
@@ -88,7 +89,7 @@ fn set_diff_text_selection_for_test(
 /// Loads `fixture` as a Full-mode file diff in `diff_view` with nothing
 /// selected, and returns its navigation stops once there are `expected_stops`.
 fn activate_full_diff_nav_fixture(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -173,7 +174,7 @@ fn activate_full_diff_nav_fixture(
 }
 
 fn press_and_assert_anchor(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     keystroke: &str,
     expected: usize,
@@ -190,7 +191,7 @@ fn press_and_assert_anchor(
 }
 
 fn assert_full_diff_change_shortcuts_visit_each_change_block(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -656,7 +657,7 @@ fn full_diff_split_change_shortcuts_visit_each_change_block(cx: &mut gpui::TestA
 /// The real app binds F2/F3 globally *and* observes keystrokes for a diff
 /// shortcut fallback; a press must still move exactly one block.
 fn assert_full_diff_app_keys_move_one_block_per_press(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -726,7 +727,7 @@ fn full_diff_split_app_keys_move_one_block_per_press(cx: &mut gpui::TestAppConte
 }
 
 fn assert_full_diff_f3_without_selection_reaches_block_at_first_row(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -910,7 +911,7 @@ index 1111111..2222222 100644
     );
     let mixed_row = shown[1];
     let renderer = diff_renderer(cx, &view);
-    let changed_words = |cx: &mut gpui::VisualTestContext| {
+    let changed_words = |cx: &mut VisualTestContext| {
         renderer.update(cx, |pane, _cx| {
             let words = |pane: &mut DiffRenderer, region, line: &str| {
                 pane.file_diff_split_word_ranges(mixed_row, region)
@@ -979,7 +980,7 @@ index 1111111..2222222 100644
 
 /// Focused change block marks painted on a fresh draw, by row then column.
 fn painted_focused_change_block_marks(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
 ) -> Vec<rows::FocusedChangeBlockPaint> {
     cx.update(|window, app| {
@@ -998,7 +999,7 @@ fn painted_focused_change_block_marks(
 /// bar with the outline closed on the first and last rows, and returns the
 /// outline side each column painted, row by row.
 fn assert_focused_change_block_bar(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     expected: std::ops::Range<usize>,
     diff_view: DiffViewMode,
@@ -1045,7 +1046,7 @@ fn assert_focused_change_block_bar(
 }
 
 fn assert_full_diff_focused_change_block_shows_accent_bar(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -1155,7 +1156,7 @@ fn full_diff_split_focused_change_block_shows_accent_bar(cx: &mut gpui::TestAppC
 }
 
 fn assert_pure_change_blocks_outline_only_their_side(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,
@@ -1430,7 +1431,7 @@ index 1111111..2222222 100644
 }
 
 fn assert_collapsed_diff_hunk_with_two_change_runs_has_two_stops(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     fixture_name: &str,

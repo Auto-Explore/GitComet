@@ -6,6 +6,7 @@
 use super::*;
 use gitcomet_core::history_find::HistoryFindQuery;
 use gitcomet_core::text_search::TextSearchOptions;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 mod dense;
 
@@ -71,14 +72,10 @@ pub(super) fn find_fixture_repo(commits: Vec<Commit>) -> RepoState {
 pub(super) fn mount_find_fixture(
     cx: &mut gpui::TestAppContext,
     repo: RepoState,
-) -> (
-    gpui::Entity<GitCometView>,
-    AppStore,
-    &mut gpui::VisualTestContext,
-) {
+) -> (gpui::Entity<GitCometView>, AppStore, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(BlockingBackend));
     let store_for_assert = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         window.activate_window();
         GitCometView::new(store, events, None, window, cx)
     });
@@ -133,19 +130,19 @@ pub(super) fn history_view(
     view.read(app).main_pane.read(app).history_view.clone()
 }
 
-fn draw_and_park(cx: &mut gpui::VisualTestContext) {
+fn draw_and_park(cx: &mut VisualTestContext) {
     cx.update(|window, app| {
-        window.simulate_next_frame(app);
+        window.run_next_frame_callbacks(app);
     });
     cx.run_until_parked();
 }
 
-fn find_is_open(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) -> bool {
+fn find_is_open(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) -> bool {
     cx.update(|_window, app| history_view(view, app).read(app).history_find_is_open())
 }
 
 fn find_input(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
 ) -> gpui::Entity<components::TextInput> {
     cx.update(|_window, app| {
@@ -159,19 +156,16 @@ fn find_input(
     })
 }
 
-fn find_text(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) -> String {
+fn find_text(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) -> String {
     find_input(cx, view).read_with(cx, |input, _| input.text().to_owned())
 }
 
-fn find_input_is_focused(
-    cx: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<GitCometView>,
-) -> bool {
+fn find_input_is_focused(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) -> bool {
     let input = find_input(cx, view);
     cx.update(|window, app| input.read(app).focus_handle().is_focused(window))
 }
 
-fn focus_history_panel(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) {
+fn focus_history_panel(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) {
     cx.update(|window, app| {
         let focus = history_view(view, app)
             .read(app)
@@ -183,10 +177,7 @@ fn focus_history_panel(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<Git
     cx.run_until_parked();
 }
 
-fn history_panel_is_focused(
-    cx: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<GitCometView>,
-) -> bool {
+fn history_panel_is_focused(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) -> bool {
     cx.update(|window, app| {
         history_view(view, app)
             .read(app)
@@ -208,10 +199,7 @@ fn store_selected(store: &AppStore) -> Option<String> {
 
 /// The selection the history view has seen, which is what stepping starts
 /// from and what the match label reads.
-fn view_selected(
-    cx: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<GitCometView>,
-) -> Option<String> {
+fn view_selected(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) -> Option<String> {
     cx.update(|_window, app| {
         history_view(view, app)
             .read(app)
@@ -224,7 +212,7 @@ fn view_selected(
 /// Waits for `expected` to be selected in the store and for the history view
 /// to have caught up with it.
 fn wait_for_selection(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
     expected: &str,
@@ -239,7 +227,7 @@ fn wait_for_selection(
 /// Lets the store handle what was dispatched and the view answer it, then
 /// checks the selection held.
 fn assert_selection_settles_on(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
     expected: Option<&str>,
@@ -257,7 +245,7 @@ fn assert_selection_settles_on(
 }
 
 /// The visible rows the current query matches (none without a query).
-fn find_matches(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) -> Vec<usize> {
+fn find_matches(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) -> Vec<usize> {
     cx.update(|_window, app| {
         history_view(view, app).update(app, |history, _cx| {
             history
@@ -269,7 +257,7 @@ fn find_matches(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometVi
 }
 
 fn find_status(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
 ) -> components::QuickSearchStatus {
     cx.update(|_window, app| {
@@ -278,16 +266,16 @@ fn find_status(
 }
 
 /// The text the bar's match label shows.
-fn find_label(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) -> String {
+fn find_label(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) -> String {
     find_status(cx, view).label().to_string()
 }
 
 /// Opens the bar with Cmd-F from the focused history list.
-fn open_find_with_shortcut(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) {
+fn open_find_with_shortcut(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) {
     cx.simulate_keystrokes("secondary-f");
     draw_and_park(cx);
     // Deliver the mount animation's frames before typing into its input.
-    cx.executor().advance_clock(Duration::from_millis(150));
+    cx.advance_clock(Duration::from_millis(150));
     draw_and_park(cx);
     assert!(find_input_is_focused(cx, view));
     assert!(
@@ -296,27 +284,27 @@ fn open_find_with_shortcut(cx: &mut gpui::VisualTestContext, view: &gpui::Entity
     );
 }
 
-fn type_query(cx: &mut gpui::VisualTestContext, query: &str) {
+fn type_query(cx: &mut VisualTestContext, query: &str) {
     cx.simulate_input(query);
     draw_and_park(cx);
     settle_typing(cx);
 }
 
 /// Lets the find bar's post-keystroke quiet period elapse.
-fn settle_typing(cx: &mut gpui::VisualTestContext) {
-    cx.executor().advance_clock(Duration::from_millis(
+fn settle_typing(cx: &mut VisualTestContext) {
+    cx.advance_clock(Duration::from_millis(
         crate::view::panes::history::find::HISTORY_FIND_SETTLE_MS + 30,
     ));
     draw_and_park(cx);
 }
 
 /// Replaces the whole query, the way a user retyping it would.
-fn retype_query(cx: &mut gpui::VisualTestContext, query: &str) {
+fn retype_query(cx: &mut VisualTestContext, query: &str) {
     cx.simulate_keystrokes("secondary-a");
     type_query(cx, query);
 }
 
-fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let at = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector} to be rendered"))
@@ -327,7 +315,7 @@ fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
 }
 
 /// Moves the selection one row down, the way the Down key on the list would.
-fn select_next_row(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) {
+fn select_next_row(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) {
     cx.update(|_window, app| {
         history_view(view, app).update(app, |history, cx| {
             history.history_select_adjacent_commit(1, cx);
@@ -337,7 +325,7 @@ fn select_next_row(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCome
 }
 
 /// Visible rows drawn faded, decided by the same rule the row renderer uses.
-fn dimmed_rows(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) -> Vec<usize> {
+fn dimmed_rows(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) -> Vec<usize> {
     cx.update(|_window, app| {
         history_view(view, app).update(app, |history, _cx| {
             let query = history.history_find_query().cloned();
@@ -392,7 +380,7 @@ enum Act {
 /// kept focus and the query text. An act expected to leave the selection
 /// alone is checked to keep leaving it alone.
 fn run_script(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
     script: &[(Act, &[usize], &str, &str)],
@@ -475,10 +463,10 @@ fn secondary_f_over_history_opens_the_find_bar_and_focuses_its_input(
 #[gpui::test]
 fn the_message_header_search_icon_opens_and_closes_the_find_bar(cx: &mut gpui::TestAppContext) {
     let (view, _store, cx) = mount_find_fixture(cx, find_fixture_repo(find_fixture_commits()));
-    let open_with_icon = |cx: &mut gpui::VisualTestContext| {
+    let open_with_icon = |cx: &mut VisualTestContext| {
         click(cx, "history_find_toggle");
         // Deliver the mount animation's frames before typing into its input.
-        cx.executor().advance_clock(Duration::from_millis(150));
+        cx.advance_clock(Duration::from_millis(150));
         draw_and_park(cx);
     };
     assert!(!find_is_open(cx, &view));
@@ -640,7 +628,7 @@ fn history_find_matches_stash_rows_on_what_they_show(cx: &mut gpui::TestAppConte
     );
     let (view, store, cx) = mount_find_fixture(cx, find_fixture_repo(commits));
     open_find_with_shortcut(cx, &view);
-    let stash_row = |cx: &mut gpui::VisualTestContext| {
+    let stash_row = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             history_view(&view, app).update(app, |history, _cx| {
                 let query = history.history_find_query().cloned();
@@ -804,7 +792,7 @@ fn paged_find_scans_a_large_page_once_per_settled_query_or_enter(cx: &mut gpui::
         .collect();
     let (view, store, cx) = mount_find_fixture(cx, find_fixture_repo(commits));
     open_find_with_shortcut(cx, &view);
-    let scans = |cx: &mut gpui::VisualTestContext| {
+    let scans = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             history_view(&view, app)
                 .read(app)
@@ -817,8 +805,7 @@ fn paged_find_scans_a_large_page_once_per_settled_query_or_enter(cx: &mut gpui::
     for key in ["n", "e", "e", "d"] {
         cx.simulate_input(key);
         draw_and_park(cx);
-        cx.executor()
-            .advance_clock(Duration::from_millis(HISTORY_FIND_SETTLE_MS - 1));
+        cx.advance_clock(Duration::from_millis(HISTORY_FIND_SETTLE_MS - 1));
         draw_and_park(cx);
     }
     assert_eq!(scans(cx), 0);
@@ -1146,11 +1133,7 @@ fn detail_highlights_follow_the_fields_a_row_matches_on() {
 /// details tests type, so the bar's jump to it keeps the loaded details.
 fn mount_details_find_fixture(
     cx: &mut gpui::TestAppContext,
-) -> (
-    gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
-    String,
-) {
+) -> (gpui::Entity<GitCometView>, &mut VisualTestContext, String) {
     let id = format!("aaaa0000{}", "1".repeat(32));
     let mut commits = find_fixture_commits();
     commits[0] = authored(&id, "Fix login bug", "Alice Fixer");
@@ -1176,7 +1159,7 @@ fn mount_details_find_fixture(
 
 /// Ranges of the details message washed as find matches.
 fn details_find_washes(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
 ) -> Vec<std::ops::Range<usize>> {
     cx.update(|_window, app| {
@@ -1199,7 +1182,7 @@ fn details_find_washes(
 }
 
 /// Whether the last frame drew the commit card's SHA chip washed as a match.
-fn details_sha_chip_washed(cx: &mut gpui::VisualTestContext) -> bool {
+fn details_sha_chip_washed(cx: &mut VisualTestContext) -> bool {
     assert!(
         cx.debug_bounds("commit_card_sha").is_some(),
         "the commit card's SHA chip must be drawn"
@@ -1652,7 +1635,7 @@ fn mount_indexed_find_fixture(
 ) -> (
     gpui::Entity<GitCometView>,
     AppStore,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
     IndexedFindBackend,
 ) {
     let (index, commits) = indexed_find_history();
@@ -1667,7 +1650,7 @@ fn mount_indexed_find_history(
 ) -> (
     gpui::Entity<GitCometView>,
     AppStore,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
     IndexedFindBackend,
 ) {
     let bootstrap = if commits.len() > INDEXED_ROWS + 1 {
@@ -1727,7 +1710,7 @@ fn plain_query(text: &str) -> Option<HistoryFindQuery> {
 /// Waits for the view's request for `query` to reach the store and returns
 /// the search's generation.
 fn wait_for_find_request(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
     query: Option<HistoryFindQuery>,
@@ -1740,7 +1723,7 @@ fn wait_for_find_request(
 
 /// Opens the bar, types `text` and waits for the store to be asked for it.
 fn open_and_find(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
     text: &str,
@@ -1752,7 +1735,7 @@ fn open_and_find(
 
 /// Reports what a scan would, for the current search, and lets the view see it.
 fn report_scan(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
     result: Result<HistoryFindChunk>,
@@ -1785,7 +1768,7 @@ fn scan_chunk(store: &AppStore, rows: &[usize], done: bool) -> HistoryFindChunk 
 }
 
 fn report_matches(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
     raw_rows: &[usize],
@@ -1806,7 +1789,7 @@ struct IndexedFindStatus {
 }
 
 fn indexed_find_status(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
 ) -> Option<IndexedFindStatus> {
     cx.update(|_window, app| {
@@ -1851,7 +1834,7 @@ fn all_fix_visible() -> Vec<usize> {
 
 /// Loaded indexed rows in `rows` drawn faded, by the rule the row renderer uses.
 fn indexed_dimmed_rows(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     rows: std::ops::Range<usize>,
 ) -> Vec<usize> {
@@ -1895,7 +1878,7 @@ fn indexed_dimmed_rows(
 
 /// The indexed list's scroll position, viewport height and row height.
 fn indexed_viewport(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
 ) -> (f64, f64, f64) {
     cx.update(|_window, app| {
@@ -1912,7 +1895,7 @@ fn indexed_viewport(
 
 /// The top of visible row `visible_ix`, in the indexed list's coordinates.
 fn indexed_row_top(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     visible_ix: usize,
 ) -> f64 {
@@ -1928,7 +1911,7 @@ fn indexed_row_top(
 }
 
 fn indexed_row_in_view(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     visible_ix: usize,
 ) -> bool {
@@ -1938,7 +1921,7 @@ fn indexed_row_in_view(
 }
 
 fn assert_indexed_row_centred(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     visible_ix: usize,
     context: &str,
@@ -1956,7 +1939,7 @@ fn assert_indexed_row_centred(
 /// Presses `keys` in the find input, waits for raw row `row` to be selected
 /// and checks the match label.
 fn step_to(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
     keys: &str,
@@ -2824,7 +2807,7 @@ fn indexed_history_find_jump_during_render_requests_another_frame(cx: &mut gpui:
             cx.notify();
         });
         let _ = window.draw(app);
-        window.simulate_next_frame(app);
+        window.run_next_frame_callbacks(app);
     });
     // A different query has the already selected commit as its first match.
     retype_query(cx, "fix an offscreen");
@@ -2845,14 +2828,14 @@ fn indexed_history_find_jump_during_render_requests_another_frame(cx: &mut gpui:
     }
     assert!(store_find(&store).done);
     cx.update(|window, app| {
-        window.simulate_next_frame(app);
+        window.run_next_frame_callbacks(app);
         history_view(&view, app).update(app, |history, cx| {
             history.state = store.snapshot();
             cx.notify();
         });
         let _ = window.draw(app);
         assert!(
-            window.simulate_next_frame(app) > 0,
+            window.run_next_frame_callbacks(app) > 0,
             "a scroll during drawing needs a scheduled frame"
         );
     });

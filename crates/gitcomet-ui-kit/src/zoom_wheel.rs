@@ -113,7 +113,7 @@ mod tests {
         };
         assert!(is_zoom_wheel(&modifiers(true, false, false, false, false)));
         assert!(is_zoom_wheel(&modifiers(true, false, false, false, true)));
-        assert!(is_zoom_wheel(&Modifiers::secondary_key()));
+        assert!(is_zoom_wheel(&crate::modifiers::secondary()));
         assert!(!is_zoom_wheel(&modifiers(true, false, true, false, false)));
         assert!(!is_zoom_wheel(&modifiers(true, false, false, true, false)));
         assert!(!is_zoom_wheel(&modifiers(false, false, false, false, true)));

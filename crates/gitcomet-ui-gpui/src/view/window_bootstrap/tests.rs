@@ -2,6 +2,7 @@ use super::*;
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::process::{GitExecutableAvailability, GitExecutablePreference, GitRuntimeState};
 use gitcomet_core::services::{GitBackend, GitRepository};
+use gitcomet_ui_kit::test_support::TestWindows as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -137,7 +138,7 @@ fn empty_home_adopts_git_before_attachment_and_renders_usable_actions(
     wait_for_state(&store, |state| state.git_runtime == runtime);
     handoff.complete(runtime.clone(), &runtime);
     let store_for_assert = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         GitCometView::new_with_bootstrap(store, events, bootstrap, window, cx)
     });
     cx.update(|window, app| {
@@ -204,7 +205,7 @@ fn empty_home_rejects_missing_and_stale_git_then_recovers_after_attachment(
     ));
 
     let store_for_assert = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         GitCometView::new_with_bootstrap(store, events, bootstrap, window, cx)
     });
     // Attachment owns reporting now; even a valid late worker result must
@@ -295,7 +296,7 @@ fn git_probe_handoff_loads_before_attachment_and_dispatches_only_once(
     let repo_id = store.snapshot().active_repo;
     handoff.complete(runtime.clone(), &runtime);
     let store_for_assert = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         GitCometView::new_with_bootstrap(store, events, bootstrap, window, cx)
     });
     cx.update(|_, app| {
@@ -327,7 +328,7 @@ fn git_probe_handoff_attachment_wins_and_late_completion_leaves_recovery_to_view
         .upgrade()
         .unwrap();
     let store_for_assert = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         GitCometView::new_with_bootstrap(store, events, bootstrap, window, cx)
     });
     let runtime = AppState::test_default().git_runtime;
@@ -540,7 +541,7 @@ fn coalesced_bootstrap_runtime_does_not_reload_but_later_git_recovery_does(
     // by a coalesced snapshot containing the already-loaded repository.
     store.replace_snapshot_for_test(initial);
     let store_for_assert = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         GitCometView::new_with_bootstrap(store, events, bootstrap, window, cx)
     });
     store_for_assert.replace_snapshot_for_test(Arc::new(loaded.clone()));
@@ -632,7 +633,7 @@ fn restored_repository_loads_before_window_and_attaches_without_reopening(
         "the live poller must observe the preloaded state"
     );
     let store_for_assert = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         GitCometView::new_with_bootstrap(store, events, bootstrap, window, cx)
     });
     cx.update(|_, app| {
@@ -669,7 +670,7 @@ fn failed_prepared_open_is_not_retried_when_empty_store_attaches(cx: &mut gpui::
     wait_for_state(&store, |state| state.repo_open_failure_revision != 0);
     assert!(store.snapshot().repos.is_empty());
     let store_for_assert = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         GitCometView::new_with_bootstrap(store, events, bootstrap, window, cx)
     });
     cx.update(|_, app| {
@@ -797,7 +798,7 @@ fn unsettled_git_recovers_and_a_coalesced_failure_clears_loading(cx: &mut gpui::
     assert_eq!(opens.load(Ordering::SeqCst), 0);
     assert!(store.snapshot().repos.is_empty());
     let store_for_assert = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         GitCometView::new_with_bootstrap(store, events, bootstrap, window, cx)
     });
     store_for_assert.dispatch(Msg::SetGitRuntimeState(
@@ -860,7 +861,7 @@ fn retained_diagnostics_are_reported_and_acknowledged_once_on_attachment(
         cx,
     );
     let store_for_assert = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         GitCometView::new_with_bootstrap(store, events, bootstrap, window, cx)
     });
     cx.update(|_, app| {

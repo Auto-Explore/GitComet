@@ -4,6 +4,7 @@ use super::ownership::commit_stream_state;
 use super::*;
 use crate::view::test_support::{path_menu_edit_enabled, repo_ops_rev};
 use gitcomet_core::domain::{CommitDetails, CommitFileChange};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 /// A session closed and opened again under one id starts its generations
 /// over, so a late reply to the first could pass for the second's. A section
@@ -15,7 +16,7 @@ fn a_section_that_loads_again_reads_a_new_session(cx: &mut gpui::TestAppContext)
     let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
-    let session_of_first = |cx: &mut gpui::VisualTestContext| {
+    let session_of_first = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
             stream
@@ -49,7 +50,7 @@ fn a_tab_size_chosen_through_the_section_survives_unloading(cx: &mut gpui::TestA
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths: Vec<_> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, &paths[0]));
-    let viewed = |cx: &mut gpui::VisualTestContext| {
+    let viewed = |cx: &mut VisualTestContext| {
         drain_store_worker(&view, cx);
         sync_store_snapshot(cx, &view);
         cx.update(|_, app| {
@@ -88,7 +89,7 @@ fn a_tab_size_chosen_through_the_section_survives_unloading(cx: &mut gpui::TestA
 /// Selects the second file and gives its section the keyboard focus, as a
 /// press in its rows does. Returns the file's target.
 fn focus_second_file(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
 ) -> DiffTarget {
     let (_, tops) = stream_scroll(cx, view);
@@ -125,7 +126,7 @@ fn focus_second_file(
 
 /// Every open session's target, sorted by path.
 fn session_targets(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
 ) -> Vec<DiffTarget> {
     cx.update(|_, app| {
@@ -142,7 +143,7 @@ fn session_targets(
 
 /// The store has taken a stage (or any other local action) since `before`.
 fn wait_for_stage(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     before: u64,
 ) {
@@ -254,7 +255,7 @@ fn layout_and_blame_shortcuts_apply_only_to_the_viewed_file(cx: &mut gpui::TestA
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
     focus_second_file(cx, &view);
-    let layouts = |cx: &mut gpui::VisualTestContext| {
+    let layouts = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let pane = view.read(app).diff_renderer.read(app).diff_view;
             let sections: Vec<_> = renderers_of(&view, app)
@@ -264,7 +265,7 @@ fn layout_and_blame_shortcuts_apply_only_to_the_viewed_file(cx: &mut gpui::TestA
             (pane, sections)
         })
     };
-    let blame = |cx: &mut gpui::VisualTestContext| {
+    let blame = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let pane = view.read(app).diff_renderer.read(app).annotate_enabled;
             let sections: Vec<_> = renderers_of(&view, app)
@@ -383,17 +384,21 @@ fn file_headings_copy_the_absolute_path_even_when_clipped_or_pinned(cx: &mut gpu
 }
 
 fn heading_background(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     heading: gpui::Bounds<gpui::Pixels>,
 ) -> gpui::Background {
     cx.update(|window, app| {
         let _ = window.draw(app);
         let scale = window.scale_factor();
-        let mut bands = window.painted_quads().into_iter().filter(|quad| {
-            (quad.bounds.top().0 - f32::from(heading.top()) * scale).abs() <= 1.0
-                && (quad.bounds.size.width.0 - f32::from(heading.size.width) * scale).abs() <= 1.0
-                && (quad.bounds.size.height.0 - f32::from(heading.size.height) * scale).abs() <= 1.0
-        });
+        let mut bands = gitcomet_ui_kit::test_support::painted_quads(window)
+            .into_iter()
+            .filter(|quad| {
+                (quad.bounds.top().0 - f32::from(heading.top()) * scale).abs() <= 1.0
+                    && (quad.bounds.size.width.0 - f32::from(heading.size.width) * scale).abs()
+                        <= 1.0
+                    && (quad.bounds.size.height.0 - f32::from(heading.size.height) * scale).abs()
+                        <= 1.0
+            });
         let body = bands.next().expect("file heading");
         let border = bands
             .find(|quad| quad.border_widths.top.0 > 0.0)
@@ -462,9 +467,8 @@ fn file_headings_keep_fading_when_pinned_and_settle_immediately_with_reduced_mot
             second
         );
         assert_eq!(heading_background(cx, second), idle);
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(60));
-        cx.update(|window, app| window.simulate_next_frame(app));
+        cx.advance_clock(std::time::Duration::from_millis(60));
+        cx.update(|window, app| window.run_next_frame_callbacks(app));
         let entering = heading_background(cx, second);
         let leaving = heading_background(cx, first);
         for color in [entering, leaving] {
@@ -475,9 +479,8 @@ fn file_headings_keep_fading_when_pinned_and_settle_immediately_with_reduced_mot
         scroll_stream_to(cx, &view, offset + px(42.0));
         let pinned = cx.debug_bounds("diff_stream_pinned_heading").unwrap();
         assert_eq!(heading_background(cx, pinned), entering);
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(160));
-        cx.update(|window, app| window.simulate_next_frame(app));
+        cx.advance_clock(std::time::Duration::from_millis(160));
+        cx.update(|window, app| window.run_next_frame_callbacks(app));
         assert_eq!(heading_background(cx, pinned), active);
 
         cx.update(|_, app| app.set_reduce_motion(true));
@@ -490,7 +493,7 @@ fn file_headings_keep_fading_when_pinned_and_settle_immediately_with_reduced_mot
     });
 }
 
-pub(super) fn choose_heading_action(cx: &mut gpui::VisualTestContext, id: &'static str) {
+pub(super) fn choose_heading_action(cx: &mut VisualTestContext, id: &'static str) {
     let button = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
     cx.simulate_click(button.center(), Modifiers::default());
     draw_and_drain_test_window(cx);
@@ -519,7 +522,7 @@ fn file_heading_choices_survive_unloading_and_the_pinned_heading_can_change_them
             .and_then(|item| item.text())
             .is_none()
     );
-    let choices = |cx: &mut gpui::VisualTestContext| {
+    let choices = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             renderers_of(&view, app)
                 .iter()
@@ -568,7 +571,7 @@ fn the_header_and_cog_reset_only_the_chosen_default_including_unloaded_files(
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths: Vec<_> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, &paths[0]));
-    let choices = |cx: &mut gpui::VisualTestContext| {
+    let choices = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             renderers_of(&view, app)
                 .iter()
@@ -618,13 +621,13 @@ fn the_header_and_cog_reset_only_the_chosen_default_including_unloaded_files(
 fn closing_the_editor_restores_file_choices_only_in_the_same_stream(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let paths = ["first.rs".to_string(), "second.rs".into()];
     let state = stream_state(&paths, &paths[0]);
     let repo_id = state.repos[0].id;
     apply_state(cx, &view, state);
     draw_and_drain_test_window(cx);
-    let layouts = |cx: &mut gpui::VisualTestContext| {
+    let layouts = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             renderers_of(&view, app)
                 .iter()
@@ -710,7 +713,7 @@ fn whitespace_markers_and_scroll_sync_reach_every_live_file(cx: &mut gpui::TestA
     let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
-    let settings = |cx: &mut gpui::VisualTestContext| -> Vec<(bool, DiffScrollSync)> {
+    let settings = |cx: &mut VisualTestContext| -> Vec<(bool, DiffScrollSync)> {
         cx.update(|_, app| {
             renderers_of(&view, app)
                 .iter()
@@ -801,7 +804,7 @@ fn a_deferred_file_can_only_be_edited_after_show_diff(cx: &mut gpui::TestAppCont
     );
     draw_and_drain_test_window(cx);
     let renderer = diff_renderer(cx, &view);
-    let editable = |cx: &mut gpui::VisualTestContext| {
+    let editable = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             renderer
                 .read(app)
@@ -922,7 +925,7 @@ fn a_changed_rename_source_retargets_the_live_session(cx: &mut gpui::TestAppCont
     let paths = vec!["new.rs".to_string(), "other.rs".to_string()];
     apply_state(cx, &view, commit_stream_state(&paths, "new.rs"));
     drain_store_worker(&view, cx);
-    let old_side = |cx: &mut gpui::VisualTestContext| {
+    let old_side = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             view.read(app).store.snapshot().repos[0]
                 .diff_sessions
@@ -958,8 +961,7 @@ fn collapsed_hunks_scroll_within_the_file_under_a_fixed_stream_heading(
     use gpui::{point, px};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = cx.open_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let path = "src/lib.rs";
     apply_state(
         cx,
@@ -998,7 +1000,7 @@ fn collapsed_hunks_scroll_within_the_file_under_a_fixed_stream_heading(
         scroll.max_offset().x > px(100.)
     });
     let heading = cx.debug_bounds("diff_stream_selected_heading").unwrap();
-    let positions = |cx: &mut gpui::VisualTestContext| {
+    let positions = |cx: &mut VisualTestContext| {
         [
             "collapsed_diff_split_left_hunk_shell",
             "collapsed_diff_split_right_hunk_shell",

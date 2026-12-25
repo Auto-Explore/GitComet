@@ -1,6 +1,7 @@
 //! Routing and the command palette: commands, reveal commit, push/pull targets, activation.
 
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[test]
 fn status_section_shortcuts_leave_modified_app_and_text_chords_alone() {
@@ -73,7 +74,7 @@ fn recent_repository_shortcut_is_not_a_diff_select_all_candidate() {
     );
 }
 
-fn open_reveal_commit_dialog(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) {
+fn open_reveal_commit_dialog(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) {
     cx.simulate_keystrokes("secondary-g");
     test_support::redraw(cx);
     assert!(
@@ -111,7 +112,7 @@ fn repo_commit_lookup(store: &AppStore, repo_id: RepoId) -> gitcomet_state::mode
 }
 
 fn command_palette_input_focus(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
 ) -> Option<gpui::FocusHandle> {
     cx.update(|_window, app| {
@@ -433,8 +434,8 @@ fn command_palette_opens_from_detached_focus_on_loading_repo_tabs(cx: &mut gpui:
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     install_app_shortcuts_for_test(cx, Arc::clone(&backend));
     install_repo_tab_test_state(&store, &view, cx, RepoId(1));
@@ -467,8 +468,8 @@ fn command_palette_reopens_after_tab_switch_and_close_cycles(cx: &mut gpui::Test
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     install_app_shortcuts_for_test(cx, Arc::clone(&backend));
     install_repo_tab_test_state(&store, &view, cx, RepoId(1));
@@ -516,8 +517,8 @@ fn command_palette_opens_commit_prompt_for_clean_repo(cx: &mut gpui::TestAppCont
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     install_app_shortcuts_for_test(cx, Arc::clone(&backend));
     cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
@@ -553,8 +554,8 @@ fn repository_shortcuts_toggle_layout_once_from_focused_and_detached_views(
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     install_app_shortcuts_for_test(cx, backend);
     store.replace_snapshot_for_test(Arc::new(view_state_with_active_ready_repo(RepoId(1))));
     sync_view_snapshot(cx, &view);
@@ -588,8 +589,8 @@ fn repository_shortcuts_open_commit_dialog_and_do_not_replace_it(cx: &mut gpui::
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     install_app_shortcuts_for_test(cx, backend);
     cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
     store.replace_snapshot_for_test(Arc::new(view_state_with_active_ready_repo(RepoId(1))));
@@ -620,8 +621,8 @@ fn repository_shortcuts_are_inactive_on_home_and_behind_the_palette(cx: &mut gpu
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     install_app_shortcuts_for_test(cx, backend);
     focus_detached_window_focus(cx);
     cx.simulate_keystrokes("secondary-alt-n secondary-alt-c secondary-alt-enter");
@@ -648,8 +649,8 @@ fn repository_shortcuts_are_inactive_behind_the_document_picker(cx: &mut gpui::T
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     install_app_shortcuts_for_test(cx, backend);
     cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
     store.replace_snapshot_for_test(Arc::new(view_state_with_active_ready_repo(RepoId(1))));
@@ -692,8 +693,8 @@ fn composed_characters_take_priority_over_repository_shortcuts(cx: &mut gpui::Te
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     install_app_shortcuts_for_test(cx, backend);
     cx.run_until_parked();
     let mut state = view_state_with_active_ready_repo(RepoId(1));
@@ -729,7 +730,7 @@ fn composed_characters_take_priority_over_repository_shortcuts(cx: &mut gpui::Te
     // Windows sends AltGr+B as Ctrl+Alt+B carrying the character it typed.
     let mut altgr = gitcomet_ui_kit::modifiers::parse_keystroke("secondary-alt-b").unwrap();
     altgr.key_char = Some("β".into());
-    let press_altgr = |cx: &mut gpui::VisualTestContext| {
+    let press_altgr = |cx: &mut VisualTestContext| {
         cx.simulate_event(gpui::KeyDownEvent {
             keystroke: altgr.clone(),
             is_held: false,
@@ -757,10 +758,7 @@ fn composed_characters_take_priority_over_repository_shortcuts(cx: &mut gpui::Te
     cx.update(|_, app| assert!(view.read(app).details_collapsed));
 }
 
-fn shortcut_dialog_is_open(
-    cx: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<GitCometView>,
-) -> bool {
+fn shortcut_dialog_is_open(cx: &mut VisualTestContext, view: &gpui::Entity<GitCometView>) -> bool {
     cx.update(|_, app| {
         test_support::popover_kind(view.read(app), app) == Some(PopoverKind::KeyboardShortcuts)
     })
@@ -773,8 +771,8 @@ fn shortcut_cheat_sheet_searches_dismisses_and_opens_from_the_palette(
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     install_app_shortcuts_for_test(cx, backend);
     cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
     focus_detached_window_focus(cx);
@@ -921,8 +919,8 @@ fn shortcut_dialog_only_mounts_rows_near_the_viewport(cx: &mut gpui::TestAppCont
 fn shortcut_dialog_opens_from_the_bottom_bar(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     store.replace_snapshot_for_test(Arc::new(view_state_with_active_ready_repo(RepoId(1))));
     sync_view_snapshot(cx, &view);
     test_support::redraw(cx);
@@ -939,8 +937,8 @@ fn shortcut_dialog_opens_from_the_bottom_bar(cx: &mut gpui::TestAppContext) {
 fn command_palette_rename_branch_opens_prompt_for_current_branch(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.repos[0].head_branch = Loadable::Ready("feature/current".to_string());
@@ -975,8 +973,8 @@ fn command_palette_stage_all_asks_before_staging_unresolved_conflicts(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_command_stage_all_conflict",
@@ -1046,8 +1044,8 @@ fn command_palette_close_falls_back_to_diff_panel_when_saved_focus_is_stale(
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     install_app_shortcuts_for_test(cx, Arc::clone(&backend));
     let state = view_state_with_active_ready_repo(RepoId(1));
@@ -1513,8 +1511,8 @@ fn reveal_commit_reissues_its_lookup_against_a_newly_active_repository(
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     install_app_shortcuts_for_test(cx, Arc::clone(&backend));
     install_repo_tab_test_state(&store, &view, cx, RepoId(1));
@@ -1556,8 +1554,8 @@ fn reveal_commit_and_the_command_palette_never_stack(cx: &mut gpui::TestAppConte
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     install_app_shortcuts_for_test(cx, Arc::clone(&backend));
     install_repo_tab_test_state(&store, &view, cx, RepoId(1));
@@ -1599,8 +1597,8 @@ fn reveal_commit_dialog_opens_on_secondary_g_and_takes_focus(cx: &mut gpui::Test
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     install_app_shortcuts_for_test(cx, Arc::clone(&backend));
     install_repo_tab_test_state(&store, &view, cx, RepoId(1));
@@ -1643,8 +1641,8 @@ fn reveal_commit_dialog_keeps_tab_and_focus_inside(cx: &mut gpui::TestAppContext
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     install_app_shortcuts_for_test(cx, Arc::clone(&backend));
     cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
@@ -1658,7 +1656,7 @@ fn reveal_commit_dialog_keeps_tab_and_focus_inside(cx: &mut gpui::TestAppContext
             .query_input
             .clone()
     });
-    let assert_on_query = |cx: &mut gpui::VisualTestContext, after: &str| {
+    let assert_on_query = |cx: &mut VisualTestContext, after: &str| {
         cx.run_until_parked();
         test_support::redraw(cx);
         cx.update(|window, app| {
@@ -1685,8 +1683,8 @@ fn reveal_commit_dialog_toggles_and_escapes_without_latching(cx: &mut gpui::Test
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     install_app_shortcuts_for_test(cx, Arc::clone(&backend));
     install_repo_tab_test_state(&store, &view, cx, RepoId(1));
@@ -1719,8 +1717,8 @@ fn reveal_commit_asks_git_only_once_the_query_could_be_a_reference(cx: &mut gpui
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     install_app_shortcuts_for_test(cx, Arc::clone(&backend));
     install_repo_tab_test_state(&store, &view, cx, RepoId(1));
@@ -1761,8 +1759,8 @@ fn reveal_commit_enter_reveals_the_resolved_full_id(cx: &mut gpui::TestAppContex
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     install_app_shortcuts_for_test(cx, Arc::clone(&backend));
     install_repo_tab_test_state(&store, &view, cx, RepoId(1));
@@ -1832,16 +1830,12 @@ fn reveal_commit_enter_reveals_the_resolved_full_id(cx: &mut gpui::TestAppContex
 fn open_palette_on_ready_repo(
     cx: &mut gpui::TestAppContext,
     merging: bool,
-) -> (
-    AppStore,
-    gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
-) {
+) -> (AppStore, gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     install_app_shortcuts_for_test(cx, Arc::clone(&backend));
     cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));

@@ -15,12 +15,7 @@ use tempfile::tempdir;
 #[test]
 fn layer_over_matches_painting_both_layers_in_turn() {
     let assert_close = |a: Rgba, b: Rgba| {
-        for (x, y) in [
-            (a.red, b.red),
-            (a.green, b.green),
-            (a.blue, b.blue),
-            (a.alpha, b.alpha),
-        ] {
+        for (x, y) in [(a.r, b.r), (a.g, b.g), (a.b, b.b), (a.a, b.a)] {
             assert!((x - y).abs() < 1e-5, "{a:?} vs {b:?}");
         }
     };
@@ -81,9 +76,9 @@ fn disabled_colors_halve_translucent_alpha_and_mix_opaque_toward_the_panel() {
         assert_eq!(
             theme.disabled_color(text),
             Rgba {
-                r: mid(text.red, panel.red),
-                g: mid(text.green, panel.green),
-                b: mid(text.blue, panel.blue),
+                r: mid(text.r, panel.r),
+                g: mid(text.g, panel.g),
+                b: mid(text.b, panel.b),
                 a: 1.0
             },
             "{key}"
@@ -323,10 +318,10 @@ fn with_alpha_preserves_rgb_and_overwrites_alpha() {
 
     let adjusted = with_alpha(color, 0.75);
 
-    assert_eq!(adjusted.red, color.red);
-    assert_eq!(adjusted.green, color.green);
-    assert_eq!(adjusted.blue, color.blue);
-    assert_eq!(adjusted.alpha, 0.75);
+    assert_eq!(adjusted.r, color.r);
+    assert_eq!(adjusted.g, color.g);
+    assert_eq!(adjusted.b, color.b);
+    assert_eq!(adjusted.a, 0.75);
 }
 
 #[test]
@@ -510,7 +505,7 @@ fn a_palette_with_non_finite_channels_still_interns_once() {
             .graph_lane_palette
             .as_slice()
             .iter()
-            .any(|color| color.red.is_nan() || color.green.is_nan() || color.blue.is_nan()),
+            .any(|color| color.r.is_nan() || color.g.is_nan() || color.b.is_nan()),
         "fixture must actually produce a non-finite channel"
     );
     assert!(
@@ -695,7 +690,7 @@ fn short_custom_lane_palettes_wrap_instead_of_painting_transparent_lanes() {
     for ix in 0..(GRAPH_LANE_PALETTE_SIZE as u8) {
         let color = palette.color_at(ix);
         assert_eq!(color, palette.as_slice()[usize::from(ix) % 3]);
-        assert!(color.alpha > 0.0, "lane {ix} would be invisible");
+        assert!(color.a > 0.0, "lane {ix} would be invisible");
     }
 }
 
@@ -760,7 +755,7 @@ fn hue_fractions_reach_the_primaries_they_name() {
 
     for (hue, [r, g, b]) in cases {
         let color: Rgba = hsla_from_hue_fraction(hue, 1.0, 0.5, 1.0).into();
-        let actual = [color.red, color.green, color.blue];
+        let actual = [color.r, color.g, color.b];
         for (channel, (actual, expected)) in actual.iter().zip([r, g, b]).enumerate() {
             assert!(
                 (actual - expected).abs() < 1e-4,
@@ -783,7 +778,7 @@ fn author_colors_spread_across_the_hue_wheel() {
     ];
     let mut hues = names.map(|name| {
         let color: gpui::Hsla = crate::components::author_color(theme, name).into();
-        color.hue.into_positive_degrees()
+        color.h * 360.0
     });
     hues.sort_by(f32::total_cmp);
 
@@ -1990,7 +1985,7 @@ fn translucent_row_selection_is_resolved_once_over_the_log_canvas() {
     colors["sidebar"]["selected_background"] = serde_json::json!("#20406080");
     let theme = AppTheme::from_json_str(&fixture.to_string()).unwrap();
     let fill = theme.colors.sidebar.selected_background;
-    assert_eq!(fill.alpha, 1.0);
+    assert_eq!(fill.a, 1.0);
     assert_eq!(
         fill,
         super::composite_over(theme.colors.surface.canvas, gpui::rgba(0x20406080))

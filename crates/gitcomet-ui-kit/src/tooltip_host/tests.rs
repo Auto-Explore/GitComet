@@ -1,9 +1,10 @@
 use super::*;
+use crate::test_support::TestWindows as _;
 
 #[gpui::test]
 fn long_tooltips_wrap_within_the_window_and_the_max_width(cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(cx);
-    let (host, cx) = cx.add_window_view(|_window, _cx| TooltipHost::default());
+    let (host, cx) = cx.open_view(|_window, _cx| TooltipHost::default());
     let mut short_size = None;
     for (width, anchor_x, right_margin) in [
         (320.0, 0.0, 0.0),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::VisualTestContext;
 use crate::test_support::{assert_color_close, painted_control_quads, redraw, solid_color};
 
 const ROW_GROUP: &str = "chrome_row";
@@ -30,8 +31,8 @@ impl Render for Cells {
     }
 }
 
-fn cells(cx: &mut gpui::TestAppContext) -> (Entity<Cells>, &mut gpui::VisualTestContext) {
-    let (view, cx) = cx.add_window_view(|window, cx| {
+fn cells(cx: &mut gpui::TestAppContext) -> (Entity<Cells>, &mut VisualTestContext) {
+    let (view, cx) = cx.open_view(|window, cx| {
         window.activate_window();
         let mut input = |chrome| {
             cx.new(|cx| {
@@ -58,10 +59,10 @@ fn cells(cx: &mut gpui::TestAppContext) -> (Entity<Cells>, &mut gpui::VisualTest
 
 /// The visible fill and border of the field drawn in `selector`.
 fn chrome(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     selector: &'static str,
 ) -> (Option<gpui::Rgba>, Option<gpui::Rgba>) {
-    let visible = |paint: &gpui::Background| solid_color(paint).filter(|color| color.alpha > 0.0);
+    let visible = |paint: &gpui::Background| solid_color(paint).filter(|color| color.a > 0.0);
     let quads = painted_control_quads(cx, selector);
     (
         quads.iter().find_map(|(fill, _)| visible(fill)),
@@ -69,7 +70,7 @@ fn chrome(
     )
 }
 
-fn move_pointer(cx: &mut gpui::VisualTestContext, position: gpui::Point<Pixels>) {
+fn move_pointer(cx: &mut VisualTestContext, position: gpui::Point<Pixels>) {
     cx.simulate_mouse_move(position, None, gpui::Modifiers::default());
     redraw(cx);
 }

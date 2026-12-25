@@ -1,11 +1,9 @@
 use super::*;
 use crate::view::review_navigation::ReviewNavigation;
 use gitcomet_core::domain::Diff;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
-fn open_files(
-    fixture: &NavigationFixture,
-    cx: &mut gpui::VisualTestContext,
-) -> gpui::VisualTestContext {
+fn open_files(fixture: &NavigationFixture, cx: &mut VisualTestContext) -> VisualTestContext {
     prepare_commit_files(fixture, cx);
     fixture.place_diff(cx, DiffPlacement::ExternalWindow);
     drawn(fixture.external_window(cx).expect("detached diff"), cx)
@@ -15,7 +13,7 @@ fn open_files(
 fn detached_diff_menu_gets_the_click_over_a_recent_copy_notice(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
     let mut external = open_files(&fixture, cx);
-    let engine = |cx: &mut gpui::VisualTestContext| {
+    let engine = |cx: &mut VisualTestContext| {
         cx.update(|_, app| fixture.diff.read(app).diff_engine_override())
     };
     assert_eq!(engine(&mut external), None);
@@ -33,7 +31,7 @@ fn detached_diff_menu_gets_the_click_over_a_recent_copy_notice(cx: &mut gpui::Te
 #[gpui::test]
 fn a_detached_hunk_menu_cannot_follow_the_selection_to_another_file(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
-    let select = |cx: &mut gpui::VisualTestContext, file: &str| {
+    let select = |cx: &mut VisualTestContext, file: &str| {
         let mut state = (*fixture.store.snapshot()).clone();
         let diff = &mut state.repos[0].diff_state;
         let target =
@@ -127,7 +125,7 @@ fn change_and_search_keys_use_their_own_window(cx: &mut gpui::TestAppContext) {
         },
     );
     let anchor =
-        |cx: &mut gpui::VisualTestContext| cx.update(|_, app| diff.read(app).diff_selection_anchor);
+        |cx: &mut VisualTestContext| cx.update(|_, app| diff.read(app).diff_selection_anchor);
     let changes = external.update(|_, app| diff.read(app).diff_nav_entries());
     let [first, second]: [usize; 2] = changes
         .as_ref()
@@ -212,13 +210,13 @@ fn keyboard_focus_returns_with_reattached_diff(cx: &mut gpui::TestAppContext) {
     fixture.navigate(cx, ReviewNavigation::Diff);
     let mut external = drawn(handle, cx);
     assert_eq!(fixture.focused_stop(&mut external), MainStop::Diff);
-    assert_eq!(cx.cx.update(|app| app.active_window()), Some(handle));
+    assert_eq!(cx.update_app(|app| app.active_window()), Some(handle));
 
     fixture.place_diff(cx, DiffPlacement::SplitBelow);
     assert_eq!(fixture.external_window(cx), None);
     assert_eq!(fixture.focused_stop(cx), MainStop::Diff);
     assert_eq!(
-        cx.cx.update(|app| app.active_window()),
+        cx.update_app(|app| app.active_window()),
         Some(cx.update(|window, _| window.window_handle()))
     );
 }
@@ -235,7 +233,7 @@ fn closing_the_active_diff_returns_the_keyboard_to_history(cx: &mut gpui::TestAp
     fixture.wait_for_closed_diff(cx, "native close of active diff");
     assert_eq!(fixture.focused_stop(cx), MainStop::History);
     assert_eq!(
-        cx.cx.update(|app| app.active_window()),
+        cx.update_app(|app| app.active_window()),
         Some(cx.update(|window, _| window.window_handle()))
     );
 }
@@ -258,7 +256,7 @@ fn the_title_bar_close_closes_the_diff(cx: &mut gpui::TestAppContext) {
     fixture.wait_for_closed_diff(cx, "the title bar's close");
     assert_eq!(fixture.focused_stop(cx), MainStop::History);
     assert_eq!(
-        cx.cx.update(|app| app.active_window()),
+        cx.update_app(|app| app.active_window()),
         Some(cx.update(|window, _| window.window_handle()))
     );
 }
@@ -273,8 +271,8 @@ fn escape_in_the_diff_window_returns_the_keyboard_to_the_files(cx: &mut gpui::Te
     let _ = open_files(&fixture, cx);
     let window = fixture.external_window(cx).expect("detached diff");
     let main = cx.update(|window, _| window.window_handle());
-    let active = |cx: &mut gpui::VisualTestContext| cx.cx.update(|app| app.active_window());
-    let files_focused = |cx: &mut gpui::VisualTestContext| {
+    let active = |cx: &mut VisualTestContext| cx.update_app(|app| app.active_window());
+    let files_focused = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             fixture
                 .root
@@ -286,7 +284,7 @@ fn escape_in_the_diff_window_returns_the_keyboard_to_the_files(cx: &mut gpui::Te
         })
     };
     // A close would reach the store on its own thread: give it the time.
-    let back_on_the_files = |cx: &mut gpui::VisualTestContext, what: &str| {
+    let back_on_the_files = |cx: &mut VisualTestContext, what: &str| {
         for _ in 0..20 {
             sync_view_with_store(cx, &fixture.root);
             std::thread::sleep(Duration::from_millis(10));
@@ -300,7 +298,7 @@ fn escape_in_the_diff_window_returns_the_keyboard_to_the_files(cx: &mut gpui::Te
         );
         assert!(files_focused(cx), "{what}: the keyboard is on the files");
     };
-    let into_the_diff = |cx: &mut gpui::VisualTestContext| {
+    let into_the_diff = |cx: &mut VisualTestContext| {
         fixture.navigate(cx, ReviewNavigation::Diff);
         let mut external = drawn(window, cx);
         assert_eq!(fixture.focused_stop(&mut external), MainStop::Diff);
@@ -348,8 +346,8 @@ fn the_keyboard_alone_walks_history_files_and_the_diff_window(cx: &mut gpui::Tes
     let _ = open_files(&fixture, cx);
     let window = fixture.external_window(cx).expect("detached diff");
     let main = cx.update(|window, _| window.window_handle());
-    let active = |cx: &mut gpui::VisualTestContext| cx.cx.update(|app| app.active_window());
-    let files_focused = |cx: &mut gpui::VisualTestContext| {
+    let active = |cx: &mut VisualTestContext| cx.update_app(|app| app.active_window());
+    let files_focused = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             fixture
                 .root
@@ -403,10 +401,7 @@ fn the_keyboard_alone_walks_history_files_and_the_diff_window(cx: &mut gpui::Tes
     assert!(fixture.shown_diff().is_some(), "and its diff");
 }
 
-fn open_preview(
-    fixture: &NavigationFixture,
-    cx: &mut gpui::VisualTestContext,
-) -> gpui::VisualTestContext {
+fn open_preview(fixture: &NavigationFixture, cx: &mut VisualTestContext) -> VisualTestContext {
     fixture.place_diff(cx, DiffPlacement::SplitBelow);
     prepare_commit_files(fixture, cx);
     cx.update(|window, _| window.activate_window());
@@ -424,11 +419,11 @@ fn a_new_preview_returns_unsolicited_focus_to_the_files(cx: &mut gpui::TestAppCo
     let main = cx.update(|window, _| window.window_handle());
     external.update(|window, _| window.activate_window());
     external.run_until_parked();
-    assert_eq!(cx.cx.update(|app| app.active_window()), Some(main));
+    assert_eq!(cx.update_app(|app| app.active_window()), Some(main));
     cx.simulate_keystrokes("enter");
     sync_view_with_store(cx, &fixture.root);
     assert_eq!(
-        cx.cx.update(|app| app.active_window()),
+        cx.update_app(|app| app.active_window()),
         fixture.external_window(cx)
     );
 }
@@ -440,7 +435,7 @@ fn entering_a_new_preview_explicitly_keeps_focus_there(cx: &mut gpui::TestAppCon
     cx.simulate_keystrokes("enter");
     sync_view_with_store(cx, &fixture.root);
     assert_eq!(
-        cx.cx.update(|app| app.active_window()),
+        cx.update_app(|app| app.active_window()),
         fixture.external_window(cx)
     );
     assert_eq!(fixture.focused_stop(&mut external), MainStop::Diff);
@@ -455,7 +450,7 @@ fn clicking_the_preview_keeps_the_keyboard_in_its_menu(cx: &mut gpui::TestAppCon
     external.update(|window, _| window.activate_window());
     external.run_until_parked();
     assert_eq!(
-        cx.cx.update(|app| app.active_window()),
+        cx.update_app(|app| app.active_window()),
         fixture.external_window(cx)
     );
     assert!(external.update(|window, app| GitCometView::external_diff_menu_open(window, app)));
@@ -464,8 +459,8 @@ fn clicking_the_preview_keeps_the_keyboard_in_its_menu(cx: &mut gpui::TestAppCon
 #[cfg(target_os = "linux")]
 fn watch_file_preview(
     fixture: &NavigationFixture,
-    cx: &mut gpui::VisualTestContext,
-) -> (gpui::VisualTestContext, crate::view::wslg::MockHost) {
+    cx: &mut VisualTestContext,
+) -> (VisualTestContext, crate::view::wslg::MockHost) {
     let requests = cx.update(|_, app| crate::view::wslg::MockHost::install(app));
     (open_preview(fixture, cx), requests)
 }
@@ -476,12 +471,11 @@ fn wslg_does_not_reverse_a_late_activation(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
     let (mut external, requests) = watch_file_preview(&fixture, cx);
     let diff = fixture.external_window(cx).unwrap();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(2));
+    cx.advance_clock(std::time::Duration::from_secs(2));
     external.update(|window, _| window.activate_window());
     external.run_until_parked();
     assert!(requests.next_focus().is_none());
-    assert_eq!(cx.cx.update(|app| app.active_window()), Some(diff));
+    assert_eq!(cx.update_app(|app| app.active_window()), Some(diff));
 }
 
 /// WSLg can put a file preview in front of the file list even when the
@@ -498,14 +492,14 @@ fn wslg_preview_keeps_the_file_list_until_enter(cx: &mut gpui::TestAppContext) {
     external.run_until_parked();
     let (target, preview) = requests.next_focus().expect("preview returns to the list");
     assert_eq!(target, main);
-    assert_eq!(cx.cx.update(|app| app.active_window()), Some(main));
+    assert_eq!(cx.update_app(|app| app.active_window()), Some(main));
 
     cx.simulate_keystrokes("enter");
     sync_view_with_store(cx, &fixture.root);
     let (target, enter) = requests.next_focus().expect("Enter goes to the diff");
     assert_eq!(target, diff);
     assert_ne!(preview, enter, "a late preview cannot override Enter");
-    assert_eq!(cx.cx.update(|app| app.active_window()), Some(diff));
+    assert_eq!(cx.update_app(|app| app.active_window()), Some(diff));
     assert_eq!(fixture.focused_stop(&mut external), MainStop::Diff);
     external.simulate_keystrokes("secondary-f escape");
     external.run_until_parked();
@@ -541,8 +535,8 @@ fn escape_in_the_diff_window_passes_a_terminal_but_not_the_palette(cx: &mut gpui
     let _ = open_files(&fixture, cx);
     let window = fixture.external_window(cx).expect("detached diff");
     let main = cx.update(|window, _| window.window_handle());
-    let active = |cx: &mut gpui::VisualTestContext| cx.cx.update(|app| app.active_window());
-    let files_focused = |cx: &mut gpui::VisualTestContext| {
+    let active = |cx: &mut VisualTestContext| cx.update_app(|app| app.active_window());
+    let files_focused = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             fixture
                 .root
@@ -553,7 +547,7 @@ fn escape_in_the_diff_window_passes_a_terminal_but_not_the_palette(cx: &mut gpui
                 .is_focused(window)
         })
     };
-    let terminal_focused = |cx: &mut gpui::VisualTestContext| {
+    let terminal_focused = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             fixture
                 .root
@@ -562,7 +556,7 @@ fn escape_in_the_diff_window_passes_a_terminal_but_not_the_palette(cx: &mut gpui
                 .is_some()
         })
     };
-    let into_the_diff = |cx: &mut gpui::VisualTestContext| {
+    let into_the_diff = |cx: &mut VisualTestContext| {
         let mut external = drawn(window, cx);
         external.update(|window, app| {
             let focus = fixture.diff.read(app).diff_panel_focus_handle.clone();

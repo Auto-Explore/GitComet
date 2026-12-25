@@ -4,7 +4,8 @@ use super::{
     draw_and_drain_test_window, scroll_stream_to, stream_scroll, stream_state, wait_until,
 };
 use gitcomet_core::domain::FileDiffText;
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, point, px};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -154,8 +155,7 @@ fn hiding_the_map_preserves_markdown_height_and_clears_it_on_missing_content(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = cx.open_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let path = "notes.md";
     apply_state(cx, &view, stream_state(&[path.into()], path));
     cx.update(|_, app| {
@@ -278,9 +278,8 @@ fn dragging_across_many_files_loads_only_on_pause_or_release(cx: &mut TestAppCon
     assert!(top > heights[380] && top < heights[440]);
     assert_eq!(loaded(cx), initial, "a passing file should start no reads");
 
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(180));
-    cx.update(|window, app| window.simulate_next_frame(app));
+    cx.advance_clock(std::time::Duration::from_millis(180));
+    cx.update(|window, app| window.run_next_frame_callbacks(app));
     draw_and_drain_test_window(cx);
     let paused = loaded(cx);
     assert!(paused.iter().any(|(ix, _)| (380..440).contains(ix)));

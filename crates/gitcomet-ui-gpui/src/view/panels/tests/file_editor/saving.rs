@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn crlf_editor_save_preserves_line_endings(cx: &mut gpui::TestAppContext) {
@@ -447,7 +448,7 @@ async fn alt_e_toggles_the_editor_and_ctrl_s_saves_and_exits_while_it_has_focus(
     std::fs::write(workdir.join(&file_rel), "fn main() {}\n").expect("write fixture");
 
     let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
-    let press = |cx: &mut gpui::VisualTestContext, chord: &str| -> bool {
+    let press = |cx: &mut VisualTestContext, chord: &str| -> bool {
         let keystroke = gitcomet_ui_kit::modifiers::parse_keystroke(chord).expect("valid chord");
         cx.update(|window, app| {
             diff_renderer.update(app, |pane, cx| {

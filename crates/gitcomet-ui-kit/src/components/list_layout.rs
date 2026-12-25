@@ -155,6 +155,7 @@ pub fn list_layout_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
 
     #[test]
     fn a_click_steps_through_every_layout_and_keys_round_trip() {
@@ -210,7 +211,7 @@ mod tests {
     fn the_icon_follows_the_layout_and_a_right_click_asks_for_the_menu(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (view, cx) = cx.add_window_view(|_, _| Picker {
+        let (view, cx) = cx.open_view(|_, _| Picker {
             layout: ListLayout::Flat,
             menus: 0,
             theme: AppTheme::gitcomet_dark(),
@@ -241,7 +242,7 @@ mod tests {
     fn layout_keyboard_activation_cycles_once_without_opening_a_menu(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (view, cx) = cx.add_window_view(|_, _| Picker {
+        let (view, cx) = cx.open_view(|_, _| Picker {
             layout: ListLayout::Flat,
             menus: 0,
             theme: AppTheme::gitcomet_dark(),
@@ -267,7 +268,7 @@ mod tests {
 
     #[gpui::test]
     fn disabled_layout_blocks_both_gestures(cx: &mut gpui::TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| Picker {
+        let (view, cx) = cx.open_view(|_, _| Picker {
             layout: ListLayout::Flat,
             menus: 0,
             theme: AppTheme::gitcomet_dark(),

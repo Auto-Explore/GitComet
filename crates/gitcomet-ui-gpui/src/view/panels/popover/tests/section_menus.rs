@@ -2,6 +2,7 @@
 
 use super::*;
 use gitcomet_core::domain::{Remote, RepoSpec, RepoStatus, StashEntry, Submodule, SubmoduleStatus};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use std::collections::BTreeSet;
 
 const REPO: RepoId = RepoId(4711);
@@ -224,7 +225,7 @@ fn the_stashes_menu_opens_the_prompt_and_pickers(cx: &mut gpui::TestAppContext) 
     ));
 }
 
-fn hide_stashes(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+fn hide_stashes(view: &Entity<GitCometView>, cx: &mut VisualTestContext) {
     cx.update(|_, app| {
         view.read(app).sidebar_pane.clone().update(app, |pane, cx| {
             pane.set_sidebar_preferences(
@@ -244,7 +245,7 @@ fn the_stash_picker_loads_entries_independently_of_the_sidebar(cx: &mut gpui::Te
     let (store, events, repo, _dir) = super::branch::create_tracking_store("stash-picker");
     let repo_id = store.snapshot().active_repo.unwrap();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     hide_stashes(&view, cx);
     let saved = stash(0, "abcd", "On main: saved");
     *repo.stashes.lock().unwrap() = vec![saved.clone()];
@@ -289,10 +290,10 @@ fn the_stash_picker_retries_a_cancelled_load_with_the_section_hidden(
         super::branch::create_tracking_store("stash-picker-cancelled");
     let repo_id = store.snapshot().active_repo.unwrap();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     hide_stashes(&view, cx);
     let saved = stash(0, "abcd", "On main: saved");
-    let publish = |state_of_list, cx: &mut gpui::VisualTestContext| {
+    let publish = |state_of_list, cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             view.update(app, |view, cx| {
                 let mut state = store.snapshot();
@@ -396,7 +397,7 @@ fn a_history_stash_loads_its_menu_without_unhiding_the_section(cx: &mut gpui::Te
     let (store, events, backend, _dir) =
         super::branch::create_tracking_store("stash-history-hidden");
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     hide_stashes(&view, cx);
     settle_startup_stashes(&view, cx);
     let chosen = stash(0, "abcdef0123456789", "On main: saved");
@@ -591,7 +592,7 @@ fn copying_a_sha_names_the_object_and_writes_the_full_id(cx: &mut gpui::TestAppC
 /// Lets the startup stash load finish. A snapshot copied while it is in
 /// flight restores that flag after the reply cleared it, and every later
 /// stash load then waits for a reply that never comes.
-fn settle_startup_stashes(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+fn settle_startup_stashes(view: &Entity<GitCometView>, cx: &mut VisualTestContext) {
     use gitcomet_state::model::LoadKind;
     crate::view::test_support::drain_store_worker(view, cx);
     let store = cx.update(|_, app| view.read(app).store.clone());
@@ -604,7 +605,7 @@ fn settle_startup_stashes(view: &Entity<GitCometView>, cx: &mut gpui::VisualTest
 
 pub(super) fn replace_stashes(
     view: &Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     entries: Vec<StashEntry>,
 ) {
     settle_startup_stashes(view, cx);
@@ -623,7 +624,7 @@ pub(super) fn replace_stashes(
 
 fn open_stash_branch(
     view: &Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo_id: RepoId,
     chosen: &StashEntry,
 ) {
@@ -688,7 +689,7 @@ fn pop_refuses_another_stash_at_the_same_index_before_refresh(cx: &mut gpui::Tes
     let (store, events, repo, _workdir) = super::branch::create_tracking_store("stash-pop-stale");
     let repo_id = store.snapshot().active_repo.unwrap();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let chosen = stash(0, "chosen", "same message");
     let other = stash(0, "other", "same message");
     replace_stashes(&view, cx, vec![chosen.clone()]);
@@ -767,7 +768,7 @@ fn a_branch_name_survives_a_refresh_that_has_not_reached_the_menu(cx: &mut gpui:
         super::branch::create_tracking_store("stash-branch-store-loading");
     let repo_id = store.snapshot().active_repo.unwrap();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let chosen = stash(0, "aa", "chosen");
     replace_stashes(&view, cx, vec![chosen.clone()]);
     open_stash_branch(&view, cx, repo_id, &chosen);
@@ -1258,7 +1259,7 @@ fn the_hide_entry_hides_its_section_from_the_list_and_the_rail(cx: &mut gpui::Te
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     let stash_key = crate::view::branch_sidebar::stash_section_storage_key();
     // Whether the list has the Stashes header, a stash row, and a rail icon.
-    let shown = |cx: &mut gpui::VisualTestContext| {
+    let shown = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             pane.update(app, |pane, _| {
                 let presentation = pane.branch_sidebar_presentation_cached().unwrap();
@@ -1472,8 +1473,7 @@ fn a_contributed_section_gets_a_menu_that_hides_it_by_its_id(cx: &mut gpui::Test
     // Settings still has its name to show it again by. Asked outside the
     // window's own update, as the settings window asks.
     assert_eq!(
-        cx.cx
-            .update(|app| hidden_sections::known_contributed_sections(app)),
+        cx.update_app(|app| hidden_sections::known_contributed_sections(app)),
         [hidden_sections::HideableSection {
             key,
             title: "Coding agents".into(),
@@ -1490,7 +1490,7 @@ fn menu_and_picker_refuse_stale_inactive_and_read_only_stash_targets(
         super::branch::create_tracking_store("stash-entry-points");
     let repo_id = store.snapshot().active_repo.unwrap();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let entries = vec![stash(0, "chosen", "same message")];
     *repo.stashes.lock().unwrap() = entries.clone();
     replace_stashes(&view, cx, entries);
@@ -1575,7 +1575,7 @@ fn stash_drop_rechecks_the_live_repository_after_the_confirmation_opens(
     let (store, events, repo, _dir) = super::branch::create_tracking_store("stash-drop-live");
     let repo_id = store.snapshot().active_repo.unwrap();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let entries = vec![stash(0, "chosen", "same message")];
     *repo.stashes.lock().unwrap() = entries.clone();
     replace_stashes(&view, cx, entries);

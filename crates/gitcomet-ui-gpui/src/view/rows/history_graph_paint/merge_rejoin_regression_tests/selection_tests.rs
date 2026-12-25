@@ -1,5 +1,6 @@
 use super::*;
 use crate::view::rows::history_shapes::vertical_ink;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 
 const LOGIN: &str = "3d97c62fd9af662bf136855f81a7c0e37d758472";
 const WAIT: &str = "937ea81874d4436e4c10ffa06c082b760e9f3b3b";
@@ -100,7 +101,7 @@ fn selecting_login_highlights_only_the_incoming_half_of_its_direct_parent(
     cx: &mut gpui::TestAppContext,
 ) {
     let (rows, routes) = login_graph();
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     let theme = AppTheme::gitcomet_dark();
     let parent = &rows[1];
     let selected = selected_lane_at(&rows, &routes, 0, None);
@@ -159,7 +160,7 @@ fn shared_direct_parents_highlight_only_the_selected_connection_at_each_width(
         &[false, true],
         &Default::default(),
     );
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     let theme = AppTheme::gitcomet_dark();
     let color = rows[5].node_color_ix;
     // As with 9b54aebe and a0ba5345, the main lane and both merges
@@ -220,7 +221,7 @@ fn the_top_connector_keeps_the_worktrees_colour_at_a_shared_tip(cx: &mut gpui::T
     let (rows, routes) =
         history_graph::compute_graph_lanes_styled(&commits, ["shared"], Some("shared"), &[], &tips);
     let theme = AppTheme::gitcomet_dark();
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     assert_eq!(rows[0].node_color_ix, 1);
     for (worktree, bright) in [(Some(7), true), (None, false)] {
         let selection = selected_lane_at(&rows, &routes, 0, worktree);
@@ -381,7 +382,7 @@ fn a_new_parent_colour_does_not_select_an_incoming_merge_curve() {
 #[gpui::test]
 fn the_selected_login_parent_lights_the_connection_from_its_merge(cx: &mut gpui::TestAppContext) {
     let (rows, routes) = login_graph();
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     let theme = AppTheme::gitcomet_dark();
     let parent = &rows[1];
     let col = usize::from(parent.node_col);
@@ -485,7 +486,7 @@ fn selecting_quotes_stops_at_discovery_before_the_migrations_connection(
     cx: &mut gpui::TestAppContext,
 ) {
     let (rows, routes) = discovery_graph();
-    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (view, cx) = cx.open_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     let theme = AppTheme::gitcomet_dark();
     let col = usize::from(rows[1].node_col);
     assert_eq!(rows[1].node_col, rows[3].node_col);

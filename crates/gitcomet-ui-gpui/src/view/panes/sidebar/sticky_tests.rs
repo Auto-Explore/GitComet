@@ -1,7 +1,8 @@
 use super::*;
 use crate::view::test_support::{self, TestBackend};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
-fn scroll(cx: &mut gpui::VisualTestContext, position: Point<Pixels>, delta: Point<Pixels>) {
+fn scroll(cx: &mut VisualTestContext, position: Point<Pixels>, delta: Point<Pixels>) {
     cx.simulate_event(gpui::ScrollEvent {
         position,
         delta: gpui::ScrollDelta::Pixels(delta),
@@ -28,10 +29,7 @@ fn insert_branch(state: &mut Arc<AppState>, name: &str) {
 }
 
 /// The Local Branches header's row: Worktrees comes before it.
-fn local_header_ix(
-    pane: &gpui::Entity<SidebarPaneView>,
-    cx: &mut gpui::VisualTestContext,
-) -> usize {
+fn local_header_ix(pane: &gpui::Entity<SidebarPaneView>, cx: &mut VisualTestContext) -> usize {
     cx.update(|_, app| {
         pane.update(app, |pane, _| {
             pane.branch_sidebar_presentation_cached()
@@ -42,10 +40,7 @@ fn local_header_ix(
     })
 }
 
-fn ancestor_menu(
-    pane: &gpui::Entity<SidebarPaneView>,
-    cx: &mut gpui::VisualTestContext,
-) -> &'static str {
+fn ancestor_menu(pane: &gpui::Entity<SidebarPaneView>, cx: &mut VisualTestContext) -> &'static str {
     let ix = local_header_ix(pane, cx);
     format!("sidebar_ancestor_menu_{ix}").leak()
 }
@@ -250,8 +245,7 @@ fn review_rail_group_rows_use_the_popover_surface(cx: &mut gpui::TestAppContext)
         })
     });
     test_support::redraw(cx);
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(500));
+    cx.advance_clock(std::time::Duration::from_millis(500));
     test_support::redraw(cx);
     let fills = crate::test_support::painted_control_quads(cx, "branch_group_0");
     // Rail rows inherit the popover's raised surface. Compare RGB independently
@@ -261,7 +255,7 @@ fn review_rail_group_rows_use_the_popover_surface(cx: &mut gpui::TestAppContext)
             let Some(mut color) = fill.as_solid() else {
                 return false;
             };
-            color.alpha = 1.0;
+            color.a = 1.0;
             gpui::Background::from(color) == theme.colors.sidebar.background.into()
         }),
         "expanded-tree bands were painted in the rail: {fills:?}"
@@ -392,7 +386,7 @@ fn sticky_sidebar_headers_scroll_navigate_and_respect_group_collapse(
         })
     });
     test_support::redraw(cx);
-    let press_enter = |cx: &mut gpui::VisualTestContext| {
+    let press_enter = |cx: &mut VisualTestContext| {
         cx.simulate_keystrokes("enter");
         cx.simulate_event(gpui::KeyUpEvent {
             keystroke: gpui::Keystroke::parse("enter").unwrap(),
@@ -400,7 +394,7 @@ fn sticky_sidebar_headers_scroll_navigate_and_respect_group_collapse(
         test_support::redraw(cx);
         test_support::redraw(cx);
     };
-    let row_count = |cx: &mut gpui::VisualTestContext| {
+    let row_count = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             pane.update(app, |pane, _| {
                 pane.branch_sidebar_presentation_cached()
@@ -527,7 +521,7 @@ fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppCo
             pair[1] - pair[0] > 1
         );
     }
-    let set_offset = |cx: &mut gpui::VisualTestContext, offset: Pixels| {
+    let set_offset = |cx: &mut VisualTestContext, offset: Pixels| {
         cx.update(|_, app| {
             pane.update(app, |pane, cx| {
                 pane.branches_scroll
@@ -541,7 +535,7 @@ fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppCo
         test_support::redraw(cx);
     };
     // Overlay rows in stack order: (row, painted bounds, natural top).
-    let sticky = |cx: &mut gpui::VisualTestContext| {
+    let sticky = |cx: &mut VisualTestContext| {
         let (decorated, natural) = cx.update(|_, app| {
             let pane = pane.read(app);
             let handle = pane.branches_scroll.0.borrow();
@@ -706,7 +700,7 @@ fn sticky_sidebar_pins_share_scrolling_filtering_and_virtualized_overflow(
     )));
     // The menu keeps Tab: it walks the entries as the arrows do.
     cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
-    let selected = |cx: &mut gpui::VisualTestContext| {
+    let selected = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             view.read(app)
                 .popover_host
@@ -1675,7 +1669,7 @@ fn inserting_a_tag_under_the_sticky_headers_keeps_the_visible_tags_in_place(
         .clone();
     repo.tags = Loadable::Ready(Arc::new((0..=50).map(|i| tag(2 * i)).collect()));
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
-    let push = |cx: &mut gpui::VisualTestContext, state: Arc<AppState>| {
+    let push = |cx: &mut VisualTestContext, state: Arc<AppState>| {
         cx.update(|_, app| {
             view.update(app, |view, cx| {
                 view.store.replace_snapshot_for_test(state.clone());
@@ -1703,7 +1697,7 @@ fn inserting_a_tag_under_the_sticky_headers_keeps_the_visible_tags_in_place(
         })
     });
     test_support::redraw(cx);
-    let visible_tag_top = |cx: &mut gpui::VisualTestContext| {
+    let visible_tag_top = |cx: &mut VisualTestContext| {
         let ix = cx.update(|_, app| {
             pane.update(app, |pane, _| {
                 let p = pane.branch_sidebar_presentation_cached().unwrap();
@@ -2005,13 +1999,13 @@ fn sticky_sidebar_tag_identity_follows_the_name_and_invalidates_cached_rows() {
     assert!(!crate::view::sidebar_sticky::same_row(&moved, &renamed));
 }
 
-fn assert_no_sidebar_divider(cx: &mut gpui::VisualTestContext, header: Bounds<Pixels>) {
+fn assert_no_sidebar_divider(cx: &mut VisualTestContext, header: Bounds<Pixels>) {
     cx.update(|window, _| {
         let scale = window.scale_factor();
         let near =
             |actual: f32, expected: Pixels| (actual - f32::from(expected) * scale).abs() < 1.0;
         let mut painted = false;
-        for quad in window.painted_quads() {
+        for quad in gitcomet_ui_kit::test_support::painted_quads(window) {
             let r = quad.bounds;
             if !near(r.origin.x.0, header.left()) || !near(r.size.width.0, header.size.width) {
                 continue;
@@ -2638,7 +2632,7 @@ fn every_section_header_scrolls_when_stuck_and_folds_in_place_beside_a_contribut
     assert!(cx.debug_bounds("sidebar_contribution_header_0").is_some());
 
     // Where the list sits, each header's row, and how far the list can scroll.
-    let measure = |cx: &mut gpui::VisualTestContext| {
+    let measure = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             pane.update(app, |pane, _| {
                 let presentation = pane.branch_sidebar_presentation_cached().unwrap();
@@ -2667,7 +2661,7 @@ fn every_section_header_scrolls_when_stuck_and_folds_in_place_beside_a_contribut
     };
     let scrolled = std::cell::Cell::new(0);
     let folded = std::cell::Cell::new(0);
-    let click_header = |cx: &mut gpui::VisualTestContext, rank: usize, from: &str| {
+    let click_header = |cx: &mut VisualTestContext, rank: usize, from: &str| {
         let (viewport, _, headers, natural, ..) = measure(cx);
         let bounds = cx
             .debug_bounds(selector(headers[rank]))
@@ -2758,7 +2752,7 @@ fn every_section_header_scrolls_when_stuck_and_folds_in_place_beside_a_contribut
         scrolled.get()
     );
 
-    let go_to = |cx: &mut gpui::VisualTestContext, rank: usize| {
+    let go_to = |cx: &mut VisualTestContext, rank: usize| {
         cx.update(|_, app| {
             pane.update(app, |pane, cx| {
                 pane.navigate_sidebar_header(keys[rank].clone(), cx)
@@ -2797,7 +2791,7 @@ fn opening_a_folded_section_reveals_its_rows_when_they_arrive_unless_the_user_sc
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     let key = branch_sidebar::tags_section_storage_key();
     let mut state = fixture(80);
-    let push = |cx: &mut gpui::VisualTestContext, state: Arc<AppState>| {
+    let push = |cx: &mut VisualTestContext, state: Arc<AppState>| {
         cx.update(|_, app| {
             view.update(app, |view, cx| {
                 view.store.replace_snapshot_for_test(state.clone());
@@ -2807,7 +2801,7 @@ fn opening_a_folded_section_reveals_its_rows_when_they_arrive_unless_the_user_sc
         });
         test_support::redraw(cx);
     };
-    let offset = |cx: &mut gpui::VisualTestContext| {
+    let offset = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             pane.read(app)
                 .branches_scroll
@@ -2922,7 +2916,7 @@ fn a_contributed_header_runs_its_own_action_where_its_section_starts(
     cx.run_until_parked();
     test_support::redraw(cx);
 
-    let scroll = |cx: &mut gpui::VisualTestContext| {
+    let scroll = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             pane.read(app)
                 .branches_scroll
@@ -2933,7 +2927,7 @@ fn a_contributed_header_runs_its_own_action_where_its_section_starts(
                 .y
         })
     };
-    let header = |cx: &mut gpui::VisualTestContext, key: &str| {
+    let header = |cx: &mut VisualTestContext, key: &str| {
         let ix = cx.update(|_, app| {
             pane.update(app, |pane, _| {
                 let presentation = pane.branch_sidebar_presentation_cached().unwrap();
@@ -2949,7 +2943,7 @@ fn a_contributed_header_runs_its_own_action_where_its_section_starts(
         cx.debug_bounds(selector(ix))
             .unwrap_or_else(|| panic!("header {key} is painted"))
     };
-    let click = |cx: &mut gpui::VisualTestContext, key: &str| {
+    let click = |cx: &mut VisualTestContext, key: &str| {
         let bounds = header(cx, key);
         cx.simulate_click(bounds.center(), gpui::Modifiers::default());
         cx.run_until_parked();
@@ -2974,7 +2968,7 @@ fn a_contributed_header_runs_its_own_action_where_its_section_starts(
     assert_eq!(scroll(cx), at_section, "and the list stays where it is");
 
     // The chevron folds the section there whatever the header's click does.
-    let click_chevron = |cx: &mut gpui::VisualTestContext| {
+    let click_chevron = |cx: &mut VisualTestContext| {
         let (ix, items) = cx.update(|_, app| {
             pane.update(app, |pane, _| {
                 let presentation = pane.branch_sidebar_presentation_cached().unwrap();

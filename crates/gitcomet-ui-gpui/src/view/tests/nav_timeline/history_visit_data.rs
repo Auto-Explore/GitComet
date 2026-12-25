@@ -4,6 +4,7 @@
 use super::*;
 use crate::view::extension_panels::RepoKey;
 use gitcomet_state::model::NavEntryId;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[derive(Default)]
 struct VisitsFixture {
@@ -65,11 +66,7 @@ fn contribution(local: &str) -> ContributionId {
 fn open_window_with_visits(
     cx: &mut gpui::TestAppContext,
     repo_count: u64,
-) -> (
-    Visits,
-    gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
-) {
+) -> (Visits, gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let visits = Visits::default();
     let (view, cx) = open_window_with_extensions(
         cx,
@@ -81,7 +78,7 @@ fn open_window_with_visits(
 
 fn keep(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     repo: u64,
     local: &str,
     data: &str,
@@ -320,7 +317,7 @@ fn data_kept_with_a_step_survives_another_contribution_keeping_data_with_its_rew
 /// The active repository and the History entry it is on.
 fn current_history(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> (RepoKey, Option<NavEntryId>) {
     cx.update(|_, app| {
         let repo = view
@@ -334,7 +331,7 @@ fn current_history(
 /// How many contributions kept data with that entry of that repository.
 fn kept_with(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     (repo, entry): (RepoKey, Option<NavEntryId>),
 ) -> usize {
     cx.update(|_, app| {

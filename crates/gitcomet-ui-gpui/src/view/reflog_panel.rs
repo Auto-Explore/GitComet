@@ -271,6 +271,7 @@ fn bottom_panel_tab_close(
 #[cfg(test)]
 mod tests {
     use super::{bottom_panel_tab_bar_height, components};
+    use gitcomet_ui_kit::test_support::VisualTestContext;
 
     /// The strip has to hold a full-height tab plus its 4px of air, or the tabs
     /// clip the moment Comfortable lifts them.
@@ -307,7 +308,7 @@ mod tests {
 
     fn view_with_active_repo(
         cx: &mut gpui::TestAppContext,
-    ) -> (Entity<GitCometView>, RepoId, &mut gpui::VisualTestContext) {
+    ) -> (Entity<GitCometView>, RepoId, &mut VisualTestContext) {
         let repo_id = RepoId(1);
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = GitCometView::open_test_window(cx, store, events);

@@ -186,17 +186,17 @@ mod tests {
             let resolved = palette.dot(Tick::Merge(Resolved));
             let open = palette.dot(Tick::Merge(Unresolved));
             assert_ne!(
-                (resolved.red, resolved.green, resolved.blue),
-                (open.red, open.green, open.blue)
+                (resolved.r, resolved.g, resolved.b),
+                (open.r, open.g, open.b)
             );
-            assert!(resolved.alpha < open.alpha);
+            assert!(resolved.a < open.a);
             assert_eq!(open, theme.colors.status.danger.foreground);
             let local = palette.dot(Tick::Merge(Local));
             let remote = palette.dot(Tick::Merge(Remote));
             assert_ne!(local, remote);
             assert_ne!(local, open);
             assert_ne!(remote, open);
-            assert!(local.alpha > 0. && remote.alpha > 0. && resolved.alpha > 0.);
+            assert!(local.a > 0. && remote.a > 0. && resolved.a > 0.);
             assert_eq!(palette.halves(Tick::Merge(Both)), (local, remote));
         }
     }

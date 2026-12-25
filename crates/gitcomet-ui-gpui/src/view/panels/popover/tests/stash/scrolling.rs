@@ -2,6 +2,7 @@ use super::{
     GitCometView, StashSeed, click_debug_selector, git, open_named_stash, refresh_and_draw,
     stash_store, wait_for_stash_close, wait_for_stash_control,
 };
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use gpui::{point, px};
 use std::fs;
 
@@ -314,7 +315,7 @@ fn stash_split_scroll_keeps_the_columns_together_and_offscreen_rows_paged(
         )
     });
     let main = crate::view::test_support::diff_renderer(cx, &view);
-    let sibling_renders = |cx: &mut gpui::VisualTestContext| {
+    let sibling_renders = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let host = view.read(app).popover_host.read(app);
             (

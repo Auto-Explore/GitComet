@@ -323,11 +323,12 @@ pub fn chrome_scale() -> UiScale {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
 
     #[gpui::test]
     fn a_window_zoom_overrides_the_default_until_reset(cx: &mut gpui::TestAppContext) {
         let window = cx
-            .add_empty_window()
+            .open_empty_window()
             .update(|window, _| window.window_handle());
         let id = window.window_id();
         cx.update(|cx| {
@@ -344,17 +345,22 @@ mod tests {
 
             set_window_percent(cx, id, Some(150));
         });
-        let in_window = window.update(cx, |_, _, cx| current(cx).percent).unwrap();
+        let in_window = window
+            .update(cx, |_, window, cx| {
+                crate::current_window::enter(window, cx);
+                current(cx).percent
+            })
+            .unwrap();
         assert_eq!(in_window, 150, "reads inside the window resolve its zoom");
     }
 
     #[gpui::test]
     fn a_follower_renders_at_its_leaders_zoom(cx: &mut gpui::TestAppContext) {
         let leader = cx
-            .add_empty_window()
+            .open_empty_window()
             .update(|window, _| window.window_handle().window_id());
         let follower = cx
-            .add_empty_window()
+            .open_empty_window()
             .update(|window, _| window.window_handle().window_id());
         cx.update(|cx| {
             follow_window(cx, follower, leader);

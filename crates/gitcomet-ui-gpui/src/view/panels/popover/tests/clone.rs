@@ -1,7 +1,8 @@
 use super::branch::wait_until;
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
-fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click_debug_selector(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector} in debug bounds"))
@@ -29,8 +30,8 @@ fn unique_parent_dir(label: &str) -> std::path::PathBuf {
 fn clone_repo_popover_renders_shortcut_hints_and_separators(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
@@ -67,8 +68,8 @@ fn clone_repo_popover_renders_shortcut_hints_and_separators(cx: &mut gpui::TestA
 fn clone_repo_popover_escape_closes_from_parent_input(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
@@ -113,8 +114,8 @@ fn clone_repo_popover_escape_closes_from_parent_input(cx: &mut gpui::TestAppCont
 fn clone_repo_popover_escape_closes_from_browse_button(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
@@ -158,8 +159,8 @@ fn clone_repo_popover_escape_closes_from_browse_button(cx: &mut gpui::TestAppCon
 fn clone_repo_popover_tabs_between_inputs_buttons_and_wraps(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
@@ -271,8 +272,8 @@ fn clone_repo_popover_tabs_between_inputs_buttons_and_wraps(cx: &mut gpui::TestA
 fn clone_repo_popover_enter_from_parent_input_submits_and_closes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let url = "http://example.com/org/repo.git";
     let parent = unique_parent_dir("enter");
     let expected_dest = parent.join("repo");
@@ -342,8 +343,8 @@ fn clone_repo_popover_enter_from_parent_input_submits_and_closes(cx: &mut gpui::
 fn clone_repo_popover_clone_button_requires_parent_path(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let url = "http://example.com/org/repo.git";
 
     cx.update(|window, app| {
@@ -408,9 +409,12 @@ fn clone_repo_browse_opens_at_the_typed_parent_folder(cx: &mut gpui::TestAppCont
     });
 
     click_debug_selector(cx, "clone_repo_browse");
-    assert!(cx.did_prompt_for_paths(), "Browse opens a folder dialog");
+    assert!(
+        cx.platform().did_prompt_for_paths(),
+        "Browse opens a folder dialog"
+    );
     let mut directory = None;
-    cx.simulate_path_prompt_response(|options| {
+    cx.platform().simulate_path_prompt_response(|options| {
         directory = options.directory.clone();
         None
     });
@@ -423,7 +427,7 @@ fn clone_repo_browse_opens_at_the_typed_parent_folder(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn clone_repo_popover_takes_tab_after_the_window_is_reactivated(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         window.activate_window();
         GitCometView::new(store, events, None, window, cx)
     });

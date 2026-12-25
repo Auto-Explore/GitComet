@@ -2,6 +2,7 @@ use super::*;
 use gitcomet_extension_api::{
     SidePanelHandle, SidePanelOwner, SidePanelPlacement, SidePanelRequest,
 };
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use gpui::{MouseButton, point, size};
 
 const ONE: &str = "side_panel_com.example.probe/notes";
@@ -35,7 +36,7 @@ fn panel(
     })
 }
 
-fn drag(cx: &mut gpui::VisualTestContext, selector: &'static str, delta: f32) {
+fn drag(cx: &mut VisualTestContext, selector: &'static str, delta: f32) {
     let origin = cx.debug_bounds(selector).unwrap().center();
     let end = point(origin.x + px(delta), origin.y);
     cx.simulate_mouse_down(origin, MouseButton::Left, Default::default());
@@ -70,8 +71,7 @@ fn a_tab_switch_preserves_the_order_at_a_shared_edge(cx: &mut gpui::TestAppConte
         SidePanelOwner::View(ViewTarget::History),
     );
     settle(opened.cx);
-    let bounds =
-        |cx: &mut gpui::VisualTestContext| [ONE, DIFF].map(|id| cx.debug_bounds(id).unwrap());
+    let bounds = |cx: &mut VisualTestContext| [ONE, DIFF].map(|id| cx.debug_bounds(id).unwrap());
     let original = bounds(opened.cx);
     assert_eq!(original[0].right(), original[1].left());
     opened.push(state(repos.clone(), RepoId(2)));
@@ -120,7 +120,7 @@ fn separate_extensions_and_a_diff_can_share_one_edge_and_move_independently(
     });
     settle(opened.cx);
     let cx = &mut *opened.cx;
-    let bounds = |cx: &mut gpui::VisualTestContext, selector| cx.debug_bounds(selector).unwrap();
+    let bounds = |cx: &mut VisualTestContext, selector| cx.debug_bounds(selector).unwrap();
     let original = [DIFF, TWO, ONE].map(|id| bounds(cx, id));
     let details = bounds(cx, "details_pane");
     let canvas = bounds(cx, "repository_canvas");

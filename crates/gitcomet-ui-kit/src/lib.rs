@@ -131,9 +131,7 @@ mod version_contract {
         );
         for dependency in [
             "gpui_platform",
-            "gpui_wgpu",
-            "gpui_parley",
-            "gpui_render",
+            "gpui_renderer_wgpu",
             "gpui_shared_string",
             "gpui_sum_tree",
         ] {
@@ -145,15 +143,15 @@ mod version_contract {
         }
     }
 
-    const FORK: &str = "https://github.com/Havunen/gpui-ce.git";
+    const REPOSITORY: &str = "https://github.com/zed-industries/gpui";
 
     /// GPUI patches, and GPUI packages the lock resolves (by name or source)
-    /// from anything other than the pinned fork revision.
+    /// from anything other than the pinned revision.
     fn unpinned_gpui(manifest: &str, lock: &str, revision: &str) -> Vec<String> {
-        let pinned = format!("git+{FORK}?rev={revision}#{revision}");
+        let pinned = format!("git+{REPOSITORY}?rev={revision}#{revision}");
         let mut problems: Vec<String> = manifest
             .lines()
-            .filter(|line| line.starts_with("[patch") && line.contains("gpui-ce"))
+            .filter(|line| line.starts_with("[patch") && line.contains(REPOSITORY))
             .map(str::to_owned)
             .collect();
         let mut resolved = 0;
@@ -167,10 +165,10 @@ mod version_contract {
             };
             let name = field("name").unwrap_or_default();
             let source = field("source");
-            if name == "gpui-ce"
-                || name == "gpui_xim"
-                || name.starts_with("gpui_ce_")
-                || source.is_some_and(|source| source.contains(FORK))
+            if name == "gpui"
+                || name.starts_with("gpui_")
+                || name.starts_with("gpui-")
+                || source.is_some_and(|source| source.contains(REPOSITORY))
             {
                 resolved += 1;
                 if source != Some(pinned.as_str()) {
@@ -198,10 +196,10 @@ mod version_contract {
 
         let stale = lock.replace(revision, &"0".repeat(revision.len()));
         assert!(unpinned_gpui(manifest, &stale, revision).len() > 1);
-        let pinned_source = format!("source = \"git+{FORK}?rev={revision}#{revision}\"\n");
+        let pinned_source = format!("source = \"git+{REPOSITORY}?rev={revision}#{revision}\"\n");
         let path_patched = lock.replacen(&pinned_source, "", 1);
         assert_eq!(unpinned_gpui(manifest, &path_patched, revision).len(), 1);
-        let patched = format!("{manifest}\n[patch.\"{FORK}\"]\n");
+        let patched = format!("{manifest}\n[patch.\"{REPOSITORY}\"]\n");
         assert_eq!(unpinned_gpui(&patched, lock, revision).len(), 1);
     }
 }

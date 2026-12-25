@@ -8,6 +8,7 @@ use gitcomet_extension_api::{
 };
 use gitcomet_extension_example::review::ReviewExtension;
 use gitcomet_state::model::BareModeConversionState;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn state(mode: RepositoryMode) -> Arc<AppState> {
     let mut state = view_state_with_active_ready_repo(RepoId(1));
@@ -38,7 +39,7 @@ fn preview() -> Arc<BareConversionPreview> {
 fn open(
     cx: &mut gpui::TestAppContext,
     registry: Registry,
-) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, &mut VisualTestContext) {
     cx.update(|app| extension_host::install(registry, app));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let initial = state(RepositoryMode::Bare);
@@ -54,7 +55,7 @@ fn open(
     (view, cx)
 }
 
-fn replace(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext, state: Arc<AppState>) {
+fn replace(view: &Entity<GitCometView>, cx: &mut VisualTestContext, state: Arc<AppState>) {
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             view.store.replace_snapshot_for_test(state.clone());

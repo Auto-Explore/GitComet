@@ -2,6 +2,7 @@ use super::*;
 use crate::view::preferences::patch::{last_queued, take_queued};
 use crate::view::test_support::TestBackend;
 use gitcomet_core::process::{GitExecutableAvailability, GitExecutablePreference, GitRuntimeState};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use gpui::{Modifiers, ScrollDelta, ScrollEvent};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn wait_for_store(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     store: &AppStore,
     description: &str,
     ready: impl Fn(&AppState) -> bool,

@@ -1,6 +1,7 @@
 use super::*;
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileSource};
 use gitcomet_core::services::GitBackend;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use std::path::PathBuf;
 
 mod conflict_panels;
@@ -108,7 +109,7 @@ impl Drop for ScenarioApp {
 fn open_status_window<'a>(
     cx: &'a mut gpui::TestAppContext,
     root: &Path,
-) -> (AppStore, View, &'a mut gpui::VisualTestContext) {
+) -> (AppStore, View, &'a mut VisualTestContext) {
     let backend = gitcomet_git_gix::GixBackend.open(root).unwrap();
     let status = backend
         .status(&gitcomet_core::services::CancellationToken::new())
@@ -124,7 +125,7 @@ fn open_status_window<'a>(
     // that finish between a save and the next UI snapshot.
     store.disable_repo_monitors_for_test();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     crate::view::test_support::drain_store_worker(&view, cx);
     super::shortcuts::apply_state(cx, &view, app_state_with_repo(repo, REPO));
     store.insert_repo_for_test(REPO, backend);
@@ -132,7 +133,7 @@ fn open_status_window<'a>(
 }
 
 fn wait_for(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &View,
     store: &AppStore,
     description: &str,
@@ -174,7 +175,7 @@ fn wait_for(
     }
 }
 
-fn click(cx: &mut gpui::VisualTestContext, selector: &str) {
+fn click(cx: &mut VisualTestContext, selector: &str) {
     let selector = Box::leak(selector.to_string().into_boxed_str());
     // The first frame with a file's content has no change map yet. The next one
     // does, and that moves the buttons.
@@ -193,7 +194,7 @@ fn content_loaded(repo: &RepoState) -> bool {
         || matches!(repo.diff_state.diff_preview_text_file, Loadable::Ready(_))
 }
 
-fn wait_for_displayed_content(cx: &mut gpui::VisualTestContext, view: &View) {
+fn wait_for_displayed_content(cx: &mut VisualTestContext, view: &View) {
     super::shortcuts::wait_until(cx, "displayed file content", |cx| {
         cx.update(|_, app| {
             view.update(app, |this, cx| {
@@ -217,7 +218,7 @@ fn wait_for_displayed_content(cx: &mut gpui::VisualTestContext, view: &View) {
 }
 
 /// Waits for the open editor to show `disk_text`, then prepends an unsaved line.
-fn type_unsaved_line(cx: &mut gpui::VisualTestContext, view: &View, disk_text: &str) {
+fn type_unsaved_line(cx: &mut VisualTestContext, view: &View, disk_text: &str) {
     let diff_renderer = cx.update(|_, app| view.read(app).diff_renderer.clone());
     cx.update(|_, app| diff_renderer.update(app, |pane, cx| pane.ensure_file_editor_loaded(cx)));
     cx.run_until_parked();
@@ -330,8 +331,8 @@ fn exercise_with_failure(
     scenario.store = Some(store.clone());
     store.disable_repo_monitors_for_test();
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     // Finish constructor settings before attaching the fixture. Tests pull
     // store snapshots explicitly because the live UI poller is disabled.
     crate::view::test_support::drain_store_worker(&view, cx);
@@ -1048,7 +1049,7 @@ fn status_section_space_after_mouse_selection_advances_and_keeps_list_focus(
             scenario.store = Some(store.clone());
             store.disable_repo_monitors_for_test();
             let store_for_view = store.clone();
-            let (view, cx) = scenario.app.add_window_view(|window, cx| {
+            let (view, cx) = scenario.app.open_view(|window, cx| {
                 GitCometView::new(store_for_view, events, None, window, cx)
             });
             crate::view::test_support::drain_store_worker(&view, cx);
@@ -1281,7 +1282,7 @@ fn checking_out_a_conflict_side_preserves_an_unrelated_diff(cx: &mut gpui::TestA
     repo.status = Loadable::Ready(Arc::new(status));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     crate::view::test_support::drain_store_worker(&view, cx);
     super::shortcuts::apply_state(cx, &view, app_state_with_repo(repo, REPO));
     store.insert_repo_for_test(REPO, backend);
@@ -1338,7 +1339,7 @@ fn open_text_resolver(
     AppStore,
     View,
     Entity<DiffRenderer>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     open_resolver_on(cx, conflicted_merge)
 }
@@ -1352,7 +1353,7 @@ fn open_resolver_on(
     AppStore,
     View,
     Entity<DiffRenderer>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let dir = crate::test_support::canonical_tempdir();
     fixture(dir.path());
@@ -1378,7 +1379,7 @@ fn open_resolver_on(
 // The first paint can start a second read for the full sides. Tests that
 // edit a snapshot need the completed read, including its conflict session.
 fn wait_for_full_conflict(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &View,
     store: &AppStore,
 ) -> Arc<AppState> {
@@ -1391,7 +1392,7 @@ fn wait_for_full_conflict(
 }
 
 fn wait_for_full_ours_choice(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &View,
     store: &AppStore,
 ) -> Arc<AppState> {
@@ -2059,8 +2060,8 @@ fn press_editor_keys(cx: &mut gpui::TestAppContext, focus: EditorKeyFocus) {
     scenario.store = Some(store.clone());
     store.disable_repo_monitors_for_test();
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     crate::view::test_support::drain_store_worker(&view, cx);
     super::shortcuts::apply_state(cx, &view, app_state_with_repo(repo, REPO));
     store.insert_repo_for_test(REPO, backend);
@@ -2149,7 +2150,7 @@ fn resolve_button_menu_discards_a_conflict_as_ours(cx: &mut gpui::TestAppContext
     repo.status = Loadable::Ready(Arc::new(status));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     crate::view::test_support::drain_store_worker(&view, cx);
     super::shortcuts::apply_state(cx, &view, app_state_with_repo(repo, REPO));
     store.insert_repo_for_test(REPO, backend);
@@ -2410,7 +2411,7 @@ fn the_stage_button_leaves_a_detached_diff_behind(cx: &mut gpui::TestAppContext)
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.disable_repo_monitors_for_test();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     crate::view::test_support::drain_store_worker(&view, cx);
     super::shortcuts::apply_state(cx, &view, app_state_with_repo(repo, REPO));
     store.insert_repo_for_test(REPO, backend);
@@ -2441,7 +2442,7 @@ fn the_stage_button_leaves_a_detached_diff_behind(cx: &mut gpui::TestAppContext)
         window.window_handle()
     });
     draw_and_drain_test_window(cx);
-    assert_eq!(cx.cx.update(|app| app.active_window()), Some(main));
+    assert_eq!(cx.update_app(|app| app.active_window()), Some(main));
 
     let row = format!("status_row_{}_unstaged_0", REPO.0);
     let bounds = cx.debug_bounds(Box::leak(row.into_boxed_str())).unwrap();
@@ -2449,7 +2450,7 @@ fn the_stage_button_leaves_a_detached_diff_behind(cx: &mut gpui::TestAppContext)
     draw_and_drain_test_window(cx);
     click(cx, &format!("status_stage_button_{}_unstaged_0", REPO.0));
     assert_eq!(
-        cx.cx.update(|app| app.active_window()),
+        cx.update_app(|app| app.active_window()),
         Some(main),
         "Stage keeps the main window in front"
     );

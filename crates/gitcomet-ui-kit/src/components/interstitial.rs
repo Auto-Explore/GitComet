@@ -131,6 +131,7 @@ pub fn interstitial(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
 
     struct Ctas {
         theme: AppTheme,
@@ -179,10 +180,7 @@ mod tests {
                 assert_eq!(ring.color, colors.text.into());
                 assert_eq!(ring.spread_radius, px(3.0));
                 crate::test_support::assert_color_close(
-                    focus
-                        .border_color
-                        .as_ref()
-                        .and_then(crate::test_support::solid_color),
+                    focus.border_color.map(gpui::Rgba::from),
                     Some(colors.border_hover),
                 );
             }
@@ -194,7 +192,7 @@ mod tests {
     #[gpui::test]
     fn call_to_action_buttons_paint_the_themes_interstitial_colors(cx: &mut gpui::TestAppContext) {
         for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
-            let (_view, cx) = cx.add_window_view(|_, _| Ctas { theme });
+            let (_view, cx) = cx.open_view(|_, _| Ctas { theme });
             // The pointer starts at the origin, over the first button.
             cx.simulate_mouse_move(
                 gpui::point(px(600.0), px(500.0)),

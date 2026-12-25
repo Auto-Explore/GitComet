@@ -1,5 +1,6 @@
 use super::*;
 use gitcomet_extension_api::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use test_support::publish_state as publish;
@@ -89,7 +90,7 @@ fn tab_state() -> AppState {
 }
 
 /// As a terminal open in `repo`, which its tab says with a glyph of its own.
-fn open_terminal(view: &Entity<GitCometView>, repo: RepoId, cx: &mut gpui::VisualTestContext) {
+fn open_terminal(view: &Entity<GitCometView>, repo: RepoId, cx: &mut VisualTestContext) {
     cx.update(|_, app| {
         let bar = view.read(app).repo_tabs_bar.clone();
         bar.update(app, |bar, cx| {
@@ -107,7 +108,7 @@ const TRAILING_GAP: f32 = 6.0;
 fn open<'a>(
     decorators: &Decorators,
     cx: &'a mut gpui::TestAppContext,
-) -> (Entity<GitCometView>, &'a mut gpui::VisualTestContext) {
+) -> (Entity<GitCometView>, &'a mut VisualTestContext) {
     let extension = decorators.clone();
     cx.update(|cx| {
         super::super::extension_host::install(
@@ -120,11 +121,7 @@ fn open<'a>(
 }
 
 /// Tells the tab strip its decorators' answers moved, as an extension does.
-fn answers_moved(
-    decorators: &Decorators,
-    view: &Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-) {
+fn answers_moved(decorators: &Decorators, view: &Entity<GitCometView>, cx: &mut VisualTestContext) {
     decorators.signal.bump();
     let host = cx.update(|_, app| view.read(app).extension_window.as_ref().unwrap().host());
     host.notifier().notify(Slot::RepositoryTabs);
@@ -136,7 +133,7 @@ fn answers_moved(
 fn hovered_tooltip(
     view: &Entity<GitCometView>,
     selector: &'static str,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> String {
     let target = cx.debug_bounds(selector).expect("the tab is drawn");
     cx.simulate_mouse_move(target.center(), None, gpui::Modifiers::default());

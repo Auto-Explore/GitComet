@@ -226,7 +226,7 @@ fn tooltip_is_retracted_after_row_removal(
     );
     assert_eq!(cx.update(|_, app| history.read(app).row_hover(app)), None);
     cx.simulate_mouse_move(point(px(1.0), px(1.0)), None, gpui::Modifiers::default());
-    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     assert_eq!(
         crate::view::test_support::tooltip_text(cx, &view),

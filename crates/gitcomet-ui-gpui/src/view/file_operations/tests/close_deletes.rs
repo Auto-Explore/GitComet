@@ -13,11 +13,12 @@ use gitcomet_core::filesystem::{ItemResult, OperationResult};
 use gitcomet_state::model::{
     AppState, Loadable, RepoId, RepoState, WorktreeRemovalRecord, WorktreeRemovalStatus,
 };
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 type Root = gpui::Entity<GitCometView>;
 
 /// A submitted delete whose result has not arrived.
-fn hold(root: &Root, cx: &mut gpui::VisualTestContext, operation: Operation) -> Request {
+fn hold(root: &Root, cx: &mut VisualTestContext, operation: Operation) -> Request {
     let request = Request::new(operation);
     cx.update(|_, app| {
         root.update(app, |root, _| {
@@ -56,13 +57,13 @@ fn result(id: OperationId, items: &[(&str, ItemOutcome)]) -> OperationResult {
 }
 
 /// The store reports `result` to this window and has no work left.
-fn deliver(root: &Root, cx: &mut gpui::VisualTestContext, result: OperationResult) {
+fn deliver(root: &Root, cx: &mut VisualTestContext, result: OperationResult) {
     push_result(root, cx, result);
     drain_store_worker(root, cx);
 }
 
 /// The store reports `result` to this window.
-fn push_result(root: &Root, cx: &mut gpui::VisualTestContext, result: OperationResult) {
+fn push_result(root: &Root, cx: &mut VisualTestContext, result: OperationResult) {
     let mut state = AppState::test_default();
     state.filesystem.completed.push_back(result);
     cx.update(|_, app| {
@@ -73,57 +74,53 @@ fn push_result(root: &Root, cx: &mut gpui::VisualTestContext, result: OperationR
     cx.run_until_parked();
 }
 
-fn close_window(cx: &mut gpui::VisualTestContext) {
+fn close_window(cx: &mut VisualTestContext) {
     let window_id = cx.update(|window, _| window.window_handle().window_id());
-    cx.cx
-        .update(|app| crate::app::close_window_by_id_or_warn(app, window_id));
+    cx.update_app(|app| crate::app::close_window_by_id_or_warn(app, window_id));
     cx.run_until_parked();
     draw(cx);
 }
 
-fn quit(cx: &mut gpui::VisualTestContext) {
-    cx.cx.update(crate::app::quit_app_or_warn);
+fn quit(cx: &mut VisualTestContext) {
+    cx.update_app(crate::app::quit_app_or_warn);
     cx.run_until_parked();
     draw(cx);
 }
 
 /// A quit that ends is a restart here, which the test platform records.
-fn expect_restart_on_quit(cx: &mut gpui::VisualTestContext) {
-    cx.cx.update(|app| {
+fn expect_restart_on_quit(cx: &mut VisualTestContext) {
+    cx.update_app(|app| {
         gitcomet_ui_kit::globals::set(app, PendingRestart::Restart { executable: None })
     });
 }
 
 /// Wait for the worker first, then let the close retry on GPUI's test clock.
-fn finish_store_publication(store: &AppStore, cx: &mut gpui::VisualTestContext) {
+fn finish_store_publication(store: &AppStore, cx: &mut VisualTestContext) {
     store.barrier_for_test().recv().unwrap();
     cx.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
+    cx.advance_clock(std::time::Duration::from_secs(1));
     cx.run_until_parked();
 }
 
-fn window_count(cx: &mut gpui::VisualTestContext) -> usize {
-    cx.cx.update(|app| app.windows().len())
+fn window_count(cx: &mut VisualTestContext) -> usize {
+    cx.update_app(|app| app.windows().len())
 }
 
-fn dialog_open(root: &Root, cx: &mut gpui::VisualTestContext) -> bool {
+fn dialog_open(root: &Root, cx: &mut VisualTestContext) -> bool {
     cx.update(|_, app| popover_kind(root.read(app), app)) == Some(PopoverKind::CloseDeletesConfirm)
 }
 
-fn phase(cx: &mut gpui::VisualTestContext) -> Option<ClosePhase> {
-    cx.cx
-        .update(|app| close_deletes::record(app).map(|record| record.read(app).phase))
+fn phase(cx: &mut VisualTestContext) -> Option<ClosePhase> {
+    cx.update_app(|app| close_deletes::record(app).map(|record| record.read(app).phase))
 }
 
-fn action(cx: &mut gpui::VisualTestContext) -> Option<CloseDeletesAction> {
-    cx.cx
-        .update(|app| close_deletes::record(app).map(|record| record.read(app).action.clone()))
+fn action(cx: &mut VisualTestContext) -> Option<CloseDeletesAction> {
+    cx.update_app(|app| close_deletes::record(app).map(|record| record.read(app).action.clone()))
 }
 
 /// Each row as its operation label and path, with its status.
-fn rows(cx: &mut gpui::VisualTestContext) -> Vec<(String, DeleteStatus)> {
-    cx.cx.update(|app| {
+fn rows(cx: &mut VisualTestContext) -> Vec<(String, DeleteStatus)> {
+    cx.update_app(|app| {
         close_deletes::record(app)
             .map(|record| {
                 record
@@ -140,22 +137,21 @@ fn rows(cx: &mut gpui::VisualTestContext) -> Vec<(String, DeleteStatus)> {
     })
 }
 
-fn statuses(cx: &mut gpui::VisualTestContext) -> Vec<DeleteStatus> {
+fn statuses(cx: &mut VisualTestContext) -> Vec<DeleteStatus> {
     rows(cx).into_iter().map(|(_, status)| status).collect()
 }
 
-fn confirm_label(cx: &mut gpui::VisualTestContext) -> Option<&'static str> {
-    cx.cx
-        .update(|app| close_deletes::record(app).map(|record| record.read(app).confirm_label()))
+fn confirm_label(cx: &mut VisualTestContext) -> Option<&'static str> {
+    cx.update_app(|app| close_deletes::record(app).map(|record| record.read(app).confirm_label()))
 }
 
-fn drawn(cx: &mut gpui::VisualTestContext, selector: &'static str) -> bool {
+fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
     draw(cx);
     cx.debug_bounds(selector).is_some()
 }
 
 /// A click whose result may close the window: nothing is drawn after it.
-fn click_and_settle(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click_and_settle(cx: &mut VisualTestContext, selector: &'static str) {
     draw(cx);
     let center = cx
         .debug_bounds(selector)
@@ -360,11 +356,11 @@ fn a_second_quit_while_the_dialog_is_up_does_not_quit(cx: &mut gpui::TestAppCont
     assert!(dialog_open(&root, cx));
     assert_eq!(action(cx), Some(CloseDeletesAction::QuitApp));
     assert_eq!(confirm_label(cx), Some("Quit anyway"));
-    let first = cx.cx.update(|app| close_deletes::record(app).unwrap());
+    let first = cx.update_app(|app| close_deletes::record(app).unwrap());
 
     quit(cx);
     assert!(
-        cx.cx.update(|app| close_deletes::record(app)) == Some(first),
+        cx.update_app(|app| close_deletes::record(app)) == Some(first),
         "the same attempt keeps asking"
     );
 
@@ -374,8 +370,7 @@ fn a_second_quit_while_the_dialog_is_up_does_not_quit(cx: &mut gpui::TestAppCont
         cx,
         result(request.id, &[("/work/a.txt", ItemOutcome::Completed)]),
     );
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(6));
+    cx.advance_clock(std::time::Duration::from_secs(6));
     cx.run_until_parked();
     assert!(quit_is_pending(cx), "no quit without the button");
     assert!(dialog_open(&root, cx));
@@ -568,7 +563,7 @@ fn with_removals(mut state: AppState, records: Vec<WorktreeRemovalRecord>) -> Ar
 
 /// The window's store holds `state` and has no work left, and the window has
 /// read it.
-fn report(root: &Root, cx: &mut gpui::VisualTestContext, state: Arc<AppState>) {
+fn report(root: &Root, cx: &mut VisualTestContext, state: Arc<AppState>) {
     let store = cx.update(|_, app| root.read(app).store.clone());
     store.replace_snapshot_for_test(Arc::clone(&state));
     cx.update(|_, app| {
@@ -685,11 +680,11 @@ fn close_anyway_does_not_wait_for_a_worktree_removal(cx: &mut gpui::TestAppConte
     assert_eq!(window_count(cx), 0);
 }
 
-fn add_window(cx: &mut gpui::TestAppContext) -> (Root, gpui::VisualTestContext) {
+fn add_window(cx: &mut gpui::TestAppContext) -> (Root, VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let window = cx.add_window(|window, cx| GitCometView::new(store, events, None, window, cx));
     let root = window.root(cx).unwrap();
-    let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
     drain_store_worker(&root, &mut cx);
     (root, cx)
 }
@@ -706,7 +701,7 @@ fn a_replaced_close_cannot_resume_after_its_confirmation(cx: &mut gpui::TestAppC
         ),
     );
     close_window(cx);
-    let original = cx.cx.update(|app| {
+    let original = cx.update_app(|app| {
         let original = close_deletes::record(app).unwrap().entity_id();
         close_deletes::confirm(original, app);
         // A quit supersedes the approved window close before its deferred retry.
@@ -715,7 +710,7 @@ fn a_replaced_close_cannot_resume_after_its_confirmation(cx: &mut gpui::TestAppC
     });
     cx.run_until_parked();
     assert_eq!(action(cx), Some(CloseDeletesAction::QuitApp));
-    cx.cx.update(|app| close_deletes::confirm(original, app));
+    cx.update_app(|app| close_deletes::confirm(original, app));
     assert_eq!(phase(cx), Some(ClosePhase::Asking));
     assert_eq!(window_count(cx), 1);
 }
@@ -798,7 +793,7 @@ fn quitting_leaves_a_busy_store_to_publish_without_blocking_the_ui(cx: &mut gpui
     let store = cx.update(|_, app| root.read(app).store.clone());
     let held = store.hold_state_for_test();
     expect_restart_on_quit(cx);
-    cx.cx.update(crate::app::quit_app_or_warn);
+    cx.update_app(crate::app::quit_app_or_warn);
     assert!(
         store.try_snapshot().is_none(),
         "quit took a blocking snapshot"
@@ -888,7 +883,7 @@ fn closing_now_drops_queued_removals_if_the_other_window_has_gone(cx: &mut gpui:
         ),
     );
     close_window(cx);
-    let drops_queued = |cx: &mut gpui::VisualTestContext| {
+    let drops_queued = |cx: &mut VisualTestContext| {
         cx.update(|_, app| close_deletes::record(app).unwrap().read(app).ends_app)
     };
     assert!(!drops_queued(cx));
@@ -914,7 +909,7 @@ fn quit_still_lists_worktree_removals_after_their_window_closes(cx: &mut gpui::T
     let (store, _held_events) = AppStore::new_test(Arc::new(TestBackend));
     let window = cx.add_window(|window, cx| GitCometView::new(store, events, None, window, cx));
     let first = window.root(cx).unwrap();
-    let mut first_cx = gpui::VisualTestContext::from_window(window.into(), cx);
+    let mut first_cx = VisualTestContext::from_window(window.into(), cx);
     let (second, mut second_cx) = add_window(cx);
     let store = first_cx.update(|_, app| Arc::downgrade(&first.read(app).store));
     report(
@@ -1046,9 +1041,8 @@ fn deleting_a_workspace_during_a_delete_asks_first(cx: &mut gpui::TestAppContext
     let window_id = cx.update(|window, _| window.window_handle().window_id());
     let request = hold(&root, cx, trash(&["/work/a.txt"]));
 
-    let delete_workspace = |cx: &mut gpui::VisualTestContext| {
-        cx.cx
-            .update(|app| crate::app::delete_workspace(app, workspace_id));
+    let delete_workspace = |cx: &mut VisualTestContext| {
+        cx.update_app(|app| crate::app::delete_workspace(app, workspace_id));
         cx.run_until_parked();
         draw(cx);
     };
@@ -1064,8 +1058,7 @@ fn deleting_a_workspace_during_a_delete_asks_first(cx: &mut gpui::TestAppContext
     );
     assert_eq!(confirm_label(cx), Some("Delete anyway"));
     assert!(
-        cx.cx
-            .update(|app| crate::workspaces::workspace(app, workspace_id))
+        cx.update_app(|app| crate::workspaces::workspace(app, workspace_id))
             .is_some(),
         "nothing is deleted before the answer"
     );
@@ -1079,8 +1072,7 @@ fn deleting_a_workspace_during_a_delete_asks_first(cx: &mut gpui::TestAppContext
     click(cx, "close_deletes_confirm");
 
     assert!(
-        cx.cx
-            .update(|app| crate::workspaces::workspace(app, workspace_id))
+        cx.update_app(|app| crate::workspaces::workspace(app, workspace_id))
             .is_none()
     );
     assert_eq!(window_count(cx), 1, "the last window returns to Home");
@@ -1124,7 +1116,7 @@ fn quitting_again_after_a_later_guard_was_cancelled_asks_again(cx: &mut gpui::Te
     assert_eq!(phase(cx), Some(ClosePhase::Asking));
 }
 
-fn bounds(cx: &mut gpui::VisualTestContext, selector: &'static str) -> gpui::Bounds<gpui::Pixels> {
+fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<gpui::Pixels> {
     draw(cx);
     cx.debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} must be drawn"))
@@ -1259,15 +1251,14 @@ fn the_longest_bodies_fit_the_two_lines_the_dialog_keeps(cx: &mut gpui::TestAppC
                 .to_vec(),
         )
     };
-    let body = |cx: &mut gpui::VisualTestContext| {
-        cx.cx
-            .update(|app| close_deletes::record(app).unwrap().read(app).body())
+    let body = |cx: &mut VisualTestContext| {
+        cx.update_app(|app| close_deletes::record(app).unwrap().read(app).body())
     };
 
     // Whether closing the only window ends the app differs by platform; the
     // wording for a close that does is the longest, so it is set here.
-    let ends_the_app = |cx: &mut gpui::VisualTestContext| {
-        cx.cx.update(|app| {
+    let ends_the_app = |cx: &mut VisualTestContext| {
+        cx.update_app(|app| {
             close_deletes::record(app)
                 .unwrap()
                 .update(app, |record, cx| {
@@ -1357,7 +1348,7 @@ fn the_buttons_stay_put_as_the_body_changes(cx: &mut gpui::TestAppContext) {
             vec![removal(id, "/work/wt", WorktreeRemovalStatus::Running)],
         )
     };
-    let body_lines = |cx: &mut gpui::VisualTestContext| {
+    let body_lines = |cx: &mut VisualTestContext| {
         let body = bounds(cx, "confirm_dialog_body").size.height;
         let row = bounds(cx, "close_deletes_row_0_running").size.height;
         (body / row).round()
@@ -1369,8 +1360,7 @@ fn the_buttons_stay_put_as_the_body_changes(cx: &mut gpui::TestAppContext) {
     close_window(cx);
     let asking = bounds(cx, "close_deletes_anyway").top();
     assert_eq!(
-        cx.cx
-            .update(|app| close_deletes::record(app).unwrap().read(app).body()),
+        cx.update_app(|app| close_deletes::record(app).unwrap().read(app).body()),
         "Closing the window stops the file delete that is still running. \
          The worktree removal cannot be stopped."
     );
@@ -1394,8 +1384,7 @@ fn the_buttons_stay_put_as_the_body_changes(cx: &mut gpui::TestAppContext) {
         ),
     );
     assert_eq!(
-        cx.cx
-            .update(|app| close_deletes::record(app).unwrap().read(app).body()),
+        cx.update_app(|app| close_deletes::record(app).unwrap().read(app).body()),
         "1 delete failed."
     );
     assert_eq!(bounds(cx, "close_deletes_confirm").top(), asking);

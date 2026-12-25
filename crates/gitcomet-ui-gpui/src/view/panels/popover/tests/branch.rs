@@ -7,13 +7,14 @@ use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::{CommandOutput, MergeOptions, PullMode};
 use gitcomet_state::model::Loadable;
 use gitcomet_state::msg::{Msg, StoreEvent};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use rustc_hash::FxHashMap;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub(super) fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+pub(super) fn click_debug_selector(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector} in debug bounds"))
@@ -741,7 +742,7 @@ pub(super) fn wait_until(description: &str, mut ready: impl FnMut() -> bool) {
 fn wait_for_force_delete_offer(
     store: &AppStore,
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     name: &str,
 ) -> gitcomet_state::model::ForceDeleteBranchPrompt {
     wait_until("the force-delete offer", || {
@@ -760,7 +761,7 @@ fn wait_for_force_delete_offer(
 /// Shows the store's state in the view and returns the offers drawn as toasts.
 fn sync_force_delete_offers(
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Vec<gitcomet_state::model::ForceDeleteBranchPrompt> {
     use crate::view::toast_host::PromptToast;
     crate::view::test_support::redraw_from_store(view, cx);
@@ -784,7 +785,7 @@ fn sync_force_delete_offers(
 }
 
 fn click_force_delete_button(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     button: &str,
     offer: &gitcomet_state::model::ForceDeleteBranchPrompt,
 ) {
@@ -808,8 +809,8 @@ fn unmerged_branch_offers_force_delete(cx: &mut gpui::TestAppContext) {
     repo.add_unmerged_branch("feature");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -881,8 +882,8 @@ fn two_refused_branches_each_keep_a_toast_that_acts_on_its_own_branch(
     repo.add_unmerged_branch("two");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -925,7 +926,7 @@ fn two_refused_branches_each_keep_a_toast_that_acts_on_its_own_branch(
 fn wait_for_branch_exists_prompt(
     store: &AppStore,
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) {
     wait_until("shared branch-exists prompt state", || {
         store.snapshot().branch_exists_prompt.is_some()
@@ -985,7 +986,7 @@ fn open_checkout_remote_collision_prompt(
     cx: &mut gpui::TestAppContext,
 ) -> (
     gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
     Arc<TrackingRepo>,
     AppStore,
 ) {
@@ -1006,8 +1007,8 @@ fn open_checkout_remote_collision_prompt(
     });
 
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
@@ -1123,8 +1124,8 @@ fn create_branch_popover_escape_cancels(cx: &mut gpui::TestAppContext) {
     let (store, events, repo, _workdir) = create_tracking_store("create-branch-escape");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
@@ -1256,8 +1257,8 @@ fn create_branch_source_picker_preserves_focus_and_selects_on_completed_click(
     let (store, events, _repo, _workdir) = create_tracking_store("create-branch-source-click");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -1368,8 +1369,8 @@ fn create_branch_source_picker_enter_selects_and_focuses_name(cx: &mut gpui::Tes
     let (store, events, _repo, _workdir) = create_tracking_store("create-branch-source-enter");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
@@ -1429,8 +1430,8 @@ fn worktree_ref_picker_click_selects_and_focuses_add(cx: &mut gpui::TestAppConte
     let (store, events, _repo, _workdir) = create_tracking_store("worktree-ref-click");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -1495,8 +1496,8 @@ fn worktree_ref_picker_enter_selects_and_focuses_add(cx: &mut gpui::TestAppConte
     let (store, events, _repo, _workdir) = create_tracking_store("worktree-ref-enter");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
@@ -1613,8 +1614,8 @@ fn create_branch_popover_renders_shortcut_hints_and_separators(cx: &mut gpui::Te
     let (store, events, _repo, _workdir) = create_tracking_store("create-branch-shortcuts");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -1655,8 +1656,8 @@ fn create_branch_popover_renders_shortcut_hints_and_separators(cx: &mut gpui::Te
 fn create_branch_from_ref_popover_tabs_to_checkout_and_wraps(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
@@ -1769,8 +1770,8 @@ fn create_branch_popover_enter_creates_and_closes(cx: &mut gpui::TestAppContext)
     let (store, events, repo, _workdir) = create_tracking_store("create-branch-enter");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         app.bind_keys([gpui::KeyBinding::new(
@@ -1846,7 +1847,7 @@ fn create_branch_popover_enter_creates_and_closes(cx: &mut gpui::TestAppContext)
 }
 
 fn open_create_branch_prompt_for_enter_test(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     repo_id: RepoId,
 ) {
@@ -1900,8 +1901,8 @@ fn create_branch_popover_existing_name_offers_overwrite_and_checkout(
             .is_some_and(|r| matches!(r.branches, Loadable::Ready(_)))
     });
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_create_branch_prompt_for_enter_test(cx, &view, repo_id);
 
@@ -1978,8 +1979,8 @@ fn create_branch_popover_existing_name_can_checkout_existing_branch(cx: &mut gpu
             .is_some_and(|r| matches!(r.branches, Loadable::Ready(_)))
     });
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_create_branch_prompt_for_enter_test(cx, &view, repo_id);
 
@@ -2014,8 +2015,8 @@ fn replacing_branch_exists_prompt_cancels_it_and_allows_the_same_collision_to_re
     let (store, events, repo, _workdir) = create_tracking_store("branch-exists-replaced");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     open_create_branch_prompt_for_enter_test(cx, &view, repo_id);
     cx.update(|_window, app| {
@@ -2085,8 +2086,8 @@ fn branch_exists_prompt_owns_focus_tabs_within_actions_and_escape_cancels(
     let (store, events, repo, _workdir) = create_tracking_store("branch-exists-keyboard");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
@@ -2172,8 +2173,8 @@ fn branch_picker_create_collision_reaches_shared_prompt(cx: &mut gpui::TestAppCo
     let (store, events, repo, _workdir) = create_tracking_store("branch-picker-collision");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -2212,8 +2213,8 @@ fn create_branch_popover_enter_with_empty_input_does_not_close_or_create(
     let (store, events, repo, _workdir) = create_tracking_store("create-branch-empty-enter");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         app.bind_keys([gpui::KeyBinding::new(
@@ -2291,8 +2292,8 @@ fn create_branch_popover_enter_with_a_bare_group_prefix_does_not_close_or_create
     let (store, events, repo, _workdir) = create_tracking_store("create-branch-prefix-enter");
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     cx.update(|window, app| {
         app.bind_keys([gpui::KeyBinding::new(
@@ -2367,6 +2368,7 @@ mod checkout_picker {
     use crate::view::test_support::{push_test_state, redraw};
     use gitcomet_core::domain::{RefMetadata, RemoteBranch};
     use gitcomet_state::model::{RepoId, RepoState};
+    use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
     fn commit_id(hex: &str) -> CommitId {
         CommitId(Arc::from(hex))
@@ -2426,9 +2428,9 @@ mod checkout_picker {
         cx: &mut gpui::TestAppContext,
         repo: RepoState,
         repo_id: RepoId,
-    ) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+    ) -> (gpui::Entity<GitCometView>, &mut VisualTestContext) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
+        let (view, cx) = cx.open_view(|window, cx| {
             window.activate_window();
             GitCometView::new(store, events, None, window, cx)
         });
@@ -2838,7 +2840,7 @@ mod checkout_picker {
         let repo_id = RepoId(1);
         let (view, cx) = open_checkout_picker(cx, repo_with_many_branches(repo_id, 5), repo_id);
         redraw(cx);
-        let selected = |cx: &mut gpui::VisualTestContext| {
+        let selected = |cx: &mut VisualTestContext| {
             cx.update(|window, app| {
                 let host = view.read(app).popover_host.read(app);
                 let input = host
@@ -2966,9 +2968,8 @@ mod checkout_picker {
         let (store, events, _repo, _workdir) = create_tracking_store("branch-picker-ref-metadata");
         let repo_id = store.snapshot().active_repo.expect("expected active repo");
         let store_for_view = store.clone();
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            GitCometView::new(store_for_view, events, None, window, cx)
-        });
+        let (view, cx) =
+            cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
         cx.update(|window, app| {
             crate::app::bind_text_input_keys_for_test(app);
@@ -3143,7 +3144,7 @@ mod checkout_picker {
         redraw(cx);
         simulate_key_press(cx, "down");
         redraw(cx);
-        let selected = |cx: &mut gpui::VisualTestContext| {
+        let selected = |cx: &mut VisualTestContext| {
             cx.update(|_, app| {
                 let host = view.read(app).popover_host.read(app);
                 let rows = branch_picker::ref_rows_cached(
@@ -3159,7 +3160,7 @@ mod checkout_picker {
             })
         };
         assert_eq!(selected(cx).as_deref(), Some("feat/badges"));
-        let refresh = |cx: &mut gpui::VisualTestContext, repo| {
+        let refresh = |cx: &mut VisualTestContext, repo| {
             cx.update(|_, app| {
                 view.update(app, |view, cx| {
                     push_test_state(view, app_state_with_repo(repo, repo_id), cx);
@@ -3418,8 +3419,7 @@ mod checkout_picker {
         redraw(cx);
         cx.simulate_keystrokes("down");
         cx.run_until_parked();
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(350));
+        cx.advance_clock(std::time::Duration::from_millis(350));
         redraw(cx);
         assert!(cx.debug_bounds("context_submenu_1").is_none());
 
@@ -4523,7 +4523,7 @@ fn open_rename_collision_prompt<'cx>(
     worktrees: Vec<gitcomet_core::domain::Worktree>,
 ) -> (
     gpui::Entity<GitCometView>,
-    &'cx mut gpui::VisualTestContext,
+    &'cx mut VisualTestContext,
     Arc<TrackingRepo>,
     AppStore,
 ) {
@@ -4552,8 +4552,8 @@ fn open_rename_collision_prompt<'cx>(
     });
 
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     let old_name = old_name.to_string();
     cx.update(|window, app| {

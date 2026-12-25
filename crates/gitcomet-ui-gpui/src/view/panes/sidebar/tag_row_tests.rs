@@ -1,6 +1,7 @@
 use super::*;
 use crate::view::test_support::{self, TestBackend};
 use gitcomet_core::domain::{HistoryFocus, HistoryFocusSet, Tag};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 fn tag_fixture() -> Arc<AppState> {
     tag_fixture_with_focus(HistoryFocusSet::default())
@@ -24,7 +25,7 @@ fn tag_row_center(
 ) -> (
     gpui::Entity<GitCometView>,
     AppStore,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
     gpui::Point<Pixels>,
 ) {
     let (view, store, cx, _, center) = render_tag_row(cx, tag_fixture());
@@ -39,14 +40,14 @@ fn render_tag_row(
 ) -> (
     gpui::Entity<GitCometView>,
     AppStore,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
     usize,
     gpui::Point<Pixels>,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.replace_snapshot_for_test(state.clone());
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             test_support::push_test_state(view, state.clone(), cx);

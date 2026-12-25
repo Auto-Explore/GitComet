@@ -1,11 +1,12 @@
 use super::*;
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::process::background_command as no_window_command;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use std::time::{Duration, Instant};
 
 const SESSION_FILE_ENV: &str = "GITCOMET_SESSION_FILE";
 
-fn wait_until(cx: &mut gpui::VisualTestContext, description: &str, ready: impl Fn() -> bool) {
+fn wait_until(cx: &mut VisualTestContext, description: &str, ready: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         cx.update(|window, app| {
@@ -328,7 +329,7 @@ fn repository_switcher_shortcut_toggles_the_picker_closed(cx: &mut gpui::TestApp
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
-    let toggle = |cx: &mut gpui::VisualTestContext| {
+    let toggle = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
                 this.toggle_repository_switcher(window, cx);
@@ -336,7 +337,7 @@ fn repository_switcher_shortcut_toggles_the_picker_closed(cx: &mut gpui::TestApp
             let _ = window.draw(app);
         });
     };
-    let is_open = |cx: &mut gpui::VisualTestContext| {
+    let is_open = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| crate::view::test_support::popover_is_open(view.read(app), app))
     };
 
@@ -361,8 +362,8 @@ fn repository_switcher_anchors_to_the_toggle_but_the_palette_centres(
 ) {
     let (store, events, _repo, _workdir) = super::branch::create_tracking_store("switcher-anchor");
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) =
+        cx.open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
 
     // Draw once so the titlebar chevron reports painted bounds.
     cx.update(|window, app| {

@@ -1,7 +1,8 @@
 use super::*;
 use crate::view::GitCometView;
 use crate::view::test_support::{diff_renderer, marker_tick_centers};
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, point};
 
 const BASE: &str = "conflict_base_scrollbar";
 const LOCAL: &str = "conflict_ours_scrollbar";
@@ -19,8 +20,7 @@ fn sparse_merge(
 ) {
     use std::fmt::Write;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = cx.open_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let dir = tempfile::tempdir().unwrap();
     let path = std::path::Path::new("source.txt");
     let (mut base, mut local, mut remote, mut current) =
@@ -258,9 +258,8 @@ fn merge_maps_follow_two_and_three_way_scrollbars_and_release_their_gutters(
     let moved = read_conflict_scroll_snapshot(cx, &view);
     assert!(moved.base < px(0.), "{moved:?}");
     assert_eq!((moved.base, moved.base), (moved.ours, moved.theirs));
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(32));
-    cx.update(|window, app| window.simulate_next_frame(app));
+    cx.advance_clock(std::time::Duration::from_millis(32));
+    cx.update(|window, app| window.run_next_frame_callbacks(app));
     cx.run_until_parked();
     let held = read_conflict_scroll_snapshot(cx, &view);
     assert!(held.base < moved.base);
@@ -376,8 +375,7 @@ fn resolving_and_folding_changes_refreshes_the_map_and_cancels_stale_clicks(
 #[gpui::test]
 fn read_only_conflict_comparisons_use_the_split_row_projection(cx: &mut TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = cx.open_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let repo_id = gitcomet_state::model::RepoId(202);
     let fixture = SyntheticLargeConflictFixture::new("compare_markers", "compare.txt", 1000, 12);
     fixture.write();

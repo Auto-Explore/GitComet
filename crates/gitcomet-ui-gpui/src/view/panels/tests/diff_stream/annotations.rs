@@ -2,13 +2,14 @@ use super::previews::load_section;
 use super::*;
 use gitcomet_core::domain::{BlameSource, DiffPreviewTextSide, FileDiffText};
 use gitcomet_core::services::BlameLine;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 fn long_file(
     cx: &mut gpui::TestAppContext,
     side: Option<DiffPreviewTextSide>,
     layout: DiffViewMode,
     blame: bool,
-) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let path = "workspace.js";
@@ -91,13 +92,16 @@ fn whole_file_changes_mark_the_gutter_and_leave_the_body_neutral(cx: &mut gpui::
             let scale = window.scale_factor();
             let at = stream.center().y;
             assert!(
-                window.painted_quads().iter().any(|quad| {
-                    quad.background == color.into()
-                        && quad.bounds.size.width.0 <= 4.0 * scale
-                        && (quad.bounds.left().0 - f32::from(stream.left()) * scale).abs() <= 2.0
-                        && quad.bounds.top().0 <= f32::from(at) * scale
-                        && quad.bounds.bottom().0 >= f32::from(at) * scale
-                }),
+                gitcomet_ui_kit::test_support::painted_quads(window)
+                    .iter()
+                    .any(|quad| {
+                        quad.background == color.into()
+                            && quad.bounds.size.width.0 <= 4.0 * scale
+                            && (quad.bounds.left().0 - f32::from(stream.left()) * scale).abs()
+                                <= 2.0
+                            && quad.bounds.top().0 <= f32::from(at) * scale
+                            && quad.bounds.bottom().0 >= f32::from(at) * scale
+                    }),
                 "{side:?} gutter"
             );
         });
@@ -158,8 +162,7 @@ fn only_the_hovered_files_grip_lights_up_in_its_visible_middle(cx: &mut gpui::Te
         let _ = window.draw(app);
         let color = components::resize_grip_hover_tint(renderers_of(&view, app)[0].read(app).theme);
         let scale = window.scale_factor();
-        let grips: Vec<_> = window
-            .painted_quads()
+        let grips: Vec<_> = gitcomet_ui_kit::test_support::painted_quads(window)
             .iter()
             .filter(|quad| {
                 quad.background == color.into()
@@ -178,7 +181,7 @@ fn a_narrow_split_keeps_the_blame_grip_inside_the_left_column(cx: &mut gpui::Tes
     let (view, cx) = long_file(cx, None, DiffViewMode::Split, true);
     scroll_stream_to(cx, &view, px(2300.0));
     let renderer = cx.update(|_, app| renderers_of(&view, app)[0].clone());
-    let resize_split = |cx: &mut gpui::VisualTestContext, ratio| {
+    let resize_split = |cx: &mut VisualTestContext, ratio| {
         cx.update(|_, app| {
             renderer.update(app, |pane, cx| {
                 pane.diff_split_ratio = ratio;

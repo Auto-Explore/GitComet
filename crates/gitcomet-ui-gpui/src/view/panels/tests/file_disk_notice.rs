@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::view::panes::diff::DiskSurface;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 /// A repo showing `file_rel` from the working tree as a full-content view:
 /// the editor when `edit`, the read-only preview otherwise.
@@ -44,7 +45,7 @@ impl Harness {
         repo_id: u64,
         contents: &str,
         edit: bool,
-    ) -> (Self, &'a mut gpui::VisualTestContext) {
+    ) -> (Self, &'a mut VisualTestContext) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
         let repo_id = gitcomet_state::model::RepoId(repo_id);
@@ -91,7 +92,7 @@ impl Harness {
     /// Publish a snapshot whose revisions moved, the way the reducer moves
     /// them for a watcher flush (`worktree`) or a finished command (`local`),
     /// and let the check land.
-    fn bump(&self, cx: &mut gpui::VisualTestContext, worktree: u64, local: u64) {
+    fn bump(&self, cx: &mut VisualTestContext, worktree: u64, local: u64) {
         self.revs.set((worktree, local));
         let next = self.current();
         cx.update(|_window, app| {
@@ -103,7 +104,7 @@ impl Harness {
 
     /// Publish the same repo with the editor switched on or off, revisions
     /// untouched: the Edit toggle, as far as the pane can tell.
-    fn show(&self, cx: &mut gpui::VisualTestContext, edit: bool) {
+    fn show(&self, cx: &mut VisualTestContext, edit: bool) {
         self.edit.set(edit);
         let next = self.current();
         cx.update(|_window, app| {
@@ -122,7 +123,7 @@ impl Harness {
     }
 
     /// Publish `state` as is and let whatever it triggers land.
-    fn push(&self, cx: &mut gpui::VisualTestContext, state: AppState) {
+    fn push(&self, cx: &mut VisualTestContext, state: AppState) {
         cx.update(|_window, app| {
             self.view
                 .update(app, |this, cx| push_test_state(this, Arc::new(state), cx));
@@ -130,13 +131,13 @@ impl Harness {
         cx.run_until_parked();
     }
 
-    fn preview_text(&self, cx: &mut gpui::VisualTestContext) -> String {
+    fn preview_text(&self, cx: &mut VisualTestContext) -> String {
         self.with_pane(cx, |pane, _| pane.worktree_preview_text.to_string())
     }
 
     fn with_pane<R>(
         &self,
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         f: impl FnOnce(&DiffRenderer, &gpui::App) -> R,
     ) -> R {
         cx.update(|_window, app| {
@@ -147,7 +148,7 @@ impl Harness {
 
     fn update_pane(
         &self,
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         f: impl FnOnce(&mut DiffRenderer, &mut gpui::Context<DiffRenderer>),
     ) {
         cx.update(|_window, app| {
@@ -158,13 +159,13 @@ impl Harness {
         cx.run_until_parked();
     }
 
-    fn editor_text(&self, cx: &mut gpui::VisualTestContext) -> String {
+    fn editor_text(&self, cx: &mut VisualTestContext) -> String {
         self.with_pane(cx, |pane, app| {
             pane.file_editor_input.read(app).text().to_string()
         })
     }
 
-    fn notice(&self, cx: &mut gpui::VisualTestContext) -> Option<(DiskSurface, bool, bool)> {
+    fn notice(&self, cx: &mut VisualTestContext) -> Option<(DiskSurface, bool, bool)> {
         self.with_pane(cx, |pane, _| {
             pane.file_disk_notice
                 .as_ref()
@@ -172,12 +173,12 @@ impl Harness {
         })
     }
 
-    fn finish_saves(&self, cx: &mut gpui::VisualTestContext) {
+    fn finish_saves(&self, cx: &mut VisualTestContext) {
         finish_editor_saves(&self.view, cx);
         cx.run_until_parked();
     }
 
-    fn editor_error(&self, cx: &mut gpui::VisualTestContext) -> Option<String> {
+    fn editor_error(&self, cx: &mut VisualTestContext) -> Option<String> {
         self.with_pane(cx, |pane, _| {
             pane.file_editor_error().as_ref().map(|e| e.to_string())
         })

@@ -480,7 +480,7 @@ mod tests {
         let unloaded = appearance(SubmoduleStatus::NotInitialized);
         assert_eq!(ready.glyph, "icons/submodule.svg");
         assert_eq!(unloaded.glyph, ready.glyph);
-        assert!(unloaded.icon_color.alpha < ready.icon_color.alpha);
+        assert!(unloaded.icon_color.a < ready.icon_color.a);
         assert_eq!(
             appearance(SubmoduleStatus::MergeConflict).glyph,
             "icons/warning.svg"

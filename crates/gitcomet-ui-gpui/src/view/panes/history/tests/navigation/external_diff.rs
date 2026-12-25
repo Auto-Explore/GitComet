@@ -2,19 +2,17 @@
 
 use super::*;
 use crate::view::panes::main::MainPaneContent;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 mod keys;
 
-fn windows(cx: &mut gpui::VisualTestContext) -> Vec<gpui::AnyWindowHandle> {
-    cx.cx.update(|app| app.windows())
+fn windows(cx: &mut VisualTestContext) -> Vec<gpui::AnyWindowHandle> {
+    cx.update_app(|app| app.windows())
 }
 
 /// The window's own context, drawn.
-fn drawn(
-    window: gpui::AnyWindowHandle,
-    cx: &mut gpui::VisualTestContext,
-) -> gpui::VisualTestContext {
-    let mut external = gpui::VisualTestContext::from_window(window, cx);
+fn drawn(window: gpui::AnyWindowHandle, cx: &mut VisualTestContext) -> VisualTestContext {
+    let mut external = VisualTestContext::from_window(window, cx);
     for _ in 0..2 {
         external.update(|window, app| {
             let _ = window.draw(app);
@@ -26,8 +24,8 @@ fn drawn(
 
 fn open_panel_position(
     handle: gpui::AnyWindowHandle,
-    cx: &mut gpui::VisualTestContext,
-) -> gpui::VisualTestContext {
+    cx: &mut VisualTestContext,
+) -> VisualTestContext {
     let mut external = drawn(handle, cx);
     for selector in ["diff_action_menu", "context_menu_panel_position"] {
         let button = external.debug_bounds(selector).unwrap().center();
@@ -38,7 +36,7 @@ fn open_panel_position(
 }
 
 impl NavigationFixture {
-    fn external_window(&self, cx: &mut gpui::VisualTestContext) -> Option<gpui::AnyWindowHandle> {
+    fn external_window(&self, cx: &mut VisualTestContext) -> Option<gpui::AnyWindowHandle> {
         sync_view_with_store(cx, &self.root);
         cx.update(|_, app| {
             self.root
@@ -50,26 +48,22 @@ impl NavigationFixture {
     }
 
     /// Commit `index`'s diff, opened with the External window placement.
-    fn open_external(
-        &self,
-        cx: &mut gpui::VisualTestContext,
-        index: usize,
-    ) -> gpui::AnyWindowHandle {
+    fn open_external(&self, cx: &mut VisualTestContext, index: usize) -> gpui::AnyWindowHandle {
         self.place_diff(cx, DiffPlacement::ExternalWindow);
         self.select_diff(cx, index);
         self.external_window(cx).expect("the diff's window opens")
     }
 
-    fn wait_for_closed_diff(&self, cx: &mut gpui::VisualTestContext, what: &str) {
+    fn wait_for_closed_diff(&self, cx: &mut VisualTestContext, what: &str) {
         wait_for_store(cx, &self.root, what, || self.shown_diff().is_none());
         assert_eq!(self.external_window(cx), None, "{what}: the window closed");
     }
 
-    fn placement(&self, cx: &mut gpui::VisualTestContext) -> DiffPlacement {
+    fn placement(&self, cx: &mut VisualTestContext) -> DiffPlacement {
         cx.update(|_, app| self.root.read(app).main_pane.read(app).diff_placement(app))
     }
 
-    fn diff_width(&self, cx: &mut gpui::VisualTestContext) -> Pixels {
+    fn diff_width(&self, cx: &mut VisualTestContext) -> Pixels {
         cx.update(|_, app| self.diff.read(app).main_pane_content_width())
     }
 }
@@ -134,7 +128,7 @@ fn canvas_tooltips_follow_the_diff_to_its_window_and_back(cx: &mut gpui::TestApp
     let (fixture, cx) = mount_navigation(cx, false, 6);
     let handle = fixture.open_external(cx, 0);
     let mut external = drawn(handle, cx);
-    let hover = |window: &mut gpui::VisualTestContext, row| {
+    let hover = |window: &mut VisualTestContext, row| {
         window.simulate_mouse_move(
             gpui::point(px(100.0), px(100.0)),
             None,
@@ -237,8 +231,7 @@ fn reopening_the_diff_restores_its_frame(cx: &mut gpui::TestAppContext) {
         gpui::point(px(65.0), px(42.0)),
         gpui::size(px(740.0), px(420.0)),
     );
-    external.cx.test_window(first).simulate_move(frame.origin);
-    external.simulate_resize(frame.size);
+    external.update(|window, _| window.set_bounds(frame, None));
     external.run_until_parked();
     external.update(|window, _| window.remove_window());
     fixture.wait_for_closed_diff(cx, "closing the moved diff");
@@ -251,10 +244,8 @@ fn reopening_the_diff_restores_its_frame(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_first_window_opens_over_the_main_window(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
-    let main = cx.update(|window, _| window.window_handle());
-    let place_main = |cx: &mut gpui::VisualTestContext, frame: Bounds<Pixels>| {
-        cx.cx.test_window(main).simulate_move(frame.origin);
-        cx.simulate_resize(frame.size);
+    let place_main = |cx: &mut VisualTestContext, frame: Bounds<Pixels>| {
+        cx.update(|window, _| window.set_bounds(frame, None));
         cx.run_until_parked();
         cx.update(|window, _| window.bounds())
     };
@@ -399,7 +390,7 @@ fn a_repository_without_a_diff_closes_the_window(cx: &mut gpui::TestAppContext) 
     let (fixture, cx) = mount_navigation(cx, false, 6);
     fixture.open_external(cx, 0);
 
-    let activate = |cx: &mut gpui::VisualTestContext, repo: RepoId| {
+    let activate = |cx: &mut VisualTestContext, repo: RepoId| {
         let mut state = (*fixture.store.snapshot()).clone();
         if state.repos.len() == 1 {
             let mut second = state.repos[0].clone();
@@ -445,7 +436,7 @@ fn the_window_closes_with_the_main_window(cx: &mut gpui::TestAppContext) {
 fn a_window_gate_closes_the_window_until_it_lifts(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
     fixture.open_external(cx, 0);
-    let block = |cx: &mut gpui::VisualTestContext, blocked: bool| {
+    let block = |cx: &mut VisualTestContext, blocked: bool| {
         cx.update(|_, app| {
             let main = fixture.root.read(app).main_pane.clone();
             main.update(app, |main, cx| main.set_external_diff_blocked(blocked, cx));
@@ -463,9 +454,8 @@ fn a_window_gate_closes_the_window_until_it_lifts(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn the_diff_takes_its_own_content_width(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
-    let history_width = |cx: &mut gpui::VisualTestContext| {
-        fixture.drawn(cx, "history_row_0").map(|row| row.size.width)
-    };
+    let history_width =
+        |cx: &mut VisualTestContext| fixture.drawn(cx, "history_row_0").map(|row| row.size.width);
     let in_main = history_width(cx);
     let window = fixture.open_external(cx, 0);
     let mut external = drawn(window, cx);
@@ -514,7 +504,7 @@ fn the_diff_takes_its_own_content_width(cx: &mut gpui::TestAppContext) {
 fn a_diff_key_in_the_main_window_leaves_the_external_diff_alone(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
     let key = gpui::Keystroke::parse("escape").expect("keystroke");
-    let pressed_outside = |cx: &mut gpui::VisualTestContext| {
+    let pressed_outside = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             fixture.diff.update(app, |diff, cx| {
                 diff.handle_diff_shortcut_from_outside(&key, window, cx)
@@ -596,7 +586,7 @@ fn file_history_from_the_external_diff_menu_opens_in_the_main_window(
     });
     let mut external = drawn(handle, cx);
     external.update(|window, _| window.activate_window());
-    assert_eq!(cx.cx.update(|app| app.active_window()), Some(handle));
+    assert_eq!(cx.update_app(|app| app.active_window()), Some(handle));
     let item = external
         .debug_bounds("context_menu_file_history")
         .expect("File history entry");
@@ -618,7 +608,7 @@ fn file_history_from_the_external_diff_menu_opens_in_the_main_window(
     });
     assert_eq!(target, Some((RepoId(1), PathBuf::from("a.rs"))));
     assert_eq!(
-        cx.cx.update(|app| app.active_window()),
+        cx.update_app(|app| app.active_window()),
         Some(cx.update(|window, _| window.window_handle())),
         "the main window comes forward"
     );

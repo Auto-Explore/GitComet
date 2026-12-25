@@ -1,5 +1,6 @@
 use super::*;
 use gitcomet_extension_api::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -75,7 +76,7 @@ fn contributed_rows_draw_one_line_and_run_their_click_actions(cx: &mut gpui::Tes
         )
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|w, cx| GitCometView::new(store, events, None, w, cx));
+    let (view, cx) = cx.open_view(|w, cx| GitCometView::new(store, events, None, w, cx));
     let mut repo = RepoState::new_opening(
         RepoId(1),
         RepoSpec {
@@ -163,7 +164,7 @@ fn contributed_rows_draw_one_line_and_run_their_click_actions(cx: &mut gpui::Tes
     // A double click is a click, then a second press with a click count of
     // two: the first runs the action, the second the secondary one, and a
     // third press runs neither.
-    let press = |cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels>, count: usize| {
+    let press = |cx: &mut VisualTestContext, at: gpui::Point<Pixels>, count: usize| {
         cx.simulate_event(MouseDownEvent {
             position: at,
             button: MouseButton::Left,
@@ -245,12 +246,12 @@ fn open_decorated(
     extensions: Vec<Box<dyn Extension>>,
 ) -> (
     gpui::Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
     gpui::Entity<crate::view::panes::SidebarPaneView>,
 ) {
     cx.update(|cx| super::super::extension_host::install(Registry::build(extensions).unwrap(), cx));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|w, cx| GitCometView::new(store, events, None, w, cx));
+    let (view, cx) = cx.open_view(|w, cx| GitCometView::new(store, events, None, w, cx));
     let mut repo = RepoState::new_opening(
         RepoId(1),
         RepoSpec {
@@ -635,7 +636,7 @@ fn row_buttons_menus_and_decorator_menus_reach_their_rows(cx: &mut gpui::TestApp
         "the button's click is its own"
     );
 
-    let right_click = |cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels>| {
+    let right_click = |cx: &mut VisualTestContext, at: gpui::Point<Pixels>| {
         cx.update(|_, app| {
             let host = view.read(app).popover_host.clone();
             host.update(app, |host, cx| host.close_popover(cx));
@@ -743,7 +744,7 @@ fn a_contributed_section_opens_from_its_icon_in_the_collapsed_rail(cx: &mut gpui
         )
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|w, cx| GitCometView::new(store, events, None, w, cx));
+    let (view, cx) = cx.open_view(|w, cx| GitCometView::new(store, events, None, w, cx));
     let mut repo = RepoState::new_opening(
         RepoId(1),
         RepoSpec {
@@ -949,7 +950,7 @@ fn a_contributed_rows_time_gives_way_to_its_menu_button_on_hover(cx: &mut gpui::
     );
 
     let modifiers = gpui::Modifiers::default();
-    let press = |cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels>| {
+    let press = |cx: &mut VisualTestContext, at: gpui::Point<Pixels>| {
         cx.simulate_mouse_down(at, MouseButton::Left, modifiers);
         cx.simulate_mouse_up(at, MouseButton::Left, modifiers);
         cx.run_until_parked();

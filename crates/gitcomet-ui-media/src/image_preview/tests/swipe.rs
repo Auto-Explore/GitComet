@@ -6,6 +6,7 @@ use crate::image_preview::{
     overlay_viewport,
 };
 use gitcomet_ui_kit::test_support::redraw;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use gitcomet_ui_kit::theme::AppTheme;
 use gpui::prelude::*;
 use gpui::{Entity, Modifiers, MouseButton, Window, div, point, px};
@@ -203,7 +204,7 @@ fn swipe_window(
     cx: &mut gpui::TestAppContext,
     sides: usize,
     allow: bool,
-) -> (Entity<Group>, &mut gpui::VisualTestContext) {
+) -> (Entity<Group>, &mut VisualTestContext) {
     swipe_window_at_width(cx, sides, allow, 800.)
 }
 
@@ -212,7 +213,7 @@ fn swipe_window_at_width(
     sides: usize,
     allow: bool,
     width: f32,
-) -> (Entity<Group>, &mut gpui::VisualTestContext) {
+) -> (Entity<Group>, &mut VisualTestContext) {
     let sources = [source(320, 240), source(400, 300)];
     let group = cx.new(|cx| {
         let mut group = Group::new(cx);
@@ -228,7 +229,7 @@ fn swipe_window_at_width(
         );
         group
     });
-    let (_, cx) = cx.add_window_view(|_, cx| {
+    let (_, cx) = cx.open_view(|_, cx| {
         cx.observe(&group, |_, _, cx| cx.notify()).detach();
         SwipeView {
             width,
@@ -239,7 +240,7 @@ fn swipe_window_at_width(
     (group, cx)
 }
 
-fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let bounds = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("missing {selector}"));

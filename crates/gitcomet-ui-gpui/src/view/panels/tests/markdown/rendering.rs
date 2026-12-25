@@ -1,6 +1,7 @@
 //! Rendering and caches: preview modes, fallbacks, layout, scroll sync, frame budgets.
 
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 mod preview_limits;
 
@@ -136,7 +137,7 @@ fn markdown_empty_shared_highlights_text_keeps_its_line_height(cx: &mut gpui::Te
             )
         }
     }
-    let (_view, cx) = cx.add_window_view(|_window, _cx| EmptyMarkdownText);
+    let (_view, cx) = cx.open_view(|_window, _cx| EmptyMarkdownText);
     draw_frames(cx, 2);
     let bounds = cx
         .debug_bounds("empty_markdown_shared_text")
@@ -221,7 +222,7 @@ fn markdown_diff_preview_cache_does_not_rebuild_when_rev_changes_with_identical_
     let new_text =
         format!("{old_text}\nA trailing paragraph keeps this markdown diff in preview mode.\n");
 
-    let set_state = |cx: &mut gpui::VisualTestContext, diff_file_rev: u64| {
+    let set_state = |cx: &mut VisualTestContext, diff_file_rev: u64| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 let mut repo = opening_repo_state(repo_id, &workdir);
@@ -605,7 +606,7 @@ fn diff_target_change_clears_worktree_markdown_preview_cache_state(cx: &mut gpui
         gitcomet_core::domain::DiffArea::Unstaged,
     );
 
-    let set_state = |cx: &mut gpui::VisualTestContext,
+    let set_state = |cx: &mut VisualTestContext,
                      diff_target: Option<gitcomet_core::domain::DiffTarget>,
                      diff_state_rev: u64,
                      status_rev: u64| {
@@ -1263,8 +1264,7 @@ fn conflict_markdown_preview_scroll_sync_matrix_covers_all_modes_and_axes(
     });
 
     let reset_offsets =
-        |cx: &mut gpui::VisualTestContext,
-         view: &gpui::Entity<super::super::super::GitCometView>| {
+        |cx: &mut VisualTestContext, view: &gpui::Entity<super::super::super::GitCometView>| {
             cx.update(|_window, app| {
                 view.update(app, |this, cx| {
                     this.diff_renderer.update(cx, |pane, cx| {
@@ -1468,7 +1468,7 @@ fn worktree_markdown_preview_wraps_long_rows_within_the_viewport(cx: &mut gpui::
         });
     });
 
-    let draw = |cx: &mut gpui::VisualTestContext| {
+    let draw = |cx: &mut VisualTestContext| {
         for _ in 0..3 {
             cx.update(|window, app| {
                 let _ = window.draw(app);
@@ -1541,7 +1541,7 @@ fn source_mode_word_wrap_splits_a_long_line_over_several_rows(cx: &mut gpui::Tes
         "markdown_source_word_wrap",
         &format!("Short.\n\n{long}\n"),
     );
-    let set_mode_and_wrap = |cx: &mut gpui::VisualTestContext, wrap: bool| {
+    let set_mode_and_wrap = |cx: &mut VisualTestContext, wrap: bool| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 this.diff_renderer.update(cx, |pane, cx| {
@@ -1688,7 +1688,7 @@ fn source_mode_word_wrap_columns_are_measured_in_the_editor_font(cx: &mut gpui::
     fixture.cleanup();
 }
 
-fn cell_box(cx: &mut gpui::VisualTestContext, row_ix: usize, column: usize) -> Bounds<Pixels> {
+fn cell_box(cx: &mut VisualTestContext, row_ix: usize, column: usize) -> Bounds<Pixels> {
     cx.debug_bounds(leaked_selector(format!(
         "markdown_preview_cell_box_{row_ix}_{column}"
     )))
@@ -1750,13 +1750,13 @@ fn a_table_is_a_grid_whose_long_cells_wrap_inside_the_pane(cx: &mut gpui::TestAp
 
     // `--:` puts the count against the right edge of its cell; `:--` keeps
     // the name at the left.
-    let text_box = |cx: &mut gpui::VisualTestContext, row: usize, column: usize| {
+    let text_box = |cx: &mut VisualTestContext, row: usize, column: usize| {
         cx.debug_bounds(leaked_selector(format!(
             "markdown_preview_cell_text_box_{row}_{column}"
         )))
         .expect("cell text")
     };
-    let pad = |cx: &mut gpui::VisualTestContext, row: usize, column: usize| {
+    let pad = |cx: &mut VisualTestContext, row: usize, column: usize| {
         (
             text_box(cx, row, column).left() - cell_box(cx, row, column).left(),
             cell_box(cx, row, column).right() - text_box(cx, row, column).right(),
@@ -1931,13 +1931,13 @@ fn a_code_block_does_not_swallow_the_page_scroll(cx: &mut gpui::TestAppContext) 
             )
         })
         .expect("the fixture opens with a code block");
-    let body = |cx: &mut gpui::VisualTestContext| {
+    let body = |cx: &mut VisualTestContext| {
         cx.debug_bounds(leaked_selector(format!(
             "markdown_preview_code_body_{first_row}"
         )))
         .expect("the code body should be drawn")
     };
-    let page_offset = |cx: &mut gpui::VisualTestContext| {
+    let page_offset = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             view.read(app)
                 .diff_renderer
@@ -2022,13 +2022,13 @@ fn markdown_preview_code_blocks_scroll_independently(cx: &mut gpui::TestAppConte
         .collect();
     assert_eq!(first_rows.len(), 2, "the fixture has two code blocks");
 
-    let shell = |cx: &mut gpui::VisualTestContext, row_ix: usize| {
+    let shell = |cx: &mut VisualTestContext, row_ix: usize| {
         cx.debug_bounds(leaked_selector(format!(
             "markdown_preview_code_shell_{row_ix}"
         )))
         .unwrap_or_else(|| panic!("code shell for row {row_ix} should be drawn"))
     };
-    let body = |cx: &mut gpui::VisualTestContext, row_ix: usize| {
+    let body = |cx: &mut VisualTestContext, row_ix: usize| {
         cx.debug_bounds(leaked_selector(format!(
             "markdown_preview_code_body_{row_ix}"
         )))
@@ -2214,7 +2214,7 @@ fn markdown_diff_scrollbar_markers_sit_where_the_change_is_drawn(cx: &mut gpui::
 
     let renderer = crate::view::test_support::diff_renderer(cx, &view);
     let id = "diff_markdown_preview_scrollbar";
-    let check = |cx: &mut gpui::VisualTestContext| {
+    let check = |cx: &mut VisualTestContext| {
         let bar = cx.debug_bounds(id).unwrap();
         assert_eq!(bar.size.width, px(20.));
         let ticks = crate::view::test_support::marker_tick_centers(cx, id);
@@ -2265,7 +2265,7 @@ fn markdown_diff_scrollbar_markers_sit_where_the_change_is_drawn(cx: &mut gpui::
 fn the_map_tracks_a_change_after_a_wrapping_markdown_list_item(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
     cx.simulate_resize(gpui::size(px(960.), px(600.)));
@@ -2339,7 +2339,7 @@ fn the_shared_markdown_map_reveals_the_rendered_row_on_tick_and_dot_clicks(
         (DiffViewMode::Split, DiffTextRegion::SplitRight),
     ] {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
+        let (view, cx) = cx.open_view(|window, cx| {
             super::super::super::GitCometView::new(store, events, None, window, cx)
         });
         cx.simulate_resize(gpui::size(px(960.), px(600.)));
@@ -3050,7 +3050,7 @@ fn switching_between_dark_themes_restyles_an_open_markdown_preview(cx: &mut gpui
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
-    let set_pane_theme = |cx: &mut gpui::VisualTestContext, theme: AppTheme| {
+    let set_pane_theme = |cx: &mut VisualTestContext, theme: AppTheme| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 this.diff_renderer
@@ -3346,13 +3346,13 @@ fn changelog_with_contents(releases: usize) -> (String, Vec<(&'static str, Strin
 /// Draw the next frame until one passes without the main pane asking for
 /// another, and return how many did. `notified` counts the pane's notifies.
 fn settle_preview_frames(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     notified: &std::cell::Cell<usize>,
     limit: usize,
 ) -> usize {
     for frame in 0..limit {
         let before = notified.get();
-        cx.update(|window, app| window.simulate_next_frame(app));
+        cx.update(|window, app| window.run_next_frame_callbacks(app));
         cx.run_until_parked();
         if notified.get() == before {
             return frame;
@@ -3394,7 +3394,7 @@ fn markdown_preview_interaction_benchmark(cx: &mut gpui::TestAppContext) {
     };
     // Cached views replay no debug bounds, so geometry comes from the text
     // hitboxes the preview records as it paints.
-    let row_bounds = |cx: &mut gpui::VisualTestContext, row_ix: usize| {
+    let row_bounds = |cx: &mut VisualTestContext, row_ix: usize| {
         cx.update(|_window, app| {
             view.read(app)
                 .diff_renderer
@@ -3402,7 +3402,7 @@ fn markdown_preview_interaction_benchmark(cx: &mut gpui::TestAppContext) {
                 .diff_text_hitbox_bounds_for_tests(row_ix, DiffTextRegion::Inline)
         })
     };
-    let point_on_link = |cx: &mut gpui::VisualTestContext, row_ix: usize| {
+    let point_on_link = |cx: &mut VisualTestContext, row_ix: usize| {
         let bounds = row_bounds(cx, row_ix).expect("the link's row is drawn");
         cx.update(|_window, app| {
             let pane = view.read(app).diff_renderer.read(app);
@@ -3445,7 +3445,7 @@ fn markdown_preview_interaction_benchmark(cx: &mut gpui::TestAppContext) {
         let notified = std::rc::Rc::clone(&notified);
         app.observe(&diff_renderer, move |_, _| notified.set(notified.get() + 1))
     });
-    let to_top = |cx: &mut gpui::VisualTestContext| {
+    let to_top = |cx: &mut VisualTestContext| {
         set_scroll_handle_offset(&scroll, point(px(0.0), px(0.0)));
         cx.update(|window, app| {
             window.refresh();
@@ -3458,7 +3458,7 @@ fn markdown_preview_interaction_benchmark(cx: &mut gpui::TestAppContext) {
         samples.sort_by(f64::total_cmp);
         samples[(samples.len() - 1) * p / 100]
     };
-    let press = |cx: &mut gpui::VisualTestContext, position, click_count| {
+    let press = |cx: &mut VisualTestContext, position, click_count| {
         cx.simulate_event(gpui::MouseDownEvent {
             position,
             modifiers: Modifiers::default(),
@@ -3467,7 +3467,7 @@ fn markdown_preview_interaction_benchmark(cx: &mut gpui::TestAppContext) {
             first_mouse: false,
         });
     };
-    let release = |cx: &mut gpui::VisualTestContext, position| {
+    let release = |cx: &mut VisualTestContext, position| {
         cx.simulate_event(gpui::MouseUpEvent {
             position,
             modifiers: Modifiers::default(),
@@ -3475,7 +3475,7 @@ fn markdown_preview_interaction_benchmark(cx: &mut gpui::TestAppContext) {
             click_count: 1,
         });
     };
-    let selection_rows = |cx: &mut gpui::VisualTestContext| {
+    let selection_rows = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let pane = view.read(app).diff_renderer.read(app);
             let rows = pane
@@ -3597,7 +3597,7 @@ fn markdown_preview_interaction_benchmark(cx: &mut gpui::TestAppContext) {
     const TICKS: usize = 120;
     for _ in 0..TICKS {
         let started = Instant::now();
-        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.advance_clock(Duration::from_millis(16));
         cx.run_until_parked();
         tick_frames += 1 + settle_preview_frames(cx, &notified, 8);
         tick_ms.push(elapsed_ms(started));
@@ -3969,7 +3969,7 @@ fn opening_a_conflicted_markdown_preview_parses_off_the_render_path(cx: &mut gpu
         });
         let _ = window.draw(app);
     });
-    let sides_ready = |cx: &mut gpui::VisualTestContext| {
+    let sides_ready = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let documents = &view
                 .read(app)

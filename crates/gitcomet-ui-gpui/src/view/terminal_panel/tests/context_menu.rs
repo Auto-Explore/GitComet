@@ -6,6 +6,7 @@ use alacritty_terminal::event_loop::Msg as PtyMsg;
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::Point as GridPoint;
 use alacritty_terminal::vte::ansi::{Handler, Processor};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 struct TerminalMenuFixture {
     root: Entity<GitCometView>,
@@ -43,11 +44,11 @@ fn recording_instance(
     (instance, term, messages)
 }
 
-fn stop_spinner_animations(cx: &mut gpui::VisualTestContext) {
+fn stop_spinner_animations(cx: &mut VisualTestContext) {
     cx.update(|_, app| app.set_reduce_motion(true));
 }
 
-fn fixture(cx: &mut gpui::TestAppContext) -> (TerminalMenuFixture, &mut gpui::VisualTestContext) {
+fn fixture(cx: &mut gpui::TestAppContext) -> (TerminalMenuFixture, &mut VisualTestContext) {
     let (root, repo_id, cx) = test_root_view_with_active_repo(cx);
     let (viewport, term, messages) = cx.update(|window, app| {
         root.update(app, |root, cx| {
@@ -117,11 +118,11 @@ impl TerminalMenuFixture {
         input
     }
 
-    fn menu_open(&self, cx: &mut gpui::VisualTestContext) -> bool {
+    fn menu_open(&self, cx: &mut VisualTestContext) -> bool {
         cx.update(|_, app| self.root.read(app).popover_host.read(app).is_open())
     }
 
-    fn open_menu(&self, padding: bool, cx: &mut gpui::VisualTestContext) {
+    fn open_menu(&self, padding: bool, cx: &mut VisualTestContext) {
         let surface = cx
             .debug_bounds("terminal_context_surface")
             .expect("terminal surface");
@@ -143,7 +144,7 @@ impl TerminalMenuFixture {
         selector: &'static str,
         index: usize,
         keyboard: bool,
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
     ) {
         if keyboard {
             // Moving outside prevents pointer hover from choosing a different row.
@@ -161,7 +162,7 @@ impl TerminalMenuFixture {
         }
     }
 
-    fn assert_focus_and_type(&self, cx: &mut gpui::VisualTestContext) {
+    fn assert_focus_and_type(&self, cx: &mut VisualTestContext) {
         assert!(!self.menu_open(cx));
         cx.update(|window, app| assert!(self.viewport.read(app).focus_handle.is_focused(window)));
         cx.simulate_keystrokes("x");
@@ -178,7 +179,7 @@ impl TerminalMenuFixture {
         );
     }
 
-    fn assert_cleared(&self, cx: &mut gpui::VisualTestContext) {
+    fn assert_cleared(&self, cx: &mut VisualTestContext) {
         let term = self.term.lock();
         assert_eq!(term.grid().history_size(), 0);
         assert_eq!(term.grid().display_offset(), 0);
@@ -346,7 +347,7 @@ fn window_blur_stops_terminal_input_and_live_caret(cx: &mut gpui::TestAppContext
         cx.run_until_parked();
         refresh_and_draw(cx);
         cx.simulate_keystrokes("x");
-        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.advance_clock(Duration::from_secs(2));
         cx.run_until_parked();
         assert!(
             fixture.take_input().is_empty(),
@@ -395,7 +396,7 @@ fn idle_terminal_caret_stops_blinking_until_the_next_keystroke(cx: &mut gpui::Te
         cx.update(|_, app| assert!(fixture.viewport.read(app).cursor_blink_task_scheduled));
 
         // Each blink redraws the window, so an idle caret rests, shown.
-        cx.executor().advance_clock(Duration::from_millis(
+        cx.advance_clock(Duration::from_millis(
             TERMINAL_CARET_BLINK_TIMEOUT_MS + TERMINAL_CARET_BLINK_INTERVAL_MS,
         ));
         cx.run_until_parked();

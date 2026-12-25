@@ -1,6 +1,7 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
-fn redraw(cx: &mut gpui::VisualTestContext) {
+fn redraw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -10,7 +11,7 @@ fn redraw(cx: &mut gpui::VisualTestContext) {
 /// Inspect the production canvas output: a leader must use the node's actual
 /// colour and facing edge, and initials must move out of the author column.
 fn assert_ref_node_paint(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     mode: HistoryBranchNamesMode,
     graph_visible: bool,
 ) {
@@ -22,7 +23,7 @@ fn assert_ref_node_paint(
         window.refresh();
         let _ = window.draw(app);
         let scale = window.scale_factor();
-        let quads = window.painted_quads();
+        let quads = gitcomet_ui_kit::test_support::painted_quads(window);
         let at_row = |q: &&gpui::Quad| {
             (q.bounds.center().y.0 - f32::from(row.center().y) * scale).abs() < 0.6
         };
@@ -124,12 +125,12 @@ fn history_selection_settles_frames_in_the_deterministic_runtime(cx: &mut gpui::
         let notified = notified.clone();
         app.observe(&history, move |_, _| notified.set(notified.get() + 1))
     });
-    let frame_notifies = |cx: &mut gpui::VisualTestContext| {
+    let frame_notifies = |cx: &mut VisualTestContext| {
         notified.set(0);
         // One update per frame: gpui merges a view's notifies until a flush.
         for _ in 0..20 {
             cx.update(|window, app| {
-                window.simulate_next_frame(app);
+                window.run_next_frame_callbacks(app);
                 let _ = window.draw(app);
             });
         }
@@ -187,15 +188,14 @@ fn history_repeated_author_dot_animates_with_cached_selection_frames(
         .debug_bounds("history_message_header_cell")
         .unwrap()
         .left();
-    let node_width = |cx: &mut gpui::VisualTestContext, row_ix: usize| {
+    let node_width = |cx: &mut VisualTestContext, row_ix: usize| {
         let mut row = base_row;
         row.origin.y += row.size.height * (row_ix as f32 - 2.0);
         cx.update(|window, _| {
             let scale = window.scale_factor();
             // Cached frames replay their quads, so the scene holds the node a
             // reused row last painted; a progressing animation must replace it.
-            let node = window
-                .painted_quads()
+            let node = gitcomet_ui_kit::test_support::painted_quads(window)
                 .into_iter()
                 .find(|q| {
                     q.corner_radii.top_left.0 > 0.0
@@ -220,9 +220,9 @@ fn history_repeated_author_dot_animates_with_cached_selection_frames(
         assert_eq!(node_width(cx, 2), 7.0, "selection starts from the dot");
         let mut row_ix = 2;
         for (frame, elapsed) in [90, 90].into_iter().enumerate() {
-            cx.executor().advance_clock(Duration::from_millis(elapsed));
+            cx.advance_clock(Duration::from_millis(elapsed));
             cx.update(|window, app| {
-                window.simulate_next_frame(app);
+                window.run_next_frame_callbacks(app);
             });
             redraw(cx);
             let width = node_width(cx, row_ix);
@@ -261,7 +261,7 @@ fn history_repeated_author_dot_animates_with_cached_selection_frames(
     // The live runtime builds the cache on a thread. The clock stands still
     // meanwhile, so a node that inherited a transition would stay mid-way.
     cx.executor().allow_parking();
-    let show_repo = |cx: &mut gpui::VisualTestContext, state: AppState| {
+    let show_repo = |cx: &mut VisualTestContext, state: AppState| {
         let repo_id = state.active_repo.unwrap();
         ensure_history_cache_for_tests(cx, &view, Arc::new(state));
         wait_until(cx, "repository history cache", |cx| {
@@ -428,7 +428,7 @@ fn history_branch_names_repositions_headers_and_separates_hover_regions(
             gpui::Modifiers::default(),
         );
         cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_millis(800));
+        cx.advance_clock(Duration::from_millis(800));
         redraw(cx);
         assert!(cx.debug_bounds("history_refs_hover_panel").is_some());
         assert!(cx.debug_bounds("commit_message_hover").is_none());
@@ -438,7 +438,7 @@ fn history_branch_names_repositions_headers_and_separates_hover_regions(
             gpui::Modifiers::default(),
         );
         cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_millis(800));
+        cx.advance_clock(Duration::from_millis(800));
         redraw(cx);
         assert!(cx.debug_bounds("history_refs_hover_panel").is_none());
         assert!(cx.debug_bounds("commit_message_hover").is_some());
@@ -452,7 +452,7 @@ fn history_branch_names_repositions_headers_and_separates_hover_regions(
             gpui::Modifiers::default(),
         );
         cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_millis(800));
+        cx.advance_clock(Duration::from_millis(800));
         redraw(cx);
         assert!(cx.debug_bounds("history_refs_hover_panel").is_none());
         assert!(cx.debug_bounds("commit_message_hover").is_some());

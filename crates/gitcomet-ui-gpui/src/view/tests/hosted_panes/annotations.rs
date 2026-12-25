@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 #[gpui::test]
 fn pane_contributions_annotate_act_and_inset_without_touching_file_lines(
@@ -75,7 +76,7 @@ fn pane_contributions_annotate_act_and_inset_without_touching_file_lines(
     let id = app_cx.update(|_window, app| pane_view.read(app).view_id());
 
     let view_any = pane.view();
-    let (_holder, cx) = cx.add_window_view(move |_, _| PaneHolder(view_any));
+    let (_holder, cx) = cx.open_view(move |_, _| PaneHolder(view_any));
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -106,8 +107,7 @@ fn pane_contributions_annotate_act_and_inset_without_touching_file_lines(
     assert_eq!(rows_with(cx, &pane, "three"), 1);
     rows_with(cx, &pane, "");
 
-    let selection =
-        |cx: &mut gpui::VisualTestContext| cx.update(|_window, app| pane.selection(app));
+    let selection = |cx: &mut VisualTestContext| cx.update(|_window, app| pane.selection(app));
     click_with(
         cx,
         selector(format!("hosted_diff_{id}_row_0")),
@@ -234,7 +234,7 @@ fn insets_and_annotations_run_their_actions(cx: &mut gpui::TestAppContext) {
         let (pane, entity) = cx.update(|app| clickable_pane(&host, policy, &clicks, app));
         cx.run_until_parked();
         let view_any = pane.view();
-        let (_holder, cx) = cx.add_window_view(move |_, _| PaneHolder(view_any));
+        let (_holder, cx) = cx.open_view(move |_, _| PaneHolder(view_any));
         for _ in 0..3 {
             cx.update(|window, app| {
                 let _ = window.draw(app);
@@ -248,7 +248,7 @@ fn insets_and_annotations_run_their_actions(cx: &mut gpui::TestAppContext) {
         assert!(shared);
         // Rows: one, two (removed), TWO, the note, three.
         let (note, two, three) = (3, 2, 4);
-        let click = |cx: &mut gpui::VisualTestContext, part: String| {
+        let click = |cx: &mut VisualTestContext, part: String| {
             click_with(
                 cx,
                 selector(format!("hosted_diff_{id}_{part}")),
@@ -280,7 +280,7 @@ fn insets_and_annotations_run_their_actions(cx: &mut gpui::TestAppContext) {
 
 /// Where `text`'s row starts its text in `region`: its row and left edge.
 fn text_start(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     pane: &DiffPane,
     region: DiffTextRegion,
     text: &str,
@@ -341,7 +341,7 @@ fn people_annotations_draw_in_a_column_before_the_rows(cx: &mut gpui::TestAppCon
             "{what}: {glyph:?} in {column:?}"
         );
     };
-    let draw = |cx: &mut gpui::VisualTestContext| {
+    let draw = |cx: &mut VisualTestContext| {
         for _ in 0..3 {
             cx.update(|window, app| {
                 let _ = window.draw(app);
@@ -384,7 +384,7 @@ fn people_annotations_draw_in_a_column_before_the_rows(cx: &mut gpui::TestAppCon
         cx.update(|app| pane.set_annotations(annotate(RowGlyph::Text("C".into())), app));
         cx.run_until_parked();
         let view_any = pane.view();
-        let (_holder, cx) = cx.add_window_view(move |_, _| PaneHolder(view_any));
+        let (_holder, cx) = cx.open_view(move |_, _| PaneHolder(view_any));
         draw(cx);
         let id = cx.update(|_, app| {
             pane.view()
@@ -393,7 +393,7 @@ fn people_annotations_draw_in_a_column_before_the_rows(cx: &mut gpui::TestAppCon
                 .read(app)
                 .view_id()
         });
-        let starts = |cx: &mut gpui::VisualTestContext| {
+        let starts = |cx: &mut VisualTestContext| {
             regions
                 .iter()
                 .map(|region| text_start(cx, &pane, *region, "three"))

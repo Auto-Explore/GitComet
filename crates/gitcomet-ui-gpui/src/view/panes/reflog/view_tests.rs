@@ -2,6 +2,7 @@ use super::*;
 use crate::test_support::painted_control_quads;
 use crate::view::test_support::NoopBackend;
 use gitcomet_state::model::RepoState;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -62,13 +63,13 @@ fn seeded_state(repo_id: RepoId, entries: Vec<ReflogEntry>) -> Arc<AppState> {
 fn open_pane(
     cx: &mut gpui::TestAppContext,
     entries: Vec<ReflogEntry>,
-) -> (Entity<ReflogPaneView>, RepoId, &mut gpui::VisualTestContext) {
+) -> (Entity<ReflogPaneView>, RepoId, &mut VisualTestContext) {
     let repo_id = RepoId(1);
     let (store, _events) = AppStore::new_test(Arc::new(NoopBackend));
     let store = Arc::new(store);
     let state = seeded_state(repo_id, entries);
 
-    let (host, cx) = cx.add_window_view(|_window, cx| {
+    let (host, cx) = cx.open_view(|_window, cx| {
         let ui_model = cx.new(|cx| {
             AppUiModel::new_with_preferences(
                 Arc::clone(&state),

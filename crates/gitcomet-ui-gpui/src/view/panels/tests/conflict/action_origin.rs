@@ -2,6 +2,7 @@ use super::*;
 use gitcomet_core::conflict_session::{ConflictPayload, ConflictRegionResolution, ConflictSession};
 use gitcomet_core::merge::MergeSource;
 use gitcomet_state::model::{ConflictFileLoadMode, RepoId};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 const REPO: RepoId = RepoId(176);
 const PATH: &str = "origin.txt";
@@ -16,11 +17,11 @@ fn open_resolver(
     AppStore,
     Entity<GitCometView>,
     Entity<DiffRenderer>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     crate::view::test_support::drain_store_worker(&view, cx);
     let mut repo = opening_repo_state(REPO, &std::env::temp_dir());
     set_test_conflict_status(&mut repo, PATH, gitcomet_core::domain::DiffArea::Unstaged);

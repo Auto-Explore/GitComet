@@ -3,6 +3,7 @@
 //! the file's neighbour there; with the setting off it stays.
 
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 const BASE: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n";
 const ONE_CHANGE: &str = "one\nTWO\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n";
@@ -71,7 +72,7 @@ fn shown_after(cx: &mut gpui::TestAppContext, case: Case) -> Option<String> {
     let store_for_view = store.clone();
     let (view, cx) = scenario
         .app
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+        .open_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     crate::view::test_support::drain_store_worker(&view, cx);
     super::super::shortcuts::apply_state(cx, &view, app_state_with_repo(repo, REPO));
     store.insert_repo_for_test(REPO, backend);
@@ -193,7 +194,7 @@ fn shown_after(cx: &mut gpui::TestAppContext, case: Case) -> Option<String> {
 }
 
 /// "Discard" in `path`'s row menu, then the dialog's Discard.
-fn discard_through_dialog(cx: &mut gpui::VisualTestContext, view: &View, path: &str) {
+fn discard_through_dialog(cx: &mut VisualTestContext, view: &View, path: &str) {
     cx.update(|window, app| {
         view.read(app).popover_host.clone().update(app, |host, cx| {
             host.context_menu_activate_action(
@@ -213,7 +214,7 @@ fn discard_through_dialog(cx: &mut gpui::VisualTestContext, view: &View, path: &
 
 /// Until one action begun after `before` finished and the status after it loaded.
 fn wait_settled(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &View,
     store: &AppStore,
     label: &str,

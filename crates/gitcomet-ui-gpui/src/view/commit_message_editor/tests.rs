@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 struct Host {
     editor: Entity<CommitMessageEditor>,
@@ -17,9 +18,7 @@ impl Render for Host {
     }
 }
 
-fn editor(
-    cx: &mut gpui::TestAppContext,
-) -> (Entity<CommitMessageEditor>, &mut gpui::VisualTestContext) {
+fn editor(cx: &mut gpui::TestAppContext) -> (Entity<CommitMessageEditor>, &mut VisualTestContext) {
     let (editor, _, cx) = editor_and_readout(cx);
     (editor, cx)
 }
@@ -29,9 +28,9 @@ fn editor_and_readout(
 ) -> (
     Entity<CommitMessageEditor>,
     Entity<CommitMessageReadout>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
-    let (host, cx) = cx.add_window_view(|window, cx| {
+    let (host, cx) = cx.open_view(|window, cx| {
         window.activate_window();
         let editor = cx.new(|cx| {
             CommitMessageEditor::new(
@@ -54,7 +53,7 @@ fn editor_and_readout(
     (editor, readout, cx)
 }
 
-fn focus_editor(editor: &Entity<CommitMessageEditor>, cx: &mut gpui::VisualTestContext) {
+fn focus_editor(editor: &Entity<CommitMessageEditor>, cx: &mut VisualTestContext) {
     cx.update(|window, app| {
         let focus = editor.read(app).focus_handle(app);
         window.focus(&focus, app);
@@ -62,7 +61,7 @@ fn focus_editor(editor: &Entity<CommitMessageEditor>, cx: &mut gpui::VisualTestC
     });
 }
 
-fn text(editor: &Entity<CommitMessageEditor>, cx: &mut gpui::VisualTestContext) -> String {
+fn text(editor: &Entity<CommitMessageEditor>, cx: &mut VisualTestContext) -> String {
     cx.update(|_, app| editor.read(app).text(app))
 }
 
@@ -73,8 +72,7 @@ fn clicking_the_divider_focuses_the_message(cx: &mut gpui::TestAppContext) {
         let _ = window.draw(app);
         let color = AppTheme::current(app).colors.stroke.subtle;
         let scale = window.scale_factor();
-        let quad = window
-            .painted_quads()
+        let quad = gitcomet_ui_kit::test_support::painted_quads(window)
             .into_iter()
             .find(|quad| quad.background == color.into() && quad.bounds.size.height.0 == scale)
             .expect("the commit message divider is drawn");
@@ -256,7 +254,7 @@ fn the_caret_counts_message_lines_from_the_summary() {
     );
 }
 
-fn caret(editor: &Entity<CommitMessageEditor>, cx: &mut gpui::VisualTestContext) -> (usize, usize) {
+fn caret(editor: &Entity<CommitMessageEditor>, cx: &mut VisualTestContext) -> (usize, usize) {
     cx.update(|_, app| {
         let position = editor.read(app).caret_position(app);
         (position.line, position.column)
@@ -364,7 +362,7 @@ fn the_drawn_readout_follows_the_caret(cx: &mut gpui::TestAppContext) {
     let (editor, cx) = editor(cx);
     cx.update(|_, app| editor.update(app, |editor, cx| editor.set_text("123456789", cx)));
     focus_editor(&editor, cx);
-    let readout_width = |cx: &mut gpui::VisualTestContext| {
+    let readout_width = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             let _ = window.draw(app);
         });

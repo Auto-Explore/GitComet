@@ -235,6 +235,7 @@ impl SettingsChoice {
 mod tests {
     use super::*;
     use crate::test_support::redraw;
+    use crate::test_support::{TestWindows as _, VisualTestContext};
 
     struct Picker {
         theme: AppTheme,
@@ -275,7 +276,7 @@ mod tests {
         }
     }
 
-    fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+    fn click(cx: &mut VisualTestContext, selector: &'static str) {
         let center = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(center, gpui::Modifiers::default());
         cx.run_until_parked();
@@ -287,7 +288,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let theme = AppTheme::gitcomet_dark();
-        let (view, cx) = cx.add_window_view(|_, _| Picker {
+        let (view, cx) = cx.open_view(|_, _| Picker {
             theme,
             selected: 0,
             open: false,
@@ -362,7 +363,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let theme = AppTheme::gitcomet_dark();
-        let (view, cx) = cx.add_window_view(|_, _| Menu {
+        let (view, cx) = cx.open_view(|_, _| Menu {
             theme,
             picked: None,
             open: false,

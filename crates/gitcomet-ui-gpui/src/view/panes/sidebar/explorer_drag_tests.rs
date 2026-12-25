@@ -1,6 +1,7 @@
 use super::*;
 use crate::view::test_support::{self, TestBackend};
 use gitcomet_core::domain::RepoSpec;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use std::path::PathBuf;
 
 fn dir(name: &str, path: &str, depth: usize) -> FileEntry {
@@ -345,8 +346,7 @@ fn hovering_a_collapsed_folder_during_a_drag_expands_it(cx: &mut gpui::TestAppCo
         gpui::Modifiers::default(),
     );
     // Hold still over alpha for longer than the 600ms hover-expand delay.
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(900));
+    cx.advance_clock(std::time::Duration::from_millis(900));
     cx.run_until_parked();
     test_support::redraw(cx);
 
@@ -384,17 +384,17 @@ fn drawing_the_tree_does_not_read_the_platform_clipboard_each_frame(cx: &mut gpu
     );
 }
 
-fn drag_frame(cx: &mut gpui::VisualTestContext, elapsed: std::time::Duration) {
+fn drag_frame(cx: &mut VisualTestContext, elapsed: std::time::Duration) {
     cx.run_until_parked();
-    cx.executor().advance_clock(elapsed);
+    cx.advance_clock(elapsed);
     cx.update(|window, app| {
-        window.simulate_next_frame(app);
+        window.run_next_frame_callbacks(app);
     });
     cx.run_until_parked();
     test_support::redraw(cx);
 }
 
-fn start_file_drag(cx: &mut gpui::VisualTestContext, start: gpui::Point<Pixels>) {
+fn start_file_drag(cx: &mut VisualTestContext, start: gpui::Point<Pixels>) {
     cx.simulate_mouse_move(start, None, gpui::Modifiers::default());
     cx.simulate_mouse_down(start, gpui::MouseButton::Left, gpui::Modifiers::default());
     cx.simulate_mouse_move(
@@ -495,7 +495,7 @@ fn explorer_autoscroll_survives_continuous_motion_and_cancels(cx: &mut gpui::Tes
             .base_handle
             .bounds()
     });
-    let offset = |cx: &mut gpui::VisualTestContext| {
+    let offset = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             pane.read(app)
                 .file_browser_scroll
@@ -517,8 +517,7 @@ fn explorer_autoscroll_survives_continuous_motion_and_cancels(cx: &mut gpui::Tes
                 Some(gpui::MouseButton::Left),
                 Default::default(),
             );
-            cx.executor()
-                .advance_clock(std::time::Duration::from_millis(1));
+            cx.advance_clock(std::time::Duration::from_millis(1));
         }
         drag_frame(cx, std::time::Duration::ZERO);
         assert!(
@@ -986,10 +985,10 @@ fn explorer_window(
 ) -> (
     gpui::Entity<GitCometView>,
     gpui::Entity<SidebarPaneView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         window.activate_window();
         GitCometView::new(store, events, None, window, cx)
     });
@@ -1008,7 +1007,7 @@ fn explorer_window(
 }
 
 fn start_inline_edit(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     pane: &gpui::Entity<SidebarPaneView>,
     action: ExplorerAction,
     path: &str,
@@ -1021,26 +1020,19 @@ fn start_inline_edit(
     test_support::redraw(cx);
 }
 
-fn set_inline_name(
-    cx: &mut gpui::VisualTestContext,
-    pane: &gpui::Entity<SidebarPaneView>,
-    name: &str,
-) {
+fn set_inline_name(cx: &mut VisualTestContext, pane: &gpui::Entity<SidebarPaneView>, name: &str) {
     cx.update(|_, app| {
         let input = pane.read(app).explorer_name_input.clone();
         input.update(app, |input, cx| input.set_text(name.to_string(), cx));
     });
 }
 
-fn inline_edit_focused(
-    cx: &mut gpui::VisualTestContext,
-    pane: &gpui::Entity<SidebarPaneView>,
-) -> bool {
+fn inline_edit_focused(cx: &mut VisualTestContext, pane: &gpui::Entity<SidebarPaneView>) -> bool {
     cx.update(|window, app| pane.read(app).explorer_inline_edit_owns_focus(window, app))
 }
 
 /// Focus something outside the explorer, as a click elsewhere would.
-fn move_focus_elsewhere(cx: &mut gpui::VisualTestContext) -> gpui::FocusHandle {
+fn move_focus_elsewhere(cx: &mut VisualTestContext) -> gpui::FocusHandle {
     let other = cx.update(|window, app| {
         let other = app.focus_handle();
         window.focus(&other, app);
@@ -1052,7 +1044,7 @@ fn move_focus_elsewhere(cx: &mut gpui::VisualTestContext) -> gpui::FocusHandle {
 }
 
 /// The filesystem worker runs on its own thread; poll the disk.
-fn wait_for_path(cx: &mut gpui::VisualTestContext, path: &std::path::Path, exists: bool) {
+fn wait_for_path(cx: &mut VisualTestContext, path: &std::path::Path, exists: bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while std::time::Instant::now() < deadline {
         if path.exists() == exists {
@@ -1299,8 +1291,7 @@ fn hovering_a_dragged_collapsed_folder_does_not_expand_it(cx: &mut gpui::TestApp
         Some(gpui::MouseButton::Left),
         gpui::Modifiers::default(),
     );
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(900));
+    cx.advance_clock(std::time::Duration::from_millis(900));
     cx.run_until_parked();
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(

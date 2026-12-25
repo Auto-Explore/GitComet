@@ -290,12 +290,7 @@ mod tests {
         let idle = InteractiveRowState::default();
         // Hover and press fills round-trip through `Hsla` in `StyleRefinement::bg`.
         let assert_close = |a: Rgba, b: Rgba| {
-            for (x, y) in [
-                (a.red, b.red),
-                (a.green, b.green),
-                (a.blue, b.blue),
-                (a.alpha, b.alpha),
-            ] {
+            for (x, y) in [(a.r, b.r), (a.g, b.g), (a.b, b.b), (a.a, b.a)] {
                 assert!((x - y).abs() < 1e-5, "{a:?} vs {b:?}");
             }
         };
@@ -325,7 +320,7 @@ mod tests {
         let fill = tinted.selection_fill(selected);
         assert_eq!(
             fill,
-            layer_over(selected, crate::theme::with_alpha(tint, tint.alpha * 0.5))
+            layer_over(selected, crate::theme::with_alpha(tint, tint.a * 0.5))
         );
         let state = idle.selected(true, fill);
         assert_eq!(tinted.resting_fill(state), Some(fill));

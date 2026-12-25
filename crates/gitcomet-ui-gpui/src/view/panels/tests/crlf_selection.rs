@@ -1,9 +1,11 @@
 //! Selection state alone does not catch a CR moving the end caret to x=0.
 //! These tests use the real shaper and inspect the quads actually painted.
+
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 pub(super) fn copied_selection(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> String {
     cx.update(|window, app| {
@@ -20,7 +22,7 @@ pub(super) fn copied_selection(
 }
 
 pub(super) fn assert_selection_is_painted(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     region: DiffTextRegion,
 ) {
@@ -29,7 +31,7 @@ pub(super) fn assert_selection_is_painted(
         let pane = view.read(app).diff_renderer.read(app);
         let color = pane.diff_text_selection_color();
         let scale = window.scale_factor();
-        let quads = window.painted_quads();
+        let quads = gitcomet_ui_kit::test_support::painted_quads(window);
         let mut selected_rows = 0;
         for ((visible_ix, row_region), hitbox) in &pane.diff_text_hitboxes {
             if *row_region != region || hitbox.painted_text.is_empty() {
@@ -63,7 +65,7 @@ pub(super) fn assert_selection_is_painted(
 }
 
 pub(super) fn drag_between_alpha_and_gamma(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     region: DiffTextRegion,
     reverse: bool,

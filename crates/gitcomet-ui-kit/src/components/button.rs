@@ -737,6 +737,7 @@ use crate::theme::with_alpha;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{TestWindows as _, VisualTestContext};
     use crate::test_support::{
         assert_color_close, color_close, painted_control_quads, painted_fills_inside, redraw,
         solid_background, solid_color,
@@ -766,7 +767,7 @@ mod tests {
     }
 
     fn root_colors(button: &mut Stateful<Div>) -> [Option<Rgba>; 3] {
-        let border = button.style().border_color.as_ref().and_then(solid_color);
+        let border = button.style().border_color.map(Rgba::from);
         let text = button.style().text.color.map(|color| color.into());
         [solid_background(button), border, text]
     }
@@ -883,10 +884,10 @@ mod tests {
 
     fn draw_enabled_and_disabled(
         cx: &mut TestAppContext,
-    ) -> (&mut gpui::VisualTestContext, Rc<RefCell<Vec<bool>>>) {
+    ) -> (&mut VisualTestContext, Rc<RefCell<Vec<bool>>>) {
         let custom_states = Rc::new(RefCell::new(Vec::new()));
         let states = Rc::clone(&custom_states);
-        let (_view, cx) = cx.add_window_view(move |_, _| EnabledAndDisabled {
+        let (_view, cx) = cx.open_view(move |_, _| EnabledAndDisabled {
             theme: themes()[0],
             color: gpui::rgb(SLOT_COLOR),
             custom_states: states,
@@ -925,7 +926,7 @@ mod tests {
 
     #[gpui::test]
     fn hover_help_follows_availability_without_moving_the_pointer(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| DialogButtons { can_submit: false });
+        let (view, cx) = cx.open_view(|_, _| DialogButtons { can_submit: false });
         redraw(cx);
         assert_eq!(
             crate::test_support::hover_tooltip(cx, "behind").as_deref(),
@@ -955,7 +956,7 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         use crate::test_support::hover_tooltip;
-        let (view, cx) = cx.add_window_view(|_, _| DialogButtons { can_submit: false });
+        let (view, cx) = cx.open_view(|_, _| DialogButtons { can_submit: false });
         cx.update(|window, app| {
             crate::tooltip::set_window_tooltips_suppressed(
                 window.window_handle().window_id(),
@@ -1017,7 +1018,7 @@ mod tests {
     #[gpui::test]
     fn disabled_buttons_paint_a_dimmed_slot_separator(cx: &mut TestAppContext) {
         let (cx, _) = draw_enabled_and_disabled(cx);
-        let separator = |cx: &mut gpui::VisualTestContext, selector| {
+        let separator = |cx: &mut VisualTestContext, selector| {
             painted_control_quads(cx, selector)
                 .first()
                 .and_then(|(_, border)| solid_color(border))

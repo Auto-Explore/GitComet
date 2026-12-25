@@ -1,6 +1,7 @@
 use super::*;
 use gitcomet_core::domain::{Branch, Remote, RemoteBranch, RepoSpec, Tag};
 use gitcomet_core::tag_push::TagPushMode;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 fn ref_repo() -> RepoState {
     let commit = CommitId("0123456789abcdef0123456789abcdef01234567".into());
@@ -229,7 +230,7 @@ fn commit_menu_for_one_picked_ref_lists_only_that_ref(cx: &mut gpui::TestAppCont
             ..AppState::test_default()
         })
     };
-    let open = |state: Arc<AppState>, refs: CommitMenuRefs, cx: &mut gpui::VisualTestContext| {
+    let open = |state: Arc<AppState>, refs: CommitMenuRefs, cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
                 this.state = state.clone();
@@ -829,7 +830,7 @@ fn pull_controls_on_adjusted_branches_follow_annex_support_and_settings(
 fn tag_confirmation_refuses_a_branch_switch_even_at_the_same_commit(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let repo = ref_repo();
     let mut state = AppState {
         active_repo: Some(repo.id),
@@ -889,7 +890,7 @@ fn tag_confirmation_needs_explicit_reselection_if_its_remote_changes(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut repo = ref_repo();
     let mirror = Remote {
         name: "private".into(),
@@ -961,7 +962,7 @@ fn tag_confirmation_needs_explicit_reselection_if_its_remote_changes(
 fn push_picker_previews_do_not_follow_a_replaced_opening(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut state = AppState {
         active_repo: Some(RepoId(1)),
         repos: vec![ref_repo()],

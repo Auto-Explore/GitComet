@@ -1,8 +1,10 @@
 //! Test helpers for the kit and for crates that test against it
 //! (`test-support` feature).
 
+mod painted_quads;
 mod window_context;
-pub use window_context::{TestWindows, VisualTestContext, draw_changed_windows};
+pub use painted_quads::painted_quads;
+pub use window_context::{HasTestApp, TestWindows, VisualTestContext, draw_changed_windows};
 
 use gpui_renderer_wgpu::CosmicTextSystem;
 
@@ -89,8 +91,7 @@ pub fn painted_control_quads(
     let bounds = cx.debug_bounds(selector).expect("control must be drawn");
     cx.update(|window, _| {
         let scale = window.scale_factor();
-        window
-            .painted_quads()
+        painted_quads(window)
             .into_iter()
             .filter(|quad| {
                 let rect = quad.bounds;
@@ -113,8 +114,7 @@ pub fn painted_fills_inside(cx: &mut VisualTestContext, selector: &'static str) 
             value >= f32::from(start) * scale - 1.0
                 && value <= f32::from(start + length) * scale + 1.0
         };
-        window
-            .painted_quads()
+        painted_quads(window)
             .into_iter()
             .filter(|quad| {
                 inside(quad.bounds.origin.x.0, bounds.origin.x, bounds.size.width)
@@ -210,7 +210,7 @@ pub mod source_guards {
         out
     }
 
-    pub const ELEMENT_OPACITY_HINT: &str = "since gpui-ce #330 an element opacity below 1.0 paints a viewport-sized offscreen group that defeats partial redraw; use with_alpha or AppTheme::disabled_color";
+    pub const ELEMENT_OPACITY_HINT: &str = "an element opacity below 1.0 fades each quad and glyph inside on its own, so a fill shows what it covers; use with_alpha or AppTheme::disabled_color";
 
     /// Production files using element opacity, as `.opacity(` calls or `Some`
     /// writes to an `opacity` field, with their counts.
@@ -371,7 +371,9 @@ pub mod source_guards {
             let relative = path.strip_prefix(src_dir).expect("source below src");
             let relative_str = relative.to_string_lossy().replace('\\', "/");
             let is_test_source = relative.components().any(|component| {
-                component.as_os_str() == "tests" || component.as_os_str() == "smoke_tests"
+                ["tests", "smoke_tests", "test_support"]
+                    .iter()
+                    .any(|dir| component.as_os_str() == *dir)
             }) || relative.file_name().is_some_and(|name| {
                 name == "tests.rs" || name == "smoke_tests.rs" || name == "test_support.rs"
             });
@@ -402,9 +404,8 @@ pub mod source_guards {
     }
 
     /// Discrete controls must style and activate through the shared
-    /// interaction APIs: no ad-hoc `.hover(|..`/`.active(|..`
-    /// (or their deprecated `.hover`/`.active` names), raw `.on_click`, bare
-    /// `.on_mouse_up`, or raw button presses.
+    /// interaction APIs: no ad-hoc `.hover(|..`/`.active(|..`, raw
+    /// `.on_click`, bare `.on_mouse_up`, or raw button presses.
     pub fn discrete_control_violations(
         src_dir: &Path,
         allow: &DiscreteControlAllowlist<'_>,

@@ -5,6 +5,7 @@ use super::*;
 use crate::view::sidebar_details::DetailsToggle;
 use crate::view::test_support::{self, TestBackend};
 use gitcomet_core::domain::{StashEntry, Tag};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 fn stash_id(index: usize) -> CommitId {
     CommitId(format!("c0ffee{index}").into())
@@ -35,7 +36,7 @@ type Opened<'a> = (
     AppStore,
     Entity<GitCometView>,
     Entity<SidebarPaneView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
 );
 
 fn open_sidebar(cx: &mut gpui::TestAppContext) -> Opened<'_> {
@@ -46,7 +47,7 @@ pub(super) fn open_with_state(cx: &mut gpui::TestAppContext, state: Arc<AppState
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.replace_snapshot_for_test(state.clone());
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+        cx.open_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             test_support::push_test_state(view, state, cx);
@@ -61,17 +62,13 @@ pub(super) fn open_with_state(cx: &mut gpui::TestAppContext, state: Arc<AppState
 
 pub(super) fn rows(
     pane: &Entity<SidebarPaneView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> SidebarPresentation {
     cx.update(|_, app| pane.update(app, |pane, _| pane.branch_sidebar_presentation_cached()))
         .expect("the branch list is built")
 }
 
-fn stash_ix(
-    pane: &Entity<SidebarPaneView>,
-    cx: &mut gpui::VisualTestContext,
-    index: usize,
-) -> usize {
+fn stash_ix(pane: &Entity<SidebarPaneView>, cx: &mut VisualTestContext, index: usize) -> usize {
     rows(pane, cx)
         .rows
         .iter()
@@ -83,7 +80,7 @@ fn stash_ix(
 
 fn branch_ix(
     pane: &Entity<SidebarPaneView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     branch: &BranchMenuTarget,
 ) -> usize {
     rows(pane, cx)
@@ -96,7 +93,7 @@ fn branch_ix(
 /// Whether the row after `ix` is its details.
 pub(super) fn has_details(
     pane: &Entity<SidebarPaneView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     ix: usize,
 ) -> bool {
     matches!(
@@ -105,15 +102,15 @@ pub(super) fn has_details(
     )
 }
 
-pub(super) fn bounds(cx: &mut gpui::VisualTestContext, selector: String) -> Option<Bounds<Pixels>> {
+pub(super) fn bounds(cx: &mut VisualTestContext, selector: String) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(selector.leak())
 }
 
-pub(super) fn stash_row(cx: &mut gpui::VisualTestContext, index: usize) -> Bounds<Pixels> {
+pub(super) fn stash_row(cx: &mut VisualTestContext, index: usize) -> Bounds<Pixels> {
     bounds(cx, format!("stash_sidebar_row_{index}")).expect("the stash row is painted")
 }
 
-pub(super) fn click(cx: &mut gpui::VisualTestContext, at: Point<Pixels>, click_count: usize) {
+pub(super) fn click(cx: &mut VisualTestContext, at: Point<Pixels>, click_count: usize) {
     cx.simulate_event(MouseDownEvent {
         position: at,
         modifiers: gpui::Modifiers::default(),
@@ -502,7 +499,7 @@ fn check_expanded_header(
     view: &Entity<GitCometView>,
     ix: usize,
     header: &'static str,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> (gpui::Background, PopoverKind) {
     use crate::test_support::painted_control_quads as paint;
 
@@ -511,7 +508,7 @@ fn check_expanded_header(
     let body = cx.debug_bounds(details).unwrap();
     assert_eq!(top.bottom(), body.top());
     assert_eq!(top.size.width, body.size.width);
-    let fill = |cx: &mut gpui::VisualTestContext, selector| paint(cx, selector).last().unwrap().0;
+    let fill = |cx: &mut VisualTestContext, selector| paint(cx, selector).last().unwrap().0;
     cx.simulate_mouse_move(body.center(), None, gpui::Modifiers::default());
     test_support::redraw(cx);
     let resting = fill(cx, details);
@@ -708,7 +705,7 @@ fn the_details_of_an_item_that_goes_away_are_dropped(cx: &mut gpui::TestAppConte
     let (_store, view, pane, cx) = open_sidebar(cx);
     let at = stash_row(cx, 2).center();
     click(cx, at, 1);
-    let open = |cx: &mut gpui::VisualTestContext| {
+    let open = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let pane = pane.read(app);
             pane.open_details.open_keys(pane.active_repo().unwrap())
@@ -806,7 +803,7 @@ fn opening_a_row_cut_by_the_top_edge_keeps_that_row_in_place(cx: &mut gpui::Test
         })
     });
     test_support::redraw(cx);
-    let drawn_y = |cx: &mut gpui::VisualTestContext| {
+    let drawn_y = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let pane = pane.read(app);
             let scroll = -f32::from(pane.branches_scroll.0.borrow().base_handle.offset().y);
@@ -1003,7 +1000,7 @@ fn linked_tabs_share_open_rows_and_rebuild_actions_for_the_current_worktree(
     separate.common_dir = Some(separate.spec.workdir.join(".git").into());
     Arc::make_mut(&mut state).repos.extend([linked, separate]);
     let (store, view, pane, cx) = open_with_state(cx, state.clone());
-    let mut switch = |cx: &mut gpui::VisualTestContext, id| {
+    let mut switch = |cx: &mut VisualTestContext, id| {
         Arc::make_mut(&mut state).active_repo = Some(RepoId(id));
         store.replace_snapshot_for_test(state.clone());
         test_support::redraw_from_store(&view, cx);
@@ -1098,7 +1095,7 @@ fn a_removing_worktree_replaces_its_icon_and_hover_arrow_until_completion(
     let name = bounds(cx, label.clone()).unwrap();
     assert!(bounds(cx, glyph.clone()).is_some());
     let set_pending =
-        |cx: &mut gpui::VisualTestContext, state: &mut Arc<AppState>, pending: Vec<PathBuf>| {
+        |cx: &mut VisualTestContext, state: &mut Arc<AppState>, pending: Vec<PathBuf>| {
             let state_mut = Arc::make_mut(state);
             state_mut.repos[0].worktrees_in_flight = pending.len() as u32;
             let repo_id = state_mut.repos[0].id;
@@ -1312,7 +1309,7 @@ fn open_worktree_activity_refreshes_in_place_and_only_takes_space_when_known(
     click(cx, row.center(), 1);
     let activity: &'static str = format!("sidebar_details_{}_activity", ix + 1).leak();
     assert!(cx.debug_bounds(activity).is_none());
-    let update = |cx: &mut gpui::VisualTestContext, state: &mut Arc<AppState>, at| {
+    let update = |cx: &mut VisualTestContext, state: &mut Arc<AppState>, at| {
         let repo = &mut Arc::make_mut(state).repos[0];
         let Loadable::Ready(trees) = &mut repo.worktrees else {
             unreachable!()
@@ -1328,7 +1325,7 @@ fn open_worktree_activity_refreshes_in_place_and_only_takes_space_when_known(
         });
         test_support::redraw(cx);
     };
-    let read = |cx: &mut gpui::VisualTestContext| {
+    let read = |cx: &mut VisualTestContext| {
         let mark = cx.debug_bounds(activity).expect("last activity is shown");
         cx.simulate_mouse_move(mark.center(), None, gpui::Modifiers::default());
         test_support::wait_for_native_tooltip(cx);
@@ -1396,7 +1393,7 @@ fn open_worktree_details_show_fresh_counts_without_replacing_the_rows(
     let row = bounds(cx, format!("worktree_row_81_{ix}")).unwrap();
     click(cx, row.center(), 1);
     let opened = rows(&pane, cx);
-    let check = |cx: &mut gpui::VisualTestContext, expected: &str| {
+    let check = |cx: &mut VisualTestContext, expected: &str| {
         let counts = bounds(cx, format!("sidebar_details_{}_changes", ix + 1)).unwrap();
         cx.simulate_mouse_move(counts.center(), None, gpui::Modifiers::default());
         test_support::wait_for_native_tooltip(cx);
@@ -1450,7 +1447,7 @@ fn sidebar_selection_tracks_tags_and_submodules_across_expansion(cx: &mut gpui::
     let (_store, _view, pane, cx) = open_with_state(cx, state);
     let selected: gpui::Background =
         cx.update(|_, app| crate::view::selected_row_bg(AppTheme::current(app)).into());
-    let selected_at = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+    let selected_at = |cx: &mut VisualTestContext, selector: &'static str| {
         paint(cx, selector)
             .iter()
             .any(|(fill, _)| *fill == selected)

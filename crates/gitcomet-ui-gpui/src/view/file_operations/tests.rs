@@ -7,6 +7,7 @@ use crate::view::test_support::{
 };
 use gitcomet_core::filesystem::TransferIntent;
 use gitcomet_state::store::AppStore;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use gpui::{Modifiers, MouseButton};
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ mod close_deletes;
 
 fn open_window(
     cx: &mut gpui::TestAppContext,
-) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (root, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
@@ -28,7 +29,7 @@ fn open_window(
     (root, cx)
 }
 
-fn draw(cx: &mut gpui::VisualTestContext) {
+fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -40,7 +41,7 @@ fn draw(cx: &mut gpui::VisualTestContext) {
 /// that clock, and would otherwise never run again.
 fn pump_until(
     root: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     mut done: impl FnMut(&GitCometView, &gpui::App) -> bool,
 ) -> bool {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -53,14 +54,14 @@ fn pump_until(
         }
         let step = std::time::Duration::from_millis(5);
         std::thread::sleep(step);
-        cx.executor().advance_clock(step);
+        cx.advance_clock(step);
     }
     false
 }
 
 fn conflict_prompt(
     root: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Option<FilesystemConflictPrompt> {
     cx.update(|_, app| match popover_kind(root.read(app), app) {
         Some(PopoverKind::FilesystemConflict(prompt)) => Some(prompt),
@@ -68,7 +69,7 @@ fn conflict_prompt(
     })
 }
 
-fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
     draw(cx);
     let center = cx
         .debug_bounds(selector)

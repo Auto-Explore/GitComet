@@ -1,10 +1,8 @@
 use super::*;
 use crate::view::panels::tests::diff_renderer;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
-fn open_mergetool_settings_and_draw(
-    view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-) {
+fn open_mergetool_settings_and_draw(view: &gpui::Entity<GitCometView>, cx: &mut VisualTestContext) {
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
@@ -22,7 +20,7 @@ fn open_mergetool_settings_and_draw(
     });
 }
 
-fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click_debug_selector(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector} in debug bounds"))

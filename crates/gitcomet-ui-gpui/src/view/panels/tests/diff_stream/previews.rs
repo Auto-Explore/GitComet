@@ -1,5 +1,6 @@
 use super::*;
 use gitcomet_core::domain::{Diff, DiffPreviewTextSide, FileDiffImage, FileDiffText};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 pub(super) fn png() -> Vec<u8> {
     let image = image::RgbaImage::from_pixel(64, 64, image::Rgba([255, 0, 0, 255]));
@@ -9,7 +10,7 @@ pub(super) fn png() -> Vec<u8> {
 }
 
 pub(super) fn load_section(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     path: &str,
     contents: impl FnOnce(&mut gitcomet_state::model::DiffState),
@@ -19,7 +20,7 @@ pub(super) fn load_section(
     // A file that comes back into view reads a new session while the one it
     // had can still be open, so the stream says which one to wait for.
     let store = cx.update(|_, app| view.read(app).store.clone());
-    let shown = |cx: &mut gpui::VisualTestContext| {
+    let shown = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
             let keys = stream.section_keys();
@@ -58,7 +59,7 @@ pub(super) fn load_section(
 fn image_stream(
     cx: &mut gpui::TestAppContext,
     comparison: bool,
-) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+) -> (gpui::Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths: Vec<_> = (0..20).map(|ix| format!("shot_{ix:02}.png")).collect();
@@ -112,7 +113,7 @@ fn a_zoomed_picture_pans_until_its_edge_then_scrolls_the_stream(cx: &mut gpui::T
     });
     draw_and_drain_test_window(cx);
     let position = cx.debug_bounds("image_viewport").unwrap().center();
-    let wheel = |cx: &mut gpui::VisualTestContext, dy| {
+    let wheel = |cx: &mut VisualTestContext, dy| {
         cx.simulate_event(gpui::ScrollEvent {
             position,
             delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(dy))),
@@ -250,7 +251,7 @@ fn svg_and_diagram_headings_swap_their_own_preview_for_source(cx: &mut gpui::Tes
         let blame = cx.debug_bounds("diff_stream_section_blame_0").unwrap();
         cx.simulate_click(blame.center(), Modifiers::default());
         draw_and_drain_test_window(cx);
-        let annotated = |cx: &mut gpui::VisualTestContext| {
+        let annotated = |cx: &mut VisualTestContext| {
             cx.update(|_, app| renderers_of(&view, app)[0].read(app).annotate_enabled)
         };
         assert!(annotated(cx));
@@ -301,7 +302,7 @@ fn markdown_keeps_the_last_code_block_above_the_next_heading(cx: &mut gpui::Test
             let bounds = cx.debug_bounds(action).unwrap();
             cx.simulate_click(bounds.center(), Modifiers::default());
         }
-        cx.update(|window, app| window.simulate_next_frame(app));
+        cx.update(|window, app| window.run_next_frame_callbacks(app));
         cx.run_until_parked();
         let last = cx.debug_bounds(code).expect("last code block");
         let stream = cx.debug_bounds("diff_stream").unwrap();
@@ -575,7 +576,7 @@ fn markdown_approval_survives_scrolling_but_not_policy_changes(cx: &mut gpui::Te
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let paths: Vec<_> = (0..40).map(|ix| format!("file_{ix:02}.md")).collect();
     let url = "https://example.invalid/icon.png";
-    let policy = |cx: &mut gpui::VisualTestContext, next| {
+    let policy = |cx: &mut VisualTestContext, next| {
         cx.update(|_, app| {
             view.update(app, |root, cx| {
                 root.set_remote_markdown_image_policy(next, cx)
@@ -623,7 +624,7 @@ fn markdown_approval_follows_the_image_policy_for_live_sections(cx: &mut gpui::T
     use crate::view::RemoteMarkdownImagePolicy;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
-    let set_policy = |cx: &mut gpui::VisualTestContext, policy| {
+    let set_policy = |cx: &mut VisualTestContext, policy| {
         cx.update(|_, app| {
             view.update(app, |root, cx| {
                 root.set_remote_markdown_image_policy(policy, cx)
@@ -746,9 +747,11 @@ fn whole_markdown_files_use_one_margin_bar_without_tinting_the_blocks(
                 ),
             };
             assert!(
-                !window.painted_quads().iter().any(|quad| {
-                    quad.background == tint.into() && quad.bounds.size.width.0 > 100.0
-                }),
+                !gitcomet_ui_kit::test_support::painted_quads(window)
+                    .iter()
+                    .any(|quad| {
+                        quad.background == tint.into() && quad.bounds.size.width.0 > 100.0
+                    }),
                 "{side:?}"
             );
         });

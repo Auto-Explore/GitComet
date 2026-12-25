@@ -1,11 +1,12 @@
 //! Commit form: message drafts, amend and merge prefills, commit dispatch.
 
 use super::*;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 /// Read the painted quad and the IME anchor independently of caret row lookup.
 fn draw_and_assert_commit_end_caret(
     input: &gpui::Entity<gitcomet_ui_kit::TextInput>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> usize {
     use gpui::EntityInputHandler as _;
     for _ in 0..3 {
@@ -26,8 +27,7 @@ fn draw_and_assert_commit_end_caret(
             assert_eq!(ime.top(), expected_top, "commit IME anchor for {text:?}");
             let scale = window.scale_factor();
             let color = input.theme_for_test().colors.editor.cursor;
-            let caret = window
-                .painted_quads()
+            let caret = gitcomet_ui_kit::test_support::painted_quads(window)
                 .into_iter()
                 .find(|quad| {
                     quad.background == color.into()
@@ -53,7 +53,7 @@ fn cached_commit_form_caret_tracks_wrapped_growth_and_shrink(cx: &mut gpui::Test
     let _cache_guard = crate::view::enable_stable_cached_views_for_test();
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
@@ -147,7 +147,7 @@ fn staged_revert_offers_its_message_to_an_empty_commit_box(cx: &mut gpui::TestAp
             ..AppState::test_default()
         })
     };
-    let commit_box_text = |cx: &mut gpui::VisualTestContext| {
+    let commit_box_text = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let details_pane = view.read(app).details_pane.clone();
             let pane = details_pane.read(app);
@@ -222,7 +222,7 @@ fn a_withdrawn_suggestion_clears_its_autofill_after_the_box_reshapes_it(
             ..AppState::test_default()
         })
     };
-    let commit_box_text = |cx: &mut gpui::VisualTestContext| {
+    let commit_box_text = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let pane = view.read(app).details_pane.read(app);
             pane.commit_message_editor.read(app).text(app)
@@ -468,13 +468,13 @@ fn amend_replaces_the_draft_with_head_message_until_turned_off(cx: &mut gpui::Te
         });
     });
 
-    let message = |cx: &mut gpui::VisualTestContext| {
+    let message = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let pane = view.read(app).details_pane.clone();
             pane.read(app).commit_message_editor.read(app).text(app)
         })
     };
-    let toggle = |cx: &mut gpui::VisualTestContext| {
+    let toggle = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 this.details_pane
@@ -630,7 +630,7 @@ fn amend_prefills_commit_message_once_recent_messages_load(cx: &mut gpui::TestAp
 #[gpui::test]
 fn commit_message_focus_after_initial_draw_accepts_typed_input(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
@@ -767,7 +767,7 @@ fn commit_box_grows_in_the_frame_that_wraps_its_text(cx: &mut gpui::TestAppConte
     let _cache_guard = crate::view::enable_stable_cached_views_for_test();
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
@@ -805,7 +805,7 @@ fn commit_box_grows_in_the_frame_that_wraps_its_text(cx: &mut gpui::TestAppConte
     }
 
     cx.simulate_input("alpha");
-    let rows_and_height = |cx: &mut gpui::VisualTestContext| {
+    let rows_and_height = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let rows = input
                 .read(app)
@@ -822,7 +822,7 @@ fn commit_box_grows_in_the_frame_that_wraps_its_text(cx: &mut gpui::TestAppConte
     assert_eq!(rows, 1);
     let line_height =
         cx.update(|_window, app| input.read(app).hotspot_bounds(&(0..1)).unwrap().size.height);
-    let assert_box_fits = |cx: &mut gpui::VisualTestContext, context: &str| {
+    let assert_box_fits = |cx: &mut VisualTestContext, context: &str| {
         let (rows, height) = rows_and_height(cx);
         let expected = min_height + line_height * rows.saturating_sub(MIN_ROWS) as f32;
         assert!(
@@ -876,7 +876,7 @@ fn typing_in_the_commit_box_replays_the_cached_bottom_bar_and_toasts(
 ) {
     let _cache_guard = crate::view::enable_stable_cached_views_for_test();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
@@ -918,13 +918,12 @@ fn typing_in_the_commit_box_replays_the_cached_bottom_bar_and_toasts(
     });
     // Let the toast's fade-in finish: an animation renders its view per frame.
     for _ in 0..10 {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(100));
+        cx.advance_clock(std::time::Duration::from_millis(100));
         cx.update(|window, app| {
             let _ = window.draw(app);
         });
     }
-    let renders = |cx: &mut gpui::VisualTestContext| {
+    let renders = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let root = view.read(app);
             (
@@ -981,7 +980,7 @@ fn collapsing_a_pane_rerenders_the_cached_bottom_bar(cx: &mut gpui::TestAppConte
         });
         let _ = window.draw(app);
     });
-    let renders = |cx: &mut gpui::VisualTestContext| {
+    let renders = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| view.read(app).bottom_status_bar.read(app).render_count)
     };
     for collapse in [
@@ -1021,7 +1020,7 @@ fn a_tiling_change_rerenders_the_cached_bottom_bar(cx: &mut gpui::TestAppContext
         });
         let _ = window.draw(app);
     });
-    let renders = |cx: &mut gpui::VisualTestContext| {
+    let renders = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| view.read(app).bottom_status_bar.read(app).render_count)
     };
     let before = renders(cx);
@@ -1054,7 +1053,7 @@ fn a_tiling_change_rerenders_the_cached_bottom_bar(cx: &mut gpui::TestAppContext
 fn holding_a_drag_selection_past_the_commit_box_scrolls_it(cx: &mut gpui::TestAppContext) {
     let _cache_guard = crate::view::enable_stable_cached_views_for_test();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
@@ -1075,7 +1074,7 @@ fn holding_a_drag_selection_past_the_commit_box_scrolls_it(cx: &mut gpui::TestAp
     let message: String = (0..40)
         .map(|ix| format!("commit message line {ix}\n"))
         .collect();
-    let draw = |cx: &mut gpui::VisualTestContext| {
+    let draw = |cx: &mut VisualTestContext| {
         cx.update(|window, app| {
             let _ = window.draw(app);
         });
@@ -1124,8 +1123,7 @@ fn holding_a_drag_selection_past_the_commit_box_scrolls_it(cx: &mut gpui::TestAp
     cx.simulate_mouse_move(below, Some(MouseButton::Left), Modifiers::default());
     draw(cx);
     for _ in 0..10 {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(16));
+        cx.advance_clock(std::time::Duration::from_millis(16));
         cx.run_until_parked();
         draw(cx);
     }
@@ -1207,7 +1205,7 @@ fn two_repo_state(
 }
 
 /// A window on `state` with the commit box focused.
-fn commit_box_window(cx: &mut gpui::VisualTestContext, view: &CommitView, state: Arc<AppState>) {
+fn commit_box_window(cx: &mut VisualTestContext, view: &CommitView, state: Arc<AppState>) {
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             push_test_state(this, state, cx);
@@ -1220,7 +1218,7 @@ fn commit_box_window(cx: &mut gpui::VisualTestContext, view: &CommitView, state:
     });
 }
 
-fn set_commit_box_text(cx: &mut gpui::VisualTestContext, view: &CommitView, text: &str) {
+fn set_commit_box_text(cx: &mut VisualTestContext, view: &CommitView, text: &str) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
@@ -1231,14 +1229,14 @@ fn set_commit_box_text(cx: &mut gpui::VisualTestContext, view: &CommitView, text
     });
 }
 
-fn commit_box_text_of(cx: &mut gpui::VisualTestContext, view: &CommitView) -> String {
+fn commit_box_text_of(cx: &mut VisualTestContext, view: &CommitView) -> String {
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.read(app);
         pane.commit_message_editor.read(app).text(app).to_string()
     })
 }
 
-fn submit_commit_box(cx: &mut gpui::VisualTestContext, view: &CommitView) {
+fn submit_commit_box(cx: &mut VisualTestContext, view: &CommitView) {
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
@@ -1248,7 +1246,7 @@ fn submit_commit_box(cx: &mut gpui::VisualTestContext, view: &CommitView) {
     });
 }
 
-fn sync_store(cx: &mut gpui::VisualTestContext, view: &CommitView) {
+fn sync_store(cx: &mut VisualTestContext, view: &CommitView) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             crate::view::test_support::sync_store_snapshot(this, cx);
@@ -1258,7 +1256,7 @@ fn sync_store(cx: &mut gpui::VisualTestContext, view: &CommitView) {
 }
 
 /// The store's failure snapshot drops the staged status; the user stages again.
-fn restage(cx: &mut gpui::VisualTestContext, view: &CommitView, id: u64) {
+fn restage(cx: &mut VisualTestContext, view: &CommitView, id: u64) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             let repo_id = gitcomet_state::model::RepoId(id);
@@ -1268,9 +1266,9 @@ fn restage(cx: &mut gpui::VisualTestContext, view: &CommitView, id: u64) {
     cx.run_until_parked();
 }
 
-fn new_commit_view(cx: &mut gpui::TestAppContext) -> (CommitView, &mut gpui::VisualTestContext) {
+fn new_commit_view(cx: &mut gpui::TestAppContext) -> (CommitView, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    cx.add_window_view(|window, cx| {
+    cx.open_view(|window, cx| {
         window.activate_window();
         super::super::super::GitCometView::new(store, events, None, window, cx)
     })
@@ -1333,7 +1331,7 @@ fn amendable_repo(id: u64) -> gitcomet_state::model::RepoState {
     repo
 }
 
-fn toggle_amend(cx: &mut gpui::VisualTestContext, view: &CommitView) {
+fn toggle_amend(cx: &mut VisualTestContext, view: &CommitView) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane
@@ -1419,7 +1417,7 @@ fn switching_repo_while_amending_keeps_the_pre_amend_draft(cx: &mut gpui::TestAp
         gitcomet_state::model::RepoId(70),
     );
     let (repo_a, repo_b) = (amendable_repo(69), staged_repo(70));
-    let show = |cx: &mut gpui::VisualTestContext, active| {
+    let show = |cx: &mut VisualTestContext, active| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 push_test_state(
@@ -1559,7 +1557,7 @@ fn background_repo_commit_success_drops_its_draft(cx: &mut gpui::TestAppContext)
     set_commit_box_text(cx, &view, "background ship");
     submit_commit_box(cx, &view);
 
-    let push = |cx: &mut gpui::VisualTestContext, state: Arc<AppState>| {
+    let push = |cx: &mut VisualTestContext, state: Arc<AppState>| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| push_test_state(this, state, cx));
         });
@@ -1661,7 +1659,7 @@ fn staged_repo_with_dirty_submodule(id: u64) -> gitcomet_state::model::RepoState
 
 /// The leave-behind prompt the window shows, once it has drawn.
 fn leave_behind_prompt(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &CommitView,
 ) -> Option<crate::view::SubmoduleLeaveBehindPrompt> {
     cx.run_until_parked();
@@ -1674,7 +1672,7 @@ fn leave_behind_prompt(
     )
 }
 
-fn click_leave_behind_answer(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click_leave_behind_answer(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector} to be drawn"))
@@ -1844,10 +1842,7 @@ fn linked_state(active: gitcomet_state::model::RepoId) -> Arc<AppState> {
     two_repo_state(parent, child, active)
 }
 
-fn parent_message_input_of(
-    cx: &mut gpui::VisualTestContext,
-    view: &CommitView,
-) -> (String, String) {
+fn parent_message_input_of(cx: &mut VisualTestContext, view: &CommitView) -> (String, String) {
     cx.update(|_window, app| {
         let input = view
             .read(app)
@@ -1860,7 +1855,7 @@ fn parent_message_input_of(
     })
 }
 
-fn set_parent_message(cx: &mut gpui::VisualTestContext, view: &CommitView, text: &str) {
+fn set_parent_message(cx: &mut VisualTestContext, view: &CommitView, text: &str) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
@@ -1872,7 +1867,7 @@ fn set_parent_message(cx: &mut gpui::VisualTestContext, view: &CommitView, text:
     });
 }
 
-fn push_state(cx: &mut gpui::VisualTestContext, view: &CommitView, state: Arc<AppState>) {
+fn push_state(cx: &mut VisualTestContext, view: &CommitView, state: Arc<AppState>) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| push_test_state(this, state, cx));
     });
@@ -1880,7 +1875,7 @@ fn push_state(cx: &mut gpui::VisualTestContext, view: &CommitView, state: Arc<Ap
     crate::view::test_support::redraw(cx);
 }
 
-fn store_notices(cx: &mut gpui::VisualTestContext, view: &CommitView) -> Vec<String> {
+fn store_notices(cx: &mut VisualTestContext, view: &CommitView) -> Vec<String> {
     crate::view::test_support::drain_store_worker(view, cx);
     cx.update(|_window, app| {
         view.read(app)
@@ -2165,9 +2160,9 @@ fn the_author_line_explains_what_it_leaves_out(cx: &mut gpui::TestAppContext) {
     use gitcomet_core::commit_identity::CommitIdentityState;
 
     let (view, cx) = new_commit_view(cx);
-    let hover = |cx: &mut gpui::VisualTestContext| hover_tooltip(cx, "commit_author_line");
+    let hover = |cx: &mut VisualTestContext| hover_tooltip(cx, "commit_author_line");
     // What the tooltip says now, without moving the pointer.
-    let resting = |cx: &mut gpui::VisualTestContext| {
+    let resting = |cx: &mut VisualTestContext| {
         crate::kit::tooltip::clear_visible_tooltip_text_for_test();
         redraw(cx);
         crate::kit::tooltip::tooltip_text_for_test()
@@ -2210,7 +2205,7 @@ fn the_author_line_holds_its_place_until_git_answers(cx: &mut gpui::TestAppConte
     let you = CommitIdentityState::Known(commit_identity("me"));
     let (before, after) = (amendable_repo(76), repo_with_authors(76, you));
     let repo_id = before.id;
-    let push = |cx: &mut gpui::VisualTestContext, state: Arc<AppState>| {
+    let push = |cx: &mut VisualTestContext, state: Arc<AppState>| {
         cx.update(|_window, app| view.update(app, |this, cx| push_test_state(this, state, cx)));
         cx.run_until_parked();
     };

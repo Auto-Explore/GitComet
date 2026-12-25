@@ -6,6 +6,7 @@ use super::syntax_cache_findings::{
 };
 use super::*;
 use gitcomet_state::model::RepoId;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -15,7 +16,7 @@ fn prepare_fixture(
 ) -> (
     tempfile::TempDir,
     View,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
     PathBuf,
     PathBuf,
 ) {
@@ -145,7 +146,7 @@ fn cold_click_selects_before_read_and_only_the_latest_brackets_are_painted(
 }
 
 fn fail_first_read(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &View,
     new: &std::path::Path,
     completions: Arc<AtomicUsize>,
@@ -212,7 +213,7 @@ fn retry_timer_uses_a_document_repaired_before_it_fires(cx: &mut gpui::TestAppCo
                 });
             });
         });
-        cx.executor().advance_clock(Duration::from_millis(249));
+        cx.advance_clock(Duration::from_millis(249));
         cx.run_until_parked();
         cx.update(|_, app| {
             let pane = view.read(app).diff_renderer.read(app);
@@ -220,7 +221,7 @@ fn retry_timer_uses_a_document_repaired_before_it_fires(cx: &mut gpui::TestAppCo
             assert!(pane.file_diff_click_syntax_inflight.is_empty());
         });
 
-        cx.executor().advance_clock(Duration::from_millis(1));
+        cx.advance_clock(Duration::from_millis(1));
         cx.run_until_parked();
         assert_eq!(
             completions.load(Ordering::SeqCst),
@@ -316,7 +317,7 @@ fn transient_read_retry_replays_the_original_bracket_click(cx: &mut gpui::TestAp
             gitcomet_core::domain::FileDiffTextSource::new(new).identity,
             indexed_identity
         );
-        cx.executor().advance_clock(Duration::from_millis(250));
+        cx.advance_clock(Duration::from_millis(250));
         cx.run_until_parked();
         assert_eq!(completions.load(Ordering::SeqCst), 2);
         cx.update(|_, app| {
@@ -366,11 +367,11 @@ fn failed_reads_stop_after_three_retries_despite_repeated_frames(cx: &mut gpui::
             (Duration::from_secs(1), 3),
             (Duration::from_secs(4), 4),
         ] {
-            cx.executor().advance_clock(delay);
+            cx.advance_clock(delay);
             cx.run_until_parked();
             assert_eq!(completions.load(Ordering::SeqCst), expected);
         }
-        cx.executor().advance_clock(Duration::from_secs(60));
+        cx.advance_clock(Duration::from_secs(60));
         for _ in 0..34 {
             idle_frames(cx, &view);
         }
@@ -422,7 +423,7 @@ fn accepting_a_new_generation_cancels_a_pending_syntax_retry(cx: &mut gpui::Test
             ),
         );
         wait_settled(cx, &view, 2, "src/retry.rs");
-        cx.executor().advance_clock(Duration::from_secs(60));
+        cx.advance_clock(Duration::from_secs(60));
         cx.run_until_parked();
         assert_eq!(
             completions.load(Ordering::SeqCst),
@@ -462,7 +463,7 @@ fn oversized_source_does_not_schedule_a_request_every_frame(cx: &mut gpui::TestA
         for _ in 0..34 {
             idle_frames(cx, &view);
         }
-        cx.executor().advance_clock(Duration::from_secs(60));
+        cx.advance_clock(Duration::from_secs(60));
         cx.run_until_parked();
         assert_eq!(completions.load(Ordering::SeqCst), 1);
         assert!(!sides_present(cx, &view).1);
@@ -553,7 +554,7 @@ fn reselecting_the_file_retries_an_exhausted_side(cx: &mut gpui::TestAppContext)
         let completions = Arc::new(AtomicUsize::new(0));
         let hidden = fail_first_read(cx, &view, &new, Arc::clone(&completions));
         for delay in [250, 1_000, 4_000] {
-            cx.executor().advance_clock(Duration::from_millis(delay));
+            cx.advance_clock(Duration::from_millis(delay));
             cx.run_until_parked();
         }
         std::fs::remove_dir(&new).unwrap();
@@ -632,7 +633,7 @@ fn revision_only_refresh_joins_the_running_in_memory_parse(cx: &mut gpui::TestAp
         let (view, cx) = new_view(cx);
         show(cx, &view, &state(1, 1));
         wait_settled(cx, &view, 1, path);
-        let apply = |cx: &mut gpui::VisualTestContext, state: Arc<AppState>| {
+        let apply = |cx: &mut VisualTestContext, state: Arc<AppState>| {
             let scheduler = Arc::clone(cx.dispatcher.scheduler());
             cx.update(|_, app| {
                 view.update(app, |this, cx| {
@@ -665,7 +666,7 @@ fn revision_only_refresh_joins_the_running_in_memory_parse(cx: &mut gpui::TestAp
         });
         let (queued_rows, _, rows) = apply(cx, state(2, 2));
         assert!(queued_rows, "new content starts a row build");
-        let parse_running = |cx: &mut gpui::VisualTestContext| {
+        let parse_running = |cx: &mut VisualTestContext| {
             cx.update(|_, app| {
                 view.read(app)
                     .diff_renderer
@@ -730,7 +731,7 @@ fn same_file_rebuild_parses_each_side_once(cx: &mut gpui::TestAppContext) {
     });
     // One frame, then background work is delivered before the next frame, as
     // the app's main loop does it.
-    let settle = |cx: &mut gpui::VisualTestContext, rev: u64| {
+    let settle = |cx: &mut VisualTestContext, rev: u64| {
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         loop {
             cx.update(|window, app| {

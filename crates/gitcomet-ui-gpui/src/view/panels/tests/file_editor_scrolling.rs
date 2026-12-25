@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_support::refresh_and_draw as draw_editor_frame;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use gpui::EntityInputHandler as _;
 use std::path::PathBuf;
 
@@ -335,7 +336,7 @@ fn holding_a_drag_selection_past_the_file_editor_scrolls_it(test_cx: &mut gpui::
     ];
     for (case, (filename, wrap)) in cases.into_iter().enumerate() {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = test_cx.add_window_view(|window, cx| {
+        let (view, cx) = test_cx.open_view(|window, cx| {
             window.activate_window();
             crate::view::GitCometView::new(store, events, None, window, cx)
         });
@@ -367,9 +368,8 @@ fn holding_a_drag_selection_past_the_file_editor_scrolls_it(test_cx: &mut gpui::
         let viewport = cx
             .debug_bounds("file_editor_scroll")
             .expect("editor viewport");
-        let tick = |cx: &mut gpui::VisualTestContext| {
-            cx.executor()
-                .advance_clock(std::time::Duration::from_millis(16));
+        let tick = |cx: &mut VisualTestContext| {
+            cx.advance_clock(std::time::Duration::from_millis(16));
             cx.run_until_parked();
             draw_editor_frame(cx);
         };

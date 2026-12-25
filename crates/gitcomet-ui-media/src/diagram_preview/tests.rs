@@ -2,6 +2,7 @@ use super::*;
 use crate::rendered_preview::RenderedPreviewMode;
 use gitcomet_base::Loadable;
 use gitcomet_diagrams::scene::{PreparedScene, TILE_SIZE};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use gitcomet_ui_kit::theme::AppTheme;
 use gpui::Entity;
 use gpui::IntoElement;
@@ -515,9 +516,9 @@ fn open_interaction_harness(
 ) -> (
     Entity<InteractionHarness>,
     Entity<DiagramState>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         let cache = cache(cx);
         InteractionHarness {
             state: cx.new(|cx| {
@@ -594,7 +595,7 @@ fn wheel_scrolls_the_document_and_drag_capture_survives_outside_release(
 fn smooth_ctrl_scroll_steps_the_diagram_zoom_once_per_40_px(cx: &mut gpui::TestAppContext) {
     let (_view, state, cx) = open_interaction_harness(cx);
     let center = cx.debug_bounds("diagram_viewport").unwrap().center();
-    let wheel = |cx: &mut gpui::VisualTestContext, dy: f32| {
+    let wheel = |cx: &mut VisualTestContext, dy: f32| {
         cx.simulate_event(gpui::ScrollEvent {
             position: center,
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(dy))),
@@ -605,9 +606,8 @@ fn smooth_ctrl_scroll_steps_the_diagram_zoom_once_per_40_px(cx: &mut gpui::TestA
             touch_phase: gpui::TouchPhase::Moved,
         });
     };
-    let zoom = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_, app| state.read(app).viewport.borrow().zoom)
-    };
+    let zoom =
+        |cx: &mut VisualTestContext| cx.update(|_, app| state.read(app).viewport.borrow().zoom);
     for _ in 0..8 {
         wheel(cx, 15.0);
     }
@@ -647,7 +647,7 @@ fn a_zoomed_pane_requests_only_the_rows_inside_it(cx: &mut gpui::TestAppContext)
         kind: DiagramKind::Mermaid,
         text: "flowchart TD;A-->B;B-->C;C-->D;D-->E;E-->F;F-->G;G-->H;H-->I;I-->J".into(),
     };
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         let cache = cache(cx);
         PaneHarness {
             state: cx.new(|cx| DiagramState::new(input.clone(), cache, cx)),
@@ -705,7 +705,7 @@ fn ctrl_scroll_keeps_the_point_under_the_pointer(cx: &mut gpui::TestAppContext) 
         f32::from(pointer.x - bounds.origin.x),
         f32::from(pointer.y - bounds.origin.y),
     );
-    let under_pointer = |cx: &mut gpui::VisualTestContext| {
+    let under_pointer = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let viewport = state.read(app).viewport.borrow();
             let scale = ZOOM_STEPS[viewport.zoom as usize];
@@ -786,7 +786,7 @@ fn side_by_side_diagrams_settle_on_a_large_screen(cx: &mut gpui::TestAppContext)
         kind: DiagramKind::Mermaid,
         text: format!("{source}Pane{pane}\n").into(),
     });
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         let cache = cache(cx);
         SplitHarness {
             sides: inputs
@@ -796,7 +796,7 @@ fn side_by_side_diagrams_settle_on_a_large_screen(cx: &mut gpui::TestAppContext)
         }
     });
     cx.simulate_resize(gpui::size(px(2560.0), px(1440.0)));
-    let rasterized = |cx: &mut gpui::VisualTestContext| {
+    let rasterized = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             app.try_global::<AppDiagramCache>()
                 .expect("AppDiagramCache global")
@@ -839,7 +839,7 @@ fn a_wide_diagram_scrolls_sideways_with_its_scrollbar(cx: &mut gpui::TestAppCont
         .collect::<Vec<_>>()
         .join("\n");
     let key = DiagramKey::new(DiagramKind::Mermaid, source.into());
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         let cache = cache(cx);
         InteractionHarness {
             state: cx.new(|cx| DiagramState::new(DiagramInput::Key(key.clone()), cache, cx)),
@@ -882,7 +882,7 @@ fn a_sideways_swipe_pans_a_wide_diagram(cx: &mut gpui::TestAppContext) {
         .collect::<Vec<_>>()
         .join("\n");
     let key = DiagramKey::new(DiagramKind::Mermaid, source.into());
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         let cache = cache(cx);
         InteractionHarness {
             state: cx.new(|cx| DiagramState::new(DiagramInput::Key(key.clone()), cache, cx)),
@@ -943,7 +943,7 @@ fn a_collapsed_tall_diagram_scrolls_with_its_vertical_scrollbar(cx: &mut gpui::T
         DiagramKind::Mermaid,
         "flowchart TD;A-->B;B-->C;C-->D;D-->E;E-->F;F-->G".into(),
     );
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         let cache = cache(cx);
         InteractionHarness {
             state: cx.new(|cx| DiagramState::new(DiagramInput::Key(key.clone()), cache, cx)),
@@ -986,7 +986,7 @@ fn narrowing_the_window_gives_a_fitting_diagram_its_scrollbar(cx: &mut gpui::Tes
         .collect::<Vec<_>>()
         .join("\n");
     let key = DiagramKey::new(DiagramKind::Mermaid, source.into());
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, cx) = cx.open_view(|_, cx| {
         let cache = cache(cx);
         InteractionHarness {
             state: cx.new(|cx| DiagramState::new(DiagramInput::Key(key.clone()), cache, cx)),
@@ -995,7 +995,7 @@ fn narrowing_the_window_gives_a_fitting_diagram_its_scrollbar(cx: &mut gpui::Tes
         }
     });
     let state = cx.update(|_, app| view.read(app).state.clone());
-    let overflow = |cx: &mut gpui::VisualTestContext| {
+    let overflow = |cx: &mut VisualTestContext| {
         cx.update(|_, app| state.read(app).viewport.borrow().overflow(Horizontal))
     };
     for _ in 0..3 {
@@ -1029,7 +1029,7 @@ fn narrowing_the_window_gives_a_fitting_diagram_its_scrollbar(cx: &mut gpui::Tes
 fn a_block_showing_its_source_shows_no_tiles(cx: &mut gpui::TestAppContext) {
     let (view, state, cx) = open_interaction_harness(cx);
     gitcomet_ui_kit::test_support::redraw(cx);
-    let shown = |cx: &mut gpui::VisualTestContext| {
+    let shown = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let state = state.read(app);
             let inner = state.cache.inner.lock().unwrap();
@@ -1089,11 +1089,11 @@ impl Render for Harness {
 #[gpui::test]
 fn embedded_diagram_uses_preview_code_and_markdown_source_fallback(cx: &mut gpui::TestAppContext) {
     let source: Arc<str> = "flowchart LR\nA-->B".into();
-    let (view, cx) = cx.add_window_view(|_, _| Harness {
+    let (view, cx) = cx.open_view(|_, _| Harness {
         key: DiagramKey::new(DiagramKind::Mermaid, source.clone()),
         force_source: false,
     });
-    let wait = |cx: &mut gpui::VisualTestContext, source: Arc<str>, success: bool| {
+    let wait = |cx: &mut VisualTestContext, source: Arc<str>, success: bool| {
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         loop {
             cx.update(|window, app| {

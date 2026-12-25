@@ -1,5 +1,6 @@
 use super::*;
 use alacritty_terminal::{event_loop::Msg, vte::ansi::Processor};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use gpui::{Keystroke, Modifiers, ScrollDelta, ScrollEvent, TouchPhase};
 
 fn wheel(lines: f32) -> ScrollEvent {
@@ -13,7 +14,7 @@ fn wheel(lines: f32) -> ScrollEvent {
 
 fn with_recording_pty(
     view: &Entity<TerminalViewportView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     input: impl FnOnce(&mut TerminalViewportView, &mut Window, &mut gpui::Context<TerminalViewportView>),
 ) -> smol::channel::Receiver<Msg> {
     let (pty, messages) = PtySender::recording();

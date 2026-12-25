@@ -383,6 +383,7 @@ impl SegmentedControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{TestWindows as _, VisualTestContext};
     use gpui::Render;
 
     struct AdaptivePicker {
@@ -420,7 +421,7 @@ mod tests {
     fn adaptive_tabs_keep_selection_full_and_collapse_trailing_labels(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (view, cx) = cx.add_window_view(|_, _| AdaptivePicker {
+        let (view, cx) = cx.open_view(|_, _| AdaptivePicker {
             selected: 0,
             width: px(500.0),
         });
@@ -493,14 +494,14 @@ mod tests {
     #[gpui::test]
     fn a_click_selects_its_segment_and_only_that_one_is_raised(cx: &mut gpui::TestAppContext) {
         let theme = AppTheme::gitcomet_dark();
-        let (view, cx) = cx.add_window_view(|_, _| Picker {
+        let (view, cx) = cx.open_view(|_, _| Picker {
             theme,
             selected: 0,
             split_disabled: false,
         });
         crate::test_support::redraw(cx);
         let raised: gpui::Background = theme.colors.surface.raised.into();
-        let is_raised = |cx: &mut gpui::VisualTestContext, selector| {
+        let is_raised = |cx: &mut VisualTestContext, selector| {
             crate::test_support::painted_control_quads(cx, selector)
                 .iter()
                 .any(|(fill, _)| *fill == raised)
@@ -517,7 +518,7 @@ mod tests {
 
     #[gpui::test]
     fn disabled_segments_ignore_clicks_until_enabled(cx: &mut gpui::TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| Picker {
+        let (view, cx) = cx.open_view(|_, _| Picker {
             theme: AppTheme::gitcomet_dark(),
             selected: 0,
             split_disabled: true,

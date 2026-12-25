@@ -182,6 +182,7 @@ pub(super) fn vertical_ink(quad: &gpui::Quad) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
     use gpui::Styled;
     use std::rc::Rc;
 
@@ -201,7 +202,7 @@ mod tests {
     }
 
     fn painted(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<PaintView>,
         scale_factor: f32,
         paint: impl Fn(&mut Window) + 'static,
@@ -213,7 +214,7 @@ mod tests {
                 cx.notify();
             });
             let _ = window.draw(app);
-            window.painted_quads()
+            gitcomet_ui_kit::test_support::painted_quads(window)
         })
     }
 
@@ -227,7 +228,7 @@ mod tests {
     fn fractional_shapes_paint_quads_whose_radius_fits_the_snapped_size(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (view, cx) = cx.add_window_view(|_, _| PaintView(Rc::new(|_| {})));
+        let (view, cx) = cx.open_view(|_, _| PaintView(Rc::new(|_| {})));
         for scale_factor in DEVICE_SCALES {
             for (width, height) in [(21.43, 21.43), (7.0, 7.0), (60.75, 17.3)] {
                 let quads = painted(cx, &view, scale_factor, move |window| {
@@ -264,7 +265,7 @@ mod tests {
     /// A dotted leader's dots share one round device size wherever they land.
     #[gpui::test]
     fn dots_share_one_device_size_and_stay_round(cx: &mut gpui::TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| PaintView(Rc::new(|_| {})));
+        let (view, cx) = cx.open_view(|_, _| PaintView(Rc::new(|_| {})));
         for (scale_factor, expected) in [(1.0, 2.0), (1.25, 2.0), (1.5, 2.0), (2.0, 3.0)] {
             let quads = painted(cx, &view, scale_factor, |window| {
                 for index in 0..6 {
@@ -295,7 +296,7 @@ mod tests {
 
     #[gpui::test]
     fn every_scale_snaps_each_dash_independently(cx: &mut gpui::TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| PaintView(Rc::new(|_| {})));
+        let (view, cx) = cx.open_view(|_, _| PaintView(Rc::new(|_| {})));
         for scale in DEVICE_SCALES {
             let quads = painted(cx, &view, scale, move |window| {
                 paint_dashed_vertical(
@@ -328,7 +329,7 @@ mod tests {
     #[gpui::test]
     fn dashed_vertical_lane_is_quads_without_a_path(cx: &mut gpui::TestAppContext) {
         use gitcomet_core::history_perf::{self, Work};
-        let (view, cx) = cx.add_window_view(|_, _| PaintView(Rc::new(|_| {})));
+        let (view, cx) = cx.open_view(|_, _| PaintView(Rc::new(|_| {})));
         let _capture = history_perf::capture();
         let quads = painted(cx, &view, 1.0, |window| {
             paint_dashed_vertical(
@@ -355,7 +356,7 @@ mod tests {
     fn normal_row_halves_keep_eight_pixel_dashes_and_five_pixel_spaces(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (view, cx) = cx.add_window_view(|_, _| PaintView(Rc::new(|_| {})));
+        let (view, cx) = cx.open_view(|_, _| PaintView(Rc::new(|_| {})));
         let quads = painted(cx, &view, 1.0, |window| {
             for top in (0..120).step_by(20) {
                 paint_dashed_vertical(
@@ -382,7 +383,7 @@ mod tests {
     #[gpui::test]
     fn dashed_circle_is_one_path_over_its_fill(cx: &mut gpui::TestAppContext) {
         use gitcomet_core::history_perf::{self, Work};
-        let (view, cx) = cx.add_window_view(|_, _| PaintView(Rc::new(|_| {})));
+        let (view, cx) = cx.open_view(|_, _| PaintView(Rc::new(|_| {})));
         let _capture = history_perf::capture();
         let quads = painted(cx, &view, 1.0, |window| {
             paint_dashed_circle(

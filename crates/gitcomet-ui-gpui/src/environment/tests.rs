@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 use gpui::AppContext as _;
 
 #[test]
@@ -79,7 +80,7 @@ impl gpui::Render for Probe {
 
 #[gpui::test]
 fn refresh_keeps_each_live_window_and_removes_closed_windows(cx: &mut gpui::TestAppContext) {
-    let (_, cx) = cx.add_window_view(|window, cx| {
+    let (_, cx) = cx.open_view(|window, cx| {
         track_window(window, cx);
         Probe
     });

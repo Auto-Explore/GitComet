@@ -1,6 +1,7 @@
 //! Commit details: message links, signatures, text selection, input focus.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[path = "commit_reword_lifecycle.rs"]
 mod reword_lifecycle;
@@ -12,7 +13,7 @@ fn commit_details_metadata_fixture(
     cx: &mut gpui::TestAppContext,
 ) -> (
     gpui::Entity<crate::view::GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
@@ -62,7 +63,7 @@ fn commit_details_metadata_fixture(
 /// The details message input, checked to be on screen so the tests act on a
 /// drawn input.
 fn drawn_details_message_input(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<crate::view::GitCometView>,
 ) -> gpui::Entity<components::TextInput> {
     assert!(
@@ -86,7 +87,7 @@ fn details_message_input(
 
 /// Selects the whole details message and checks it took.
 fn select_details_message(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<crate::view::GitCometView>,
 ) {
     let input = drawn_details_message_input(cx, view);
@@ -101,7 +102,7 @@ fn select_details_message(
 }
 
 fn details_message_selection(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<crate::view::GitCometView>,
 ) -> Option<String> {
     cx.update(|_window, app| details_message_input(view, app).read(app).selected_text())
@@ -235,7 +236,7 @@ fn a_preserved_press_leaves_a_text_input_selection_alone(cx: &mut gpui::TestAppC
 /// GPUI's executor does not drive the store's worker thread, so
 /// `run_until_parked` can return before `Msg::SelectCommit` has been reduced.
 fn wait_for_store_selected_commit(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<crate::view::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     expected: &str,
@@ -257,7 +258,7 @@ fn wait_for_store_selected_commit(
 /// Click inside a commit-details text input and report which menu, if any, the
 /// popover host opened for it.
 fn click_commit_details_link(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<crate::view::GitCometView>,
     click: gpui::Point<Pixels>,
     click_count: usize,
@@ -280,7 +281,7 @@ fn click_commit_details_link(
 
 /// The first point inside the commit message, which every fixture below puts a
 /// link at.
-fn commit_details_message_link_point(cx: &mut gpui::VisualTestContext) -> gpui::Point<Pixels> {
+fn commit_details_message_link_point(cx: &mut VisualTestContext) -> gpui::Point<Pixels> {
     let bounds = cx
         .debug_bounds("commit_details_message_scroll_surface")
         .expect("expected commit details message bounds");
@@ -289,7 +290,7 @@ fn commit_details_message_link_point(cx: &mut gpui::VisualTestContext) -> gpui::
 
 /// Show a single commit whose message is `message`, so its links can be clicked.
 fn show_commit_details_message(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<crate::view::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     workdir: &str,
@@ -815,8 +816,7 @@ fn commit_details_message_sha_retained_details_are_inert_after_selection_changes
     let hover = point(bounds.left() + px(4.0), bounds.top() + px(8.0));
     cx.simulate_mouse_move(hover, None, Modifiers::default());
     cx.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(301));
+    cx.advance_clock(std::time::Duration::from_millis(301));
     cx.run_until_parked();
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -1152,7 +1152,7 @@ fn commit_card_chip_fixture(
     cx: &mut gpui::TestAppContext,
 ) -> (
     gpui::Entity<crate::view::GitCometView>,
-    &mut gpui::VisualTestContext,
+    &mut VisualTestContext,
 ) {
     commit_card_fixture_with_parents(cx, &[CHIP_PARENT_SHA])
 }
@@ -1162,7 +1162,7 @@ fn commit_card_fixture_with_parents<'a>(
     parents: &[&str],
 ) -> (
     gpui::Entity<crate::view::GitCometView>,
-    &'a mut gpui::VisualTestContext,
+    &'a mut VisualTestContext,
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -1624,7 +1624,7 @@ fn status_row_shows_large_file_chip_for_managed_paths(cx: &mut gpui::TestAppCont
         std::process::id()
     ));
 
-    let push = |cx: &mut gpui::VisualTestContext, with_chip: bool| {
+    let push = |cx: &mut VisualTestContext, with_chip: bool| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 let mut repo = opening_repo_state(repo_id, &workdir);
@@ -1690,7 +1690,7 @@ fn commit_details_pane_ignores_unrelated_frames(cx: &mut gpui::TestAppContext) {
             let _ = window.draw(app);
         });
     }
-    let render_count = |cx: &mut gpui::VisualTestContext| {
+    let render_count = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| view.read(app).details_pane.read(app).render_count)
     };
     let before = render_count(cx);
@@ -1778,7 +1778,7 @@ fn commit_file_list_with_truncated_paths_ignores_unrelated_frames(cx: &mut gpui:
             let _ = window.draw(app);
         });
     }
-    let render_count = |cx: &mut gpui::VisualTestContext| {
+    let render_count = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| view.read(app).details_pane.read(app).render_count)
     };
     let before = render_count(cx);
@@ -1885,7 +1885,7 @@ fn rewordable_repo(
 }
 
 fn show_rewordable_commit(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<crate::view::GitCometView>,
     mut repo: gitcomet_state::model::RepoState,
 ) {
@@ -1904,12 +1904,12 @@ fn show_rewordable_commit(
 
 /// Opens the message editor the way a user does: the commit card's menu,
 /// then "Edit commit message".
-fn open_commit_reword_from_menu(cx: &mut gpui::VisualTestContext) {
+fn open_commit_reword_from_menu(cx: &mut VisualTestContext) {
     click_selector(cx, "commit_card_sha_menu");
     click_selector(cx, "context_menu_edit_commit_message");
 }
 
-fn click_selector(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+fn click_selector(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector} in debug bounds"))
@@ -1922,7 +1922,7 @@ fn click_selector(cx: &mut gpui::VisualTestContext, selector: &'static str) {
 }
 
 fn reword_draft_text(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<crate::view::GitCometView>,
 ) -> Option<String> {
     cx.update(|_window, app| {
@@ -2217,7 +2217,7 @@ fn reword_of_a_message_the_editor_reshapes_waits_for_an_edit(cx: &mut gpui::Test
         rewordable_repo(repo_id, REWORD_HEAD_SHA, "Fix\nbody\n", true),
     );
     open_commit_reword_from_menu(cx);
-    let submittable = |cx: &mut gpui::VisualTestContext| {
+    let submittable = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let pane = view.read(app).details_pane.read(app);
             pane.commit_reword.as_ref().map(|draft| draft.submittable)
@@ -2338,7 +2338,7 @@ fn updating_a_commit_message_dispatches_the_reword(cx: &mut gpui::TestAppContext
 }
 
 fn reword_failures_logged(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<crate::view::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
 ) -> usize {
@@ -2387,7 +2387,7 @@ fn updating_a_published_commit_asks_to_confirm_and_submits_once(cx: &mut gpui::T
         });
         let _ = window.draw(app);
     });
-    let confirming = |cx: &mut gpui::VisualTestContext| {
+    let confirming = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             let pane = view.read(app).details_pane.read(app);
             pane.commit_reword
@@ -2488,7 +2488,7 @@ fn a_submitted_message_edit_waits_for_its_retry_and_not_for_a_paused_rebase(
             });
         });
     });
-    let submitting = |cx: &mut gpui::VisualTestContext| {
+    let submitting = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             view.read(app)
                 .details_pane
@@ -2792,7 +2792,7 @@ fn commit_card_lists_four_refs_with_head_and_the_default_branch_first(
             "{selector} must be absent"
         );
     }
-    let toggle = |cx: &mut gpui::VisualTestContext| {
+    let toggle = |cx: &mut VisualTestContext| {
         let bounds = cx
             .debug_bounds("commit_card_refs_toggle")
             .expect("the +N toggle");
@@ -2817,7 +2817,7 @@ fn commit_card_divider_only_shows_when_refs_share_a_line_with_parents(
     let (mut beside_parents, mut starting_a_line) = (0, 0);
     for width in (300..=520).step_by(10) {
         show_card_branches(cx, &view, &["main", "feature"], width as f32);
-        let bounds = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+        let bounds = |cx: &mut VisualTestContext, selector: &'static str| {
             cx.debug_bounds(selector).expect(selector)
         };
         let row = bounds(cx, "commit_card_ref_row");
@@ -3000,7 +3000,7 @@ fn commit_card_long_branch_badges_truncate_inside_the_card(cx: &mut gpui::TestAp
 /// Shows the branches in `names`, all pointing at the card's commit, in a
 /// details pane `width` wide.
 fn show_card_branches(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<crate::view::GitCometView>,
     names: &[&str],
     width: f32,
@@ -3035,7 +3035,7 @@ fn show_card_branches(
     draw_and_drain_test_window(cx);
 }
 
-fn toggle_card_refs(cx: &mut gpui::VisualTestContext) {
+fn toggle_card_refs(cx: &mut VisualTestContext) {
     let toggle = cx.debug_bounds("commit_card_refs_toggle").unwrap();
     simulate_counted_click(cx, toggle.center(), 1);
     draw_and_drain_test_window(cx);
@@ -3126,7 +3126,7 @@ fn commit_card_expansion_stays_in_its_repository(cx: &mut gpui::TestAppContext) 
 }
 
 /// A branch badge's left and right edges and its top.
-fn branch_badge_bounds(cx: &mut gpui::VisualTestContext, name: &str) -> (Pixels, Pixels, Pixels) {
+fn branch_badge_bounds(cx: &mut VisualTestContext, name: &str) -> (Pixels, Pixels, Pixels) {
     let badge: &'static str =
         Box::leak(format!("commit_card_ref_badge_local:{name}").into_boxed_str());
     let badge = cx.debug_bounds(badge).expect(badge);
@@ -3140,7 +3140,7 @@ fn commit_card_moves_refs_below_merge_parents_before_shortening_their_names(
     let (view, cx) =
         commit_card_fixture_with_parents(cx, &[CHIP_PARENT_SHA, CHIP_SECOND_PARENT_SHA]);
     let names = ["cleanup-project-workflows", "cleanup-old-project-workflows"];
-    let widths = |cx: &mut gpui::VisualTestContext, width| {
+    let widths = |cx: &mut VisualTestContext, width| {
         show_card_branches(cx, &view, &names, width);
         names.map(|name| {
             let (left, right, _) = branch_badge_bounds(cx, name);
@@ -3250,9 +3250,9 @@ fn commit_card_short_branch_badge_does_not_stretch(cx: &mut gpui::TestAppContext
     let (view, cx) = commit_card_chip_fixture(cx);
     let long = "feature/super-long-branch-name-that-needs-truncation";
     let branches = ["main", long];
-    let widths = |cx: &mut gpui::VisualTestContext, width: f32| {
+    let widths = |cx: &mut VisualTestContext, width: f32| {
         show_card_branches(cx, &view, &branches, width);
-        let width_of = |cx: &mut gpui::VisualTestContext, name| {
+        let width_of = |cx: &mut VisualTestContext, name| {
             let (left, right, _) = branch_badge_bounds(cx, name);
             right - left
         };
@@ -3295,7 +3295,7 @@ fn commit_card_branch_badge_shows_its_whole_name_when_the_line_has_room(
 /// `index` other stashes.
 fn list_chip_commit_as_stash(
     view: &gpui::Entity<crate::view::GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     index: usize,
 ) {
     let repo_id = gitcomet_state::model::RepoId(41);
@@ -3331,7 +3331,7 @@ fn list_chip_commit_as_stash(
 
 fn close_details_tooltip(
     view: &gpui::Entity<crate::view::GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> Option<SharedString> {
     let close = cx
         .debug_bounds("commit_details_close")

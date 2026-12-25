@@ -1,6 +1,7 @@
 //! Links and anchors: menus, Ctrl+click, hover, local and anchor resolution.
 
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 #[gpui::test]
 fn clicking_a_badge_opens_its_menu_without_arming_a_selection(cx: &mut gpui::TestAppContext) {
@@ -443,7 +444,7 @@ fn clicking_a_markdown_preview_link_opens_the_open_in_browser_menu(cx: &mut gpui
 
 /// Where row `row_ix`'s first visual line ends, in row bytes.
 fn first_wrap_offset(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     row_ix: usize,
 ) -> usize {
@@ -462,7 +463,7 @@ fn first_wrap_offset(
 
 /// A point on the link to `url` in each visual line of `row_ix` that holds it.
 fn link_points_by_line(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     row_ix: usize,
     url: &str,
@@ -658,7 +659,7 @@ fn ctrl_clicking_a_web_link_opens_the_browser_without_a_menu(cx: &mut gpui::Test
 
 /// Click the single entry a local-file link menu offers, once the menu has
 /// been drawn.
-fn click_open_in_gitcomet(cx: &mut gpui::VisualTestContext) {
+fn click_open_in_gitcomet(cx: &mut VisualTestContext) {
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
@@ -1187,7 +1188,7 @@ fn anchor_link_fixture_source(heading: &str) -> String {
 
 /// A point on the first link in rendered row `row_ix` of the worktree preview.
 fn point_on_link_in_row(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     row_ix: usize,
 ) -> gpui::Point<Pixels> {
@@ -1258,7 +1259,7 @@ fn clicking_an_anchor_link_in_a_table_scrolls_to_the_heading(cx: &mut gpui::Test
         app.observe(&diff_renderer, move |_, _| notified.set(notified.get() + 1))
     });
     cx.update(|window, app| {
-        window.simulate_next_frame(app);
+        window.run_next_frame_callbacks(app);
     });
     assert!(
         notified.get() > 0,
@@ -1330,7 +1331,7 @@ fn ctrl_clicking_an_anchor_link_scrolls_to_the_heading(cx: &mut gpui::TestAppCon
     simulate_modified_click(cx, on_link, 1, Modifiers::secondary_key());
     cx.run_until_parked();
     cx.update(|window, app| {
-        window.simulate_next_frame(app);
+        window.run_next_frame_callbacks(app);
     });
     cx.run_until_parked();
 
@@ -1452,7 +1453,7 @@ fn an_anchor_link_scrolls_the_rendered_markdown_diff(cx: &mut gpui::TestAppConte
 }
 
 fn hovered_link(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
 ) -> Option<crate::view::rows::MarkdownPreviewHoveredLink> {
     cx.update(|_window, app| {
@@ -1465,7 +1466,7 @@ fn hovered_link(
     })
 }
 
-fn move_mouse(cx: &mut gpui::VisualTestContext, position: gpui::Point<Pixels>, held: bool) {
+fn move_mouse(cx: &mut VisualTestContext, position: gpui::Point<Pixels>, held: bool) {
     cx.simulate_mouse_move(
         position,
         held.then_some(gpui::MouseButton::Left),
@@ -1600,7 +1601,7 @@ fn hovering_a_link_in_the_rendered_diff_tracks_it(cx: &mut gpui::TestAppContext)
 
 /// A point on the link in one table cell of the worktree preview.
 fn point_on_link_in_cell(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     row_ix: usize,
     column: usize,

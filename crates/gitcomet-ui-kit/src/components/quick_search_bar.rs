@@ -1297,6 +1297,7 @@ fn render_menu<V: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
 
     struct OverflowMenu;
 
@@ -1321,7 +1322,7 @@ mod tests {
 
     #[gpui::test]
     fn quick_search_menu_fits_the_window_when_zoomed_and_resized(cx: &mut gpui::TestAppContext) {
-        let (_, cx) = cx.add_window_view(|_, _| OverflowMenu);
+        let (_, cx) = cx.open_view(|_, _| OverflowMenu);
         for width in [800., 360.] {
             cx.simulate_resize(gpui::size(px(width), px(650.)));
             crate::test_support::refresh_and_draw(cx);
@@ -1380,7 +1381,7 @@ mod tests {
     fn inline_buttons_sidebar_and_overflow_step_in_the_same_directions(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (view, cx) = cx.add_window_view(|_, cx| Search {
+        let (view, cx) = cx.open_view(|_, cx| Search {
             wide: QuickSearchState::new(),
             side: QuickSearchState::new(),
             narrow: QuickSearchState::new(),

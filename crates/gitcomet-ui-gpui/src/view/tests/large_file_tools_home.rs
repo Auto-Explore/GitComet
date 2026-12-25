@@ -5,6 +5,7 @@ use crate::view::large_file_tools_probe::{
 };
 use crate::view::preference_change::PreferenceChange;
 use gitcomet_core::large_file_tools::{LargeFileToolsState, ToolAvailability};
+use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn runtime() -> GitRuntimeState {
@@ -33,11 +34,7 @@ impl Drop for NativeFixture {
 fn fixture(
     cx: &mut gpui::TestAppContext,
     initially_opening: bool,
-) -> (
-    NativeFixture,
-    Entity<GitCometView>,
-    &mut gpui::VisualTestContext,
-) {
+) -> (NativeFixture, Entity<GitCometView>, &mut VisualTestContext) {
     let native = NativeFixture {
         root: tempfile::tempdir().unwrap(),
         calls: Arc::new(AtomicUsize::new(0)),
@@ -84,7 +81,7 @@ fn fixture(
     (native, view, cx)
 }
 
-fn apply_snapshots(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+fn apply_snapshots(view: &Entity<GitCometView>, cx: &mut VisualTestContext) {
     test_support::drain_store_worker(view, cx);
     view.update(cx, |view, cx| {
         for _ in 0..3 {
@@ -95,7 +92,7 @@ fn apply_snapshots(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext
     test_support::drain_store_worker(view, cx);
 }
 
-fn request_count(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> usize {
+fn request_count(view: &Entity<GitCometView>, cx: &mut VisualTestContext) -> usize {
     cx.update(|_, app| {
         view.read(app)
             .large_file_tools_detector_for_test
@@ -110,7 +107,7 @@ fn witness(
     scenario: &str,
     native: &NativeFixture,
     view: &Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
 ) -> usize {
     let requests = request_count(view, cx);
     let mut tools = std::fs::read_dir(native.root.path())
@@ -142,10 +139,10 @@ fn witness(
     calls
 }
 
-fn assert_published(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+fn assert_published(view: &Entity<GitCometView>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
-        window.simulate_next_frame(cx);
-        window.simulate_next_frame(cx);
+        window.run_next_frame_callbacks(cx);
+        window.run_next_frame_callbacks(cx);
     });
     pump_until(cx, "native large-file result publication", |cx| {
         cx.update(|_, app| {
@@ -167,15 +164,14 @@ fn large_file_probe_native_commands_wait_until_after_initial_platform_frame(
 ) {
     let (native, view, cx) = fixture(cx, true);
     apply_snapshots(&view, cx);
-    let handle = cx.update(|window, _| window.window_handle());
-    let platform_window = cx.cx.test_window(handle);
-    assert_eq!(platform_window.presents(), 0);
+    let platform_window = cx.platform_window();
+    assert_eq!(platform_window.draw_count(), 0);
     assert_eq!(witness("before-platform-frame", &native, &view, cx), 0);
     platform_window.simulate_frame_request(gpui::RequestFrameOptions {
         require_presentation: true,
         ..Default::default()
     });
-    assert_eq!(platform_window.presents(), 1);
+    assert_eq!(platform_window.draw_count(), 1);
     apply_snapshots(&view, cx);
     assert_eq!(witness("after-first-present", &native, &view, cx), 0);
     // No repository completion is needed: this fixture's open stays blocked.
@@ -191,8 +187,8 @@ fn large_file_probe_native_commands_wait_until_after_initial_platform_frame(
 fn large_file_probe_home_defers_automatic_native_detectors(cx: &mut gpui::TestAppContext) {
     let (native, view, cx) = fixture(cx, false);
     cx.update(|window, cx| {
-        window.simulate_next_frame(cx);
-        window.simulate_next_frame(cx);
+        window.run_next_frame_callbacks(cx);
+        window.run_next_frame_callbacks(cx);
     });
     apply_snapshots(&view, cx);
     assert!(cx.update(|_, app| view.read(app).state.repos.is_empty()));
@@ -213,8 +209,8 @@ fn large_file_probe_home_defers_automatic_native_detectors(cx: &mut gpui::TestAp
 fn large_file_probe_home_first_opening_repo_starts_one_native_pair(cx: &mut gpui::TestAppContext) {
     let (native, view, cx) = fixture(cx, false);
     cx.update(|window, cx| {
-        window.simulate_next_frame(cx);
-        window.simulate_next_frame(cx);
+        window.run_next_frame_callbacks(cx);
+        window.run_next_frame_callbacks(cx);
     });
     apply_snapshots(&view, cx);
     if request_count(&view, cx) != 0 {
@@ -296,8 +292,8 @@ fn large_file_probe_home_settings_publication_prevents_redundant_detection(
     });
     apply_snapshots(&view, cx);
     cx.update(|window, cx| {
-        window.simulate_next_frame(cx);
-        window.simulate_next_frame(cx);
+        window.run_next_frame_callbacks(cx);
+        window.run_next_frame_callbacks(cx);
     });
     assert_eq!(
         witness("settings-then-first-repository", &native, &view, cx),

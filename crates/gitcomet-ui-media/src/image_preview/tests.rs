@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::TestWindows as _;
 use gitcomet_ui_kit::theme::AppTheme;
 use gpui::Entity;
 use gpui::IntoElement;
@@ -384,7 +385,7 @@ impl Render for Harness {
 #[gpui::test]
 fn viewport_wheel_zoom_pan_drag_and_keyboard(cx: &mut gpui::TestAppContext) {
     let input = source(1000, 1000);
-    let (view, cx) = cx.add_window_view(|_, cx| Harness {
+    let (view, cx) = cx.open_view(|_, cx| Harness {
         group: cx.new(|cx| {
             let mut group = Group::new(cx);
             group.set_inputs(
@@ -516,7 +517,7 @@ fn clamped_pan_keeps_fit(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn trackpad_ctrl_scroll_steps_by_distance(cx: &mut gpui::TestAppContext) {
     let input = source(1000, 1000);
-    let (view, cx) = cx.add_window_view(|_, cx| Harness {
+    let (view, cx) = cx.open_view(|_, cx| Harness {
         group: cx.new(|cx| {
             let mut group = Group::new(cx);
             group.set_inputs(

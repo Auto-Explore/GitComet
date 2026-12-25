@@ -242,6 +242,7 @@ impl EditorLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestWindows as _;
 
     fn shape(
         source: &str,
@@ -270,7 +271,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         crate::test_support::use_real_text_backend(cx);
-        let cx = cx.add_empty_window();
+        let cx = cx.open_empty_window();
         cx.update(|window, _| {
             for (source, columns, display) in [
                 ("a\tbc\td", 4, "a   bc  d"),
@@ -293,7 +294,7 @@ mod tests {
                     assert_eq!(line.source_offset(display, false), offset);
                     assert_eq!(
                         line.position_for_index(offset, px(18.0)),
-                        native.visual_position_for_byte_index(display, px(18.0))
+                        native.position_for_index(display, px(18.0))
                     );
                 }
                 for display in 0..=display.len() {
@@ -309,28 +310,69 @@ mod tests {
     #[gpui::test]
     fn tab_highlights_and_selection_use_the_expanded_backend_layout(cx: &mut gpui::TestAppContext) {
         crate::test_support::use_real_text_backend(cx);
-        let cx = cx.add_empty_window();
+        let cx = cx.open_empty_window();
+        let mut highlight_width = px(0.0);
+        cx.draw(Point::default(), gpui::size(px(200.0), px(18.0)), {
+            let highlight_width = &mut highlight_width;
+            |window, _| {
+                let source = "a\t日本x";
+                let font = gpui::font("Monospace");
+                let run = |len| {
+                    super::super::highlight::text_run_for_style(&font, gpui::black(), len, None)
+                };
+                let highlighted = TextRun {
+                    background_color: Some(gpui::red()),
+                    ..run(2)
+                };
+                let line = EditorLine::shape(
+                    source.into(),
+                    px(12.0),
+                    &[highlighted, run(source.len() - 2)],
+                    None,
+                    4,
+                    window,
+                );
+                let native = line.shaped.as_ref().unwrap();
+                assert_eq!(native.text.as_ref(), "a   日本x");
+                assert_eq!(
+                    line.selection_bounds(1..2, px(18.0)),
+                    crate::text_layout::selection_bounds(native, 1..4, px(18.0))
+                );
+                let left = line.x_for_index(1);
+                let right = line.x_for_index(2);
+                assert_eq!(line.closest_index_for_x(left + (right - left) * 0.2), 1);
+                assert_eq!(line.closest_index_for_x(left + (right - left) * 0.8), 2);
+                *highlight_width = right;
+                gpui::canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, app| {
+                        line.paint_background(
+                            bounds.origin,
+                            px(18.0),
+                            TextAlign::Left,
+                            None,
+                            window,
+                            app,
+                        )
+                        .unwrap();
+                    },
+                )
+            }
+        });
         cx.update(|window, _| {
-            let source = "a\t日本x";
-            let font = gpui::font("Monospace");
-            let first = super::super::highlight::text_run_for_style(&font, gpui::red(), 2, None);
-            let rest = super::super::highlight::text_run_for_style(&font, gpui::black(), source.len() - 2, None);
-            let line = EditorLine::shape(source.into(), px(12.0), &[first, rest], None, 4, window);
-            let native = line.shaped.as_ref().unwrap();
-            assert_eq!(native.text.as_ref(), "a   日本x");
-            assert!(native.paint_fragments.iter().any(|fragment| fragment.source_run == 0 && fragment.style.color == gpui::red()));
-            assert_eq!(line.selection_bounds(1..2, px(18.0)), native.selection_bounds(1..4, px(18.0)).into_vec());
-            let left = line.x_for_index(1);
-            let right = line.x_for_index(2);
-            assert_eq!(line.closest_index_for_x(left + (right - left) * 0.2), 1);
-            assert_eq!(line.closest_index_for_x(left + (right - left) * 0.8), 2);
+            let highlight = crate::test_support::painted_quads(window)
+                .into_iter()
+                .find(|quad| quad.background == gpui::red().into())
+                .expect("the highlight of the first two characters");
+            let width = highlight_width.scale(window.scale_factor());
+            assert!((highlight.bounds.size.width.0 - width.0).abs() <= 1.0);
         });
     }
 
     #[gpui::test]
     fn wrapped_tabs_share_paint_selection_and_hit_test_geometry(cx: &mut gpui::TestAppContext) {
         crate::test_support::use_real_text_backend(cx);
-        let cx = cx.add_empty_window();
+        let cx = cx.open_empty_window();
         cx.update(|window, _| {
             let source = "\t\t\tabc def 日本 e\u{301}";
             let line = shape(source, 4, Some(px(50.0)), window);
@@ -354,7 +396,7 @@ mod tests {
     #[gpui::test]
     fn unexpanded_lines_reuse_native_cluster_geometry(cx: &mut gpui::TestAppContext) {
         crate::test_support::use_real_text_backend(cx);
-        let cx = cx.add_empty_window();
+        let cx = cx.open_empty_window();
         cx.update(|window, _| {
             for source in ["", "abc", "e\u{301} 日本", "abc אבג def"] {
                 let line = shape(source, 4, None, window);
@@ -364,7 +406,7 @@ mod tests {
                     assert_eq!(
                         line.closest_index_for_x(px(x)),
                         native
-                            .closest_byte_index_for_pixel_point(point(px(x), px(0.5)), px(1.0))
+                            .closest_index_for_position(point(px(x), px(0.5)), px(1.0))
                             .unwrap_or_else(|index| index)
                     );
                 }

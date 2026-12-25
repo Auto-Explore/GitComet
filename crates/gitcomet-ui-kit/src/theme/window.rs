@@ -119,6 +119,7 @@ pub fn forget_window_theme(cx: &mut App, id: WindowId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{TestWindows as _, VisualTestContext};
 
     #[gpui::test]
     fn windows_draw_with_their_own_or_their_leaders_theme(cx: &mut gpui::TestAppContext) {
@@ -183,9 +184,9 @@ mod tests {
 
     fn leaf_window(
         cx: &mut gpui::TestAppContext,
-    ) -> (gpui::Entity<Leaf>, WindowId, &mut gpui::VisualTestContext) {
+    ) -> (gpui::Entity<Leaf>, WindowId, &mut VisualTestContext) {
         use gpui::AppContext as _;
-        let (root, cx) = cx.add_window_view(|_, cx| {
+        let (root, cx) = cx.open_view(|_, cx| {
             Root(cx.new(|_| Leaf {
                 renders: Vec::new(),
                 cached: ThemeGeneration::default(),
@@ -227,7 +228,7 @@ mod tests {
     fn the_generation_changes_only_when_the_windows_theme_does(cx: &mut gpui::TestAppContext) {
         let (dark, light) = (AppTheme::gitcomet_dark(), AppTheme::gitcomet_light());
         let (leaf, id, cx) = leaf_window(cx);
-        let generation = |cx: &mut gpui::VisualTestContext| {
+        let generation = |cx: &mut VisualTestContext| {
             cx.run_until_parked();
             cx.update(|_, app| {
                 (

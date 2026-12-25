@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::theme::AppTheme;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 use gpui::prelude::*;
 use gpui::{DispatchPhase, Window, canvas, div, point, px};
 use gpui::{Entity, MouseButton, ScrollHandle};
@@ -42,7 +43,7 @@ impl gpui::Render for CachedFeedbackRoot {
 #[gpui::test]
 fn review_pointer_presses_do_not_redraw_unrelated_cached_views(cx: &mut gpui::TestAppContext) {
     let theme = AppTheme::from_key("gitcomet_light").unwrap();
-    let (root, cx) = cx.add_window_view(|_, cx| CachedFeedbackRoot {
+    let (root, cx) = cx.open_view(|_, cx| CachedFeedbackRoot {
         feedback: cx.new(|cx| DragFeedbackView::new(theme, ScrollbarAxis::Vertical, cx)),
         sibling: cx.new(|_| CachedSibling::default()),
     });
@@ -175,20 +176,22 @@ impl gpui::Render for DragFeedbackView {
     }
 }
 
-fn draw(cx: &mut gpui::VisualTestContext) {
+fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
     cx.run_until_parked();
 }
 
-fn painted_in(cx: &mut gpui::VisualTestContext, selector: &'static str, color: gpui::Rgba) -> bool {
+fn painted_in(cx: &mut VisualTestContext, selector: &'static str, color: gpui::Rgba) -> bool {
     let bounds = cx.debug_bounds(selector).unwrap();
     cx.update(|window, _| {
         let scale = window.scale_factor();
-        window.painted_quads().iter().any(|quad| {
-            let max_radius = quad.bounds.size.width.0.min(quad.bounds.size.height.0) / 2.0;
-            quad.background == color.into()
+        gitcomet_ui_kit::test_support::painted_quads(window)
+            .iter()
+            .any(|quad| {
+                let max_radius = quad.bounds.size.width.0.min(quad.bounds.size.height.0) / 2.0;
+                quad.background == color.into()
                 && quad.bounds.size.width.0 > 0.0
                 && quad.bounds.size.height.0 > 0.0
                 // An oversized radius still produces a scene quad but the GPU
@@ -203,7 +206,7 @@ fn painted_in(cx: &mut gpui::VisualTestContext, selector: &'static str, color: g
                 && quad.bounds.right().0 <= f32::from(bounds.right()) * scale + 0.5
                 && quad.bounds.top().0 >= f32::from(bounds.top()) * scale - 0.5
                 && quad.bounds.bottom().0 <= f32::from(bounds.bottom()) * scale + 0.5
-        })
+            })
     })
 }
 
@@ -212,7 +215,7 @@ fn scrollbar_drag_uses_the_accent_and_suppresses_other_resize_grips(cx: &mut gpu
     for key in ["gitcomet_light", "gitcomet_dark", "amber_dark"] {
         for axis in [ScrollbarAxis::Vertical, ScrollbarAxis::Horizontal] {
             let theme = AppTheme::from_key(key).unwrap();
-            let (view, cx) = cx.add_window_view(|_, cx| DragFeedbackView::new(theme, axis, cx));
+            let (view, cx) = cx.open_view(|_, cx| DragFeedbackView::new(theme, axis, cx));
             draw(cx);
             let vertical = cx.debug_bounds("feedback_vertical_grip").unwrap().center();
             let horizontal = cx
@@ -321,7 +324,7 @@ fn resize_grips_suppress_text_and_gpui_drags_and_recover_after_a_missed_release(
 ) {
     let theme = AppTheme::gitcomet_dark();
     let (_view, cx) =
-        cx.add_window_view(|_, cx| DragFeedbackView::new(theme, ScrollbarAxis::Vertical, cx));
+        cx.open_view(|_, cx| DragFeedbackView::new(theme, ScrollbarAxis::Vertical, cx));
     draw(cx);
     let target = cx.debug_bounds("feedback_vertical_grip").unwrap().center();
     let input_point = point(px(20.0), px(175.0));

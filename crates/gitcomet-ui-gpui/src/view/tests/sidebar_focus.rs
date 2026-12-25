@@ -1,5 +1,6 @@
 use super::*;
 use gitcomet_core::domain::{HistoryFocus, HistoryFocusSet};
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 /// Renders the branch sidebar for a repository holding `main`, a `feat/` group
 /// with `feat/a` and `feat/b`, and `origin/main`, with the history focused on
@@ -7,7 +8,7 @@ use gitcomet_core::domain::{HistoryFocus, HistoryFocusSet};
 fn render_branches_with_focus(
     store: &AppStore,
     view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     focus: HistoryFocusSet,
 ) {
     let branch = |name: &str| Branch {
@@ -35,16 +36,13 @@ fn render_branches_with_focus(
 }
 
 /// The list indexes of the rows matching `selector_for(ix)`.
-fn rendered_rows(
-    cx: &mut gpui::VisualTestContext,
-    selector_for: impl Fn(usize) -> String,
-) -> Vec<usize> {
+fn rendered_rows(cx: &mut VisualTestContext, selector_for: impl Fn(usize) -> String) -> Vec<usize> {
     (0..40)
         .filter(|&ix| cx.debug_bounds(selector_for(ix).leak()).is_some())
         .collect()
 }
 
-fn eye_rows(cx: &mut gpui::VisualTestContext) -> Vec<usize> {
+fn eye_rows(cx: &mut VisualTestContext) -> Vec<usize> {
     rendered_rows(cx, |ix| format!("sidebar_focus_eye_{ix}"))
 }
 
@@ -52,7 +50,7 @@ fn eye_rows(cx: &mut gpui::VisualTestContext) -> Vec<usize> {
 fn focus_eyes_appear_only_while_the_history_is_focused(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         window.activate_window();
         GitCometView::new(store_for_view, events, None, window, cx)
     });
@@ -106,7 +104,7 @@ fn focus_eyes_appear_only_while_the_history_is_focused(cx: &mut gpui::TestAppCon
 fn a_group_eye_focuses_every_branch_in_the_group(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         window.activate_window();
         GitCometView::new(store_for_view, events, None, window, cx)
     });
@@ -140,7 +138,7 @@ fn a_group_eye_focuses_every_branch_in_the_group(cx: &mut gpui::TestAppContext) 
 fn a_branch_eye_unfocuses_its_branch(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.open_view(|window, cx| {
         window.activate_window();
         GitCometView::new(store_for_view, events, None, window, cx)
     });

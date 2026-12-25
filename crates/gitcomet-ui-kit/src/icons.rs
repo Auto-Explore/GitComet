@@ -80,6 +80,7 @@ pub fn svg_pulse(
 #[cfg(test)]
 mod tests {
     use super::{svg_pulse, svg_spinner};
+    use crate::test_support::TestWindows as _;
     use crate::test_support::source_guards::{icon_size_args, unscaled_icon_sizes};
     use crate::ui_runtime::{UiRuntime, with_override};
     use gpui::{AnyElement, Context, IntoElement, Render, Window, px, rgba};
@@ -107,11 +108,13 @@ mod tests {
     }
 
     fn renders_during_one_second(icon: fn() -> AnyElement, cx: &mut gpui::TestAppContext) -> usize {
-        let (view, cx) = cx.add_window_view(|_window, _cx| AnimatedIcon { icon, renders: 0 });
+        let (view, cx) = cx.open_view(|_window, _cx| AnimatedIcon { icon, renders: 0 });
         crate::test_support::redraw(cx);
         let before = cx.update(|_window, app| view.read(app).renders);
-        cx.executor().advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
+        for _ in 0..60 {
+            cx.advance_clock(Duration::from_secs(1) / 60);
+            cx.update(|window, app| window.run_next_frame_callbacks(app));
+        }
         cx.update(|_window, app| view.read(app).renders) - before
     }
 

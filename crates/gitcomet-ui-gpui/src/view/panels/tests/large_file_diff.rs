@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_ui_kit::test_support::VisualTestContext;
 
 mod streaming;
 
@@ -21,7 +22,7 @@ fn source_backed_pair_text_tracks_accepted_file_diff_generation(cx: &mut gpui::T
     let first_text = "fn first() { let value = 1; }\n";
     let second_text = "fn second() { let value = 2; }\n";
 
-    let push_generation = |cx: &mut gpui::VisualTestContext,
+    let push_generation = |cx: &mut VisualTestContext,
                            revision: u64,
                            old_text: &str,
                            new_text: &str,
@@ -71,7 +72,7 @@ fn source_backed_pair_text_tracks_accepted_file_diff_generation(cx: &mut gpui::T
         });
     };
 
-    let request_right = |cx: &mut gpui::VisualTestContext| {
+    let request_right = |cx: &mut VisualTestContext| {
         let renderer = diff_renderer(cx, &view);
         cx.update(|_, app| {
             renderer.update(app, |pane, cx| {
@@ -768,7 +769,7 @@ index 1111111..2222222 100644
     }
 
     fn draw_paint_record_for_visible_ix(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         visible_ix: usize,
         region: DiffTextRegion,
@@ -796,7 +797,7 @@ index 1111111..2222222 100644
     }
 
     fn activate_file_diff_mode(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         diff_view: DiffViewMode,
         content_mode: DiffContentMode,
@@ -839,7 +840,7 @@ index 1111111..2222222 100644
     }
 
     fn assert_mode_highlights(
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut VisualTestContext,
         view: &gpui::Entity<super::super::GitCometView>,
         label: &str,
         diff_view: DiffViewMode,
@@ -1153,7 +1154,7 @@ fn source_backed_diff_colours_cross_line_constructs_without_a_click(cx: &mut gpu
     });
     draw_and_drain_test_window(cx);
 
-    let visible_ix_for = |cx: &mut gpui::VisualTestContext, new_line: u32| {
+    let visible_ix_for = |cx: &mut VisualTestContext, new_line: u32| {
         cx.update(|_window, app| {
             let pane = view.read(app).diff_renderer.read(app);
             (0..pane.diff_visible_len())
@@ -1309,7 +1310,7 @@ fn source_backed_template_diff_click_lights_whole_tags(cx: &mut gpui::TestAppCon
     });
     draw_and_drain_test_window(cx);
 
-    let visible_ix_for = |cx: &mut gpui::VisualTestContext, new_line: u32| {
+    let visible_ix_for = |cx: &mut VisualTestContext, new_line: u32| {
         cx.update(|_window, app| {
             let pane = view.read(app).diff_renderer.read(app);
             (0..pane.diff_visible_len())
@@ -1481,7 +1482,7 @@ fn split_file_diff_scroll_sync_matrix_covers_all_modes_and_axes(cx: &mut gpui::T
         },
     );
 
-    let reset_offsets = |cx: &mut gpui::VisualTestContext,
+    let reset_offsets = |cx: &mut VisualTestContext,
                          view: &gpui::Entity<super::super::GitCometView>| {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
@@ -3235,7 +3236,7 @@ fn same_shape_worktree_edit_is_not_answered_from_the_indexed_body(cx: &mut gpui:
         "same-shape bracket hitbox",
     );
 
-    let pair_ranges = |cx: &mut gpui::VisualTestContext| {
+    let pair_ranges = |cx: &mut VisualTestContext| {
         cx.update(|_window, app| {
             view.read(app)
                 .diff_renderer
@@ -3457,7 +3458,7 @@ fn a_click_in_template_heavy_cpp_defers_instead_of_blocking(cx: &mut gpui::TestA
 /// Writes both sides to disk and shows them as a source-backed file diff,
 /// the shape the backend hands the pane; an empty `patch` aligns nothing.
 fn seed_source_backed_file_diff(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
     workdir: &std::path::Path,
@@ -3727,8 +3728,7 @@ fn collapsed_source_backed_passes_read_only_visible_rows(cx: &mut gpui::TestAppC
         })
     });
     cx.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(150));
+    cx.advance_clock(std::time::Duration::from_millis(150));
     cx.run_until_parked();
     let background_read = gitcomet_core::file_diff::take_file_slice_bytes_read_for_tests();
     cx.update(|_window, app| {
@@ -3804,8 +3804,7 @@ fn typing_a_search_in_a_collapsed_file_diff_finds_its_rows(cx: &mut gpui::TestAp
             })
         });
         cx.run_until_parked();
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(150));
+        cx.advance_clock(std::time::Duration::from_millis(150));
         cx.run_until_parked();
         cx.update(|_window, app| {
             let pane = diff_renderer.read(app);
