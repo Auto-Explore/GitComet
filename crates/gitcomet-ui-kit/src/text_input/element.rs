@@ -367,14 +367,11 @@ impl Element for TextElement {
                 } else {
                     input.layout.scroll_x
                 };
-                let mut visible_lines = if input.multiline {
+                let visible_lines = if input.multiline {
                     geometry.lines_between(visible_top, visible_bottom, guard_rows)
                 } else {
                     LineRuns::one(0..line_count)
                 };
-                if visible_lines.is_empty() {
-                    visible_lines = LineRuns::one(0..line_count.min(1));
-                }
 
                 let cursor_line_ix = line_index_for_offset(&line_starts, cursor, line_count);
                 // The rows this frame will shape: the viewport, plus the caret's
@@ -466,7 +463,8 @@ impl Element for TextElement {
                     let origin =
                         point(bounds.left() + x, bounds.top() + geometry.line_top(line_ix));
                     let caret = caret_quad(origin, line_height, style_colors.cursor);
-                    (Some(caret), Vec::new())
+                    let caret = (!input.row_gaps.hides(line_ix)).then_some(caret);
+                    (caret, Vec::new())
                 } else {
                     let mut selections = Vec::with_capacity(visible_lines.len().max(1));
                     for ix in visible_lines.lines() {
@@ -627,7 +625,8 @@ impl Element for TextElement {
                     bounds.top() + y_offsets[line_ix] + pos.y,
                 );
                 let caret = caret_quad(origin, line_height, style_colors.cursor);
-                (Some(caret), Vec::new())
+                let caret = (!input.row_gaps.hides(line_ix)).then_some(caret);
+                (caret, Vec::new())
             } else {
                 let mut selections = Vec::with_capacity(visible_lines.len().max(1));
                 for ix in visible_lines.lines() {

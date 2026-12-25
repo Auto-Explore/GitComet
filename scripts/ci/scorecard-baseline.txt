@@ -174,7 +174,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/window_bootstrap.rs::from_session 187 
 fn-lines crates/gitcomet-ui-kit/src/components/picker_prompt.rs::render_with_remove 259 -
 fn-lines crates/gitcomet-ui-kit/src/scrollbar.rs::render 352 -
 fn-lines crates/gitcomet-ui-kit/src/text_input/element.rs::paint 189 -
-fn-lines crates/gitcomet-ui-kit/src/text_input/element.rs::prepaint 447 -
+fn-lines crates/gitcomet-ui-kit/src/text_input/element.rs::prepaint 446 -
 fn-lines crates/gitcomet-ui-kit/src/text_input/render.rs::render 351 -
 fn-lines crates/gitcomet-ui-kit/src/ui_probe.rs::start_if_enabled 192 -
 fn-lines crates/gitcomet-ui-media/src/diagram_preview/surface.rs::render_viewport 185 -

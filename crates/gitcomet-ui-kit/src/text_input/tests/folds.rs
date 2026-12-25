@@ -255,3 +255,57 @@ fn a_fold_over_the_caret_sends_it_away(cx: &mut gpui::TestAppContext) {
         });
     });
 }
+
+#[gpui::test]
+fn nothing_of_hidden_lines_is_painted(test_cx: &mut gpui::TestAppContext) {
+    crate::test_support::use_real_text_backend(test_cx);
+    for soft_wrap in [false, true] {
+        let options = TextInputOptions {
+            multiline: true,
+            soft_wrap,
+            ..Default::default()
+        };
+        let (input, cx) = test_cx.add_window_view(|window, cx| {
+            window.activate();
+            let input = TextInput::new(options, cx);
+            window.focus(&input.focus_handle, cx);
+            input
+        });
+        let marked = gpui::HighlightStyle {
+            background_color: Some(gpui::red()),
+            ..Default::default()
+        };
+        // How often the background of a line, the caret and the selection of a
+        // line are painted.
+        let mut painted = |folds: Vec<Range<usize>>, selected: Range<usize>| {
+            cx.update(|window, app| {
+                input.update(app, |input, cx| {
+                    input.set_text(LINES, cx);
+                    input.set_highlights(vec![(0..LINES.len(), marked)], cx);
+                    input.set_selected_range(selected, false, window, cx);
+                    input.set_row_gaps(folds.into_iter().map(fold).collect(), cx);
+                });
+            });
+            crate::test_support::refresh_and_draw(cx);
+            cx.update(|window, app| {
+                let style = &input.read(app).style;
+                let quads = window.painted_quads();
+                [
+                    gpui::red().into(),
+                    style.cursor.into(),
+                    style.selection.into(),
+                ]
+                .map(|color| quads.iter().filter(|quad| quad.background == color).count())
+            })
+        };
+        let all = 0..LINES.len();
+        assert_eq!(painted(Vec::new(), 0..0), [6, 1, 0], "wrap: {soft_wrap}");
+        assert_eq!(painted(Vec::new(), all.clone()), [6, 0, 6]);
+        assert_eq!(painted(vec![0..5], 0..0), [1, 1, 0]);
+        assert_eq!(painted(vec![0..5], all.clone()), [1, 0, 1]);
+        for folds in [vec![0..6], vec![0..2, 2..6]] {
+            assert_eq!(painted(folds.clone(), 0..0), [0, 0, 0], "{folds:?}");
+            assert_eq!(painted(folds.clone(), all.clone()), [0, 0, 0], "{folds:?}");
+        }
+    }
+}
