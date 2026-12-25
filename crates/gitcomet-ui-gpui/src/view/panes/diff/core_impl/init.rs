@@ -3,8 +3,7 @@ use super::*;
 pub(in crate::view) struct DiffRendererInit {
     pub(in crate::view) theme: AppTheme,
     pub(in crate::view) view_mode: GitCometViewMode,
-    pub(in crate::view) focused_mergetool_labels: Option<FocusedMergetoolLabels>,
-    pub(in crate::view) focused_mergetool_exit_code: Option<Arc<AtomicI32>>,
+    pub(in crate::view) merge_files: Option<Entity<MergeFiles>>,
 }
 
 impl DiffRenderer {
@@ -48,10 +47,10 @@ impl DiffRenderer {
         let DiffRendererInit {
             theme,
             view_mode,
-            focused_mergetool_labels,
-            focused_mergetool_exit_code,
+            merge_files,
         } = init;
         Self::register_renderer(&services, cx);
+        Self::follow_merge_files(merge_files.as_ref(), cx);
         let diff_whitespace_mode = preferences.diff.whitespace_mode;
         let diff_case_mode = preferences.diff.case_mode;
         let default_tab_size = preferences.diff.tab_size;
@@ -196,8 +195,7 @@ impl DiffRenderer {
             input,
             pending_target: None,
             view_mode,
-            focused_mergetool_labels,
-            focused_mergetool_exit_code,
+            merge_files,
             theme,
             date_time_format: preferences.appearance.date_time_format,
             _text_selection_owner_subscription: text_selection_owner_subscription,

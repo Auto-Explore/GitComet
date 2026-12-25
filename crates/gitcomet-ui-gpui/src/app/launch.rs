@@ -3,6 +3,7 @@
 use super::readiness::{ReadyCallback, StartupReadiness};
 use super::*;
 use crate::launch_guard::FatalPanicObserver;
+use crate::{MergeCaller, MergeOutcome, MergeRequest};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FocusedMergetoolConfig {
@@ -301,6 +302,7 @@ impl UiLaunch {
                 CleanShutdownTracker::default(),
                 on_shutdown,
                 browser_requests,
+                None,
                 window_readiness,
             )
         })?;
@@ -355,6 +357,7 @@ impl UiLaunch {
                 CleanShutdownTracker::default(),
                 self.on_shutdown,
                 None,
+                None,
                 StartupReadiness::new(None),
             )
         }) {
@@ -366,15 +369,88 @@ impl UiLaunch {
         }
     }
 
+    /// Merges one file in a window of its own. Returns 0 once the file is
+    /// saved, 1 when it was closed, and 2 after an error.
     pub fn run_focused_mergetool(self, config: FocusedMergetoolConfig) -> i32 {
-        run_mergetool_with_extensions(
-            self.backend,
-            config,
-            self.extensions,
-            self.on_shutdown,
-            self.on_fatal_panic,
-        )
+        struct ExitCode(Arc<AtomicI32>);
+        impl MergeCaller for ExitCode {
+            fn answer(self: Box<Self>, outcome: MergeOutcome) {
+                self.0.store(outcome.exit_code(), Ordering::SeqCst);
+            }
+        }
+        let exit_code = Arc::new(AtomicI32::new(MergeOutcome::Cancelled.exit_code()));
+        let first = MergeRequest {
+            file: config,
+            caller: Box::new(ExitCode(Arc::clone(&exit_code))),
+        };
+        // Nobody can ask for another file.
+        let (_, more) = crate::merge_request_channel();
+        match self.open_merge_window(first, more) {
+            Ok(()) => exit_code.load(Ordering::SeqCst),
+            Err(outcome) => outcome.exit_code(),
+        }
     }
+
+    /// Merges `first` and the files that come through `more` in one window.
+    /// Every caller hears how its file ended; one that hears nothing was not
+    /// served. The files that come later have to be
+    /// [validated](FocusedMergetoolConfig::validated) and belong to the
+    /// repository of the first one. Returns 0 once the window closed, and 2
+    /// when it could not open.
+    pub fn run_merge_window(self, first: MergeRequest, more: crate::MergeRequestReceiver) -> i32 {
+        match self.open_merge_window(first, more) {
+            Ok(()) => 0,
+            Err(outcome) => outcome.exit_code(),
+        }
+    }
+
+    fn open_merge_window(
+        self,
+        first: MergeRequest,
+        more: crate::MergeRequestReceiver,
+    ) -> Result<(), MergeOutcome> {
+        let MergeRequest { file, caller } = first;
+        let file = file.validated().map_err(|err| {
+            eprintln!("Invalid mergetool destination: {err}");
+            MergeOutcome::Failed
+        })?;
+        install_live_kit_policy();
+        if let Err(err) = ensure_graphics_device_available("focused mergetool GPUI launch") {
+            eprintln!("Failed to launch focused mergetool window: {err}");
+            return Err(MergeOutcome::Failed);
+        }
+        let launch = focused_mergetool_launch_config(&file);
+        let merges = MergeWindowRequests {
+            first: MergeRequest { file, caller },
+            more,
+        };
+        run_with_panic_guard(
+            "focused mergetool GPUI launch",
+            self.on_fatal_panic,
+            move || {
+                run_windowed_app(
+                    self.backend,
+                    self.extensions,
+                    launch,
+                    CleanShutdownTracker::default(),
+                    self.on_shutdown,
+                    None,
+                    Some(merges),
+                    StartupReadiness::new(None),
+                )
+            },
+        )
+        .map_err(|err| {
+            eprintln!("Failed to launch focused mergetool window: {err}");
+            MergeOutcome::Failed
+        })
+    }
+}
+
+/// What a merge window opens for, and what may come after it.
+pub(super) struct MergeWindowRequests {
+    pub(super) first: MergeRequest,
+    pub(super) more: crate::MergeRequestReceiver,
 }
 
 /// Compatibility entry point for a snapshot-only standalone diff.
@@ -396,54 +472,7 @@ pub fn run_focused_diff(config: FocusedDiffConfig) -> i32 {
 
 /// Launch the unified focused mergetool window using the shared `GitCometView`.
 pub fn run_focused_mergetool(backend: Arc<dyn GitBackend>, config: FocusedMergetoolConfig) -> i32 {
-    run_mergetool_with_extensions(
-        backend,
-        config,
-        gitcomet_extension_api::Registry::default(),
-        None,
-        None,
-    )
-}
-
-fn run_mergetool_with_extensions(
-    backend: Arc<dyn GitBackend>,
-    config: FocusedMergetoolConfig,
-    extensions: gitcomet_extension_api::Registry,
-    on_shutdown: Option<ShutdownCallback>,
-    on_fatal_panic: Option<FatalPanicObserver>,
-) -> i32 {
-    let config = match config.validated() {
-        Ok(config) => config,
-        Err(err) => {
-            eprintln!("Invalid mergetool destination: {err}");
-            return FOCUSED_MERGETOOL_EXIT_ERROR;
-        }
-    };
-    install_live_kit_policy();
-    if let Err(err) = ensure_graphics_device_available("focused mergetool GPUI launch") {
-        eprintln!("Failed to launch focused mergetool window: {err}");
-        return FOCUSED_MERGETOOL_EXIT_ERROR;
-    }
-
-    let exit_code = Arc::new(AtomicI32::new(FOCUSED_MERGETOOL_EXIT_CANCELED));
-    let launch = focused_mergetool_launch_config(&config, Some(exit_code.clone()));
-    if let Err(err) =
-        run_with_panic_guard("focused mergetool GPUI launch", on_fatal_panic, move || {
-            run_windowed_app(
-                backend,
-                extensions,
-                launch,
-                CleanShutdownTracker::default(),
-                on_shutdown,
-                None,
-                StartupReadiness::new(None),
-            )
-        })
-    {
-        eprintln!("Failed to launch focused mergetool window: {err}");
-        return FOCUSED_MERGETOOL_EXIT_ERROR;
-    }
-    exit_code.load(Ordering::SeqCst)
+    UiLaunch::new(backend).run_focused_mergetool(config)
 }
 
 pub(super) fn normal_launch_config(
@@ -505,27 +534,23 @@ pub(super) fn launch_config_for_workspace(
 
 pub(super) fn focused_mergetool_launch_config(
     config: &FocusedMergetoolConfig,
-    exit_code: Option<Arc<AtomicI32>>,
 ) -> WindowLaunchConfig {
     WindowLaunchConfig {
         startup_exit: None,
-        title: focused_mergetool_window_title(&config.conflicted_file_path),
+        title: focused_mergetool_window_title(Some(&config.conflicted_file_path)),
         app_id: identity::current().window_app_id(WindowKind::FocusedMergetool),
         view_config: GitCometViewConfig {
             initial_path: Some(config.repo_path.clone()),
             initial_repository_launch_mode: InitialRepositoryLaunchMode::RestoreSession,
             view_mode: GitCometViewMode::FocusedMergetool,
             focused_diff: None,
-            focused_mergetool: Some(FocusedMergetoolViewConfig {
+            focused_mergetool: Some(crate::FocusedMergetoolConfig {
                 repo_path: config.repo_path.clone(),
                 conflicted_file_path: config.conflicted_file_path.clone(),
-                labels: FocusedMergetoolLabels {
-                    local: config.label_local.clone(),
-                    remote: config.label_remote.clone(),
-                    base: config.label_base.clone(),
-                },
+                label_local: config.label_local.clone(),
+                label_remote: config.label_remote.clone(),
+                label_base: config.label_base.clone(),
             }),
-            focused_mergetool_exit_code: exit_code,
             startup_crash_report: None,
             workspace: WorkspaceBootstrap::LegacySession,
         },
@@ -533,15 +558,17 @@ pub(super) fn focused_mergetool_launch_config(
     }
 }
 
-pub(super) fn focused_mergetool_window_title(conflicted_file_path: &Path) -> String {
-    let display = conflicted_file_path
+/// The title of the merge window, without a file while it waits for one.
+pub(crate) fn focused_mergetool_window_title(conflicted_file_path: Option<&Path>) -> String {
+    let product = identity::current().display_name();
+    let Some(path) = conflicted_file_path else {
+        return format!("{product} - Mergetool");
+    };
+    let display = path
         .file_name()
         .and_then(|name| name.to_str().map(ToOwned::to_owned))
-        .unwrap_or_else(|| format!("{conflicted_file_path:?}"));
-    format!(
-        "{} - Mergetool ({display})",
-        identity::current().display_name()
-    )
+        .unwrap_or_else(|| format!("{path:?}"));
+    format!("{product} - Mergetool ({display})")
 }
 
 /// Keep undo/staging areas under the app state dir instead of repository
@@ -566,6 +593,7 @@ pub(super) fn run_windowed_app(
     clean_shutdown_tracker: CleanShutdownTracker,
     on_shutdown: Option<ShutdownCallback>,
     browser_requests: Option<crate::BrowserRequestReceiver>,
+    merges: Option<MergeWindowRequests>,
     readiness: StartupReadiness,
 ) -> Result<(), UiLaunchError> {
     let quit_when_all_windows_closed = should_quit_when_all_windows_closed(&launch);
@@ -687,7 +715,12 @@ pub(super) fn run_windowed_app(
         readiness.watch(cx);
         let resume = move |cx: &mut App| {
             let _stage = gitcomet_core::startup_trace::span("open_initial_windows");
-            open_initial_gitcomet_windows(cx, Arc::clone(&backend), &launch);
+            if let Some(merges) = merges {
+                let window = open_gitcomet_window(cx, Arc::clone(&backend), &launch);
+                register_merge_request_handler(cx, window, merges);
+            } else {
+                open_initial_gitcomet_windows(cx, Arc::clone(&backend), &launch);
+            }
             crate::view::scenario_driver::start_if_requested(cx);
             cx.activate(true);
             readiness.observe(cx);

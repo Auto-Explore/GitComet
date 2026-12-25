@@ -20,6 +20,7 @@ pub(super) fn model(
             Some(match menu {
                 MergeHeaderMenu::Layout => merge_layout::model(pane),
                 MergeHeaderMenu::Simple => merge_simple::model(pane, cx),
+                MergeHeaderMenu::Files => merge_files::model(pane, cx),
             })
         }
         PopoverKind::MergetoolSettingsMenu => Some(mergetool_settings::model(host, cx)),
@@ -318,6 +319,12 @@ pub(super) fn activate(
         MergeMenuAction::Paste => {
             if let Some(text) = crate::clipboard::read_text(cx) {
                 update_merge(host, cx, |merge, cx| merge.paste(&text, cx));
+            }
+        }
+        MergeMenuAction::ShowFile { index } => {
+            let files = renderer.read(cx).merge_files.clone();
+            if let Some(files) = files {
+                files.update(cx, |files, cx| files.show(index, cx));
             }
         }
         MergeMenuAction::MergeSimple(rule) => {

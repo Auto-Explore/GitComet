@@ -227,6 +227,41 @@ impl DiffRenderer {
         Some(button)
     }
 
+    /// Where the file on screen is among those of the merge window, which
+    /// opens the list of them. Not shown for a single file.
+    pub(in crate::view::panels::main) fn merge_files_button(
+        &self,
+        theme: AppTheme,
+        scale: crate::ui_scale::UiScale,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        let files = self.merge_files.as_ref()?.read(cx);
+        let open = files.open_index()?;
+        let total = files.files().len() + files.to_come(self.active_repo()).count();
+        if total < 2 {
+            return None;
+        }
+        let label = if self.main_pane_content_width() < scale.px(500.0) {
+            format!("{}/{total}", open + 1)
+        } else {
+            format!("File {} of {total}", open + 1)
+        };
+        let invoker = "merge_files";
+        let color = theme.colors.foreground.secondary;
+        let button = components::Button::new(invoker, label)
+            .style(components::ButtonStyle::Transparent)
+            .end_slot(svg_icon("icons/chevron_down.svg", color, scale.px(10.0)))
+            .open(self.active_context_menu_invoker.as_deref() == Some(invoker))
+            .no_focus()
+            .tooltip("The files that Git merges in this window")
+            .on_click(theme, cx, move |this, event, window, cx| {
+                let menu =
+                    PopoverKind::MergeHeaderMenu(MergeHeaderMenu::Files).invoked_by(invoker.into());
+                this.open_popover_at(menu, event.position(), window, cx);
+            });
+        Some(button.debug_selector(|| "merge_files".to_string()))
+    }
+
     /// What the header of a merge has room for. The menus and the list of
     /// conflicts have the rest.
     pub(in crate::view::panels) fn merge_header_room(

@@ -129,3 +129,26 @@ pub(in crate::view::panels::tests) fn take_local(
     cx.update(|_, app| merge.update(app, |merge, cx| merge.pick_all(MergeSide::Local, cx)));
     draw_and_drain_test_window(cx);
 }
+
+/// The files of a merge window that is open for `path`. `exit_code` gets what
+/// the process that asked for it exits with.
+pub(in crate::view::panels::tests) fn merge_window(
+    path: impl AsRef<std::path::Path>,
+    exit_code: &Arc<std::sync::atomic::AtomicI32>,
+    cx: &mut gpui::App,
+) -> Entity<crate::view::merge_files::MergeFiles> {
+    let path = path.as_ref().to_str().expect("a test path in UTF-8");
+    crate::view::merge_files::test_support::window_for(path, exit_code, cx)
+}
+
+/// What the process that asked for the file on screen exits with when the
+/// merge window closes now.
+pub(in crate::view::panels::tests) fn closing_code(
+    cx: &mut gpui::VisualTestContext,
+    renderer: &Entity<DiffRenderer>,
+) -> Option<i32> {
+    cx.update(|_, app| {
+        let files = renderer.read(app).merge_files.as_ref()?;
+        files.read(app).closing_code()
+    })
+}

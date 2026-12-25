@@ -46,7 +46,6 @@ use std::collections::BTreeMap;
 use std::hash::Hash;
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::AtomicI32;
 use std::time::{Duration, Instant};
 
 /// An invoker travels with the surface it opens, so opening and highlighting
@@ -387,6 +386,8 @@ mod hosted_progress;
 mod markdown_disclosures;
 mod markdown_interaction;
 mod menu_presentation;
+mod merge_files;
+mod merge_window;
 mod mod_helpers;
 mod native_transfers;
 mod open_source_licenses_data;
@@ -508,8 +509,8 @@ use history_refs_hover::{HISTORY_REFS_HOVER_MENU_INVOKER_PREFIX, HistoryRefsHove
 pub(crate) use mod_helpers::TerminalPanelResizeState;
 use mod_helpers::*;
 pub use mod_helpers::{
-    FocusedMergetoolLabels, FocusedMergetoolViewConfig, GitCometView, GitCometViewConfig,
-    GitCometViewMode, InitialRepositoryLaunchMode, StartupCrashReport, WorkspaceBootstrap,
+    GitCometView, GitCometViewConfig, GitCometViewMode, InitialRepositoryLaunchMode,
+    StartupCrashReport, WorkspaceBootstrap,
 };
 use panels::{
     ActionBarView, BottomStatusBarView, CommitMenuRefs, HistoryMenuRef, PopoverHost,

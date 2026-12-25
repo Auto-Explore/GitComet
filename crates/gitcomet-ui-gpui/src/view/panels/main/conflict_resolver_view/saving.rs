@@ -41,10 +41,12 @@ impl ConflictSave {
         }
     }
 
-    fn label(self) -> &'static str {
+    /// `goes_on` when the merge window opens another file after this one.
+    fn label(self, goes_on: bool) -> &'static str {
         match self {
             Self::Save => "Save",
             Self::SaveAndStage => "Save & stage",
+            Self::SaveAndClose if goes_on => "Save & next",
             Self::SaveAndClose => "Save & close",
         }
     }
@@ -119,12 +121,13 @@ impl DiffRenderer {
         let check = self.conflict_save_check(cx);
         let mut actions = self.conflict_reset_actions(theme, scale, window, cx);
         let has_room = self.main_pane_content_width() >= scale.px(SAVE_KEY_WIDTH);
+        let goes_on = self.merge_window_goes_on(cx);
         let for_key = self.conflict_save_for_key(check).filter(|_| has_room);
         let pane = cx.entity().downgrade();
         let saves = self.offered_conflict_saves().map(|save| {
             let pane = pane.clone();
             let mut button =
-                components::ActionButton::new(save.id(), save.label(), move |(), cx| {
+                components::ActionButton::new(save.id(), save.label(goes_on), move |(), cx| {
                     let _ = pane.update(cx, |pane, cx| {
                         pane.save_conflict_resolver_output(save, cx);
                     });
@@ -321,11 +324,12 @@ mod tests {
         let labels = |mode| {
             ConflictSave::for_view_mode(mode)
                 .iter()
-                .map(|save| save.label())
+                .map(|save| save.label(false))
                 .collect::<Vec<_>>()
         };
         assert_eq!(labels(GitCometViewMode::Normal), ["Save", "Save & stage"]);
         assert_eq!(labels(GitCometViewMode::FocusedMergetool), ["Save & close"]);
+        assert_eq!(ConflictSave::SaveAndClose.label(true), "Save & next");
         assert!(labels(GitCometViewMode::FocusedDiff).is_empty());
     }
 

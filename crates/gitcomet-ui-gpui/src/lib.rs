@@ -19,6 +19,11 @@ mod external_editor;
 pub mod http;
 mod launch_guard;
 mod menu_labels;
+mod merge_requests;
+pub use merge_requests::{
+    CallerGone, CallerPresence, MergeCaller, MergeOutcome, MergeRequest, MergeRequestReceiver,
+    MergeRequestSender, caller_presence, merge_request_channel,
+};
 #[doc(hidden)]
 pub mod perf_alloc;
 #[doc(hidden)]

@@ -354,7 +354,7 @@ fn bind_app_keys_for_test(cx: &mut gpui::VisualTestContext) {
     });
 }
 
-fn bind_app_keys_and_global_diff_fallback_for_test(cx: &mut gpui::VisualTestContext) {
+pub(super) fn bind_app_keys_and_global_diff_fallback_for_test(cx: &mut gpui::VisualTestContext) {
     cx.update(|_window, app| {
         app.clear_key_bindings();
         crate::app::bind_app_keys_for_test(app);

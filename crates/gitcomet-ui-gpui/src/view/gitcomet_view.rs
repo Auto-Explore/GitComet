@@ -746,19 +746,17 @@ impl GitCometView {
             view_mode,
             focused_diff,
             focused_mergetool,
-            focused_mergetool_exit_code,
             startup_crash_report,
             workspace: _,
         } = config;
         crate::environment::track_window(window, cx);
-        let focused_mergetool_labels = focused_mergetool.as_ref().map(|cfg| cfg.labels.clone());
-        let focused_mergetool_bootstrap = if view_mode == GitCometViewMode::FocusedMergetool {
-            focused_mergetool
-                .clone()
-                .map(FocusedMergetoolBootstrap::from_view_config)
-        } else {
-            None
-        };
+        let merge_files = focused_mergetool
+            .filter(|_| view_mode == GitCometViewMode::FocusedMergetool)
+            .map(|first| cx.new(|cx| super::merge_files::MergeFiles::new(first, cx)));
+        if let Some(files) = &merge_files {
+            cx.subscribe_in(files, window, Self::follow_merge_files)
+                .detach();
+        }
         let store = Arc::new(store);
 
         crate::session_ui::initialize_view_preferences(&ui_session, cx);
@@ -938,8 +936,7 @@ impl GitCometView {
                 DiffRendererInit {
                     theme: initial_theme,
                     view_mode,
-                    focused_mergetool_labels,
-                    focused_mergetool_exit_code: focused_mergetool_exit_code.clone(),
+                    merge_files: merge_files.clone(),
                 },
                 cx,
             )
@@ -1312,7 +1309,7 @@ impl GitCometView {
             reveal_commit_open: false,
             pre_palette_focus: None,
             focused_diff_pane,
-            focused_mergetool_bootstrap,
+            merge_files,
             pending_submodule: None,
             deferred_repo_bootstrap,
             startup_repo_runtime_adoption,
@@ -1441,7 +1438,7 @@ impl GitCometView {
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         view.maybe_auto_install_linux_desktop_integration(cx);
 
-        view.drive_focused_mergetool_bootstrap();
+        view.drive_merge_bootstrap(cx);
         runtime_probe::request(cx, false);
         view.refresh_signing_tools(false, cx);
         view.schedule_after_initial_frame(window, cx);
@@ -2040,42 +2037,6 @@ impl GitCometView {
                 });
             });
         });
-    }
-
-    pub(super) fn drive_focused_mergetool_bootstrap(&mut self) {
-        if !self.state.git_runtime.is_available() {
-            return;
-        }
-
-        let Some(bootstrap) = self.focused_mergetool_bootstrap.as_ref() else {
-            return;
-        };
-        let Some(action) = focused_mergetool_bootstrap_action(&self.state, bootstrap) else {
-            return;
-        };
-
-        match action {
-            FocusedMergetoolBootstrapAction::OpenRepo(path) => {
-                self.store.dispatch(Msg::OpenRepo(path))
-            }
-            FocusedMergetoolBootstrapAction::SetActiveRepo(repo_id) => {
-                self.store.dispatch(Msg::SetActiveRepo { repo_id });
-            }
-            FocusedMergetoolBootstrapAction::SelectConflictDiff { repo_id, path } => {
-                self.store
-                    .dispatch(Msg::SelectConflictDiff { repo_id, path });
-            }
-            FocusedMergetoolBootstrapAction::LoadConflictFile { repo_id, path } => {
-                self.store.dispatch(Msg::LoadConflictFile {
-                    repo_id,
-                    path,
-                    mode: gitcomet_state::model::ConflictFileLoadMode::CurrentOnly,
-                });
-            }
-            FocusedMergetoolBootstrapAction::Complete => {
-                self.focused_mergetool_bootstrap = None;
-            }
-        }
     }
 
     #[cfg(test)]

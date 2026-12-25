@@ -1427,7 +1427,9 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::MergeMenu { .. } | PopoverKind::MergeHeaderMenu(MergeHeaderMenu::Simple) => {
             Some(MERGE_MENU_WIDTH)
         }
-        PopoverKind::MergeConflicts => Some(MERGE_CONFLICTS_WIDTH),
+        PopoverKind::MergeConflicts | PopoverKind::MergeHeaderMenu(MergeHeaderMenu::Files) => {
+            Some(MERGE_CONFLICTS_WIDTH)
+        }
         PopoverKind::StashMenu { .. } => Some(STASH_MENU_WIDTH),
         // A hosted menu is a context menu; a hosted dialog frames its content.
         PopoverKind::Hosted { menu: true, .. } => Some(DEFAULT_CONTEXT_MENU_WIDTH),

@@ -1011,7 +1011,8 @@ pub struct GitCometView {
     /// closes. Shared by the command palette and the Reveal Commit dialog.
     pub(super) pre_palette_focus: Option<FocusHandle>,
     pub(super) focused_diff_pane: Option<FocusedDiffPane>,
-    pub(super) focused_mergetool_bootstrap: Option<FocusedMergetoolBootstrap>,
+    /// Only in the merge window.
+    pub(super) merge_files: Option<Entity<super::merge_files::MergeFiles>>,
     pub(super) pending_submodule: Option<super::repo_open::PendingSubmoduleNavigation>,
     pub(super) deferred_repo_bootstrap: Option<DeferredRepoBootstrap>,
     pub(super) startup_repo_runtime_adoption: Option<gitcomet_core::process::GitRuntimeState>,

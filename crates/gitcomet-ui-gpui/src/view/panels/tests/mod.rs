@@ -12,8 +12,9 @@ pub(super) use std::sync::Arc;
 pub(super) use std::sync::atomic::{AtomicUsize, Ordering};
 
 use merging::{
-    MergeProgress, merge_progress, merge_result, merge_view, pick_conflict, result_input,
-    result_text, selected_conflict, take_local, type_at_end, wait_for_merge,
+    MergeProgress, closing_code, merge_progress, merge_result, merge_view, merge_window,
+    pick_conflict, result_input, result_text, selected_conflict, take_local, type_at_end,
+    wait_for_merge,
 };
 
 /// A new folder no other test uses. The time in a name does not make it unique:
@@ -1500,6 +1501,7 @@ mod file_status;
 mod folder_menus;
 mod large_file_diff;
 mod markdown;
+mod merge_window;
 mod merging;
 mod shortcuts;
 mod status_footer;

@@ -11,6 +11,7 @@ use crate::kit::TextInput;
 use crate::theme::AppTheme;
 use crate::view::conflict_resolver::ConflictStageSafetyCheck;
 use crate::view::conflict_resolver::document::{MarkerStyle, MergeAction, MergeDocument};
+use crate::view::merge_files::MergeFiles;
 use crate::view::preferences::patch::MergeSetting;
 use crate::view::{PopoverKind, rows};
 use gitcomet_core::conflict_session::ConflictSession;
@@ -185,7 +186,7 @@ impl DiffRenderer {
             word_wrap: self.diff_word_wrap,
             borders: self.merge_tool.borders,
         };
-        let names = self.merge_side_names();
+        let names = self.merge_side_names(cx);
         let handles: Vec<FocusHandle> = view.update(cx, |view, cx| {
             view.show_as(display, cx);
             view.set_names(names, cx);
@@ -205,19 +206,20 @@ impl DiffRenderer {
 
     /// What the titles call the sides: as the tool that opened the window says,
     /// or as the conflict markers do. Git calls the branch it merges into HEAD.
-    fn merge_side_names(&self) -> SideNames {
-        let labels = self.focused_mergetool_labels.as_ref();
+    fn merge_side_names(&self, cx: &App) -> SideNames {
+        let files = self.merge_files.as_ref().map(|files| files.read(cx));
+        let config = files.and_then(MergeFiles::open_config);
         let style = self.conflict_resolver.marker_style.as_ref();
         let branch = self.active_repo().and_then(|repo| match &repo.head_branch {
             Loadable::Ready(branch) => telling(branch),
             _ => None,
         });
-        let local = labels
-            .and_then(|labels| telling(&labels.local))
+        let local = config
+            .and_then(|config| telling(&config.label_local))
             .or_else(|| telling(&style?.local))
             .or(branch);
-        let remote = labels
-            .and_then(|labels| telling(&labels.remote))
+        let remote = config
+            .and_then(|config| telling(&config.label_remote))
             .or_else(|| telling(&style?.remote));
         let name = |name: &str| SharedString::from(name.to_string());
         SideNames {

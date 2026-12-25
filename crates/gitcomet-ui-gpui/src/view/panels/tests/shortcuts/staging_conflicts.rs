@@ -926,7 +926,7 @@ fn a_mergetool_resolver_closes_from_the_bottom_bar(cx: &mut gpui::TestAppContext
     cx.update(|_window, app| {
         diff_renderer.update(app, |pane, cx| {
             pane.view_mode = GitCometViewMode::FocusedMergetool;
-            pane.focused_mergetool_exit_code = Some(Arc::clone(&exit_code));
+            pane.merge_files = Some(merge_window(&path, &exit_code, cx));
             cx.notify();
         });
     });
@@ -988,9 +988,9 @@ fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::Te
     let exit_code = Arc::new(AtomicI32::new(-1));
     let renderer = crate::view::test_support::diff_renderer(cx, &view);
     cx.update(|_, app| {
-        renderer.update(app, |pane, _| {
+        renderer.update(app, |pane, cx| {
             pane.view_mode = GitCometViewMode::FocusedMergetool;
-            pane.focused_mergetool_exit_code = Some(exit_code.clone());
+            pane.merge_files = Some(merge_window(path, &exit_code, cx));
         })
     });
     take_local(cx, &view);
@@ -1002,7 +1002,7 @@ fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::Te
         })
     });
     wait_for_conflict_save(cx, &view);
-    assert_eq!(exit_code.load(Ordering::SeqCst), 2);
+    assert_eq!(closing_code(cx, &renderer), Some(2));
     draw_and_drain_test_window(cx);
     let copy = workdir.path().join("export.txt");
     std::fs::write(&copy, b"previous export").unwrap();
@@ -1020,7 +1020,7 @@ fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::Te
     });
     cx.simulate_new_path_selection(|_| Some(copy.clone()));
     wait_for_conflict_save(cx, &view);
-    assert_eq!(exit_code.load(Ordering::SeqCst), 2);
+    assert_eq!(closing_code(cx, &renderer), Some(2));
     assert_eq!(
         std::fs::read(&copy).unwrap(),
         b"context before\nours one\nmiddle context\nours two\n"
@@ -1117,7 +1117,7 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
         cx.update(|_window, app| {
             diff_renderer.update(app, |pane, cx| {
                 pane.view_mode = GitCometViewMode::FocusedMergetool;
-                pane.focused_mergetool_exit_code = Some(Arc::clone(&exit_code));
+                pane.merge_files = Some(merge_window(path, &exit_code, cx));
                 pane.focused_mergetool_write_side_and_exit(
                     repo_id,
                     std::path::Path::new(path),
@@ -1128,7 +1128,7 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
         });
         wait_for_conflict_save(cx, &view);
         if let Some(other) = other {
-            assert_eq!(exit_code.load(std::sync::atomic::Ordering::SeqCst), 2);
+            assert_eq!(closing_code(cx, &diff_renderer), Some(2));
             assert_eq!(std::fs::read(root.join(path)).unwrap(), original);
             assert_eq!(std::fs::read(root.join("secret.txt")).unwrap(), other);
             git(root, &["read-tree", "theirs"]);

@@ -99,7 +99,7 @@ fn the_opening_summary_leaves_both_focused_file_choices_clickable(cx: &mut gpui:
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             pane.view_mode = GitCometViewMode::FocusedMergetool;
-            pane.focused_mergetool_exit_code = Some(exit.clone());
+            pane.merge_files = Some(super::merge_window("a.txt", &exit, cx));
             cx.notify();
         });
         view.update(app, |root, cx| {

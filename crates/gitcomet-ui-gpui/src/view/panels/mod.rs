@@ -83,6 +83,10 @@ pub(in crate::view) enum MergeMenuAction {
     /// Mark the selected lines, or put them beside those that are marked.
     Align,
     ClearAlignments,
+    /// Put another file of the merge window on screen.
+    ShowFile {
+        index: usize,
+    },
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Ord, PartialOrd)]

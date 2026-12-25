@@ -165,7 +165,9 @@ impl DiffRenderer {
             self.clear_diff_selection_or_exit(repo_id, cx);
             return;
         }
-        self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_CANCELED);
+        if self.cancel_merge_file(cx) {
+            return;
+        }
         let handle = window.window_handle();
         // Deferred: the guards update the root view, which may be updating us.
         cx.defer(move |cx| {
@@ -233,15 +235,10 @@ impl DiffRenderer {
                 self.store.dispatch(Msg::ClearDiffSelection { repo_id });
             }
             ClearDiffSelectionAction::ExitFocusedMergetool => {
-                self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_CANCELED);
-                cx.quit();
+                if !self.cancel_merge_file(cx) {
+                    cx.quit();
+                }
             }
-        }
-    }
-
-    pub(super) fn set_focused_mergetool_exit_code(&self, code: i32) {
-        if let Some(exit_code) = &self.focused_mergetool_exit_code {
-            exit_code.store(code, Ordering::SeqCst);
         }
     }
 }

@@ -82,15 +82,13 @@ fn config_for(mode: GitCometViewMode) -> GitCometViewConfig {
         },
         GitCometViewMode::FocusedMergetool => GitCometViewConfig {
             view_mode: mode,
-            focused_mergetool: Some(FocusedMergetoolViewConfig {
-                repo_path: PathBuf::from("/tmp/without-extensions-mergetool"),
-                conflicted_file_path: PathBuf::from("conflicted.txt"),
-                labels: FocusedMergetoolLabels {
-                    local: "LOCAL".into(),
-                    remote: "REMOTE".into(),
-                    base: "BASE".into(),
-                },
-            }),
+            focused_mergetool: Some(crate::FocusedMergetoolConfig {
+ repo_path: PathBuf::from("/tmp/without-extensions-mergetool"),
+ conflicted_file_path: PathBuf::from("conflicted.txt"),
+ label_local: "LOCAL".into(),
+ label_remote: "REMOTE".into(),
+ label_base: "BASE".into(),
+}),
             ..Default::default()
         },
         GitCometViewMode::Normal => GitCometViewConfig::default(),

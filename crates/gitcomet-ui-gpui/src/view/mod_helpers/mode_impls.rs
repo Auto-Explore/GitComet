@@ -170,6 +170,8 @@ pub(crate) enum MergeHeaderMenu {
     Layout,
     /// The rules that resolve simple conflicts.
     Simple,
+    /// The files of the merge window.
+    Files,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -881,8 +883,8 @@ pub struct GitCometViewConfig {
     pub initial_repository_launch_mode: InitialRepositoryLaunchMode,
     pub view_mode: GitCometViewMode,
     pub focused_diff: Option<crate::FocusedDiffConfig>,
-    pub focused_mergetool: Option<FocusedMergetoolViewConfig>,
-    pub focused_mergetool_exit_code: Option<Arc<AtomicI32>>,
+    /// The file that a merge window opens with.
+    pub focused_mergetool: Option<crate::FocusedMergetoolConfig>,
     pub startup_crash_report: Option<StartupCrashReport>,
     pub workspace: WorkspaceBootstrap,
 }
@@ -895,7 +897,6 @@ impl GitCometViewConfig {
             view_mode: GitCometViewMode::Normal,
             focused_diff: None,
             focused_mergetool: None,
-            focused_mergetool_exit_code: None,
             startup_crash_report,
             workspace: WorkspaceBootstrap::LegacySession,
         }
@@ -911,7 +912,6 @@ impl GitCometViewConfig {
             view_mode: GitCometViewMode::Normal,
             focused_diff: None,
             focused_mergetool: None,
-            focused_mergetool_exit_code: None,
             startup_crash_report,
             workspace: WorkspaceBootstrap::Empty,
         }
@@ -927,28 +927,14 @@ pub struct StartupCrashReport {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FocusedMergetoolLabels {
-    pub local: String,
-    pub remote: String,
-    pub base: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FocusedMergetoolViewConfig {
-    pub repo_path: std::path::PathBuf,
-    pub conflicted_file_path: std::path::PathBuf,
-    pub labels: FocusedMergetoolLabels,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct FocusedMergetoolBootstrap {
     pub(crate) repo_path: std::path::PathBuf,
     pub(crate) target_path: std::path::PathBuf,
 }
 
 impl FocusedMergetoolBootstrap {
-    pub(crate) fn from_view_config(config: FocusedMergetoolViewConfig) -> Self {
-        let repo_path = normalize_bootstrap_repo_path(config.repo_path);
+    pub(crate) fn for_file(config: &crate::FocusedMergetoolConfig) -> Self {
+        let repo_path = normalize_bootstrap_repo_path(config.repo_path.clone());
         let target_path = focused_mergetool_target_path(&repo_path, &config.conflicted_file_path);
         Self {
             repo_path,

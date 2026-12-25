@@ -1216,7 +1216,7 @@ fn conflicted_merge_with_autocrlf(dir: &Path, autocrlf: bool) {
     conflicted_merge_files(dir, autocrlf, &["a.txt"]);
 }
 
-fn conflicted_merge_files(dir: &Path, autocrlf: bool, files: &[&str]) {
+pub(super) fn conflicted_merge_files(dir: &Path, autocrlf: bool, files: &[&str]) {
     conflicted_merge_texts(dir, autocrlf, files, ["base\n", "ours\n", "theirs\n"]);
 }
 
@@ -1230,7 +1230,7 @@ fn conflicted_merge_texts(
     git(dir, &["init", "-q", "-b", "main"]);
     let autocrlf = if autocrlf { "true" } else { "false" };
     git(dir, &["config", "core.autocrlf", autocrlf]);
-    for path in ["a.txt", "b.txt"] {
+    for path in ["a.txt", "b.txt"].iter().chain(files) {
         std::fs::write(dir.join(path), base).unwrap();
     }
     git(dir, &["add", "."]);
@@ -1525,7 +1525,7 @@ fn the_resolver_saves_and_stages_from_the_bottom_bar(cx: &mut gpui::TestAppConte
 
 #[gpui::test]
 fn focused_mergetool_refuses_to_delete_an_external_edit(cx: &mut gpui::TestAppContext) {
-    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::sync::atomic::AtomicI32;
     let (dir, store, view, renderer, cx) = open_text_resolver(cx);
     let exit = Arc::new(AtomicI32::new(-1));
     let file = dir.path().join("a.txt");
@@ -1533,13 +1533,13 @@ fn focused_mergetool_refuses_to_delete_an_external_edit(cx: &mut gpui::TestAppCo
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             pane.view_mode = GitCometViewMode::FocusedMergetool;
-            pane.focused_mergetool_exit_code = Some(exit.clone());
+            pane.merge_files = Some(merge_window("a.txt", &exit, cx));
             pane.focused_mergetool_delete_and_exit(REPO, Path::new("a.txt"), cx);
         });
     });
     wait_for_conflict_save(cx, &view);
     assert_eq!(std::fs::read(&file).unwrap(), b"external edit\n");
-    assert_eq!(exit.load(Ordering::SeqCst), 2);
+    assert_eq!(closing_code(cx, &renderer), Some(2));
     assert_eq!(
         cx.update(|_, app| renderer.read(app).focused_retry_available()),
         Some(false)
@@ -1564,8 +1564,34 @@ fn focused_mergetool_refuses_to_delete_an_external_edit(cx: &mut gpui::TestAppCo
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| pane.clear_diff_selection_or_exit(REPO, cx));
     });
-    assert_eq!(exit.load(Ordering::SeqCst), 1, "explicit abort");
+    assert_eq!(closing_code(cx, &renderer), Some(1), "explicit abort");
     assert_eq!(std::fs::read(&file).unwrap(), b"external edit\n");
+    store.dispatch(Msg::CloseRepo { repo_id: REPO });
+    crate::view::test_support::drain_store_worker(&view, cx);
+}
+
+/// Git puts the conflicted file back when it stops waiting for a merge. Its
+/// text is the same, so there is nothing to protect from the save.
+#[gpui::test]
+fn focused_mergetool_saves_over_the_file_that_git_put_back(cx: &mut gpui::TestAppContext) {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    let (dir, store, view, renderer, cx) = open_text_resolver(cx);
+    let exit = Arc::new(AtomicI32::new(-1));
+    let file = dir.path().join("a.txt");
+    let backup = dir.path().join("a_BACKUP_1.txt");
+    std::fs::copy(&file, &backup).unwrap();
+    std::fs::rename(&backup, &file).unwrap();
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.view_mode = GitCometViewMode::FocusedMergetool;
+            pane.merge_files = Some(merge_window("a.txt", &exit, cx));
+            pick_ours(pane, cx);
+            pane.focused_mergetool_save_and_exit(REPO, "a.txt".into(), cx);
+        });
+    });
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(std::fs::read(&file).unwrap(), b"ours\n");
+    assert_eq!(exit.load(Ordering::SeqCst), 0);
     store.dispatch(Msg::CloseRepo { repo_id: REPO });
     crate::view::test_support::drain_store_worker(&view, cx);
 }
@@ -1579,7 +1605,7 @@ fn focused_mergetool_keeps_new_edits_during_a_save(cx: &mut gpui::TestAppContext
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             pane.view_mode = GitCometViewMode::FocusedMergetool;
-            pane.focused_mergetool_exit_code = Some(exit.clone());
+            pane.merge_files = Some(merge_window("a.txt", &exit, cx));
             pick_ours(pane, cx);
             pane.focused_mergetool_save_and_exit(REPO, "a.txt".into(), cx);
             assert!(pane.conflict_save_pending());
@@ -1589,7 +1615,7 @@ fn focused_mergetool_keeps_new_edits_during_a_save(cx: &mut gpui::TestAppContext
     });
     wait_for_conflict_save(cx, &view);
     assert_eq!(std::fs::read(&file).unwrap(), b"ours\n");
-    assert_eq!(exit.load(Ordering::SeqCst), 2);
+    assert_eq!(closing_code(cx, &renderer), Some(2));
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             assert_eq!(result_text(pane, cx), "ours\nlater\n");

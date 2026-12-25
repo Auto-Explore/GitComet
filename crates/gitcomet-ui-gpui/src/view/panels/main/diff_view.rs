@@ -1996,6 +1996,17 @@ impl DiffRenderer {
             window,
             cx,
         );
+        let title = match self.merge_files_button(theme, scale, cx) {
+            Some(files) => div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .min_w(px(0.0))
+                .child(div().min_w(px(0.0)).overflow_hidden().child(title))
+                .child(files.flex_none())
+                .into_any_element(),
+            None => title,
+        };
         self.diff_file_header(title, controls, change_navigation, modes, scale)
     }
 

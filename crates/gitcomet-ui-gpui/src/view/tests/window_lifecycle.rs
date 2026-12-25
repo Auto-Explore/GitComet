@@ -440,14 +440,12 @@ fn focused_mergetool_bounds_persist_legacy_size(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let config = GitCometViewConfig {
         view_mode: GitCometViewMode::FocusedMergetool,
-        focused_mergetool: Some(FocusedMergetoolViewConfig {
+        focused_mergetool: Some(crate::FocusedMergetoolConfig {
             repo_path: PathBuf::from("/tmp/gitcomet-focused-bounds-repo"),
             conflicted_file_path: PathBuf::from("conflicted.txt"),
-            labels: FocusedMergetoolLabels {
-                local: "LOCAL".to_string(),
-                remote: "REMOTE".to_string(),
-                base: "BASE".to_string(),
-            },
+            label_local: "LOCAL".to_string(),
+            label_remote: "REMOTE".to_string(),
+            label_base: "BASE".to_string(),
         }),
         ..GitCometViewConfig::default()
     };
@@ -741,14 +739,12 @@ fn focused_bootstrap(
     repo_path: PathBuf,
     conflicted_file_path: PathBuf,
 ) -> FocusedMergetoolBootstrap {
-    FocusedMergetoolBootstrap::from_view_config(FocusedMergetoolViewConfig {
+    FocusedMergetoolBootstrap::for_file(&crate::FocusedMergetoolConfig {
         repo_path,
         conflicted_file_path,
-        labels: FocusedMergetoolLabels {
-            local: "LOCAL".to_string(),
-            remote: "REMOTE".to_string(),
-            base: "BASE".to_string(),
-        },
+        label_local: "LOCAL".to_string(),
+        label_remote: "REMOTE".to_string(),
+        label_base: "BASE".to_string(),
     })
 }
 

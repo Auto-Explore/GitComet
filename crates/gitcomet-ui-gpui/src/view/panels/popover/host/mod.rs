@@ -1739,6 +1739,7 @@ impl PopoverHost {
                 PopoverKind::DiffMenu
                     | PopoverKind::MergetoolSettingsMenu
                     | PopoverKind::MergeConflicts
+                    | PopoverKind::MergeHeaderMenu(MergeHeaderMenu::Files)
             )
         )
         .then(|| cx.observe(&self.diff_renderer, |_, _, cx| cx.notify()));

@@ -1,7 +1,6 @@
 use super::super::path_display;
 use super::super::perf::{self, ViewPerfSpan};
 use super::super::*;
-use std::sync::atomic::{AtomicI32, Ordering};
 
 mod actions_impl;
 mod change_index;
@@ -45,6 +44,7 @@ pub(in crate::view) use text_format::TextEncodingMenuState;
 // The editor's free functions are exercised directly by the panel tests; the
 // pane itself reaches them through `impl DiffRenderer`.
 use crate::view::documents::disk::DiskIdentity;
+use crate::view::merge_files::MergeFiles;
 pub(in crate::view) use crate::view::rows::LineNumberCells;
 pub(in crate::view) use core_impl::{
     DiffRendererInit, EngineNotice, ZeroRowNotice, device_snapped, list_row_pitch,
@@ -69,10 +69,6 @@ use services::{DiffCommand, DiffCommands, DiffPopoverAnchor, DiffPreference, Dif
 #[cfg(test)]
 pub(in crate::view) use surface::take_file_preview_active_checks_for_tests;
 pub(in crate::view) use surface::{DiffBody, DiffSurfaceMemo};
-
-const FOCUSED_MERGETOOL_EXIT_SUCCESS: i32 = 0;
-const FOCUSED_MERGETOOL_EXIT_CANCELED: i32 = 1;
-const FOCUSED_MERGETOOL_EXIT_ERROR: i32 = 2;
 
 #[inline]
 pub(in crate::view) fn pane_non_main_width_for_layout(

@@ -163,7 +163,7 @@ impl DiffRenderer {
         else {
             return;
         };
-        if self.focused_mergetool_exit_code.is_some()
+        if session.done
             || self.conflict_resolver.uses_side_picker()
             || !self
                 .repositories()

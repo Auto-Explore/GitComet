@@ -31,7 +31,7 @@ impl Reload {
 
 impl DiffRenderer {
     pub(in crate::view) fn can_reload_resolution(&self) -> bool {
-        self.focused_mergetool_exit_code.is_none()
+        self.merge_files.is_none()
             && !self.conflict_save_pending()
             && (matches!(self.conflict_edits.worktree, Save::Retained)
                 || self.conflict_resolved_output_is_modified())

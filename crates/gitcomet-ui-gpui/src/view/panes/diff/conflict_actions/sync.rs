@@ -73,7 +73,7 @@ impl DiffRenderer {
         if self.holds_resolver_output() {
             self.conflict_resolver.refresh_deferred = true;
             return self.conflict_save_pending()
-                || self.focused_mergetool_exit_code.is_some()
+                || self.merge_files.is_some()
                 || self.active_repo().is_none_or(|repo| {
                     repo.conflict_state.conflict_file_path != self.conflict_resolver.path
                 });

@@ -568,8 +568,8 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view::panes::diff) input: DiffPaneInput,
     pub(in crate::view::panes::diff) pending_target: Option<DiffTarget>,
     pub(in crate::view) view_mode: GitCometViewMode,
-    pub(in crate::view) focused_mergetool_labels: Option<FocusedMergetoolLabels>,
-    pub(in crate::view) focused_mergetool_exit_code: Option<Arc<AtomicI32>>,
+    /// The files of the merge window; `None` everywhere else.
+    pub(in crate::view) merge_files: Option<Entity<MergeFiles>>,
     pub(in crate::view) theme: AppTheme,
     pub(in crate::view) date_time_format: DateTimeFormat,
     pub(in crate::view::panes::diff) _text_selection_owner_subscription: gpui::Subscription,
