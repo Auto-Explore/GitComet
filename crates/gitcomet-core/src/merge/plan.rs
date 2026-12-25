@@ -372,6 +372,16 @@ impl AlignedRow {
         }
     }
 
+    /// Whether its lines are the same once whitespace is left out.
+    pub fn differs_only_in_whitespace(&self, three_way: bool) -> bool {
+        if three_way {
+            (self.whitespace_equal_ab && self.whitespace_equal_ac)
+                || (self.whitespace_a && self.whitespace_b && self.whitespace_c)
+        } else {
+            self.whitespace_equal_ab || (self.whitespace_a && self.whitespace_b)
+        }
+    }
+
     fn line_mut(&mut self, source: MergeSource) -> &mut Option<usize> {
         match source {
             MergeSource::A => &mut self.a,
@@ -793,7 +803,7 @@ impl MergePlan {
             self.blocks[first_block_index].rows.start..self.blocks[last_block_index].rows.end;
         let whitespace_conflict = self.rows[rows.clone()]
             .iter()
-            .all(|row| row_whitespace_conflict(row, self.has_base()));
+            .all(|row| row.differs_only_in_whitespace(self.has_base()));
         let joined = MergeBlock {
             id: MergeBlockId {
                 fingerprint: 0,
@@ -1026,144 +1036,6 @@ fn histogram_chunks(left: &[&str], right: &[&str]) -> Vec<PairChunk> {
         });
     }
     chunks
-}
-
-/// Split a source pair into the segments a manual alignment forces on it.
-///
-/// Each pinned range becomes its own segment, and the text between consecutive
-/// pins becomes another. Diffing those segments independently is what makes the
-/// pinned ranges line up: no match can ever cross a segment boundary. An empty
-/// result means nothing constrains this pair, so the caller diffs it whole.
-fn alignment_segments(
-    entries: &[ManualAlignment],
-    three_way: bool,
-    left: MergeSource,
-    left_len: usize,
-    right: MergeSource,
-    right_len: usize,
-) -> Vec<(Range<usize>, Range<usize>)> {
-    // Each valid pin contributes the gap before it and the pinned range itself,
-    // plus one trailing segment for the whole list.
-    let mut segments = Vec::with_capacity(entries.len().saturating_mul(2).saturating_add(1));
-    let mut left_cursor = 0usize;
-    let mut right_cursor = 0usize;
-    for entry in entries {
-        let pinned_left = entry.source_range(left, three_way);
-        let pinned_right = entry.source_range(right, three_way);
-        // A stale entry — recorded against text that has since changed, or one
-        // this pair happens to order inconsistently — constrains nothing rather
-        // than truncating the inputs.
-        if pinned_left.end > left_len
-            || pinned_right.end > right_len
-            || pinned_left.start < left_cursor
-            || pinned_right.start < right_cursor
-        {
-            continue;
-        }
-        push_segment(
-            &mut segments,
-            left_cursor..pinned_left.start,
-            right_cursor..pinned_right.start,
-        );
-        left_cursor = pinned_left.end;
-        right_cursor = pinned_right.end;
-        push_segment(&mut segments, pinned_left, pinned_right);
-    }
-    if segments.is_empty() {
-        return segments;
-    }
-    push_segment(
-        &mut segments,
-        left_cursor..left_len,
-        right_cursor..right_len,
-    );
-    segments
-}
-
-fn push_segment(
-    segments: &mut Vec<(Range<usize>, Range<usize>)>,
-    left: Range<usize>,
-    right: Range<usize>,
-) {
-    if !left.is_empty() || !right.is_empty() {
-        segments.push((left, right));
-    }
-}
-
-fn diff_chunks_segmented<'a>(
-    left: &[&'a str],
-    right: &[&'a str],
-    matching: LineMatching,
-    ends: EqualEnds,
-    segments: &[(Range<usize>, Range<usize>)],
-) -> Vec<PairChunk> {
-    if segments.is_empty() {
-        return diff_chunks(left, right, matching, ends);
-    }
-    segments
-        .iter()
-        .flat_map(|(left_range, right_range)| {
-            diff_chunks(
-                &left[left_range.clone()],
-                &right[right_range.clone()],
-                matching,
-                ends,
-            )
-        })
-        .collect()
-}
-
-/// Per-source segment index for every line, used to keep later passes from
-/// undoing what the segmented diff established.
-#[derive(Clone, Debug, Default)]
-struct AlignmentBarriers {
-    a: Vec<usize>,
-    b: Vec<usize>,
-    c: Vec<usize>,
-}
-
-impl AlignmentBarriers {
-    fn new(entries: &[ManualAlignment], three_way: bool) -> Self {
-        let mut barriers = Self::default();
-        for entry in entries {
-            for (source, bounds) in [
-                (MergeSource::A, &mut barriers.a),
-                (MergeSource::B, &mut barriers.b),
-                (MergeSource::C, &mut barriers.c),
-            ] {
-                let range = entry.source_range(source, three_way);
-                bounds.push(range.start);
-                bounds.push(range.end);
-            }
-        }
-        barriers
-    }
-
-    fn is_empty(&self) -> bool {
-        self.a.is_empty() && self.b.is_empty() && self.c.is_empty()
-    }
-
-    fn segment(&self, source: MergeSource, line: usize) -> usize {
-        let bounds = match source {
-            MergeSource::A => &self.a,
-            MergeSource::B => &self.b,
-            MergeSource::C => &self.c,
-        };
-        bounds.partition_point(|bound| *bound <= line)
-    }
-
-    fn row_segment(&self, row: &AlignedRow) -> usize {
-        [MergeSource::A, MergeSource::B, MergeSource::C]
-            .into_iter()
-            .filter_map(|source| row.line(source).map(|line| self.segment(source, line)))
-            .min()
-            .unwrap_or(0)
-    }
-
-    /// Segment index of every row, captured before a pass starts moving lines.
-    fn row_segments(&self, rows: &[AlignedRow]) -> Vec<usize> {
-        rows.iter().map(|row| self.row_segment(row)).collect()
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -1608,7 +1480,6 @@ fn trim_rows(
     a_lines: &[&str],
     b_lines: &[&str],
     c_lines: &[&str],
-    barriers: &AlignmentBarriers,
 ) -> Vec<AlignedRow> {
     rows.retain(|row| row.a.is_some() || row.b.is_some() || row.c.is_some());
     for row in &mut rows {
@@ -1618,45 +1489,16 @@ fn trim_rows(
         return rows;
     }
 
-    // Every move below pulls a line back into an earlier row, which would undo
-    // a manual alignment if it crossed one of its boundaries. Segment indices
-    // are captured now, before any line moves, so a row keeps the identity it
-    // had when the segmented diff placed it.
-    let row_segments = barriers.row_segments(&rows);
-    let allows_move = |source: MergeSource, line: Option<usize>, target: usize| -> bool {
-        match line {
-            Some(line) if !barriers.is_empty() => row_segments
-                .get(target)
-                .is_none_or(|segment| barriers.segment(source, line) == *segment),
-            _ => true,
-        }
-    };
-
     let mut cursor_a = 0usize;
     let mut cursor_b = 0usize;
     let mut cursor_c = 0usize;
 
     for look in 0..rows.len() {
-        // Manual alignment: every row the segmented diff produced lies wholly
-        // inside one segment, and a line may only be pulled back into a row of
-        // its own. Advance the cursors past rows from earlier segments so a
-        // move that would have crossed a boundary retries at the first row
-        // that can legally hold it, instead of stalling on a blocked one.
-        if !barriers.is_empty() {
-            let wanted = row_segments[look];
-            for cursor in [&mut cursor_a, &mut cursor_b, &mut cursor_c] {
-                while *cursor < look && row_segments[*cursor] < wanted {
-                    *cursor += 1;
-                }
-            }
-        }
-
         if look > cursor_a
             && rows[look].a.is_some()
             && rows[cursor_a].b.is_some()
             && rows[cursor_a].whitespace_equal_bc
             && line_equal(rows[look].a, rows[cursor_a].b, a_lines, b_lines)
-            && allows_move(MergeSource::A, rows[look].a, cursor_a)
         {
             rows[cursor_a].a = rows[look].a.take();
             recompute_row_metadata(&mut rows[cursor_a], a_lines, b_lines, c_lines);
@@ -1669,7 +1511,6 @@ fn trim_rows(
             && rows[cursor_b].a.is_some()
             && rows[cursor_b].whitespace_equal_ac
             && line_equal(rows[look].b, rows[cursor_b].a, b_lines, a_lines)
-            && allows_move(MergeSource::B, rows[look].b, cursor_b)
         {
             rows[cursor_b].b = rows[look].b.take();
             recompute_row_metadata(&mut rows[cursor_b], a_lines, b_lines, c_lines);
@@ -1682,7 +1523,6 @@ fn trim_rows(
             && rows[cursor_c].a.is_some()
             && rows[cursor_c].whitespace_equal_ab
             && line_equal(rows[look].c, rows[cursor_c].a, c_lines, a_lines)
-            && allows_move(MergeSource::C, rows[look].c, cursor_c)
         {
             rows[cursor_c].c = rows[look].c.take();
             recompute_row_metadata(&mut rows[cursor_c], a_lines, b_lines, c_lines);
@@ -1694,7 +1534,6 @@ fn trim_rows(
             && rows[look].a.is_some()
             && !rows[look].whitespace_equal_ab
             && !rows[look].whitespace_equal_ac
-            && allows_move(MergeSource::A, rows[look].a, cursor_a)
         {
             rows[cursor_a].a = rows[look].a.take();
             recompute_row_metadata(&mut rows[cursor_a], a_lines, b_lines, c_lines);
@@ -1706,7 +1545,6 @@ fn trim_rows(
             && rows[look].b.is_some()
             && !rows[look].whitespace_equal_ab
             && !rows[look].whitespace_equal_bc
-            && allows_move(MergeSource::B, rows[look].b, cursor_b)
         {
             rows[cursor_b].b = rows[look].b.take();
             recompute_row_metadata(&mut rows[cursor_b], a_lines, b_lines, c_lines);
@@ -1718,7 +1556,6 @@ fn trim_rows(
             && rows[look].c.is_some()
             && !rows[look].whitespace_equal_ac
             && !rows[look].whitespace_equal_bc
-            && allows_move(MergeSource::C, rows[look].c, cursor_c)
         {
             rows[cursor_c].c = rows[look].c.take();
             recompute_row_metadata(&mut rows[cursor_c], a_lines, b_lines, c_lines);
@@ -1726,8 +1563,6 @@ fn trim_rows(
             cursor_c += 1;
         }
 
-        // A paired move lands both lines in one row, so both must stay inside
-        // the manual segment that row belongs to.
         let target_ab = cursor_a.max(cursor_b);
         let target_ac = cursor_a.max(cursor_c);
         let target_bc = cursor_b.max(cursor_c);
@@ -1737,8 +1572,6 @@ fn trim_rows(
             && rows[look].a.is_some()
             && rows[look].whitespace_equal_ab
             && !rows[look].whitespace_equal_ac
-            && allows_move(MergeSource::A, rows[look].a, target_ab)
-            && allows_move(MergeSource::B, rows[look].b, target_ab)
         {
             let target = target_ab;
             rows[target].a = rows[look].a.take();
@@ -1752,8 +1585,6 @@ fn trim_rows(
             && rows[look].a.is_some()
             && rows[look].whitespace_equal_ac
             && !rows[look].whitespace_equal_ab
-            && allows_move(MergeSource::A, rows[look].a, target_ac)
-            && allows_move(MergeSource::C, rows[look].c, target_ac)
         {
             let target = target_ac;
             rows[target].a = rows[look].a.take();
@@ -1767,8 +1598,6 @@ fn trim_rows(
             && rows[look].b.is_some()
             && rows[look].whitespace_equal_bc
             && !rows[look].whitespace_equal_ac
-            && allows_move(MergeSource::B, rows[look].b, target_bc)
-            && allows_move(MergeSource::C, rows[look].c, target_bc)
         {
             let target = target_bc;
             rows[target].b = rows[look].b.take();
@@ -1907,15 +1736,6 @@ fn classify_three_way(row: &AlignedRow) -> RowDecision {
     }
 }
 
-fn row_whitespace_conflict(row: &AlignedRow, three_way: bool) -> bool {
-    if three_way {
-        (row.whitespace_equal_ab && row.whitespace_equal_ac)
-            || (row.whitespace_a && row.whitespace_b && row.whitespace_c)
-    } else {
-        row.whitespace_equal_ab || (row.whitespace_a && row.whitespace_b)
-    }
-}
-
 fn same_block_kind(
     previous: &RowDecision,
     next: &RowDecision,
@@ -1967,16 +1787,22 @@ fn block_fingerprint(
     hash.finish()
 }
 
+/// Group rows of one kind. The rows at `starts` never share a block with those
+/// above, so that lines aligned by hand are decided on their own.
 fn build_blocks(
     rows: &[AlignedRow],
-    three_way: bool,
-    a_lines: &[&str],
-    b_lines: &[&str],
-    c_lines: &[&str],
+    lines: SourceLines<'_, '_>,
+    starts: &[usize],
 ) -> Vec<MergeBlock> {
     if rows.is_empty() {
         return Vec::new();
     }
+    let SourceLines {
+        a: a_lines,
+        b: b_lines,
+        c: c_lines,
+        three_way,
+    } = lines;
     let decisions: Vec<RowDecision> = rows
         .iter()
         .map(|row| {
@@ -1996,7 +1822,8 @@ fn build_blocks(
             &decisions[index],
             &rows[index - 1],
             &rows[index],
-        ) {
+        ) || starts.binary_search(&index).is_ok()
+        {
             raw.push((start..index, decisions[start].clone()));
             start = index;
         }
@@ -2022,7 +1849,7 @@ fn build_blocks(
             let whitespace_conflict = decision.conflict
                 && rows[range.clone()]
                     .iter()
-                    .all(|row| row_whitespace_conflict(row, three_way));
+                    .all(|row| row.differs_only_in_whitespace(three_way));
             let is_delta = decision.selection.as_slice() != [MergeSource::A];
             let automatic_selection = decision.selection;
             MergeBlock {
@@ -2119,52 +1946,6 @@ fn contributor_alignment_preserves_base_anchors(
         && base_anchor_pairs_subset(baseline, candidate, MergeSource::C)
 }
 
-/// Whether every manual pin still holds: the first line each entry pins shares
-/// one row across all the sources that entry names.
-///
-/// The contributor pass relocates B and C cells between rows that the
-/// base-anchored passes placed, so a match that is legal within one B↔C
-/// segment can still drag a line across a pin — and `trim_rows` only ever
-/// pulls lines *earlier*, so it cannot put one back afterwards. KDiff3 repairs
-/// this by re-running `correctManualDiffAlignment` after each automatic pass;
-/// we instead keep the pass's result only when it left the pins intact, which
-/// can never be worse than the pre-pass alignment it falls back to.
-///
-/// Matches KDiff3's own notion of a satisfied pin: `correctManualDiffAlignment`
-/// aligns each entry's `firstLine(wi)`, not the whole pinned range.
-fn alignment_preserves_manual_pins(
-    rows: &[AlignedRow],
-    entries: &[ManualAlignment],
-    three_way: bool,
-) -> bool {
-    entries.iter().all(|entry| {
-        let mut anchor: Option<usize> = None;
-        for source in [MergeSource::A, MergeSource::B, MergeSource::C] {
-            let range = entry.source_range(source, three_way);
-            // An empty pinned range pins the other sources against nothing, so
-            // it has no line of its own to co-locate.
-            if range.is_empty() {
-                continue;
-            }
-            let Some(row_index) = rows
-                .iter()
-                .position(|row| row.line(source) == Some(range.start))
-            else {
-                return false;
-            };
-            match anchor {
-                None => anchor = Some(row_index),
-                Some(anchor) => {
-                    if anchor != row_index {
-                        return false;
-                    }
-                }
-            }
-        }
-        true
-    })
-}
-
 /// Build a shared merge plan for an optional base.
 pub fn build_merge_plan_with_optional_base(
     base: Option<&str>,
@@ -2200,19 +1981,23 @@ pub fn build_merge_plan_with_alignments(
         c: &c_lines,
         three_way,
     };
-    let entries = alignments.as_slice();
-    let rows = if regions::is_large(lines) {
-        regions::align_rows(lines, options, entries)
-    } else {
-        align_rows(
-            lines,
-            LineMatching::new(options.diff_algorithm),
-            entries,
-            options.align_contributors && a_text != b_text && a_text != c_text && b_text != c_text,
-        )
-    };
+    let is_large = regions::is_large(lines);
+    let mut rows = Vec::with_capacity(a_lines.len().max(b_lines.len()).max(c_lines.len()));
+    let mut starts = Vec::new();
+    for section in regions::sections(lines, alignments.as_slice()) {
+        starts.push(rows.len());
+        let own = lines.region(&section);
+        if is_large {
+            regions::align_rows(own, &section, options, &mut rows);
+        } else {
+            let differ = own.a != own.b && own.a != own.c && own.b != own.c;
+            let matching = LineMatching::new(options.diff_algorithm);
+            let aligned = align_rows(own, matching, options.align_contributors && differ);
+            rows.extend(aligned.into_iter().map(|row| section.place(row)));
+        }
+    }
 
-    let blocks = build_blocks(&rows, three_way, &a_lines, &b_lines, &c_lines);
+    let blocks = build_blocks(&rows, lines, &starts);
     let unresolved_blocks = blocks
         .iter()
         .enumerate()
@@ -2242,11 +2027,10 @@ struct SourceLines<'lines, 'text> {
     three_way: bool,
 }
 
-/// Align whole inputs, or one changed region of large ones.
+/// Align whole inputs, or one part of them.
 fn align_rows(
     lines: SourceLines<'_, '_>,
     matching: LineMatching,
-    entries: &[ManualAlignment],
     align_contributors: bool,
 ) -> Vec<AlignedRow> {
     let SourceLines {
@@ -2255,36 +2039,17 @@ fn align_rows(
         c: c_lines,
         three_way,
     } = lines;
-    let barriers = AlignmentBarriers::new(entries, three_way);
-    let segments = |left: MergeSource, left_len: usize, right: MergeSource, right_len: usize| {
-        alignment_segments(entries, three_way, left, left_len, right, right_len)
-    };
     let [ab_ends, ac_ends, bc_ends] = matching.ends;
 
-    let mut list = build_ab(&diff_chunks_segmented(
-        a_lines,
-        b_lines,
-        matching,
-        ab_ends,
-        &segments(MergeSource::A, a_lines.len(), MergeSource::B, b_lines.len()),
-    ));
+    let mut list = build_ab(&diff_chunks(a_lines, b_lines, matching, ab_ends));
     recompute_rows_in_list(&mut list, a_lines, b_lines, c_lines);
     if !three_way {
         return list.into_rows();
     }
 
-    integrate_ac(
-        &mut list,
-        &diff_chunks_segmented(
-            a_lines,
-            c_lines,
-            matching,
-            ac_ends,
-            &segments(MergeSource::A, a_lines.len(), MergeSource::C, c_lines.len()),
-        ),
-    );
+    integrate_ac(&mut list, &diff_chunks(a_lines, c_lines, matching, ac_ends));
     recompute_rows_in_list(&mut list, a_lines, b_lines, c_lines);
-    let first_trim = trim_rows(list.into_rows(), a_lines, b_lines, c_lines, &barriers);
+    let first_trim = trim_rows(list.into_rows(), a_lines, b_lines, c_lines);
     let mut list = RowList::from_rows(first_trim);
     recompute_rows_in_list(&mut list, a_lines, b_lines, c_lines);
     if !align_contributors {
@@ -2292,26 +2057,19 @@ fn align_rows(
     }
 
     let baseline = list.clone().into_rows();
-    let chunks = diff_chunks_segmented(
-        b_lines,
-        c_lines,
-        matching,
-        bc_ends,
-        &segments(MergeSource::B, b_lines.len(), MergeSource::C, c_lines.len()),
-    );
+    let chunks = diff_chunks(b_lines, c_lines, matching, bc_ends);
     if !integrate_bc(&mut list, &chunks, a_lines, b_lines, c_lines) {
         return baseline;
     }
     recompute_rows_in_list(&mut list, a_lines, b_lines, c_lines);
-    let candidate = trim_rows(list.into_rows(), a_lines, b_lines, c_lines, &barriers);
+    let candidate = trim_rows(list.into_rows(), a_lines, b_lines, c_lines);
     if contributor_alignment_preserves_base_anchors(
         &baseline,
         &candidate,
         a_lines.len(),
         b_lines.len(),
         c_lines.len(),
-    ) && alignment_preserves_manual_pins(&candidate, entries, three_way)
-    {
+    ) {
         candidate
     } else {
         baseline

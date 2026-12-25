@@ -26,10 +26,9 @@ const CONTEXT_LINES: usize = 4;
 /// limited; see [`edit_limit`].
 const MAX_SEARCH_STEPS: usize = 200_000_000;
 
-/// The same stretch of every input. Outside the regions of a plan, all inputs
-/// hold the same lines.
+/// The same stretch of every input.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-struct Region {
+pub(super) struct Region {
     a: Range<usize>,
     b: Range<usize>,
     c: Range<usize>,
@@ -38,6 +37,17 @@ struct Region {
 impl Region {
     fn len(&self) -> usize {
         self.a.len() + self.b.len() + self.c.len()
+    }
+
+    /// A row that counts the lines from the start of this stretch, with the
+    /// lines of the whole inputs.
+    pub(super) fn place(&self, row: AlignedRow) -> AlignedRow {
+        AlignedRow {
+            a: row.a.map(|line| self.a.start + line),
+            b: row.b.map(|line| self.b.start + line),
+            c: row.c.map(|line| self.c.start + line),
+            ..row
+        }
     }
 }
 
@@ -50,7 +60,7 @@ impl SourceLines<'_, '_> {
         }
     }
 
-    fn region(self, region: &Region) -> Self {
+    pub(super) fn region(self, region: &Region) -> Self {
         Self {
             a: &self.a[region.a.clone()],
             b: &self.b[region.b.clone()],
@@ -69,26 +79,11 @@ pub(super) fn is_large(lines: SourceLines<'_, '_>) -> bool {
             .all(|lines| lines.len() < i32::MAX as usize)
 }
 
-/// Align large inputs.
-///
-/// Manual alignments cut the inputs into sections, and nothing is matched
-/// across a cut.
-pub(super) fn align_rows(
-    lines: SourceLines<'_, '_>,
-    options: &MergeOptions,
-    entries: &[ManualAlignment],
-) -> Vec<AlignedRow> {
-    let mut rows = Vec::with_capacity(lines.a.len().max(lines.b.len()).max(lines.c.len()));
-    for section in sections(lines, entries) {
-        align_section(lines.region(&section), &section, options, &mut rows);
-    }
-    rows
-}
-
-/// The pinned ranges and the text between them, in order.
+/// The sections that manual alignments cut the inputs into, in order: the
+/// aligned ranges and the text between them. Nothing is matched across a cut.
 ///
 /// An entry recorded against text that has since changed is left out.
-fn sections(lines: SourceLines<'_, '_>, entries: &[ManualAlignment]) -> Vec<Region> {
+pub(super) fn sections(lines: SourceLines<'_, '_>, entries: &[ManualAlignment]) -> Vec<Region> {
     let whole = lines.whole();
     let mut sections = Vec::with_capacity(entries.len() * 2 + 1);
     let mut next = Region::default();
@@ -124,7 +119,8 @@ fn sections(lines: SourceLines<'_, '_>, entries: &[ManualAlignment]) -> Vec<Regi
     sections
 }
 
-fn align_section(
+/// Align the lines of a section of large inputs.
+pub(super) fn align_rows(
     lines: SourceLines<'_, '_>,
     section: &Region,
     options: &MergeOptions,
@@ -160,15 +156,11 @@ fn align_section(
         };
         let changed = lines.region(region);
         let align_contributors = options.align_contributors && differences[index] == [true; 3];
+        let aligned = super::align_rows(changed, matching, align_contributors);
         rows.extend(
-            super::align_rows(changed, matching, &[], align_contributors)
+            aligned
                 .into_iter()
-                .map(|row| AlignedRow {
-                    a: row.a.map(|line| section.a.start + region.a.start + line),
-                    b: row.b.map(|line| section.b.start + region.b.start + line),
-                    c: row.c.map(|line| section.c.start + region.c.start + line),
-                    ..row
-                }),
+                .map(|row| section.place(region.place(row))),
         );
         done = region.clone();
     }

@@ -586,6 +586,59 @@ fn navigation_sets_are_distinct_and_resolution_sensitive() {
     assert!(plan.unresolved_block_indices().is_empty());
 }
 
+#[test]
+fn aligned_lines_inside_a_conflict_are_one_of_their_own() {
+    let texts = |three_way: bool| {
+        let text = |side: &str| format!("a\n{side}1\n{side}2\n{side}3\nz\n");
+        (three_way.then(|| text("b")), text("l"), text("r"))
+    };
+    for (three_way, alignment, expected) in [
+        (
+            true,
+            ManualAlignment::new(2..3, 2..3, 3..4),
+            vec![
+                [1..2, 1..2, 1..2],
+                [2..2, 2..2, 2..3],
+                [2..3, 2..3, 3..4],
+                [3..4, 3..4, 4..4],
+            ],
+        ),
+        (
+            false,
+            ManualAlignment::two_input(1..2, 3..4),
+            vec![[0..0, 1..1, 1..3], [0..0, 1..2, 3..4], [0..0, 2..4, 4..4]],
+        ),
+    ] {
+        let (base, local, remote) = texts(three_way);
+        let mut alignments = ManualAlignmentList::new();
+        assert!(alignments.insert(alignment));
+        let options = MergeOptions::default();
+        let base = base.as_deref();
+        let whole = build_merge_plan_with_optional_base(base, &local, &remote, &options);
+        assert_eq!(whole.delta_block_indices().len(), 1);
+        let plan = build_merge_plan_with_alignments(base, &local, &remote, &options, &alignments);
+        let lines: Vec<_> = plan
+            .delta_block_indices()
+            .into_iter()
+            .map(|index| {
+                let block = &plan.blocks[index];
+                let lines = |source| plan.block_source_line_range(block, source);
+                let base = if three_way {
+                    lines(MergeSource::A)
+                } else {
+                    0..0
+                };
+                [
+                    base,
+                    lines(plan.local_source()),
+                    lines(plan.remote_source()),
+                ]
+            })
+            .collect();
+        assert_eq!(lines, expected, "three_way: {three_way}");
+    }
+}
+
 /// Numbers that are the same for the same seed.
 struct Random(u64);
 
@@ -668,17 +721,21 @@ fn every_line_keeps_its_place_around_an_alignment() {
                 "seed {seed}, {source:?}: {rows:?}"
             );
         }
-        // No line in an alignment is beside one that is not.
+        // Lines above an alignment, in it and below it are neither beside each
+        // other nor in one block.
         for alignment in alignments.iter() {
-            for row in &plan.rows {
-                let lines = SOURCES.iter().filter_map(|&source| {
+            for block in &plan.blocks {
+                let lines = plan.rows[block.rows.clone()]
+                    .iter()
+                    .flat_map(|row| SOURCES.map(|source| Some((row.line(source)?, source))));
+                let mut places = lines.flatten().map(|(line, source)| {
                     let own = alignment.source_range(source, has_base);
-                    Some(own.contains(&row.line(source)?))
+                    (line >= own.start, line >= own.end)
                 });
-                let (inside, outside): (Vec<_>, Vec<_>) = lines.partition(|&is_in| is_in);
+                let first = places.next();
                 assert!(
-                    inside.is_empty() || outside.is_empty(),
-                    "seed {seed}, {alignment:?}: {rows:?}"
+                    places.all(|place| Some(place) == first),
+                    "seed {seed}, {alignment:?}: {rows:?}, {block:?}"
                 );
             }
         }

@@ -113,6 +113,13 @@ fn with_lines<R>(
     })
 }
 
+/// Align inputs the way large ones are aligned.
+fn align_by_region(lines: SourceLines<'_, '_>, options: &MergeOptions) -> Vec<AlignedRow> {
+    let mut rows = Vec::new();
+    align_rows(lines, &lines.whole(), options, &mut rows);
+    rows
+}
+
 fn assert_complete(rows: &[AlignedRow], lines: SourceLines<'_, '_>) {
     for (source, expected) in [
         (MergeSource::A, lines.a.len()),
@@ -136,12 +143,11 @@ fn scattered_edits_align_as_they_do_in_whole_files() {
         let inputs = inputs(600, 60, seed);
         for three_way in [true, false] {
             with_lines(&inputs, three_way, |lines| {
-                let by_region = align_rows(lines, &options, &[]);
+                let by_region = align_by_region(lines, &options);
                 assert_complete(&by_region, lines);
                 let whole = super::super::align_rows(
                     lines,
                     LineMatching::new(options.diff_algorithm),
-                    &[],
                     options.align_contributors,
                 );
                 same += usize::from(by_region == whole);
@@ -161,7 +167,7 @@ fn dense_edits_share_one_region_and_keep_every_line() {
         let inputs = inputs(600, 3, seed);
         for three_way in [true, false] {
             with_lines(&inputs, three_way, |lines| {
-                assert_complete(&align_rows(lines, &options, &[]), lines);
+                assert_complete(&align_by_region(lines, &options), lines);
             });
         }
     }
@@ -260,9 +266,16 @@ fn a_pin_holds_in_a_large_file() {
     let row_of_target = |pins: &ManualAlignmentList| {
         with_lines(&inputs, true, |lines| {
             assert!(is_large(lines));
-            let rows = align_rows(lines, &MergeOptions::default(), pins.as_slice());
-            assert_complete(&rows, lines);
-            rows.into_iter().find(|row| row.a == Some(2_000)).unwrap()
+            let plan = build_merge_plan_with_alignments(
+                Some(&inputs.base),
+                &inputs.local,
+                &inputs.remote,
+                &MergeOptions::default(),
+                pins,
+            );
+            assert_complete(&plan.rows, lines);
+            let mut rows = plan.rows.into_iter();
+            rows.find(|row| row.a == Some(2_000)).unwrap()
         })
     };
     assert_eq!(row_of_target(&ManualAlignmentList::new()).c, Some(2_003));
