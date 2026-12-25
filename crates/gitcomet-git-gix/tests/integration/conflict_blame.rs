@@ -159,25 +159,15 @@ fn a_stash_brings_its_own_lines() {
 
 #[test]
 fn lines_that_nobody_committed_say_so() {
-    // The text of a patch, and local changes that a checkout merges.
     let uncommitted = ["base", "not committed", "main", "not committed"];
-    for how in ["am", "checkout"] {
+    for how in ["am", "apply"] {
         let repo = Conflicting::new();
-        if how == "am" {
-            let patch = git_stdout(
-                repo.dir.path(),
-                &["format-patch", "-1", "--stdout", "feature"],
-            );
-            repo.write(".git/a.patch", &format!("{patch}\n"));
-            repo.conflicting(&["am", "-3", ".git/a.patch"]);
-        } else {
-            repo.git(&["checkout", "-q", "main~1"]);
-            repo.write(
-                STORY,
-                &story(["two of nobody", "three of both", "four of nobody"]),
-            );
-            repo.git(&["checkout", "-q", "-m", "main"]);
-        }
+        let patch = git_stdout(
+            repo.dir.path(),
+            &["format-patch", "-1", "--stdout", "feature"],
+        );
+        repo.write(".git/a.patch", &format!("{patch}\n"));
+        repo.conflicting(&[how, "--3way", ".git/a.patch"]);
         assert_eq!(repo.commits(ConflictSide::Ours), OF_MAIN, "{how}");
         assert_eq!(repo.commits(ConflictSide::Theirs), uncommitted, "{how}");
     }
