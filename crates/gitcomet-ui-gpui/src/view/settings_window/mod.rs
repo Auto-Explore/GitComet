@@ -517,7 +517,8 @@ impl SettingsCategory {
                 "diff engine difftastic structural line by line mode scroll sync show whitespace changes ignore case reveal whitespace characters \
                  word wrap show line numbers unified split render comments as italic font style \
                  external diff tool command difftool meld diffuse beyond compare use git default reset diff.guitool diff.tool \
-                 external merge tool external merge command mergetool merge.guitool merge.tool kdiff3"
+                 external merge tool external merge command mergetool merge.guitool merge.tool kdiff3 \
+                 git mergetool git difftool setup set up uninstall remove"
             }
             Self::FileEditing => {
                 "file editing edit file auto save autosave save automatically editor"
@@ -1679,6 +1680,9 @@ impl SettingsWindowView {
             if first == SettingsCategory::Environment {
                 crate::environment::request_refresh(cx);
             }
+            if first == SettingsCategory::Diff {
+                self.read_git_tools(cx);
+            }
         }
         cx.notify();
     }
@@ -1756,6 +1760,9 @@ impl SettingsWindowView {
         self.load_workspace_repositories(cx);
         if category == SettingsCategory::GitExecutable {
             super::runtime_probe::request(cx, true);
+        }
+        if category == SettingsCategory::Diff {
+            self.read_git_tools(cx);
         }
         // Collapse any expanded row so the new page starts clean, and scroll
         // the content pane back to the top.
@@ -1846,6 +1853,7 @@ pub(crate) mod close_guards;
 mod extension_host;
 mod extension_pages;
 mod fallback_fonts;
+mod git_tools;
 #[cfg(target_os = "windows")]
 mod graphics_renderer;
 mod layout;

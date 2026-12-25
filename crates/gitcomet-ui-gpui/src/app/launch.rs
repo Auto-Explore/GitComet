@@ -3,7 +3,7 @@
 use super::readiness::{ReadyCallback, StartupReadiness};
 use super::*;
 use crate::launch_guard::FatalPanicObserver;
-use crate::{MergeCaller, MergeOutcome, MergeRequest};
+use crate::{GitToolSetup, MergeCaller, MergeOutcome, MergeRequest};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FocusedMergetoolConfig {
@@ -196,6 +196,7 @@ pub struct UiLaunch {
     pub(super) browser_requests: Option<crate::BrowserRequestReceiver>,
     on_ready: Option<ReadyCallback>,
     on_fatal_panic: Option<FatalPanicObserver>,
+    git_tools: Option<Arc<dyn GitToolSetup>>,
 }
 
 impl UiLaunch {
@@ -213,6 +214,7 @@ impl UiLaunch {
             browser_requests: None,
             on_ready: None,
             on_fatal_panic: None,
+            git_tools: None,
         }
     }
 
@@ -262,6 +264,12 @@ impl UiLaunch {
         self
     }
 
+    /// Offers buttons in the settings that make Git's tools open this program.
+    pub fn git_tool_setup(mut self, setup: Arc<dyn GitToolSetup>) -> Self {
+        self.git_tools = Some(setup);
+        self
+    }
+
     /// Runs once when the first window exists. An `Err` is the callback's to
     /// report; the UI keeps running.
     pub fn on_ready(mut self, callback: impl FnOnce() -> Result<(), String> + 'static) -> Self {
@@ -284,6 +292,7 @@ impl UiLaunch {
             browser_requests,
             on_ready,
             on_fatal_panic,
+            git_tools,
         } = self;
         let readiness = StartupReadiness::new(on_ready);
         let window_readiness = readiness.clone();
@@ -303,6 +312,7 @@ impl UiLaunch {
                 on_shutdown,
                 browser_requests,
                 None,
+                git_tools,
                 window_readiness,
             )
         })?;
@@ -358,6 +368,7 @@ impl UiLaunch {
                 self.on_shutdown,
                 None,
                 None,
+                self.git_tools,
                 StartupReadiness::new(None),
             )
         }) {
@@ -436,6 +447,7 @@ impl UiLaunch {
                     self.on_shutdown,
                     None,
                     Some(merges),
+                    self.git_tools,
                     StartupReadiness::new(None),
                 )
             },
@@ -594,6 +606,7 @@ pub(super) fn run_windowed_app(
     on_shutdown: Option<ShutdownCallback>,
     browser_requests: Option<crate::BrowserRequestReceiver>,
     merges: Option<MergeWindowRequests>,
+    git_tools: Option<Arc<dyn GitToolSetup>>,
     readiness: StartupReadiness,
 ) -> Result<(), UiLaunchError> {
     let quit_when_all_windows_closed = should_quit_when_all_windows_closed(&launch);
@@ -687,6 +700,7 @@ pub(super) fn run_windowed_app(
         // Every window kind runs extension gates, guards, and window hooks;
         // only main windows offer extension commands.
         crate::view::extension_host::install_registry(extensions, cx);
+        crate::git_tools::install(git_tools, cx);
         if launch.view_config.view_mode == GitCometViewMode::Normal {
             // Before the host's keys, so a chord both claim stays the host's.
             crate::view::extension_host::install_bindings(cx);

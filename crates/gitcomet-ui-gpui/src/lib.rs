@@ -16,6 +16,8 @@ pub(crate) use gitcomet_ui_kit::{
 mod assets;
 mod environment;
 mod external_editor;
+mod git_tools;
+pub use git_tools::{GitToolSetup, GitToolUse};
 pub mod http;
 mod launch_guard;
 mod menu_labels;

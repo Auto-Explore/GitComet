@@ -1007,5 +1007,7 @@ pub fn run_uninstall(dry_run: bool, local: bool) -> Result<UninstallResult, Stri
     })
 }
 
+#[cfg(feature = "ui-gpui-runtime")]
+pub(crate) mod settings;
 #[cfg(test)]
 mod tests;

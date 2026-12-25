@@ -196,6 +196,7 @@ pub(crate) fn run_mode(
             backend_override.clone(),
         ))
         .extensions(extensions)
+        .git_tool_setup(std::sync::Arc::new(crate::setup_mode::settings::GitTools))
         .on_fatal_panic(executable.then_some(crashlog::confirm_panic))
         .on_shutdown(finish_ui_session)
     };
