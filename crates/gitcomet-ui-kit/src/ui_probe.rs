@@ -29,7 +29,7 @@
 //! each traced thread. On Linux every interval adds a `threads` record with
 //! each thread's cumulative CPU time, sampled off the main thread.
 //!
-//! One-off sections such as window creation are timed with [`time_section`]
+//! One-off sections such as window creation are timed with [`section`]
 //! and logged as their own lines.
 //!
 //! Everything here is inert unless the env var is set: the pinger thread is
