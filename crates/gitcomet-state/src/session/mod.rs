@@ -973,7 +973,9 @@ mod workspaces;
 pub use documents::*;
 pub use history_mode::*;
 pub(crate) use locations::default_session_file_path;
-pub use locations::{browser_instance_file_path, journal_storage_dir, user_themes_dir};
+pub use locations::{
+    browser_instance_file_path, journal_storage_dir, merge_window_file_path, user_themes_dir,
+};
 pub use maintenance::{
     MAINTENANCE_CHECK_INTERVAL_SECONDS, MAINTENANCE_SNOOZE_SECONDS, claim_repo_maintenance_check,
     claim_repo_maintenance_check_to_path, persist_repo_maintenance_snooze,

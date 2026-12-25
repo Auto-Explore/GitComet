@@ -243,3 +243,42 @@ fn a_cli_launch_probes_a_running_browser_only_once() {
         "the early probe's miss must lead straight to claim arbitration"
     );
 }
+
+/// `git mergetool` opens its window in a process that outlives the call. When
+/// that process has no display, the call tries by itself, so the terminal
+/// shows what went wrong.
+#[test]
+fn a_merge_without_a_display_fails_in_the_terminal() {
+    for (foreground, processes) in [("0", 2), ("1", 1)] {
+        let profile = tempfile::tempdir().unwrap();
+        let repository = profile.path().join("repository");
+        let init = gitcomet_core::test_support::git_fixture::git_command()
+            .args(["init", "-q"])
+            .arg(&repository)
+            .status()
+            .unwrap();
+        assert!(init.success());
+        let trace_path = profile.path().join("startup.jsonl");
+        let mut command = Command::new(gitcomet_test_bin::gitcomet_bin());
+        command
+            .current_dir(&repository)
+            .args(["mergetool", "--gui"])
+            .env("GITCOMET_STARTUP_TRACE", &trace_path);
+        for (version, text) in [
+            ("--base", "base\n"),
+            ("--local", "ours\n"),
+            ("--remote", "theirs\n"),
+            ("--merged", "<<<<<<<\nours\n=======\ntheirs\n>>>>>>>\n"),
+        ] {
+            let file = repository.join(format!("{}.txt", &version[2..]));
+            std::fs::write(&file, text).unwrap();
+            command.arg(version).arg(file);
+        }
+        let output = run_without_display(command, profile.path(), Some(foreground));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("Failed to launch"), "{stderr}");
+        let trace = std::fs::read_to_string(trace_path).unwrap();
+        assert_eq!(trace.matches("app_entry").count(), processes, "{trace}");
+    }
+}

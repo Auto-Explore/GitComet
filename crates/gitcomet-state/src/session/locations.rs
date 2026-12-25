@@ -28,6 +28,11 @@ pub fn browser_instance_file_path() -> Option<PathBuf> {
     user_path(dirs::state_dir, "browser-instance.json")
 }
 
+/// Per-user rendezvous file of the merge window that `key` names.
+pub fn merge_window_file_path(key: &str) -> Option<PathBuf> {
+    Some(user_path(dirs::state_dir, "merge-windows")?.join(format!("{key}.json")))
+}
+
 /// Where the filesystem service keeps its undo and staging areas.
 pub fn journal_storage_dir() -> Option<PathBuf> {
     user_path(dirs::state_dir, "journal")

@@ -1,51 +1,26 @@
+use crate::local_broker::{
+    BrokerServer, Claim, InstanceDescriptor, Protocol, REJECTED_REPLY, WirePath, acquire_claim,
+    authenticate, bind_candidate, connect_to_descriptor, greet_client, read_descriptor,
+    read_request, upstream_product_id,
+};
 use gitcomet_ui_gpui::{BrowserOpenRequest, BrowserOpenTarget};
 use gitcomet_ui_gpui::{BrowserRequestReceiver, BrowserRequestSender, browser_request_channel};
-use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
-use std::fs::{self, OpenOptions, TryLockError};
+use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
-use uuid::Uuid;
+use std::time::Duration;
 
 const PROTOCOL_VERSION: u32 = 2;
-const PORT_BASE: u16 = 42_000;
-const PORT_SPAN: u16 = 20_000;
-const PORT_CANDIDATES: u16 = 16;
-const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
-const IO_TIMEOUT: Duration = Duration::from_secs(1);
+static PROTOCOL: Protocol = Protocol {
+    version: PROTOCOL_VERSION,
+    proof: b"browser-instance-server-v2",
+    name: "browser-instance-broker",
+};
 const CLAIM_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
-const MAX_WIRE_BYTES: usize = 1024 * 1024;
 const INSTANCE_FILE_ENV: &str = "GITCOMET_BROWSER_INSTANCE_FILE";
 const OK_REPLY: &[u8] = b"ok\n";
-const REJECTED_REPLY: &[u8] = b"rejected\n";
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-struct InstanceDescriptor {
-    version: u32,
-    port: u16,
-    token: String,
-    pid: u32,
-    /// App id of the product that owns the broker. Descriptors written before
-    /// the field existed belong to GitComet.
-    #[serde(default = "upstream_product_id")]
-    product: String,
-}
-
-fn upstream_product_id() -> String {
-    gitcomet_core::identity::ProductIdentity::gitcomet()
-        .app_id()
-        .to_string()
-}
-
-fn this_product() -> String {
-    gitcomet_core::identity::current().app_id().to_string()
-}
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -68,63 +43,6 @@ impl From<WireTarget> for BrowserOpenTarget {
         match value {
             WireTarget::ExistingWindow => Self::ExistingWindow,
             WireTarget::NewWindow => Self::NewWindow,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(tag = "encoding", content = "value", rename_all = "snake_case")]
-enum WirePath {
-    UnixBytes(Vec<u8>),
-    WindowsWide(Vec<u16>),
-    Utf8(String),
-}
-
-impl WirePath {
-    fn from_path(path: &Path) -> Self {
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            Self::UnixBytes(path.as_os_str().as_bytes().to_vec())
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::ffi::OsStrExt;
-            Self::WindowsWide(path.as_os_str().encode_wide().collect())
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            Self::Utf8(path.to_string_lossy().into_owned())
-        }
-    }
-
-    fn into_path(self) -> Option<PathBuf> {
-        match self {
-            Self::UnixBytes(bytes) => {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::ffi::OsStringExt;
-                    Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
-                }
-                #[cfg(not(unix))]
-                {
-                    let _ = bytes;
-                    None
-                }
-            }
-            Self::WindowsWide(wide) => {
-                #[cfg(windows)]
-                {
-                    use std::os::windows::ffi::OsStringExt;
-                    Some(PathBuf::from(std::ffi::OsString::from_wide(&wide)))
-                }
-                #[cfg(not(windows))]
-                {
-                    let _ = wide;
-                    None
-                }
-            }
-            Self::Utf8(path) => Some(PathBuf::from(path)),
         }
     }
 }
@@ -158,48 +76,12 @@ impl From<io::Error> for StartError {
 
 pub(crate) struct PrimaryBrowserInstance {
     requests: Option<BrowserRequestReceiver>,
-    _server: BrowserInstanceServer,
+    _server: BrokerServer,
 }
 
 impl PrimaryBrowserInstance {
     pub(crate) fn take_requests(&mut self) -> Option<BrowserRequestReceiver> {
         self.requests.take()
-    }
-}
-
-struct BrowserInstanceServer {
-    descriptor_path: PathBuf,
-    descriptor: InstanceDescriptor,
-    stop: Arc<AtomicBool>,
-    thread: Option<thread::JoinHandle<()>>,
-    // Keep the interprocess ownership claim until the server and descriptor
-    // have both been torn down. A missing or temporarily unreadable
-    // descriptor must never let another process establish a second primary.
-    _claim: fs::File,
-}
-
-enum BrowserInstanceClaim {
-    Acquired(fs::File),
-    Forwarded,
-}
-
-impl Drop for BrowserInstanceServer {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        // Wake the blocking accept without periodic idle polling. The server
-        // checks `stop` before reading this connection.
-        let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, self.descriptor.port);
-        let _ = TcpStream::connect_timeout(&address.into(), CONNECT_TIMEOUT);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-
-        let owns_descriptor = read_descriptor(&self.descriptor_path).is_some_and(|current| {
-            current.port == self.descriptor.port && current.token == self.descriptor.token
-        });
-        if owns_descriptor {
-            let _ = fs::remove_file(&self.descriptor_path);
-        }
     }
 }
 
@@ -239,7 +121,7 @@ fn forward_if_running_at(
     let Some(descriptor) = read_descriptor(descriptor_path) else {
         return Ok(false);
     };
-    let Ok(stream) = connect_to_descriptor(&descriptor) else {
+    let Ok(stream) = connect_to_descriptor(&descriptor, &PROTOCOL) else {
         return Ok(false);
     };
     match send_request(stream, &descriptor, &request()) {
@@ -288,83 +170,21 @@ fn claim_or_forward_at(
     // cannot time out on the bound port, choose another one, and become a
     // second primary while the first process is merely preempted in between.
     let claim = match acquire_browser_instance_claim(descriptor_path, &request, claim_wait)? {
-        BrowserInstanceClaim::Acquired(claim) => claim,
-        BrowserInstanceClaim::Forwarded => return Ok(StartResult::Forwarded),
+        Claim::Acquired(claim) => claim,
+        Claim::Forwarded => return Ok(StartResult::Forwarded),
     };
-
-    // With the claim held, no other primary can own a candidate port, so an
-    // occupied one belongs to an unrelated service: move on without waiting.
-    let mut last_error = None;
-    for port in candidate_ports(descriptor_path) {
-        let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
-        match TcpListener::bind(address) {
-            Ok(listener) => {
-                return start_primary(descriptor_path, listener, port, claim)
-                    .map_err(StartError::Broker);
-            }
-            Err(err) => last_error = Some(err),
-        }
-    }
-
-    Err(StartError::Broker(last_error.unwrap_or_else(|| {
-        io::Error::other("no browser broker port is available")
-    })))
+    let (listener, port) = bind_candidate(descriptor_path)?;
+    start_primary(descriptor_path, listener, port, claim).map_err(StartError::Broker)
 }
 
 fn acquire_browser_instance_claim(
     descriptor_path: &Path,
     request: &BrowserOpenRequest,
     claim_wait: Duration,
-) -> Result<BrowserInstanceClaim, StartError> {
-    let Some(parent) = descriptor_path.parent() else {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "browser instance path has no parent",
-        )
-        .into());
-    };
-    fs::create_dir_all(parent)?;
-    let mut lock_name = descriptor_path.as_os_str().to_os_string();
-    lock_name.push(".lock");
-    let lock_path = PathBuf::from(lock_name);
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options.open(lock_path)?;
-    let deadline = Instant::now() + claim_wait;
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(BrowserInstanceClaim::Acquired(file)),
-            // std maps Windows' ERROR_LOCK_VIOLATION to WouldBlock as well, so
-            // simultaneous launches retry on every platform.
-            Err(TryLockError::WouldBlock) => {
-                // The primary retains the claim for its lifetime. Keep looking
-                // for its descriptor while publication is in progress instead
-                // of waiting on the lock and missing the moment forwarding
-                // becomes possible.
-                if forward_if_running_at(descriptor_path, || request.clone())
-                    .map_err(StartError::Forward)?
-                {
-                    return Ok(BrowserInstanceClaim::Forwarded);
-                }
-                // A live primary may never accept (protocol mismatch, deleted
-                // descriptor); give up so the caller launches independently.
-                if Instant::now() >= deadline {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "the running instance did not accept the request",
-                    )
-                    .into());
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
-            Err(TryLockError::Error(error)) => return Err(error.into()),
-        }
-    }
+) -> Result<Claim, StartError> {
+    acquire_claim(descriptor_path, claim_wait, || {
+        forward_if_running_at(descriptor_path, || request.clone()).map_err(StartError::Forward)
+    })
 }
 
 fn start_primary(
@@ -373,66 +193,20 @@ fn start_primary(
     port: u16,
     claim: fs::File,
 ) -> io::Result<StartResult> {
-    let descriptor = InstanceDescriptor {
-        version: PROTOCOL_VERSION,
-        port,
-        token: Uuid::new_v4().simple().to_string(),
-        pid: std::process::id(),
-        product: this_product(),
-    };
-    write_descriptor(descriptor_path, &descriptor)?;
-
     let (requests_tx, requests_rx) = browser_request_channel();
-    let stop = Arc::new(AtomicBool::new(false));
-    let server_stop = Arc::clone(&stop);
-    let server_descriptor = descriptor.clone();
-    let server_thread = thread::Builder::new()
-        .name("browser-instance-broker".to_string())
-        .spawn(move || server_loop(listener, server_descriptor, requests_tx, server_stop))?;
-
+    let server = BrokerServer::start(
+        descriptor_path,
+        (listener, port),
+        claim,
+        &PROTOCOL,
+        move |stream, descriptor| {
+            let _ = handle_connection(stream, descriptor, &requests_tx);
+        },
+    )?;
     Ok(StartResult::Primary(PrimaryBrowserInstance {
         requests: Some(requests_rx),
-        _server: BrowserInstanceServer {
-            descriptor_path: descriptor_path.to_path_buf(),
-            descriptor,
-            stop,
-            thread: Some(server_thread),
-            _claim: claim,
-        },
+        _server: server,
     }))
-}
-
-fn server_loop(
-    listener: TcpListener,
-    descriptor: InstanceDescriptor,
-    requests: BrowserRequestSender,
-    stop: Arc<AtomicBool>,
-) {
-    while !stop.load(Ordering::Acquire) {
-        match listener.accept() {
-            Ok((mut stream, _address)) => {
-                if stop.load(Ordering::Acquire) {
-                    // A launch racing shutdown must not mistake the closed
-                    // connection for a lost acknowledgement.
-                    let _ = stream.write_all(REJECTED_REPLY);
-                    break;
-                }
-                let _ = handle_connection(stream, &descriptor, &requests);
-            }
-            Err(err) if accept_error_is_retryable(&err) => {
-                thread::sleep(Duration::from_millis(10));
-            }
-            Err(_) => break,
-        }
-    }
-}
-
-fn accept_error_is_retryable(_error: &io::Error) -> bool {
-    // `accept` failures describe one attempt, not the viability of the bound
-    // listener. This includes connection aborts and temporary process/system
-    // descriptor exhaustion. Retrying with the loop's backoff keeps the live
-    // broker claim paired with a live accept loop.
-    true
 }
 
 fn handle_connection(
@@ -440,10 +214,7 @@ fn handle_connection(
     descriptor: &InstanceDescriptor,
     requests: &BrowserRequestSender,
 ) -> io::Result<()> {
-    stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(IO_TIMEOUT))?;
-    stream.set_write_timeout(Some(IO_TIMEOUT))?;
-    identify_server(&mut stream, &descriptor.token)?;
+    greet_client(&mut stream, descriptor, &PROTOCOL)?;
     if let Err(error) = enqueue_request(&mut stream, descriptor, requests) {
         // Nothing was queued: say so, so the client may start a primary
         // instead of guessing whether the request was delivered.
@@ -459,39 +230,15 @@ fn enqueue_request(
     descriptor: &InstanceDescriptor,
     requests: &BrowserRequestSender,
 ) -> io::Result<()> {
-    let mut line = String::new();
-    {
-        let mut reader = BufReader::new(&mut *stream).take((MAX_WIRE_BYTES + 1) as u64);
-        let bytes = reader.read_line(&mut line)?;
-        if bytes == 0 || bytes > MAX_WIRE_BYTES || !line.ends_with('\n') {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "invalid browser broker request length",
-            ));
-        }
-    }
-
-    let request: WireRequest = serde_json::from_str(&line)
-        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-    if request.version != PROTOCOL_VERSION
-        || descriptor.version != PROTOCOL_VERSION
-        || request.token != descriptor.token
-        || request.product != descriptor.product
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "browser broker authentication failed",
-        ));
-    }
-    let path = match request.path {
-        Some(path) => Some(path.into_path().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "repository path encoding does not match this platform",
-            )
-        })?),
-        None => None,
-    };
+    let request: WireRequest = read_request(stream)?;
+    authenticate(
+        descriptor,
+        &PROTOCOL,
+        request.version,
+        &request.token,
+        &request.product,
+    )?;
+    let path = request.path.map(WirePath::into_path).transpose()?;
     if requests
         .try_send(BrowserOpenRequest {
             path,
@@ -507,62 +254,16 @@ fn enqueue_request(
     Ok(())
 }
 
-fn server_proof(token: &str, challenge: &[u8; 16]) -> Hmac<Sha256> {
-    let mut mac = Hmac::new_from_slice(token.as_bytes()).expect("HMAC accepts keys of any length");
-    mac.update(b"browser-instance-server-v2");
-    mac.update(challenge);
-    mac
-}
-
-fn identify_server(stream: &mut TcpStream, token: &str) -> io::Result<()> {
-    let mut challenge = [0; 16];
-    stream.read_exact(&mut challenge)?;
-    stream.write_all(&server_proof(token, &challenge).finalize().into_bytes())
-}
-
-fn verify_server(stream: &mut TcpStream, token: &str) -> io::Result<()> {
-    let challenge = Uuid::new_v4();
-    stream.set_read_timeout(Some(IO_TIMEOUT))?;
-    stream.set_write_timeout(Some(IO_TIMEOUT))?;
-    stream.write_all(challenge.as_bytes())?;
-    let mut proof = [0; 32];
-    stream.read_exact(&mut proof)?;
-    server_proof(token, challenge.as_bytes())
-        .verify_slice(&proof)
-        .map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "unrecognized browser broker",
-            )
-        })
-}
-
-fn connect_to_descriptor(descriptor: &InstanceDescriptor) -> io::Result<TcpStream> {
-    if descriptor.version != PROTOCOL_VERSION {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "unsupported browser broker protocol",
-        ));
-    }
-    // Another product's broker at this path must never receive our requests.
-    if descriptor.product != this_product() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "the browser broker belongs to another product",
-        ));
-    }
-    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, descriptor.port);
-    let mut stream = TcpStream::connect_timeout(&address.into(), CONNECT_TIMEOUT)?;
-    verify_server(&mut stream, &descriptor.token)?;
-    Ok(stream)
-}
-
 #[cfg(test)]
 fn forward_request(
     descriptor: &InstanceDescriptor,
     request: &BrowserOpenRequest,
 ) -> io::Result<()> {
-    if send_request(connect_to_descriptor(descriptor)?, descriptor, request)? {
+    if send_request(
+        connect_to_descriptor(descriptor, &PROTOCOL)?,
+        descriptor,
+        request,
+    )? {
         Ok(())
     } else {
         Err(io::Error::other("browser broker rejected the request"))
@@ -615,66 +316,6 @@ fn send_request(
         // A rejection, or a reply our broker never sends (another service).
         Ok(false)
     }
-}
-
-fn read_descriptor(path: &Path) -> Option<InstanceDescriptor> {
-    let bytes = fs::read(path).ok()?;
-    if bytes.len() > 64 * 1024 {
-        return None;
-    }
-    serde_json::from_slice(&bytes).ok()
-}
-
-fn write_descriptor(path: &Path, descriptor: &InstanceDescriptor) -> io::Result<()> {
-    let Some(parent) = path.parent() else {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "browser instance path has no parent",
-        ));
-    };
-    fs::create_dir_all(parent)?;
-    let temporary = parent.join(format!(
-        ".browser-instance-{}-{}.tmp",
-        std::process::id(),
-        Uuid::new_v4().simple()
-    ));
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&temporary)?;
-    serde_json::to_writer(&mut file, descriptor).map_err(io::Error::other)?;
-    file.flush()?;
-    file.sync_all()?;
-    drop(file);
-
-    match fs::rename(&temporary, path) {
-        Ok(()) => Ok(()),
-        Err(first_err) => {
-            // Windows cannot atomically replace an existing file. The short
-            // gap is tolerated because clients retry descriptor reads.
-            let _ = fs::remove_file(path);
-            fs::rename(&temporary, path).map_err(|_| first_err)
-        }
-    }
-}
-
-fn first_candidate_port(path: &Path) -> u16 {
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for byte in path.to_string_lossy().bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    PORT_BASE + (hash % u64::from(PORT_SPAN)) as u16
-}
-
-fn candidate_ports(path: &Path) -> impl Iterator<Item = u16> {
-    let first_port = first_candidate_port(path);
-    (0..PORT_CANDIDATES)
-        .map(move |offset| PORT_BASE + (first_port - PORT_BASE + offset) % PORT_SPAN)
 }
 
 #[cfg(test)]

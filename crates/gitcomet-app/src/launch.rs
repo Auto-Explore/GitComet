@@ -8,6 +8,8 @@ use crate::git_root::is_git_root_marker;
 #[cfg(all(target_os = "linux", feature = "ui-gpui-runtime"))]
 use crate::linux_wayland_fallback::maybe_relaunch_with_linux_x11_fallback;
 #[cfg(feature = "ui-gpui-runtime")]
+use crate::merge_window::{self, MergeWindow};
+#[cfg(feature = "ui-gpui-runtime")]
 use crate::mergetool_mode::path_label;
 #[cfg(feature = "ui-gpui-runtime")]
 use crate::{browser_instance, crashlog};
@@ -148,6 +150,8 @@ pub(crate) struct LaunchOptions {
     pub on_ready: Option<crate::ReadyCallback>,
     pub bundle: BundleRelaunch,
     pub browser_probed: bool,
+    #[cfg(feature = "ui-gpui-runtime")]
+    pub merge_window: MergeWindow,
     pub executable: bool,
 }
 
@@ -162,6 +166,8 @@ pub(crate) fn run_mode(
         on_ready,
         bundle,
         browser_probed,
+        #[cfg(feature = "ui-gpui-runtime")]
+        merge_window,
         executable,
     } = options;
     // Validated in every mode, so a broken product fails the same way
@@ -252,31 +258,9 @@ pub(crate) fn run_mode(
                 return exit_code::ERROR;
             }
 
-            // GUI mergetool must go straight into the streamed focused
-            // resolver. Running the eager headless merge first duplicates
-            // giant conflict payloads and defeats the streamed large-file
-            // path before the window can even open. Only `--auto` asks for it,
-            // to do without a window when no choice is left.
             #[cfg(feature = "ui-gpui-runtime")]
             if config.gui {
-                if config.auto {
-                    match mergetool_mode::run_mergetool(&config) {
-                        Ok(result) if result.exit_code != exit_code::SUCCESS => {}
-                        done => return emit(done),
-                    }
-                }
-                let gui_config = match build_focused_mergetool_gui_config(&config) {
-                    Ok(gui_config) => gui_config,
-                    Err(msg) => {
-                        eprintln!("{msg}");
-                        return exit_code::ERROR;
-                    }
-                };
-                let ui = ui(extensions);
-                begin_ui_session();
-                let code = ui.run_focused_mergetool(gui_config);
-                finish_ui_session();
-                return code;
+                return run_mergetool_gui(&config, merge_window, || ui(extensions));
             }
 
             emit(mergetool_mode::run_mergetool(&config))
@@ -287,6 +271,53 @@ pub(crate) fn run_mode(
             emit(extract_fixtures_mode::run_extract_merge_fixtures(&config))
         }
     }
+}
+
+#[cfg(feature = "ui-gpui-runtime")]
+fn run_mergetool_gui(
+    config: &cli::MergetoolConfig,
+    window: MergeWindow,
+    ui: impl FnOnce() -> gitcomet_ui_gpui::UiLaunch,
+) -> i32 {
+    // The call that started this window ran the headless merge, and hands its
+    // file over like every other call.
+    if let MergeWindow::Listening(instance) = window {
+        return merge_window::serve_window(&instance, |first, more| {
+            let ui = ui();
+            begin_ui_session();
+            let code = ui.run_merge_window(first, more);
+            finish_ui_session();
+            code
+        });
+    }
+    // GUI mergetool must go straight into the streamed focused resolver.
+    // Running the eager headless merge first duplicates giant conflict
+    // payloads and defeats the streamed large-file path before the window can
+    // even open. Only `--auto` asks for it, to do without a window when no
+    // choice is left.
+    if config.auto {
+        match mergetool_mode::run_mergetool(config) {
+            Ok(result) if result.exit_code != exit_code::SUCCESS => {}
+            done => return emit(done),
+        }
+    }
+    let file = match build_focused_mergetool_gui_config(config) {
+        Ok(file) => file,
+        Err(msg) => {
+            eprintln!("{msg}");
+            return exit_code::ERROR;
+        }
+    };
+    if let MergeWindow::Shared(args) = &window
+        && let Some(code) = merge_window::merge(&file, args)
+    {
+        return code;
+    }
+    let ui = ui();
+    begin_ui_session();
+    let code = ui.run_focused_mergetool(file);
+    finish_ui_session();
+    code
 }
 
 #[cfg(feature = "ui-gpui-runtime")]
@@ -816,15 +847,31 @@ fn build_focused_mergetool_gui_config_from(
     };
 
     let labels = mergetool_mode::mergetool_labels(config);
+    let telling = |label: String, given: &Option<String>| match given {
+        None if is_written_by_git(&label) => String::new(),
+        _ => label,
+    };
     gitcomet_ui_gpui::FocusedMergetoolConfig {
         repo_path,
         conflicted_file_path: directory.join(name),
-        label_local: labels.local,
-        label_remote: labels.remote,
-        label_base: labels.base,
+        label_local: telling(labels.local, &config.label_local),
+        label_remote: telling(labels.remote, &config.label_remote),
+        label_base: telling(labels.base, &config.label_base),
     }
     .validated()
     .map_err(|err| format!("Invalid merged path {}: {err}", config.merged.display()))
+}
+
+/// Whether `name` is that of a file which `git mergetool` wrote one version to,
+/// such as `name_LOCAL_123.txt`. The window knows the branch, which says more.
+#[cfg(feature = "ui-gpui-runtime")]
+fn is_written_by_git(name: &str) -> bool {
+    ["_BASE_", "_LOCAL_", "_REMOTE_"].iter().any(|version| {
+        name.rsplit_once(version).is_some_and(|(_, rest)| {
+            let process = rest.split_once('.').map_or(rest, |(process, _)| process);
+            !process.is_empty() && process.bytes().all(|byte| byte.is_ascii_digit())
+        })
+    })
 }
 
 #[cfg(test)]
@@ -1097,6 +1144,22 @@ mod tests {
         assert_eq!(gui_config.label_local, "local.txt");
         assert_eq!(gui_config.label_remote, "remote.txt");
         assert_eq!(gui_config.label_base, "base.txt");
+
+        // The names that Git makes up say nothing, unless they were asked for.
+        let config = cli::MergetoolConfig {
+            base: Some("./src/conflicted_BASE_29744.txt".into()),
+            local: "/tmp/git-mergetool-a1B2c3/conflicted_LOCAL_29744.txt".into(),
+            remote: "./src/conflicted_REMOTE_29744".into(),
+            label_remote: Some("conflicted_REMOTE_29744".into()),
+            ..config
+        };
+        let gui_config = build_focused_mergetool_gui_config(&config).expect("gui config");
+        assert_eq!(gui_config.label_local, "");
+        assert_eq!(gui_config.label_remote, "conflicted_REMOTE_29744");
+        assert_eq!(gui_config.label_base, "");
+        for telling in ["mine_LOCAL_.txt", "a_LOCAL_copy.txt", "LOCAL", "12.txt"] {
+            assert!(!is_written_by_git(telling), "{telling}");
+        }
     }
 
     #[test]
