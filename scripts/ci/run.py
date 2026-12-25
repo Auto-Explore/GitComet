@@ -1093,10 +1093,6 @@ def main():
 
 if __name__ == "__main__":
     configure_output()
-    if sys.platform == "darwin" and sys.argv[1:2] == ["compile"]:
-        import macos_crash
-        macos_crash.main()
-        sys.exit("temporary: only the crash was looked at")
     try:
         main()
     except (RuntimeError, subprocess.CalledProcessError) as error:

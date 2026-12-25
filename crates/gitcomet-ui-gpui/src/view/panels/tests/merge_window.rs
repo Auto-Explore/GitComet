@@ -367,7 +367,8 @@ fn cancelling_goes_on_to_a_file_that_waits(cx: &mut gpui::TestAppContext) {
     focus_diff_panel(run.cx, &run.view);
     run.cx.simulate_keystrokes("escape");
     assert_eq!(run.cx.cx.update(|app| app.windows().len()), 0);
-    run.cx.cx.quit();
+    // Not `TestAppContext::quit`, which frees the context that `run` still has.
+    run.cx.cx.update(|app| app.shutdown());
     let answers = run.answers.lock().unwrap().clone();
     assert_eq!(
         answers,
