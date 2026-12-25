@@ -1,7 +1,7 @@
 use super::{
     AppStore, DiffRenderer, Entity, Msg, REPO, View, click, draw_and_drain_test_window, git_output,
     open_text_resolver, pick_conflict, result_input, result_text, type_at_end, wait_for,
-    wait_for_conflict_save, wait_for_full_conflict, wait_for_merge,
+    wait_for_conflict_save, wait_for_full_conflict, wait_for_merge, without_sides,
 };
 use crate::view::conflict_resolver::document::{MergeAction, MergeSide};
 use crate::view::panes::diff::input::DiffPaneInput;
@@ -873,6 +873,59 @@ fn the_resolver_keeps_edits_made_while_reloading_from_disk(cx: &mut gpui::TestAp
     click(cx, "conflict_save");
     wait_for_conflict_save(cx, &view);
     assert_eq!(fs::read(path).unwrap(), b"other program\n");
+    finish(cx, &view, &store);
+}
+
+/// The store may still say something else about the file that is given up.
+#[gpui::test]
+fn the_resolver_replaces_what_was_given_up_only_from_disk(cx: &mut gpui::TestAppContext) {
+    let (dir, store, view, renderer, cx) = open_text_resolver(cx);
+    pick_ours(cx, &renderer, &view, &store);
+    fs::write(dir.path().join("a.txt"), "other program\n").unwrap();
+    click(cx, "conflict_reload_disk");
+    let mut state = (*store.snapshot()).clone();
+    let paused = store.pause_worker_for_test();
+    cx.simulate_prompt_answer("Reload");
+    cx.run_until_parked();
+    let conflict = &mut state.repos[0].conflict_state;
+    let Loadable::Ready(Some(file)) = &mut conflict.conflict_file else {
+        panic!("the file is loaded")
+    };
+    file.base = Some("older\n".into());
+    conflict.conflict_rev += 1;
+    let other_base = DiffPaneInput::selected(state.into());
+    cx.update(|_, app| renderer.update(app, |pane, cx| pane.apply_input(other_base, cx)));
+    drop(paused);
+    wait_for(cx, &view, &store, "the file is read", |repo| {
+        repo.conflict_state.confirmed_reload().is_some()
+            && repo.conflict_state.conflict_file.ready().is_some()
+    });
+    cx.update(|_, app| {
+        let pane = renderer.read(app);
+        assert!(!pane.conflict_resolved_output_is_modified());
+        assert_eq!(result_text(pane, app), "other program\n");
+    });
+    finish(cx, &view, &store);
+}
+
+/// A save can be faster than the sides, which are asked for again then. The
+/// file is not in conflict any more once it is staged.
+#[gpui::test]
+fn the_resolver_needs_no_sides_of_what_it_staged(cx: &mut gpui::TestAppContext) {
+    let (dir, store, view, renderer, cx) = open_text_resolver(cx);
+    let markers = without_sides(&wait_for_full_conflict(cx, &view, &store));
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.apply_input(DiffPaneInput::selected(markers), cx);
+            pick_conflict(pane, 0, MergeAction::TakeOnly(MergeSide::Local), cx);
+            pane.save_worktree_resolution(REPO, "a.txt".into(), true, cx);
+        });
+    });
+    wait_for_conflict_save(cx, &view);
+    crate::view::test_support::drain_store_worker(&view, cx);
+    let conflict = &store.snapshot().repos[0].conflict_state;
+    assert_eq!(conflict.conflict_file_path, None);
+    assert_eq!(fs::read(dir.path().join("a.txt")).unwrap(), b"ours\n");
     finish(cx, &view, &store);
 }
 

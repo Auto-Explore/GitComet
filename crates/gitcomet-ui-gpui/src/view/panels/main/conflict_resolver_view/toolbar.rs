@@ -7,6 +7,7 @@ use crate::kit::interaction::{
 };
 use crate::theme::{StatusColorSet, layer_over, with_alpha};
 use crate::view::conflict_resolver::document::{MergeDocument, SimpleRule};
+use crate::view::panes::diff::MissingSides;
 use crate::view::panes::diff::merge::{MERGE_SIMPLE, MergeStep, NO_BASE, merge_simple_label};
 use crate::view::preferences::patch::MergeSetting;
 use std::cell::Cell;
@@ -284,6 +285,47 @@ impl DiffRenderer {
         }
     }
 
+    /// How many changes need no decision, or why nobody knows.
+    fn merge_applied_changes(
+        &self,
+        document: &MergeDocument,
+        theme: AppTheme,
+        scale: crate::ui_scale::UiScale,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        let (id, label, tooltip) = match self.missing_sides() {
+            Some(MissingSides::OnTheirWay) => (
+                "merge_comparing_sides",
+                "Comparing both sides…".into(),
+                "The conflicts that the file marks are here already. Their base and \
+                 the changes that need no decision follow.",
+            ),
+            Some(MissingSides::TooLong) => (
+                "merge_conflicts_only",
+                "Conflicts only".into(),
+                "The file is too long to compare its versions as a whole. Only the \
+                 conflicts that it marks are shown.",
+            ),
+            None => {
+                let count = document.applied_change_count();
+                if count == 0 {
+                    return None;
+                }
+                (
+                    "merge_changes_applied",
+                    counted(count, "change applied", "changes applied"),
+                    "Changes that did not need a decision. Each can be undone beside it.",
+                )
+            }
+        };
+        let plain = StatusColorSet {
+            foreground: theme.colors.foreground.secondary,
+            background: theme.colors.surface.canvas,
+            border: theme.colors.stroke.default,
+        };
+        let pill = pill(id, plain, theme, scale).child(label);
+        Some(pill.gitcomet_tooltip(theme, tooltip.into()))
+    }
+
     /// How many conflicts are left, and how many changes need no decision.
     fn merge_counts(
         &self,
@@ -294,20 +336,10 @@ impl DiffRenderer {
         let document = self.merge_view()?.read(cx).document()?;
         let conflicts = (document.conflict_count() > 0)
             .then(|| self.merge_conflict_count(document, theme, scale, cx));
-        let applied = document.applied_change_count();
-        let applied = (applied > 0 && self.merge_header_room(scale).applied).then(|| {
-            let plain = StatusColorSet {
-                foreground: theme.colors.foreground.secondary,
-                background: theme.colors.surface.canvas,
-                border: theme.colors.stroke.default,
-            };
-            pill("merge_changes_applied", plain, theme, scale)
-                .child(counted(applied, "change applied", "changes applied"))
-                .gitcomet_tooltip(
-                    theme,
-                    "Changes that did not need a decision. Each can be undone beside it.".into(),
-                )
-        });
+        let has_room = self.merge_header_room(scale).applied;
+        let applied = has_room
+            .then(|| self.merge_applied_changes(document, theme, scale))
+            .flatten();
         Some(
             div()
                 .flex()

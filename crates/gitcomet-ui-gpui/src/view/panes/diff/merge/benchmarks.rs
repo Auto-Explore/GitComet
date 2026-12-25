@@ -1,7 +1,7 @@
 //! Measures the merge tool: the work on the whole file when a merge opens, and
 //! the frames after that.
 
-use super::{MergeDisplay, MergeLayout, MergeView, Pane};
+use super::{MergeDisplay, MergeLayout, MergeView, Pane, PreparedMerge};
 use crate::theme::AppTheme;
 use crate::view::conflict_resolver::document::{
     MarkerStyle, MergeAction, MergeDocument, MergeSide,
@@ -92,13 +92,13 @@ impl MergeToolFixture {
         })
     }
 
-    /// From the three texts to the changes between them and the result.
-    /// Returns the length of the result.
+    /// From the three texts to the changes between them, the result and the
+    /// texts for the editors. Returns the length of the result.
     pub fn open(&self) -> usize {
-        self.merge().1.len()
+        self.merge().document.result_len()
     }
 
-    fn merge(&self) -> (MergeDocument, String) {
+    fn merge(&self) -> PreparedMerge {
         let [base, local, remote] = [&self.base, &self.local, &self.remote]
             .map(|text| ConflictPayload::Text(Arc::clone(text)));
         let session = ConflictSession::from_stage_inputs(
@@ -108,16 +108,16 @@ impl MergeToolFixture {
             local,
             remote,
         );
-        MergeDocument::from_session(&session, None).expect("a merge plan")
+        let merge = MergeDocument::from_session(&session, None);
+        let (document, result, _) = merge.expect("a merge plan");
+        PreparedMerge::new(document, &result, None, 4)
     }
 
     /// Open the merge and draw its first frame.
     pub fn show(&mut self) {
-        let (document, result) = self.merge();
+        let merge = self.merge();
         self.frame(|view, _, app| {
-            view.update(app, |view, cx| {
-                view.open(document, result, Path::new("merge.rs"), cx);
-            });
+            view.update(app, |view, cx| view.open(merge, Path::new("merge.rs"), cx));
         });
     }
 
@@ -207,7 +207,8 @@ impl MergeToolFixture {
     /// The text to save while conflicts are open.
     pub fn save(&self) -> String {
         self.view.read_with(&self.cx, |view, cx| {
-            view.text_with_markers(&MarkerStyle::default(), cx)
+            let result = view.result(cx).expect("a merge");
+            result.text_with_markers(&MarkerStyle::default())
         })
     }
 

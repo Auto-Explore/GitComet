@@ -119,7 +119,7 @@ fn the_line_diff_marks_what_difftastic_cannot_compare(cx: &mut TestAppContext) {
 
     // Another merge is compared anew, here with a side that is no Rust.
     let (document, result) = merge(Some(BASE), OURS, "fn area( {{ +\n");
-    merging.update(|view, cx| view.open(document, result, Path::new("area.rs"), cx));
+    merging.update(|view, cx| view.open(prepared((document, result)), Path::new("area.rs"), cx));
     assert_eq!(merging.marked_words(Pane::Local), marks(&[(4, "* 3")]));
     let reason = "Line by line in Remote · Difftastic could not parse this file";
     assert_eq!(merging.why_not().as_deref(), Some(reason));
@@ -160,7 +160,8 @@ fn every_reason_is_said_once(cx: &mut TestAppContext) {
         (None, OURS, broken, format!("Line by line · {unparsed}")),
     ] {
         let (document, result) = merge(base, local, remote);
-        merging.update(|view, cx| view.open(document, result, Path::new("merge.rs"), cx));
+        merging
+            .update(|view, cx| view.open(prepared((document, result)), Path::new("merge.rs"), cx));
         assert_eq!(merging.why_not(), Some(expected));
     }
 }
@@ -182,7 +183,8 @@ fn the_same_texts_are_compared_once(cx: &mut TestAppContext) {
     assert!(before.is_some());
     merging.show_as(|display| display.width = px(900.0));
     let (document, result) = merge(Some(BASE), OURS, THEIRS);
-    merging.update(|view, cx| view.replace(document, result, Path::new("merge.rs"), cx));
+    merging
+        .update(|view, cx| view.replace(prepared((document, result)), Path::new("merge.rs"), cx));
     assert_eq!(compared(&mut merging), before);
 }
 

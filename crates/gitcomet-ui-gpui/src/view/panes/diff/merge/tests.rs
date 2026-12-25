@@ -56,6 +56,11 @@ fn merge(base: Option<&str>, local: &str, remote: &str) -> (MergeDocument, Strin
     MergeDocument::from_plan(&plan, plan.line_ending)
 }
 
+/// A merge that can be shown.
+fn prepared((document, result): (MergeDocument, String)) -> PreparedMerge {
+    PreparedMerge::new(document, &result, None, 4)
+}
+
 /// `count` lines that all differ, with `line` in place of some of them.
 fn numbered(count: usize, line: impl Fn(usize) -> Option<String>) -> String {
     (0..count)
@@ -119,7 +124,7 @@ impl<'a> Merging<'a> {
         cx.run_until_parked();
         cx.update(|_, app| {
             view.update(app, |view, cx| {
-                view.open(document, result, Path::new(path), cx);
+                view.open(prepared((document, result)), Path::new(path), cx);
             });
         });
         let mut merging = Self { view, cx };
@@ -150,7 +155,7 @@ impl<'a> Merging<'a> {
             cx.new(|cx| {
                 let mut view = MergeView::new(display.theme, cx);
                 view.parse_without_budget = true;
-                view.open(document, result, &path, cx);
+                view.open(prepared((document, result)), &path, cx);
                 view.show_as(display, cx);
                 view
             })

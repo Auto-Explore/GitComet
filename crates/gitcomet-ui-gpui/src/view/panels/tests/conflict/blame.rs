@@ -200,6 +200,45 @@ fn a_merge_without_a_plan_has_no_blame(cx: &mut TestAppContext) {
     assert_eq!(opened.blames(), ["unknown"; 2]);
 }
 
+/// Which happens whenever somebody saves a file.
+#[gpui::test]
+fn the_column_stays_while_the_file_is_read_again(cx: &mut TestAppContext) {
+    let file = Conflicted::twice("a.txt");
+    let mut opened = Opened::new(cx, &file);
+    opened.resize(3000.0);
+    opened.keys("alt-b");
+    opened.know("a.txt", ConflictSide::Ours, Some(&commit_id("1")));
+    let place = opened.cx.debug_bounds("merge_take_local_0");
+    opened.load(|repo| {
+        repo.conflict_state.conflict_file = Loadable::Loading;
+        repo.conflict_state.conflict_session = None;
+        repo.conflict_state.conflict_rev += 1;
+    });
+    assert_eq!(opened.has_columns(), [true; 2]);
+    assert_eq!(opened.cx.debug_bounds("merge_take_local_0"), place);
+    opened.load(|repo| file.load_into(repo));
+    assert_eq!(opened.has_columns(), [true; 2]);
+}
+
+/// Unsaved work is on screen again before the store has read its file.
+#[gpui::test]
+fn nothing_is_said_about_another_file(cx: &mut TestAppContext) {
+    let (file, other) = (Conflicted::twice("a.txt"), Conflicted::twice("b.txt"));
+    let mut opened = Opened::new(cx, &file);
+    opened.resize(3000.0);
+    opened.keys("alt-b");
+    opened.pick(0, MergeAction::TakeOnly(MergeSide::Local));
+    opened.load(|repo| {
+        set_test_conflict_status(repo, &other.path, DiffArea::Unstaged);
+        other.load_into(repo);
+    });
+    opened.know("b.txt", ConflictSide::Ours, Some(&commit_id("1")));
+    assert_eq!(opened.has_columns(), [true; 2]);
+    opened.load(|repo| set_test_conflict_status(repo, &file.path, DiffArea::Unstaged));
+    assert!(opened.is_modified(), "it is the first file");
+    assert_eq!(opened.has_columns(), [false; 2]);
+}
+
 /// It asks for the blame of its own file alone.
 #[gpui::test]
 fn the_pane_of_an_extension_does_not_blame_the_sides(cx: &mut TestAppContext) {

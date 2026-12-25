@@ -15,6 +15,7 @@ mod decide;
 mod edit;
 mod folds;
 mod inputs;
+mod marked;
 mod output;
 mod recompare;
 mod regroup;
@@ -24,6 +25,7 @@ pub use align::MarkedLines;
 pub use decide::{MergeAction, MergeEdit};
 pub use folds::{Fold, FoldEdge, Folds};
 pub use inputs::{InputText, MergeInputs};
+pub use marked::MarkedConflicts;
 pub use output::{MarkerStyle, has_conflict_markers};
 pub use simple::{SimpleMerges, SimpleRule};
 

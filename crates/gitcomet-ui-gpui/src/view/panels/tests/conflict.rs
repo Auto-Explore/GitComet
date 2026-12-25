@@ -19,6 +19,7 @@ mod layout;
 mod loading;
 mod marker_map;
 mod merge_simple;
+mod preparing;
 mod previews;
 mod regrouping;
 mod searching;

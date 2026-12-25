@@ -1164,6 +1164,32 @@ pub(super) struct ContentWidthCache {
     pub(super) unit_counts: BTreeMap<usize, usize>,
 }
 
+/// A text that was read for an editor already, which takes a while for a long
+/// one and can happen on another thread.
+pub struct PreparedText {
+    pub(super) content: TextModel,
+    pub(super) widths: ContentWidthCache,
+    pub(super) tab_size: usize,
+}
+
+impl PreparedText {
+    /// Read `text` for an editor with content-width layout, whose tabs go to
+    /// the next multiple of `tab_size` columns.
+    pub fn new(text: &str, tab_size: usize) -> Self {
+        let tab_size = tab_size.max(1);
+        let content = TextModel::from(text);
+        Self {
+            widths: ContentWidthCache::of(&content.snapshot(), tab_size),
+            content,
+            tab_size,
+        }
+    }
+
+    pub fn snapshot(&self) -> TextModelSnapshot {
+        self.content.snapshot()
+    }
+}
+
 /// Width of one row, in the max of byte length and display columns.
 pub(super) fn content_width_units(line: &str, tab_size: usize) -> usize {
     line.len().max(line_display_columns(line, tab_size))

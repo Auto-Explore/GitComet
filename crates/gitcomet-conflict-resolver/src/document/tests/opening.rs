@@ -86,7 +86,7 @@ fn a_session_opens_with_the_base_text_in_its_conflicts() {
         "a\nx  y\nc\nd\ne\n",
         "a\n x y\nc\nd\nz\n",
     );
-    let (document, text) = MergeDocument::from_session(&session, None).unwrap();
+    let (document, text, _) = MergeDocument::from_session(&session, None).unwrap();
     assert_eq!(text, "a\nx y\nc\nd\nz\n");
     assert_eq!(document.open_conflict_count(), 1);
     assert!(document.change(0).unwrap().whitespace_only);
@@ -165,7 +165,7 @@ fn the_markers_of_a_file_keep_their_style() {
     );
 
     let session = session("top\nbase\n", "top\nlocal\n", "top\nremote\n");
-    let (document, text) = MergeDocument::from_session(&session, Some(marked)).unwrap();
+    let (document, text, _) = MergeDocument::from_session(&session, Some(marked)).unwrap();
     let saved = document.text_with_markers(&Rope::from_text(&text), &found);
     assert_eq!(saved, marked);
 }

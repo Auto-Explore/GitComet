@@ -2,7 +2,8 @@ use super::super::{NANOS_PER_MILLISECOND, PerfBudgetSpec};
 
 /// The large file has 55,000 lines with 1,000 changes, half of them conflicts.
 pub(crate) const PERF_BUDGETS: &[PerfBudgetSpec] = &[
-    // The texts of a conflict become the changes between them and the result.
+    // The texts of a conflict become the changes between them and the result,
+    // all read for their editors.
     PerfBudgetSpec {
         label: "merge_tool/open/small",
         estimate_path: "merge_tool/open/small/new/estimates.json",

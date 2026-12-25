@@ -9,9 +9,9 @@ use gitcomet_core::domain::FileConflictKind;
 use gitcomet_state::model::{ConflictFile, ConflictFileLoadMode, ConflictState, Loadable, RepoId};
 use gitcomet_state::msg::Msg;
 use gpui::Context;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-fn same_stages(loaded: &ConflictFile, file: &ConflictFile) -> bool {
+pub(super) fn same_stages(loaded: &ConflictFile, file: &ConflictFile) -> bool {
     loaded.base == file.base
         && loaded.base_bytes == file.base_bytes
         && loaded.ours == file.ours
@@ -20,10 +20,15 @@ fn same_stages(loaded: &ConflictFile, file: &ConflictFile) -> bool {
         && loaded.theirs_bytes == file.theirs_bytes
 }
 
-fn same_on_disk(loaded: &ConflictFile, file: &ConflictFile) -> bool {
+pub(super) fn same_on_disk(loaded: &ConflictFile, file: &ConflictFile) -> bool {
     loaded.current == file.current
         && loaded.current_bytes == file.current_bytes
         && loaded.current_is_unreadable() == file.current_is_unreadable()
+}
+
+/// Whether nothing but the file on disk was read of a conflict.
+pub(super) fn lacks_sides(file: &ConflictFile) -> bool {
+    file.base.is_none() && file.ours.is_none() && file.theirs.is_none()
 }
 
 impl DiffRenderer {
@@ -73,7 +78,7 @@ impl DiffRenderer {
         if self.holds_resolver_output() {
             self.conflict_resolver.refresh_deferred = true;
             return self.conflict_save_pending()
-                || self.merge_files.is_some()
+                || self.is_reloading_resolution()
                 || self.active_repo().is_none_or(|repo| {
                     repo.conflict_state.conflict_file_path != self.conflict_resolver.path
                 });
@@ -183,13 +188,14 @@ impl DiffRenderer {
             return;
         };
         let conflict = &repo.conflict_state;
-
         if conflict.conflict_file_path.as_ref() != Some(&path)
             && !matches!(conflict.conflict_file, Loadable::Loading)
         {
             self.start_conflict_file_load(repo.id, path, cx);
             return;
         }
+        let conflict = self.read_before(repo, &path);
+        let conflict = conflict.as_ref().unwrap_or(&repo.conflict_state);
         let Loadable::Ready(Some(file)) = &conflict.conflict_file else {
             return;
         };
@@ -199,6 +205,8 @@ impl DiffRenderer {
         let source_hash = conflict_file_source_fingerprint(file);
         if self.should_show_conflict(repo.id, file, source_hash, conflict) {
             self.show_conflict(repo.id, file, source_hash, conflict_kind, conflict, cx);
+        } else {
+            self.conflict_edits.preparation = None;
         }
     }
 
@@ -211,13 +219,21 @@ impl DiffRenderer {
         conflict: &ConflictState,
         cx: &mut Context<Self>,
     ) {
-        let session = conflict
-            .conflict_session
-            .as_deref()
-            .filter(|session| session.path == file.path);
+        let session = conflict.conflict_session.as_ref();
+        let session = session.filter(|session| session.path == file.path);
         let (strategy, is_binary_conflict) =
-            Self::conflict_file_strategy(session, file, conflict_kind);
-        let is_same_conflict = self.conflict_resolver.matches_target(repo_id, &file.path);
+            Self::conflict_file_strategy(session.map(|session| &**session), file, conflict_kind);
+        let is_merged = strategy == ConflictResolverStrategy::FullTextResolver;
+        let merge = if is_merged && !is_binary_conflict {
+            let Some(merge) = self.ready_merge(repo_id, file, session, conflict, cx) else {
+                // What is on screen stays until then.
+                return;
+            };
+            Some(merge)
+        } else {
+            self.conflict_edits.preparation = None;
+            None
+        };
         self.reset_conflict_image_preview_cache(cx);
         let previous = std::mem::take(&mut self.conflict_resolver);
         self.conflict_resolver = ConflictResolverUiState {
@@ -231,24 +247,19 @@ impl DiffRenderer {
             conflict_rev: conflict.conflict_rev,
             ..ConflictResolverUiState::default()
         };
-        let is_text = !self.conflict_resolver.uses_side_picker();
-        if is_text && is_same_conflict {
+        if !self.conflict_resolver.uses_side_picker() {
             self.conflict_resolver.output_save_format = previous.output_save_format;
             self.conflict_resolver.resolver_preview_mode = previous.resolver_preview_mode;
             self.conflict_resolver.marker_style = previous.marker_style;
         }
-        if is_text && strategy == ConflictResolverStrategy::FullTextResolver {
-            self.show_merge(session, file, is_same_conflict, cx);
+        if let Some(merge) = merge {
+            self.show_merge(merge, &file.path, cx);
         } else {
             self.merge = None;
             self.conflict_edits.saved = None;
             self.conflict_edits.modified = false;
         }
-        // Opening a file reads what is on disk first, which has the conflicts
-        // in it. The sides follow, with everything that differs between them.
-        if file.base.is_none() && file.ours.is_none() && file.theirs.is_none() {
-            self.request_conflict_file_load_mode(ConflictFileLoadMode::Full);
-        }
+        self.request_conflict_sides(file);
         // A merge asks for its search itself once it shows the new texts.
         if self.merge.is_none() && self.diff_search_has_query() {
             self.diff_search_recompute_matches_preserving_current();
@@ -293,18 +304,43 @@ impl DiffRenderer {
         }
     }
 
+    /// Opening a file reads what is on disk first, which has the conflicts in
+    /// it. The sides follow, with everything that differs between them.
+    pub(super) fn request_conflict_sides(&self, file: &ConflictFile) {
+        if lacks_sides(file) {
+            self.request_conflict_file(&file.path, ConflictFileLoadMode::Full);
+        }
+    }
+
+    /// Ask for the sides once more when a save was faster than them: what is
+    /// read before a save does not take its place. A watcher would ask too,
+    /// but not every file system has one.
+    pub(in crate::view::panes::diff) fn request_sides_after_save(&self) {
+        let loaded = self.conflict_resolver.loaded_file.as_ref();
+        let file = loaded.filter(|file| lacks_sides(file));
+        if let (Some(repo), Some(file)) = (self.active_repo(), file) {
+            self.store.dispatch(Msg::LoadConflictFile {
+                repo_id: repo.id,
+                path: file.path.to_path_buf(),
+                mode: ConflictFileLoadMode::Full,
+            });
+        }
+    }
+
     pub(in crate::view) fn request_conflict_file_load_mode(
-        &mut self,
+        &self,
         mode: ConflictFileLoadMode,
     ) -> bool {
+        let path = self.conflict_resolver.path.as_ref();
+        path.is_some_and(|path| self.request_conflict_file(path, mode))
+    }
+
+    fn request_conflict_file(&self, path: &Path, mode: ConflictFileLoadMode) -> bool {
         let Some(repo) = self.active_repo() else {
             return false;
         };
-        let Some(path) = self.conflict_resolver.path.clone() else {
-            return false;
-        };
         let conflict = &repo.conflict_state;
-        if conflict.conflict_file_path.as_ref() != Some(&path)
+        if conflict.conflict_file_path.as_deref() != Some(path)
             || conflict.conflict_file_load_mode == mode
             || matches!(conflict.conflict_file, Loadable::Loading)
         {
@@ -312,7 +348,7 @@ impl DiffRenderer {
         }
         self.store.dispatch(Msg::LoadConflictFile {
             repo_id: repo.id,
-            path,
+            path: path.to_path_buf(),
             mode,
         });
         true

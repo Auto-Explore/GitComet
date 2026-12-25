@@ -27,6 +27,7 @@ mod outline;
 mod paint;
 mod pane;
 mod placement;
+mod prepared;
 mod regroup;
 mod render;
 mod scroll_map;
@@ -74,6 +75,7 @@ pub(in crate::view) use outline::{ListedConflict, change_name};
 use pane::MergePane;
 pub(crate) use pane::Pane;
 use placement::Placement;
+pub(in crate::view) use prepared::PreparedMerge;
 use rustc_hash::{FxHashMap, FxHashSet};
 use scroll_map::PANES;
 use scrolling::Scrolling;
@@ -171,6 +173,28 @@ impl VersionText {
                 text.text_for_range(0..text.len()).into()
             }
         }
+    }
+}
+
+/// What a merge says, with the conflicts that are still open in it.
+pub(in crate::view) struct MergeResult {
+    document: MergeDocument,
+    text: TextModelSnapshot,
+}
+
+impl MergeResult {
+    pub(in crate::view) fn len(&self) -> usize {
+        self.text.len()
+    }
+
+    pub(in crate::view) fn has_open_conflicts(&self) -> bool {
+        self.document.open_conflict_count() > 0
+    }
+
+    /// The result as it is saved, with markers around the open conflicts. This
+    /// takes a while for a long one.
+    pub(in crate::view) fn text_with_markers(&self, style: &MarkerStyle) -> String {
+        self.document.text_with_markers(&self.text.rope(), style)
     }
 }
 
@@ -376,13 +400,12 @@ impl MergeView {
         }
     }
 
-    /// The result as it is saved, with markers around the open conflicts.
-    pub(in crate::view) fn text_with_markers(&self, style: &MarkerStyle, cx: &App) -> String {
-        let result = self.input(Pane::Result).read(cx).text_snapshot().rope();
-        match &self.document {
-            Some(document) => document.text_with_markers(&result, style),
-            None => result.text_for_range(0..result.len()),
-        }
+    /// The result as it is now, to be written into a file.
+    pub(in crate::view) fn result(&self, cx: &App) -> Option<MergeResult> {
+        Some(MergeResult {
+            document: self.document.clone()?,
+            text: self.input(Pane::Result).read(cx).text_snapshot(),
+        })
     }
 
     /// Whether the result holds conflict markers of its own, beside those that
@@ -400,55 +423,44 @@ impl MergeView {
         }
     }
 
-    /// Show the merge `document` of the file at `path`, whose result reads
-    /// `result`.
+    /// Show the merge of the file at `path`.
     pub(in crate::view) fn open(
         &mut self,
-        document: MergeDocument,
-        result: String,
+        merge: PreparedMerge,
         path: &Path,
         cx: &mut Context<Self>,
     ) {
-        self.selected = document.next_open_conflict(None);
+        self.selected = merge.document.next_open_conflict(None);
         self.scrolling = Scrolling::default();
         self.search = Default::default();
         self.scrolling.aim.reveal = self.selected;
         for pane in &self.panes {
             pane.scroll.set_offset(Point::default());
         }
-        self.show(document, result, path, cx);
+        self.show(merge, path, cx);
     }
 
     /// Show the open merge made anew: once all of its texts are loaded, or
-    /// when its file changed. The selected conflict and the place in the file
-    /// stay.
+    /// when its file changed. The selected conflict, the caret and the place in
+    /// the file stay.
     pub(in crate::view) fn replace(
         &mut self,
-        document: MergeDocument,
-        result: String,
+        merge: PreparedMerge,
         path: &Path,
         cx: &mut Context<Self>,
     ) {
-        let Some(previous) = &self.document else {
-            return self.open(document, result, path, cx);
+        let Some(kept) = self.kept_in(&merge, cx) else {
+            return self.open(merge, path, cx);
         };
-        let conflict = self
-            .selected
-            .filter(|&selected| previous.change(selected).is_some_and(|c| c.is_conflict()))
-            .and_then(|selected| document.conflict(previous.conflicts_before(selected)));
-        let selected = conflict.or_else(|| document.next_open_conflict(None));
-        let anchor = self.anchor().zip(selected).map(|(anchor, change)| {
-            // It is still about the same conflict.
-            scrolling::Anchor {
-                place: scrolling::Place::Change(change),
-                ..anchor
-            }
-        });
-        self.scrolling.aim.anchor = anchor.filter(|_| conflict.is_some());
+        let first_open = merge.document.next_open_conflict(None);
+        self.selected = kept.conflict.or(first_open);
+        self.scrolling.aim.anchor = kept.anchor;
         // The first one is not on screen yet when the texts are quick to load.
-        self.scrolling.aim.reveal = self.scrolling.aim.reveal.and(selected);
-        self.selected = selected;
-        self.show(document, result, path, cx);
+        self.scrolling.aim.reveal = self.scrolling.aim.reveal.and(self.selected);
+        self.show(merge, path, cx);
+        if let Some(caret) = kept.caret {
+            self.put_caret_at(caret, cx);
+        }
     }
 
     /// Go back to how the merge started, as one step to undo.
@@ -460,8 +472,10 @@ impl MergeView {
     ) {
         if !self.has_texts_of(&document) {
             // The undo steps are about other texts.
+            let tab_size = self.display.map_or(1, |display| display.tab_size);
+            let merge = PreparedMerge::new(document, &result, None, tab_size);
             let path = Arc::clone(&self.path);
-            return self.replace(document, result, &path, cx);
+            return self.replace(merge, &path, cx);
         }
         self.aligning = None;
         self.change_into(document, result, cx);
@@ -480,23 +494,13 @@ impl MergeView {
         own.is_some_and(|own| own.inputs() == document.inputs())
     }
 
-    fn show(
-        &mut self,
-        document: MergeDocument,
-        result: String,
-        path: &Path,
-        cx: &mut Context<Self>,
-    ) {
+    fn show(&mut self, merge: PreparedMerge, path: &Path, cx: &mut Context<Self>) {
+        let PreparedMerge {
+            document, texts, ..
+        } = merge;
         let line_ending = document.inputs().line_ending();
-        for pane in Pane::ALL {
-            let text = match pane.input() {
-                Some(input) => document
-                    .inputs()
-                    .text(input)
-                    .map(|text| SharedString::from(Arc::clone(text.text())))
-                    .unwrap_or_default(),
-                None => SharedString::from(&result),
-            };
+        let display = self.display;
+        for (pane, text) in Pane::ALL.into_iter().zip(texts) {
             self.panes[pane.index()].input.update(cx, |input, cx| {
                 if pane == Pane::Result {
                     // The same text again would keep the undo steps of the
@@ -504,7 +508,11 @@ impl MergeView {
                     input.set_text("", cx);
                     input.set_line_ending(line_ending);
                 }
-                input.set_text(text, cx);
+                input.set_prepared_text(text, cx);
+                if let Some(display) = display {
+                    // It may be another one since the text was read.
+                    input.set_tab_size(display.tab_size, cx);
+                }
                 input.drain_recent_utf8_edit_deltas();
                 input.set_caret(0, cx);
             });

@@ -8,6 +8,7 @@ mod conflict_blame;
 mod conflict_panels;
 mod fixture;
 mod line_keys;
+mod long_conflicts;
 mod marker_handoff;
 mod next_file_advance;
 mod save_receipts;
@@ -1767,6 +1768,28 @@ fn the_save_shortcut_stages_only_a_finished_merge(cx: &mut gpui::TestAppContext)
     });
     assert_eq!(on_disk(), texts[1]);
     assert!(git_output(dir.path(), &["ls-files", "--unmerged"]).is_empty());
+    store.dispatch(Msg::CloseRepo { repo_id: REPO });
+    crate::view::test_support::drain_store_worker(&view, cx);
+}
+
+/// No line of the file can be taken for one of the markers around a conflict.
+#[gpui::test]
+fn a_conflict_is_saved_with_markers_that_no_line_looks_like(cx: &mut gpui::TestAppContext) {
+    let texts = ["base", "ours", "theirs"].map(|name| format!("Title\n=======\n{name}\n"));
+    let (dir, store, view, _, cx) = open_resolver_on(cx, |dir| {
+        let texts = [&texts[0][..], &texts[1], &texts[2]];
+        conflicted_merge_texts(dir, false, &["a.txt"], texts)
+    });
+    let read = wait_for_full_conflict(cx, &view, &store);
+    click(cx, "conflict_save");
+    wait_for_conflict_save(cx, &view);
+    crate::view::test_support::drain_store_worker(&view, cx);
+    let last_read = |state: &AppState| state.repos[0].conflict_state.load_request();
+    let is_read_again = last_read(&store.snapshot()) != last_read(&read);
+    assert!(!is_read_again, "its sides are the same as before");
+    let marked = "<<<<<<<< HEAD\nours\n========\ntheirs\n>>>>>>>> theirs\n";
+    let on_disk = std::fs::read_to_string(dir.path().join("a.txt")).unwrap();
+    assert_eq!(on_disk, format!("Title\n=======\n{marked}"));
     store.dispatch(Msg::CloseRepo { repo_id: REPO });
     crate::view::test_support::drain_store_worker(&view, cx);
 }

@@ -278,7 +278,7 @@ fn a_new_file_has_no_card_of_the_one_before(cx: &mut TestAppContext) {
     merging.update(|view, cx| view.toggle_base_of(1, cx));
     assert!(merging.bounds("merge_base_card").is_some());
     let (document, result) = three_changes();
-    merging.update(|view, cx| view.open(document, result, Path::new("merge.txt"), cx));
+    merging.update(|view, cx| view.open(prepared((document, result)), Path::new("merge.txt"), cx));
     assert_eq!(merging.bounds("merge_base_card"), None);
 }
 

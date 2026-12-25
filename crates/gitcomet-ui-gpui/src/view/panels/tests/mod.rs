@@ -14,7 +14,7 @@ pub(super) use std::sync::atomic::{AtomicUsize, Ordering};
 use merging::{
     MergeProgress, closing_code, merge_progress, merge_result, merge_view, merge_window,
     pick_conflict, result_input, result_text, selected_conflict, take_local, type_at_end,
-    wait_for_merge,
+    wait_for_merge, without_sides,
 };
 
 /// A new folder no other test uses. The time in a name does not make it unique:

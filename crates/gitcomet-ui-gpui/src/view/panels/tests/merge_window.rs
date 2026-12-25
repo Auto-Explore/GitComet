@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::view::merge_files::{MergeFileState, MergeFiles, test_support};
+use crate::view::panes::diff::input::DiffPaneInput;
 use crate::view::panes::diff::merge::MergeLayout;
 use crate::{CallerGone, CallerPresence, MergeCaller, MergeOutcome, MergeRequest, caller_presence};
 use std::sync::Mutex;
@@ -209,6 +210,33 @@ impl<'a> MergeRun<'a> {
     fn stage(&mut self, file: &str) {
         crate::test_support::git(self.directory.path(), &["add", file]);
     }
+}
+
+/// The conflicts of a long file are there before its sides are.
+#[gpui::test]
+fn a_decision_made_before_the_sides_are_loaded_stays(cx: &mut gpui::TestAppContext) {
+    let (mut run, _presence) = MergeRun::start(cx, &["a.txt"]);
+    run.shows("a.txt");
+    let renderer = crate::view::test_support::diff_renderer(run.cx, &run.view);
+    let is_modified = |app: &gpui::App| renderer.read(app).conflict_resolved_output_is_modified();
+    run.wait("the sides", |_, app| renderer.read(app).merge_has_base(app));
+    let loaded = run.store.snapshot();
+    let show = |run: &mut MergeRun, state: Arc<AppState>| {
+        let input = DiffPaneInput::selected(state);
+        run.cx.update(|_, app| {
+            renderer.update(app, |pane, cx| {
+                pane.apply_input(input, cx);
+                pane.merge_has_base(cx)
+            })
+        })
+    };
+    assert!(!show(&mut run, without_sides(&loaded)));
+    take_local(run.cx, &run.view);
+    assert!(show(&mut run, loaded));
+    assert_eq!(merge_result(run.cx, &run.view), "ours\n");
+    assert!(run.cx.update(|_, app| is_modified(app)));
+    run.click("conflict_save_close");
+    run.wait_for_answers(&[("a.txt", 0)]);
 }
 
 #[gpui::test]

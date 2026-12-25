@@ -1,3 +1,4 @@
+use super::conflict_actions::Preparation;
 use super::helpers::checked_out_conflict_side;
 use super::merge::MergeVersion;
 use super::{DiffCommand, DiffRenderer};
@@ -33,6 +34,8 @@ pub(super) struct ConflictEditSession {
     pub(super) modified: bool,
     /// Unsaved work is on screen again, and the store has yet to read its file.
     pub(super) rejoining: bool,
+    /// A long merge that is made ready to be shown.
+    pub(super) preparation: Option<Preparation>,
     /// The merge window is done with this file, so nothing of it is kept.
     done: bool,
     /// Format supplied by this conflict's session, before any pending conversion.

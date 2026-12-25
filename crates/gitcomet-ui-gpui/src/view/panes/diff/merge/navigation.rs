@@ -86,9 +86,14 @@ impl MergeView {
         else {
             return;
         };
+        self.put_caret_at(range.start, cx);
+    }
+
+    /// Put the caret of the result to a byte of it.
+    pub(super) fn put_caret_at(&mut self, offset: usize, cx: &mut Context<Self>) {
         let input = self.input(Pane::Result).clone();
         self.caret = input.update(cx, |input, cx| {
-            input.set_caret(range.start, cx);
+            input.set_caret(offset, cx);
             // Beside its card, when it has one.
             input.cursor_offset()
         });

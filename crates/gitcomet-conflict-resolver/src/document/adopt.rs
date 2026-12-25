@@ -7,8 +7,8 @@
 //! what somebody did.
 
 use super::{
-    ChangeDecision, ChangeRecord, MergeChange, MergeDocument, MergeInput, MergeSide, MergeState,
-    overlap, resize_last_piece,
+    ChangeDecision, ChangeRecord, MarkedConflicts, MergeChange, MergeDocument, MergeInput,
+    MergeSide, MergeState, overlap, resize_last_piece,
 };
 use gitcomet_core::conflict_session::{
     ParsedConflictBlockRanges, ParsedConflictSegmentRanges, parse_conflict_marker_ranges,
@@ -197,7 +197,7 @@ impl MergeDocument {
     /// `fresh` is the text the document starts with. Conflicts the file still
     /// marks are undecided, and a change whose text is that of a side is
     /// decided for that side. Whatever else is in the file stays as it is.
-    pub fn adopt(&self, fresh: &str, text: &str) -> (Self, String) {
+    pub fn adopt(&self, fresh: &str, text: &str) -> (Self, String, MarkedConflicts) {
         let segments = parse_conflict_marker_ranges(text);
         let marked_anchors: Vec<_> = segments
             .iter()
@@ -226,10 +226,13 @@ impl MergeDocument {
             existing.lines.iter().copied(),
         ));
         let marked = self.marked_changes(&existing, &fresh_text, &map);
+        let groups = marked.iter();
+        let conflicts =
+            MarkedConflicts::new(groups.map(|group| (group.marked.clone(), group.changes.clone())));
         let is_exact =
             marked.len() == existing.marked.len() && marked.iter().all(|group| group.is_exact);
         if !is_exact && self.is_untouched(&existing) {
-            return (self.clone(), fresh.to_string());
+            return (self.clone(), fresh.to_string(), conflicts);
         }
         let mut marked = marked.into_iter().peekable();
 
@@ -279,7 +282,7 @@ impl MergeDocument {
             ..self.state.clone()
         };
         let inputs = Arc::clone(&self.inputs);
-        (Self { inputs, state }, text)
+        (Self { inputs, state }, text, conflicts)
     }
 
     fn result_start(&self, index: usize) -> usize {

@@ -229,7 +229,8 @@ impl MergeView {
             .then(|| self.anchor_at(pane, Place::Change(change), top))
     }
 
-    fn anchor_at(&self, pane: Pane, place: Place, start: Pixels) -> Anchor {
+    /// A place that starts there in a pane, as it is with the last frame.
+    pub(super) fn anchor_at(&self, pane: Pane, place: Place, start: Pixels) -> Anchor {
         Anchor {
             pane,
             place,

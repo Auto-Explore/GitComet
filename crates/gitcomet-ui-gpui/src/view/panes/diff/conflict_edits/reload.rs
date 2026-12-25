@@ -30,6 +30,12 @@ impl Reload {
 }
 
 impl DiffRenderer {
+    /// Whether somebody gave up the merge on screen, and the store reads its
+    /// file for that. Nothing else takes the place of the merge until then.
+    pub(in crate::view::panes::diff) fn is_reloading_resolution(&self) -> bool {
+        self.conflict_edits.reload.is_some()
+    }
+
     pub(in crate::view) fn can_reload_resolution(&self) -> bool {
         self.merge_files.is_none()
             && !self.conflict_save_pending()

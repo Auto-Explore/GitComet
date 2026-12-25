@@ -212,7 +212,7 @@ fn the_marks_are_those_of_the_file_that_is_open(cx: &mut TestAppContext) {
         _ => None,
     });
     let (document, result) = merge(Some(&base), &local, &base);
-    merging.update(|view, cx| view.open(document, result, Path::new("merge.txt"), cx));
+    merging.update(|view, cx| view.open(prepared((document, result)), Path::new("merge.txt"), cx));
     assert_eq!(merging.marked(), [0]);
 }
 

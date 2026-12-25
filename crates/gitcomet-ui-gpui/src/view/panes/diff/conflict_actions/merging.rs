@@ -8,25 +8,27 @@ use super::super::merge::{
 };
 use super::ConflictStageSafetyCheck;
 use super::comparing::Comparison;
+use super::preparing::{ReadyMerge, TextToSave};
 use super::searching::MergeSearch;
 use crate::kit::TextInput;
 use crate::theme::AppTheme;
 use crate::view::PopoverKind;
-use crate::view::conflict_resolver::document::{
-    MarkerStyle, MergeAction, MergeDocument, MergeSide,
-};
+use crate::view::conflict_resolver::document::{MergeAction, MergeDocument, MergeSide};
 use crate::view::merge_files::MergeFiles;
 use crate::view::preferences::patch::MergeSetting;
 use gitcomet_core::conflict_session::ConflictSession;
-use gitcomet_state::model::{ConflictFile, Loadable};
+use gitcomet_state::model::Loadable;
 use gpui::context::AppContextEntity as _;
 use gpui::{App, Context, Entity, FocusHandle, SharedString, Subscription, Window};
+use std::path::Path;
 use std::sync::Arc;
 
 /// A merge on screen, or one that waits in a draft until its file is opened
 /// again.
 pub(in crate::view) struct ShownMerge {
     pub(super) view: Entity<MergeView>,
+    /// The versions that it was made of. The store may have others by now.
+    pub(super) session: Option<Arc<ConflictSession>>,
     pub(super) search: MergeSearch,
     /// Two of its versions, on screen instead.
     pub(super) comparison: Option<Comparison>,
@@ -39,6 +41,7 @@ impl ShownMerge {
         let events = cx.subscribe(&view, DiffRenderer::merge_event);
         Self {
             view,
+            session: None,
             search: MergeSearch::default(),
             comparison: None,
             _events: events,
@@ -53,6 +56,13 @@ impl ShownMerge {
 
     pub(in crate::view::panes::diff) fn version(&self, cx: &App) -> MergeVersion {
         self.view.read(cx).version(cx)
+    }
+
+    /// What it was planned from. `None` when it only has the conflicts that its
+    /// file marks, and what the markers say of the sides.
+    pub(super) fn planned_session(&self) -> Option<&Arc<ConflictSession>> {
+        let session = self.session.as_ref();
+        session.filter(|session| session.merge_plan.is_some())
     }
 }
 
@@ -82,47 +92,23 @@ impl DiffRenderer {
         self.merge.as_ref().map(|merge| merge.version(cx))
     }
 
-    /// What the store knows about the open conflict.
-    pub(in crate::view) fn conflict_session(&self) -> Option<&Arc<ConflictSession>> {
-        let path = self.conflict_resolver.path.as_ref()?;
-        let session = self.active_repo()?.conflict_state.conflict_session.as_ref();
-        session.filter(|session| session.path == *path)
-    }
-
-    /// Show the merge of a text conflict. Unsaved work on the same file goes
-    /// along into the new one.
-    pub(super) fn show_merge(
-        &mut self,
-        session: Option<&ConflictSession>,
-        file: &ConflictFile,
-        is_same_conflict: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let current = session.and_then(|session| session.current.as_ref());
-        let on_disk = current
-            .and_then(|current| current.as_shared_text().cloned())
-            .or_else(|| file.current.clone());
-        if let Some(style) = on_disk.as_deref().and_then(MarkerStyle::of) {
-            self.conflict_resolver.marker_style = Some(style);
+    /// Show the merge of a text conflict, in the place of the one that is on
+    /// screen of the same file.
+    pub(super) fn show_merge(&mut self, ready: ReadyMerge, path: &Path, cx: &mut Context<Self>) {
+        if ready.marker_style.is_some() {
+            self.conflict_resolver.marker_style = ready.marker_style;
         }
+        let session = ready.session.as_deref();
         self.conflict_edits.source_format =
             session.and_then(|session| session.output_format.or(session.current_format));
 
-        let unsaved = (is_same_conflict && self.conflict_edits.modified)
-            .then(|| self.merge_text_for_save(cx))
-            .flatten();
-        let text = unsaved.as_deref().or(on_disk.as_deref());
-        let (document, result) = session
-            .and_then(|session| MergeDocument::from_session(session, text))
-            .unwrap_or_else(|| MergeDocument::from_markers(text.unwrap_or_default()));
-        let merge = self
-            .merge
-            .take_if(|_| is_same_conflict)
-            .unwrap_or_else(|| ShownMerge::new(self.theme, cx));
-        merge.view.update(cx, |view, cx| {
-            view.replace(document, result, &file.path, cx);
-        });
-        if unsaved.is_none() {
+        let on_screen = self.merge.take();
+        let mut merge = on_screen.unwrap_or_else(|| ShownMerge::new(self.theme, cx));
+        merge.session = ready.session;
+        merge
+            .view
+            .update(cx, |view, cx| view.replace(ready.merge, path, cx));
+        if !ready.is_unsaved {
             // The text says what the file does. What was unsaved never does,
             // since no version of this merge can be the saved one.
             self.conflict_edits.saved = Some(merge.version(cx));
@@ -312,11 +298,15 @@ impl DiffRenderer {
             let file = self.conflict_resolver.loaded_file.as_ref();
             file.and_then(|file| file.current.as_deref())
         };
-        let start = self
-            .conflict_session()
+        let from_markers = |text| {
+            let (document, result, _) = MergeDocument::from_markers(text);
+            (document, result)
+        };
+        let session = self.merge.as_ref().and_then(ShownMerge::planned_session);
+        let start = session
             .zip(document)
             .and_then(|(session, document)| document.restarted(session))
-            .or_else(|| on_disk().map(MergeDocument::from_markers));
+            .or_else(|| on_disk().map(from_markers));
         if let Some((document, result)) = start {
             view.update(cx, |view, cx| view.start_over(document, result, cx));
         }
@@ -336,19 +326,17 @@ impl DiffRenderer {
     /// The result as it goes into the file, with markers around the conflicts
     /// that are left.
     pub(in crate::view::panes::diff) fn merge_text_for_save(&self, cx: &App) -> Option<String> {
-        let view = self.merge_view()?.read(cx);
-        let mut style = self
-            .conflict_resolver
-            .marker_style
-            .clone()
-            .unwrap_or_default();
-        let is_undecided = view
-            .document()
-            .is_some_and(|document| document.open_conflict_count() > 0);
-        if is_undecided && let Some(session) = self.conflict_session() {
-            // No line of the file may read like a marker.
-            style.size = style.size.max(session.collision_free_marker_size());
-        }
-        Some(view.text_with_markers(&style, cx))
+        Some(self.text_to_save(cx)?.put_together())
+    }
+
+    /// What [`Self::merge_text_for_save`] is put together from.
+    pub(super) fn text_to_save(&self, cx: &App) -> Option<TextToSave> {
+        let merge = self.merge.as_ref()?;
+        let style = self.conflict_resolver.marker_style.clone();
+        Some(TextToSave {
+            result: merge.view.read(cx).result(cx)?,
+            style: style.unwrap_or_default(),
+            session: merge.session.clone(),
+        })
     }
 }

@@ -1,8 +1,9 @@
 //! Making a document from a merge plan or from conflict markers.
 
 use super::{
-    ChangeDecision, ChangeKind, ChangeOrigin, ChangeRecord, MergeChange, MergeDocument, MergeInput,
-    MergeInputs, MergeSide, MergeState, resize_last_piece, trailing_newline,
+    ChangeDecision, ChangeKind, ChangeOrigin, ChangeRecord, MarkedConflicts, MergeChange,
+    MergeDocument, MergeInput, MergeInputs, MergeSide, MergeState, resize_last_piece,
+    trailing_newline,
 };
 use gitcomet_core::conflict_session::{
     AutosolveRule, ConflictSession, ParsedConflictBlockRanges, ParsedConflictSegmentRanges,
@@ -261,13 +262,17 @@ impl<'a> Builder<'a> {
 }
 
 impl MergeDocument {
-    /// The document of a planned session with `text` as its result, and that
-    /// text as the result shows it. `text` is what the file says now, or what
-    /// an earlier document of it said. `None` when the session has no plan.
+    /// The document of a planned session with `text` as its result, that text as
+    /// the result shows it, and which changes the conflicts are that it marks.
+    /// `text` is what the file says now, or what an earlier document of it said.
+    /// `None` when the session has no plan.
     ///
     /// The result has the line endings of `text`: Git stores LF in the stages
     /// of a file that it checks out with CRLF.
-    pub fn from_session(session: &ConflictSession, text: Option<&str>) -> Option<(Self, String)> {
+    pub fn from_session(
+        session: &ConflictSession,
+        text: Option<&str>,
+    ) -> Option<(Self, String, MarkedConflicts)> {
         let line_ending = text
             .and_then(|text| LineEndingStats::from_bytes(text.as_bytes()).uniform())
             .filter(|ending| *ending != LineEnding::Cr)
@@ -276,7 +281,7 @@ impl MergeDocument {
         let (document, fresh) = Self::from_plan(plan, line_ending.unwrap_or(plan.line_ending));
         Some(match text {
             Some(text) => document.adopt(&fresh, text),
-            None => (document, fresh),
+            None => (document, fresh, MarkedConflicts::default()),
         })
     }
 
@@ -334,7 +339,7 @@ impl MergeDocument {
     /// The document of a file with conflict markers whose inputs are not loaded
     /// yet. It only knows the marked conflicts, and what the markers say of the
     /// inputs.
-    pub fn from_markers(text: &str) -> (Self, String) {
+    pub fn from_markers(text: &str) -> (Self, String, MarkedConflicts) {
         use ParsedConflictSegmentRanges as Segment;
 
         let segments = parse_conflict_marker_ranges(text);
@@ -379,7 +384,9 @@ impl MergeDocument {
         }
         let (state, text) = builder.finish_from_inputs();
         let inputs = Arc::new(inputs);
-        (Self { inputs, state }, text)
+        let document = Self { inputs, state };
+        let marked = MarkedConflicts::all_of(&document);
+        (document, text, marked)
     }
 }
 

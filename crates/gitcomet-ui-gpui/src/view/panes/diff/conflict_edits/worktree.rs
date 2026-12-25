@@ -348,6 +348,10 @@ impl DiffRenderer {
         receipt: Receipt,
         cx: &mut Context<Self>,
     ) {
+        let is_staged = matches!(
+            receipt,
+            Receipt::Confirmed(WorktreeSaveOutcome::WrittenAndStaged)
+        );
         let (written, warning) = match receipt {
             Receipt::Confirmed(WorktreeSaveOutcome::WriteFailed) => (
                 false,
@@ -399,6 +403,9 @@ impl DiffRenderer {
             self.diff_surface_memo.get_mut().take();
             if !self.holds_resolver_output() {
                 self.sync_conflict_resolver(cx);
+            }
+            if written && !is_staged {
+                self.request_sides_after_save();
             }
         } else if let Some(index) = self
             .conflict_edits

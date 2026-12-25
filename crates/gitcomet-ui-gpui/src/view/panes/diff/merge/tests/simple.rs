@@ -95,7 +95,7 @@ fn another_merge_has_its_own_simple_conflicts(cx: &mut TestAppContext) {
     merging.draw();
     assert_eq!(words(&mut merging), 2);
     let (document, result) = merge(Some("a\n"), "b\n", "c\n");
-    merging.update(|view, cx| view.open(document, result, Path::new("merge.txt"), cx));
+    merging.update(|view, cx| view.open(prepared((document, result)), Path::new("merge.txt"), cx));
     merging.draw();
     assert_eq!(words(&mut merging), 0);
 }

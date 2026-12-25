@@ -298,6 +298,12 @@ fn the_text_looks_the_same_in_every_editor(cx: &mut TestAppContext) {
     assert!(all_look(&mut merging, (3, true, true)));
     merging.show_as(|display| display.reveal_whitespace = false);
     assert!(all_look(&mut merging, (3, false, true)));
+
+    // The texts of another merge were read with the tabs that were set then.
+    let (document, result) = merge(Some("base\n"), "local\n", "remote\n");
+    let read_before = PreparedMerge::new(document, &result, None, 4);
+    merging.update(|view, cx| view.open(read_before, Path::new("other.txt"), cx));
+    assert!(all_look(&mut merging, (3, false, true)));
     merging.show_as(|display| display.word_wrap = false);
     assert!(all_look(&mut merging, (3, false, false)));
 }

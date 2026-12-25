@@ -130,6 +130,21 @@ pub(in crate::view::panels::tests) fn take_local(
     draw_and_drain_test_window(cx);
 }
 
+/// What the store has of the open conflict before it read the sides: only the
+/// file on disk.
+pub(in crate::view::panels::tests) fn without_sides(state: &AppState) -> Arc<AppState> {
+    let mut state = state.clone();
+    let conflict = &mut state.repos[0].conflict_state;
+    let Loadable::Ready(Some(file)) = &mut conflict.conflict_file else {
+        panic!("the file is loaded")
+    };
+    (file.base, file.ours, file.theirs) = (None, None, None);
+    (file.base_bytes, file.ours_bytes, file.theirs_bytes) = (None, None, None);
+    conflict.conflict_session = None;
+    conflict.conflict_rev += 1;
+    Arc::new(state)
+}
+
 /// The files of a merge window that is open for `path`. `exit_code` gets what
 /// the process that asked for it exits with.
 pub(in crate::view::panels::tests) fn merge_window(

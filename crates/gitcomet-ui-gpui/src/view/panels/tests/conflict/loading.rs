@@ -32,6 +32,59 @@ fn a_decision_made_before_the_sides_are_loaded_stays(cx: &mut TestAppContext) {
     assert!(opened.is_modified());
 }
 
+/// Whoever reads on meanwhile stays there, if it is the same text.
+#[gpui::test]
+fn the_caret_stays_when_the_sides_are_loaded(cx: &mut TestAppContext) {
+    let lines = [("base", "local", "remote"), ("same", "same", "same")];
+    let read = Conflicted::from_lines("a.txt", lines);
+    let mut changed = read.clone();
+    changed.on_disk = read.on_disk.replace("same", "somebody else");
+    for (file, expected) in [
+        (&read, "base\nsame\ntyped"),
+        (&changed, "typedbase\nsomebody else\n"),
+    ] {
+        let mut opened = Opened::showing(cx, &read.path, |repo| read.load_file_into(repo));
+        opened.focus_result();
+        opened.keys("ctrl-end");
+        opened.load(|repo| file.load_into(repo));
+        opened.cx.simulate_input("typed");
+        opened.draw();
+        assert_eq!(opened.result(), expected);
+    }
+}
+
+/// Git marks conflicts that are close together as one. That says nothing about
+/// a merge that has both of them already.
+#[gpui::test]
+fn the_selected_conflict_stays_when_the_sides_change(cx: &mut TestAppContext) {
+    let names = ["one", "two", "three"].map(|name| {
+        let version = |side| format!("{side} {name}");
+        [version("base"), version("local"), version("remote")]
+    });
+    let [one, two, three] = names
+        .each_ref()
+        .map(|[base, local, remote]| (&base[..], &local[..], &remote[..]));
+    let same = ("same", "same", "same");
+    let mut file = Conflicted::from_lines("a.txt", [one, same, two, same, three]);
+    let markers = |local: &str, remote: &str| {
+        format!("<<<<<<< HEAD\n{local}\n=======\n{remote}\n>>>>>>> theirs\n")
+    };
+    file.on_disk = [
+        markers("local one\nsame\nlocal two", "remote one\nsame\nremote two"),
+        "same\n".into(),
+        markers("local three", "remote three"),
+    ]
+    .concat();
+    let mut opened = Opened::new(cx, &file);
+    opened.focus_result();
+    opened.keys("f3");
+    assert_eq!(opened.progress().selected, Some(1));
+    file.base = file.base.replace("base", "older");
+    opened.load(|repo| file.load_into(repo));
+    let progress = opened.progress();
+    assert_eq!((progress.open, progress.selected), (vec![0, 1, 2], Some(1)));
+}
+
 #[gpui::test]
 fn unsaved_work_moves_along_to_other_sides(cx: &mut TestAppContext) {
     let mut file = Conflicted::twice("a.txt");
@@ -189,6 +242,11 @@ fn a_conflict_of_an_unknown_kind_is_merged_as_text(cx: &mut TestAppContext) {
         repo.conflict_state.conflict_file_load_mode = ConflictFileLoadMode::Full;
     });
     assert_eq!(opened.progress().open, [0, 1]);
+    opened.resize(2000.0);
+    assert!(
+        !opened.is_shown("merge_conflicts_only"),
+        "nothing here is too long"
+    );
     opened.pick(0, MergeAction::TakeOnly(REMOTE));
     assert_eq!(opened.progress().result, "remote one\nmiddle\n");
     assert!(opened.cx.debug_bounds("conflict_save").is_some());

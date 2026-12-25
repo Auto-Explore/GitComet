@@ -294,13 +294,18 @@ fn another_merge_has_no_marks(cx: &mut TestAppContext) {
     merging.select(Pane::Local, 1..2);
     merging.align();
     let (document, result) = merge(Some("a\n"), "b\n", "c\n");
-    merging.update(|view, cx| view.open(document, result, Path::new("merge.txt"), cx));
+    merging.update(|view, cx| view.open(prepared((document, result)), Path::new("merge.txt"), cx));
     assert_eq!(merging.hint(), None);
 
     // Starting over takes back what was aligned as well.
     let (document, result) = merge(Some(BASE), OURS, THEIRS);
-    merging
-        .update(|view, cx| view.open(document.clone(), result.clone(), Path::new("merge.txt"), cx));
+    merging.update(|view, cx| {
+        view.open(
+            prepared((document.clone(), result.clone())),
+            Path::new("merge.txt"),
+            cx,
+        )
+    });
     merging.align_lines((Pane::Local, 1..2), (Pane::Remote, 2..4));
     assert!(merging.read(|view, _| view.has_alignments()));
     merging.select(Pane::Local, 1..2);

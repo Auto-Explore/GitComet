@@ -9,6 +9,7 @@ mod aligning;
 mod deciding;
 mod folding;
 mod inputs;
+mod marked;
 mod opening;
 mod random;
 mod regrouping;
@@ -167,6 +168,12 @@ impl Editing {
         assert!(open.iter().all(|index| needed.contains(index)));
         open.retain(|&index| document.result_range(index).unwrap().is_empty());
         assert!(open.into_iter().eq(document.open_conflicts_without_text()));
+    }
+}
+
+impl From<(MergeDocument, String, MarkedConflicts)> for Editing {
+    fn from((document, fresh, _): (MergeDocument, String, MarkedConflicts)) -> Self {
+        Self::from((document, fresh))
     }
 }
 

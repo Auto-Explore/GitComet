@@ -767,14 +767,63 @@ fn maintaining_the_content_width_cache_does_not_flatten_the_document(
 fn another_text_does_not_flatten_the_document(cx: &mut gpui::TestAppContext) {
     let (input, cx) = cx.add_window_view(|_, cx| TextInput::new(Default::default(), cx));
     let text = "a line with some content\n".repeat(500);
+    let prepared = PreparedText::new(&(text.clone() + "more"), 4);
     cx.update(|_window, app| {
         input.update(app, |input, cx| {
             input.set_text(&text, cx);
             let before = input.text_snapshot();
             input.set_text(text.clone() + "the end", cx);
-            for text in [before, input.text_snapshot()] {
+            let between = input.text_snapshot();
+            input.set_prepared_text(prepared, cx);
+            let after = input.text_snapshot();
+            for text in [before, between, after] {
                 assert!(!text.is_materialized());
                 assert!(!text.is_line_index_built());
+            }
+        });
+    });
+}
+
+/// The editor looks the same whether it read the text itself or not.
+#[gpui::test]
+fn a_text_that_was_read_already_is_shown_like_any_other(cx: &mut gpui::TestAppContext) {
+    let options = TextInputOptions {
+        multiline: true,
+        ..Default::default()
+    };
+    let (input, cx) = cx.add_window_view(|_, cx| TextInput::new(options, cx));
+    cx.update(|window, app| {
+        input.update(app, |input, cx| {
+            input.set_content_width_layout(true);
+            input.set_text("one\ntwo", cx);
+            input.replace_utf8_range(0..3, "1", cx);
+            input.select_all_text(window, cx);
+            let text = "1\ntwo\n\tthree";
+            input.set_prepared_text(PreparedText::new(text, 8), cx);
+            assert_eq!(input.text(), text);
+            assert_eq!(input.selection.range, text.len()..text.len());
+            assert!(input.selection.undo_stack.is_empty());
+
+            // The same text again is no change, but its tabs can be others.
+            input.replace_utf8_range(0..1, "one", cx);
+            for tab_size in [8, 4] {
+                let edited = input.text_snapshot();
+                let shapes = input.layout.shape_style_epoch;
+                let has_other_tabs = input.tab_size() != tab_size;
+                input.set_prepared_text(PreparedText::new(&edited, tab_size), cx);
+                assert!(input.text_snapshot() == edited);
+                assert!(!input.selection.undo_stack.is_empty());
+                assert_eq!(input.tab_size(), tab_size);
+                let is_shaped_again = input.layout.shape_style_epoch != shapes;
+                assert_eq!(is_shaped_again, has_other_tabs);
+                let units = |input: &TextInput| {
+                    let cache = input.content_width_cache.as_ref().unwrap();
+                    (cache.line_units.clone(), cache.unit_counts.clone())
+                };
+                let taken = units(input);
+                assert_eq!(taken.0, [4, 4, tab_size + 5]);
+                input.rebuild_content_width_cache();
+                assert_eq!(taken, units(input));
             }
         });
     });

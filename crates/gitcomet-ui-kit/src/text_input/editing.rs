@@ -199,20 +199,51 @@ impl TextInput {
         self.update_text(text.into(), false, cx);
     }
 
+    /// [`Self::set_text`] and [`Self::set_tab_size`] with a text that was read
+    /// already.
+    pub fn set_prepared_text(&mut self, text: PreparedText, cx: &mut Context<Self>) {
+        let PreparedText {
+            content,
+            widths,
+            tab_size,
+        } = text;
+        if self.tab_size != tab_size {
+            self.tab_size = tab_size;
+            self.bump_shape_style_epoch();
+            cx.notify();
+        }
+        if let Some(cache) = &mut self.content_width_cache {
+            *cache = widths;
+        }
+        let edit = edit_delta_between_snapshots(&self.content.snapshot(), &content.snapshot());
+        if let Some(edit) = edit {
+            self.take_content(content, edit, false, cx);
+        }
+    }
+
     fn update_text(&mut self, text: SharedString, preserve_append: bool, cx: &mut Context<Self>) {
-        // Computed before the overwrite so highlights already on screen can ride
-        // along. The texts are compared chunk by chunk: both may be long, and
-        // nothing needs the old one in a single piece.
-        let edit = edit_delta(&self.content.snapshot().rope(), text.as_ref());
-        let Some((replaced, inserted)) = edit else {
-            return;
-        };
+        // The texts are compared chunk by chunk: both may be long, and nothing
+        // needs the old one in a single piece.
+        if let Some(edit) = edit_delta(&self.content.snapshot().rope(), text.as_ref()) {
+            self.take_content(TextModel::from(text.as_ref()), edit, preserve_append, cx);
+            self.rebuild_content_width_cache_if_present();
+        }
+    }
+
+    /// Show another text. Highlights already on screen can ride along with the
+    /// edit that makes it of the one so far.
+    fn take_content(
+        &mut self,
+        content: TextModel,
+        (replaced, inserted): EditDelta,
+        preserve_append: bool,
+        cx: &mut Context<Self>,
+    ) {
         let preserve_selection = preserve_append && replaced.start == self.content.len();
         self.probe_action = 0;
-        self.content.set_text(text.as_ref());
+        self.content = content;
         self.emit_content_changed(cx);
         self.protected_ranges = Arc::from([]);
-        self.rebuild_content_width_cache_if_present();
         if !preserve_selection {
             self.selection.range = self.content.len()..self.content.len();
             self.selection.reversed = false;

@@ -5,11 +5,14 @@ mod blaming;
 mod comparing;
 mod fingerprint;
 mod merging;
+mod preparing;
 mod searching;
 mod sync;
 
 pub(in crate::view) use comparing::{COMPARED_VERSIONS, ComparedMerge, ComparedVersions};
 pub(super) use merging::ShownMerge;
+pub(in crate::view) use preparing::MissingSides;
+pub(super) use preparing::Preparation;
 
 /// What keeps the merge on screen from being staged.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

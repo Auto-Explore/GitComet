@@ -26,10 +26,10 @@ impl DiffRenderer {
     /// file with the markers says instead, and the pane of an extension only
     /// asks for the blame of its own file.
     fn blamed_conflict(&self) -> Option<(&ConflictSession, &ConflictBlame)> {
-        let session = self.conflict_session()?;
-        let has_sides = self.merge_view().is_some() && session.merge_plan.is_some();
-        let blame = &self.active_repo()?.conflict_state.blame;
-        (has_sides && self.hosted_decor.is_none()).then_some((session, blame))
+        let session = self.merge.as_ref()?.planned_session()?;
+        let conflict = &self.active_repo()?.conflict_state;
+        let is_open = conflict.conflict_file_path.as_ref() == Some(&session.path);
+        (is_open && self.hosted_decor.is_none()).then_some((session, &conflict.blame))
     }
 
     /// Whether the merge on screen says who wrote the lines of its sides.

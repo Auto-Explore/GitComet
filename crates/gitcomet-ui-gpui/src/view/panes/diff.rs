@@ -39,7 +39,7 @@ pub(in crate::view) mod submodule_summary;
 mod surface;
 mod text_format;
 pub(in crate::view) use conflict_actions::{
-    COMPARED_VERSIONS, ComparedMerge, ComparedVersions, ConflictStageSafetyCheck,
+    COMPARED_VERSIONS, ComparedMerge, ComparedVersions, ConflictStageSafetyCheck, MissingSides,
 };
 pub(in crate::view) use file_place::{DiffViewport, FileList};
 pub(in crate::view) use text_format::TextEncodingMenuState;
