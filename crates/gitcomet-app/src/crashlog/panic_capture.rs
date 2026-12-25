@@ -79,6 +79,9 @@ fn record(info: &PanicHookInfo<'_>, escaped: Option<ContainedPanic>) {
             "Earlier panic observed on the same thread\n{}",
             earlier.message
         );
+        if let Some(location) = earlier.location {
+            let _ = writeln!(text, "{}#L{}", location.file, location.line);
+        }
     }
     let _ = write!(text, "{}", Backtrace::force_capture());
     let _ = gitcomet_core::fs_utils::write_private_file(
