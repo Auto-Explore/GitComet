@@ -104,8 +104,8 @@ pub fn install(cx: &mut App) {
         return;
     }
     crate::globals::set(cx, Installed);
-    cx.on_action(|_: &FocusNext, cx| move_focus_in_active_window(Direction::Next, cx));
-    cx.on_action(|_: &FocusPrevious, cx| move_focus_in_active_window(Direction::Previous, cx));
+    cx.on_action(|_: &FocusNext, cx| move_focus_in_dispatching_window(Direction::Next, cx));
+    cx.on_action(|_: &FocusPrevious, cx| move_focus_in_dispatching_window(Direction::Previous, cx));
     crate::window_focus::observe_tab_navigation(cx).detach();
     crate::window_focus::observe_key_presses(cx).detach();
 }
@@ -180,8 +180,8 @@ fn enter_shown_modal(direction: Direction, window: &mut Window, cx: &mut App) ->
 
 /// App-level actions see no window, and the one dispatching is borrowed
 /// until they return, so the move waits for it.
-fn move_focus_in_active_window(direction: Direction, cx: &mut App) {
-    let Some(window) = cx.active_window() else {
+fn move_focus_in_dispatching_window(direction: Direction, cx: &mut App) {
+    let Some(window) = crate::current_window::dispatching(cx) else {
         cx.propagate();
         return;
     };

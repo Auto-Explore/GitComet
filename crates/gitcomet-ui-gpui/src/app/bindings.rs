@@ -1,6 +1,7 @@
 //! App-wide actions and key bindings.
 
 use super::*;
+use crate::kit::current_window;
 
 pub(crate) fn toggle_active_window_fullscreen(cx: &mut App) {
     if let Some(window) = cx.active_window() {
@@ -18,7 +19,7 @@ pub(super) fn install_app_actions(cx: &mut App, backend: Arc<dyn GitBackend>) {
 
     cx.on_action(
         |action: &crate::view::command_shortcuts::RunBuiltinCommand, cx| {
-            let Some(origin) = cx.active_window() else {
+            let Some(origin) = current_window::dispatching(cx) else {
                 return;
             };
             let Some(owner) = shortcut_owner(origin, cx) else {
@@ -159,8 +160,8 @@ pub(super) fn install_app_actions(cx: &mut App, backend: Arc<dyn GitBackend>) {
     cx.on_action(|_: &IncreaseUiScale, cx| step_window_ui_scale(cx, ui_scale::step_up));
     cx.on_action(|_: &DecreaseUiScale, cx| step_window_ui_scale(cx, ui_scale::step_down));
     cx.on_action(|_: &ResetUiScale, cx| {
-        if let Some(window_id) = zoom_target_window(cx) {
-            cx.defer(move |cx| set_window_ui_scale_percent(cx, window_id, None));
+        if let Some(window) = current_window::dispatching(cx) {
+            cx.defer(move |cx| set_window_ui_scale_percent(cx, window.window_id(), None));
         }
     });
     cx.on_window_closed(ui_scale::forget_window).detach();
@@ -173,9 +174,10 @@ pub(super) fn install_app_actions(cx: &mut App, backend: Arc<dyn GitBackend>) {
 }
 
 fn step_window_ui_scale(cx: &mut App, step: fn(u32) -> u32) {
-    let Some(window_id) = zoom_target_window(cx) else {
+    let Some(window) = current_window::dispatching(cx) else {
         return;
     };
+    let window_id = window.window_id();
     cx.defer(move |cx| {
         let next = step(ui_scale::percent_for_window(cx, window_id));
         set_window_ui_scale_percent(cx, window_id, Some(next));
@@ -222,7 +224,7 @@ fn defer_global_diff_navigation(
     navigate: impl FnOnce(&mut GitCometView, gpui::AnyWindowHandle, &mut gpui::Context<GitCometView>)
     + 'static,
 ) {
-    let Some(origin) = cx.active_window() else {
+    let Some(origin) = current_window::dispatching(cx) else {
         return;
     };
     let Some(owner) = shortcut_owner(origin, cx) else {

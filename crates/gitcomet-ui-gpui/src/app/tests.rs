@@ -1648,7 +1648,9 @@ fn pending_new_window_opens_allow_the_same_repository(cx: &mut gpui::TestAppCont
                 },
             );
         }
-
+    });
+    cx.run_until_parked();
+    cx.update(|app| {
         assert_eq!(
             app.windows().len(),
             2,
@@ -4308,7 +4310,7 @@ fn zooming_a_plain_window_redraws_it(cx: &mut gpui::TestAppContext) {
     let before = renders.get();
 
     cx.update(|app| set_window_ui_scale_percent(app, window.window_id(), Some(150)));
-    cx.run_until_parked();
+    gitcomet_ui_kit::test_support::draw_changed_windows(cx);
 
     window
         .update(cx, |_, window, _| {

@@ -1140,12 +1140,6 @@ pub(crate) fn set_window_ui_scale_percent(cx: &mut App, window_id: WindowId, per
     }
 }
 
-/// The window a zoom shortcut acts on: the focused one, which is also the one
-/// that dispatches it, unless the macOS menu bar does.
-pub(crate) fn zoom_target_window(cx: &App) -> Option<WindowId> {
-    cx.active_window().map(|window| window.window_id())
-}
-
 #[cfg(target_os = "macos")]
 pub(crate) fn ensure_graphics_device_available(context: &'static str) -> Result<(), UiLaunchError> {
     if metal::Device::all().is_empty() {

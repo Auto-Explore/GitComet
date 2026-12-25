@@ -6,7 +6,8 @@
 //! the key interceptor as input arrives.
 
 use gpui::{
-    App, DispatchPhase, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollEvent, Window, WindowId,
+    AnyWindowHandle, App, DispatchPhase, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollEvent,
+    Window, WindowId,
 };
 
 struct CurrentWindow(WindowId);
@@ -40,4 +41,15 @@ pub(crate) fn follow_pointer(window: &mut Window) {
 /// The window that last started to draw or to handle input.
 pub fn id(cx: &App) -> Option<WindowId> {
     cx.try_global::<CurrentWindow>().map(|current| current.0)
+}
+
+/// The window an app-wide action came from, else the focused one. Only for the
+/// action's own handler, which gpui does not tell: another window can be focused.
+pub fn dispatching(cx: &mut App) -> Option<AnyWindowHandle> {
+    // GPUI lends a window out while it handles an action, and refuses to update
+    // one that is lent out.
+    cx.windows()
+        .into_iter()
+        .find(|window| window.update(cx, |_, _, _| ()).is_err())
+        .or_else(|| cx.active_window())
 }
