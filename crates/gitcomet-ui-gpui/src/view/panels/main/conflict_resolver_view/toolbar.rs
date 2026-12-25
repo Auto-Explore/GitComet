@@ -466,40 +466,6 @@ impl DiffRenderer {
             },
         ))
     }
-
-    /// The header of a conflict that is not about text: how much is decided.
-    /// The choices themselves are in the pane.
-    pub(in crate::view::panels::main) fn conflict_toolbar_simple_controls(
-        &self,
-        controls: gpui::Div,
-        theme: AppTheme,
-    ) -> gpui::Div {
-        let Some(session) = self.conflict_session() else {
-            return controls;
-        };
-        let (all, resolved) = (session.total_regions(), session.solved_count());
-        if all == 0 {
-            return controls;
-        }
-        let unresolved = all.saturating_sub(resolved);
-        let count = |color, label: String| {
-            div()
-                .text_size(theme.ui_text(12.0))
-                .text_color(color)
-                .child(label)
-        };
-        let color = if unresolved == 0 {
-            theme.colors.status.success.foreground
-        } else {
-            theme.colors.foreground.secondary
-        };
-        controls
-            .child(count(color, format!("Resolved {resolved}/{all}")))
-            .when(unresolved > 0, |controls| {
-                let danger = theme.colors.status.danger.foreground;
-                controls.child(count(danger, format!("{unresolved} unresolved")))
-            })
-    }
 }
 
 #[cfg(test)]

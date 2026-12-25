@@ -2,8 +2,7 @@
 
 use super::{MergeChange, MergeDocument, MergeInput};
 use gitcomet_core::conflict_output::{
-    ConflictMarkerLabels, ConflictOutputBlockRef, ConflictOutputChoice,
-    render_unresolved_marker_block_with_size,
+    ConflictMarkerLabels, ConflictOutputBlockRef, render_unresolved_marker_block,
 };
 use gitcomet_core::conflict_session::{ParsedConflictSegmentRanges, parse_conflict_marker_ranges};
 use gitcomet_core::merge::DEFAULT_MARKER_SIZE;
@@ -132,13 +131,11 @@ impl MergeDocument {
                 .text(MergeInput::Base)
                 .filter(|_| style.base.is_some())
                 .map(|_| self.inputs.lines_text(MergeInput::Base, &change.base));
-            out.push_str(&render_unresolved_marker_block_with_size(
+            out.push_str(&render_unresolved_marker_block(
                 ConflictOutputBlockRef {
                     base: base.as_deref(),
                     ours: &self.inputs.lines_text(MergeInput::Local, &change.local),
                     theirs: &self.inputs.lines_text(MergeInput::Remote, &change.remote),
-                    choice: ConflictOutputChoice::empty(),
-                    resolved: false,
                 },
                 ConflictMarkerLabels {
                     local: &style.local,

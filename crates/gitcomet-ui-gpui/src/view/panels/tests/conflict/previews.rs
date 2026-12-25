@@ -54,14 +54,15 @@ fn svg_conflict_preview_rasterizes_off_the_ui_thread(cx: &mut gpui::TestAppConte
                     current: Some(current_text.clone()),
                     ..gitcomet_state::model::ConflictFile::empty(file_rel.clone())
                 }));
-            repo.conflict_state.conflict_session = Some(ConflictSession::from_merged_text(
-                file_rel.clone(),
-                gitcomet_core::domain::FileConflictKind::BothModified,
-                ConflictPayload::Text(base_svg.clone()),
-                ConflictPayload::Text(ours_svg.clone()),
-                ConflictPayload::Text(theirs_svg.clone()),
-                &current_text,
-            ));
+            repo.conflict_state.conflict_session =
+                Some(ConflictSession::from_stage_inputs_with_current(
+                    file_rel.clone(),
+                    gitcomet_core::domain::FileConflictKind::BothModified,
+                    ConflictPayload::Text(base_svg.clone()),
+                    ConflictPayload::Text(ours_svg.clone()),
+                    ConflictPayload::Text(theirs_svg.clone()),
+                    Some(ConflictPayload::Text(current_text.clone())),
+                ));
 
             push_test_state(this, app_state_with_repo(repo, repo_id), cx);
         });
@@ -216,14 +217,15 @@ fn raster_conflict_preview_uses_alpha_correct_oriented_render_images(
                     current_bytes: Some(Arc::clone(&ours)),
                     ..gitcomet_state::model::ConflictFile::empty(file_rel.clone())
                 }));
-            repo.conflict_state.conflict_session = Some(ConflictSession::new_with_current(
-                file_rel.clone(),
-                gitcomet_core::domain::FileConflictKind::BothModified,
-                ConflictPayload::Binary(Arc::clone(&base)),
-                ConflictPayload::Binary(Arc::clone(&ours)),
-                ConflictPayload::Binary(Arc::clone(&theirs)),
-                ConflictPayload::Binary(Arc::clone(&ours)),
-            ));
+            repo.conflict_state.conflict_session =
+                Some(ConflictSession::from_stage_inputs_with_current(
+                    file_rel.clone(),
+                    gitcomet_core::domain::FileConflictKind::BothModified,
+                    ConflictPayload::Binary(Arc::clone(&base)),
+                    ConflictPayload::Binary(Arc::clone(&ours)),
+                    ConflictPayload::Binary(Arc::clone(&theirs)),
+                    Some(ConflictPayload::Binary(Arc::clone(&ours))),
+                ));
 
             push_test_state(this, app_state_with_repo(repo, repo_id), cx);
         });

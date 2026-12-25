@@ -1,13 +1,4 @@
-use super::{ConflictRegion, ConflictRegionResolution, ConflictRegionText};
 use std::ops::Range;
-use std::sync::Arc;
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ParsedConflictBlock {
-    pub base: Option<String>,
-    pub ours: String,
-    pub theirs: String,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ParsedConflictBlockRanges {
@@ -19,82 +10,9 @@ pub struct ParsedConflictBlockRanges {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ParsedConflictSegment {
-    Text(String),
-    Conflict(ParsedConflictBlock),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ParsedConflictSegmentRanges {
     Text(Range<usize>),
     Conflict(ParsedConflictBlockRanges),
-}
-
-/// Reconstruct the contributor files represented by a marker document.
-///
-/// Ordinary context belongs to both contributors; each conflict contributes
-/// its corresponding side. This is useful for proving that provisional marker
-/// coordinates still describe the immutable stages loaded later.
-pub fn reconstruct_conflict_marker_sides(text: &str) -> (String, String) {
-    let mut ours = String::with_capacity(text.len());
-    let mut theirs = String::with_capacity(text.len());
-    for segment in parse_conflict_marker_ranges(text) {
-        match segment {
-            ParsedConflictSegmentRanges::Text(range) => {
-                let context = text_for_range(text, &range);
-                ours.push_str(context);
-                theirs.push_str(context);
-            }
-            ParsedConflictSegmentRanges::Conflict(block) => {
-                ours.push_str(text_for_range(text, &block.ours));
-                theirs.push_str(text_for_range(text, &block.theirs));
-            }
-        }
-    }
-    (ours, theirs)
-}
-
-pub(super) fn marker_region_source_ranges(text: &str) -> Vec<super::ConflictRegionSourceRanges> {
-    let mut ours_cursor = 0usize;
-    let mut theirs_cursor = 0usize;
-    let mut base_cursor = 0usize;
-    let mut ranges = Vec::new();
-    let line_count = |fragment: &str| fragment.lines().count();
-
-    for segment in parse_conflict_marker_ranges(text) {
-        match segment {
-            ParsedConflictSegmentRanges::Text(range) => {
-                let count = line_count(text_for_range(text, &range));
-                ours_cursor = ours_cursor.saturating_add(count);
-                theirs_cursor = theirs_cursor.saturating_add(count);
-                base_cursor = base_cursor.saturating_add(count);
-            }
-            ParsedConflictSegmentRanges::Conflict(block) => {
-                let ours_count = line_count(text_for_range(text, &block.ours));
-                let theirs_count = line_count(text_for_range(text, &block.theirs));
-                let base_count = block
-                    .base
-                    .as_ref()
-                    .map(|range| line_count(text_for_range(text, range)));
-                ranges.push(super::ConflictRegionSourceRanges {
-                    base: base_count.map(|count| base_cursor..base_cursor.saturating_add(count)),
-                    ours: ours_cursor..ours_cursor.saturating_add(ours_count),
-                    theirs: theirs_cursor..theirs_cursor.saturating_add(theirs_count),
-                });
-                ours_cursor = ours_cursor.saturating_add(ours_count);
-                theirs_cursor = theirs_cursor.saturating_add(theirs_count);
-                if let Some(base_count) = base_count {
-                    base_cursor = base_cursor.saturating_add(base_count);
-                }
-            }
-        }
-    }
-    ranges
-}
-
-fn text_for_range<'a>(text: &'a str, range: &Range<usize>) -> &'a str {
-    text.get(range.clone())
-        .expect("conflict marker parser produced invalid byte range")
 }
 
 struct LineCursor<'a> {
@@ -299,10 +217,6 @@ pub fn parse_conflict_marker_ranges_bytes(text: &[u8]) -> Vec<ParsedConflictSegm
     segments
 }
 
-/// Parse merged text into alternating context text and conflict blocks.
-///
-/// Parsing is intentionally conservative. If a marker block is malformed,
-/// all consumed marker text is preserved as context and parsing continues.
 /// Whether `reader` yields a complete conflict block, following the same marker
 /// rules as [`parse_conflict_marker_ranges`] but streaming, so the answer comes
 /// as soon as the first block closes rather than after reading the whole file.
@@ -395,56 +309,25 @@ pub fn text_has_conflict_markers(text: &str) -> bool {
         .any(|segment| matches!(segment, ParsedConflictSegmentRanges::Conflict(_)))
 }
 
-pub fn parse_conflict_marker_segments(text: &str) -> Vec<ParsedConflictSegment> {
-    parse_conflict_marker_ranges(text)
-        .into_iter()
-        .map(|segment| match segment {
-            ParsedConflictSegmentRanges::Text(range) => {
-                ParsedConflictSegment::Text(text_for_range(text, &range).to_string())
-            }
-            ParsedConflictSegmentRanges::Conflict(block) => {
-                ParsedConflictSegment::Conflict(ParsedConflictBlock {
-                    base: block
-                        .base
-                        .as_ref()
-                        .map(|range| text_for_range(text, range).to_string()),
-                    ours: text_for_range(text, &block.ours).to_string(),
-                    theirs: text_for_range(text, &block.theirs).to_string(),
-                })
-            }
-        })
-        .collect()
-}
-
-/// Parse conflict marker blocks from merged text into conflict regions.
-///
-/// This is a thin wrapper over [`parse_conflict_marker_segments`] that
-/// discards context text and keeps only conflict blocks.
+/// Base, ours and theirs of every conflict in `text`.
 #[cfg(test)]
-pub(super) fn parse_conflict_regions_from_markers(text: &str) -> Vec<ConflictRegion> {
-    parse_conflict_regions_from_shared_text(Arc::<str>::from(text))
-}
-
-pub(super) fn parse_conflict_regions_from_shared_text(text: Arc<str>) -> Vec<ConflictRegion> {
-    parse_conflict_marker_ranges(text.as_ref())
-        .into_iter()
+pub(super) fn conflicts_in(text: &str) -> Vec<(Option<&str>, &str, &str)> {
+    let conflicts = parse_conflict_marker_ranges(text).into_iter();
+    conflicts
         .filter_map(|segment| match segment {
             ParsedConflictSegmentRanges::Text(_) => None,
-            ParsedConflictSegmentRanges::Conflict(block) => Some(ConflictRegion {
-                base: block
-                    .base
-                    .map(|range| ConflictRegionText::shared_slice(Arc::clone(&text), range)),
-                ours: ConflictRegionText::shared_slice(Arc::clone(&text), block.ours),
-                theirs: ConflictRegionText::shared_slice(Arc::clone(&text), block.theirs),
-                resolution: ConflictRegionResolution::Unresolved,
-            }),
+            ParsedConflictSegmentRanges::Conflict(block) => Some((
+                block.base.map(|base| &text[base]),
+                &text[block.ours],
+                &text[block.theirs],
+            )),
         })
         .collect()
 }
 
 #[cfg(test)]
 mod marker_detection_tests {
-    use super::{reader_has_conflict_markers, text_has_conflict_markers};
+    use super::{conflicts_in, reader_has_conflict_markers, text_has_conflict_markers};
 
     const BUDGET: u64 = 128 * 1024 * 1024;
 
@@ -486,41 +369,20 @@ mod marker_detection_tests {
     #[test]
     fn marker_lines_must_be_as_long_as_their_opener() {
         let text = "<<<<<<< a\nx\n========\ny\n=======\nz\n>>>>>>> b\n";
-        let segments = super::parse_conflict_marker_segments(text);
-        let [super::ParsedConflictSegment::Conflict(block)] = segments.as_slice() else {
-            panic!("expected one block: {segments:?}");
-        };
-        assert_eq!(block.ours, "x\n========\ny\n");
-        assert_eq!(block.theirs, "z\n");
+        assert_eq!(conflicts_in(text), [(None, "x\n========\ny\n", "z\n")]);
     }
 
     #[test]
     fn an_unclosed_longer_opener_does_not_hide_a_later_conflict() {
         let text = "<<<<<<<<<< decoration\ntext\n<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n";
-        let segments = super::parse_conflict_marker_segments(text);
-        assert_eq!(
-            segments,
-            vec![
-                super::ParsedConflictSegment::Text("<<<<<<<<<< decoration\ntext\n".into()),
-                super::ParsedConflictSegment::Conflict(super::ParsedConflictBlock {
-                    base: None,
-                    ours: "x\n".into(),
-                    theirs: "y\n".into(),
-                }),
-            ]
-        );
+        assert_eq!(conflicts_in(text), [(None, "x\n", "y\n")]);
     }
 
     /// `conflict-marker-size=10` in `.gitattributes`: Git writes ten.
     #[test]
     fn a_configured_marker_size_is_read_from_the_markers() {
         let text = "<<<<<<<<<< ours\na\n=======\n==========\nb\n>>>>>>>>>> theirs\n";
-        let segments = super::parse_conflict_marker_segments(text);
-        let [super::ParsedConflictSegment::Conflict(block)] = segments.as_slice() else {
-            panic!("expected one block: {segments:?}");
-        };
-        assert_eq!(block.ours, "a\n=======\n");
-        assert_eq!(block.theirs, "b\n");
+        assert_eq!(conflicts_in(text), [(None, "a\n=======\n", "b\n")]);
     }
 
     #[test]

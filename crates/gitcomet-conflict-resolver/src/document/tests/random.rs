@@ -92,28 +92,69 @@ fn editing(rng: &mut Rng) -> Editing {
 
 #[test]
 fn a_decided_merge_is_what_the_plan_renders() {
-    use gitcomet_core::merge::{MergeSource, OrderedSelection};
+    use gitcomet_core::merge::{MergePlan, MergeSource, OrderedSelection};
 
+    // The lines of every input that the conflicts of a plan have.
+    let conflicts_of = |plan: &MergePlan| {
+        let mut lines = [0; 3];
+        let mut conflicts = Vec::new();
+        for (index, block) in plan.blocks.iter().enumerate() {
+            let above = lines;
+            for row in &plan.rows[block.rows.clone()] {
+                for (count, line) in lines.iter_mut().zip([row.a, row.b, row.c]) {
+                    *count += usize::from(line.is_some());
+                }
+            }
+            if block.original_conflict {
+                conflicts.push((index, [0, 1, 2].map(|input| above[input]..lines[input])));
+            }
+        }
+        conflicts
+    };
     let options = MergeOptions::default();
+    let mut compared = 0;
     for seed in 0..4_000 {
         let mut rng = Rng::new(seed);
         let (base, local, remote) = rng.merge();
         let mut plan =
             build_merge_plan_with_optional_base(base.as_deref(), &local, &remote, &options);
-        let sources = if base.is_some() {
-            vec![MergeSource::A, MergeSource::B, MergeSource::C]
-        } else {
-            vec![MergeSource::A, MergeSource::B]
-        };
-        for block in plan.unresolved_blocks.clone() {
-            let chosen = (0..1 + rng.below(2)).map(|_| sources[rng.below(sources.len())]);
-            plan.replace_selection(
-                block,
-                OrderedSelection::from_sources(chosen.collect::<Vec<_>>()),
-            );
+        let mut editing = Editing::from(MergeDocument::from_plan(&plan, plan.line_ending));
+        let conflicts = conflicts_of(&plan);
+        let changes = editing.document.changes().iter().enumerate();
+        let own: Vec<_> = changes
+            .filter(|(_, change)| change.is_conflict())
+            .map(|(index, change)| {
+                let sides = [change.local.clone(), change.remote.clone()];
+                let [local, remote] = sides;
+                let lines = match base {
+                    Some(_) => [change.base.clone(), local, remote],
+                    None => [local, remote, 0..0],
+                };
+                (index, lines)
+            })
+            .collect();
+        // The document joins some conflicts with the changes beside them.
+        if !own
+            .iter()
+            .map(|(_, lines)| lines)
+            .eq(conflicts.iter().map(|(_, lines)| lines))
+        {
+            continue;
         }
-        let rules = FxHashMap::default();
-        let editing = Editing::from(MergeDocument::from_plan(&plan, &rules, plan.line_ending));
+        compared += 1;
+        for ((index, _), (block, _)) in own.iter().zip(&conflicts) {
+            let [local, remote] = [plan.local_source(), plan.remote_source()];
+            let (action, sources) = match rng.below(5) {
+                0 => (MergeAction::TakeOnly(LOCAL), vec![local]),
+                1 => (MergeAction::TakeOnly(REMOTE), vec![remote]),
+                2 => (MergeAction::TakeBoth { first: LOCAL }, vec![local, remote]),
+                3 => (MergeAction::TakeBoth { first: REMOTE }, vec![remote, local]),
+                _ if base.is_some() => (MergeAction::TakeBase, vec![MergeSource::A]),
+                _ => (MergeAction::TakeOnly(LOCAL), vec![local]),
+            };
+            editing.act(*index, action);
+            plan.replace_selection(*block, OrderedSelection::from_sources(sources));
+        }
         assert_eq!(
             editing.text(),
             render_merge_plan(&plan, &options).output,
@@ -121,6 +162,7 @@ fn a_decided_merge_is_what_the_plan_renders() {
         );
         assert_eq!(editing.document.open_conflict_count(), 0, "seed {seed}");
     }
+    assert!(compared > 2_000, "{compared}");
 }
 
 #[test]

@@ -117,13 +117,13 @@ impl Conflicted {
             file.theirs = None;
         }
         conflict.conflict_file_load_mode = ConflictFileLoadMode::CurrentOnly;
-        conflict.conflict_session = Some(ConflictSession::from_merged_text(
+        conflict.conflict_session = Some(ConflictSession::from_stage_inputs_with_current(
             self.path.clone(),
             FileConflictKind::BothModified,
             ConflictPayload::Absent,
             ConflictPayload::Absent,
             ConflictPayload::Absent,
-            &self.on_disk,
+            Some(ConflictPayload::Text(self.on_disk.as_str().into())),
         ));
     }
 }

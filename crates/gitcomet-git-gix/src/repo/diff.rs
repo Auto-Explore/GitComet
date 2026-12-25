@@ -1431,48 +1431,16 @@ impl GixRepo {
             format.malformed = ambiguous_mixed;
             format
         });
-        let current_payload = current.clone();
-        let session = if strategy == ConflictResolverStrategy::FullTextResolver {
-            // Full-text sessions use one stage-derived merge plan for aligned
-            // rows, conflict regions, and the marker projection while retaining
-            // the independently loaded worktree payload as the output seed.
-            ConflictSession::from_stage_inputs_with_current(
-                repo_path,
-                conflict_kind,
-                base,
-                ours,
-                theirs,
-                current,
-            )
-        } else {
-            // Binary and file-decision resolvers still need the current
-            // worktree payload (including an absent payload) for their
-            // specialized completion behavior.
-            match current {
-                Some(
-                    ConflictPayload::Text(current)
-                    | ConflictPayload::EncodedText { text: current, .. },
-                ) => ConflictSession::from_merged_shared_text(
-                    repo_path,
-                    conflict_kind,
-                    base,
-                    ours,
-                    theirs,
-                    current,
-                ),
-                Some(current) => ConflictSession::new_with_current(
-                    repo_path,
-                    conflict_kind,
-                    base,
-                    ours,
-                    theirs,
-                    current,
-                ),
-                None => ConflictSession::new(repo_path, conflict_kind, base, ours, theirs),
-            }
-        };
-        let mut session = session;
-        session.current = current_payload;
+        // Only the stages decide the merge plan of a text. The worktree payload,
+        // which can be an absent one, stays as it was read.
+        let mut session = ConflictSession::from_stage_inputs_with_current(
+            repo_path,
+            conflict_kind,
+            base,
+            ours,
+            theirs,
+            current,
+        );
         session.current_format = current_format;
         session.output_format = output_format;
         Ok(Some(session))

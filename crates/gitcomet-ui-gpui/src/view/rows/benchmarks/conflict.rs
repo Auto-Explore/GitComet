@@ -1,5 +1,6 @@
 use super::*;
 use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
+use gitcomet_core::merge::MergePlan;
 
 pub struct ConflictLoadDuplicationFixture {
     path: RepoPath,
@@ -21,19 +22,19 @@ impl ConflictLoadDuplicationFixture {
             build_synthetic_html_conflict_texts(lines, conflict_blocks);
         let current_text: Arc<str> = current_text.into();
         let current_bytes = Arc::<[u8]>::from(current_text.as_bytes());
-        let session = ConflictSession::from_merged_shared_text(
+        let session = ConflictSession::from_stage_inputs_with_current(
             path.to_path_buf(),
             gitcomet_core::domain::FileConflictKind::BothModified,
             ConflictPayload::Text(base_text.into()),
             ConflictPayload::Text(ours_text.into()),
             ConflictPayload::Text(theirs_text.into()),
-            Arc::clone(&current_text),
+            Some(ConflictPayload::Text(Arc::clone(&current_text))),
         );
         let base_stage = stage_loaded_stage_parts_from_payload(&session.base);
         let ours_stage = stage_loaded_stage_parts_from_payload(&session.ours);
         let theirs_stage = stage_loaded_stage_parts_from_payload(&session.theirs);
         let current_stage = (Some(Arc::clone(&current_bytes)), None);
-        let conflict_count = session.regions.len();
+        let conflict_count = open_conflicts(&session);
         let line_count = session
             .ours
             .as_text()
@@ -116,6 +117,12 @@ impl ConflictLoadDuplicationFixture {
     }
 }
 
+/// How many conflicts the merge of a session leaves.
+pub(super) fn open_conflicts(session: &ConflictSession) -> usize {
+    let plan = session.merge_plan.as_ref();
+    plan.map_or(0, MergePlan::unresolved_count)
+}
+
 fn stage_loaded_stage_parts_from_payload(
     payload: &ConflictPayload,
 ) -> (Option<Arc<[u8]>>, Option<Arc<str>>) {
@@ -143,7 +150,7 @@ fn hash_conflict_file_load(
 ) -> u64 {
     let mut h = FxHasher::default();
     file.path.hash(&mut h);
-    session.regions.len().hash(&mut h);
+    open_conflicts(session).hash(&mut h);
     hash_conflict_file_payload(
         &mut h,
         &session.base,

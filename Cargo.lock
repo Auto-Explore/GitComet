@@ -2544,7 +2544,6 @@ dependencies = [
  "encoding_rs",
  "faster-hex",
  "filetime",
- "fnv",
  "gitcomet-base",
  "gitcomet-core",
  "gitcomet-filesystem-native",

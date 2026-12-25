@@ -3,15 +3,12 @@
 
 use super::build::InputLines;
 use super::{MergeChange, MergeDocument, MergeInput, MergeInputs};
-use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
-use gitcomet_core::domain::FileConflictKind;
 use gitcomet_core::merge::{
-    AlignedRow, ManualAlignment, ManualAlignmentList, MergeOptions, MergeSource,
-    build_merge_plan_with_optional_base,
+    AlignedRow, InteractiveMergePlanBudget, ManualAlignment, ManualAlignmentList, MergeOptions,
+    MergeSource, build_merge_plan_with_optional_base,
+    try_build_interactive_merge_plan_with_alignments,
 };
 use std::ops::Range;
-use std::path::PathBuf;
-use std::sync::Arc;
 
 /// The lines of one change, row by row, with those in a row that belong
 /// together.
@@ -187,18 +184,16 @@ impl MergeDocument {
     /// This merge as it starts when the lines of `alignments` are beside each
     /// other, and its text. `None` for inputs that are too large to compare.
     pub fn compared_with(&self, alignments: ManualAlignmentList) -> Option<(Self, String)> {
-        let text = |input| {
-            let text = self.inputs.text(input).map(|text| Arc::clone(text.text()));
-            text.map_or(ConflictPayload::Absent, ConflictPayload::Text)
-        };
-        let session = ConflictSession::from_aligned_stage_inputs(
-            PathBuf::new(),
-            FileConflictKind::BothModified,
+        let text = |input| Some(self.inputs.text(input)?.text().as_ref());
+        let plan = try_build_interactive_merge_plan_with_alignments(
             text(MergeInput::Base),
-            text(MergeInput::Local),
-            text(MergeInput::Remote),
-            alignments,
-        );
-        self.restarted(&session)
+            text(MergeInput::Local)?,
+            text(MergeInput::Remote)?,
+            &MergeOptions::default(),
+            InteractiveMergePlanBudget::default(),
+            &alignments,
+        )?;
+        let line_ending = self.inputs.line_ending();
+        Some(Self::from_aligned_plan(&plan, &alignments, line_ending))
     }
 }

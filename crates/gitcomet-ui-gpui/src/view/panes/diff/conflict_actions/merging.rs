@@ -92,9 +92,6 @@ impl DiffRenderer {
         if let Some(style) = on_disk.as_deref().and_then(MarkerStyle::of) {
             self.conflict_resolver.marker_style = Some(style);
         }
-        self.conflict_resolver.manual_alignments = session
-            .map(|session| session.manual_alignments.clone())
-            .unwrap_or_default();
         self.conflict_edits.source_format =
             session.and_then(|session| session.output_format.or(session.current_format));
 

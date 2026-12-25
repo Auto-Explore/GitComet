@@ -323,13 +323,13 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
             &TextAttributes::default(),
             Some(encoding),
         );
-        let session = ConflictSession::new_with_current(
+        let session = ConflictSession::from_stage_inputs_with_current(
             FILE.into(),
             FileConflictKind::BothDeleted,
             base,
             ConflictPayload::Absent,
             ConflictPayload::Absent,
-            ConflictPayload::Absent,
+            Some(ConflictPayload::Absent),
         );
         let mut file = gitcomet_state::model::ConflictFile::from_shared_conflict_session(
             Path::new(FILE),

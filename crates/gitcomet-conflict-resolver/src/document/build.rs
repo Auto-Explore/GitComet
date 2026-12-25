@@ -5,14 +5,12 @@ use super::{
     MergeInputs, MergeSide, MergeState, resize_last_piece, trailing_newline,
 };
 use gitcomet_core::conflict_session::{
-    AutosolveRule, ConflictRegionResolution, ConflictSession, ParsedConflictBlockRanges,
-    ParsedConflictSegmentRanges, parse_conflict_marker_ranges,
+    AutosolveRule, ConflictSession, ParsedConflictBlockRanges, ParsedConflictSegmentRanges,
+    parse_conflict_marker_ranges,
 };
-use gitcomet_core::merge::{AlignedRow, ManualAlignmentList, MergePlan, MergeSource};
+use gitcomet_core::merge::{AlignedRow, ManualAlignmentList, MergeBlock, MergePlan};
 use gitcomet_core::text_format::{LineEnding, LineEndingStats};
 use gitcomet_core::text_utils::{LineEndingDetectionMode, detect_line_ending_from_texts};
-use rustc_hash::FxHashMap;
-use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -82,20 +80,20 @@ impl InputLines {
 }
 
 /// A block of the plan, or the part of one with a single origin.
-pub(super) struct Part<'plan> {
+pub(super) struct Part<'text> {
     pub(super) change: MergeChange,
     pub(super) decision: ChangeDecision,
-    /// The text of an edited part.
-    text: Option<Cow<'plan, str>>,
+    /// The text of a part that is not what its decision says.
+    text: Option<&'text str>,
     /// Whether nothing tells its lines from those of the part above.
     is_tied: bool,
 }
 
-impl<'plan> Part<'plan> {
+impl<'text> Part<'text> {
     pub(super) fn new(
         change: MergeChange,
         decision: ChangeDecision,
-        text: Option<Cow<'plan, str>>,
+        text: Option<&'text str>,
     ) -> Self {
         Self {
             change,
@@ -214,7 +212,7 @@ impl<'a> Builder<'a> {
     pub(super) fn push_change(&mut self, part: &Part<'_>) {
         let change = &part.change;
         let start = self.text.len();
-        match &part.text {
+        match part.text {
             Some(text) => self.text.push_str(text),
             None => change.push_text(&part.decision, self.inputs, &mut self.text),
         }
@@ -274,7 +272,8 @@ impl MergeDocument {
             .and_then(|text| LineEndingStats::from_bytes(text.as_bytes()).uniform())
             .filter(|ending| *ending != LineEnding::Cr)
             .map(LineEnding::as_str);
-        let (document, fresh) = Self::from_planned(session, line_ending)?;
+        let plan = session.merge_plan.as_ref()?;
+        let (document, fresh) = Self::from_plan(plan, line_ending.unwrap_or(plan.line_ending));
         Some(match text {
             Some(text) => document.adopt(&fresh, text),
             None => (document, fresh),
@@ -284,48 +283,20 @@ impl MergeDocument {
     /// The merge as `session` starts it, without what was decided and typed
     /// here, and its text.
     pub fn restarted(&self, session: &ConflictSession) -> Option<(Self, String)> {
-        Self::from_planned(session, Some(self.inputs.line_ending()))
-    }
-
-    fn from_planned(
-        session: &ConflictSession,
-        line_ending: Option<&'static str>,
-    ) -> Option<(Self, String)> {
         let plan = session.merge_plan.as_ref()?;
-        let rules = session
-            .region_plan_blocks
-            .iter()
-            .zip(&session.regions)
-            .filter_map(|(&block, region)| match &region.resolution {
-                ConflictRegionResolution::AutoResolved { rule, .. } => Some((block, *rule)),
-                _ => None,
-            })
-            .collect();
-        let line_ending = line_ending.unwrap_or(plan.line_ending);
-        let alignments = &session.manual_alignments;
-        Some(Self::from_aligned_plan(
-            plan,
-            alignments,
-            &rules,
-            line_ending,
-        ))
+        Some(Self::from_plan(plan, self.inputs.line_ending()))
     }
 
-    /// The document of a plan without any decision by a person, and the text
-    /// its result starts with. `rules` names the rule that decided a conflict,
-    /// by the index of its block.
-    pub fn from_plan(
-        plan: &MergePlan,
-        rules: &FxHashMap<usize, AutosolveRule>,
-        line_ending: &'static str,
-    ) -> (Self, String) {
-        Self::from_aligned_plan(plan, &ManualAlignmentList::new(), rules, line_ending)
+    /// The document of a plan as it was made, and the text its result starts
+    /// with.
+    pub fn from_plan(plan: &MergePlan, line_ending: &'static str) -> (Self, String) {
+        Self::from_aligned_plan(plan, &ManualAlignmentList::new(), line_ending)
     }
 
-    fn from_aligned_plan(
+    /// The document of a plan that was made with some lines aligned by hand.
+    pub(super) fn from_aligned_plan(
         plan: &MergePlan,
         alignments: &ManualAlignmentList,
-        rules: &FxHashMap<usize, AutosolveRule>,
         line_ending: &'static str,
     ) -> (Self, String) {
         let inputs = MergeInputs::new(
@@ -336,12 +307,9 @@ impl MergeDocument {
         );
         let mut builder = Builder::new(&inputs, plan.local.len().max(plan.remote.len()));
         let mut lines = InputLines::default();
-        let mut index = 0;
         for run in plan.blocks.chunk_by(|a, b| a.is_delta == b.is_delta) {
-            let blocks = index..index + run.len();
-            index = blocks.end;
             if run.iter().any(|block| block.is_delta) {
-                let mut parts = parts_of(plan, blocks, &inputs, &mut lines, rules);
+                let mut parts = parts_of(plan, run, &mut lines);
                 for part in &mut parts {
                     part.is_tied &= !starts_at_alignment(&part.change, alignments);
                 }
@@ -354,15 +322,7 @@ impl MergeDocument {
                 }
             }
         }
-        let last_is_given = plan
-            .blocks
-            .last()
-            .is_some_and(|block| block.manual_content.is_some());
-        let (state, text) = if last_is_given {
-            builder.finish()
-        } else {
-            builder.finish_from_inputs()
-        };
+        let (state, text) = builder.finish_from_inputs();
         let mut document = Self {
             inputs: Arc::new(inputs),
             state,
@@ -435,30 +395,24 @@ fn starts_at_alignment(change: &MergeChange, alignments: &ManualAlignmentList) -
 
 /// The parts of `blocks`, which have no unchanged line between them. `lines`
 /// are those above.
-fn parts_of<'plan>(
-    plan: &'plan MergePlan,
-    blocks: Range<usize>,
-    inputs: &MergeInputs,
+fn parts_of<'text>(
+    plan: &MergePlan,
+    blocks: &[MergeBlock],
     lines: &mut InputLines,
-    rules: &FxHashMap<usize, AutosolveRule>,
-) -> Vec<Part<'plan>> {
-    let run = &plan.blocks[blocks.clone()];
-    let start = run.first().map_or(0, |block| block.rows.start);
-    let end = run.last().map_or(start, |block| block.rows.end);
+) -> Vec<Part<'text>> {
+    let start = blocks.first().map_or(0, |block| block.rows.start);
+    let end = blocks.last().map_or(start, |block| block.rows.end);
     let tied = tied_rows(&plan.rows[start..end], plan.has_base());
     let mut parts = Vec::new();
-    for (block, index) in run.iter().zip(blocks) {
+    for block in blocks {
         let rows = &plan.rows[block.rows.clone()];
         let mut row = block.rows.start - start;
-        let is_automatic = !block.original_conflict
-            && block.manual_content.is_none()
-            && block.selection == block.automatic_selection;
-        if !is_automatic {
+        if block.original_conflict {
             *lines = lines.following_rows(rows, plan.has_base());
-            let rule = rules.get(&index).copied();
+            let change = lines.change(ChangeOrigin::Conflict, block.whitespace_conflict);
             parts.push(Part {
                 is_tied: tied[row],
-                ..decided_part(plan, index, inputs, lines, rule)
+                ..Part::open_conflict(change)
             });
             continue;
         }
@@ -526,66 +480,4 @@ fn row_origin(row: &AlignedRow) -> ChangeOrigin {
         (None, None, Some(_)) => ChangeOrigin::Remote,
         _ => ChangeOrigin::Local,
     }
-}
-
-/// A conflict block, or one whose automatic decision was replaced.
-fn decided_part<'plan>(
-    plan: &'plan MergePlan,
-    index: usize,
-    inputs: &MergeInputs,
-    lines: &InputLines,
-    rule: Option<AutosolveRule>,
-) -> Part<'plan> {
-    let block = &plan.blocks[index];
-    if !block.is_resolved() {
-        let origin = ChangeOrigin::Conflict;
-        return Part::open_conflict(lines.change(origin, block.whitespace_conflict));
-    }
-    let origin = lines.origin(inputs);
-    let change = lines.change(origin, block.whitespace_conflict);
-    if let Some(text) = &block.manual_content {
-        // The rules write the text of a side.
-        let lines: Vec<_> = text.lines().collect();
-        return match change.decision_with_lines(&lines, inputs) {
-            Some(decision) => Part::new(change, ChangeDecision { rule, ..decision }, None),
-            None => {
-                let decision = ChangeDecision::for_text(origin, rule);
-                Part::new(change, decision, Some(Cow::Borrowed(text)))
-            }
-        };
-    }
-
-    let source_of = |side| match side {
-        MergeSide::Local => plan.local_source(),
-        MergeSide::Remote => plan.remote_source(),
-    };
-    let selects = |side| block.selection.contains(source_of(side));
-    let sides = MergeSide::ALL
-        .into_iter()
-        .filter(|&side| selects(side))
-        .count();
-    let uses_base = plan.has_base() && block.selection.contains(MergeSource::A);
-    if (uses_base && sides > 0) || (sides > 1 && origin != ChangeOrigin::Conflict) {
-        // More texts than the applied sides can stand for.
-        let mut text = String::new();
-        for source in block.selection.iter() {
-            let input = if source == plan.local_source() {
-                MergeInput::Local
-            } else if source == plan.remote_source() {
-                MergeInput::Remote
-            } else {
-                MergeInput::Base
-            };
-            inputs.push_lines(input, change.lines(input), &mut text);
-        }
-        let decision = ChangeDecision::for_text(origin, rule);
-        return Part::new(change, decision, Some(Cow::Owned(text)));
-    }
-    let chosen = |side| selects(side) || (origin == ChangeOrigin::Both && selects(side.other()));
-    let first = block.selection.as_slice().first();
-    let decision = ChangeDecision {
-        remote_first: first == Some(&source_of(MergeSide::Remote)),
-        ..ChangeDecision::for_sides(origin, chosen, rule)
-    };
-    Part::new(change, decision, None)
 }

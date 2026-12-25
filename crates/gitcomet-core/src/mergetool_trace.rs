@@ -16,24 +16,6 @@ pub enum MergetoolTraceStage {
     LoadConflictFileStages,
     LoadCurrentReuse,
     LoadCurrentRead,
-    ParseConflictMarkers,
-    GenerateResolvedText,
-    SideBySideRows,
-    // Dead variant: never constructed in production. Matched only in test assertions.
-    #[cfg(any(test, feature = "test-support"))]
-    BuildInlineRows,
-    BuildThreeWayConflictMaps,
-    ComputeThreeWayWordHighlights,
-    ComputeTwoWayWordHighlights,
-    ConflictResolverInputSetText,
-    ResolvedOutlineRecompute,
-    ConflictResolverBootstrapTotal,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MergetoolTraceRenderingMode {
-    EagerSmallFile,
-    StreamedLargeFile,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -64,18 +46,11 @@ pub struct MergetoolTraceEvent {
     pub path: Option<PathBuf>,
     pub elapsed: Duration,
     pub rss_kib: Option<u64>,
-    pub rendering_mode: Option<MergetoolTraceRenderingMode>,
     pub base: MergetoolTraceSideStats,
     pub ours: MergetoolTraceSideStats,
     pub theirs: MergetoolTraceSideStats,
     pub current: MergetoolTraceSideStats,
-    pub whole_block_diff_ran: Option<bool>,
-    pub full_output_generated: Option<bool>,
-    pub full_syntax_parse_requested: Option<bool>,
-    pub diff_row_count: Option<usize>,
-    pub inline_row_count: Option<usize>,
     pub conflict_block_count: Option<usize>,
-    pub resolved_output_line_count: Option<usize>,
 }
 
 impl MergetoolTraceEvent {
@@ -85,24 +60,12 @@ impl MergetoolTraceEvent {
             path,
             elapsed,
             rss_kib: current_rss_kib(),
-            rendering_mode: None,
             base: MergetoolTraceSideStats::default(),
             ours: MergetoolTraceSideStats::default(),
             theirs: MergetoolTraceSideStats::default(),
             current: MergetoolTraceSideStats::default(),
-            whole_block_diff_ran: None,
-            full_output_generated: None,
-            full_syntax_parse_requested: None,
-            diff_row_count: None,
-            inline_row_count: None,
             conflict_block_count: None,
-            resolved_output_line_count: None,
         }
-    }
-
-    pub fn with_rendering_mode(mut self, mode: Option<MergetoolTraceRenderingMode>) -> Self {
-        self.rendering_mode = mode;
-        self
     }
 
     pub fn with_base(mut self, stats: MergetoolTraceSideStats) -> Self {
@@ -125,38 +88,8 @@ impl MergetoolTraceEvent {
         self
     }
 
-    pub fn with_whole_block_diff_ran(mut self, ran: Option<bool>) -> Self {
-        self.whole_block_diff_ran = ran;
-        self
-    }
-
-    pub fn with_full_output_generated(mut self, generated: Option<bool>) -> Self {
-        self.full_output_generated = generated;
-        self
-    }
-
-    pub fn with_full_syntax_parse_requested(mut self, requested: Option<bool>) -> Self {
-        self.full_syntax_parse_requested = requested;
-        self
-    }
-
-    pub fn with_diff_row_count(mut self, count: Option<usize>) -> Self {
-        self.diff_row_count = count;
-        self
-    }
-
-    pub fn with_inline_row_count(mut self, count: Option<usize>) -> Self {
-        self.inline_row_count = count;
-        self
-    }
-
     pub fn with_conflict_block_count(mut self, count: Option<usize>) -> Self {
         self.conflict_block_count = count;
-        self
-    }
-
-    pub fn with_resolved_output_line_count(mut self, count: Option<usize>) -> Self {
-        self.resolved_output_line_count = count;
         self
     }
 }
@@ -425,22 +358,15 @@ fn format_event(event: &MergetoolTraceEvent) -> String {
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| "-".to_string());
     format!(
-        "[mergetool-trace] stage={:?} path={path} elapsed_ms={:.3} rss_kib={:?} mode={:?} whole_block_diff={:?} full_output={:?} full_syntax={:?} base={:?} ours={:?} theirs={:?} current={:?} diff_rows={:?} inline_rows={:?} conflicts={:?} resolved_lines={:?}",
+        "[mergetool-trace] stage={:?} path={path} elapsed_ms={:.3} rss_kib={:?} base={:?} ours={:?} theirs={:?} current={:?} conflicts={:?}",
         event.stage,
         event.elapsed.as_secs_f64() * 1_000.0,
         event.rss_kib,
-        event.rendering_mode,
-        event.whole_block_diff_ran,
-        event.full_output_generated,
-        event.full_syntax_parse_requested,
         event.base,
         event.ours,
         event.theirs,
         event.current,
-        event.diff_row_count,
-        event.inline_row_count,
         event.conflict_block_count,
-        event.resolved_output_line_count,
     )
 }
 
@@ -492,7 +418,7 @@ mod tests {
         let _capture = capture();
         ready.wait();
         record(MergetoolTraceEvent::new(
-            MergetoolTraceStage::GenerateResolvedText,
+            MergetoolTraceStage::LoadConflictFileStages,
             None,
             Duration::from_millis(2),
         ));
@@ -502,7 +428,7 @@ mod tests {
         assert_eq!(snapshot.events.len(), 1);
         assert_eq!(
             snapshot.events[0].stage,
-            MergetoolTraceStage::GenerateResolvedText
+            MergetoolTraceStage::LoadConflictFileStages
         );
 
         handle.join().expect("join mergetool_trace test thread");
@@ -539,7 +465,7 @@ mod tests {
         record_with(|| {
             invoked.set(true);
             MergetoolTraceEvent::new(
-                MergetoolTraceStage::GenerateResolvedText,
+                MergetoolTraceStage::LoadConflictFileStages,
                 None,
                 Duration::from_millis(1),
             )
@@ -567,7 +493,7 @@ mod tests {
         {
             let _inner = capture();
             record(MergetoolTraceEvent::new(
-                MergetoolTraceStage::GenerateResolvedText,
+                MergetoolTraceStage::LoadConflictFileStages,
                 None,
                 Duration::from_millis(2),
             ));
@@ -575,7 +501,7 @@ mod tests {
             assert_eq!(inner_snapshot.events.len(), 1);
             assert_eq!(
                 inner_snapshot.events[0].stage,
-                MergetoolTraceStage::GenerateResolvedText
+                MergetoolTraceStage::LoadConflictFileStages
             );
         }
 
@@ -611,7 +537,7 @@ mod tests {
 
         let inner = capture();
         record(MergetoolTraceEvent::new(
-            MergetoolTraceStage::GenerateResolvedText,
+            MergetoolTraceStage::LoadConflictFileStages,
             None,
             Duration::from_millis(1),
         ));
@@ -629,7 +555,7 @@ mod tests {
         assert_eq!(inner_snapshot.events.len(), 1);
         assert_eq!(
             inner_snapshot.events[0].stage,
-            MergetoolTraceStage::GenerateResolvedText
+            MergetoolTraceStage::LoadConflictFileStages
         );
 
         drop(inner);

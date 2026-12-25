@@ -183,8 +183,6 @@ pub(crate) struct ConflictResolverUiState {
     /// How the file marked its conflicts, to write those that are left the
     /// same way.
     pub(crate) marker_style: Option<conflict_resolver::document::MarkerStyle>,
-    /// The lines that were pinned to each other in the merge that is shown.
-    pub(crate) manual_alignments: gitcomet_core::merge::ManualAlignmentList,
     /// Cached rendered markdown previews for the merge-input sides.
     pub(crate) markdown_preview: ConflictResolverMarkdownPreviewState,
     /// Cached image previews for the merge-input sides.

@@ -80,8 +80,8 @@ fn a_change_can_be_only_about_whitespace_or_case() {
 }
 
 #[test]
-fn a_session_opens_with_what_was_decided_for_it() {
-    let mut session = session(
+fn a_session_opens_with_the_base_text_in_its_conflicts() {
+    let session = session(
         "a\nx y\nc\nd\ne\n",
         "a\nx  y\nc\nd\ne\n",
         "a\n x y\nc\nd\nz\n",
@@ -90,15 +90,6 @@ fn a_session_opens_with_what_was_decided_for_it() {
     assert_eq!(text, "a\nx y\nc\nd\nz\n");
     assert_eq!(document.open_conflict_count(), 1);
     assert!(document.change(0).unwrap().whitespace_only);
-
-    assert_eq!(session.auto_resolve_safe_with_options(true), 1);
-    session.sync_merge_plan_from_regions();
-    let (document, text) = MergeDocument::from_session(&session, None).unwrap();
-    assert_eq!(text, "a\nx  y\nc\nd\nz\n");
-    assert_eq!(document.open_conflict_count(), 0);
-    let decision = document.decision(0).unwrap();
-    assert_eq!((decision.local, decision.remote), (Applied, Ignored));
-    assert_eq!(decision.rule, Some(AutosolveRule::WhitespaceOnly));
 }
 
 #[test]
@@ -127,14 +118,13 @@ fn a_session_opens_with_the_text_its_file_has() {
 
 #[test]
 fn a_session_without_a_plan_has_no_document() {
-    let payload = || ConflictPayload::Absent;
-    let session = ConflictSession::from_merged_shared_text(
+    let session = ConflictSession::from_stage_inputs_with_current(
         "file.txt".into(),
         FileConflictKind::BothModified,
-        payload(),
-        payload(),
-        payload(),
-        MARKED.into(),
+        ConflictPayload::Absent,
+        ConflictPayload::Absent,
+        ConflictPayload::Absent,
+        Some(ConflictPayload::Text(MARKED.into())),
     );
     assert!(MergeDocument::from_session(&session, Some(MARKED)).is_none());
 }

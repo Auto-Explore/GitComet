@@ -14,21 +14,6 @@ fn row(a: bool, b: bool, c: bool, equal_ab: bool, equal_ac: bool, equal_bc: bool
 }
 
 #[test]
-fn block_fingerprint_preserves_existing_hash_values() {
-    // A library change must not change IDs used to restore merge choices.
-    assert_eq!(
-        block_fingerprint(
-            &[row(true, true, false, false, false, false)],
-            MergeBlockClassification::BChangedCDeleted,
-            &["alpha"],
-            &["beta"],
-            &[],
-        ),
-        0xd2d9_2d9e_9178_fb92
-    );
-}
-
-#[test]
 fn builds_plan_for_an_empty_side_against_a_large_base() {
     // Planning must stay linear here: a trace-storing search at depth 30_000
     // would allocate over a gigabyte before the plan exists.
@@ -314,10 +299,6 @@ fn the_alignment_list_orders_entries_and_rejects_conflicting_ones() {
         "an entry pinning nothing is rejected"
     );
     assert_eq!(alignments.len(), 2);
-
-    assert!(alignments.remove_at(MergeSource::B, true, 10));
-    assert_eq!(alignments.len(), 1);
-    assert!(!alignments.remove_at(MergeSource::B, true, 10));
 }
 
 #[test]
@@ -438,70 +419,26 @@ fn interactive_budget_rejects_inputs_over_its_line_limit() {
 }
 
 #[test]
-fn ordered_selections_toggle_render_order_and_replace_manual_content() {
+fn selections_keep_their_order_and_replace_manual_content() {
     let options = MergeOptions::default();
     let mut plan = build_merge_plan("base\n", "local\n", "remote\n", &options);
     let conflict = plan.original_conflict_block_indices()[0];
     assert_eq!(plan.unresolved_block_indices(), &[conflict]);
 
-    assert!(plan.toggle_source(conflict, MergeSource::B));
-    assert!(plan.toggle_source(conflict, MergeSource::C));
+    assert!(plan.replace_selection(conflict, [MergeSource::B, MergeSource::C].into()));
     assert_eq!(render_merge_plan(&plan, &options).output, "local\nremote\n");
 
-    assert!(plan.replace_selection(
-        conflict,
-        OrderedSelection::from_sources([MergeSource::C, MergeSource::B]),
-    ));
+    assert!(plan.replace_selection(conflict, [MergeSource::C, MergeSource::B].into()));
     assert_eq!(render_merge_plan(&plan, &options).output, "remote\nlocal\n");
 
     assert!(plan.set_manual_content(conflict, "manual\n".to_owned()));
     assert_eq!(render_merge_plan(&plan, &options).output, "manual\n");
-    assert!(plan.toggle_source(conflict, MergeSource::B));
+    assert!(plan.replace_selection(conflict, MergeSource::B.into()));
     assert!(plan.blocks[conflict].manual_content.is_none());
     assert_eq!(render_merge_plan(&plan, &options).output, "local\n");
+    assert!(plan.unresolved_block_indices().is_empty());
 
-    assert!(plan.toggle_source(conflict, MergeSource::B));
-    assert!(plan.blocks[conflict].selection.is_empty());
-    assert_eq!(plan.unresolved_block_indices(), &[conflict]);
-}
-
-#[test]
-fn structural_split_keeps_independent_selections_and_join_resets_once() {
-    let options = MergeOptions::default();
-    let mut plan = build_merge_plan(
-        "base one\nbase two\n",
-        "local one\nlocal two\n",
-        "remote one\nremote two\n",
-        &options,
-    );
-    let conflict = plan.original_conflict_block_indices()[0];
-    plan.replace_selection(conflict, MergeSource::B.into());
-
-    assert_eq!(
-        plan.split_block_by_source_line_counts(conflict, &[[1, 1, 1], [1, 1, 1]]),
-        Some(2),
-    );
-    assert_eq!(
-        plan.blocks[conflict].selection.as_slice(),
-        &[MergeSource::B]
-    );
-    assert_eq!(
-        plan.blocks[conflict + 1].selection.as_slice(),
-        &[MergeSource::B]
-    );
-
-    plan.toggle_source(conflict, MergeSource::C);
-    assert_eq!(
-        plan.blocks[conflict].selection.as_slice(),
-        &[MergeSource::B, MergeSource::C]
-    );
-    assert_eq!(
-        plan.blocks[conflict + 1].selection.as_slice(),
-        &[MergeSource::B]
-    );
-
-    assert_eq!(plan.join_block_range(conflict, conflict + 1), Some(1));
-    assert!(plan.blocks[conflict].selection.is_empty());
+    assert!(plan.replace_selection(conflict, OrderedSelection::new()));
     assert_eq!(plan.unresolved_block_indices(), &[conflict]);
 }
 
@@ -517,7 +454,6 @@ fn optional_base_uses_true_two_input_markers_and_source_mapping() {
     assert_eq!(plan.local_source(), MergeSource::A);
     assert_eq!(plan.remote_source(), MergeSource::B);
     let conflict = plan.original_conflict_block_indices()[0];
-    assert!(!plan.toggle_source(conflict, MergeSource::C));
     assert!(!plan.replace_selection(
         conflict,
         OrderedSelection::from_sources([MergeSource::A, MergeSource::C]),
@@ -528,31 +464,6 @@ fn optional_base_uses_true_two_input_markers_and_source_mapping() {
     assert!(output.contains("======="));
     assert!(output.contains(">>>>>>>"));
     assert!(!output.contains("|||||||"));
-}
-
-#[test]
-fn decisions_restore_by_stable_block_identity() {
-    let options = MergeOptions::default();
-    let mut previous =
-        build_merge_plan("a\nbase\nz\n", "a\nlocal\nz\n", "a\nremote\nz\n", &options);
-    let previous_conflict = previous.original_conflict_block_indices()[0];
-    previous.replace_selection(
-        previous_conflict,
-        OrderedSelection::from_sources([MergeSource::C, MergeSource::B]),
-    );
-
-    let mut refreshed = build_merge_plan(
-        "prefix\na\nbase\nz\n",
-        "prefix\na\nlocal\nz\n",
-        "prefix\na\nremote\nz\n",
-        &options,
-    );
-    refreshed.restore_decisions_from(&previous);
-    let refreshed_conflict = refreshed.original_conflict_block_indices()[0];
-    assert_eq!(
-        refreshed.blocks[refreshed_conflict].selection.as_slice(),
-        &[MergeSource::C, MergeSource::B]
-    );
 }
 
 #[test]
@@ -592,6 +503,79 @@ fn navigation_sets_are_distinct_and_resolution_sensitive() {
     assert!(plan.unresolved_block_indices().is_empty());
 }
 
+/// Which lines of the inputs end up in the same row, as in KDiff3.
+#[test]
+fn lines_that_stand_for_each_other_share_a_row() {
+    let rows = |base: Option<&str>, local: &str, remote: &str| {
+        let plan =
+            build_merge_plan_with_optional_base(base, local, remote, &MergeOptions::default());
+        let number = |line: Option<usize>| line.map_or("-".to_string(), |line| line.to_string());
+        let rows = plan.rows.iter().map(|row| match base {
+            Some(_) => [row.a, row.b, row.c].map(number).concat(),
+            None => [row.a, row.b].map(number).concat(),
+        });
+        rows.collect::<Vec<_>>().join(" ")
+    };
+
+    // One line changed into two by one side, and one line changed by both.
+    assert_eq!(
+        rows(
+            Some("a\nb\nc\nd\ne\n"),
+            "a\nB1\nB2\nc\nd\nE-ours\n",
+            "a\nb\nc\nd\nE-theirs\n",
+        ),
+        "000 111 -2- 232 343 454"
+    );
+    // The local side kept a line below its new ones. The remote side has four
+    // new lines there, and the third one shares the row of the kept line.
+    assert_eq!(
+        rows(
+            Some("ctx\nreturn SLA\n"),
+            "ctx\nif critical:\n    return 2x\nreturn SLA\n",
+            "ctx\nthreshold = SLA\nif blocked:\n    half\nreturn threshold\n",
+        ),
+        "000 -11 -22 133 --4"
+    );
+    // The remote side kept a line that the local one changed.
+    assert_eq!(
+        rows(
+            Some("ctx\ndone = len\nreturn round(done)\n"),
+            "ctx\nfinished = len\nreturn round(finished)\n",
+            "ctx\nactive = [t]\ndone = len\ndenom = len or 1\nreturn round(denom)\n",
+        ),
+        "000 -11 122 2-3 --4"
+    );
+    // Lines that both sides rewrote stand beside each other one by one.
+    let rewritten = |name: &str| {
+        let lines = (0..7).map(|line| format!("const_{line} = {name}\n"));
+        format!("ctx\n{}rest\n", lines.collect::<String>())
+    };
+    assert_eq!(
+        rows(
+            Some(&rewritten("base")),
+            &rewritten("ours"),
+            &rewritten("theirs")
+        ),
+        "000 111 222 333 444 555 666 777 888"
+    );
+
+    // Without a base.
+    assert_eq!(
+        rows(
+            None,
+            "a\nours-only\nb\nreplaced-o\nc\n",
+            "a\nb\nreplaced-t\nc\ntheirs-only\n",
+        ),
+        "00 1- 21 32 43 -4"
+    );
+    assert_eq!(
+        rows(None, "ctx\no1\no2\nrest\n", "ctx\nt1\nt2\nt3\nt4\nrest\n"),
+        "00 11 22 -3 -4 35"
+    );
+    assert_eq!(rows(None, "", "added\n"), "-0");
+    assert_eq!(rows(None, "gone\n", ""), "0-");
+}
+
 #[test]
 fn aligned_lines_inside_a_conflict_are_one_of_their_own() {
     let texts = |three_way: bool| {
@@ -602,17 +586,12 @@ fn aligned_lines_inside_a_conflict_are_one_of_their_own() {
         (
             true,
             ManualAlignment::new(2..3, 2..3, 3..4),
-            vec![
-                [1..2, 1..2, 1..2],
-                [2..2, 2..2, 2..3],
-                [2..3, 2..3, 3..4],
-                [3..4, 3..4, 4..4],
-            ],
+            vec!["b1|l1|r1", "||r2", "b2|l2|r3", "b3|l3|"],
         ),
         (
             false,
             ManualAlignment::two_input(1..2, 3..4),
-            vec![[0..0, 1..1, 1..3], [0..0, 1..2, 3..4], [0..0, 2..4, 4..4]],
+            vec!["|r1r2", "l1|r3", "l2l3|"],
         ),
     ] {
         let (base, local, remote) = texts(three_way);
@@ -623,25 +602,20 @@ fn aligned_lines_inside_a_conflict_are_one_of_their_own() {
         let whole = build_merge_plan_with_optional_base(base, &local, &remote, &options);
         assert_eq!(whole.delta_block_indices().len(), 1);
         let plan = build_merge_plan_with_alignments(base, &local, &remote, &options, &alignments);
-        let lines: Vec<_> = plan
-            .delta_block_indices()
-            .into_iter()
-            .map(|index| {
-                let block = &plan.blocks[index];
-                let lines = |source| plan.block_source_line_range(block, source);
-                let base = if three_way {
-                    lines(MergeSource::A)
-                } else {
-                    0..0
-                };
-                [
-                    base,
-                    lines(plan.local_source()),
-                    lines(plan.remote_source()),
-                ]
-            })
-            .collect();
-        assert_eq!(lines, expected, "three_way: {three_way}");
+        let sources = match three_way {
+            true => vec![MergeSource::A, MergeSource::B, MergeSource::C],
+            false => vec![MergeSource::A, MergeSource::B],
+        };
+        let blocks = plan.delta_block_indices().into_iter().map(|index| {
+            let block = &plan.blocks[index];
+            let text = |&source: &MergeSource| plan.block_source_lines(block, source).concat();
+            sources.iter().map(text).collect::<Vec<_>>().join("|")
+        });
+        assert_eq!(
+            blocks.collect::<Vec<_>>(),
+            expected,
+            "three_way: {three_way}"
+        );
     }
 }
 

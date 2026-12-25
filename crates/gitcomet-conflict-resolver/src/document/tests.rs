@@ -3,7 +3,6 @@ use gitcomet_core::merge::{
     ConflictStyle, MergeOptions, build_merge_plan_with_optional_base, render_merge_plan,
 };
 use gitcomet_core::text_utils::common_affix_len;
-use rustc_hash::FxHashMap;
 
 mod adopting;
 mod aligning;
@@ -43,11 +42,7 @@ impl Editing {
     fn with_base(base: Option<&str>, local: &str, remote: &str) -> Self {
         let options = MergeOptions::default();
         let plan = build_merge_plan_with_optional_base(base, local, remote, &options);
-        Self::from(MergeDocument::from_plan(
-            &plan,
-            &FxHashMap::default(),
-            plan.line_ending,
-        ))
+        Self::from(MergeDocument::from_plan(&plan, plan.line_ending))
     }
 
     /// The same merge without any decision.

@@ -1930,11 +1930,12 @@ impl DiffRenderer {
         if self.diff_header_shows_content() {
             controls = controls.child(self.diff_content_toggle(scale, cx));
         }
-        if is_conflict_resolver && self.conflict_resolver_is_simple_strategy() {
-            controls = self.conflict_toolbar_simple_controls(controls, theme);
-        } else if is_conflict_resolver {
-            change_navigation = self.merge_navigation(scale, cx);
-            controls = self.merge_toolbar_controls(controls, theme, scale, cx);
+        if is_conflict_resolver {
+            // Below the header are the choices of a conflict about whole files.
+            if !self.conflict_resolver_is_simple_strategy() {
+                change_navigation = self.merge_navigation(scale, cx);
+                controls = self.merge_toolbar_controls(controls, theme, scale, cx);
+            }
         } else if self.diff_header_shows_layout() {
             change_navigation = Some(self.diff_change_navigation(stream, scale, cx));
             controls = controls.child(self.diff_view_toggle(scale, cx));

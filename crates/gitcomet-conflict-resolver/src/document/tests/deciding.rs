@@ -335,7 +335,7 @@ fn line_endings_follow_the_file() {
 #[test]
 fn a_written_text_is_decided_and_undone_as_a_whole() {
     let mut editing = conflict();
-    let rule = AutosolveRule::SubchunkFullyMerged;
+    let rule = AutosolveRule::WordsMerged;
     editing.act(
         0,
         MergeAction::Write {

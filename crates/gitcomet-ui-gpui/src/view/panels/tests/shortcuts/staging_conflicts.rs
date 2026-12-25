@@ -1,6 +1,7 @@
 //! Staging and conflict shortcuts: space/Ctrl+S staging, conflict navigation.
 
 use super::*;
+use gitcomet_core::merge::{MergeOptions, render_merge_plan};
 
 /// Two conflicts with a change of one side before each of them.
 fn conflicts_among_changes_repo(repo_id: RepoId) -> RepoState {
@@ -17,10 +18,8 @@ fn conflicts_among_changes_repo(repo_id: RepoId) -> RepoState {
         ConflictPayload::Text(AMONG_CHANGES_LOCAL.into()),
         ConflictPayload::Text(AMONG_CHANGES_REMOTE.into()),
     );
-    let current = session
-        .marker_projection_text()
-        .expect("the merge as Git writes it")
-        .to_string();
+    let plan = session.merge_plan.as_ref().expect("the merge of the sides");
+    let current = render_merge_plan(plan, &MergeOptions::default()).output;
     let mut repo = shortcut_fixture_repo(repo_id, &workdir, &commit_id);
     set_test_conflict_status(&mut repo, path.clone(), DiffArea::Unstaged);
     set_test_conflict_file(

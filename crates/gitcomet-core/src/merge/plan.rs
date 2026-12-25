@@ -11,7 +11,6 @@ pub use regions::differing_line_ranges;
 use super::{DiffAlgorithm, MergeOptions};
 use crate::file_diff::{Edit, EditKind, histogram_edits, myers_edits_within, split_lines};
 use gix_imara_diff::{Algorithm, Diff, InternedInput};
-use rustc_hash::FxHashMap;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Arc;
@@ -158,24 +157,6 @@ impl ManualAlignmentList {
         self.entries.insert(before, entry);
         true
     }
-
-    /// Drop the entry whose `source` range contains or abuts `line`.
-    ///
-    /// Returns whether anything was removed. An empty pinned range matches the
-    /// line it sits at, so a pin against nothing stays removable.
-    pub fn remove_at(&mut self, source: MergeSource, three_way: bool, line: usize) -> bool {
-        let found = self.entries.iter().position(|entry| {
-            let range = entry.source_range(source, three_way);
-            range.contains(&line) || (range.is_empty() && range.start == line)
-        });
-        match found {
-            Some(index) => {
-                self.entries.remove(index);
-                true
-            }
-            None => false,
-        }
-    }
 }
 
 /// Preflight limit for an interactive merge plan.
@@ -197,7 +178,7 @@ impl Default for InteractiveMergePlanBudget {
 }
 
 /// Whether an interactive merge plan is safe enough to construct.
-pub fn interactive_merge_plan_is_practical(
+fn interactive_merge_plan_is_practical(
     base: Option<&str>,
     local: &str,
     remote: &str,
@@ -289,19 +270,6 @@ impl OrderedSelection {
     /// Append a source if it is not already selected.
     pub fn append(&mut self, source: MergeSource) {
         if !self.contains(source) {
-            self.sources.push(source);
-        }
-    }
-
-    /// Toggle a source, appending newly selected sources at the end.
-    pub fn toggle(&mut self, source: MergeSource) {
-        if let Some(index) = self
-            .sources
-            .iter()
-            .position(|candidate| *candidate == source)
-        {
-            self.sources.remove(index);
-        } else {
             self.sources.push(source);
         }
     }
@@ -411,28 +379,14 @@ pub enum MergeBlockClassification {
     BCAddedAndEqual,
 }
 
-/// Stable content identity for a merge block.
-///
-/// `occurrence` distinguishes repeated blocks for navigation within one plan.
-/// It is not sufficient proof of cross-plan identity after an identical block
-/// is inserted or removed; restoration across changed plans must treat
-/// duplicate fingerprints as ambiguous.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MergeBlockId {
-    pub fingerprint: u64,
-    pub occurrence: u32,
-}
-
 /// A grouped range of aligned rows and its current output decision.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MergeBlock {
-    pub id: MergeBlockId,
     pub rows: Range<usize>,
     pub classification: MergeBlockClassification,
     pub is_delta: bool,
     pub original_conflict: bool,
     pub whitespace_conflict: bool,
-    pub automatic_selection: OrderedSelection,
     pub selection: OrderedSelection,
     pub manual_content: Option<String>,
 }
@@ -440,11 +394,6 @@ pub struct MergeBlock {
 impl MergeBlock {
     pub fn is_resolved(&self) -> bool {
         self.manual_content.is_some() || !self.selection.is_empty()
-    }
-
-    pub fn toggle_source(&mut self, source: MergeSource) {
-        self.manual_content = None;
-        self.selection.toggle(source);
     }
 
     pub fn replace_selection(&mut self, selection: OrderedSelection) {
@@ -521,33 +470,12 @@ impl MergePlan {
     }
 
     pub fn block_source_text(&self, block: &MergeBlock, source: MergeSource) -> String {
-        self.output_text(&self.block_source_lines(block, source))
-    }
-
-    /// `lines` as they are written to the output.
-    pub(crate) fn output_text(&self, lines: &[&str]) -> String {
-        let lines = lines.iter();
-        lines.flat_map(|line| [line, self.line_ending]).collect()
-    }
-
-    /// Contiguous source-line coordinates covered by a block.
-    ///
-    /// A deletion has an empty range at its source insertion boundary.
-    pub fn block_source_line_range(&self, block: &MergeBlock, source: MergeSource) -> Range<usize> {
-        let mut indices = self.rows[block.rows.clone()]
-            .iter()
-            .filter_map(|row| row.line(source));
-        if let Some(first) = indices.next() {
-            let last = indices.next_back().unwrap_or(first);
-            return first..last.saturating_add(1);
+        let mut text = String::new();
+        for line in self.block_source_lines(block, source) {
+            text.push_str(line);
+            text.push_str(self.line_ending);
         }
-
-        let boundary = self.rows[..block.rows.start]
-            .iter()
-            .rev()
-            .find_map(|row| row.line(source))
-            .map_or(0, |line| line.saturating_add(1));
-        boundary..boundary
+        text
     }
 
     /// The ancestor line range belonging to the delta region around `block`.
@@ -581,16 +509,6 @@ impl MergePlan {
         lines[range].to_vec()
     }
 
-    pub fn refresh_unresolved_blocks(&mut self) {
-        self.unresolved_blocks.clear();
-        self.unresolved_blocks.extend(
-            self.blocks
-                .iter()
-                .enumerate()
-                .filter_map(|(index, block)| (!block.is_resolved()).then_some(index)),
-        );
-    }
-
     pub fn unresolved_count(&self) -> usize {
         self.unresolved_blocks.len()
     }
@@ -621,262 +539,34 @@ impl MergePlan {
         &self.unresolved_blocks
     }
 
-    pub fn toggle_source(&mut self, block_index: usize, source: MergeSource) -> bool {
-        if self.source_text(source).is_none() {
-            return false;
-        }
-        let Some(block) = self.blocks.get_mut(block_index) else {
-            return false;
-        };
-        block.toggle_source(source);
-        self.refresh_unresolved_blocks();
-        true
-    }
-
     pub fn replace_selection(&mut self, block_index: usize, selection: OrderedSelection) -> bool {
-        let changed = self.replace_selection_deferred(block_index, selection);
-        if changed {
-            self.refresh_unresolved_blocks();
-        }
-        changed
-    }
-
-    pub fn set_manual_content(&mut self, block_index: usize, content: String) -> bool {
-        let changed = self.set_manual_content_deferred(block_index, content);
-        if changed {
-            self.refresh_unresolved_blocks();
-        }
-        changed
-    }
-
-    /// As [`Self::replace_selection`], but leaves the unresolved index stale.
-    ///
-    /// `refresh_unresolved_blocks` walks every block, so doing it per call
-    /// makes a bulk decision quadratic in the block count. Callers that touch
-    /// many blocks use this and refresh once at the end.
-    pub(crate) fn replace_selection_deferred(
-        &mut self,
-        block_index: usize,
-        selection: OrderedSelection,
-    ) -> bool {
         if selection
             .iter()
             .any(|source| self.source_text(source).is_none())
         {
             return false;
         }
+        self.decide(block_index, |block| block.replace_selection(selection))
+    }
+
+    pub fn set_manual_content(&mut self, block_index: usize, content: String) -> bool {
+        self.decide(block_index, |block| block.set_manual_content(content))
+    }
+
+    /// Change one block, and keep the list of open conflicts right without
+    /// looking at the others: a merge can have very many of them.
+    fn decide(&mut self, block_index: usize, change: impl FnOnce(&mut MergeBlock)) -> bool {
         let Some(block) = self.blocks.get_mut(block_index) else {
             return false;
         };
-        block.replace_selection(selection);
+        change(block);
+        let open = self.unresolved_blocks.binary_search(&block_index);
+        match (open, block.is_resolved()) {
+            (Ok(position), true) => drop(self.unresolved_blocks.remove(position)),
+            (Err(position), false) => self.unresolved_blocks.insert(position, block_index),
+            (Ok(_), false) | (Err(_), true) => {}
+        }
         true
-    }
-
-    /// As [`Self::set_manual_content`], but leaves the unresolved index stale.
-    /// See [`Self::replace_selection_deferred`].
-    pub(crate) fn set_manual_content_deferred(
-        &mut self,
-        block_index: usize,
-        content: String,
-    ) -> bool {
-        let Some(block) = self.blocks.get_mut(block_index) else {
-            return false;
-        };
-        block.set_manual_content(content);
-        true
-    }
-
-    fn refresh_block_ids(&mut self) {
-        let local = Arc::clone(&self.local);
-        let remote = Arc::clone(&self.remote);
-        let base = self.base.clone();
-        let (a_text, b_text, c_text) = match base.as_ref() {
-            Some(base) => (base.as_ref(), local.as_ref(), remote.as_ref()),
-            None => (local.as_ref(), remote.as_ref(), ""),
-        };
-        let a_lines = split_lines(a_text);
-        let b_lines = split_lines(b_text);
-        let c_lines = split_lines(c_text);
-        let mut occurrences = FxHashMap::<u64, u32>::default();
-
-        for block in &mut self.blocks {
-            let fingerprint = block_fingerprint(
-                &self.rows[block.rows.clone()],
-                block.classification,
-                &a_lines,
-                &b_lines,
-                &c_lines,
-            );
-            let occurrence = occurrences.entry(fingerprint).or_default();
-            block.id = MergeBlockId {
-                fingerprint,
-                occurrence: *occurrence,
-            };
-            *occurrence = occurrence.saturating_add(1);
-        }
-    }
-
-    /// Split one plan block into adjacent row ranges whose A/B/C line counts
-    /// match the newly split conflict regions.
-    pub(crate) fn split_block_by_source_line_counts(
-        &mut self,
-        block_index: usize,
-        part_counts: &[[usize; 3]],
-    ) -> Option<usize> {
-        if part_counts.len() < 2 {
-            return None;
-        }
-        let original = self.blocks.get(block_index)?.clone();
-        let available =
-            self.rows[original.rows.clone()]
-                .iter()
-                .fold([0usize; 3], |mut counts, row| {
-                    counts[0] += usize::from(row.a.is_some());
-                    counts[1] += usize::from(row.b.is_some());
-                    counts[2] += usize::from(row.c.is_some());
-                    counts
-                });
-        let requested = part_counts.iter().fold([0usize; 3], |mut total, counts| {
-            for source in 0..3 {
-                total[source] += counts[source];
-            }
-            total
-        });
-        if available != requested {
-            return None;
-        }
-
-        let mut cursor = original.rows.start;
-        let mut ranges = Vec::with_capacity(part_counts.len());
-        for counts in part_counts {
-            if counts.iter().all(|count| *count == 0) {
-                return None;
-            }
-            let start = cursor;
-            let mut remaining = *counts;
-            while remaining.iter().any(|count| *count > 0) {
-                let row = self.rows.get(cursor)?;
-                for (source, present) in [row.a.is_some(), row.b.is_some(), row.c.is_some()]
-                    .into_iter()
-                    .enumerate()
-                {
-                    if !present {
-                        continue;
-                    }
-                    if remaining[source] == 0 {
-                        return None;
-                    }
-                    remaining[source] -= 1;
-                }
-                cursor += 1;
-            }
-            if cursor == start {
-                return None;
-            }
-            ranges.push(start..cursor);
-        }
-        if cursor != original.rows.end {
-            return None;
-        }
-
-        let replacement = ranges.into_iter().map(|rows| MergeBlock {
-            rows,
-            ..original.clone()
-        });
-        self.blocks
-            .splice(block_index..block_index + 1, replacement);
-        self.refresh_block_ids();
-        self.refresh_unresolved_blocks();
-        Some(part_counts.len())
-    }
-
-    /// Join a contiguous range of plan blocks into one unresolved conflict.
-    pub(crate) fn join_block_range(
-        &mut self,
-        first_block_index: usize,
-        last_block_index: usize,
-    ) -> Option<usize> {
-        if first_block_index > last_block_index || last_block_index >= self.blocks.len() {
-            return None;
-        }
-        let rows =
-            self.blocks[first_block_index].rows.start..self.blocks[last_block_index].rows.end;
-        let whitespace_conflict = self.rows[rows.clone()]
-            .iter()
-            .all(|row| row.differs_only_in_whitespace(self.has_base()));
-        let joined = MergeBlock {
-            id: MergeBlockId {
-                fingerprint: 0,
-                occurrence: 0,
-            },
-            rows,
-            classification: if self.has_base() {
-                MergeBlockClassification::BCChanged
-            } else {
-                MergeBlockClassification::BChanged
-            },
-            is_delta: true,
-            original_conflict: true,
-            whitespace_conflict,
-            automatic_selection: OrderedSelection::new(),
-            selection: OrderedSelection::new(),
-            manual_content: None,
-        };
-        let removed = last_block_index - first_block_index;
-        self.blocks
-            .splice(first_block_index..last_block_index + 1, [joined]);
-        self.refresh_block_ids();
-        self.refresh_unresolved_blocks();
-        Some(removed)
-    }
-
-    /// Restore decisions by stable block identity.
-    pub fn restore_decisions_from(&mut self, previous: &MergePlan) {
-        let same_sequence = self.blocks.len() == previous.blocks.len()
-            && self
-                .blocks
-                .iter()
-                .zip(&previous.blocks)
-                .all(|(current, previous)| current.id.fingerprint == previous.id.fingerprint);
-        if same_sequence {
-            for (block, previous) in self.blocks.iter_mut().zip(&previous.blocks) {
-                block.selection = previous.selection.clone();
-                block.manual_content = previous.manual_content.clone();
-            }
-            self.refresh_unresolved_blocks();
-            return;
-        }
-
-        let mut previous_counts = FxHashMap::<u64, usize>::default();
-        let mut current_counts = FxHashMap::<u64, usize>::default();
-        for block in &previous.blocks {
-            *previous_counts.entry(block.id.fingerprint).or_default() += 1;
-        }
-        for block in &self.blocks {
-            *current_counts.entry(block.id.fingerprint).or_default() += 1;
-        }
-        let decisions: FxHashMap<u64, (&OrderedSelection, Option<&String>)> = previous
-            .blocks
-            .iter()
-            .filter(|block| previous_counts.get(&block.id.fingerprint) == Some(&1))
-            .map(|block| {
-                (
-                    block.id.fingerprint,
-                    (&block.selection, block.manual_content.as_ref()),
-                )
-            })
-            .collect();
-        for block in &mut self.blocks {
-            let fingerprint = block.id.fingerprint;
-            if current_counts.get(&fingerprint) != Some(&1) {
-                continue;
-            }
-            if let Some((selection, manual)) = decisions.get(&fingerprint) {
-                block.selection = (*selection).clone();
-                block.manual_content = manual.map(|content| (*content).clone());
-            }
-        }
-        self.refresh_unresolved_blocks();
     }
 }
 
@@ -1759,50 +1449,12 @@ fn same_block_kind(
     !previous_delta && !next_delta
 }
 
-fn block_fingerprint(
-    rows: &[AlignedRow],
-    classification: MergeBlockClassification,
-    a_lines: &[&str],
-    b_lines: &[&str],
-    c_lines: &[&str],
-) -> u64 {
-    use std::hash::Hasher as _;
-    let mut hash = fnv::FnvHasher::default();
-    hash.write(format!("{classification:?}").as_bytes());
-    for row in rows {
-        for (tag, index, lines) in [
-            (b'A', row.a, a_lines),
-            (b'B', row.b, b_lines),
-            (b'C', row.c, c_lines),
-        ] {
-            hash.write(&[tag]);
-            if let Some(line) = index.and_then(|index| lines.get(index)) {
-                hash.write(line.as_bytes());
-            } else {
-                hash.write(&[0xff]);
-            }
-            hash.write(&[0]);
-        }
-    }
-    hash.finish()
-}
-
 /// Group rows of one kind. The rows at `starts` never share a block with those
 /// above, so that lines aligned by hand are decided on their own.
-fn build_blocks(
-    rows: &[AlignedRow],
-    lines: SourceLines<'_, '_>,
-    starts: &[usize],
-) -> Vec<MergeBlock> {
+fn build_blocks(rows: &[AlignedRow], three_way: bool, starts: &[usize]) -> Vec<MergeBlock> {
     if rows.is_empty() {
         return Vec::new();
     }
-    let SourceLines {
-        a: a_lines,
-        b: b_lines,
-        c: c_lines,
-        three_way,
-    } = lines;
     let decisions: Vec<RowDecision> = rows
         .iter()
         .map(|row| {
@@ -1830,37 +1482,20 @@ fn build_blocks(
     }
     raw.push((start..rows.len(), decisions[start].clone()));
 
-    let mut occurrences = FxHashMap::<u64, u32>::default();
     raw.into_iter()
         .map(|(range, decision)| {
-            let fingerprint = block_fingerprint(
-                &rows[range.clone()],
-                decision.classification,
-                a_lines,
-                b_lines,
-                c_lines,
-            );
-            let occurrence = occurrences.entry(fingerprint).or_default();
-            let id = MergeBlockId {
-                fingerprint,
-                occurrence: *occurrence,
-            };
-            *occurrence = occurrence.saturating_add(1);
             let whitespace_conflict = decision.conflict
                 && rows[range.clone()]
                     .iter()
                     .all(|row| row.differs_only_in_whitespace(three_way));
             let is_delta = decision.selection.as_slice() != [MergeSource::A];
-            let automatic_selection = decision.selection;
             MergeBlock {
-                id,
                 rows: range,
                 classification: decision.classification,
                 is_delta,
                 original_conflict: decision.conflict,
                 whitespace_conflict,
-                selection: automatic_selection.clone(),
-                automatic_selection,
+                selection: decision.selection,
                 manual_content: None,
             }
         })
@@ -1997,7 +1632,7 @@ pub fn build_merge_plan_with_alignments(
         }
     }
 
-    let blocks = build_blocks(&rows, lines, &starts);
+    let blocks = build_blocks(&rows, three_way, &starts);
     let unresolved_blocks = blocks
         .iter()
         .enumerate()

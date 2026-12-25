@@ -1,7 +1,6 @@
 use super::*;
 use MergeSide::{Local, Remote};
 use gitcomet_core::merge::{MergeOptions, build_merge_plan_with_optional_base};
-use rustc_hash::FxHashMap;
 
 /// A line only the remote side changed, and one both sides did.
 fn merge(base: Option<&str>) -> (MergeDocument, String) {
@@ -11,7 +10,7 @@ fn merge(base: Option<&str>) -> (MergeDocument, String) {
         "changed\nsame\nremote\nend\n",
         &MergeOptions::default(),
     );
-    MergeDocument::from_plan(&plan, &FxHashMap::default(), plan.line_ending)
+    MergeDocument::from_plan(&plan, plan.line_ending)
 }
 
 /// The label of each entry, whether it is checked, and what it does unless it

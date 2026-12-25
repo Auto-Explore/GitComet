@@ -21,7 +21,6 @@ gitcomet-base = { workspace = true }
 chardetng = { workspace = true }
 encoding_rs = { workspace = true }
 faster-hex = { workspace = true }
-fnv = { workspace = true }
 gix-imara-diff = { workspace = true }
 gix-quote = { workspace = true }
 gix-validate = { workspace = true }

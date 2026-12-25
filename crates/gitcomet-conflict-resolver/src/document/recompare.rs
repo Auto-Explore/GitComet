@@ -6,7 +6,6 @@ use super::build::{Builder, Part};
 use super::{ChangeRecord, MergeChange, MergeDocument, MergeInput};
 use gitcomet_core::merge::differing_line_ranges;
 use gitcomet_text::rope::Rope;
-use std::borrow::Cow;
 use std::sync::Arc;
 
 /// A place between two lines, by how many lines of every input are above it.
@@ -203,8 +202,7 @@ impl Joined<'_> {
         }
         match change {
             Some((change, record)) => {
-                let text = Some(Cow::Borrowed(text));
-                let part = Part::new(change.clone(), record.decision, text);
+                let part = Part::new(change.clone(), record.decision, Some(text));
                 self.builder.push_change(&part);
             }
             None => self.builder.push_text(text),

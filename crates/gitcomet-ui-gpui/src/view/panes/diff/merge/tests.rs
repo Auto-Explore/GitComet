@@ -5,7 +5,6 @@ use gpui::context::AppContextEntity as _;
 use gpui::{
     Bounds, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, px, size,
 };
-use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -51,7 +50,7 @@ enum Asked {
 fn merge(base: Option<&str>, local: &str, remote: &str) -> (MergeDocument, String) {
     let options = MergeOptions::default();
     let plan = build_merge_plan_with_optional_base(base, local, remote, &options);
-    MergeDocument::from_plan(&plan, &FxHashMap::default(), plan.line_ending)
+    MergeDocument::from_plan(&plan, plan.line_ending)
 }
 
 /// `count` lines that all differ, with `line` in place of some of them.

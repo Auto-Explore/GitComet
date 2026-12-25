@@ -159,18 +159,13 @@ impl DiffRenderer {
         if self.conflict_resolver.refresh_deferred {
             return false;
         }
+        self.conflict_edits.rejoining = false;
         if changed || !same_target {
-            self.conflict_edits.rejoining = false;
             self.conflict_edits.superseded = None;
             return true;
         }
-        self.conflict_edits.rejoining = false;
         self.conflict_resolver.conflict_rev = conflict_rev;
-        let session = conflict.conflict_session.as_ref();
-        session.is_some_and(|session| {
-            session.path == file.path
-                && session.manual_alignments != self.conflict_resolver.manual_alignments
-        })
+        false
     }
 
     pub(in crate::view::panes::diff) fn sync_conflict_resolver(&mut self, cx: &mut Context<Self>) {

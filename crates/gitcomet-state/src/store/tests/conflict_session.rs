@@ -466,6 +466,35 @@ fn conflict_file_loaded_builds_binary_session() {
     assert!(session.base.is_binary());
     assert!(session.ours.is_binary());
     assert!(session.theirs.is_binary());
+    let current = session.current.as_ref().expect("the file's own bytes");
+    assert_eq!(current.as_bytes(), Some(&[0x89, 0x50, 0x4E, 0x48][..]));
+}
+
+/// Without the stages, the markers in the file are all there is to show.
+#[test]
+fn a_text_conflict_without_stages_needs_the_text_of_the_file() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let kind = FileConflictKind::BothModified;
+    let repo_id = setup_repo_with_conflict(&mut state, &mut repos, &id_alloc, "file.txt", kind);
+    let mode = crate::model::ConflictFileLoadMode::CurrentOnly;
+    let markers = "<<<<<<< ours\nours\n=======\ntheirs\n>>>>>>> theirs\n";
+
+    for current in [Some(markers), None] {
+        let load =
+            begin_conflict_load(&mut repos, &id_alloc, &mut state, repo_id, "file.txt", mode);
+        let file = ConflictFile {
+            current: current.map(Into::into),
+            ..ConflictFile::empty(PathBuf::from("file.txt"))
+        };
+        complete_conflict_load(&mut repos, &id_alloc, &mut state, &load, Ok(Some(file)));
+
+        let session = state.repos[0].conflict_state.conflict_session.as_ref();
+        assert_eq!(session.and_then(ConflictSession::current_text), current);
+        assert_eq!(session.is_some(), current.is_some());
+        assert!(session.is_none_or(|session| session.merge_plan.is_none()));
+    }
 }
 
 #[test]
@@ -744,7 +773,7 @@ fn conflict_file_loaded_prefers_backend_session_when_provided() {
         ),
         ..ConflictFile::empty(PathBuf::from("file.txt"))
     };
-    let provided_session = ConflictSession::new(
+    let provided_session = ConflictSession::from_stage_inputs(
         PathBuf::from("file.txt"),
         FileConflictKind::BothDeleted,
         ConflictPayload::Absent,

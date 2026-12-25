@@ -2,7 +2,7 @@ use super::prepared::ReducerInputs;
 use super::util::{EffectAccumulator, error_loadable};
 use crate::model::{AppState, ConflictFileLoadMode, Loadable, RepoId, RepoState, ResolutionReload};
 use crate::msg::Effect;
-use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
+use gitcomet_core::conflict_session::{ConflictPayload, ConflictResolverStrategy, ConflictSession};
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatusKind};
 use gitcomet_core::error::Error;
 use std::path::{Path, PathBuf};
@@ -65,9 +65,7 @@ pub(super) fn conflict_file_loaded(
 
 /// Build a `ConflictSession` from a loaded `ConflictFile` and the current repo status.
 ///
-/// Looks up the `FileConflictKind` from the status entries. Full loads derive
-/// text boundaries from immutable Git stages; CurrentOnly loads use a
-/// provisional marker-backed session until those stages arrive.
+/// Looks up the `FileConflictKind` from the status entries.
 fn build_conflict_session(
     repo_state: &crate::model::RepoState,
     file: &crate::model::ConflictFile,
@@ -83,78 +81,25 @@ fn build_conflict_session(
     let ours = ConflictPayload::from_stage_parts(file.ours_bytes.clone(), file.ours.clone());
     let theirs = ConflictPayload::from_stage_parts(file.theirs_bytes.clone(), file.theirs.clone());
 
-    let is_binary = base.is_binary() || ours.is_binary() || theirs.is_binary();
-    let strategy = gitcomet_core::conflict_session::ConflictResolverStrategy::for_conflict(
-        conflict_kind,
-        is_binary,
-    );
+    let current = match (&file.current, &file.current_bytes) {
+        (Some(text), _) => Some(ConflictPayload::Text(text.clone())),
+        (None, Some(bytes)) => Some(ConflictPayload::Binary(bytes.clone())),
+        (None, None) => None,
+    };
 
-    if strategy == gitcomet_core::conflict_session::ConflictResolverStrategy::FullTextResolver
-        && base.is_absent()
-        && ours.is_absent()
-        && theirs.is_absent()
-    {
-        // CurrentOnly intentionally omits the immutable stages. Build a
-        // provisional session from the worktree markers so first-paint picks
-        // have real regions; the Full upgrade replaces its inputs and retains
-        // matching choices.
-        file.current.as_ref().map(|current| {
-            ConflictSession::from_merged_shared_text(
-                file.path.to_path_buf(),
-                conflict_kind,
-                base,
-                ours,
-                theirs,
-                current.clone(),
-            )
-        })
-    } else if strategy
-        == gitcomet_core::conflict_session::ConflictResolverStrategy::FullTextResolver
-    {
-        let current = file
-            .current
-            .as_ref()
-            .map(|text| ConflictPayload::Text(text.clone()))
-            .or_else(|| {
-                file.current_bytes
-                    .as_ref()
-                    .map(|bytes| ConflictPayload::Binary(bytes.clone()))
-            });
-        Some(ConflictSession::from_stage_inputs_with_current(
-            file.path.to_path_buf(),
-            conflict_kind,
-            base,
-            ours,
-            theirs,
-            current,
-        ))
-    } else if let Some(current) = file.current.as_ref() {
-        Some(ConflictSession::from_merged_shared_text(
-            file.path.to_path_buf(),
-            conflict_kind,
-            base,
-            ours,
-            theirs,
-            current.clone(),
-        ))
-    } else if let Some(current) = file.current_bytes.as_ref() {
-        Some(ConflictSession::new_with_current(
-            file.path.to_path_buf(),
-            conflict_kind,
-            base,
-            ours,
-            theirs,
-            ConflictPayload::Binary(current.clone()),
-        ))
-    } else {
-        Some(ConflictSession::new(
-            file.path.to_path_buf(),
-            conflict_kind,
-            base,
-            ours,
-            theirs,
-        ))
-    }
+    // CurrentOnly omits the stages, so the markers in the text of the file are
+    // all there is to show until the Full load replaces this session.
+    let has_stages = !(base.is_absent() && ours.is_absent() && theirs.is_absent());
+    let session = ConflictSession::from_stage_inputs_with_current(
+        file.path.to_path_buf(),
+        conflict_kind,
+        base,
+        ours,
+        theirs,
+        current,
+    );
+    let shows_text = session.strategy == ConflictResolverStrategy::FullTextResolver;
+    (has_stages || !shows_text || session.current_text().is_some()).then_some(session)
 }
 
 pub(super) fn load_conflict_file(
