@@ -969,6 +969,8 @@ pub(super) struct WrapState {
     pub(super) dirty_ranges: Vec<Range<usize>>,
     /// Rows changed after ancestor views rendered from the old counts.
     pub(super) ancestor_rows_stale: bool,
+    /// What every row leaves free at its end.
+    pub(super) margin: Pixels,
 }
 
 impl WrapState {
@@ -986,7 +988,13 @@ impl WrapState {
             pending_job: None,
             dirty_ranges: Vec::new(),
             ancestor_rows_stale: false,
+            margin: Pixels::ZERO,
         }
+    }
+
+    /// How wide the rows of a text with these bounds are.
+    pub(super) fn width_in(&self, bounds: Bounds<Pixels>) -> Pixels {
+        (bounds.size.width - self.margin).max(px(0.0))
     }
 }
 

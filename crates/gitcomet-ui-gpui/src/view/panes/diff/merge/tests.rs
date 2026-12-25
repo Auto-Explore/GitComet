@@ -24,6 +24,7 @@ mod scrolling;
 mod searching;
 mod simple;
 mod unmarked;
+mod wrapping;
 
 const LOCAL: MergeSide = MergeSide::Local;
 const REMOTE: MergeSide = MergeSide::Remote;
@@ -103,6 +104,7 @@ impl<'a> Merging<'a> {
                     collapse_unchanged: false,
                     ignored: IgnoredDifferences::default(),
                     reveal_whitespace: false,
+                    word_wrap: false,
                 },
                 cx,
             );

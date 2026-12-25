@@ -152,6 +152,8 @@ pub(in crate::view) struct MergeDisplay {
     pub(in crate::view) ignored: IgnoredDifferences,
     /// Mark spaces, tabs and the ends of lines.
     pub(in crate::view) reveal_whitespace: bool,
+    /// Go on below where a line has no more room.
+    pub(in crate::view) word_wrap: bool,
 }
 
 pub(in crate::view) struct MergeView {
@@ -180,6 +182,8 @@ pub(in crate::view) struct MergeView {
     toggled_bases: FxHashSet<usize>,
     /// The texts of the cards, by the change and by where they are from.
     excerpts: FxHashMap<(usize, MergeInput), Excerpt>,
+    /// How many rows the texts on cards wrap to, of those that were laid out.
+    rows_on_cards: FxHashMap<(usize, MergeInput), usize>,
     /// Texts of cards that are closed now, one of which may have the keyboard.
     left_focus: Vec<FocusHandle>,
     unmarked: Unmarked,
@@ -234,6 +238,7 @@ impl MergeView {
             base_card: None,
             toggled_bases: FxHashSet::default(),
             excerpts: FxHashMap::default(),
+            rows_on_cards: FxHashMap::default(),
             left_focus: Vec::new(),
             unmarked: Unmarked::default(),
             simple: Simple::default(),
@@ -307,7 +312,7 @@ impl MergeView {
         self.selected = document.next_open_conflict(None);
         self.scrolling = Scrolling::default();
         self.search = Default::default();
-        self.scrolling.reveal = self.selected;
+        self.scrolling.aim.reveal = self.selected;
         for pane in &self.panes {
             pane.scroll.set_offset(Point::default());
         }
@@ -339,9 +344,9 @@ impl MergeView {
                 ..anchor
             }
         });
-        self.scrolling.anchor = anchor.filter(|_| conflict.is_some());
+        self.scrolling.aim.anchor = anchor.filter(|_| conflict.is_some());
         // The first one is not on screen yet when the texts are quick to load.
-        self.scrolling.reveal = self.scrolling.reveal.and(selected);
+        self.scrolling.aim.reveal = self.scrolling.aim.reveal.and(selected);
         self.selected = selected;
         self.show(document, result, language, cx);
     }
@@ -410,6 +415,7 @@ impl MergeView {
         self.toggled_bases.clear();
         let excerpts = std::mem::take(&mut self.excerpts);
         self.drop_excerpts(excerpts.into_values(), cx);
+        self.rows_on_cards.clear();
         self.aligning = None;
         if !self.has_texts_of(&document) {
             self.folds.clear();
@@ -443,11 +449,13 @@ impl MergeView {
             self.theme = display.theme;
             self.recolour(cx);
         }
-        if previous.is_some_and(|previous| previous.base_pane) != display.base_pane {
+        let had = |option: fn(MergeDisplay) -> bool| previous.is_some_and(option);
+        if had(|display| display.base_pane) != display.base_pane {
             self.panes_rearranged(cx);
         }
-        let collapsed = previous.is_some_and(|previous| previous.collapse_unchanged);
-        if collapsed != display.collapse_unchanged {
+        if had(|display| display.collapse_unchanged) != display.collapse_unchanged
+            || had(|display| display.word_wrap) != display.word_wrap
+        {
             self.keep_place();
             self.lines_moved(cx);
         }
@@ -484,8 +492,13 @@ impl MergeView {
             if let Some(display) = display {
                 input.set_tab_size(display.tab_size, cx);
                 input.set_reveal_whitespace(display.reveal_whitespace, cx);
+                input.set_soft_wrap(display.word_wrap, cx);
             }
         });
+    }
+
+    fn wraps(&self) -> bool {
+        self.display.is_some_and(|display| display.word_wrap)
     }
 
     /// Follow the font size, the density and the width, which the heights
@@ -497,7 +510,19 @@ impl MergeView {
             self.dress_editors(cx);
         }
         if previous != sizes {
+            // Most texts near the view keep their rows, as in a window that is
+            // being resized.
+            let excerpts = &self.excerpts;
+            self.rows_on_cards
+                .retain(|text, _| excerpts.contains_key(text));
             self.lines_moved(cx);
+        }
+        for row in self.pane_rows() {
+            let margin = self.wrap_margin(row, cx);
+            for &pane in row.panes {
+                let input = self.input(pane).clone();
+                input.update(cx, |input, cx| input.set_wrap_margin(margin, cx));
+            }
         }
     }
 

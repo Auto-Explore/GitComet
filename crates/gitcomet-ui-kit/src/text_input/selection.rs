@@ -487,7 +487,9 @@ impl TextInput {
         }
     }
 
-    pub(super) fn cursor_vertical_span(&self, cursor: usize) -> Option<(Pixels, Pixels)> {
+    /// The top and the bottom of the row that a caret at `cursor` is in, from
+    /// the top of the text, as last painted. `None` when its line was not.
+    pub fn cursor_vertical_span(&self, cursor: usize) -> Option<(Pixels, Pixels)> {
         let layout = self.layout.last.as_ref()?;
         let starts = self.layout.line_starts.as_ref()?;
         let line_height = if self.layout.line_height.is_zero() {

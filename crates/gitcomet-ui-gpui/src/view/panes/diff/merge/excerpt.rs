@@ -14,6 +14,9 @@ use gpui::{
 };
 use std::ops::Range;
 
+/// What wrapped lines leave free at their end.
+pub(super) const WRAP_MARGIN: Pixels = px(8.0);
+
 pub(super) struct Excerpt {
     pub(super) input: Entity<TextInput>,
     pub(super) scroll: ScrollHandle,
@@ -34,13 +37,22 @@ impl Excerpt {
         let start = text.bytes(&lines).start;
         let scroll = ScrollHandle::new();
         let input = editor(true, &scroll, cx);
-        input.update(cx, |input, cx| input.set_text(own.to_string(), cx));
+        input.update(cx, |input, cx| {
+            input.set_wrap_margin(WRAP_MARGIN, cx);
+            input.set_text(own.to_string(), cx);
+        });
         Self {
             input,
             scroll,
             lines,
             bytes: start..start + own.len(),
         }
+    }
+
+    /// How many rows its lines wrap to, once they were laid out.
+    pub(super) fn rows(&self, cx: &App) -> Option<usize> {
+        let rows = self.input.read(cx).wrap_projection(self.lines.len());
+        (rows.generation() > 0).then(|| rows.total_rows())
     }
 
     /// Where `bytes` of the whole text are in this one.

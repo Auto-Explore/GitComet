@@ -120,7 +120,7 @@ impl MapView for MergeView {
     }
 
     fn map_pressed(&mut self) {
-        self.scrolling.reveal = None;
+        self.scrolling.aim.reveal = None;
         self.pointed_mark = None;
     }
 

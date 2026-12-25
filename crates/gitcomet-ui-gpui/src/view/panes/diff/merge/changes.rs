@@ -83,7 +83,7 @@ impl MergeView {
             in_place(index).filter(|&new| document.change(new) == previous.get(index))
         };
         self.selected = self.selected.and_then(in_place);
-        self.scrolling.reveal = self.scrolling.reveal.and_then(in_place);
+        self.scrolling.aim.reveal = self.scrolling.aim.reveal.and_then(in_place);
         self.hovered = None;
         self.toggled_bases = self
             .toggled_bases
@@ -112,6 +112,10 @@ impl MergeView {
                 None => gone.push(excerpt),
             }
         }
+        self.rows_on_cards = std::mem::take(&mut self.rows_on_cards)
+            .into_iter()
+            .filter_map(|((index, input), rows)| Some(((same(index)?, input), rows)))
+            .collect();
         self.drop_excerpts(gone, cx);
         self.find_simple(cx);
     }

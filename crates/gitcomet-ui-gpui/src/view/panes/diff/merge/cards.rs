@@ -2,16 +2,17 @@
 //! of its lines in the result: the texts to choose from, each with its buttons.
 
 use super::buttons::side_name;
-use super::excerpt::Excerpt;
+use super::excerpt::{Excerpt, WRAP_MARGIN};
 use super::layout::MergeLayout;
 use super::outline::change_name;
 use super::paint::{LINE_WIDTH, Numbers};
+use super::pane::GapKind;
 use super::render::map_width;
 use super::tones::Tone;
 use super::{BOTH_EDITS, MergeView, NO_BASE, Pane};
 use crate::kit::click::PointerClickExt as _;
 use crate::ui_scale::UiScale;
-use crate::view::components::{Button, ButtonStyle, Scrollbar};
+use crate::view::components::{Button, ButtonStyle};
 use crate::view::conflict_resolver::document::{
     ChangeDecision, ChangeOrigin, MergeAction, MergeChange, MergeInput, MergeSide, SideState,
 };
@@ -21,8 +22,8 @@ use gpui::{AnyElement, App, Context, Div, MouseButton, Pixels, Point, Window, di
 use rustc_hash::FxHashMap;
 use std::ops::Range;
 
-/// How many lines a card shows of one text. More are scrolled inside it.
-const MOST_LINES: usize = 12;
+/// How many rows a card shows of one text. More are scrolled inside it.
+const MOST_ROWS: usize = 12;
 /// The space between a card and the edges of the result.
 const INSET: f32 = 12.0;
 /// How many excerpts are kept, with those of cards that are out of view.
@@ -41,16 +42,16 @@ pub(super) struct CardSizes {
     actions: Pixels,
     pub(super) line: Pixels,
     font_size: Pixels,
-    /// The space for a line on the card of a change. A longer one needs a
-    /// scrollbar.
+    /// The space for a line on the card of a change. A longer one wraps or
+    /// needs a scrollbar.
     line_width: Pixels,
 }
 
 impl CardSizes {
-    /// The height of a text with `count` lines, as much of it as is shown.
+    /// The height of a text with `count` rows, as much of it as is shown.
     /// Without any there is a row that says so.
-    pub(super) fn lines(&self, count: usize) -> Pixels {
-        self.line * count.clamp(1, MOST_LINES) as f32
+    pub(super) fn rows(&self, count: usize) -> Pixels {
+        self.line * count.clamp(1, MOST_ROWS) as f32
     }
 }
 
@@ -136,7 +137,7 @@ impl MergeView {
         }
         self.sync_syntax(Pane::Base, None, cx);
         self.selected = Some(change);
-        self.scrolling.reveal = Some(change);
+        self.scrolling.aim.reveal = Some(change);
         self.lines_moved(cx);
         cx.notify();
     }
@@ -165,10 +166,46 @@ impl MergeView {
         let sizes = &self.card_sizes;
         let text = self.input(Pane::of_input(input)).read(cx);
         if text.content_width_of(lines.clone(), sizes.font_size) > sizes.line_width {
-            Scrollbar::gutter()
+            self.strip()
         } else {
             px(0.0)
         }
+    }
+
+    /// How many rows some lines of a text take on a card with room for lines of
+    /// `width`: as many as were `measured`, or about as many before that.
+    pub(super) fn card_rows(
+        &self,
+        input: MergeInput,
+        lines: &Range<usize>,
+        measured: Option<usize>,
+        width: Pixels,
+        cx: &App,
+    ) -> usize {
+        if !self.wraps() {
+            return lines.len();
+        }
+        measured.unwrap_or_else(|| {
+            let text = self.input(Pane::of_input(input)).read(cx);
+            let width = width - WRAP_MARGIN;
+            text.wrapped_rows_of(lines.clone(), width, self.card_sizes.font_size)
+        })
+    }
+
+    /// The height of a text on the card of a change, and how much of it is for
+    /// the scrollbar.
+    fn card_text_height(
+        &self,
+        index: usize,
+        input: MergeInput,
+        lines: &Range<usize>,
+        cx: &App,
+    ) -> (Pixels, Pixels) {
+        let sizes = &self.card_sizes;
+        let measured = self.rows_on_cards.get(&(index, input)).copied();
+        let rows = self.card_rows(input, lines, measured, sizes.line_width, cx);
+        let scrollbar = self.scrollbar_height(input, lines, cx);
+        (sizes.rows(rows) + scrollbar, scrollbar)
     }
 
     /// Where the texts on the card of a change are, measured from the top of the
@@ -184,9 +221,9 @@ impl MergeView {
         let mut end = sizes.margin + LINE_WIDTH + sizes.title;
         let texts = self.card_texts(index).zip(std::iter::repeat(change));
         texts.filter_map(move |(input, change)| {
-            let lines = change?.lines(input);
             let start = end + sizes.header;
-            end = start + sizes.lines(lines.len()) + self.scrollbar_height(input, lines, cx);
+            let (height, _) = self.card_text_height(index, input, change?.lines(input), cx);
+            end = start + height;
             Some((input, start..end))
         })
     }
@@ -208,6 +245,34 @@ impl MergeView {
         let texts = self.card_text_spans(index, cx).last();
         let end = texts.map_or(px(0.0), |(_, span)| span.end);
         end + sizes.actions + LINE_WIDTH + sizes.margin
+    }
+
+    /// Make room for the rows that wrapped lines on the cards turned out to
+    /// have. Returns whether that moves anything.
+    pub(super) fn fit_cards(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.wraps() {
+            return false;
+        }
+        for (&text, excerpt) in &self.excerpts {
+            if let Some(rows) = excerpt.rows(cx) {
+                self.rows_on_cards.insert(text, rows);
+            }
+        }
+        let result = &self.panes[Pane::Result.index()];
+        let has_room = |change, kind, height| {
+            let gap = result.gap(change, kind);
+            let gap = gap.and_then(|gap| result.input.read(cx).row_gap(gap));
+            gap.is_none_or(|gap| gap.height == height)
+        };
+        let base = self.base_card_place(cx);
+        let mut cards = self.excerpts.keys().map(|&(change, _)| change);
+        let is_all_there = base
+            .is_none_or(|(change, height)| has_room(change, GapKind::BaseCard, height))
+            && cards.all(|change| has_room(change, GapKind::Card, self.card_height(change, cx)));
+        if !is_all_there {
+            self.lines_moved(cx);
+        }
+        !is_all_there
     }
 
     /// The lines of a change in one of the texts, in an editor of their own.
@@ -399,8 +464,7 @@ impl MergeView {
     ) -> Div {
         let theme = self.theme;
         let left = text_left(numbers, cx);
-        let lines = change.lines(input);
-        let scrollbar = self.scrollbar_height(input, lines, cx);
+        let (height, scrollbar) = self.card_text_height(index, input, change.lines(input), cx);
         let is_open = side_of(input).is_some_and(|side| decision.side(side) == SideState::Open);
         let tone = self
             .document
@@ -422,7 +486,7 @@ impl MergeView {
                 .child(format!("{} has nothing here", input_name(input))),
         };
         area.flex_none()
-            .h(self.card_sizes.lines(lines.len()) + scrollbar)
+            .h(height)
             .when_some(tone, |area, tone| area.bg(tone.row(theme)))
     }
 

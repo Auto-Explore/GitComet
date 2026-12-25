@@ -3,7 +3,6 @@
 use super::paint::Numbers;
 use super::render::{gutter_width, map_width};
 use super::scroll_map::PANES;
-use super::scrolling::{Anchor, Place};
 use super::{MergeEvent, MergeView, Pane};
 use crate::ui_scale::UiScale;
 use crate::view::components::{Scrollbar, content_header_height};
@@ -170,14 +169,8 @@ impl MergeView {
             let span = self.placement.change(Pane::Result, change);
             span.is_some_and(|span| view.contains(&span.start))
         });
-        self.scrolling.reveal = self.scrolling.reveal.or(at);
-        self.scrolling.anchor = self.placement.lines(Pane::Result).map(|lines| {
-            let line = lines.line_at(view.start);
-            Anchor {
-                place: Place::Line(line),
-                below_top: lines.line_top(line) - view.start,
-            }
-        });
+        self.scrolling.aim.reveal = self.scrolling.aim.reveal.or(at);
+        self.scrolling.aim.anchor = self.first_line(Pane::Result);
     }
 
     /// The panes on screen, from the top row to the bottom one.
@@ -197,6 +190,15 @@ impl MergeView {
         Pane::ALL.map(|pane| rows.iter().any(|row| row.panes.contains(&pane)))
     }
 
+    /// The space for a scrollbar below every text. Wrapped ones need none.
+    pub(super) fn strip(&self) -> Pixels {
+        if self.wraps() {
+            px(0.0)
+        } else {
+            Scrollbar::gutter()
+        }
+    }
+
     /// The height of a pane's text in `body`, which has the headers of every
     /// row but the first in it.
     pub(super) fn pane_height(&self, pane: Pane, body: Bounds<Pixels>, cx: &App) -> Pixels {
@@ -206,7 +208,7 @@ impl MergeView {
         let total: f32 = rows.iter().map(|row| row.share).sum();
         let own = rows.iter().find(|row| row.panes.contains(&pane));
         let own = own.map_or(0.0, |row| row.share / total);
-        (shared * own - Scrollbar::gutter()).max(px(0.0))
+        (shared * own - self.strip()).max(px(0.0))
     }
 
     /// The part of the window a row fills, with its line numbers and the
@@ -219,7 +221,7 @@ impl MergeView {
         let (first, last) = (bounds(row.panes.first()), bounds(row.panes.last()));
         Bounds::from_corners(
             point(first.left() - numbers.width, first.top()),
-            point(last.right(), last.bottom() + Scrollbar::gutter()),
+            point(last.right(), last.bottom() + self.strip()),
         )
     }
 }

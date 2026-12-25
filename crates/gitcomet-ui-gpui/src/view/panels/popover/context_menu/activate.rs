@@ -150,6 +150,16 @@ impl PopoverHost {
         cx.defer(move |cx| renderer.update(cx, update));
     }
 
+    /// Give the keyboard back to the diff panel while its menu stays open. The
+    /// menu of the merge tool keeps it, so that Escape closes the menu.
+    fn focus_diff_behind_menu(&self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        if self.popover != Some(PopoverKind::MergetoolSettingsMenu) {
+            let renderer = self.diff_menu_renderer();
+            let focus = renderer.read(cx).diff_panel_focus_handle.clone();
+            window.focus(&focus, cx);
+        }
+    }
+
     fn open_from_menu(
         &mut self,
         kind: PopoverKind,
@@ -1450,9 +1460,7 @@ impl PopoverHost {
             }
         } else {
             if restore_diff_panel_focus_after_action {
-                let renderer = self.diff_menu_renderer();
-                let focus = renderer.read(cx).diff_panel_focus_handle.clone();
-                window.focus(&focus, cx);
+                self.focus_diff_behind_menu(window, cx);
             }
             cx.notify();
         }

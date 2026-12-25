@@ -1571,3 +1571,150 @@ fn scrolling_a_large_wrapped_document_retains_only_the_shaped_lines(cx: &mut gpu
         "allocated slots for {max_slots} wrapped lines per frame"
     );
 }
+
+/// Lines of long words, whose rows are more than their length says.
+fn badly_wrapping_text(lines: usize) -> String {
+    (0..lines)
+        .map(|line| "wrapsbadlyinmostplace ".repeat(line % 9) + "\n")
+        .collect()
+}
+
+#[gpui::test]
+fn rows_leave_a_margin_free_that_belongs_to_the_text(cx: &mut gpui::TestAppContext) {
+    crate::test_support::use_real_text_backend(cx);
+    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let text = "words that go on ".repeat(12);
+    let input = seed_wrapped_input(&view, cx, &text);
+    let rows =
+        |cx: &mut gpui::VisualTestContext| cx.update(|_, app| input.read(app).wrap.row_counts[0]);
+    let without = rows(cx);
+    for margin in [100.0, 0.0, 60.0] {
+        cx.update(|_, app| {
+            input.update(app, |input, cx| input.set_wrap_margin(px(margin), cx));
+        });
+        draw_frame(cx);
+        // The first frame says how high the text is, and the next one is it.
+        draw_frame(cx);
+        assert_eq!(rows(cx) > without, margin > 0.0, "{margin}");
+        cx.update(|_, app| {
+            let input = input.read(app);
+            let bounds = input.layout.bounds.unwrap();
+            let word_ends = input.text().match_indices(' ').map(|(end, _)| end);
+            let right = word_ends
+                .map(|end| input.hotspot_bounds(&(end - 1..end)).unwrap().right())
+                .fold(px(0.0), Pixels::max);
+            assert!(right <= bounds.right() - px(margin), "{margin}: {right:?}");
+        });
+    }
+
+    // A press there is one beside the row, at its end.
+    let (at, end) = cx.update(|_, app| {
+        let input = input.read(app);
+        let bounds = input.layout.bounds.unwrap();
+        let second = bounds.top() + input.layout.line_height * 1.5;
+        let at = point(bounds.right() - px(5.0), second);
+        let offsets = 0..input.text().len();
+        let is_above = |&offset: &usize| {
+            let (top, _) = input.cursor_vertical_span(offset).unwrap();
+            bounds.top() + top < second
+        };
+        (at, offsets.filter(is_above).max().unwrap())
+    });
+    cx.simulate_click(at, gpui::Modifiers::default());
+    let caret = cx.update(|_, app| input.read(app).cursor_offset());
+    assert!(
+        caret.abs_diff(end) <= 1,
+        "{caret} for a row that ends at {end}"
+    );
+}
+
+#[gpui::test]
+fn lines_can_be_measured_before_they_are_laid_out(cx: &mut gpui::TestAppContext) {
+    crate::test_support::use_real_text_backend(cx);
+    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let input = seed_wrapped_input(&view, cx, &badly_wrapping_text(3_000));
+    cx.update(|_, app| {
+        input.update(app, |input, cx| input.set_wrap_margin(px(20.0), cx));
+    });
+    draw_frame(cx);
+    cx.run_until_parked();
+    draw_frame(cx);
+    let rows = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| input.read(app).wrap.row_counts.clone())
+    };
+    let measure = |cx: &mut gpui::VisualTestContext, line: usize| {
+        cx.update(|window, app| {
+            input.update(app, |input, cx| {
+                let lines = input.line_geometry(window);
+                let top = lines.line_top(line);
+                input.measure_rows_in(top..top + px(1_500.0), window, cx);
+                let around = lines.line_at(top - px(500.0))..lines.line_at(top + px(2_000.0)) + 1;
+                (line..lines.line_at(top + px(1_500.0)) + 1, around)
+            })
+        })
+    };
+    let guessed = rows(cx);
+    let (wanted, around) = measure(cx, 1_000);
+    let measured = rows(cx);
+    assert!(measured[wanted.clone()] != guessed[wanted.clone()]);
+    // Not many more than that are measured.
+    assert!(around.start < wanted.start && wanted.end < around.end);
+    assert_eq!(measured[..around.start], guessed[..around.start]);
+    assert_eq!(measured[around.end..], guessed[around.end..]);
+
+    // Nothing changes there when they come into view.
+    for line in wanted.step_by(2) {
+        cx.update(|window, app| {
+            let top = input.read(app).line_geometry(window).line_top(line);
+            view.read(app).scroll.set_offset(point(px(0.0), -top));
+        });
+        draw_frame(cx);
+        assert!(rows(cx) == measured, "{line}");
+    }
+
+    // Small steps have something to do only now and then.
+    let mut changed = 0;
+    let mut before = rows(cx);
+    for line in 1_000..1_100 {
+        measure(cx, line);
+        let now = rows(cx);
+        changed += usize::from(now != before);
+        before = now;
+    }
+    assert!((1..20).contains(&changed), "{changed} of 100 steps");
+}
+
+#[gpui::test]
+fn the_rows_of_some_lines_can_be_guessed_for_any_width(cx: &mut gpui::TestAppContext) {
+    crate::test_support::use_real_text_backend(cx);
+    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let text = format!("{}\n\nshort\n{}", "a b c ".repeat(200), "a b c ".repeat(50));
+    let input = seed_wrapped_input(&view, cx, &text);
+    cx.update(|_, app| {
+        input.update(app, |input, cx| {
+            input.set_content_width_layout(true);
+            input.set_editor_font(cx);
+            input.set_text(text.clone(), cx);
+        });
+    });
+    draw_frame(cx);
+    draw_frame(cx);
+    cx.update(|_, app| {
+        let input = input.read(app);
+        let (_, font_size) = input.wrap.row_counts_font.clone().unwrap();
+        let rows = |lines, width| input.wrapped_rows_of(lines, width, font_size);
+        let width = input.wrap.width_in(input.layout.bounds.unwrap());
+        let (long, short) = (rows(0..1, width), rows(3..4, width));
+        let measured = input.wrap.row_counts[0];
+        assert!(
+            long.abs_diff(measured) <= measured / 8,
+            "{long} for {measured}"
+        );
+        assert!(long.abs_diff(short * 4) <= 4);
+        assert!(rows(0..1, width / 2.0).abs_diff(long * 2) <= 2);
+        // An empty line has a row too, and no lines have none.
+        assert_eq!(rows(1..3, width), 2);
+        assert_eq!(rows(2..2, width), 0);
+        assert_eq!(rows(0..4, width), long + 2 + short);
+    });
+}

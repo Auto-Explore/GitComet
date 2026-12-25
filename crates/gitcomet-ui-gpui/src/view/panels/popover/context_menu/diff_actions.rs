@@ -113,12 +113,13 @@ pub(super) fn marker_map_entry(enabled: bool) -> ContextMenuItem {
     }
 }
 
-/// What the diff view and the merge tool show of a text: which changes count,
-/// and whether its whitespace is to be seen.
+/// How the diff view and the merge tool show a text: which changes count,
+/// whether its whitespace is to be seen, and what happens to long lines.
 pub(super) fn text_entries(
     comparison: DiffComparison,
     reveal_whitespace_chars: bool,
-) -> [ContextMenuItem; 3] {
+    word_wrap: bool,
+) -> [ContextMenuItem; 4] {
     let entry = |label: &'static str, is_on: bool, action| ContextMenuItem::Entry {
         label: label.into(),
         icon: is_on.then_some("icons/check.svg".into()),
@@ -148,6 +149,13 @@ pub(super) fn text_entries(
                 enabled: !reveal_whitespace_chars,
             },
         ),
+        entry(
+            "Word wrap",
+            word_wrap,
+            ContextMenuAction::SetDiffWordWrap {
+                enabled: !word_wrap,
+            },
+        ),
     ]
 }
 
@@ -159,23 +167,15 @@ fn model_for_diff_actions(
     show_marker_map: bool,
     italic_comments: bool,
 ) -> ContextMenuModel {
-    let [whitespace_changes, ignored_case, whitespace_chars] =
-        text_entries(comparison, reveal_whitespace_chars);
+    let [whitespace_changes, ignored_case, whitespace_chars, wrapping] =
+        text_entries(comparison, reveal_whitespace_chars, word_wrap);
     ContextMenuModel::new(vec![
         ContextMenuItem::Header("Diff actions".into()),
         ContextMenuItem::Separator,
         whitespace_changes,
         ignored_case,
         whitespace_chars,
-        ContextMenuItem::Entry {
-            label: "Word wrap".into(),
-            icon: word_wrap.then_some("icons/check.svg".into()),
-            shortcut: None,
-            disabled_reason: None,
-            action: Box::new(ContextMenuAction::SetDiffWordWrap {
-                enabled: !word_wrap,
-            }),
-        },
+        wrapping,
         ContextMenuItem::Entry {
             label: "Show line numbers".into(),
             icon: show_line_numbers.then_some("icons/check.svg".into()),

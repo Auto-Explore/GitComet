@@ -7,7 +7,7 @@ type Step = fn(&mut MergeToolFixture);
 pub(crate) fn bench_merge_tool(c: &mut Criterion) {
     let large_lines = env_usize("GITCOMET_BENCH_MERGE_LINES", 55_000);
     let large_changes = env_usize("GITCOMET_BENCH_MERGE_CHANGES", 1_000);
-    let steps: [(&str, Step); 8] = [
+    let steps: [(&str, Step); 10] = [
         ("open", |fixture| {
             std::hint::black_box(fixture.open());
         }),
@@ -25,6 +25,16 @@ pub(crate) fn bench_merge_tool(c: &mut Criterion) {
         }),
         ("save", |fixture| {
             std::hint::black_box(fixture.save());
+        }),
+        ("wrap", |fixture| {
+            for word_wrap in [true, false] {
+                fixture.word_wrap(word_wrap);
+            }
+        }),
+        // Last, since the lines stay wrapped.
+        ("scroll_wrapped", |fixture| {
+            fixture.word_wrap(true);
+            fixture.scroll();
         }),
     ];
 

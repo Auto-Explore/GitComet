@@ -14,7 +14,7 @@ impl Merging<'_> {
         self
     }
 
-    fn excerpt<R>(
+    pub(super) fn excerpt<R>(
         &mut self,
         change: usize,
         input: impl Into<MergeInput>,
@@ -37,7 +37,7 @@ impl Merging<'_> {
     }
 
     /// Bring a change into view.
-    fn show(&mut self, change: usize) {
+    pub(super) fn show(&mut self, change: usize) {
         self.update(|view, cx| view.show_change(change, cx));
     }
 }

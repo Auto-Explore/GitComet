@@ -15,9 +15,9 @@ use std::sync::Arc;
 
 type Highlights = Vec<(Range<usize>, HighlightStyle)>;
 
-/// How many frames the way to a match may take: it can only be scrolled to
-/// sideways once its line is laid out.
-const SIDEWAYS_ATTEMPTS: u8 = 4;
+/// How many frames the way to a match may take: its place in the line is only
+/// known once that is laid out.
+const ATTEMPTS: u8 = 4;
 
 /// A match in one of the panes.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -208,9 +208,9 @@ pub(super) struct SoughtMatch {
     /// The change with the card it is on, where `bytes` are those of the text
     /// on the card.
     card: Option<usize>,
-    /// Its line is in view. What is left is to scroll sideways, for as many
-    /// frames as this says.
-    sideways: Option<u8>,
+    /// Its line is in view. What is left is to scroll to its place there, for as
+    /// many frames as this says.
+    within_line: Option<u8>,
 }
 
 /// Scroll so that `wanted` is in the middle, unless it is in a view of this
@@ -326,11 +326,11 @@ impl MergeView {
         input.update(cx, |input, cx| {
             input.set_selected_range(bytes.clone(), false, window, cx);
         });
-        self.scrolling.sought = Some(SoughtMatch {
+        self.scrolling.aim.sought = Some(SoughtMatch {
             pane,
             bytes,
             card,
-            sideways: None,
+            within_line: None,
         });
         cx.notify();
     }
@@ -378,20 +378,20 @@ impl MergeView {
         window: &mut Window,
         cx: &App,
     ) {
-        let Some(mut sought) = self.scrolling.sought.take() else {
+        let Some(mut sought) = self.scrolling.aim.sought.take() else {
             return;
         };
         let Some((input, scroll)) = self.sought_editor(&sought) else {
             return;
         };
         let input = input.read(cx);
-        let Some(attempts) = sought.sideways else {
+        let Some(attempts) = sought.within_line else {
             let line = input.text_snapshot().row_for_offset(sought.bytes.start);
             let lines = input.line_geometry(window);
             let span = lines.lines_span(&(line..line + 1));
             let pane = match sought.card.zip(sought.pane.input()) {
                 Some((index, text)) => {
-                    let height = self.card_sizes.lines(lines.line_count());
+                    let height = self.card_sizes.rows(lines.line_count());
                     scroll_to_middle(scroll, &lines, span, height, window);
                     let height = heights[Pane::Result.index()];
                     self.scroll_to_card(index, text, height, window, cx);
@@ -406,15 +406,25 @@ impl MergeView {
             // The other panes are to follow this one, also when it is in place
             // already.
             self.scrolling.leader = Some(pane);
-            sought.sideways = Some(SIDEWAYS_ATTEMPTS);
-            self.scrolling.sought = Some(sought);
+            sought.within_line = Some(ATTEMPTS);
+            self.scrolling.aim.sought = Some(sought);
             window.request_animation_frame();
             return;
         };
 
-        let start = input.cursor_content_x(sought.bytes.start);
-        match start.zip(input.cursor_content_x(sought.bytes.end)) {
-            Some((left, right)) => {
+        let is_laid_out = if self.wraps() {
+            // Its line can have more rows than there is room for.
+            let row = input.cursor_vertical_span(sought.bytes.start);
+            if let Some((top, bottom)) = row {
+                let height = scroll.bounds().size.height;
+                let lines = input.line_geometry(window);
+                scroll_to_middle(scroll, &lines, top..bottom, height, window);
+            }
+            row.is_some()
+        } else {
+            let start = input.cursor_content_x(sought.bytes.start);
+            let ends = start.zip(input.cursor_content_x(sought.bytes.end));
+            if let Some((left, right)) = ends {
                 let offset = scroll.offset();
                 let width = scroll.bounds().size.width;
                 let most = scroll.max_offset().x;
@@ -422,12 +432,12 @@ impl MergeView {
                     scroll.set_offset(point(x, offset.y));
                 }
             }
-            None if attempts > 1 => {
-                sought.sideways = Some(attempts - 1);
-                self.scrolling.sought = Some(sought);
-                window.request_animation_frame();
-            }
-            None => {}
+            ends.is_some()
+        };
+        if !is_laid_out && attempts > 1 {
+            sought.within_line = Some(attempts - 1);
+            self.scrolling.aim.sought = Some(sought);
+            window.request_animation_frame();
         }
     }
 }

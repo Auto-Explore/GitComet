@@ -314,7 +314,58 @@ impl TextInput {
     /// Wraps edited lines before layout, at the last frame's width and font, so
     /// this frame is laid out at their height. Prepaint corrects a resize.
     pub(super) fn measure_edited_wrap_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !(self.multiline && self.soft_wrap) || self.wrap.dirty_ranges.is_empty() {
+        if self.wrap.dirty_ranges.is_empty() {
+            return;
+        }
+        self.measure_wrap_rows(window, cx, |input, line_count, _| {
+            let dirty_ranges = input.take_normalized_wrap_dirty_ranges(line_count);
+            // Left for prepaint to confirm at the final width.
+            input.wrap.dirty_ranges.clone_from(&dirty_ranges);
+            let dirty_line_count = dirty_ranges.iter().map(Range::len).sum::<usize>();
+            if dirty_line_count > TEXT_INPUT_WRAP_DIRTY_SYNC_LINE_LIMIT {
+                return Vec::new();
+            }
+            dirty_ranges.into_iter().flatten().collect()
+        });
+    }
+
+    /// Wraps the lines of soft-wrapped text that are in `view`, measured from
+    /// the top of the text, at the last frame's width and font. A host that
+    /// lays something out beside the lines before they are laid out themselves
+    /// has their final rows then. When there is something to do it takes some
+    /// lines around `view` too, since every change of the rows makes work for
+    /// the whole text.
+    pub fn measure_rows_in(
+        &mut self,
+        view: Range<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.measure_wrap_rows(window, cx, |input, line_count, window| {
+            let line_height = input.effective_line_height(window);
+            let geometry = input.line_geometry_for(line_count, line_height, window);
+            let estimated = |view: Range<Pixels>| -> Vec<usize> {
+                let lines = geometry.lines_between(view.start, view.end, 0);
+                let is_estimated = |&line: &usize| !input.wrap.row_counts_current[line];
+                lines.lines().filter(is_estimated).collect()
+            };
+            if estimated(view.clone()).is_empty() {
+                return Vec::new();
+            }
+            let around = (view.end - view.start) / 3.0;
+            estimated(view.start - around..view.end + around)
+        });
+    }
+
+    /// Wraps the lines that `choose` picks out of so many, at the last frame's
+    /// width and font. Does nothing before the first frame.
+    fn measure_wrap_rows(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        choose: impl FnOnce(&mut Self, usize, &Window) -> Vec<usize>,
+    ) {
+        if !(self.multiline && self.soft_wrap) {
             return;
         }
         let Some((base_font, font_size)) = self.wrap.row_counts_font.clone() else {
@@ -323,7 +374,7 @@ impl TextInput {
         let Some(wrap_width) = self
             .layout
             .bounds
-            .map(|bounds| bounds.size.width.max(px(0.0)))
+            .map(|bounds| self.wrap.width_in(bounds))
             .filter(|width| self.wrap.row_counts_width == Some(width.round()))
         else {
             return;
@@ -335,13 +386,7 @@ impl TextInput {
         if self.wrap.row_counts.len() != line_count {
             return;
         }
-        let dirty_ranges = self.take_normalized_wrap_dirty_ranges(line_count);
-        // Left for prepaint to confirm at the final width.
-        self.wrap.dirty_ranges.clone_from(&dirty_ranges);
-        let dirty_line_count = dirty_ranges.iter().map(Range::len).sum::<usize>();
-        if dirty_line_count > TEXT_INPUT_WRAP_DIRTY_SYNC_LINE_LIMIT {
-            return;
-        }
+        let lines = choose(self, line_count, window);
 
         let has_content = !content.is_empty();
         let line_source = match substitute_text.as_deref() {
@@ -349,7 +394,7 @@ impl TextInput {
             None => LineTextSource::Document(&content),
         };
         let mut rows_changed = false;
-        for line_ix in dirty_ranges.into_iter().flatten() {
+        for line_ix in lines {
             let line_start = line_starts.line_start(line_ix).unwrap_or(0);
             let line_text = line_source.line_text(line_ix);
             // Bold or italic highlights move wrap points.

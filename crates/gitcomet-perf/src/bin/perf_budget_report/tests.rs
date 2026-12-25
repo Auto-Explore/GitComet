@@ -479,7 +479,16 @@ fn perf_budgets_include_merge_tool_targets() {
         .map(|spec| spec.label)
         .collect::<Vec<_>>();
     for step in [
-        "open", "show", "scroll", "decide", "type", "fold", "search", "save",
+        "open",
+        "show",
+        "scroll",
+        "decide",
+        "type",
+        "fold",
+        "search",
+        "save",
+        "wrap",
+        "scroll_wrapped",
     ] {
         for size in ["small", "large"] {
             let label = format!("merge_tool/{step}/{size}");

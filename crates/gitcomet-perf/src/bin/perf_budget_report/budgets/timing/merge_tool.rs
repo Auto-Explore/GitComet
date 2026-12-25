@@ -90,4 +90,26 @@ pub(crate) const PERF_BUDGETS: &[PerfBudgetSpec] = &[
         estimate_path: "merge_tool/save/large/new/estimates.json",
         threshold_ns: 50.0 * NANOS_PER_MILLISECOND,
     },
+    // Two frames: long lines go on below, and beyond the edge again.
+    PerfBudgetSpec {
+        label: "merge_tool/wrap/small",
+        estimate_path: "merge_tool/wrap/small/new/estimates.json",
+        threshold_ns: 80.0 * NANOS_PER_MILLISECOND,
+    },
+    PerfBudgetSpec {
+        label: "merge_tool/wrap/large",
+        estimate_path: "merge_tool/wrap/large/new/estimates.json",
+        threshold_ns: 160.0 * NANOS_PER_MILLISECOND,
+    },
+    // One frame, with lines whose rows nobody has counted yet.
+    PerfBudgetSpec {
+        label: "merge_tool/scroll_wrapped/small",
+        estimate_path: "merge_tool/scroll_wrapped/small/new/estimates.json",
+        threshold_ns: 16.0 * NANOS_PER_MILLISECOND,
+    },
+    PerfBudgetSpec {
+        label: "merge_tool/scroll_wrapped/large",
+        estimate_path: "merge_tool/scroll_wrapped/large/new/estimates.json",
+        threshold_ns: 16.0 * NANOS_PER_MILLISECOND,
+    },
 ];

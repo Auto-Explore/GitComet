@@ -526,6 +526,15 @@ impl TextInput {
         cx.notify();
     }
 
+    /// Keep this much free at the end of every wrapped row, for what the host
+    /// draws there. It is still a part of the text to click in.
+    pub fn set_wrap_margin(&mut self, margin: Pixels, cx: &mut Context<Self>) {
+        if self.wrap.margin != margin {
+            self.wrap.margin = margin;
+            cx.notify();
+        }
+    }
+
     pub fn set_masked(&mut self, masked: bool, cx: &mut Context<Self>) {
         if self.masked == masked {
             return;

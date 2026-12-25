@@ -156,6 +156,37 @@ fn whitespace_characters_are_shown_in_a_merge_too(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn long_lines_wrap_in_a_merge_too(cx: &mut TestAppContext) {
+    let mut opened = Opened::new(cx, &Conflicted::twice("a.txt"));
+    opened.resize(3000.0);
+    let wraps = |opened: &mut Opened| {
+        opened.read(|pane, cx| pane.merge_result_input(cx).unwrap().read(cx).soft_wrap())
+    };
+    let choose = |opened: &mut Opened| {
+        opened.click("mergetool_settings_menu");
+        opened.click("context_menu_word_wrap");
+        assert!(opened.is_shown("context_menu_word_wrap"));
+        opened.keys("escape");
+        assert!(!opened.is_shown("context_menu_word_wrap"));
+    };
+    assert!(!wraps(&mut opened));
+    choose(&mut opened);
+    assert!(wraps(&mut opened));
+
+    // The next file is shown the same way, until people switch it off.
+    let next = Conflicted::twice("b.txt");
+    opened.load(|repo| {
+        set_test_conflict_status(repo, &next.path, DiffArea::Unstaged);
+        next.load_into(repo);
+    });
+    assert!(wraps(&mut opened));
+    choose(&mut opened);
+    assert!(!wraps(&mut opened));
+    let word_wrap = |settings: UiSettings| settings.diff_word_wrap;
+    assert_eq!(opened.remembered(word_wrap), [true, false]);
+}
+
+#[gpui::test]
 fn whoever_types_in_the_result_goes_on_after_the_choice(cx: &mut TestAppContext) {
     let mut opened = Opened::new(cx, &Conflicted::twice("a.txt"));
     opened.resize(3000.0);

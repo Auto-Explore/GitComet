@@ -504,7 +504,7 @@ impl Element for TextElement {
                 };
             }
 
-            let wrap_width = bounds.size.width.max(px(0.0));
+            let wrap_width = input.wrap.width_in(bounds);
             let rounded_wrap_width = wrap_width.round();
             let mut pending_lines = input.prepare_wrap_measurements(
                 line_count,

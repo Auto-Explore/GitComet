@@ -73,7 +73,7 @@ impl MergeView {
 
     pub(in crate::view) fn show_change(&mut self, index: usize, cx: &mut Context<Self>) {
         self.selected = Some(index);
-        self.scrolling.reveal = Some(index);
+        self.scrolling.aim.reveal = Some(index);
         // Whoever types goes on there.
         self.put_caret_at_selected(cx);
         cx.notify();
@@ -135,7 +135,7 @@ impl MergeView {
         let is_done = self.decide(index, action, cx);
         if self.layout() == MergeLayout::Cards {
             // What is in place of the card, or the card, can be out of view.
-            self.scrolling.reveal = Some(index);
+            self.scrolling.aim.reveal = Some(index);
         }
         cx.notify();
         if was_open && !is_open(self) && self.advances() {

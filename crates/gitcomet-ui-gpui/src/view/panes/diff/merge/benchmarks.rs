@@ -56,6 +56,7 @@ impl MergeToolFixture {
                 collapse_unchanged: false,
                 ignored: Default::default(),
                 reveal_whitespace: false,
+                word_wrap: false,
             };
             view.show_as(display, cx);
             view
@@ -141,16 +142,25 @@ impl MergeToolFixture {
 
     /// Hide the lines that no side changed, or show them.
     pub fn collapse_unchanged(&mut self, collapse_unchanged: bool) {
+        self.show_as(|display| display.collapse_unchanged = collapse_unchanged);
+    }
+
+    /// Let long lines go on below, or beyond the edge. Draws nothing when they
+    /// do already.
+    pub fn word_wrap(&mut self, word_wrap: bool) {
+        let display = self.view.read_with(&self.cx, |view, _| view.display);
+        if display.is_some_and(|display| display.word_wrap != word_wrap) {
+            self.show_as(|display| display.word_wrap = word_wrap);
+        }
+    }
+
+    /// Change how the merge is shown and draw.
+    fn show_as(&mut self, change: impl FnOnce(&mut MergeDisplay)) {
         self.frame(|view, _, app| {
             view.update(app, |view, cx| {
-                let display = view.display.expect("a merge on screen");
-                view.show_as(
-                    MergeDisplay {
-                        collapse_unchanged,
-                        ..display
-                    },
-                    cx,
-                );
+                let mut display = view.display.expect("a merge on screen");
+                change(&mut display);
+                view.show_as(display, cx);
             });
         });
     }

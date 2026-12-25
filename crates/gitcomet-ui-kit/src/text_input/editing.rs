@@ -1,6 +1,6 @@
 use super::row_gaps::RowGaps;
 use super::state::*;
-use super::wrap::line_display_columns;
+use super::wrap::{line_display_columns, wrap_columns_for_width};
 use super::*;
 use gitcomet_text::rope::Rope;
 use std::borrow::Cow;
@@ -464,6 +464,18 @@ impl TextInput {
             .as_ref()
             .and_then(|cache| cache.line_units.get(lines)?.iter().max());
         element::content_width(units.copied().unwrap_or_default(), font_size)
+    }
+
+    /// About how many rows these `lines` of a text with content-width layout
+    /// take where they wrap at `width`.
+    pub fn wrapped_rows_of(&self, lines: Range<usize>, width: Pixels, font_size: Pixels) -> usize {
+        let columns = wrap_columns_for_width(width, font_size);
+        let units = self
+            .content_width_cache
+            .as_ref()
+            .and_then(|cache| cache.line_units.get(lines));
+        let rows = |units: &usize| units.div_ceil(columns).max(1);
+        units.unwrap_or_default().iter().map(rows).sum()
     }
 
     pub(super) fn sanitize_insert_text(&self, text: &str) -> Option<String> {

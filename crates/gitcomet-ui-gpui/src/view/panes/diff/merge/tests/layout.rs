@@ -263,30 +263,41 @@ fn the_text_looks_the_same_in_every_editor(cx: &mut TestAppContext) {
     let editors = |merging: &mut Merging| {
         merging.draw();
         merging.read(|view, cx| {
-            let editors = view.editors().map(|input| input.read(cx));
-            let looks = editors.map(|input| (input.tab_size(), input.reveals_whitespace()));
+            let looks = view.editors().map(|input| {
+                let input = input.read(cx);
+                (
+                    input.tab_size(),
+                    input.reveals_whitespace(),
+                    input.soft_wrap(),
+                )
+            });
             looks.collect::<Vec<_>>()
         })
     };
     merging.click("merge_take_local_0");
     merging.update(|view, cx| view.toggle_base_of(0, cx));
-    assert_eq!(editors(&mut merging), [(4, false); 5]);
+    assert_eq!(editors(&mut merging), [(4, false, false); 5]);
     merging.show_as(|display| {
         display.tab_size = 3;
         display.reveal_whitespace = true;
+        display.word_wrap = true;
     });
-    assert_eq!(editors(&mut merging), [(3, true); 5]);
+    assert_eq!(editors(&mut merging), [(3, true, true); 5]);
     // The base of a change is in an editor that comes and goes.
     merging.update(|view, cx| view.toggle_base_of(0, cx));
-    assert_eq!(editors(&mut merging), [(3, true); 4]);
+    assert_eq!(editors(&mut merging), [(3, true, true); 4]);
     merging.update(|view, cx| view.toggle_base_of(0, cx));
-    assert_eq!(editors(&mut merging), [(3, true); 5]);
+    assert_eq!(editors(&mut merging), [(3, true, true); 5]);
 
     // The texts on a card are editors of their own.
     merging.arrange(CARDS);
-    let on_cards = editors(&mut merging);
-    assert!(on_cards.len() > 5);
-    assert!(on_cards.iter().all(|look| *look == (3, true)));
+    let all_look = |merging: &mut Merging, expected| {
+        let on_cards = editors(merging);
+        on_cards.len() > 5 && on_cards.iter().all(|look| *look == expected)
+    };
+    assert!(all_look(&mut merging, (3, true, true)));
     merging.show_as(|display| display.reveal_whitespace = false);
-    assert!(editors(&mut merging).iter().all(|look| *look == (3, false)));
+    assert!(all_look(&mut merging, (3, false, true)));
+    merging.show_as(|display| display.word_wrap = false);
+    assert!(all_look(&mut merging, (3, false, false)));
 }

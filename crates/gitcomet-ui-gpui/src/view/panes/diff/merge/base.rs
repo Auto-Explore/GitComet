@@ -9,7 +9,7 @@ use crate::clipboard::{CopySource, copy_text};
 use crate::kit::TextInput;
 use crate::kit::click::PointerClickExt as _;
 use crate::ui_scale::UiScale;
-use crate::view::components::{Button, ButtonStyle, Scrollbar};
+use crate::view::components::{Button, ButtonStyle};
 use crate::view::conflict_resolver::document::{MergeAction, MergeInput};
 use crate::view::icons::svg_icon;
 use crate::view::tooltip::GitCometTooltipExt as _;
@@ -124,8 +124,8 @@ impl MergeView {
         self.sync_syntax(Pane::Base, None, cx);
         self.selected = Some(change);
         self.scrolling.leader = Some(Pane::Result);
-        self.scrolling.reveal = Some(change);
-        self.scrolling.reveal_card = true;
+        self.scrolling.aim.reveal = Some(change);
+        self.scrolling.aim.reveal_card = true;
         self.lines_moved(cx);
         cx.notify();
     }
@@ -162,8 +162,14 @@ impl MergeView {
     pub(super) fn base_card_height(&self, cx: &App) -> Option<Pixels> {
         let card = self.base_card.as_ref()?;
         let sizes = &self.card_sizes;
-        let lines = card.text.as_ref().map_or(0, |text| text.lines.len());
-        let text = text_padding(cx) + sizes.lines(lines) + Scrollbar::gutter();
+        let result = self.panes[Pane::Result.index()].scroll.bounds();
+        let edges = card_edges(&(result.left()..result.right()), cx);
+        let width = edges.end - edges.start - LINE_WIDTH * 2.0;
+        let rows = card.text.as_ref().map_or(0, |text| {
+            self.card_rows(MergeInput::Base, &text.lines, text.rows(cx), width, cx)
+        });
+        let padding = text_padding(cx);
+        let text = padding + sizes.rows(rows) + self.strip().max(padding);
         Some(sizes.header + text + (LINE_WIDTH + sizes.margin) * 2.0)
     }
 
@@ -430,7 +436,7 @@ impl MergeView {
             "merge_base_card_text".into(),
             column,
             numbers.width,
-            Scrollbar::gutter(),
+            self.strip(),
             numbers,
             cx,
         )

@@ -179,6 +179,7 @@ impl DiffRenderer {
             collapse_unchanged: self.merge_tool.collapse_unchanged,
             ignored: self.diff_comparison().ignored(),
             reveal_whitespace: self.reveal_whitespace_chars,
+            word_wrap: self.diff_word_wrap,
         };
         let names = self.merge_side_names();
         let handles: Vec<FocusHandle> = view.update(cx, |view, cx| {

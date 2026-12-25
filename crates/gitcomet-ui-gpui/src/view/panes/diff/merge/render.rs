@@ -53,7 +53,7 @@ impl MergeView {
     fn pane(&self, pane: Pane, numbers_width: Pixels, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = self.theme;
         let scroll = &self.panes[pane.index()].scroll;
-        let strip = Scrollbar::gutter();
+        let strip = self.strip();
         div()
             .id(("merge_pane", pane.index()))
             .debug_selector(move || pane.id().into())
@@ -89,18 +89,18 @@ impl MergeView {
                     .track_scroll(scroll)
                     .child(self.input(pane).clone()),
             )
-            .child(
-                div()
-                    .absolute()
-                    .left(numbers_width)
-                    .right_0()
-                    .bottom_0()
-                    .h(strip)
-                    .child(
-                        Scrollbar::horizontal(pane.horizontal_scrollbar_id(), scroll.clone())
-                            .render(theme),
-                    ),
-            )
+            .when(strip > px(0.0), |area| {
+                let bar = Scrollbar::horizontal(pane.horizontal_scrollbar_id(), scroll.clone());
+                area.child(
+                    div()
+                        .absolute()
+                        .left(numbers_width)
+                        .right_0()
+                        .bottom_0()
+                        .h(strip)
+                        .child(bar.render(theme)),
+                )
+            })
     }
 
     /// The space between two panes. A wheel over it scrolls them too.
@@ -177,7 +177,13 @@ impl MergeView {
                 move |_, window, cx| {
                     view.update(cx, |view, cx| {
                         view.note_scroll_offsets(window);
-                        view.prepaint_overlay(&numbers, window, cx)
+                        let first = view.first_line_in_view();
+                        let has_new_rows = view.follow_rows(window, cx);
+                        let overlay = view.prepaint_overlay(&numbers, window, cx);
+                        if view.fit_cards(cx) || has_new_rows {
+                            view.aim_again(first, window);
+                        }
+                        overlay
                     })
                 },
                 |_, rows, window, cx| {

@@ -7,7 +7,6 @@ use super::tones::Tone;
 use super::{MergeView, Pane};
 use crate::kit::LineGeometry;
 use crate::theme::AppTheme;
-use crate::view::components::Scrollbar;
 use crate::view::conflict_resolver::document::{InputText, MergeSide, SideState};
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, PaintQuad, PathBuilder, Pixels, Point, Rgba, ShapedLine,
@@ -385,7 +384,7 @@ impl MergeView {
             .iter()
             .map(|row| self.backdrop(row, numbers, window, cx))
             .collect();
-        let theme = self.theme;
+        let (theme, strip) = (self.theme, self.strip());
         let line_height = self.line_height(cx);
         move |window, cx| {
             for backdrop in backdrops {
@@ -411,7 +410,7 @@ impl MergeView {
                 });
                 // They end where the texts do, above the scrollbars.
                 let mut texts = backdrop.frame;
-                texts.size.height -= Scrollbar::gutter();
+                texts.size.height -= strip;
                 window.with_content_mask(Some(clip_to(texts)), |window| {
                     paint_numbers(backdrop.numbers, line_height, window, cx);
                 });

@@ -34,6 +34,8 @@ fn side_id(side: MergeSide) -> &'static str {
 const BUTTON_GAP: Pixels = px(4.0);
 /// The space between them and the end of the rows they are on.
 const BUTTON_MARGIN: Pixels = px(8.0);
+/// The room for the tag or the button of the base on a row of the result.
+const BASE_WIDTH: f32 = 44.0;
 
 /// Something drawn on top of the texts, and where in the window.
 type Placed = (Point<Pixels>, AnyElement);
@@ -174,6 +176,23 @@ impl MergeView {
     /// The room that the buttons of a side take at the end of its rows.
     pub(super) fn buttons_width(&self, cx: &App) -> Pixels {
         self.button_size(cx).width * 2.0 + BUTTON_GAP + BUTTON_MARGIN * 2.0
+    }
+
+    /// The room that wrapped lines leave at their end for what stands on the
+    /// texts there. All of a row leave the same, so that a line wraps in the
+    /// same place in each of them.
+    pub(super) fn wrap_margin(&self, row: &PaneRow, cx: &App) -> Pixels {
+        if row.panes.contains(&Pane::Result) {
+            let undo = match self.layout() {
+                MergeLayout::Cards => self.button_size(cx).width + BUTTON_GAP,
+                MergeLayout::Columns | MergeLayout::Stacked => px(0.0),
+            };
+            crate::ui_scale::UiScale::current(cx).px(BASE_WIDTH) + undo + BUTTON_MARGIN
+        } else if row.panes.contains(&Pane::Local) {
+            self.buttons_width(cx)
+        } else {
+            px(0.0)
+        }
     }
 
     /// Where the buttons of a side start that are `width` wide together: next
