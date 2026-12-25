@@ -662,6 +662,7 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             .github/actions/setup-dump-syms
+            .github/actions/setup-metal
             scripts/dump-syms-pins.sh
             scripts/install-dump-syms.sh
             scripts/lib/cli.sh
@@ -676,6 +677,9 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-targets: false
+
+      - name: Set up the Metal compiler
+        uses: ./.release-tooling/.github/actions/setup-metal
 
       - name: Install dump_syms
         uses: ./.release-tooling/.github/actions/setup-dump-syms

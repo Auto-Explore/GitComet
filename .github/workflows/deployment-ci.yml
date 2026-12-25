@@ -15,6 +15,7 @@ on:
       - ".github/workflows/deploy-microsoft-store.yml"
       - ".github/workflows/release-manual-main.yml"
       - ".github/actions/setup-dump-syms/action.yml"
+      - ".github/actions/setup-metal/action.yml"
       - "scripts/.shellcheckrc"
       - "scripts/cargo-flatten-dupes.sh"
       - "scripts/package-macos.sh"
@@ -56,6 +57,7 @@ on:
       - ".github/workflows/deploy-microsoft-store.yml"
       - ".github/workflows/release-manual-main.yml"
       - ".github/actions/setup-dump-syms/action.yml"
+      - ".github/actions/setup-metal/action.yml"
       - "scripts/.shellcheckrc"
       - "scripts/cargo-flatten-dupes.sh"
       - "scripts/package-macos.sh"
@@ -739,6 +741,9 @@ jobs:
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
+
+      - name: Set up the Metal compiler
+        uses: ./.github/actions/setup-metal
 
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
