@@ -152,7 +152,6 @@ impl DiffRenderer {
                 self.annotate_resize.is_some(),
                 None,
             ))
-            .on_resize_drag(AnnotateResizeHandle::Divider)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, _w, cx| {
@@ -163,23 +162,22 @@ impl DiffRenderer {
                         start_x: e.position.x,
                         start_width: f32::from(annot_w) / per_unit,
                     });
+                    cx.notify();
                 }),
             )
-            .on_drag_move(cx.listener(
-                move |this, e: &gpui::DragMoveEvent<AnnotateResizeHandle>, _w, cx| {
+            .on_resize_move(
+                self.annotate_resize.is_some(),
+                cx.listener(move |this, e: &MouseMoveEvent, _w, cx| {
                     let Some(state) = this.annotate_resize else {
                         return;
                     };
-                    if *e.drag(cx) != AnnotateResizeHandle::Divider {
-                        return;
-                    }
-                    let dx_design = f32::from(e.event.position.x - state.start_x) / per_unit;
+                    let dx_design = f32::from(e.position.x - state.start_x) / per_unit;
                     let (min, max) = this.annotate_column_limits(ui_scale_percent);
                     this.annotate_column_width = (state.start_width + dx_design).clamp(min, max);
                     this.invalidate_diff_wrap_visible_cache();
                     cx.notify();
-                },
-            ))
+                }),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _e, _w, cx| {

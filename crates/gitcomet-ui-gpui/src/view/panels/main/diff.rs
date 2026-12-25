@@ -926,7 +926,6 @@ impl DiffRenderer {
                 self.diff_split_resize.is_some(),
                 idle_line,
             ))
-            .on_resize_drag(DiffSplitResizeHandle::Divider)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, _w, cx| {
@@ -934,22 +933,19 @@ impl DiffRenderer {
                     crate::press_gesture::claim_press(cx);
                     crate::text_selection_owner::preserve(cx);
                     this.diff_split_resize = Some(DiffSplitResizeState {
-                        handle: DiffSplitResizeHandle::Divider,
                         start_x: e.position.x,
                         start_ratio: this.diff_split_ratio,
                     });
                     cx.notify();
                 }),
             )
-            .on_drag_move(cx.listener(
-                move |this, e: &gpui::DragMoveEvent<DiffSplitResizeHandle>, _w, cx| {
+            .on_resize_move(
+                self.diff_split_resize.is_some(),
+                cx.listener(move |this, e: &MouseMoveEvent, _w, cx| {
                     let Some(state) = this.diff_split_resize else {
                         return;
                     };
-                    if state.handle != *e.drag(cx) {
-                        return;
-                    }
-                    let dx = e.event.position.x - state.start_x;
+                    let dx = e.position.x - state.start_x;
                     let next =
                         next_diff_split_drag_ratio(available, min_col_w, state.start_ratio, dx)
                             .unwrap_or(0.5);
@@ -957,8 +953,8 @@ impl DiffRenderer {
                         this.diff_split_ratio = next;
                         cx.notify();
                     }
-                },
-            ))
+                }),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _e, _w, cx| {

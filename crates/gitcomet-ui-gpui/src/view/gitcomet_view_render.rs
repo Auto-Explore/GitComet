@@ -465,7 +465,6 @@ impl GitCometView {
                 dragging,
                 idle_line.then_some(self.theme.colors.stroke.default),
             ))
-            .on_resize_drag(handle)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, _w, cx| {
@@ -482,12 +481,10 @@ impl GitCometView {
                     cx.notify();
                 }),
             )
-            .on_drag_move(
-                cx.listener(move |this, e: &gpui::DragMoveEvent<PaneDivider>, _w, cx| {
-                    if *e.drag(cx) != handle {
-                        return;
-                    }
-                    let x = e.event.position.x;
+            .on_resize_move(
+                dragging,
+                cx.listener(move |this, e: &MouseMoveEvent, _w, cx| {
+                    let x = e.position.x;
                     let changed = match handle {
                         PaneDivider::Panel(id) => this
                             .repositories

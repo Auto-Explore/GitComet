@@ -25,12 +25,6 @@ enum TerminalSurvivorFocusPolicy {
     Always,
 }
 
-/// Drag payload used to track an in-progress terminal panel resize. Using the
-/// drag/drag-move machinery (rather than element-local `on_mouse_move`) keeps
-/// move events flowing even when the cursor leaves the thin handle bounds.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct TerminalPanelResizeDrag;
-
 impl GitCometView {
     /// Returns the viewport of the embedded terminal that currently holds
     /// keyboard focus in `window`, if any.
@@ -1500,7 +1494,6 @@ impl GitCometView {
                 self.terminal_panel_resize.is_some(),
                 Some(theme.colors.stroke.default),
             ))
-            .on_resize_drag(TerminalPanelResizeDrag)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, _w, cx| {
@@ -1514,19 +1507,20 @@ impl GitCometView {
                     cx.notify();
                 }),
             )
-            .on_drag_move(cx.listener(
-                move |this, e: &gpui::DragMoveEvent<TerminalPanelResizeDrag>, _w, cx| {
+            .on_resize_move(
+                self.terminal_panel_resize.is_some(),
+                cx.listener(|this, e: &MouseMoveEvent, _w, cx| {
                     let Some(state) = this.terminal_panel_resize else {
                         return;
                     };
-                    let new_height = (state.start_height + (state.start_y - e.event.position.y))
+                    let new_height = (state.start_height + (state.start_y - e.position.y))
                         .max(px(TERMINAL_PANEL_MIN_HEIGHT_PX));
                     if this.terminal_panel_height != new_height {
                         this.terminal_panel_height = new_height;
                         cx.notify();
                     }
-                },
-            ))
+                }),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _e, _w, cx| {

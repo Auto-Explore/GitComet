@@ -1209,7 +1209,6 @@ impl HistoryView {
                     dragging,
                     Some(theme.colors.stroke.subtle),
                 ))
-                .on_resize_drag(handle)
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, e: &MouseDownEvent, _w, cx| {
@@ -1238,19 +1237,16 @@ impl HistoryView {
                         cx.notify();
                     }),
                 )
-                .on_drag_move(cx.listener(
-                    move |this, e: &gpui::DragMoveEvent<HistoryColResizeHandle>, _w, cx| {
+                .on_resize_move(
+                    dragging,
+                    cx.listener(move |this, e: &MouseMoveEvent, _w, cx| {
                         let Some(mut state) = this.history_col_resize else {
                             return;
                         };
-                        if state.handle != *e.drag(cx) {
-                            return;
-                        }
-
                         let available_width = this.history_content_width;
                         let next = super::history_column_drag_clamped_width_for_state(
                             &mut state,
-                            e.event.position.x,
+                            e.position.x,
                             available_width,
                             this.ui_scale_percent,
                         );
@@ -1264,8 +1260,8 @@ impl HistoryView {
                         if changed {
                             cx.notify();
                         }
-                    },
-                ))
+                    }),
+                )
                 .on_mouse_up(
                     MouseButton::Left,
                     cx.listener(|this, _e, _w, cx| {

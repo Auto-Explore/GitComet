@@ -1169,7 +1169,6 @@ impl DiffRenderer {
                                             dragging,
                                             Some(theme.colors.stroke.default),
                                         ))
-                                        .on_resize_drag(which)
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(move |this, e: &MouseDownEvent, _w, cx| {
@@ -1185,21 +1184,12 @@ impl DiffRenderer {
                                                 cx.notify();
                                             }),
                                         )
-                                        .on_drag_move(cx.listener(
-                                            move |this,
-                                                  e: &gpui::DragMoveEvent<
-                                                ConflictHSplitResizeHandle,
-                                            >,
-                                                  _w,
-                                                  cx| {
+                                        .on_resize_move(dragging, cx.listener(
+                                            move |this, e: &MouseMoveEvent, _w, cx| {
                                                 let Some(state) = this.conflict_hsplit_resize
                                                 else {
                                                     return;
                                                 };
-                                                if state.handle != *e.drag(cx) {
-                                                    return;
-                                                }
-
                                                 let scrollbar_gutter = this.conflict_shared_scrollbar_gutter();
                                                 let main_w =
                                                     (this.main_pane_content_width()
@@ -1213,7 +1203,7 @@ impl DiffRenderer {
                                                     return;
                                                 }
 
-                                                let dx = e.event.position.x - state.start_x;
+                                                let dx = e.position.x - state.start_x;
                                                 let mut r = state.start_ratios;
                                                 match state.handle {
                                                     ConflictHSplitResizeHandle::First => {
@@ -1275,7 +1265,6 @@ impl DiffRenderer {
                                         conflict_diff_split_dragging,
                                         Some(theme.colors.stroke.default),
                                     ))
-                                    .on_resize_drag(ConflictDiffSplitResizeHandle::Divider)
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|this, e: &MouseDownEvent, _w, cx| {
@@ -1289,19 +1278,14 @@ impl DiffRenderer {
                                             cx.notify();
                                         }),
                                     )
-                                    .on_drag_move(cx.listener(
-                                        |this,
-                                         e: &gpui::DragMoveEvent<
-                                            ConflictDiffSplitResizeHandle,
-                                        >,
-                                         _w,
-                                         cx| {
+                                    .on_resize_move(conflict_diff_split_dragging, cx.listener(
+                                        |this, e: &MouseMoveEvent, _w, cx| {
                                             let Some(state) = this.conflict_diff_split_resize else {
                                                 return;
                                             };
                                             let Some(new_ratio) = next_conflict_diff_split_ratio(
                                                 state,
-                                                e.event.position.x,
+                                                e.position.x,
                                                 this.conflict_diff_split_col_widths,
                                             ) else {
                                                 return;
@@ -1466,7 +1450,6 @@ impl DiffRenderer {
                                     self.conflict_resolver_vsplit_resize.is_some(),
                                     Some(theme.colors.stroke.default),
                                 ))
-                                .on_resize_drag(ConflictVSplitResizeHandle::Divider)
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, e: &MouseDownEvent, _w, cx| {
@@ -1480,11 +1463,8 @@ impl DiffRenderer {
                                         cx.notify();
                                     }),
                                 )
-                                .on_drag_move(cx.listener(
-                                    move |this,
-                                          e: &gpui::DragMoveEvent<ConflictVSplitResizeHandle>,
-                                          _w,
-                                          cx| {
+                                .on_resize_move(self.conflict_resolver_vsplit_resize.is_some(), cx.listener(
+                                    move |this, e: &MouseMoveEvent, _w, cx| {
                                         let Some(state) = this.conflict_resolver_vsplit_resize
                                         else {
                                             return;
@@ -1492,7 +1472,7 @@ impl DiffRenderer {
 
                                         let available = (input_height.get() + output_height.get())
                                             .max(min_section_h * 2.0);
-                                        let dy = e.event.position.y - state.start_y;
+                                        let dy = e.position.y - state.start_y;
                                         let next_top = (state.start_height + dy)
                                             .max(min_section_h)
                                             .min(available - min_section_h);

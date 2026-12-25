@@ -327,26 +327,34 @@ pub(super) struct HistoryColResizeState {
     pub(super) separate_branches: bool,
 }
 
-struct ResizeDragGhost;
-
-impl Render for ResizeDragGhost {
-    fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        div().w(px(0.0)).h(px(0.0))
+pub(in crate::view) trait ResizeDividerDrag: gpui::ParentElement + Sized {
+    /// While `dragging`, hands every pointer move to `moved` alone, wherever the
+    /// pointer is. A gpui drag would follow it too, but redraws the whole
+    /// window, cached views included, for each move.
+    fn on_resize_move(
+        self,
+        dragging: bool,
+        moved: impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        if !dragging {
+            return self;
+        }
+        self.child(gitcomet_ui_kit::paint_hook::on_paint(
+            move |_, window, _| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase == gpui::DispatchPhase::Capture
+                        && event.pressed_button == Some(MouseButton::Left)
+                    {
+                        cx.stop_propagation();
+                        moved(event, window, cx);
+                    }
+                });
+            },
+        ))
     }
 }
 
-pub(in crate::view) trait ResizeDividerDrag:
-    gpui::StatefulInteractiveElement + Sized
-{
-    /// Starts a divider drag with an invisible preview.
-    fn on_resize_drag<T: 'static>(self, handle: T) -> Self {
-        self.on_drag(handle, |_handle, _offset, _window, cx| {
-            gpui::AppContext::new(cx, |_cx| ResizeDragGhost)
-        })
-    }
-}
-
-impl<E: gpui::StatefulInteractiveElement> ResizeDividerDrag for E {}
+impl<E: gpui::ParentElement> ResizeDividerDrag for E {}
 
 pub(super) fn should_hide_unified_diff_header_line(line: &AnnotatedDiffLine) -> bool {
     matches!(line.kind, gitcomet_core::domain::DiffLineKind::Header)
@@ -658,32 +666,16 @@ impl PaneResizeState {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum DiffSplitResizeHandle {
-    Divider,
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(super) struct DiffSplitResizeState {
-    pub(super) handle: DiffSplitResizeHandle,
     pub(super) start_x: Pixels,
     pub(super) start_ratio: f32,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::view) enum AnnotateResizeHandle {
-    Divider,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(in crate::view) struct AnnotateResizeState {
     pub(in crate::view) start_x: Pixels,
     pub(in crate::view) start_width: f32,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ConflictVSplitResizeHandle {
-    Divider,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -716,11 +708,6 @@ pub(super) struct ConflictHSplitResizeState {
     pub(super) handle: ConflictHSplitResizeHandle,
     pub(super) start_x: Pixels,
     pub(super) start_ratios: [f32; 2],
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ConflictDiffSplitResizeHandle {
-    Divider,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -880,6 +867,8 @@ pub(super) struct ConflictTextHitbox {
 pub(super) struct DiffTextWrappedHit {
     pub(super) tab_width: usize,
     pub(super) layout: gpui::TextLayout,
+    /// The alignment the text was painted with, which `layout` keeps to itself.
+    pub(super) align: gpui::TextAlign,
     /// The row's raw text, when tabs were expanded for painting.
     pub(super) untabbed: Option<SharedString>,
 }

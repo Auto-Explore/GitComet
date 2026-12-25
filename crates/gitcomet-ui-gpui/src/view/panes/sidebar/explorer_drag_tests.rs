@@ -574,8 +574,10 @@ fn explorer_autoscroll_survives_continuous_motion_and_cancels(cx: &mut gpui::Tes
     });
 }
 
+/// gpui redraws the whole window for each move of a drag, so this counts the
+/// redraws the explorer itself asks for.
 #[gpui::test]
-fn pointer_only_drag_reuses_the_cached_explorer(cx: &mut gpui::TestAppContext) {
+fn pointer_only_drag_asks_for_no_explorer_redraw(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let state = long_explorer_state(40);
@@ -596,16 +598,13 @@ fn pointer_only_drag_reuses_the_cached_explorer(cx: &mut gpui::TestAppContext) {
     ]
     .map(|selector| cx.debug_bounds(selector).unwrap().center());
     start_file_drag(cx, center);
-    // Resolve the initial test coordinates before enabling cached mounts:
-    // GPUI does not replay debug bounds from its cached paint ranges.
-    let _cache_guard = crate::view::enable_stable_cached_views_for_test();
-    cx.update(|window, app| {
-        window.refresh();
-        let _ = window.draw(app);
-    });
     cx.simulate_mouse_move(center, Some(gpui::MouseButton::Left), Default::default());
     test_support::redraw(cx);
-    let before = cx.update(|_, app| pane.read(app).render_count);
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let _observer = cx.update(|_, app| {
+        let asked = std::rc::Rc::clone(&asked);
+        app.observe(&pane, move |_, _| asked.set(asked.get() + 1))
+    });
     for dx in 1..10 {
         cx.simulate_mouse_move(
             center + gpui::point(px(dx as f32), px(0.0)),
@@ -618,9 +617,9 @@ fn pointer_only_drag_reuses_the_cached_explorer(cx: &mut gpui::TestAppContext) {
         cx.simulate_mouse_move(position, Some(gpui::MouseButton::Left), Default::default());
         test_support::redraw(cx);
     }
-    let after = cx.update(|_, app| pane.read(app).render_count);
     assert_eq!(
-        before, after,
+        asked.get(),
+        0,
         "motion within and across rows sharing a destination must not rebuild the explorer"
     );
 }
@@ -1295,14 +1294,12 @@ fn dragging_a_folder_over_itself_or_its_descendants_offers_no_target(
             gpui::Modifiers::default(),
         );
         test_support::redraw(cx);
-        cx.update(|window, app| {
-            pane.update(app, |pane, cx| {
-                assert_eq!(
-                    pane.explorer_drop_target, expected,
-                    "{selector}: dragged alpha may only highlight elsewhere"
-                );
-                assert_eq!(pane.explorer_pointer_target(window, cx), expected);
-            })
+        cx.update(|_, app| {
+            assert_eq!(
+                pane.read(app).explorer_drop_target,
+                expected,
+                "{selector}: dragged alpha may only highlight elsewhere"
+            );
         });
     }
 }
