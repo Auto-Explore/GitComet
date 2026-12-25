@@ -89,4 +89,6 @@ If Git stops waiting, for example after `Ctrl-C` in its terminal, unsaved work s
 
 The conflicts that a long file marks are on screen before its versions are compared. Meanwhile the header says **Comparing both sides…**, and what is decided or typed stays. A million lines per side take about a second.
 
+A version longer than 8 MiB gets simpler syntax highlighting. A line above the texts says so.
+
 Versions with more than 6,000,000 lines together are not compared. The header then says **Conflicts only**: the tool shows what the file marks, without the changes that Git merged and without blame.

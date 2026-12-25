@@ -9,6 +9,7 @@ use gitcomet_core::diff_engine::DiffEngine;
 const REMOTE: MergeSide = MergeSide::Remote;
 const ENGINES: &str = "context_menu_diff_engine";
 const UNSUPPORTED: &str = "Line by line · Language is not supported by Difftastic";
+const SIMPLER: &str = "Simpler syntax highlighting · File is longer than 8 MiB";
 
 impl Opened<'_> {
     /// Choose an engine in the settings of the merge.
@@ -43,7 +44,7 @@ impl Opened<'_> {
 
     /// What the window says above the merge.
     fn notice(&mut self) -> Option<String> {
-        let notice = self.read(|pane, cx| pane.merge_engine_notice(cx));
+        let notice = self.read(|pane, cx| pane.merge_notice(cx));
         assert_eq!(self.is_shown("diff_engine_notice"), notice.is_some());
         notice.map(Into::into)
     }
@@ -123,4 +124,32 @@ fn a_preview_has_no_words_to_mark(cx: &mut TestAppContext) {
     assert_eq!(opened.notice(), None);
     opened.click(kind.source_button_id());
     assert_eq!(opened.notice().as_deref(), Some(UNSUPPORTED));
+}
+
+#[gpui::test]
+fn a_very_long_text_says_that_its_highlighting_is_simpler(cx: &mut TestAppContext) {
+    let line = format!("let long = \"{}\";\n", "x".repeat(1_000));
+    let long = line.repeat((8 << 20) / line.len() + 1);
+    let file = |path: &str, added: &str| {
+        let lines = [
+            ("one();", "two();", "three();"),
+            ("four();", added, "four();"),
+        ];
+        Conflicted::from_lines(path, lines)
+    };
+    let mut opened = Opened::new(cx, &file("a.rs", &long));
+    assert_eq!(opened.notice().as_deref(), Some(SIMPLER));
+    opened.mark_with("context_menu_difftastic");
+    let both = "Line by line in Local · File exceeds Difftastic's size limit\n".to_string();
+    assert_eq!(opened.notice(), Some(both + SIMPLER));
+
+    opened.mark_with("context_menu_use_default_line_by_line");
+    // Nothing knows this format any better in a short file.
+    for next in [file("a.conf", &long), file("b.rs", &line)] {
+        opened.load(|repo| {
+            set_test_conflict_status(repo, &next.path, DiffArea::Unstaged);
+            next.load_into(repo);
+        });
+        assert_eq!(opened.notice(), None, "{:?}", next.path);
+    }
 }

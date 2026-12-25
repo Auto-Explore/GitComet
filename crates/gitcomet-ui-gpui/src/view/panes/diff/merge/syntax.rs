@@ -123,6 +123,17 @@ impl MergeView {
         self.bind_highlights(pane, cx);
     }
 
+    /// Whether a text is too long for a syntax tree, which its language has
+    /// for shorter ones. Its lines are coloured each on its own then.
+    pub(in crate::view) fn highlights_line_by_line(&self, cx: &gpui::App) -> bool {
+        let Some(language) = self.language else {
+            return false;
+        };
+        let is_supported = |length| rows::live_syntax_document_supported(language, length);
+        let mut read = Pane::ALL.into_iter().filter(|&pane| self.is_read(pane));
+        is_supported(0) && !read.all(|pane| is_supported(self.text_and_revision(pane, cx).0.len()))
+    }
+
     /// Whether anything of a pane's text can be on screen. The base is not
     /// parsed before somebody wants to see it.
     fn is_read(&self, pane: Pane) -> bool {

@@ -2011,7 +2011,7 @@ impl DiffRenderer {
         }
     }
 
-    /// The row above a text that says something about the diff engine.
+    /// The row above a text that says how it is compared or shown.
     fn engine_notice_row(&self, text: SharedString, theme: AppTheme) -> gpui::Div {
         div()
             .debug_selector(|| "diff_engine_notice".to_string())
@@ -2159,7 +2159,7 @@ impl DiffRenderer {
             }
             Some(notice)
         } else {
-            self.merge_engine_notice(cx)
+            self.merge_notice(cx)
                 .filter(|_| is_conflict_resolver && !section)
                 .map(|text| self.engine_notice_row(text, theme))
         };

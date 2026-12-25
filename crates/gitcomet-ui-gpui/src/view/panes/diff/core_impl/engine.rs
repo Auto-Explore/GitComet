@@ -131,13 +131,19 @@ impl DiffRenderer {
         cx.notify();
     }
 
-    /// Why the words of the merge on screen are not marked as the chosen engine
-    /// would mark them.
-    pub(in crate::view) fn merge_engine_notice(&self, cx: &gpui::App) -> Option<SharedString> {
+    /// What is simpler in the merge on screen than people asked for, and why:
+    /// the words that are marked, and the colours of a very long text.
+    pub(in crate::view) fn merge_notice(&self, cx: &gpui::App) -> Option<SharedString> {
         let is_shown =
             self.comparison_pane().is_none() && !self.is_conflict_rendered_preview_active();
-        let merge = self.merge_view().filter(|_| is_shown)?;
-        merge.read(cx).difftastic_fallback()
+        let merge = self.merge_view().filter(|_| is_shown)?.read(cx);
+        let highlighting = merge
+            .highlights_line_by_line(cx)
+            .then(|| "Simpler syntax highlighting · File is longer than 8 MiB".into());
+        match (merge.difftastic_fallback(), highlighting) {
+            (Some(words), Some(highlighting)) => Some(format!("{words}\n{highlighting}").into()),
+            (words, highlighting) => words.or(highlighting),
+        }
     }
 
     /// What the notice above the diff says.
