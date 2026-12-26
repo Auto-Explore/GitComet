@@ -239,32 +239,32 @@ fn highlight_interpolation_source_offsets_are_monotone_and_locally_exact() {
 fn provider_prefetch_byte_range_extends_visible_window_with_guard_rows() {
     let text = std::iter::repeat_n("x", 100).collect::<Vec<_>>().join("\n");
     let line_starts = compute_line_starts(text.as_str());
-    let range = provider_prefetch_byte_range_for_visible_window(
-        line_starts.as_slice(),
-        text.len(),
-        100,
-        px(20.0),
+    let geometry = LineGeometry::new(100, px(20.0), RowGaps::default(), None);
+    let lines = geometry.lines_between(
         px(600.0),
         px(660.0),
+        TEXT_INPUT_PROVIDER_PREFETCH_GUARD_ROWS,
     );
+    let ranges = lines
+        .iter()
+        .map(|run| byte_range_for_line_range(line_starts.as_slice(), text.len(), run))
+        .collect::<Vec<_>>();
 
-    assert_eq!(range, 12..116);
+    assert_eq!((ranges.len(), ranges[0].clone()), (1, 12..116));
 }
 
 #[test]
 fn provider_prefetch_byte_range_clamps_to_document_bounds() {
     let text = std::iter::repeat_n("x", 10).collect::<Vec<_>>().join("\n");
     let line_starts = compute_line_starts(text.as_str());
-    let range = provider_prefetch_byte_range_for_visible_window(
-        line_starts.as_slice(),
-        text.len(),
-        10,
-        px(20.0),
-        px(0.0),
-        px(20.0),
-    );
+    let geometry = LineGeometry::new(10, px(20.0), RowGaps::default(), None);
+    let lines = geometry.lines_between(px(0.0), px(20.0), TEXT_INPUT_PROVIDER_PREFETCH_GUARD_ROWS);
+    let ranges = lines
+        .iter()
+        .map(|run| byte_range_for_line_range(line_starts.as_slice(), text.len(), run))
+        .collect::<Vec<_>>();
 
-    assert_eq!(range, 0..text.len());
+    assert_eq!((ranges.len(), ranges[0].clone()), (1, 0..text.len()));
 }
 
 fn runs_fingerprint(runs: &[TextRun]) -> Vec<String> {

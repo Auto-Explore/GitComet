@@ -77,11 +77,11 @@ pub use text_input::utf8_edit_delta_between_texts;
 pub use text_input::{
     Backspace, Copy, Cut, Delete, DeleteToLineEnd, DeleteToLineStart, DeleteWordLeft,
     DeleteWordRight, DocumentEnd, DocumentHome, Down, End, Enter, HighlightProvider,
-    HighlightProviderResult, Home, Left, PageDown, PageUp, Paste, Redo, Right, SelectAll,
-    SelectDown, SelectEnd, SelectHome, SelectLeft, SelectPageDown, SelectPageUp, SelectRight,
-    SelectUp, SelectWordLeft, SelectWordRight, ShiftEnter, TextInput, TextInputChanged,
-    TextInputChrome, TextInputFont, TextInputOptions, TextInputTab, Undo, Up, WordLeft, WordRight,
-    WrapProjection,
+    HighlightProviderResult, Home, Left, LineGeometry, PageDown, PageUp, Paste, PreparedText, Redo,
+    Right, RowGap, SelectAll, SelectDown, SelectEnd, SelectHome, SelectLeft, SelectPageDown,
+    SelectPageUp, SelectRight, SelectUp, SelectWordLeft, SelectWordRight, ShiftEnter, TextInput,
+    TextInputChanged, TextInputChrome, TextInputFont, TextInputOptions, TextInputTab, Undo,
+    UndoCompanion, Up, WordLeft, WordRight, WrapProjection,
 };
 #[cfg(feature = "benchmarks")]
 pub use text_input::{

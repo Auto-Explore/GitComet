@@ -1,3 +1,4 @@
+use super::whitespace::WhitespaceCell;
 use super::*;
 
 #[derive(Clone, Debug)]
@@ -13,6 +14,8 @@ struct TabExpansion {
 pub(super) struct EditorLine {
     shaped: Option<Arc<gpui::ShapedText>>,
     tabs: Option<Arc<[TabExpansion]>>,
+    /// Where its whitespace is, for people who want to see it.
+    pub(super) whitespace: Arc<[WhitespaceCell]>,
     source_len: usize,
     #[cfg(test)]
     pub(super) text: SharedString,
@@ -26,8 +29,13 @@ impl EditorLine {
         runs: &[TextRun],
         wrap_width: Option<Pixels>,
         tab_size: usize,
+        reveal_whitespace: bool,
         window: &mut Window,
     ) -> Self {
+        let whitespace = match reveal_whitespace {
+            true => whitespace::marks_in(&source),
+            false => Vec::new(),
+        };
         let mut line = Self {
             source_len: source.len(),
             #[cfg(test)]
@@ -86,6 +94,16 @@ impl EditorLine {
             .shape_text(display, font_size, runs, wrap_width, None)
             .expect("editor runs cover the shaped source line");
         line.width = shaped.width();
+        if !whitespace.is_empty() {
+            let (offsets, marks): (Vec<_>, Vec<_>) = whitespace.into_iter().unzip();
+            let ranges: Vec<Range<usize>> = offsets
+                .into_iter()
+                .map(|offset: Range<usize>| {
+                    line.display_offset(offset.start)..line.display_offset(offset.end)
+                })
+                .collect();
+            line.whitespace = whitespace::cells(&shaped, &ranges, &marks);
+        }
         line.shaped = Some(Arc::new(shaped));
         line
     }
@@ -253,6 +271,7 @@ mod tests {
             &[run],
             wrap,
             tab_size,
+            false,
             window,
         )
     }
@@ -307,7 +326,7 @@ mod tests {
             let font = gpui::font("Monospace");
             let first = super::super::highlight::text_run_for_style(&font, gpui::red(), 2, None);
             let rest = super::super::highlight::text_run_for_style(&font, gpui::black(), source.len() - 2, None);
-            let line = EditorLine::shape(source.into(), px(12.0), &[first, rest], None, 4, window);
+            let line = EditorLine::shape(source.into(), px(12.0), &[first, rest], None, 4, false, window);
             let native = line.shaped.as_ref().unwrap();
             assert_eq!(native.text.as_ref(), "a   日本x");
             assert!(native.paint_fragments.iter().any(|fragment| fragment.source_run == 0 && fragment.style.color == gpui::red()));

@@ -56,14 +56,6 @@ pub(in crate::view) struct VersionedCachedDiffStyledText {
     pub(in crate::view) styled: CachedDiffStyledText,
 }
 
-#[derive(Clone, Debug)]
-pub(in crate::view) struct StashedResolvedOutlineState {
-    pub(in crate::view) text: TextModelSnapshot,
-    pub(in crate::view) marker_segments: Vec<conflict_resolver::ConflictSegment>,
-    pub(in crate::view) view_mode: ConflictResolverViewMode,
-    pub(in crate::view) outline: ResolvedOutlineData,
-}
-
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) struct FileDiffStyleCacheEpochs {
     pub(in crate::view) split_left: u64,
@@ -140,14 +132,7 @@ pub(in crate::view) enum PreparedSyntaxViewMode {
 pub(in crate::view) struct ViewportSyntax {
     pub(in crate::view) file: FileSyntaxViewports,
     pub(in crate::view) preview: gitcomet_syntax::PreparedSyntaxViewport,
-    pub(in crate::view) conflict: ConflictSyntaxViewports,
     pub(in crate::view) poll: Option<gpui::Task<()>>,
-}
-
-#[derive(Default)]
-pub(in crate::view) struct ConflictSyntaxViewports {
-    pub(in crate::view) columns: ThreeWaySides<gitcomet_syntax::PreparedSyntaxViewport>,
-    pub(in crate::view) compare: gitcomet_syntax::PreparedSyntaxViewport,
 }
 
 #[derive(Default)]
@@ -268,6 +253,8 @@ pub(in crate::view) enum OpenFileChange {
     Part,
     /// The whole file: the reducer closes its diff.
     WholeFile,
+    /// Its conflict, which is resolved and staged: the diff stays on the file.
+    Resolution,
 }
 
 /// Armed by Stage, Unstage or Discard on the open working-tree file. Decided
@@ -279,8 +266,9 @@ pub(in crate::view) struct NextFileAdvance {
     pub(in crate::view) path: std::path::PathBuf,
     pub(in crate::view) area: DiffArea,
     pub(in crate::view) change: OpenFileChange,
-    /// The file's neighbour in its list when the action ran.
-    pub(in crate::view) next: std::path::PathBuf,
+    /// The file's neighbour in its list when the action ran. `None` after a
+    /// [`OpenFileChange::Resolution`] of the only file, whose diff closes.
+    pub(in crate::view) next: Option<std::path::PathBuf>,
     pub(in crate::view) section: StatusSection,
     /// `ops_rev` before the action began; its start and finish move it.
     pub(in crate::view) ops_rev: u64,
@@ -583,8 +571,8 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view::panes::diff) input: DiffPaneInput,
     pub(in crate::view::panes::diff) pending_target: Option<DiffTarget>,
     pub(in crate::view) view_mode: GitCometViewMode,
-    pub(in crate::view) focused_mergetool_labels: Option<FocusedMergetoolLabels>,
-    pub(in crate::view) focused_mergetool_exit_code: Option<Arc<AtomicI32>>,
+    /// The files of the merge window; `None` everywhere else.
+    pub(in crate::view) merge_files: Option<Entity<MergeFiles>>,
     pub(in crate::view) theme: AppTheme,
     pub(in crate::view) date_time_format: DateTimeFormat,
     pub(in crate::view::panes::diff) _text_selection_owner_subscription: gpui::Subscription,
@@ -605,23 +593,7 @@ pub(crate) struct DiffRenderer {
 
     // Display settings: whitespace, merge tool, diff view, blame, tabs, split.
     pub(in crate::view) reveal_whitespace_chars: bool,
-    /// Merge tool: auto-advance to the next unresolved conflict after a
-    /// source pick. Persisted UI setting (cog menu).
-    pub(in crate::view) mergetool_auto_advance: bool,
-    /// Merge tool: default for the collapse-unchanged-context mode when a
-    /// conflicted file opens. Persisted UI setting (cog menu).
-    pub(in crate::view) mergetool_collapse_unchanged: bool,
-    /// Merge tool: sync the resolved output pane's scroll with the source
-    /// columns (in modes where they share a row space). Persisted UI setting
-    /// (cog menu). Merge-tool-specific rather than a general diff setting
-    /// because the resolver ships as a standalone tool.
-    pub(in crate::view) mergetool_output_scroll_sync: bool,
-    /// Merge tool: show per-column and resolved-output line number
-    /// gutters. Persisted UI setting (cog menu).
-    pub(in crate::view) mergetool_show_line_numbers: bool,
-    /// Merge tool: last-used view mode (true = 3-way). Fresh opens of
-    /// base-present conflicts default to this; toolbar toggle persists it.
-    pub(in crate::view) mergetool_view_three_way: bool,
+    pub(in crate::view) merge_tool: crate::view::preferences::MergeToolPreferences,
     pub(in crate::view) diff_view: DiffViewMode,
     /// The requested layout while a single file side fills the pane.
     pub(in crate::view::panes::diff) layout_before_one_sided: Option<DiffViewMode>,
@@ -788,11 +760,6 @@ pub(crate) struct DiffRenderer {
     /// painting the rows it was showing before. The budget is what stops a row
     /// that never paints from leaving the request live for good.
     pub(in crate::view) diff_search_horizontal_reveal: Option<(usize, u8)>,
-    /// Where the merge tool's column rows painted their text this frame, for the
-    /// sideways half of a search reveal. Rebuilt every frame like
-    /// [`Self::diff_text_hitboxes`].
-    pub(in crate::view) conflict_text_hitboxes:
-        FxHashMap<(usize, ThreeWayColumn), crate::view::mod_helpers::ConflictTextHitbox>,
 
     // Shaped text layout cache.
     pub(in crate::view) diff_text_layout_cache_epoch: u64,
@@ -1077,104 +1044,16 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) auto_save_file_edits: bool,
     pub(in crate::view) open_next_file_after_last_change: bool,
 
-    // Merge conflict resolver: input, layout, caches, resolved output.
-    pub(in crate::view) conflict_resolver_input: Entity<components::TextInput>,
-    pub(in crate::view::panes::diff) _conflict_resolver_input_subscription: gpui::Subscription,
+    // Conflicted files.
+    /// The conflicted file on screen.
     pub(in crate::view) conflict_resolver: ConflictResolverUiState,
-    pub(in crate::view) conflict_open_summary_toasted_files:
-        FxHashSet<(RepoId, std::path::PathBuf)>,
-    pub(in crate::view) conflict_resolver_vsplit_ratio: f32,
-    pub(in crate::view) conflict_resolver_vsplit_resize: Option<ConflictVSplitResizeState>,
-    pub(in crate::view) conflict_three_way_col_ratios: [f32; 2],
-    pub(in crate::view) conflict_three_way_col_widths: [Pixels; 3],
-    pub(in crate::view) conflict_hsplit_resize: Option<ConflictHSplitResizeState>,
-    pub(in crate::view) conflict_diff_split_ratio: f32,
-    pub(in crate::view) conflict_diff_split_resize: Option<ConflictDiffSplitResizeState>,
-    pub(in crate::view) conflict_diff_split_col_widths: [Pixels; 2],
-    pub(in crate::view) conflict_canvas_rows_enabled: bool,
-    pub(in crate::view) conflict_diff_segments_cache_split:
-        crate::view::conflict_style_cache::ConflictSplitStyledTextCache,
-    pub(in crate::view) conflict_diff_query_segments_cache_split:
-        crate::view::conflict_style_cache::ConflictSplitStyledTextCache,
-    pub(in crate::view) conflict_diff_query_cache_query: SharedString,
-    pub(in crate::view) conflict_diff_query_cache_options:
-        super::super::diff_search::DiffSearchOptions,
-    pub(in crate::view) conflict_three_way_segments_cache:
-        FxHashMap<(usize, ThreeWayColumn), CachedDiffStyledText>,
-    /// Quick-search overlay layered on top of `conflict_three_way_segments_cache`.
-    ///
-    /// Separate so a query change throws away only the wash and leaves the
-    /// syntax/word-highlight work standing, the way the two-way columns split
-    /// `conflict_diff_segments_cache_split` from its query twin. Holds only
-    /// non-current matches — the current one moves with the search cursor and
-    /// is built per frame.
-    pub(in crate::view) conflict_three_way_query_segments_cache:
-        FxHashMap<(usize, ThreeWayColumn), CachedDiffStyledText>,
-    /// Prepared full-document syntax trees for each merge-input side (base, ours, theirs).
-    /// When present, three-way rendering uses document-based syntax instead of per-line heuristics.
-    pub(in crate::view) conflict_three_way_prepared_syntax_documents:
-        ThreeWaySides<Option<rows::PreparedDiffSyntaxDocument>>,
-    /// Per-side flag tracking whether a background syntax parse is in-flight.
-    pub(in crate::view) conflict_three_way_syntax_inflight: ThreeWaySides<bool>,
+    /// What was saved of it, and unsaved work on others.
     pub(in crate::view::panes::diff) conflict_edits:
         super::super::conflict_edits::ConflictEditSession,
-    pub(in crate::view) conflict_resolved_preview_syntax_language: Option<rows::DiffSyntaxLanguage>,
-    pub(in crate::view) conflict_resolved_preview_line_count: usize,
-    /// The editable resolved output's tree-sitter document. Owned here rather
-    /// than in the shared thread-local cache because there is exactly one of
-    /// them at a time and it must survive every keystroke — which is precisely
-    /// what a content-hash-keyed cache cannot do.
-    pub(in crate::view) conflict_resolved_output_live_syntax: Option<rows::LiveSyntaxDocument>,
-    /// In-flight reparse for an edit that outran the foreground budget.
-    pub(in crate::view) conflict_resolved_output_live_syntax_reparse: Option<gpui::Task<()>>,
-    pub(in crate::view) conflict_resolved_output_live_syntax_reparsing: Option<u64>,
-    /// What the live tree was last built for: the buffer revision and the
-    /// placeholder mask. Both must be unchanged for a refresh to be a no-op.
-    ///
-    /// Deliberately not pointer identity on the text. `SharedString` can be
-    /// `Borrowed`, and `Arc<str>::from(&str)` then allocates afresh on every
-    /// call, so a pointer check would never match — turning every refresh into a
-    /// reparse and, because installing a provider notifies the input that
-    /// triggered the refresh, into an unbreakable loop.
-    pub(in crate::view) conflict_resolved_output_live_syntax_source:
-        Option<(ResolvedOutputSourceRevision, Arc<[Range<usize>]>)>,
-    /// Bumped on every theme change. The syntax palette is baked into
-    /// `LiveSyntaxSnapshot`, so a new theme needs a new provider -- and the
-    /// binding key is the only thing that makes `TextInput` adopt one.
-    /// Hashing theme *colours* into the key instead is not enough: two dark
-    /// themes can agree on the few colours sampled and still differ on the
-    /// syntax palette, leaving stale colours installed.
-    pub(in crate::view) conflict_resolved_output_provider_theme_epoch: u64,
-    /// Which conflict the installed output highlights wash yellow. Conflict
-    /// navigation moves no text and touches no tree, so none of the refresh
-    /// paths fire on it; this is what tells the render pass the active row moved
-    /// and the provider has to be rebuilt.
-    pub(in crate::view) conflict_resolved_output_highlighted_conflict: Option<usize>,
-    /// Unresolved output rows and their conflict, cached for the buffer
-    /// revision they were computed from.
-    ///
-    /// Conflict navigation moves the yellow wash but changes no text, so
-    /// recomputing these would rescan the whole document on every jump — which
-    /// is exactly what made F3 cost tens of milliseconds on a large file.
-    pub(in crate::view) conflict_resolved_output_unresolved_rows: Option<CachedUnresolvedRows>,
-    /// How many times the resolved output's syntax refresh has gone past its
-    /// early-out and rescanned the document. Only an edit should do that;
-    /// navigation must not.
-    #[cfg(test)]
-    pub(in crate::view) conflict_resolved_output_full_scans: usize,
-    /// Revision an off-thread first parse is currently running for, so repeated
-    /// refreshes over the same text do not pile up duplicate builds.
-    pub(in crate::view) conflict_resolved_output_live_syntax_building:
-        Option<(u64, ResolvedOutputSourceRevision)>,
-    /// In-flight *first* parse. Kept apart from the reparse slot: that one is
-    /// cleared whenever there is no document to reparse, which is exactly the
-    /// state a first parse runs in -- sharing the slot would cancel it.
-    pub(in crate::view) conflict_resolved_output_live_syntax_build: Option<gpui::Task<()>>,
-    pub(in crate::view) conflict_resolved_output_measure_row: usize,
-    pub(in crate::view) conflict_resolved_outline_stash: Option<StashedResolvedOutlineState>,
-    #[cfg(test)]
-    pub(in crate::view) conflict_resolved_outline_background_delay_override:
-        Option<std::time::Duration>,
+    /// Its merge, when the conflict is about its text.
+    pub(in crate::view) merge: Option<super::super::conflict_actions::ShownMerge>,
+    /// The editors of the merge that was drawn last.
+    pub(in crate::view::panes::diff) merge_focus: Vec<gpui::FocusHandle>,
 
     // History view, scroll handles, and gutter geometry.
     pub(in crate::view) diff_scroll: UniformListScrollHandle,
@@ -1185,24 +1064,8 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) conflict_resolver_diff_scroll: UniformListScrollHandle,
     pub(in crate::view) conflict_preview_ours_scroll: UniformListScrollHandle,
     pub(in crate::view) conflict_preview_theirs_scroll: UniformListScrollHandle,
-    pub(in crate::view) conflict_preview_last_synced_x: [Pixels; 4],
-    pub(in crate::view) conflict_preview_last_synced_y: [Pixels; 4],
-    /// Source/output handle index that received the latest vertical wheel
-    /// gesture: base/left=0, ours=1, theirs/right=2, output=3.
-    pub(in crate::view) conflict_preview_vertical_wheel_master: Option<usize>,
-    /// The next output/gutter sync belongs to that wheel gesture, so output
-    /// must drive the pair instead of a stale gutter baseline.
-    pub(in crate::view) conflict_output_gutter_wheel_sync_pending: bool,
-    pub(in crate::view) conflict_resolved_preview_scroll: UniformListScrollHandle,
-    /// Scroll handle for the editable resolved-output `TextInput`. The input lays
-    /// out at full content height inside an `overflow_y_scroll` container that
-    /// tracks this handle, and the input reads the same handle to window its line
-    /// shaping. It is also the output member (index 3) of the conflict-preview
-    /// scroll-sync group, so it stands in for `conflict_resolved_preview_scroll`
-    /// (which now only backs the read-only projection paths).
-    pub(in crate::view) conflict_resolved_output_editor_scroll: ScrollHandle,
-    pub(in crate::view) conflict_resolved_preview_gutter_scroll: UniformListScrollHandle,
-    pub(in crate::view) conflict_resolved_preview_gutter_last_synced_y: [Pixels; 2],
+    pub(in crate::view) conflict_preview_last_synced_x: [Pixels; 3],
+    pub(in crate::view) conflict_preview_last_synced_y: [Pixels; 3],
     pub(in crate::view) worktree_preview_scroll: UniformListScrollHandle,
     /// Scroll handle for the editor's `TextInput`: the input lays out at full
     /// content size inside an `overflow_scroll` container tracking this handle,
@@ -1213,10 +1076,6 @@ pub(crate) struct DiffRenderer {
     /// UI-scaled row height the gutter list paints at, computed by the render
     /// pass so the virtualized row processor can read it without a scale lookup.
     pub(in crate::view) file_editor_gutter_row_height: Pixels,
-    /// The same, for the merge tool's resolved-output gutter. Navigation centres
-    /// the editable output on a row from `&self`, where there is no `cx` to look
-    /// the scale up through, so the render pass leaves it here.
-    pub(in crate::view) conflict_resolved_gutter_row_height: Pixels,
     /// Blame for the edited file, resolved by the render pass so the virtualized
     /// gutter rows can read it without rebuilding the context per row.
     pub(in crate::view) file_editor_blame: Option<rows::BlameRenderCtx>,
@@ -1246,5 +1105,4 @@ pub(in crate::view::panes::diff) enum DiffTextAutoscrollTarget {
     DiffLeftOrInline,
     DiffSplitRight,
     WorktreePreview,
-    ConflictResolvedPreview,
 }

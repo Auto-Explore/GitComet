@@ -317,37 +317,6 @@ pub(crate) const PERF_BUDGETS: &[PerfBudgetSpec] = &[
         // Render-time preparation includes styling and layout.
         threshold_ns: 5.0 * NANOS_PER_MILLISECOND,
     },
-    // --- resolved_output_recompute_incremental --- conflict resolved output rebuild
-    PerfBudgetSpec {
-        label: "resolved_output_recompute_incremental/full_recompute",
-        estimate_path: "resolved_output_recompute_incremental/full_recompute/new/estimates.json",
-        threshold_ns: 10.0 * NANOS_PER_MILLISECOND,
-    },
-    PerfBudgetSpec {
-        label: "resolved_output_recompute_incremental/incremental_recompute",
-        estimate_path: "resolved_output_recompute_incremental/incremental_recompute/new/estimates.json",
-        // Incremental should be cheaper than full recompute.
-        threshold_ns: 5.0 * NANOS_PER_MILLISECOND,
-    },
-    // --- conflict_three_way_prepared_syntax_scroll --- syntax-aware three-way scroll
-    PerfBudgetSpec {
-        label: "conflict_three_way_prepared_syntax_scroll/style_window/200",
-        estimate_path: "conflict_three_way_prepared_syntax_scroll/style_window/200/new/estimates.json",
-        // Similar to three_way_scroll (8 ms) but adds syntax highlighting cost.
-        threshold_ns: 10.0 * NANOS_PER_MILLISECOND,
-    },
-    // --- conflict_three_way_visible_map_build --- visible region map construction
-    PerfBudgetSpec {
-        label: "conflict_three_way_visible_map_build/linear_two_pointer",
-        estimate_path: "conflict_three_way_visible_map_build/linear_two_pointer/new/estimates.json",
-        threshold_ns: 5.0 * NANOS_PER_MILLISECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_three_way_visible_map_build/legacy_find_scan",
-        estimate_path: "conflict_three_way_visible_map_build/legacy_find_scan/new/estimates.json",
-        // Legacy scan is expected to be slower than the two-pointer variant.
-        threshold_ns: 10.0 * NANOS_PER_MILLISECOND,
-    },
     // --- conflict_load_duplication --- payload forwarding vs duplication
     PerfBudgetSpec {
         label: "conflict_load_duplication/shared_payload_forwarding/low_density",
@@ -369,68 +338,5 @@ pub(crate) const PERF_BUDGETS: &[PerfBudgetSpec] = &[
         estimate_path: "conflict_load_duplication/duplicated_text_and_bytes/high_density/new/estimates.json",
         // High-density duplication is the worst case.
         threshold_ns: 40.0 * NANOS_PER_MILLISECOND,
-    },
-    // --- conflict_two_way_diff_build --- two-way diff build cost
-    PerfBudgetSpec {
-        label: "conflict_two_way_diff_build/full_file/low_density",
-        estimate_path: "conflict_two_way_diff_build/full_file/low_density/new/estimates.json",
-        threshold_ns: 10.0 * NANOS_PER_MILLISECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_two_way_diff_build/block_local/low_density",
-        estimate_path: "conflict_two_way_diff_build/block_local/low_density/new/estimates.json",
-        // Block-local should be cheaper than full-file.
-        threshold_ns: 5.0 * NANOS_PER_MILLISECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_two_way_diff_build/full_file/high_density",
-        estimate_path: "conflict_two_way_diff_build/full_file/high_density/new/estimates.json",
-        threshold_ns: 20.0 * NANOS_PER_MILLISECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_two_way_diff_build/block_local/high_density",
-        estimate_path: "conflict_two_way_diff_build/block_local/high_density/new/estimates.json",
-        threshold_ns: 10.0 * NANOS_PER_MILLISECOND,
-    },
-    // --- conflict_two_way_word_highlights --- word-level diff highlight cost
-    // Full-file word diff is O(N*D) Myers — measured at ~26ms (low_density)
-    // and ~29ms (high_density) after Turn 6 allocation optimizations.
-    // Further improvement requires algorithmic changes.
-    PerfBudgetSpec {
-        label: "conflict_two_way_word_highlights/full_file/low_density",
-        estimate_path: "conflict_two_way_word_highlights/full_file/low_density/new/estimates.json",
-        threshold_ns: 35.0 * NANOS_PER_MILLISECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_two_way_word_highlights/block_local/low_density",
-        estimate_path: "conflict_two_way_word_highlights/block_local/low_density/new/estimates.json",
-        threshold_ns: 5.0 * NANOS_PER_MILLISECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_two_way_word_highlights/full_file/high_density",
-        estimate_path: "conflict_two_way_word_highlights/full_file/high_density/new/estimates.json",
-        threshold_ns: 40.0 * NANOS_PER_MILLISECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_two_way_word_highlights/block_local/high_density",
-        estimate_path: "conflict_two_way_word_highlights/block_local/high_density/new/estimates.json",
-        threshold_ns: 10.0 * NANOS_PER_MILLISECOND,
-    },
-    // --- conflict_resolved_output_gutter_scroll --- gutter scroll at varying window sizes
-    PerfBudgetSpec {
-        label: "conflict_resolved_output_gutter_scroll/window_100",
-        estimate_path: "conflict_resolved_output_gutter_scroll/window_100/new/estimates.json",
-        threshold_ns: 5.0 * NANOS_PER_MILLISECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_resolved_output_gutter_scroll/window_200",
-        estimate_path: "conflict_resolved_output_gutter_scroll/window_200/new/estimates.json",
-        threshold_ns: 10.0 * NANOS_PER_MILLISECOND,
-    },
-    PerfBudgetSpec {
-        label: "conflict_resolved_output_gutter_scroll/window_400",
-        estimate_path: "conflict_resolved_output_gutter_scroll/window_400/new/estimates.json",
-        // Larger window = more rows to render per scroll step.
-        threshold_ns: 20.0 * NANOS_PER_MILLISECOND,
     },
 ];

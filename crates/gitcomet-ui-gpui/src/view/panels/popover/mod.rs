@@ -50,6 +50,7 @@ mod linked_push_confirm;
 mod menu_layer;
 mod merge_abort_confirm;
 mod merge_commit_confirm;
+mod merge_conflicts;
 pub(in crate::view) mod picker_nav;
 mod picker_row_menu;
 mod pull_reconcile_prompt;
@@ -149,9 +150,9 @@ const DIFF_ACTION_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(240.0, 
 const MERGETOOL_SETTINGS_MENU_WIDTH: PopoverWidthSpec =
     PopoverWidthSpec::range(320.0, 280.0, 420.0);
 const DIFF_EDITOR_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(260.0, 200.0, 340.0);
-const CONFLICT_INPUT_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(220.0, 180.0, 280.0);
-const CONFLICT_CHUNK_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(320.0, 220.0, 360.0);
-const CONFLICT_OUTPUT_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(240.0, 200.0, 300.0);
+const MERGE_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(320.0, 220.0, 380.0);
+/// Its rows are lines of code.
+const MERGE_CONFLICTS_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(480.0, 320.0, 640.0);
 const STASH_MENU_WIDTH: PopoverWidthSpec = PopoverWidthSpec::range(220.0, 180.0, 360.0);
 /// Wider than the sibling column menus: it carries a search box, and author
 /// names run long — "Firstname Middlename Lastname" truncates at the menu
@@ -348,6 +349,7 @@ pub(in super::super) struct PopoverHost {
     pending_worktree_add_prefill: Option<WorktreeAddPrefill>,
     submodule_picker_selected_index: Option<usize>,
     history_author_filter_selected_index: Option<usize>,
+    merge_conflicts: merge_conflicts::ConflictList,
     /// Collected author names survive frames and active author filters.
     history_author_suggestions: Option<author_filter::SuggestionCache>,
     /// Row models for the pickers that build one row per repository, ref or
@@ -718,6 +720,7 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::InteractiveRebaseActionMenu { .. }
             | PopoverKind::InteractiveRebaseAutosquashMenu
             | PopoverKind::MergetoolSettingsMenu
+            | PopoverKind::MergeHeaderMenu(_)
             | PopoverKind::HistoryBranchFilter { .. }
             | PopoverKind::TextFormatMenu { .. }
             | PopoverKind::CommitFileSortMenu { .. }
@@ -728,9 +731,7 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::DiffHunkMenu { .. }
             | PopoverKind::DiffStructuralMenu { .. }
             | PopoverKind::DiffEditorMenu { .. }
-            | PopoverKind::ConflictResolverInputRowMenu { .. }
-            | PopoverKind::ConflictResolverChunkMenu { .. }
-            | PopoverKind::ConflictResolverOutputMenu { .. }
+            | PopoverKind::MergeMenu { .. }
             | PopoverKind::CommitMenu { .. }
             | PopoverKind::ReflogEntryMenu { .. }
             | PopoverKind::FileHistoryCommitMenu { .. }
@@ -1242,6 +1243,7 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::DiffMenu
         | PopoverKind::ExplorerSettingsMenu { .. }
         | PopoverKind::MergetoolSettingsMenu
+        | PopoverKind::MergeHeaderMenu(_)
         | PopoverKind::HistoryBranchFilter { .. }
         | PopoverKind::HistoryAuthorFilter { .. }
         | PopoverKind::CommitFileSortMenu { .. }
@@ -1411,7 +1413,8 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::RepoTabMenu { .. } => Some(REPO_TAB_MENU_WIDTH),
         PopoverKind::RepoTabGroupMenu(_) => Some(NARROW_CONTEXT_MENU_WIDTH),
         PopoverKind::CommitFileSortMenu { .. } => Some(SORT_CONTEXT_MENU_WIDTH),
-        PopoverKind::FileListLayoutMenu { .. } => Some(NARROW_CONTEXT_MENU_WIDTH),
+        PopoverKind::FileListLayoutMenu { .. }
+        | PopoverKind::MergeHeaderMenu(MergeHeaderMenu::Layout) => Some(NARROW_CONTEXT_MENU_WIDTH),
         PopoverKind::HistoryBranchFilter { .. }
         | PopoverKind::UiScalePicker
         | PopoverKind::DiffHunkMenu { .. } => Some(NARROW_CONTEXT_MENU_WIDTH),
@@ -1421,9 +1424,13 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::DiffStructuralMenu { .. } | PopoverKind::DiffEditorMenu { .. } => {
             Some(DIFF_EDITOR_MENU_WIDTH)
         }
-        PopoverKind::ConflictResolverInputRowMenu { .. } => Some(CONFLICT_INPUT_MENU_WIDTH),
-        PopoverKind::ConflictResolverChunkMenu { .. } => Some(CONFLICT_CHUNK_MENU_WIDTH),
-        PopoverKind::ConflictResolverOutputMenu { .. } => Some(CONFLICT_OUTPUT_MENU_WIDTH),
+        PopoverKind::MergeMenu { .. }
+        | PopoverKind::MergeHeaderMenu(MergeHeaderMenu::Simple | MergeHeaderMenu::Versions) => {
+            Some(MERGE_MENU_WIDTH)
+        }
+        PopoverKind::MergeConflicts | PopoverKind::MergeHeaderMenu(MergeHeaderMenu::Files) => {
+            Some(MERGE_CONFLICTS_WIDTH)
+        }
         PopoverKind::StashMenu { .. } => Some(STASH_MENU_WIDTH),
         // A hosted menu is a context menu; a hosted dialog frames its content.
         PopoverKind::Hosted { menu: true, .. } => Some(DEFAULT_CONTEXT_MENU_WIDTH),

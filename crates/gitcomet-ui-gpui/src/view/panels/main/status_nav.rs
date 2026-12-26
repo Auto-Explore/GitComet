@@ -137,6 +137,17 @@ impl<'a> StatusNavigationContext<'a> {
             .or_else(|| self.prev_ix())
             .and_then(|ix| self.entries.get(ix).map(|entry| entry.path.clone()))
     }
+
+    /// Where a resolved conflict leads: to another conflict as long as there
+    /// is one, and else to the file beside it.
+    pub(super) fn next_to_resolve(&self) -> Option<std::path::PathBuf> {
+        let (before, after) = self.entries.split_at(self.current_ix);
+        let mut others = after.iter().skip(1).chain(before.iter().rev());
+        let conflict = others
+            .find(|entry| entry.kind == gitcomet_core::domain::FileStatusKind::Conflicted)
+            .map(|entry| entry.path.clone());
+        conflict.or_else(|| self.next_or_prev_path())
+    }
 }
 
 #[cfg(test)]

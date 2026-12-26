@@ -18,6 +18,7 @@ use gitcomet_core::error::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod conflict_blame;
 mod tracking;
 mod worktrees;
 
@@ -933,7 +934,7 @@ fn blame_loaded_requires_matching_path_and_source() {
 }
 
 #[test]
-fn conflict_file_loaded_builds_session_from_merged_markers() {
+fn conflict_file_loaded_builds_session_from_stages_and_current_text() {
     let repo_id = RepoId(1);
     let mut state = new_state_with_repo(repo_id);
     let path = PathBuf::from("conflict.txt");
@@ -980,7 +981,13 @@ fn conflict_file_loaded_builds_session_from_merged_markers() {
         .expect("session");
     assert_eq!(session.path, path);
     assert_eq!(session.conflict_kind, FileConflictKind::BothModified);
-    assert!(!session.regions.is_empty());
+    assert!(
+        session
+            .current_text()
+            .is_some_and(|text| text.contains("<<<<<<<"))
+    );
+    let plan = session.merge_plan.as_ref().expect("the plan of the stages");
+    assert_eq!(plan.unresolved_count(), 1);
 }
 
 #[test]
@@ -1031,7 +1038,7 @@ fn conflict_file_loaded_prefers_provided_session_and_records_errors() {
     let other_path = PathBuf::from("other.txt");
 
     repo_mut(&mut state, repo_id).set_conflict_file_path(Some(tracked_path.clone()));
-    let provided = ConflictSession::new(
+    let provided = ConflictSession::from_stage_inputs(
         tracked_path.clone(),
         FileConflictKind::BothAdded,
         ConflictPayload::Absent,
@@ -1046,7 +1053,7 @@ fn conflict_file_loaded_prefers_provided_session_and_records_errors() {
         crate::model::ConflictLoadRequestId::default(),
         tracked_path.clone(),
         Err(backend_error("conflict failed")),
-        Some(provided.clone()),
+        Some(provided.clone().into()),
     );
     {
         let repo = repo_mut(&mut state, repo_id);
@@ -1103,14 +1110,16 @@ fn load_requests_set_loading_and_emit_effects() {
     {
         let repo = repo_mut(&mut state, repo_id);
         repo.set_conflict_file(Loadable::Ready(Some(empty_conflict_file(&conflict_path))));
-        repo.set_conflict_session(Some(ConflictSession::new(
-            conflict_path.clone(),
-            FileConflictKind::BothAdded,
-            ConflictPayload::Absent,
-            ConflictPayload::Text("ours".to_string().into()),
-            ConflictPayload::Text("theirs".to_string().into()),
-        )));
-        repo.set_conflict_hide_resolved(true);
+        repo.set_conflict_session(Some(
+            ConflictSession::from_stage_inputs(
+                conflict_path.clone(),
+                FileConflictKind::BothAdded,
+                ConflictPayload::Absent,
+                ConflictPayload::Text("ours".to_string().into()),
+                ConflictPayload::Text("theirs".to_string().into()),
+            )
+            .into(),
+        ));
     }
 
     let effects = load_conflict_file(
@@ -1137,7 +1146,6 @@ fn load_requests_set_loading_and_emit_effects() {
         );
         assert!(repo.conflict_state.conflict_file.is_loading());
         assert!(repo.conflict_state.conflict_session.is_none());
-        assert!(!repo.conflict_state.conflict_hide_resolved);
     }
 
     let effects = load_file_history(&mut state, repo_id, history_path.clone(), 25);
@@ -2628,14 +2636,16 @@ fn status_loaded_clears_resolved_conflicts_and_preserves_unresolved_ones() {
         ))));
         repo.set_conflict_file_path(Some(path.clone()));
         repo.set_conflict_file(Loadable::Ready(Some(empty_conflict_file(&path))));
-        repo.set_conflict_session(Some(ConflictSession::new(
-            path.clone(),
-            FileConflictKind::BothModified,
-            ConflictPayload::Text("base\n".to_string().into()),
-            ConflictPayload::Text("ours\n".to_string().into()),
-            ConflictPayload::Text("theirs\n".to_string().into()),
-        )));
-        repo.set_conflict_hide_resolved(true);
+        repo.set_conflict_session(Some(
+            ConflictSession::from_stage_inputs(
+                path.clone(),
+                FileConflictKind::BothModified,
+                ConflictPayload::Text("base\n".to_string().into()),
+                ConflictPayload::Text("ours\n".to_string().into()),
+                ConflictPayload::Text("theirs\n".to_string().into()),
+            )
+            .into(),
+        ));
     }
     mark_pending(&mut state, repo_id, LoadKind::WorktreeStatus);
     let effects = status_loaded(
@@ -2658,7 +2668,6 @@ fn status_loaded_clears_resolved_conflicts_and_preserves_unresolved_ones() {
             Loadable::NotLoaded
         ));
         assert!(repo.conflict_state.conflict_session.is_none());
-        assert!(!repo.conflict_state.conflict_hide_resolved);
     }
 
     {
@@ -2667,14 +2676,16 @@ fn status_loaded_clears_resolved_conflicts_and_preserves_unresolved_ones() {
         repo.set_status(Loadable::Ready(Arc::new(unresolved.clone())));
         repo.set_conflict_file_path(Some(path.clone()));
         repo.set_conflict_file(Loadable::Ready(Some(empty_conflict_file(&path))));
-        repo.set_conflict_session(Some(ConflictSession::new(
-            path.clone(),
-            FileConflictKind::BothModified,
-            ConflictPayload::Text("base\n".to_string().into()),
-            ConflictPayload::Text("ours\n".to_string().into()),
-            ConflictPayload::Text("theirs\n".to_string().into()),
-        )));
-        repo.set_conflict_hide_resolved(true);
+        repo.set_conflict_session(Some(
+            ConflictSession::from_stage_inputs(
+                path.clone(),
+                FileConflictKind::BothModified,
+                ConflictPayload::Text("base\n".to_string().into()),
+                ConflictPayload::Text("ours\n".to_string().into()),
+                ConflictPayload::Text("theirs\n".to_string().into()),
+            )
+            .into(),
+        ));
     }
     let unresolved = conflicted_status(&path, FileConflictKind::BothModified);
     assert!(
@@ -2690,7 +2701,6 @@ fn status_loaded_clears_resolved_conflicts_and_preserves_unresolved_ones() {
         let repo = repo_mut(&mut state, repo_id);
         assert_eq!(repo.conflict_state.conflict_file_path.as_ref(), Some(&path));
         assert!(repo.conflict_state.conflict_session.is_some());
-        assert!(repo.conflict_state.conflict_hide_resolved);
     }
 
     assert!(

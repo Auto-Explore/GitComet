@@ -1,5 +1,6 @@
+use super::row_gaps::RowGaps;
 use super::state::*;
-use super::wrap::line_display_columns;
+use super::wrap::wrap_columns_for_width;
 use super::*;
 use gitcomet_text::rope::Rope;
 use std::borrow::Cow;
@@ -20,6 +21,9 @@ pub(super) enum EditOrigin {
     Navigation,
 }
 
+/// The bytes of a text that were replaced, and where their replacement is.
+type EditDelta = (Range<usize>, Range<usize>);
+
 /// The single replaced span between two texts, as `(old_range, new_range)`.
 ///
 /// Both ranges share a start and land on character boundaries, so the pair is
@@ -39,7 +43,7 @@ pub fn utf8_edit_delta_between_texts(
 fn edit_delta_between_snapshots(
     old: &TextModelSnapshot,
     new: &TextModelSnapshot,
-) -> Option<(Range<usize>, Range<usize>)> {
+) -> Option<EditDelta> {
     edit_delta(&old.rope(), &new.rope())
 }
 
@@ -82,7 +86,10 @@ impl ChunkedText for Rope {
     }
 }
 
-fn edit_delta<T: ChunkedText + ?Sized>(old: &T, new: &T) -> Option<(Range<usize>, Range<usize>)> {
+fn edit_delta(
+    old: &(impl ChunkedText + ?Sized),
+    new: &(impl ChunkedText + ?Sized),
+) -> Option<EditDelta> {
     let (old_len, new_len) = (old.len(), new.len());
     let mut prefix = common_len(old.chunks(), new.chunks(), false);
     if prefix == old_len && old_len == new_len {
@@ -192,19 +199,51 @@ impl TextInput {
         self.update_text(text.into(), false, cx);
     }
 
-    fn update_text(&mut self, text: SharedString, preserve_append: bool, cx: &mut Context<Self>) {
-        if self.content.as_ref() == text.as_ref() {
-            return;
+    /// [`Self::set_text`] and [`Self::set_tab_size`] with a text that was read
+    /// already.
+    pub fn set_prepared_text(&mut self, text: PreparedText, cx: &mut Context<Self>) {
+        let PreparedText {
+            content,
+            widths,
+            tab_size,
+        } = text;
+        if self.tab_size != tab_size {
+            self.tab_size = tab_size;
+            self.bump_shape_style_epoch();
+            cx.notify();
         }
-        let preserve_selection = preserve_append && text.starts_with(self.content.as_ref());
+        if let Some(cache) = &mut self.content_width_cache {
+            *cache = widths;
+        }
+        let edit = edit_delta_between_snapshots(&self.content.snapshot(), &content.snapshot());
+        if let Some(edit) = edit {
+            self.take_content(content, edit, false, cx);
+        }
+    }
+
+    fn update_text(&mut self, text: SharedString, preserve_append: bool, cx: &mut Context<Self>) {
+        // The texts are compared chunk by chunk: both may be long, and nothing
+        // needs the old one in a single piece.
+        if let Some(edit) = edit_delta(&self.content.snapshot().rope(), text.as_ref()) {
+            self.take_content(TextModel::from(text.as_ref()), edit, preserve_append, cx);
+            self.rebuild_content_width_cache_if_present();
+        }
+    }
+
+    /// Show another text. Highlights already on screen can ride along with the
+    /// edit that makes it of the one so far.
+    fn take_content(
+        &mut self,
+        content: TextModel,
+        (replaced, inserted): EditDelta,
+        preserve_append: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let preserve_selection = preserve_append && replaced.start == self.content.len();
         self.probe_action = 0;
-        // Computed before the overwrite so highlights already on screen can ride
-        // along; the equality check above keeps this O(n) scan off the hot path.
-        let text_edit_delta = utf8_edit_delta_between_texts(self.content.as_ref(), text.as_ref());
-        self.content.set_text(text.as_ref());
+        self.content = content;
         self.emit_content_changed(cx);
         self.protected_ranges = Arc::from([]);
-        self.rebuild_content_width_cache_if_present();
         if !preserve_selection {
             self.selection.range = self.content.len()..self.content.len();
             self.selection.reversed = false;
@@ -213,6 +252,9 @@ impl TextInput {
         }
         self.selection.undo_stack.clear();
         self.selection.redo_stack.clear();
+        self.selection.companion = None;
+        // They count the lines of the text just replaced.
+        self.row_gaps = RowGaps::default();
         self.show_cursor();
         self.invalidate_layout_caches();
         // Its line index belongs to the text just replaced.
@@ -221,9 +263,7 @@ impl TextInput {
             self.request_wrap_recompute();
         }
         self.selection.pending_text_edit_deltas.clear();
-        if let Some((replaced, inserted)) = text_edit_delta {
-            self.note_text_edit_for_highlights(&replaced, &inserted);
-        }
+        self.note_text_edit_for_highlights(&replaced, &inserted);
         cx.notify();
     }
 
@@ -315,19 +355,6 @@ impl TextInput {
             .collect();
     }
 
-    /// Width of one row, in the max of byte length and display columns.
-    ///
-    /// Reads just that row out of the rope, so maintaining the cache after an
-    /// edit costs O(log n) per touched row rather than a whole-document scan.
-    fn content_width_line_units(
-        content: &TextModelSnapshot,
-        line_ix: usize,
-        tab_size: usize,
-    ) -> usize {
-        let line = content.slice(content.line_range_with_terminator(line_ix));
-        line.len().max(line_display_columns(&line, tab_size))
-    }
-
     fn affected_lines(content: &TextModelSnapshot, byte_range: Range<usize>) -> Range<usize> {
         let line_count = content.line_count().max(1);
         let start = content.row_for_offset(byte_range.start);
@@ -337,16 +364,7 @@ impl TextInput {
 
     pub(super) fn rebuild_content_width_cache(&mut self) {
         let content = self.content.snapshot();
-        let tab_size = self.tab_size;
-        let line_count = content.line_count().max(1);
-        let mut cache = ContentWidthCache::default();
-        cache.line_units.reserve(line_count);
-        for line_ix in 0..line_count {
-            let units = Self::content_width_line_units(&content, line_ix, tab_size);
-            cache.line_units.push(units);
-            *cache.unit_counts.entry(units).or_default() += 1;
-        }
-        self.content_width_cache = Some(cache);
+        self.content_width_cache = Some(ContentWidthCache::of(&content, self.tab_size));
     }
 
     pub(super) fn rebuild_content_width_cache_if_present(&mut self) {
@@ -389,12 +407,22 @@ impl TextInput {
         old: Range<usize>,
         new: Range<usize>,
     ) {
-        if self.content_width_cache.is_none() && !(self.multiline && self.soft_wrap) {
+        if self.content_width_cache.is_none()
+            && self.row_gaps.is_empty()
+            && !(self.multiline && self.soft_wrap)
+        {
             return;
         }
         let content = self.content.snapshot();
         let old_lines = Self::affected_lines(previous, old);
         let new_lines = Self::affected_lines(&content, new);
+        let gaps = self
+            .row_gaps
+            .after_edit(&old_lines, &new_lines, content.line_count());
+        if self.row_gaps != gaps {
+            self.row_gaps = gaps;
+            self.wrap.invalidate_geometry();
+        }
         self.mark_wrap_dirty_from_edit(old_lines.clone(), new_lines.clone());
         self.update_content_width_cache(&content, old_lines, new_lines);
     }
@@ -411,8 +439,11 @@ impl TextInput {
         let Some(cache) = self.content_width_cache.as_mut() else {
             return;
         };
+        // Reads just these rows out of the rope, so an edit costs O(log n) per
+        // touched row rather than a whole-document scan.
         let replacement_units = new_affected
-            .map(|line_ix| Self::content_width_line_units(content, line_ix, tab_size))
+            .map(|line_ix| content.slice(content.line_range_with_terminator(line_ix)))
+            .map(|line| content_width_units(&line, tab_size))
             .collect::<Vec<_>>();
         for &units in cache
             .line_units
@@ -440,6 +471,28 @@ impl TextInput {
             .as_ref()
             .map(ContentWidthCache::max_units)
             .unwrap_or_default()
+    }
+
+    /// The width that content-width layout gives a text with these `lines`
+    /// only.
+    pub fn content_width_of(&self, lines: Range<usize>, font_size: Pixels) -> Pixels {
+        let units = self
+            .content_width_cache
+            .as_ref()
+            .and_then(|cache| cache.line_units.get(lines)?.iter().max());
+        element::content_width(units.copied().unwrap_or_default(), font_size)
+    }
+
+    /// About how many rows these `lines` of a text with content-width layout
+    /// take where they wrap at `width`.
+    pub fn wrapped_rows_of(&self, lines: Range<usize>, width: Pixels, font_size: Pixels) -> usize {
+        let columns = wrap_columns_for_width(width, font_size);
+        let units = self
+            .content_width_cache
+            .as_ref()
+            .and_then(|cache| cache.line_units.get(lines));
+        let rows = |units: &usize| units.div_ceil(columns).max(1);
+        units.unwrap_or_default().iter().map(rows).sum()
     }
 
     pub(super) fn sanitize_insert_text(&self, text: &str) -> Option<String> {
@@ -474,7 +527,10 @@ impl TextInput {
                 cx.notify();
                 return;
             }
-            self.extend_selection_to(self.previous_boundary(self.cursor_offset()), cx)
+            let target = self.previous_boundary(self.cursor_offset());
+            if !self.select_to_delete(target, cx) {
+                return;
+            }
         }
         self.replace_text_in_range(None, "", window, cx)
     }
@@ -483,8 +539,10 @@ impl TextInput {
         if self.read_only {
             return;
         }
-        if self.selection.range.is_empty() {
-            self.extend_selection_to(self.next_boundary(self.cursor_offset()), cx)
+        if self.selection.range.is_empty()
+            && !self.select_to_delete(self.next_boundary(self.cursor_offset()), cx)
+        {
+            return;
         }
         self.replace_text_in_range(None, "", window, cx)
     }
@@ -498,8 +556,10 @@ impl TextInput {
         if self.read_only {
             return;
         }
-        if self.selection.range.is_empty() {
-            self.extend_selection_to(self.previous_word_start(self.cursor_offset()), cx)
+        if self.selection.range.is_empty()
+            && !self.select_to_delete(self.previous_word_start(self.cursor_offset()), cx)
+        {
+            return;
         }
         self.replace_text_in_range(None, "", window, cx)
     }
@@ -513,8 +573,10 @@ impl TextInput {
         if self.read_only {
             return;
         }
-        if self.selection.range.is_empty() {
-            self.extend_selection_to(self.next_word_end(self.cursor_offset()), cx)
+        if self.selection.range.is_empty()
+            && !self.select_to_delete(self.next_word_end(self.cursor_offset()), cx)
+        {
+            return;
         }
         self.replace_text_in_range(None, "", window, cx)
     }
@@ -540,7 +602,9 @@ impl TextInput {
             } else {
                 self.previous_boundary(cursor)
             };
-            self.extend_selection_to(target, cx)
+            if !self.select_to_delete(target, cx) {
+                return;
+            }
         }
         self.replace_text_in_range(None, "", window, cx)
     }
@@ -565,7 +629,9 @@ impl TextInput {
             } else {
                 self.next_boundary(cursor)
             };
-            self.extend_selection_to(target, cx)
+            if !self.select_to_delete(target, cx) {
+                return;
+            }
         }
         self.replace_text_in_range(None, "", window, cx)
     }
@@ -596,8 +662,10 @@ impl TextInput {
         self.insert_line_break(window, cx);
     }
 
-    pub(super) fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
+            // It may be meant for an editor beside this one.
+            cx.propagate();
             return;
         }
         let Some(snapshot) = self.selection.undo_stack.pop() else {
@@ -607,8 +675,9 @@ impl TextInput {
         self.restore_undo_snapshot(snapshot, window, cx);
     }
 
-    pub(super) fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
+            cx.propagate();
             return;
         }
         let Some(snapshot) = self.selection.redo_stack.pop() else {
@@ -714,6 +783,7 @@ impl TextInput {
         let previous_selection = self.selection.range.clone();
         let previous_reversed = self.selection.reversed;
         let inserted = self.replace_content_range(range.clone(), new_text, cx);
+        self.selection.companion = None;
         self.shift_protected_ranges_for_edit(&range, &inserted);
         if origin != EditOrigin::Navigation {
             self.push_undo_snapshot(undo_snapshot);
@@ -758,6 +828,7 @@ impl TextInput {
                 self.selection.reversed = false;
             }
         }
+        self.leave_folds();
         self.interaction.vertical_motion_x = None;
         self.show_cursor();
         if matches!(selection, EditSelection::Composition(_)) {
@@ -854,7 +925,28 @@ impl TextInput {
             content: self.content.snapshot_without_caches(),
             selected_range: self.selection.range.clone(),
             selection_reversed: self.selection.reversed,
+            companion: self.selection.companion.clone(),
         }
+    }
+
+    /// Keep `companion` with the current text through undo and redo.
+    ///
+    /// An edit leaves the text without one, and undo or redo bring back the one
+    /// their text had. So a host that finds one it did not set just saw an undo
+    /// or a redo, and one that finds none saw an edit it has to describe.
+    pub fn set_undo_companion(&mut self, companion: UndoCompanion) {
+        self.selection.companion = Some(companion);
+    }
+
+    pub fn undo_companion(&self) -> Option<&UndoCompanion> {
+        self.selection.companion.as_ref()
+    }
+
+    /// Make the current text and companion a step undo stops at, before the
+    /// host sets another companion for the same text.
+    pub fn record_undo_step(&mut self) {
+        self.push_undo_snapshot(self.current_undo_snapshot());
+        self.selection.redo_stack.clear();
     }
 
     pub(super) fn push_undo_snapshot(&mut self, snapshot: UndoSnapshot) {
@@ -892,8 +984,10 @@ impl TextInput {
         // The spans described the buffer this snapshot just replaced; the owner
         // republishes them for the restored one.
         self.protected_ranges = Arc::from([]);
+        self.selection.companion = snapshot.companion;
         self.selection.range = snapshot.selected_range;
         self.selection.reversed = snapshot.selection_reversed;
+        self.leave_folds();
         self.selection.marked_range = None;
         if !self.selection.range.is_empty() {
             self.selection_owner.adopt(window, cx);

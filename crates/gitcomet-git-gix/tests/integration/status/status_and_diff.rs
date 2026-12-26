@@ -1757,10 +1757,10 @@ fn diff_file_text_uses_ours_and_theirs_for_conflicted_paths() {
         .expect("conflict session");
     assert_eq!(session.conflict_kind, FileConflictKind::BothModified);
     assert_eq!(session.strategy, ConflictResolverStrategy::FullTextResolver);
-    assert_eq!(session.total_regions(), 1);
-    assert_eq!(session.unsolved_count(), 1);
-    assert_eq!(session.regions[0].ours, "ours\n");
-    assert_eq!(session.regions[0].theirs, "theirs\n");
+    assert_eq!(session.ours.as_text(), Some("ours\n"));
+    assert_eq!(session.theirs.as_text(), Some("theirs\n"));
+    let plan = session.merge_plan.expect("the plan of the stages");
+    assert_eq!(plan.unresolved_count(), 1);
 }
 
 #[cfg(unix)]

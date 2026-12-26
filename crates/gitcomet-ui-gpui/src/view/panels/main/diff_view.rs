@@ -370,6 +370,9 @@ impl DiffRenderer {
         if self.is_stream_section() && is_stream_pane_key(keystroke) {
             return false;
         }
+        if self.handle_comparison_key(keystroke, window, cx) {
+            return true;
+        }
         let review_keys_focused = self.review_keys_focused(window, cx);
 
         let mut handled = false;
@@ -410,79 +413,14 @@ impl DiffRenderer {
             return false;
         }
 
-        // When the editable resolved-output pane is focused the user is typing
-        // free text: every text-producing keystroke (space, a/b/c/d, etc.)
-        // belongs to that editor, not to the diff/conflict shortcut table.
-        // Letting them through here staged the conflict file on the first space
-        // typed (StagePath → the file leaves Conflicted → the resolver closes
-        // mid-edit). Three deliberate carve-outs:
-        //   * Ctrl+1/2/3 pick aliases are chords with no text-input collision,
-        //     so they stay live while editing (kdiff3 parity).
-        //   * Shift+F2/F3 (previous/next unresolved conflict) likewise: an
-        //     F-key produces no text and the editor binds only the unmodified
-        //     `f2`/`f3`, so the chord is free here — and jumping to the next
-        //     open conflict is exactly what you want *while* editing the
-        //     merged result, which is why it is not left outside.
-        //   * GitComet's Ctrl+Home/End resolver bindings are intentionally NOT
-        //     handled here, so the editor keeps them for cursor movement.
-        if self
-            .conflict_resolver_input
-            .read(cx)
-            .focus_handle()
-            .is_focused(window)
-        {
-            if self.is_conflict_resolver_active()
-                && (mods.control || mods.platform)
-                && !mods.alt
-                && !mods.function
-                && let Some(choice) = conflict_resolver::conflict_ctrl_pick_choice_for_key(
-                    key,
-                    self.conflict_resolver.view_mode,
-                )
-            {
-                if mods.shift {
-                    self.conflict_resolver_choose_everywhere(choice, cx);
-                    return true;
-                }
-                if self.conflict_resolver_has_active_pick_target() {
-                    self.conflict_resolver_pick_active_conflict(choice, cx);
-                    return true;
-                }
-            }
-            if self.is_conflict_resolver_active()
-                && matches!(key, "f2" | "f3")
-                && mods.shift
-                && !mods.control
-                && !mods.alt
-                && !mods.platform
-                && !mods.function
-                && !self.conflict_resolver.nav_targets.is_empty()
-            {
-                if key == "f2" {
-                    self.conflict_jump_prev_unresolved(cx);
-                } else {
-                    self.conflict_jump_next_unresolved(cx);
-                }
-                return true;
-            }
-            return false;
-        }
-
-        // kdiff3 manual diff help: Escape abandons pending alignment marks
-        // before reaching the resolver's other escape behaviors, so a
-        // mis-marked line does not cost the user their selection or view.
-        if key == "escape"
-            && !mods.control
-            && !mods.alt
-            && !mods.platform
-            && !mods.function
-            && self.conflict_resolver_clear_alignment_marks(cx)
-        {
-            return true;
+        // Text typed into a merge's result is not a shortcut: the first space
+        // would stage the conflicted file.
+        if self.is_typing_in_merge(window, cx) {
+            return self.handle_merge_chord(keystroke, cx);
         }
 
         if key == "escape" && !mods.control && !mods.alt && !mods.platform && !mods.function {
-            if self.dismiss_diff_search(window, cx) {
+            if self.dismiss_diff_search(window, cx) || self.escape_in_merge(cx) {
                 return true;
             }
             if self.is_inline_submodule_diff_active()
@@ -501,30 +439,9 @@ impl DiffRenderer {
             handled = self.open_search_for_active_view(window, cx);
         }
 
-        // Shift+F2/F3 step between *unresolved* conflicts — the resolved ones
-        // are skipped, which is what separates this from plain F2/F3.
-        //
-        // It sits ahead of the diff-search block below deliberately: this is a
-        // distinct chord, so letting it become "previous/next search match"
-        // whenever the search box happens to be open would be surprising. The
-        // resolver guard keeps that scoped — outside the conflict resolver
-        // Shift+F2/F3 falls through and means exactly what it always did.
-        if !handled
-            && matches!(key, "f2" | "f3")
-            && mods.shift
-            && !mods.control
-            && !mods.alt
-            && !mods.platform
-            && !mods.function
-            && self.is_conflict_resolver_active()
-            && !self.conflict_resolver.nav_targets.is_empty()
-        {
-            if key == "f2" {
-                self.conflict_jump_prev_unresolved(cx);
-            } else {
-                self.conflict_jump_next_unresolved(cx);
-            }
-            handled = true;
+        // Ahead of the search and of staging, which have some of the same keys.
+        if !handled {
+            handled = self.handle_merge_chord(keystroke, cx);
         }
 
         if !handled
@@ -548,16 +465,7 @@ impl DiffRenderer {
             && !mods.platform
             && !mods.function
             && !self.is_file_editor_active()
-            && !self
-                .diff_raw_input
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
-            && !self
-                .diff_search_input
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
+            && !self.is_typing_beside_diff(window, cx)
         {
             handled = self.toggle_stage_shown_file(window, cx);
         }
@@ -600,16 +508,7 @@ impl DiffRenderer {
             && (mods.control || mods.platform)
             && !mods.alt
             && !mods.function
-            && !self
-                .diff_raw_input
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
-            && !self
-                .diff_search_input
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
+            && !self.is_typing_beside_diff(window, cx)
             && let Some(repo_id) = self.active_repo_id()
             && let Some(repo) = self.active_repo()
             && !self.bound_diff_state(repo).content_preview
@@ -666,16 +565,7 @@ impl DiffRenderer {
             && (mods.control || mods.platform)
             && !mods.alt
             && !mods.function
-            && !self
-                .diff_raw_input
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
-            && !self
-                .diff_search_input
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
+            && !self.is_typing_beside_diff(window, cx)
             && let Some(repo_id) = self.active_repo_id()
             && let Some(repo) = self.active_repo()
             && let Some(diff_target) = self.file_action_target(cx).cloned()
@@ -720,16 +610,7 @@ impl DiffRenderer {
         // acute-accent dead key, and the search and raw-diff inputs compose with
         // it exactly as the buffer does. The Ctrl/Cmd branch below excludes the
         // same two inputs for the same reason.
-        let text_input_focused = self
-            .diff_search_input
-            .read(cx)
-            .focus_handle()
-            .is_focused(window)
-            || self
-                .diff_raw_input
-                .read(cx)
-                .focus_handle()
-                .is_focused(window);
+        let text_input_focused = self.is_typing_beside_diff(window, cx);
         if mods.alt
             && !mods.control
             && !mods.platform
@@ -762,33 +643,28 @@ impl DiffRenderer {
                 return stream.update(cx, |stream, cx| stream.file_shortcut(key, cx));
             }
             match key {
-                "i" | "s" if !conflict_resolver_active => {
-                    let conflict = self.active_conflict_target().is_some();
-                    if conflict || (!is_file_preview && !self.one_sided_layout()) {
-                        let mode = if conflict || key == "s" {
-                            DiffViewMode::Split
-                        } else {
-                            DiffViewMode::Inline
-                        };
-                        self.choose_diff_layout(mode, cx);
-                        handled = true;
-                    }
+                "i" | "s"
+                    if !conflict_resolver_active
+                        && !is_file_preview
+                        && !self.one_sided_layout() =>
+                {
+                    let mode = if key == "s" {
+                        DiffViewMode::Split
+                    } else {
+                        DiffViewMode::Inline
+                    };
+                    self.choose_diff_layout(mode, cx);
+                    handled = true;
                 }
                 "w" if !is_file_preview && !markdown_preview_active && !conflict_preview_active => {
                     self.toggle_reveal_whitespace_chars(cx);
                     handled = true;
                 }
                 "b" if !markdown_preview_active && !conflict_preview_active => {
-                    let next = !self.annotate_enabled;
-                    if !self.store.policy.allow_annotate || self.displays_converted_payload() {
+                    if !self.toggle_blame(cx) {
                         return false;
                     }
-                    self.set_annotate_enabled(next, cx);
                     handled = true;
-                    if self.hosted_decor.is_none() {
-                        self.commands
-                            .defer(DiffCommand::Preference(DiffPreference::Annotate(next)), cx);
-                    }
                 }
                 _ => {}
             }
@@ -863,116 +739,9 @@ impl DiffRenderer {
             handled = self.apply_diff_line_action(action, cx);
         }
 
-        if !handled
-            && conflict_resolver_active
-            && !mods.control
-            && !mods.alt
-            && !mods.platform
-            && !mods.function
-            && !copy_target_is_focused
-            && !self
-                .conflict_resolver_input
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
-            // Single-letter picks must not swallow characters typed into the
-            // search box (e.g. "d" would otherwise pick Both).
-            && !self
-                .diff_search_input
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
-            && self.conflict_resolver_has_active_pick_target()
-        {
-            if let Some(choice) = conflict_resolver::conflict_quick_pick_choice_for_key(
-                key,
-                self.conflict_resolver.view_mode,
-            ) {
-                self.conflict_resolver_pick_active_conflict(choice, cx);
-                handled = true;
-            } else if key == "u" {
-                // U un-resolves the active conflict (pick or auto-solve).
-                self.conflict_resolver_unresolve_active_conflict(cx);
-                handled = true;
-            }
-        }
-
-        // KDiff3-compatible Ctrl+Shift+1/2/3: choose A/B/C on every delta,
-        // including blocks that were selected automatically and have no
-        // conflict markers.
-        if !handled
-            && conflict_resolver_active
-            && (mods.control || mods.platform)
-            && mods.shift
-            && !mods.alt
-            && !mods.function
-            && let Some(choice) = conflict_resolver::conflict_ctrl_pick_choice_for_key(
-                key,
-                self.conflict_resolver.view_mode,
-            )
-        {
-            self.conflict_resolver_choose_everywhere(choice, cx);
-            handled = true;
-        }
-
-        // Kdiff3-compatible Ctrl+1/2/3 pick aliases. When the output
-        // editor is focused these are handled by the carve-out at the top of this
-        // fn; this block covers the case where focus is elsewhere.
-        if !handled
-            && conflict_resolver_active
-            && (mods.control || mods.platform)
-            && !mods.alt
-            && !mods.function
-            && !mods.shift
-            && self.conflict_resolver_has_active_pick_target()
-            && let Some(choice) = conflict_resolver::conflict_ctrl_pick_choice_for_key(
-                key,
-                self.conflict_resolver.view_mode,
-            )
-        {
-            self.conflict_resolver_pick_active_conflict(choice, cx);
-            handled = true;
-        }
-
-        // kdiff3 manual diff help: Ctrl+Y pins the lines marked in the source
-        // columns onto one another; Ctrl+Shift+Y drops every pin and returns
-        // the file to its automatic alignment.
-        if !handled
-            && conflict_resolver_active
-            && (mods.control || mods.platform)
-            && !mods.alt
-            && !mods.function
-            && key == "y"
-        {
-            handled = if mods.shift {
-                self.conflict_resolver_clear_manual_alignments(cx)
-            } else {
-                self.conflict_resolver_align_manually(cx)
-            };
-        }
-
-        // GitComet resolver navigation: Ctrl+Home/End jump to the first/last
-        // delta. (Previous/next *unresolved* conflict is Shift+F2/F3, handled
-        // above — Ctrl+PgUp/PgDn belongs to the repository tabs.)
-        if !handled
-            && conflict_resolver_active
-            && (mods.control || mods.platform)
-            && !mods.alt
-            && !mods.function
-            && !mods.shift
-            && !self.conflict_resolver.nav_targets.is_empty()
-        {
-            match key {
-                "home" => {
-                    self.conflict_jump_first(cx);
-                    handled = true;
-                }
-                "end" => {
-                    self.conflict_jump_last(cx);
-                    handled = true;
-                }
-                _ => {}
-            }
+        // A letter typed into the search is not a pick.
+        if !handled && conflict_resolver_active && !text_input_focused {
+            handled = self.handle_merge_key(keystroke, window, cx);
         }
 
         if !handled
@@ -1003,6 +772,33 @@ impl DiffRenderer {
         handled
     }
 
+    /// Whether the keyboard writes into the search, or selects in the raw diff.
+    fn is_typing_beside_diff(&self, window: &Window, cx: &App) -> bool {
+        [&self.diff_search_input, &self.diff_raw_input]
+            .into_iter()
+            .any(|input| input.read(cx).focus_handle().is_focused(window))
+    }
+
+    /// F1 and F4 in a text field.
+    fn step_file_from_text_field(
+        &mut self,
+        direction: i8,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.compared_merge().is_some() {
+            // The pane of the merge knows the files.
+            cx.propagate();
+            return;
+        }
+        if let Some(repo_id) = self.active_repo_id()
+            && self.try_select_adjacent_diff_file_preserving_focus(repo_id, direction, window, cx)
+        {
+            cx.notify();
+        }
+        cx.stop_propagation();
+    }
+
     fn toggle_reveal_whitespace_chars(&mut self, cx: &mut gpui::Context<Self>) {
         self.set_diff_reveal_whitespace_chars_and_persist(!self.reveal_whitespace_chars, cx);
     }
@@ -1029,7 +825,6 @@ impl DiffRenderer {
         self.clear_diff_text_query_overlay_cache();
         self.worktree_preview_segments_cache_path = None;
         self.worktree_preview_segments_cache.clear();
-        self.clear_conflict_diff_query_overlay_caches();
         self.diff_search_cancel_pending_query_recompute();
         if was_search_active {
             self.diff_search_recompute_matches();
@@ -1049,13 +844,13 @@ impl DiffRenderer {
         self.diff_search_query = SharedString::default();
         self.diff_search_regex_error = None;
         self.diff_search_matches.clear();
+        self.set_merge_matches(Vec::new());
         self.diff_search_match_ix = None;
         self.diff_search_input
             .update(cx, |input, cx| input.set_text("", cx));
         self.diff_search_scroll.set_offset(point(px(0.0), px(0.0)));
         self.clear_diff_text_query_overlay_cache();
         self.clear_worktree_preview_segments_cache();
-        self.clear_conflict_diff_query_overlay_caches();
         self.markdown_interaction.reveal.clear();
         // Hand the buffer back, caret still on the match. The panel focus handle
         // every other view returns to would drop the user out of the text.
@@ -1077,7 +872,6 @@ impl DiffRenderer {
         let query = self.diff_search_query.clone();
         self.invalidate_diff_text_query_overlay_cache(query.as_ref(), self.diff_search_options);
         self.clear_worktree_preview_segments_cache();
-        self.clear_conflict_diff_query_overlay_caches();
         self.diff_search_cancel_pending_query_recompute();
         self.diff_search_schedule_query_recompute(self.diff_search_query.clone(), cx);
     }
@@ -1199,10 +993,7 @@ impl DiffRenderer {
         let (tooltip, errored): (SharedString, bool) = match blame_status {
             _ if unavailable => (Self::CONVERTED_BLAME_REASON.into(), false),
             Some(Loadable::Loading) => ("Loading blame…".into(), false),
-            Some(Loadable::Error(message)) => (
-                format!("Blame failed: {message}\nToggle off and on to retry").into(),
-                true,
-            ),
+            Some(Loadable::Error(message)) => (rows::blame_failed_tooltip(message).into(), true),
             _ => {
                 shortcuts.push(crate::kit::components::alt_shortcut("B").into());
                 ("Toggle blame annotations".into(), false)
@@ -1232,18 +1023,9 @@ impl DiffRenderer {
     ) -> impl gpui::IntoElement {
         self.blame_button("diff_annotate", theme, selected_bg)
             .on_click(theme, cx, |this, _e, window, cx| {
-                let next = !this.annotate_enabled;
-                if !this.store.policy.allow_annotate {
-                    return;
+                if this.toggle_blame(cx) {
+                    this.restore_diff_panel_focus_after_toolbar_action(window, cx);
                 }
-                this.set_annotate_enabled(next, cx);
-                cx.notify();
-                this.restore_diff_panel_focus_after_toolbar_action(window, cx);
-                if this.hosted_decor.is_none() {
-                    this.commands
-                        .defer(DiffCommand::Preference(DiffPreference::Annotate(next)), cx);
-                }
-                cx.notify();
             })
             .debug_selector(|| "diff_annotate".to_string())
     }
@@ -1337,7 +1119,7 @@ impl DiffRenderer {
             cx.notify();
         }
         self.set_diff_view_mode(mode, cx);
-        if self.hosted_decor.is_none() {
+        if self.keeps_settings() {
             self.commands
                 .defer(DiffCommand::Preference(DiffPreference::Layout(mode)), cx);
         }
@@ -1593,6 +1375,9 @@ impl DiffRenderer {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if let Some(diff) = self.comparison_pane().cloned() {
+            return diff.update(cx, |pane, cx| pane.open_search_for_active_view(window, cx));
+        }
         if !self.diff_search_available() {
             return false;
         }
@@ -1735,6 +1520,7 @@ impl DiffRenderer {
     }
 
     fn prepare_diff_frame(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        self.leave_gone_merge(window, cx);
         self.diff_text_layout_cache_epoch = self.diff_text_layout_cache_epoch.wrapping_add(1);
         self.finish_marker_frame();
         self.prune_diff_text_layout_cache();
@@ -1744,7 +1530,6 @@ impl DiffRenderer {
         self.apply_pending_diff_search_horizontal_reveal(window);
         self.diff_text_hitboxes.clear();
         self.diff_text_motion_targets.clear();
-        self.conflict_text_hitboxes.clear();
         // The map still holds last frame's buttons, so it is the one place that
         // knows a hovered button has stopped being painted — the row itself
         // clears its hover on the next mouse move, but a row that scrolled away
@@ -1845,7 +1630,12 @@ impl DiffRenderer {
     ) -> (gpui::Div, Pixels) {
         let fits = |width| self.main_pane_content_width() >= scale.px(width);
         let change_navigation = change_navigation.filter(|_| fits(320.));
-        let center_arrows = change_navigation.is_some() && fits(1150.);
+        let can_center = if self.merge_view().is_some() {
+            self.merge_header_room(scale).centers_arrows
+        } else {
+            fits(1150.)
+        };
+        let center_arrows = change_navigation.is_some() && can_center;
         let tight = change_navigation.is_some() || modes.is_some();
         let row_height = components::content_header_height(scale);
         let height = if modes.is_some() {
@@ -2110,21 +1900,24 @@ impl DiffRenderer {
         let is_file_editor = surface.file_editor;
         let scale =
             ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics);
-        let compact = self.main_pane_content_width() < scale.px(700.);
+        let in_two_rows = if self.merge_view().is_some() {
+            self.merge_header_room(scale).in_two_rows
+        } else {
+            // The versions of a merge need more room than the name of a file.
+            let is_comparison = self.compared_merge().is_some();
+            self.main_pane_content_width() < scale.px(if is_comparison { 820. } else { 700. })
+        };
         let mut controls = div().flex().items_center().gap_1();
         let mut change_navigation = None;
         if self.diff_header_shows_content() {
             controls = controls.child(self.diff_content_toggle(scale, cx));
         }
-        if is_conflict_resolver && self.conflict_resolver_is_simple_strategy() {
-            controls = self.conflict_toolbar_simple_controls(controls, theme);
-        } else if is_conflict_resolver {
-            controls = self.conflict_toolbar_full_controls(
-                controls,
-                self.is_conflict_rendered_preview_active(),
-                theme,
-                cx,
-            );
+        if is_conflict_resolver {
+            // Below the header are the choices of a conflict about whole files.
+            if !self.conflict_resolver_is_simple_strategy() {
+                change_navigation = self.merge_navigation(scale, cx);
+                controls = self.merge_toolbar_controls(controls, theme, scale, cx);
+            }
         } else if self.diff_header_shows_layout() {
             change_navigation = Some(self.diff_change_navigation(stream, scale, cx));
             controls = controls.child(self.diff_view_toggle(scale, cx));
@@ -2173,7 +1966,7 @@ impl DiffRenderer {
             );
         }
 
-        let (modes, controls) = if compact && change_navigation.is_some() {
+        let (modes, controls) = if in_two_rows && change_navigation.is_some() {
             (Some(controls), div().flex().items_center())
         } else {
             (None, controls)
@@ -2186,7 +1979,64 @@ impl DiffRenderer {
             window,
             cx,
         );
+        let title = match self.merge_files_button(theme, scale, cx) {
+            Some(files) => div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .min_w(px(0.0))
+                .child(div().min_w(px(0.0)).overflow_hidden().child(title))
+                .child(files.flex_none())
+                .into_any_element(),
+            None => title,
+        };
         self.diff_file_header(title, controls, change_navigation, modes, scale)
+    }
+
+    /// Give the keyboard to the pane, unless what is in it has it.
+    fn pane_pressed(&self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        // Whoever types in a merge goes on there after a press on the header,
+        // as after one beside a change.
+        if self.is_typing_in_merge(window, cx) {
+            crate::text_selection_owner::preserve(cx);
+            window.prevent_default();
+            return;
+        }
+        // A stream section the press landed in keeps the focus it just took,
+        // for its own keys, and so does a diff in place of a merge.
+        let in_section = (self.stream_body().is_some() || self.comparison_pane().is_some())
+            && self.diff_panel_focus_handle.contains_focused(window, cx)
+            && !self.diff_panel_focus_handle.is_focused(window);
+        if !in_section {
+            window.focus(&self.diff_panel_focus_handle, cx);
+        }
+    }
+
+    /// The row above a text that says how it is compared or shown.
+    fn engine_notice_row(&self, text: SharedString, theme: AppTheme) -> gpui::Div {
+        div()
+            .debug_selector(|| "diff_engine_notice".to_string())
+            .w_full()
+            .flex_none()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .when(self.store.policy.header_divider, |notice| {
+                notice.border_b_1().border_color(theme.colors.stroke.subtle)
+            })
+            .child(
+                div()
+                    .debug_selector(|| "diff_engine_notice_label".to_string())
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .whitespace_normal()
+                    .text_xs()
+                    .text_color(theme.colors.foreground.secondary)
+                    .child(text),
+            )
     }
 
     pub(in crate::view) fn diff_view(
@@ -2214,7 +2064,9 @@ impl DiffRenderer {
             .map(|stream| self.prepare_stream(stream, theme, cx));
         let section = self.is_stream_section();
         let nav = self.diff_bar_nav(repo_id, cx);
-        let title = (!section).then(|| match &stream {
+        // A diff in place of a merge has a header of its own.
+        let has_header = !section && self.comparison_pane().is_none();
+        let title = has_header.then(|| match &stream {
             Some(stream) => stream_panel_title(stream.read(cx).title(), theme),
             None => self.diff_panel_title(theme, cx),
         });
@@ -2261,30 +2113,8 @@ impl DiffRenderer {
         if self.is_conflict_rendered_markdown_preview_active() {
             self.ensure_conflict_markdown_preview_cache(cx);
         }
-        let repo = self.active_repo();
-        let conflict_target = self.active_conflict_target();
-        let (conflict_target_path, conflict_kind) = conflict_target
-            .map(|(path, kind)| (Some(path), kind))
-            .unwrap_or((None, None));
-        let conflict_file_state = match (repo, conflict_target_path.as_deref()) {
-            (Some(repo), Some(path)) => Some(renderable_conflict_file(
-                repo,
-                &self.conflict_resolver,
-                path,
-            )),
-            _ => None,
-        };
-        // Detect binary from the renderable conflict file, including the
-        // same-target cached snapshot we keep during transient reloads.
-        let is_binary_conflict = conflict_file_state
-            .and_then(|state| match state {
-                RenderableConflictFile::File(file) => Some(conflict_file_is_binary(&file)),
-                _ => None,
-            })
-            .unwrap_or(false);
-        let conflict_strategy = Self::conflict_resolver_strategy(conflict_kind, is_binary_conflict);
-        let is_conflict_resolver = conflict_strategy.is_some();
-        let is_conflict_compare = conflict_target_path.is_some() && conflict_strategy.is_none();
+        let conflict_target = self.active_conflict_target().map(|(path, _)| path);
+        let is_conflict_resolver = conflict_target.is_some();
         let rendered_view_toggle_kind = surface.toggle_kind;
         let is_markdown_preview_view = rendered_view_toggle_kind
             == Some(RenderedPreviewKind::Markdown)
@@ -2306,29 +2136,7 @@ impl DiffRenderer {
             && !self.collapsed_difftastic_has_only_text_changes()
             && (self.store.policy.engine_label || matches!(engine_text, EngineNotice::Explained(_)))
         {
-            let mut notice = div()
-                .debug_selector(|| "diff_engine_notice".to_string())
-                .w_full()
-                .flex_none()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .py_1()
-                .when(self.store.policy.header_divider, |notice| {
-                    notice.border_b_1().border_color(theme.colors.stroke.subtle)
-                })
-                .child(
-                    div()
-                        .debug_selector(|| "diff_engine_notice_label".to_string())
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .whitespace_normal()
-                        .text_xs()
-                        .text_color(theme.colors.foreground.secondary)
-                        .child(engine_text.text()),
-                );
+            let mut notice = self.engine_notice_row(engine_text.text(), theme);
             if matches!(
                 self.diff_engine_status,
                 DiffEngineStatus::Difftastic {
@@ -2352,7 +2160,9 @@ impl DiffRenderer {
             }
             Some(notice)
         } else {
-            None
+            self.merge_notice(cx)
+                .filter(|_| is_conflict_resolver && !section)
+                .map(|text| self.engine_notice_row(text, theme))
         };
         let header = title.map(|title| {
             self.diff_panel_header(
@@ -2366,7 +2176,6 @@ impl DiffRenderer {
 
         let (old_large, new_large) = if !is_file_editor
             && !is_conflict_resolver
-            && !is_conflict_compare
             && (!has_submodule_summary || inline_submodule_diff_active)
         {
             self.rendered_large_file_sides(is_image_diff_view)
@@ -2649,125 +2458,8 @@ impl DiffRenderer {
                     }
                 }
             }
-        } else if is_conflict_resolver {
-            self.render_conflict_resolver_pane(
-                conflict_target_path,
-                repo_id,
-                theme,
-                editor_font_family.clone(),
-                window,
-                cx,
-            )
-        } else if is_conflict_compare {
-            match (repo, conflict_target_path) {
-                (None, _) => {
-                    components::empty_state(theme, "Resolve", "No repository.").into_any_element()
-                }
-                (_, None) => {
-                    components::empty_state(theme, "Resolve", "No conflicted file selected.")
-                        .into_any_element()
-                }
-                (Some(repo), Some(path)) => {
-                    let title: SharedString =
-                        format!("Resolve conflict: {}", self.cached_path_display(&path)).into();
-
-                    match renderable_conflict_file(repo, &self.conflict_resolver, &path) {
-                        RenderableConflictFile::Loading => {
-                            components::empty_state(theme, title, "Loading conflict data…")
-                                .into_any_element()
-                        }
-                        RenderableConflictFile::Error(error) => {
-                            components::empty_state(theme, title, error).into_any_element()
-                        }
-                        RenderableConflictFile::Missing => {
-                            components::empty_state(theme, title, "No conflict data.")
-                                .into_any_element()
-                        }
-                        RenderableConflictFile::File(file) => {
-                            let ours_label: SharedString = if file.ours.is_some() {
-                                "Ours".into()
-                            } else {
-                                "Ours (deleted)".into()
-                            };
-                            let theirs_label: SharedString = if file.theirs.is_some() {
-                                "Theirs".into()
-                            } else {
-                                "Theirs (deleted)".into()
-                            };
-
-                            // The body reserves this gutter for its vertical scrollbar; the
-                            // header has to reserve it too or the two halves split a wider
-                            // box than the rows do and the labels drift off their columns.
-                            let two_sided =
-                                file.ours.is_some() && file.theirs.is_some() && !is_binary_conflict;
-                            let (compare_scrollbar, compare_scrollbar_gutter) =
-                                self.conflict_compare_scrollbar(two_sided, window, cx);
-                            let columns_header = components::split_columns_header(
-                                theme,
-                                ui_scale_percent,
-                                ours_label,
-                                theirs_label,
-                            )
-                            .pr(compare_scrollbar_gutter);
-
-                            let diff_len = self.conflict_resolver.two_way_split_visible_len();
-
-                            let diff_body: AnyElement = if diff_len == 0 {
-                                components::empty_state(theme, "Diff", "No conflict diff to show.")
-                                    .into_any_element()
-                            } else {
-                                self.note_diff_list_built(diff_len, window, cx);
-                                let list = uniform_list(
-                                    "conflict_compare_diff",
-                                    diff_len,
-                                    cx.processor(Self::render_conflict_compare_diff_rows),
-                                )
-                                .h_full()
-                                .min_h(px(0.0))
-                                .track_scroll(&self.diff_scroll)
-                                .with_horizontal_sizing_behavior(
-                                    gpui::ListHorizontalSizingBehavior::Unconstrained,
-                                );
-
-                                div()
-                                    .id("conflict_compare_container")
-                                    .relative()
-                                    .flex()
-                                    .flex_col()
-                                    .h_full()
-                                    .min_h(px(0.0))
-                                    .bg(theme.colors.surface.canvas)
-                                    .font_family(editor_font_family.clone())
-                                    .child(columns_header)
-                                    .child(
-                                        div()
-                                            .id("conflict_compare_scroll_container")
-                                            .relative()
-                                            .flex_1()
-                                            .min_h(px(0.0))
-                                            .child(
-                                                div()
-                                                    .h_full()
-                                                    .min_h(px(0.0))
-                                                    .pr(compare_scrollbar_gutter)
-                                                    .child(list),
-                                            )
-                                            .child(compare_scrollbar.render(theme))
-                                            .child(Self::render_diff_horizontal_scrollbar(
-                                                theme,
-                                                "conflict_compare_hscrollbar",
-                                                self.diff_scroll.clone(),
-                                                compare_scrollbar_gutter,
-                                            )),
-                                    )
-                                    .into_any_element()
-                            };
-
-                            diff_body
-                        }
-                    }
-                }
-            }
+        } else if let Some(path) = conflict_target {
+            self.render_conflict_resolver_pane(path, theme, window, cx)
         } else if wants_file_diff || wants_collapsed_diff {
             self.render_selected_file_diff(theme, window, cx)
         } else if surface.body == DiffBody::Patch
@@ -2780,7 +2472,7 @@ impl DiffRenderer {
             components::empty_state(
                 theme,
                 "Changes",
-                if repo.is_some() {
+                if repo_id.is_some() {
                     "Select a file to view its changes."
                 } else {
                     "No repository."
@@ -2835,24 +2527,12 @@ impl DiffRenderer {
             .key_context("ReviewDiff")
             .on_action(
                 cx.listener(|this, _: &crate::view::TextInputDiffPrevFile, window, cx| {
-                    if let Some(repo_id) = this.active_repo_id()
-                        && this
-                            .try_select_adjacent_diff_file_preserving_focus(repo_id, -1, window, cx)
-                    {
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
+                    this.step_file_from_text_field(-1, window, cx);
                 }),
             )
             .on_action(
                 cx.listener(|this, _: &crate::view::TextInputDiffNextFile, window, cx| {
-                    if let Some(repo_id) = this.active_repo_id()
-                        && this
-                            .try_select_adjacent_diff_file_preserving_focus(repo_id, 1, window, cx)
-                    {
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
+                    this.step_file_from_text_field(1, window, cx);
                 }),
             )
             .on_action(cx.listener(
@@ -2895,16 +2575,7 @@ impl DiffRenderer {
             ))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _e: &MouseDownEvent, window, cx| {
-                    // A stream section the press landed in keeps the focus
-                    // it just took, for its own keys.
-                    let in_section = this.stream_body().is_some()
-                        && this.diff_panel_focus_handle.contains_focused(window, cx)
-                        && !this.diff_panel_focus_handle.is_focused(window);
-                    if !in_section {
-                        window.focus(&this.diff_panel_focus_handle, cx);
-                    }
-                }),
+                cx.listener(|this, _: &MouseDownEvent, window, cx| this.pane_pressed(window, cx)),
             )
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
                 if this.handle_diff_shortcut(&e.keystroke, window, cx) {

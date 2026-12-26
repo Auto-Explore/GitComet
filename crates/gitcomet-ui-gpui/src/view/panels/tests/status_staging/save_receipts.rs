@@ -1,14 +1,15 @@
 use super::{
     AppStore, DiffRenderer, Entity, Msg, REPO, View, click, draw_and_drain_test_window, git_output,
-    open_text_resolver, wait_for, wait_for_conflict_save, wait_for_full_conflict,
-    wait_for_full_ours_choice,
+    open_text_resolver, pick_conflict, result_input, result_text, type_at_end, wait_for,
+    wait_for_conflict_save, wait_for_full_conflict, wait_for_merge, without_sides,
 };
-use crate::view::conflict_resolver::ConflictChoice;
+use crate::view::conflict_resolver::document::{MergeAction, MergeSide};
 use crate::view::panes::diff::input::DiffPaneInput;
 use gitcomet_core::filesystem::DiskVersion;
 use gitcomet_core::text_format::{TextEncoding, TextFormat};
 use gitcomet_state::model::{ConflictFileLoadMode, Loadable, RepoId, RepoState};
 use std::fs;
+use std::sync::Arc;
 
 fn pick_ours(
     cx: &mut gpui::VisualTestContext,
@@ -18,10 +19,10 @@ fn pick_ours(
 ) {
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
-            pane.conflict_resolver_pick_at(0, ConflictChoice::Ours, cx);
+            pick_conflict(pane, 0, MergeAction::TakeOnly(MergeSide::Local), cx);
         })
     });
-    wait_for_full_ours_choice(cx, view, store);
+    wait_for_full_conflict(cx, view, store);
     draw_and_drain_test_window(cx);
 }
 
@@ -75,10 +76,7 @@ fn the_resolver_discards_a_reply_from_a_previous_opening_of_the_same_path(
             pane.apply_input(DiffPaneInput::selected(reopened.into()), cx);
             assert!(!pane.conflict_save_pending());
             assert!(pane.conflict_resolver.path.is_some());
-            pane.conflict_resolver_input.update(cx, |input, cx| {
-                let end = input.text().len();
-                input.replace_utf8_range(end..end, "new opening\n", cx);
-            });
+            type_at_end(pane, "new opening\n", cx);
         });
         drop(paused);
     });
@@ -87,10 +85,8 @@ fn the_resolver_discards_a_reply_from_a_previous_opening_of_the_same_path(
         let pane = renderer.read(app);
         assert_eq!(pane.active_repo().unwrap().lifetime(), new_lifetime);
         assert!(pane.conflict_resolved_output_is_modified());
-        assert_eq!(
-            pane.conflict_resolver_input.read(app).text(),
-            "ours\nnew opening\n"
-        );
+        // What was decided in the previous opening went with it.
+        assert_eq!(result_text(pane, app), "base\nnew opening\n");
         assert!(
             pane.conflict_resolver
                 .loaded_file
@@ -174,19 +170,10 @@ fn save_while_typing(
     cx.update(|_, app| {
         let paused = store.pause_worker_for_test();
         renderer.update(app, |pane, cx| {
-            if stage {
-                let path = pane.conflict_resolver.path.clone();
-                pane.refresh_streamed_resolved_output_preview_from_markers(path.as_ref());
-                assert!(pane.conflict_resolved_output_is_streamed());
-            }
             pane.save_worktree_resolution(REPO, "a.txt".into(), stage, cx);
-            assert!(!pane.conflict_resolved_output_is_streamed());
             assert!(pane.conflict_save_pending());
             assert!(pane.conflict_resolved_output_is_modified());
-            pane.conflict_resolver_input.update(cx, |input, cx| {
-                let end = input.text().len();
-                input.replace_utf8_range(end..end, "later\n", cx);
-            });
+            type_at_end(pane, "later\n", cx);
             pane.set_save_text_format(LATIN, cx);
             pane.save_worktree_resolution(REPO, "a.txt".into(), false, cx);
         });
@@ -217,10 +204,7 @@ fn save_while_typing(
     cx.update(|_, app| {
         let pane = renderer.read(app);
         assert!(pane.conflict_resolved_output_is_modified());
-        assert_eq!(
-            pane.conflict_resolver_input.read(app).text(),
-            "ours\nlater\n"
-        );
+        assert_eq!(result_text(pane, app), "ours\nlater\n");
         assert_eq!(pane.conflict_resolver.output_save_format, Some(LATIN));
         assert!(
             view.read(app)
@@ -264,10 +248,7 @@ fn save_later_edits(cx: &mut gpui::TestAppContext, stage: bool) {
         assert!(!pane.conflict_resolved_output_is_modified());
         assert_eq!(pane.conflict_resolver.output_save_format, None);
         if pane.conflict_resolver.repo_id == Some(REPO) {
-            assert_eq!(
-                pane.conflict_resolver_input.read(app).text(),
-                "ours\nlater\n"
-            );
+            assert_eq!(result_text(pane, app), "ours\nlater\n");
             assert_eq!(pane.conflict_output_text_format().unwrap().format, LATIN);
         } else {
             assert!(stage, "only resolved conflicts should leave the resolver");
@@ -298,7 +279,7 @@ fn the_resolver_preserves_the_pending_encoding_on_write_failure(cx: &mut gpui::T
         let pane = renderer.read(app);
         assert!(pane.conflict_resolved_output_is_modified());
         assert_eq!(pane.conflict_resolver.output_save_format, Some(LATIN));
-        assert_eq!(pane.conflict_resolver_input.read(app).text(), "ours\n");
+        assert_eq!(result_text(pane, app), "ours\n");
     });
     click(cx, "conflict_reload_disk");
     assert!(cx.has_pending_prompt());
@@ -306,7 +287,7 @@ fn the_resolver_preserves_the_pending_encoding_on_write_failure(cx: &mut gpui::T
     draw_and_drain_test_window(cx);
     cx.update(|_, app| {
         let pane = renderer.read(app);
-        assert_eq!(pane.conflict_resolver_input.read(app).text(), "ours\n");
+        assert_eq!(result_text(pane, app), "ours\n");
         assert_eq!(pane.conflict_resolver.output_save_format, Some(LATIN));
     });
 
@@ -320,13 +301,10 @@ fn the_resolver_preserves_the_pending_encoding_on_write_failure(cx: &mut gpui::T
     assert_eq!(fs::read(&path).unwrap(), b"other program\n");
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
-            assert_eq!(
-                pane.conflict_resolver_input.read(cx).text(),
-                "other program\n"
-            );
+            assert_eq!(result_text(pane, cx), "other program\n");
             assert!(!pane.conflict_resolved_output_is_modified());
             assert_eq!(pane.conflict_resolver.output_save_format, None);
-            pane.conflict_resolver_input.update(cx, |input, cx| {
+            result_input(pane, cx).update(cx, |input, cx| {
                 input.replace_utf8_range(0..0, "updated by ", cx)
             });
         })
@@ -370,39 +348,18 @@ fn retry_after_failed_stage(cx: &mut gpui::TestAppContext, change: bool) {
     cx.update(|_, app| crate::view::test_support::dismiss_error_toasts(&view, app));
     draw_and_drain_test_window(cx);
     if change {
-        let rev = store.snapshot().repos[0].conflict_state.conflict_rev;
         cx.update(|_, app| {
             renderer.update(app, |pane, cx| {
+                let remote = MergeAction::TakeOnly(MergeSide::Remote);
                 assert!(
-                    !pane.conflict_resolver.output_is_protected,
-                    "the submitted side is still editable"
+                    pane.merge_pick_everywhere(remote, cx),
+                    "the submitted side can still be changed"
                 );
-                pane.conflict_resolver_choose_everywhere(ConflictChoice::Theirs, cx);
-            })
+                assert_eq!(result_text(pane, cx), "theirs\n");
+            });
         });
-        wait_for(cx, &view, &store, "updated choice", |repo| {
-            repo.conflict_state.conflict_rev != rev
-                && matches!(repo.conflict_state.conflict_file, Loadable::Ready(Some(_)))
-        });
-        cx.update(|_, app| {
-            let pane = renderer.read(app);
-            let repo = pane.active_repo().expect("active repository");
-            assert_eq!(
-                pane.conflict_resolver_input.read(app).text(),
-                "theirs\n",
-                "visible={} store={} protected={} deferred={} choice={:?}",
-                pane.conflict_resolver.conflict_rev,
-                repo.conflict_state.conflict_rev,
-                pane.conflict_resolver.output_is_protected,
-                pane.conflict_resolver.refresh_deferred,
-                repo.conflict_state
-                    .conflict_session
-                    .as_ref()
-                    .and_then(|session| session.regions.first())
-                    .map(|r| &r.resolution)
-            );
-            assert!(pane.conflict_resolved_output_is_modified());
-        });
+        assert!(cx.update(|_, app| renderer.read(app).conflict_resolved_output_is_modified()));
+        draw_and_drain_test_window(cx);
     }
     click(cx, "conflict_save_stage");
     wait_for(cx, &view, &store, "stage retry", |repo| {
@@ -454,14 +411,13 @@ fn the_resolver_accepts_markers_restored_after_a_save_is_confirmed(cx: &mut gpui
                 .as_deref(),
             Some(markers.as_str())
         );
-        assert!(
-            pane.conflict_resolver_input
-                .read(app)
-                .text()
-                .contains("<Merge Conflict>")
-        );
         assert!(!pane.conflict_resolved_output_is_modified());
     });
+    let reopened = wait_for_merge(cx, &view, 1);
+    assert_eq!(
+        (reopened.result.as_str(), reopened.open.len()),
+        ("base\n", 1)
+    );
     pick_ours(cx, &renderer, &view, &store);
     click(cx, "conflict_save");
     wait_for_conflict_save(cx, &view);
@@ -481,12 +437,8 @@ fn the_resolver_protects_the_confirmed_baseline_and_new_edits_across_refreshes(
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             let repo = &mut stale.repos[0];
-            repo.conflict_state.conflict_hide_resolved = true;
             repo.conflict_state.conflict_rev += 71;
             pane.apply_input(DiffPaneInput::selected(stale.clone().into()), cx);
-            assert!(
-                pane.conflict_resolver.hide_resolved || pane.conflict_resolver.refresh_deferred
-            );
             assert_eq!(
                 pane.conflict_resolver
                     .loaded_file
@@ -496,10 +448,7 @@ fn the_resolver_protects_the_confirmed_baseline_and_new_edits_across_refreshes(
                     .as_deref(),
                 Some("ours\n")
             );
-            pane.conflict_resolver_input.update(cx, |input, cx| {
-                let end = input.text().len();
-                input.replace_utf8_range(end..end, "later\n", cx);
-            });
+            type_at_end(pane, "later\n", cx);
         })
     });
     cx.update(|_, app| {
@@ -512,10 +461,7 @@ fn the_resolver_protects_the_confirmed_baseline_and_new_edits_across_refreshes(
             file.current = Some("external\n".into());
             file.current_bytes = Some(b"external\n".as_slice().into());
             pane.apply_input(DiffPaneInput::selected(stale.into()), cx);
-            assert_eq!(
-                pane.conflict_resolver_input.read(cx).text(),
-                "ours\nlater\n"
-            );
+            assert_eq!(result_text(pane, cx), "ours\nlater\n");
             assert!(pane.conflict_resolved_output_is_modified());
             assert_eq!(
                 pane.conflict_resolver
@@ -540,10 +486,7 @@ fn the_resolver_keeps_the_pending_origin_on_a_tab_switch(cx: &mut gpui::TestAppC
         let paused = store.pause_worker_for_test();
         renderer.update(app, |pane, cx| {
             pane.save_worktree_resolution(REPO, "a.txt".into(), false, cx);
-            pane.conflict_resolver_input.update(cx, |input, cx| {
-                let end = input.text().len();
-                input.replace_utf8_range(end..end, "later\n", cx);
-            });
+            type_at_end(pane, "later\n", cx);
             pane.apply_input(away, cx);
             assert_eq!(pane.active_repo_id(), Some(RepoId(42)));
             assert!(!pane.conflict_save_pending());
@@ -562,10 +505,7 @@ fn the_resolver_keeps_the_pending_origin_on_a_tab_switch(cx: &mut gpui::TestAppC
     cx.update(|_, app| {
         let pane = renderer.read(app);
         assert!(pane.conflict_resolved_output_is_modified());
-        assert_eq!(
-            pane.conflict_resolver_input.read(app).text(),
-            "ours\nlater\n"
-        );
+        assert_eq!(result_text(pane, app), "ours\nlater\n");
     });
     finish(cx, &view, &store);
 }
@@ -602,34 +542,36 @@ fn the_resolver_keeps_its_unresolved_blocks_and_side_picks_across_tab_changes(
         current,
     );
     super::super::set_test_conflict_status(&mut repo, path, DiffArea::Unstaged);
-    repo.conflict_state.conflict_session = Some(ConflictSession::from_merged_text(
-        path.to_owned(),
-        FileConflictKind::BothModified,
-        ConflictPayload::Text(base.into()),
-        ConflictPayload::Text(ours.into()),
-        ConflictPayload::Text(theirs.into()),
-        current,
-    ));
+    repo.conflict_state.conflict_session = Some(
+        ConflictSession::from_stage_inputs_with_current(
+            path.to_owned(),
+            FileConflictKind::BothModified,
+            ConflictPayload::Text(base.into()),
+            ConflictPayload::Text(ours.into()),
+            ConflictPayload::Text(theirs.into()),
+            Some(ConflictPayload::Text(current.into())),
+        )
+        .into(),
+    );
     state.repos[0] = repo;
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
+            let open = |pane: &DiffRenderer, cx: &gpui::App| {
+                pane.conflict_save_check(cx).unresolved_blocks
+            };
             pane.apply_input(DiffPaneInput::selected(state.clone().into()), cx);
-            assert_eq!(pane.conflict_resolver_conflict_count(), 2);
-            pane.conflict_resolver_pick_at(0, ConflictChoice::Ours, cx);
-            assert!(pane.conflict_save_check(cx).blocks_save());
-            let text = pane.conflict_resolver_input.read(cx).text().to_owned();
-            assert!(text.starts_with("ours\ncommon\n"));
+            assert_eq!(open(pane, cx), 2);
+            pick_conflict(pane, 0, MergeAction::TakeOnly(MergeSide::Local), cx);
+            assert_eq!(open(pane, cx), 1);
+            assert_eq!(result_text(pane, cx), "ours\ncommon\nbase2\n");
             pane.apply_input(switched(&state), cx);
+            assert!(pane.merge_view().is_none());
             pane.apply_input(DiffPaneInput::selected(state.into()), cx);
-            assert_eq!(pane.conflict_resolver_input.read(cx).text(), text);
-            assert!(pane.conflict_save_check(cx).blocks_save());
-            assert_eq!(pane.conflict_resolver_conflict_count(), 2);
-            pane.conflict_resolver_pick_at(1, ConflictChoice::Theirs, cx);
-            assert!(!pane.conflict_save_check(cx).blocks_save());
-            assert_eq!(
-                pane.conflict_resolver_input.read(cx).text(),
-                "ours\ncommon\ntheirs2\n"
-            );
+            assert_eq!(result_text(pane, cx), "ours\ncommon\nbase2\n");
+            assert_eq!(open(pane, cx), 1);
+            pick_conflict(pane, 1, MergeAction::TakeOnly(MergeSide::Remote), cx);
+            assert_eq!(open(pane, cx), 0);
+            assert_eq!(result_text(pane, cx), "ours\ncommon\ntheirs2\n");
         });
     });
     finish(cx, &view, &store);
@@ -652,7 +594,7 @@ fn the_resolver_parks_an_encoding_choice_and_its_lossy_baseline_separately(
     .format;
     let conflict = &mut state.repos[0].conflict_state;
     let session = conflict.conflict_session.as_mut().unwrap();
-    session.output_format = Some(format);
+    Arc::make_mut(session).output_format = Some(format);
     conflict.conflict_rev += 1;
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
@@ -797,10 +739,10 @@ fn rejoin_text_choice(cx: &mut gpui::TestAppContext, replace: bool) {
     select(cx, "a.txt");
     cx.update(|_, app| {
         let pane = renderer.read(app);
-        assert_eq!(pane.conflict_resolver_input.read(app).text(), "ours\n");
+        assert_eq!(result_text(pane, app), "ours\n");
         assert!(pane.conflict_resolved_output_is_modified());
     });
-    wait_for_full_ours_choice(cx, &view, &store);
+    wait_for_full_conflict(cx, &view, &store);
     click(cx, "conflict_save");
     wait_for_conflict_save(cx, &view);
     assert_eq!(fs::read(path).unwrap(), b"ours\n");
@@ -818,8 +760,7 @@ fn the_resolver_rejoins_a_fresh_session_after_editing_another_conflicted_file(
     pick_ours(cx, &renderer, &view, &store);
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
-            pane.conflict_resolver_input
-                .update(cx, |input, cx| input.replace_utf8_range(2..2, "!", cx));
+            result_input(pane, cx).update(cx, |input, cx| input.replace_utf8_range(2..2, "!", cx));
         })
     });
     draw_and_drain_test_window(cx);
@@ -840,29 +781,18 @@ fn the_resolver_rejoins_a_fresh_session_after_editing_another_conflicted_file(
     select(cx, "b.txt");
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
-            assert!(pane.conflict_save_check(cx).blocks_save())
+            assert_eq!(pane.conflict_save_check(cx).unresolved_blocks, 1)
         });
     });
     select(cx, "a.txt");
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
-            assert_eq!(pane.conflict_resolver_input.read(cx).text(), "ou!rs\n");
-            assert!(!pane.conflict_save_check(cx).blocks_save());
-            pane.conflict_resolver_toggle_hide_resolved(cx);
+            assert_eq!(result_text(pane, cx), "ou!rs\n");
+            assert_eq!(pane.conflict_save_check(cx).unresolved_blocks, 0);
+            assert!(pane.conflict_resolved_output_is_modified());
         })
     });
-    wait_for(cx, &view, &store, "hide resolved after reselect", |repo| {
-        repo.conflict_state.conflict_hide_resolved
-    });
-    draw_and_drain_test_window(cx);
-    cx.update(|_, app| {
-        renderer.update(app, |pane, cx| {
-            assert_eq!(pane.conflict_resolver_input.read(cx).text(), "ou!rs\n");
-            assert!(!pane.conflict_save_check(cx).blocks_save());
-            assert!(pane.conflict_resolved_output_is_modified());
-        });
-    });
-    wait_for_full_ours_choice(cx, &view, &store);
+    wait_for_full_conflict(cx, &view, &store);
     click(cx, "conflict_save");
     wait_for_conflict_save(cx, &view);
     assert_eq!(std::fs::read(dir.path().join("a.txt")).unwrap(), b"ou!rs\n");
@@ -925,7 +855,7 @@ fn the_resolver_keeps_edits_made_while_reloading_from_disk(cx: &mut gpui::TestAp
     cx.run_until_parked();
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
-            pane.conflict_resolver_input.update(cx, |input, cx| {
+            result_input(pane, cx).update(cx, |input, cx| {
                 input.replace_utf8_range(0..0, "new ", cx);
             });
         });
@@ -938,11 +868,66 @@ fn the_resolver_keeps_edits_made_while_reloading_from_disk(cx: &mut gpui::TestAp
     cx.update(|_, app| {
         let pane = renderer.read(app);
         assert!(pane.conflict_resolved_output_is_modified());
-        assert_eq!(pane.conflict_resolver_input.read(app).text(), "new ours\n");
+        assert_eq!(result_text(pane, app), "new ours\n");
     });
     click(cx, "conflict_save");
     wait_for_conflict_save(cx, &view);
     assert_eq!(fs::read(path).unwrap(), b"other program\n");
+    finish(cx, &view, &store);
+}
+
+/// The store may still say something else about the file that is given up.
+#[gpui::test]
+fn the_resolver_replaces_what_was_given_up_only_from_disk(cx: &mut gpui::TestAppContext) {
+    let (dir, store, view, renderer, cx) = open_text_resolver(cx);
+    pick_ours(cx, &renderer, &view, &store);
+    fs::write(dir.path().join("a.txt"), "other program\n").unwrap();
+    click(cx, "conflict_reload_disk");
+    let mut state = (*store.snapshot()).clone();
+    let paused = store.pause_worker_for_test();
+    cx.simulate_prompt_answer("Reload");
+    cx.run_until_parked();
+    let conflict = &mut state.repos[0].conflict_state;
+    let Loadable::Ready(Some(file)) = &mut conflict.conflict_file else {
+        panic!("the file is loaded")
+    };
+    file.base = Some("older\n".into());
+    conflict.conflict_rev += 1;
+    let other_base = DiffPaneInput::selected(state.into());
+    cx.update(|_, app| renderer.update(app, |pane, cx| pane.apply_input(other_base, cx)));
+    drop(paused);
+    wait_for(cx, &view, &store, "the file is read", |repo| {
+        repo.conflict_state.confirmed_reload().is_some()
+            && repo.conflict_state.conflict_file.ready().is_some()
+    });
+    cx.update(|_, app| {
+        let pane = renderer.read(app);
+        assert!(!pane.conflict_resolved_output_is_modified());
+        assert_eq!(result_text(pane, app), "other program\n");
+    });
+    finish(cx, &view, &store);
+}
+
+/// A save can be faster than the sides, which are asked for again then. The
+/// file is not in conflict any more once it is staged.
+#[gpui::test]
+fn the_resolver_needs_no_sides_of_what_it_staged(cx: &mut gpui::TestAppContext) {
+    let (dir, store, view, renderer, cx) = open_text_resolver(cx);
+    let markers = without_sides(&wait_for_full_conflict(cx, &view, &store));
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.apply_input(DiffPaneInput::selected(markers), cx);
+            pick_conflict(pane, 0, MergeAction::TakeOnly(MergeSide::Local), cx);
+            pane.save_worktree_resolution(REPO, "a.txt".into(), true, cx);
+        });
+    });
+    wait_for_conflict_save(cx, &view);
+    // The status tells the store, and it is read after the save.
+    let is_forgotten = |repo: &RepoState| repo.conflict_state.conflict_file_path.is_none();
+    wait_for(cx, &view, &store, "the staged file", is_forgotten);
+    crate::view::test_support::drain_store_worker(&view, cx);
+    assert!(is_forgotten(&store.snapshot().repos[0]));
+    assert_eq!(fs::read(dir.path().join("a.txt")).unwrap(), b"ours\n");
     finish(cx, &view, &store);
 }
 
@@ -966,7 +951,7 @@ fn the_resolver_can_retry_a_failed_reload_without_losing_edits(cx: &mut gpui::Te
     cx.update(|_, app| {
         let pane = renderer.read(app);
         assert!(pane.conflict_resolved_output_is_modified());
-        assert_eq!(pane.conflict_resolver_input.read(app).text(), "ours\n");
+        assert_eq!(result_text(pane, app), "ours\n");
         assert_eq!(pane.conflict_resolver.output_save_format, Some(LATIN));
         assert!(pane.conflict_resolver.refresh_deferred);
         assert!(pane.can_reload_resolution());
@@ -983,7 +968,7 @@ fn the_resolver_can_retry_a_failed_reload_without_losing_edits(cx: &mut gpui::Te
     cx.update(|_, app| {
         let pane = renderer.read(app);
         assert!(!pane.conflict_resolved_output_is_modified());
-        assert_eq!(pane.conflict_resolver_input.read(app).text(), "recovered\n");
+        assert_eq!(result_text(pane, app), "recovered\n");
     });
     finish(cx, &view, &store);
 }

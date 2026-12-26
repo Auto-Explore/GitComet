@@ -114,15 +114,25 @@ impl DiffRenderer {
             return false;
         }
 
+        if let Some(diff) = self.comparison_pane().cloned() {
+            return diff.update(cx, |pane, cx| {
+                cx.notify();
+                pane.navigate_diff_change(previous, cx)
+            });
+        }
+
         if self.is_conflict_resolver_active() {
-            if self.is_conflict_rendered_preview_active() {
+            if self.is_conflict_rendered_preview_active() || self.merge_view().is_none() {
                 return false;
             }
-            if previous {
-                self.conflict_jump_prev(cx);
-            } else {
-                self.conflict_jump_next(cx);
-            }
+            self.merge_step(
+                if previous {
+                    super::merge::MergeStep::PreviousConflict
+                } else {
+                    super::merge::MergeStep::NextConflict
+                },
+                cx,
+            );
             return true;
         }
 
@@ -145,6 +155,10 @@ impl DiffRenderer {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if let Some(diff) = self.comparison_pane().cloned() {
+            diff.update(cx, |pane, cx| pane.focus_diff_after_navigation(window, cx));
+            return;
+        }
         if !self.diff_search_active && self.live_focused_change_block().is_some() {
             window.focus(&self.diff_panel_focus_handle, cx);
         }
@@ -164,26 +178,36 @@ impl DiffRenderer {
         self.navigate_diff_change(false, cx)
     }
 
+    fn navigate_search_match_or_diff_change(
+        &mut self,
+        previous: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if let Some(diff) = self.comparison_pane().cloned() {
+            return diff.update(cx, |pane, cx| {
+                cx.notify();
+                pane.navigate_search_match_or_diff_change(previous, cx)
+            });
+        }
+        if self.diff_search_active {
+            self.diff_search_step(!previous);
+            return true;
+        }
+        self.navigate_diff_change(previous, cx)
+    }
+
     pub(in crate::view) fn navigate_prev_search_match_or_diff_change(
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if self.diff_search_active {
-            self.diff_search_step(false);
-            return true;
-        }
-        self.navigate_prev_diff_change(cx)
+        self.navigate_search_match_or_diff_change(true, cx)
     }
 
     pub(in crate::view) fn navigate_next_search_match_or_diff_change(
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if self.diff_search_active {
-            self.diff_search_step(true);
-            return true;
-        }
-        self.navigate_next_diff_change(cx)
+        self.navigate_search_match_or_diff_change(false, cx)
     }
 
     pub(in crate::view) fn diff_jump_prev(&mut self) {
@@ -314,14 +338,14 @@ impl DiffRenderer {
             self.active_repo_id() == Some(jump.repo)
                 && self.rendered_diff_target() == Some(&jump.to)
         });
-        let target = if review_landing.is_some_and(|jump| jump.last) {
-            entries.last()
+        let lands_on_last = review_landing.map(|jump| jump.last);
+        let target = if lands_on_last == Some(true) {
+            entries.last().copied()
         } else {
-            entries.first()
+            self.change_to_open_at(&entries)
         }
-        .copied()
         .unwrap_or(0);
-        if review_landing.is_some() {
+        if lands_on_last.is_some() {
             self.review_file_jump = None;
         }
 
@@ -331,7 +355,7 @@ impl DiffRenderer {
         self.scroll_diff_to_item_strict(target, gpui::ScrollStrategy::Center);
         // A hosted pane reports its selection to the extension that made
         // it; opening at a change is not selecting it.
-        if self.hosted_decor.is_none() {
+        if self.hosted_decor.is_none() || self.compared_merge().is_some() {
             self.diff_selection_anchor = Some(target);
             self.diff_selection_range = None;
         }

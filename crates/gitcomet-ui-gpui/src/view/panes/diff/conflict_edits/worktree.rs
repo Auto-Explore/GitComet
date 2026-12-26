@@ -1,10 +1,11 @@
-use super::{DiffCommand, DiffRenderer, OperationId, RepoId, TextModelSnapshot, components};
-use crate::view::{ConflictResolverUiState, conflict_resolver::ResolvedOutputBlockMap};
+use super::super::conflict_actions::ShownMerge;
+use super::{DiffCommand, DiffRenderer, MergeVersion, OperationId, RepoId, components};
+use crate::view::ConflictResolverUiState;
 use gitcomet_core::domain::{DiffArea, DiffTarget};
 use gitcomet_core::text_format::{SideTextFormat, TextFormat};
 use gitcomet_state::model::ConflictLoadRequestId;
 use gitcomet_state::msg::{Msg, WorktreeSaveBaseline, WorktreeSaveOutcome};
-use gpui::Context;
+use gpui::{App, Context};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -21,7 +22,7 @@ pub(super) struct SubmittedEdit {
     repo_id: RepoId,
     lifetime: u64,
     path: PathBuf,
-    snapshot: TextModelSnapshot,
+    version: Option<MergeVersion>,
     text: Arc<str>,
     bytes: Arc<[u8]>,
     load_request: ConflictLoadRequestId,
@@ -35,15 +36,15 @@ impl Save {
     }
 }
 
-/// Keep the same conflict blocks, side coordinates and safety checks with
-/// the editor. A draft can outlive the store's copy of the marker document.
+/// Unsaved work on a file that is not on screen. The whole merge waits, with
+/// its place in the file and its steps to undo, and can outlive the store's
+/// copy of the file.
 pub(super) struct Draft {
     repo_id: RepoId,
     lifetime: u64,
     resolver: Box<ConflictResolverUiState>,
-    blocks: ResolvedOutputBlockMap,
-    current: TextModelSnapshot,
-    saved: Option<TextModelSnapshot>,
+    merge: Option<ShownMerge>,
+    saved: Option<MergeVersion>,
     source_format: Option<SideTextFormat>,
     superseded: Option<ConflictLoadRequestId>,
     save: Save,
@@ -51,16 +52,14 @@ pub(super) struct Draft {
 
 struct Output<'a> {
     resolver: &'a mut ConflictResolverUiState,
-    current: &'a TextModelSnapshot,
-    saved: &'a mut Option<TextModelSnapshot>,
+    current: &'a Option<MergeVersion>,
+    saved: &'a mut Option<MergeVersion>,
     superseded: &'a mut Option<ConflictLoadRequestId>,
 }
 
 impl Output<'_> {
     fn modified(&self) -> bool {
-        self.saved
-            .as_ref()
-            .is_some_and(|saved| saved != self.current)
+        self.saved.is_some() && *self.saved != *self.current
     }
 }
 
@@ -77,7 +76,7 @@ impl Save {
             *output.superseded = Some(edit.load_request);
             file.current_bytes = Some(edit.bytes);
             file.current = Some(edit.text);
-            *output.saved = Some(edit.snapshot);
+            *output.saved = edit.version;
             output.resolver.output_saved_format = edit.format;
             if output.resolver.output_save_format == edit.chosen_format {
                 output.resolver.output_save_format = None;
@@ -158,13 +157,13 @@ impl DiffRenderer {
         self.conflict_edits.drafts = drafts;
     }
 
-    pub(in crate::view::panes::diff) fn leave_resolution(&mut self, cx: &mut Context<Self>) {
-        let mut session = self.conflict_edits.take_active();
+    pub(in crate::view::panes::diff) fn leave_resolution(&mut self) {
+        let session = self.conflict_edits.take_active();
         let (Some(repo_id), Some(lifetime)) = (self.conflict_resolver.repo_id, session.lifetime)
         else {
             return;
         };
-        if self.focused_mergetool_exit_code.is_some()
+        if session.done
             || self.conflict_resolver.uses_side_picker()
             || !self
                 .repositories()
@@ -173,11 +172,6 @@ impl DiffRenderer {
         {
             return;
         }
-        let current = self.conflict_resolver_input.read(cx).text_snapshot();
-        let has_edits = session
-            .saved_snapshot
-            .as_ref()
-            .is_some_and(|saved| *saved != current);
         // A conversion belongs to this editor while switching files or
         // repositories. Explicitly clearing a resolved target ends it.
         let keep_format = self.conflict_resolver.output_save_format.is_some()
@@ -187,34 +181,24 @@ impl DiffRenderer {
                     .input
                     .diff()
                     .is_some_and(|diff| diff.diff_target.is_some()));
-        if !session.worktree.pending() && !has_edits && !keep_format {
+        if !session.worktree.pending() && !session.modified && !keep_format {
             return;
         }
         let mut resolver = Box::new(std::mem::take(&mut self.conflict_resolver));
-        resolver.resolved_outline = Default::default();
-        resolver.resolved_output_visible = None;
         resolver.markdown_preview = Default::default();
-        resolver.hovered_conflict = None;
-        resolver.row_selection = None;
-        resolver.two_way_split_visual_kind_cache = Default::default();
-        resolver.two_way_split_word_highlight_cache = Default::default();
         self.conflict_edits.drafts.push(Draft {
             repo_id,
             lifetime,
             resolver,
-            blocks: session.blocks,
-            current,
-            saved: session.saved_snapshot.take(),
+            merge: self.merge.take().map(ShownMerge::put_aside),
+            saved: session.saved,
             source_format: session.source_format,
             superseded: session.superseded,
             save: session.worktree,
         });
     }
 
-    pub(in crate::view::panes::diff) fn restore_resolution(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub(in crate::view::panes::diff) fn restore_resolution(&mut self, cx: &App) -> bool {
         if self.conflict_edits.drafts.is_empty() {
             return false;
         }
@@ -239,36 +223,15 @@ impl DiffRenderer {
         let draft = self.conflict_edits.drafts.swap_remove(index);
         self.conflict_resolver = *draft.resolver;
         self.conflict_resolver.refresh_deferred = true;
-        self.conflict_edits.blocks = draft.blocks;
-        self.clear_conflict_diff_style_caches();
-        self.conflict_resolver_invalidate_resolved_outline();
-        self.fill_conflict_resolved_output_buffer(draft.current.as_shared_string(), cx);
-        let path = self.conflict_resolver.path.clone();
-        self.recompute_conflict_resolved_outline_and_provenance(path.as_ref(), cx);
-        // Installing the saved draft creates a new editor revision. Only
-        // translate references that pointed to the exact parked revision.
-        let restored = self.conflict_resolver_input.read(cx).text_snapshot();
+        self.merge = draft.merge;
+        let version = self.merge_version(cx);
         let edits = &mut self.conflict_edits;
         edits.lifetime = Some(draft.lifetime);
         edits.worktree = draft.save;
         edits.source_format = draft.source_format;
         edits.superseded = draft.superseded;
-        if let Save::Pending(edit) = &mut edits.worktree
-            && edit.snapshot == draft.current
-        {
-            edit.snapshot = restored.clone();
-        }
-        edits.saved_snapshot = draft.saved.map(|saved| {
-            if saved == draft.current {
-                restored.clone()
-            } else {
-                saved
-            }
-        });
-        edits.modified = edits
-            .saved_snapshot
-            .as_ref()
-            .is_some_and(|saved| *saved != restored);
+        edits.modified = draft.saved.is_some() && draft.saved != version;
+        edits.saved = draft.saved;
         self.diff_surface_memo.get_mut().take();
         true
     }
@@ -336,9 +299,9 @@ impl DiffRenderer {
             lifetime,
             contents: previous,
         };
-        self.ensure_conflict_resolved_output_materialized(cx);
-        let text = self.current_conflict_resolved_output_text(cx);
-        let text = self.conflict_resolver_save_contents_from_text(text);
+        let Some(text) = self.merge_text_for_save(cx) else {
+            return;
+        };
         let text = self.conflict_output_text_for_save(repo_id, &path, text);
         let saved_text = Arc::from(text.as_str());
         let Some(contents) = self.conflict_output_bytes_for_save(text, cx) else {
@@ -353,7 +316,7 @@ impl DiffRenderer {
             repo_id,
             lifetime,
             path: path.clone(),
-            snapshot: self.conflict_resolver_input.read(cx).text_snapshot(),
+            version: self.merge_version(cx),
             text: saved_text,
             bytes: bytes.clone(),
             load_request,
@@ -361,14 +324,15 @@ impl DiffRenderer {
             format: self.conflict_output_text_format(),
         }));
         let (completion, completed) = smol::channel::bounded(1);
-        self.store.dispatch(Msg::SaveWorktreeFile {
+        let save = Msg::SaveWorktreeFile {
             repo_id,
             path: path.clone(),
             contents,
             expected_contents,
             stage,
             completion: Some(completion),
-        });
+        };
+        self.dispatch_open_file_change(save, cx);
         cx.notify();
         cx.spawn(async move |view, cx| {
             let receipt = receive_save(completed, root, path, bytes).await;
@@ -385,6 +349,10 @@ impl DiffRenderer {
         receipt: Receipt,
         cx: &mut Context<Self>,
     ) {
+        let is_staged = matches!(
+            receipt,
+            Receipt::Confirmed(WorktreeSaveOutcome::WrittenAndStaged)
+        );
         let (written, warning) = match receipt {
             Receipt::Confirmed(WorktreeSaveOutcome::WriteFailed) => (
                 false,
@@ -421,12 +389,12 @@ impl DiffRenderer {
                 self.conflict_edits.worktree = Save::Idle;
                 return;
             }
-            let current = self.conflict_resolver_input.read(cx).text_snapshot();
+            let current = self.merge_version(cx);
             let edits = &mut self.conflict_edits;
             let mut output = Output {
                 resolver: &mut self.conflict_resolver,
                 current: &current,
-                saved: &mut edits.saved_snapshot,
+                saved: &mut edits.saved,
                 superseded: &mut edits.superseded,
             };
             edits
@@ -437,6 +405,14 @@ impl DiffRenderer {
             if !self.holds_resolver_output() {
                 self.sync_conflict_resolver(cx);
             }
+            if written && !is_staged {
+                self.request_sides_after_save();
+            }
+            if is_staged && !self.conflict_edits.modified {
+                self.advance_after_resolution(cx);
+            } else {
+                self.next_file_advance = None;
+            }
         } else if let Some(index) = self
             .conflict_edits
             .drafts
@@ -444,9 +420,10 @@ impl DiffRenderer {
             .position(|draft| draft.save.matches(id))
         {
             let draft = &mut self.conflict_edits.drafts[index];
+            let current = draft.merge.as_ref().map(|merge| merge.version(cx));
             let mut output = Output {
                 resolver: &mut draft.resolver,
-                current: &draft.current,
+                current: &current,
                 saved: &mut draft.saved,
                 superseded: &mut draft.superseded,
             };

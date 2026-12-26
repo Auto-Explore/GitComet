@@ -5,10 +5,10 @@
 )]
 
 use super::{
-    ConflictResolverViewMode, ContextMenuAction, ContextMenuModel, DiffArea, DiffRenderer,
-    InteractiveRebaseAction, Msg, PopoverAnchor, PopoverHost, PopoverKind, PushRequest, Window,
-    add_repo_menu, app_menu, branch_group, components, context_menu_entry_action_at, push_request,
-    repo_picker, resolve_checkout_file_path, session,
+    ContextMenuAction, ContextMenuModel, DiffArea, DiffRenderer, InteractiveRebaseAction, Msg,
+    PopoverAnchor, PopoverHost, PopoverKind, PushRequest, Window, add_repo_menu, app_menu,
+    branch_group, components, context_menu_entry_action_at, merge, push_request, repo_picker,
+    resolve_checkout_file_path, session,
 };
 use crate::view::WorktreePopoverKind;
 use crate::view::external_diff::Snapshots;
@@ -148,6 +148,19 @@ impl PopoverHost {
     ) {
         let renderer = self.diff_menu_renderer().clone();
         cx.defer(move |cx| renderer.update(cx, update));
+    }
+
+    /// Give the keyboard back to the diff panel while its menu stays open. The
+    /// menu of a merge, or of a diff in its place, keeps it, so that Escape
+    /// closes the menu.
+    fn focus_diff_behind_menu(&self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        let diff = self.diff_menu_renderer().read(cx);
+        let is_of_merge = self.popover == Some(PopoverKind::MergetoolSettingsMenu)
+            || diff.compared_merge().is_some();
+        if !is_of_merge {
+            let focus = diff.diff_panel_focus_handle.clone();
+            window.focus(&focus, cx);
+        }
     }
 
     fn open_from_menu(
@@ -1246,90 +1259,8 @@ impl PopoverHost {
                 // Returning keeps `close_after_action` off the dialog just opened.
                 return;
             }
-            ContextMenuAction::ConflictResolverPick { target } => {
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.conflict_resolver_apply_pick_target(target, cx);
-                });
-            }
-            ContextMenuAction::ConflictResolverUnresolve { conflict_ix } => {
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.conflict_resolver_select_conflict(conflict_ix, cx);
-                    pane.conflict_resolver_unresolve_active_conflict(cx);
-                });
-            }
-            ContextMenuAction::ConflictResolverSplitSelection => {
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.conflict_resolver_split_selection(cx);
-                });
-            }
-            ContextMenuAction::ConflictResolverAlignManually => {
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.conflict_resolver_align_manually(cx);
-                });
-            }
-            ContextMenuAction::ConflictResolverClearManualAlignments => {
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.conflict_resolver_clear_manual_alignments(cx);
-                });
-            }
-            ContextMenuAction::ConflictResolverJoinRegions { target } => {
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.conflict_resolver_join_regions(target, cx);
-                });
-            }
-            ContextMenuAction::SetMergetoolAutoAdvance { enabled } => {
-                close_after_action = false;
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.set_mergetool_auto_advance_and_persist(enabled, cx);
-                });
-                cx.notify();
-            }
-            ContextMenuAction::ToggleMergetoolCollapseUnchanged => {
-                close_after_action = false;
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.conflict_resolver_toggle_collapse_context(cx);
-                });
-                cx.notify();
-            }
-            ContextMenuAction::SetMergetoolOutputScrollSync { enabled } => {
-                close_after_action = false;
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.set_mergetool_output_scroll_sync_and_persist(enabled, cx);
-                });
-                cx.notify();
-            }
-            ContextMenuAction::SetMergetoolShowLineNumbers { enabled } => {
-                close_after_action = false;
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.set_mergetool_show_line_numbers_and_persist(enabled, cx);
-                });
-                cx.notify();
-            }
-            ContextMenuAction::SetMergetoolThreeWayView { enabled } => {
-                close_after_action = false;
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.conflict_resolver_set_view_mode(
-                        if enabled {
-                            ConflictResolverViewMode::ThreeWay
-                        } else {
-                            ConflictResolverViewMode::TwoWayDiff
-                        },
-                        cx,
-                    );
-                });
-                cx.notify();
-            }
-            ContextMenuAction::ConflictResolverOutputCut { text } => {
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.conflict_resolver_output_cut(text, self.window_id, cx);
-                });
-            }
-            ContextMenuAction::ConflictResolverOutputPaste => {
-                if let Some(text) = crate::clipboard::read_text(cx) {
-                    self.diff_renderer.update(cx, |pane, cx| {
-                        pane.conflict_resolver_output_paste_text(&text, cx);
-                    });
-                }
+            ContextMenuAction::Merge(action) => {
+                close_after_action = merge::activate(self, action, window, cx);
             }
             ContextMenuAction::CopyText { subject, text } => {
                 window.activate();
@@ -1532,9 +1463,7 @@ impl PopoverHost {
             }
         } else {
             if restore_diff_panel_focus_after_action {
-                let renderer = self.diff_menu_renderer();
-                let focus = renderer.read(cx).diff_panel_focus_handle.clone();
-                window.focus(&focus, cx);
+                self.focus_diff_behind_menu(window, cx);
             }
             cx.notify();
         }

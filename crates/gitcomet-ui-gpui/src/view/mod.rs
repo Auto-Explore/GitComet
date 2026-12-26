@@ -46,7 +46,6 @@ use std::collections::BTreeMap;
 use std::hash::Hash;
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::AtomicI32;
 use std::time::{Duration, Instant};
 
 /// An invoker travels with the surface it opens, so opening and highlighting
@@ -209,7 +208,7 @@ pub(crate) fn is_diff_shortcut_candidate(keystroke: &gpui::Keystroke) -> bool {
             && !mods.control
             && !mods.platform
             && !mods.function
-            && matches!(key, "e" | "i" | "s" | "w" | "up" | "down"))
+            && matches!(key, "b" | "e" | "i" | "s" | "w" | "up" | "down"))
         || ((mods.control || mods.platform)
             && !mods.alt
             && !mods.function
@@ -339,10 +338,9 @@ mod commit_signature;
 pub(crate) mod components;
 mod conflict_markers;
 mod review_navigation;
-pub(crate) use gitcomet_conflict_resolver as conflict_resolver;
-mod conflict_style_cache;
 #[cfg(feature = "benchmarks")]
 pub use diagram_preview::benchmarks::MermaidPreviewFixture;
+pub(crate) use gitcomet_conflict_resolver as conflict_resolver;
 use gitcomet_text::{date_time, path_display};
 use gitcomet_ui_media::rendered_preview::{
     RenderedPreviewKind, RenderedPreviewMode, RenderedPreviewModes,
@@ -388,6 +386,8 @@ mod hosted_progress;
 mod markdown_disclosures;
 mod markdown_interaction;
 mod menu_presentation;
+mod merge_files;
+mod merge_window;
 mod mod_helpers;
 mod native_transfers;
 mod open_source_licenses_data;
@@ -463,7 +463,6 @@ use caches::{
     HistoryStashIdsCache, HistoryTextVm, WorktreeSummaryCache,
 };
 use chrome::TitleBarView;
-use conflict_resolver::{ConflictPickSide, ConflictResolverViewMode};
 #[cfg(test)]
 use date_time::format_datetime;
 #[cfg(test)]
@@ -491,8 +490,8 @@ use diff_text_model::CachedDiffStyledText;
 #[cfg(test)]
 use diff_text_model::CachedDiffTextSegment;
 use diff_text_selection::{
-    ConflictRowSelectionTracker, DiffTextEmptySpaceDecoration, DiffTextSelectionOverlay,
-    DiffTextSelectionTracker, empty_diff_text_document, flowing_diff_text_empty_space,
+    DiffTextEmptySpaceDecoration, DiffTextSelectionOverlay, DiffTextSelectionTracker,
+    empty_diff_text_document, flowing_diff_text_empty_space,
 };
 use diff_utils::{
     build_unified_patch_for_hunks, build_unified_patch_for_selected_lines_across_hunks,
@@ -510,8 +509,8 @@ use history_refs_hover::{HISTORY_REFS_HOVER_MENU_INVOKER_PREFIX, HistoryRefsHove
 pub(crate) use mod_helpers::TerminalPanelResizeState;
 use mod_helpers::*;
 pub use mod_helpers::{
-    FocusedMergetoolLabels, FocusedMergetoolViewConfig, GitCometView, GitCometViewConfig,
-    GitCometViewMode, InitialRepositoryLaunchMode, StartupCrashReport, WorkspaceBootstrap,
+    GitCometView, GitCometViewConfig, GitCometViewMode, InitialRepositoryLaunchMode,
+    StartupCrashReport, WorkspaceBootstrap,
 };
 use panels::{
     ActionBarView, BottomStatusBarView, CommitMenuRefs, HistoryMenuRef, PopoverHost,

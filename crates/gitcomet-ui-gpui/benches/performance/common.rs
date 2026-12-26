@@ -5,22 +5,16 @@ pub(crate) use gitcomet_ui_gpui::benchmarks::{
     BranchSidebarCacheFixture, BranchSidebarCacheMetrics, BranchSidebarFixture,
     BranchSidebarMetrics, ClipboardFixture, ClipboardMetrics, CommitDetailsFixture,
     CommitDetailsMetrics, CommitSearchFilterFixture, CommitSearchFilterMetrics,
-    CommitSelectReplaceFixture, CommitSelectReplaceMetrics, ConflictCompareFirstWindowMetrics,
-    ConflictLoadDuplicationFixture, ConflictResolvedOutputGutterScrollFixture,
-    ConflictResolvedOutputLiveSyntaxFixture, ConflictSearchQueryUpdateFixture,
-    ConflictSplitResizeStepFixture, ConflictStreamedProviderFixture,
-    ConflictStreamedResolvedOutputFixture, ConflictThreeWayScrollFixture,
-    ConflictThreeWayVisibleMapBuildFixture, ConflictTwoWayDiffBuildFixture,
-    ConflictTwoWaySplitScrollFixture, DiffRefreshFixture, DiffRefreshMetrics,
-    DiffSplitResizeDragMetrics, DiffSplitResizeDragStepFixture, DisplayFixture, DisplayMetrics,
-    FileDiffCtrlFOpenTypeFixture, FileDiffCtrlFOpenTypeMetrics,
-    FileDiffInlineSyntaxProjectionFixture, FileDiffOpenFixture, FileDiffOpenMetrics,
-    FileDiffSyntaxCacheDropFixture, FileDiffSyntaxPrepareFixture, FileDiffSyntaxReparseFixture,
-    FileFuzzyFindFixture, FileFuzzyFindMetrics, FilePreviewTextSearchFixture,
-    FilePreviewTextSearchMetrics, FrameTimingCapture, FrameTimingStats, FsEventFixture,
-    FsEventMetrics, GitOpsFixture, GitOpsMetrics, HistoryCacheBuildFixture,
-    HistoryCacheBuildMetrics, HistoryColumnResizeDragStepFixture, HistoryColumnResizeMetrics,
-    HistoryGraphFixture, HistoryGraphMetrics, HistoryListScrollFixture,
+    CommitSelectReplaceFixture, CommitSelectReplaceMetrics, ConflictLoadDuplicationFixture,
+    DiffRefreshFixture, DiffRefreshMetrics, DiffSplitResizeDragMetrics,
+    DiffSplitResizeDragStepFixture, DisplayFixture, DisplayMetrics, FileDiffCtrlFOpenTypeFixture,
+    FileDiffCtrlFOpenTypeMetrics, FileDiffInlineSyntaxProjectionFixture, FileDiffOpenFixture,
+    FileDiffOpenMetrics, FileDiffSyntaxCacheDropFixture, FileDiffSyntaxPrepareFixture,
+    FileDiffSyntaxReparseFixture, FileFuzzyFindFixture, FileFuzzyFindMetrics,
+    FilePreviewTextSearchFixture, FilePreviewTextSearchMetrics, FrameTimingCapture,
+    FrameTimingStats, FsEventFixture, FsEventMetrics, GitOpsFixture, GitOpsMetrics,
+    HistoryCacheBuildFixture, HistoryCacheBuildMetrics, HistoryColumnResizeDragStepFixture,
+    HistoryColumnResizeMetrics, HistoryGraphFixture, HistoryGraphMetrics, HistoryListScrollFixture,
     HistoryLoadMoreAppendFixture, HistoryLoadMoreAppendMetrics, HistoryResizeColumn,
     HistoryScopeSwitchFixture, HistoryScopeSwitchMetrics, ImagePreviewFirstPaintFixture,
     ImagePreviewFirstPaintMetrics, InDiffTextSearchFixture, InDiffTextSearchMetrics,
@@ -29,31 +23,30 @@ pub(crate) use gitcomet_ui_gpui::benchmarks::{
     LargeFileDiffScrollFixture, LargeFileDiffScrollMetrics, LargeHtmlSyntaxFixture,
     LargeHtmlSyntaxMetrics, LiveSyntaxEditTraceFixture, MarkdownPreviewFirstWindowMetrics,
     MarkdownPreviewFixture, MarkdownPreviewScrollFixture, MarkdownPreviewScrollMetrics,
-    MergeOpenBootstrapFixture, MergeOpenBootstrapMetrics, NetworkFixture, NetworkMetrics,
-    OpenRepoFixture, OpenRepoMetrics, PaneResizeDragMetrics, PaneResizeDragStepFixture,
-    PaneResizeTarget, PatchDiffFirstWindowMetrics, PatchDiffPagedRowsFixture,
-    PatchDiffSearchQueryUpdateFixture, PathDisplayCacheChurnFixture, PathDisplayCacheChurnMetrics,
-    PickerPromptFrameFixture, PickerPromptFrameMetrics, PickerPromptKind,
-    RapidCommitSelectionFixture, RapidCommitSelectionMetrics, RealRepoFixture, RealRepoMetrics,
-    RealRepoScenario, ReplacementAlignmentFixture, RepoSwitchDuringScrollFixture,
+    MergeResultLiveSyntaxFixture, MergeToolFixture, MergeToolMetrics, NetworkFixture,
+    NetworkMetrics, OpenRepoFixture, OpenRepoMetrics, PaneResizeDragMetrics,
+    PaneResizeDragStepFixture, PaneResizeTarget, PatchDiffFirstWindowMetrics,
+    PatchDiffPagedRowsFixture, PatchDiffSearchQueryUpdateFixture, PathDisplayCacheChurnFixture,
+    PathDisplayCacheChurnMetrics, PickerPromptFrameFixture, PickerPromptFrameMetrics,
+    PickerPromptKind, RapidCommitSelectionFixture, RapidCommitSelectionMetrics, RealRepoFixture,
+    RealRepoMetrics, RealRepoScenario, ReplacementAlignmentFixture, RepoSwitchDuringScrollFixture,
     RepoSwitchDuringScrollMetrics, RepoSwitchFixture, RepoSwitchMetrics, RepoTabDragFixture,
-    RepoTabDragMetrics, ResolvedOutputRecomputeIncrementalFixture, ResolvedOutputRecomputeMetrics,
-    ScrollbarDragStepFixture, ScrollbarDragStepMetrics, SidebarResizeDragSustainedFixture,
-    SidebarResizeDragSustainedMetrics, StagingFixture, StagingMetrics, StatusListFixture,
-    StatusListMetrics, StatusMultiSelectFixture, StatusMultiSelectMetrics,
-    StatusSelectDiffOpenFixture, StatusSelectDiffOpenMetrics, StatusTruncationRenderFixture,
-    StatusTruncationRenderMetrics, StatusTruncationScenario, SvgDualPathFirstWindowFixture,
-    SvgDualPathFirstWindowMetrics, SyntaxPairLookupFixture, TextInputHighlightDensity,
-    TextInputLongLineCapFixture, TextInputLongLineCapMetrics, TextInputPrepaintWindowedFixture,
-    TextInputPrepaintWindowedMetrics, TextInputRunsStreamedHighlightFixture,
-    TextInputRunsStreamedHighlightMetrics, TextInputWrapIncrementalBurstEditsFixture,
-    TextInputWrapIncrementalBurstEditsMetrics, TextInputWrapIncrementalTabsFixture,
-    TextInputWrapIncrementalTabsMetrics, TextModelBulkLoadLargeFixture,
-    TextModelBulkLoadLargeMetrics, TextModelFragmentedEditFixture, TextModelFragmentedEditsMetrics,
-    TextModelSnapshotCloneCostFixture, TextModelSnapshotCloneCostMetrics, UndoRedoFixture,
-    UndoRedoMetrics, WindowResizeLayoutExtremeFixture, WindowResizeLayoutExtremeMetrics,
-    WindowResizeLayoutFixture, WindowResizeLayoutMetrics, WorktreePreviewRenderFixture,
-    WorktreePreviewRenderMetrics,
+    RepoTabDragMetrics, ScrollbarDragStepFixture, ScrollbarDragStepMetrics,
+    SidebarResizeDragSustainedFixture, SidebarResizeDragSustainedMetrics, StagingFixture,
+    StagingMetrics, StatusListFixture, StatusListMetrics, StatusMultiSelectFixture,
+    StatusMultiSelectMetrics, StatusSelectDiffOpenFixture, StatusSelectDiffOpenMetrics,
+    StatusTruncationRenderFixture, StatusTruncationRenderMetrics, StatusTruncationScenario,
+    SvgDualPathFirstWindowFixture, SvgDualPathFirstWindowMetrics, SyntaxPairLookupFixture,
+    TextInputHighlightDensity, TextInputLongLineCapFixture, TextInputLongLineCapMetrics,
+    TextInputPrepaintWindowedFixture, TextInputPrepaintWindowedMetrics,
+    TextInputRunsStreamedHighlightFixture, TextInputRunsStreamedHighlightMetrics,
+    TextInputWrapIncrementalBurstEditsFixture, TextInputWrapIncrementalBurstEditsMetrics,
+    TextInputWrapIncrementalTabsFixture, TextInputWrapIncrementalTabsMetrics,
+    TextModelBulkLoadLargeFixture, TextModelBulkLoadLargeMetrics, TextModelFragmentedEditFixture,
+    TextModelFragmentedEditsMetrics, TextModelSnapshotCloneCostFixture,
+    TextModelSnapshotCloneCostMetrics, WindowResizeLayoutExtremeFixture,
+    WindowResizeLayoutExtremeMetrics, WindowResizeLayoutFixture, WindowResizeLayoutMetrics,
+    WorktreePreviewRenderFixture, WorktreePreviewRenderMetrics,
 };
 use gitcomet_ui_gpui::perf_alloc::{
     PerfAllocChannels, install_tree_sitter_tracking_allocator, measure_allocation_channels,
@@ -739,82 +732,14 @@ pub(crate) fn emit_path_display_cache_churn_sidecar(
     emit_sidecar_metrics(&format!("commit_details/{case_name}"), payload);
 }
 
-pub(crate) fn emit_merge_open_bootstrap_sidecar(
-    case_name: &str,
-    metrics: &MergeOpenBootstrapMetrics,
-) {
-    let mut payload = Map::new();
-    payload.insert(
-        "trace_event_count".to_string(),
-        json!(metrics.trace_event_count),
-    );
-    payload.insert(
-        "conflict_block_count".to_string(),
-        json!(metrics.conflict_block_count),
-    );
-    payload.insert("diff_row_count".to_string(), json!(metrics.diff_row_count));
-    payload.insert(
-        "inline_row_count".to_string(),
-        json!(metrics.inline_row_count),
-    );
-    payload.insert(
-        "resolved_output_line_count".to_string(),
-        json!(metrics.resolved_output_line_count),
-    );
-    payload.insert(
-        "two_way_visible_rows".to_string(),
-        json!(metrics.two_way_visible_rows),
-    );
-    payload.insert(
-        "three_way_visible_rows".to_string(),
-        json!(metrics.three_way_visible_rows),
-    );
-    payload.insert(
-        "rendering_mode_streamed".to_string(),
-        json!(metrics.rendering_mode_streamed),
-    );
-    payload.insert(
-        "full_output_generated".to_string(),
-        json!(metrics.full_output_generated),
-    );
-    payload.insert(
-        "full_syntax_parse_requested".to_string(),
-        json!(metrics.full_syntax_parse_requested),
-    );
-    payload.insert(
-        "whole_block_diff_ran".to_string(),
-        json!(metrics.whole_block_diff_ran),
-    );
-    payload.insert("rss_kib".to_string(), json!(metrics.rss_kib));
-    payload.insert(
-        "parse_conflict_markers_ms".to_string(),
-        json!(metrics.parse_conflict_markers_ms),
-    );
-    payload.insert(
-        "generate_resolved_text_ms".to_string(),
-        json!(metrics.generate_resolved_text_ms),
-    );
-    payload.insert(
-        "side_by_side_rows_ms".to_string(),
-        json!(metrics.side_by_side_rows_ms),
-    );
-    payload.insert(
-        "build_three_way_conflict_maps_ms".to_string(),
-        json!(metrics.build_three_way_conflict_maps_ms),
-    );
-    payload.insert(
-        "compute_three_way_word_highlights_ms".to_string(),
-        json!(metrics.compute_three_way_word_highlights_ms),
-    );
-    payload.insert(
-        "compute_two_way_word_highlights_ms".to_string(),
-        json!(metrics.compute_two_way_word_highlights_ms),
-    );
-    payload.insert(
-        "bootstrap_total_ms".to_string(),
-        json!(metrics.bootstrap_total_ms),
-    );
-    emit_sidecar_metrics(&format!("merge_open_bootstrap/{case_name}"), payload);
+pub(crate) fn emit_merge_tool_sidecar(bench: &str, metrics: &MergeToolMetrics) {
+    let payload = [
+        ("lines", metrics.lines),
+        ("changes", metrics.changes),
+        ("conflicts", metrics.conflicts),
+    ];
+    let payload = payload.map(|(name, value)| (name.to_string(), json!(value)));
+    emit_sidecar_metrics(bench, Map::from_iter(payload));
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -1202,29 +1127,6 @@ pub(crate) fn emit_staging_sidecar(case_name: &str, metrics: &StagingMetrics) {
         json!(metrics.unstage_effect_count),
     );
     emit_sidecar_metrics(&format!("staging/{case_name}"), payload);
-}
-
-pub(crate) fn emit_undo_redo_sidecar(case_name: &str, metrics: &UndoRedoMetrics) {
-    let mut payload = Map::new();
-    payload.insert("region_count".to_string(), json!(metrics.region_count));
-    payload.insert(
-        "apply_dispatches".to_string(),
-        json!(metrics.apply_dispatches),
-    );
-    payload.insert(
-        "reset_dispatches".to_string(),
-        json!(metrics.reset_dispatches),
-    );
-    payload.insert(
-        "replay_dispatches".to_string(),
-        json!(metrics.replay_dispatches),
-    );
-    payload.insert(
-        "conflict_rev_delta".to_string(),
-        json!(metrics.conflict_rev_delta),
-    );
-    payload.insert("total_effects".to_string(), json!(metrics.total_effects));
-    emit_sidecar_metrics(&format!("undo_redo/{case_name}"), payload);
 }
 
 pub(crate) fn emit_diff_scroll_sidecar(bench: &str, metrics: &LargeFileDiffScrollMetrics) {
@@ -1628,27 +1530,6 @@ pub(crate) fn emit_file_diff_open_sidecar(bench_name: &str, metrics: &FileDiffOp
     emit_sidecar_metrics(bench_name, payload);
 }
 
-pub(crate) fn emit_conflict_compare_first_window_sidecar(
-    window: usize,
-    metrics: &ConflictCompareFirstWindowMetrics,
-) {
-    let mut payload = Map::new();
-    payload.insert(
-        "total_diff_rows".to_string(),
-        json!(metrics.total_diff_rows),
-    );
-    payload.insert(
-        "total_visible_rows".to_string(),
-        json!(metrics.total_visible_rows),
-    );
-    payload.insert("rows_rendered".to_string(), json!(metrics.rows_rendered));
-    payload.insert("conflict_count".to_string(), json!(metrics.conflict_count));
-    emit_sidecar_metrics(
-        &format!("diff_open_conflict_compare_first_window/{window}"),
-        payload,
-    );
-}
-
 pub(crate) fn emit_diff_refresh_sidecar(sub: &str, metrics: &DiffRefreshMetrics) {
     let mut payload = Map::new();
     payload.insert(
@@ -1898,45 +1779,6 @@ pub(crate) fn emit_diff_split_resize_drag_sidecar(
             (
                 "narrow_fallback_count".to_string(),
                 json!(metrics.narrow_fallback_count),
-            ),
-        ]),
-    );
-}
-
-pub(crate) fn emit_resolved_output_recompute_sidecar(
-    bench: &str,
-    metrics: &ResolvedOutputRecomputeMetrics,
-) {
-    emit_sidecar_metrics(
-        bench,
-        serde_json::Map::from_iter([
-            (
-                "requested_lines".to_string(),
-                json!(metrics.requested_lines),
-            ),
-            (
-                "conflict_blocks".to_string(),
-                json!(metrics.conflict_blocks),
-            ),
-            (
-                "unresolved_blocks".to_string(),
-                json!(metrics.unresolved_blocks),
-            ),
-            (
-                "both_choice_blocks".to_string(),
-                json!(metrics.both_choice_blocks),
-            ),
-            ("outline_rows".to_string(), json!(metrics.outline_rows)),
-            ("marker_rows".to_string(), json!(metrics.marker_rows)),
-            ("manual_rows".to_string(), json!(metrics.manual_rows)),
-            ("dirty_rows".to_string(), json!(metrics.dirty_rows)),
-            (
-                "recomputed_rows".to_string(),
-                json!(metrics.recomputed_rows),
-            ),
-            (
-                "fallback_full_recompute".to_string(),
-                json!(u64::from(metrics.fallback_full_recompute)),
             ),
         ]),
     );

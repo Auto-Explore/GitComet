@@ -73,18 +73,11 @@ fn render_merge_plan_uncached_for_test(plan: &MergePlan, options: &MergeOptions)
         conflict_count += 1;
     }
     if !final_block_is_manual {
-        let base_text = plan.base.as_deref().unwrap_or_default();
-        let base_lines = split_lines(base_text);
-        let local_lines = split_lines(&plan.local);
-        let remote_lines = split_lines(&plan.remote);
         apply_trailing_newline_decision(
             &mut output,
-            base_text,
-            &base_lines,
+            plan.base.as_deref(),
             &plan.local,
-            &local_lines,
             &plan.remote,
-            &remote_lines,
         );
     }
     MergeResult {
@@ -340,6 +333,31 @@ fn merge_preserves_trailing_newline() {
 }
 
 #[test]
+fn the_final_newline_is_merged_like_any_other_change() {
+    let ends = |last_line, base, ours, theirs| {
+        merged_text_ends_with_newline(last_line, base, ours, theirs)
+    };
+    // Both sides end in the merged last line: whoever changed its newline wins.
+    assert!(ends("a", Some("a\n"), "a\n", "a\n"));
+    assert!(!ends("a", Some("a\n"), "a", "a"));
+    assert!(!ends("a", Some("a\n"), "a", "a\n"));
+    assert!(!ends("a", Some("a\n"), "a\n", "a"));
+    assert!(ends("a", Some("a"), "a\n", "a"));
+    assert!(ends("a", Some("a"), "a", "a\n"));
+    // Without a base that says who changed it, ours does.
+    assert!(ends("a", None, "a\n", "a"));
+    assert!(!ends("a", Some("b\n"), "a", "a\n"));
+    // Only one side ends in it, or only the base does.
+    assert!(!ends("b", Some("a\n"), "b", "a\n"));
+    assert!(!ends("b", Some("a\n"), "a\n", "a\r\nb"));
+    assert!(!ends("a", Some("x\na"), "x\n", "y\n"));
+    assert!(ends("a", Some("x\na\n"), "x", "y"));
+    // A line that no input ends with, such as a conflict marker.
+    assert!(ends(">>>>>>> theirs", Some("a"), "b", "c"));
+    assert!(ends("a", None, "b", "c"));
+}
+
+#[test]
 fn merge_no_trailing_newline_when_inputs_lack_it() {
     let base = "aaa";
     let ours = "aaa";
@@ -393,288 +411,6 @@ fn merge_identical_changes_both_sides_resolves_cleanly() {
     let result = merge_file(base, both, both, &default_opts());
     assert!(result.is_clean());
     assert_eq!(result.output, "first\nreplaced\nthird\n");
-}
-
-// -----------------------------------------------------------------------
-// Three-way alignment (aligned row space)
-// -----------------------------------------------------------------------
-
-fn run_lens(runs: &[AlignedRun]) -> (usize, usize, usize) {
-    runs.iter().fold((0, 0, 0), |acc, run| {
-        (
-            acc.0 + run.base.len(),
-            acc.1 + run.ours.len(),
-            acc.2 + run.theirs.len(),
-        )
-    })
-}
-
-fn assert_partitions(runs: &[AlignedRun], base: &str, ours: &str, theirs: &str) {
-    let (b, o, t) = run_lens(runs);
-    assert_eq!(b, split_lines(base).len(), "base lines partitioned");
-    assert_eq!(o, split_lines(ours).len(), "ours lines partitioned");
-    assert_eq!(t, split_lines(theirs).len(), "theirs lines partitioned");
-    let mut bp = 0;
-    let mut op = 0;
-    let mut tp = 0;
-    for run in runs {
-        assert_eq!(run.base.start, bp, "base ranges contiguous");
-        assert_eq!(run.ours.start, op, "ours ranges contiguous");
-        assert_eq!(run.theirs.start, tp, "theirs ranges contiguous");
-        bp = run.base.end;
-        op = run.ours.end;
-        tp = run.theirs.end;
-    }
-}
-
-#[test]
-fn align_identity_is_one_unchanged_run() {
-    let text = "a\nb\nc\n";
-    let runs = align_three_way(text, text, text, DiffAlgorithm::Myers);
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].kind, AlignedRunKind::Unchanged);
-    assert_eq!(runs[0].visual_rows(), 3);
-    assert_partitions(&runs, text, text, text);
-}
-
-#[test]
-fn align_classifies_side_changes_and_conflicts() {
-    let base = "a\nb\nc\nd\ne\n";
-    let ours = "a\nB1\nB2\nc\nd\nE-ours\n";
-    let theirs = "a\nb\nc\nd\nE-theirs\n";
-    let runs = align_three_way(base, ours, theirs, DiffAlgorithm::Myers);
-    assert_partitions(&runs, base, ours, theirs);
-
-    // Fine-grained rows: a | b anchored to its replacement + theirs copy |
-    // ours' second replacement line alone | c d | e as one modified-line
-    // row holding both replacements.
-    let kinds: Vec<_> = runs.iter().map(|r| r.kind).collect();
-    assert_eq!(
-        kinds,
-        vec![
-            AlignedRunKind::Unchanged,
-            AlignedRunKind::OursChanged,
-            AlignedRunKind::OursChanged,
-            AlignedRunKind::Unchanged,
-            AlignedRunKind::Conflict,
-        ],
-    );
-    // Row 1: base `b` rides with ours' first replacement and theirs' copy.
-    assert_eq!(runs[1].base, 1..2);
-    assert_eq!(runs[1].ours, 1..2);
-    assert_eq!(runs[1].theirs, 1..2);
-    // Row 2: ours' second replacement line, base/theirs padded.
-    assert_eq!(runs[2].base, 2..2);
-    assert_eq!(runs[2].ours, 2..3);
-    assert_eq!(runs[2].theirs.len(), 0);
-    // Row 4: `e` modified by both — one row with both replacements.
-    assert_eq!(runs[4].base.len(), 1);
-    assert_eq!(runs[4].ours.len(), 1);
-    assert_eq!(runs[4].theirs.len(), 1);
-    assert_eq!(runs[4].visual_rows(), 1);
-}
-
-/// First kdiff3-parity case from manual testing: ours inserts two lines
-/// and keeps the base line; theirs replaces it with four lines. The kept
-/// base line must anchor to its identical ours copy on one row, with
-/// theirs' replacement lines flowing 1:1 through all rows.
-#[test]
-fn align_anchors_kept_line_below_paired_insertions() {
-    let base = "ctx\nreturn SLA\n";
-    let ours = "ctx\nif critical:\n    return 2x\nreturn SLA\n";
-    let theirs = "ctx\nthreshold = SLA\nif blocked:\n    half\nreturn threshold\n";
-    let runs = align_three_way(base, ours, theirs, DiffAlgorithm::Myers);
-    assert_partitions(&runs, base, ours, theirs);
-
-    // ctx | [o1|t1] [o2|t2] | [base ~ ours copy ~ t3] | [t4]
-    let rows: Vec<(usize, usize, usize)> = runs
-        .iter()
-        .map(|r| (r.base.len(), r.ours.len(), r.theirs.len()))
-        .collect();
-    assert_eq!(
-        rows,
-        vec![(1, 1, 1), (0, 2, 2), (1, 1, 1), (0, 0, 1)],
-        "kept base line must share a row with its ours copy and theirs' third line",
-    );
-    // The anchored row pairs base line 1 with ours line 3 (its copy).
-    assert_eq!(runs[2].base, 1..2);
-    assert_eq!(runs[2].ours, 3..4);
-    assert_eq!(runs[2].theirs, 3..4);
-}
-
-/// Third kdiff3-parity case from manual testing: a block where every
-/// line was modified on both sides aligns 1:1 — seven clean rows, no
-/// padding and no stranded base lines.
-#[test]
-fn align_pairs_fully_rewritten_blocks_line_by_line() {
-    let make =
-        |suffix: &str| -> String { (0..7).map(|i| format!("const_{i} = {suffix}\n")).collect() };
-    let base = format!("ctx\n{}rest\n", make("base"));
-    let ours = format!("ctx\n{}rest\n", make("ours"));
-    let theirs = format!("ctx\n{}rest\n", make("theirs"));
-    let runs = align_three_way(&base, &ours, &theirs, DiffAlgorithm::Myers);
-    assert_partitions(&runs, &base, &ours, &theirs);
-
-    let total_rows: usize = runs.iter().map(AlignedRun::visual_rows).sum();
-    assert_eq!(total_rows, 9, "ctx + 7 paired rows + rest, no padding");
-    for run in &runs {
-        assert_eq!(
-            (run.base.len(), run.ours.len(), run.theirs.len()),
-            (run.visual_rows(), run.visual_rows(), run.visual_rows()),
-            "every row pairs one line from each side",
-        );
-    }
-}
-
-/// Second kdiff3-parity case: ours replaces two base lines with two new
-/// ones; theirs keeps one base line mid-region among three new lines.
-/// The theirs-kept base line anchors to its copy, and ours' second
-/// replacement rides on that anchor row.
-#[test]
-fn align_anchors_theirs_kept_line_with_ours_replacement() {
-    let base = "ctx\ndone = len\nreturn round(done)\n";
-    let ours = "ctx\nfinished = len\nreturn round(finished)\n";
-    let theirs = "ctx\nactive = [t]\ndone = len\ndenom = len or 1\nreturn round(denom)\n";
-    let runs = align_three_way(base, ours, theirs, DiffAlgorithm::Myers);
-    assert_partitions(&runs, base, ours, theirs);
-
-    // ctx | [o1|t1] | [base done ~ o2 ~ theirs copy] | [base return ~ t3]
-    // | [t4]
-    let rows: Vec<(usize, usize, usize)> = runs
-        .iter()
-        .map(|r| (r.base.len(), r.ours.len(), r.theirs.len()))
-        .collect();
-    assert_eq!(
-        rows,
-        vec![(1, 1, 1), (0, 1, 1), (1, 1, 1), (1, 0, 1), (0, 0, 1)],
-    );
-    // Anchor row: base `done = len` with theirs' identical copy.
-    assert_eq!(runs[2].base, 1..2);
-    assert_eq!(runs[2].theirs, 2..3);
-}
-
-#[test]
-fn align_marks_identical_changes_as_both_same() {
-    let base = "a\nb\nc\n";
-    let both = "a\nX\nc\n";
-    let runs = align_three_way(base, both, both, DiffAlgorithm::Myers);
-    assert_partitions(&runs, base, both, both);
-    assert!(runs.iter().any(|r| r.kind == AlignedRunKind::BothSame));
-    assert!(!runs.iter().any(|r| r.kind == AlignedRunKind::Conflict));
-}
-
-#[test]
-fn align_handles_empty_and_added_files() {
-    let runs = align_three_way("", "", "", DiffAlgorithm::Myers);
-    assert!(runs.is_empty());
-
-    let runs = align_three_way("", "added\n", "other\n", DiffAlgorithm::Myers);
-    assert_partitions(&runs, "", "added\n", "other\n");
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].kind, AlignedRunKind::Conflict);
-    assert_eq!(runs[0].visual_rows(), 1);
-}
-
-#[test]
-fn align_matches_merge_conflict_detection() {
-    // Alignment and merge_file must agree on what is a conflict.
-    let base = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
-    let ours = "1\nO2\n3\n4\n5\nO6\n7\n8\n9\n";
-    let theirs = "1\nT2\n3\n4\n5\n6\n7\nT8\n9\n";
-    let runs = align_three_way(base, ours, theirs, DiffAlgorithm::Myers);
-    assert_partitions(&runs, base, ours, theirs);
-    let conflict_runs = runs
-        .iter()
-        .filter(|r| r.kind == AlignedRunKind::Conflict)
-        .count();
-    let merged = merge_file(base, ours, theirs, &MergeOptions::default());
-    assert_eq!(conflict_runs, merged.conflict_count);
-}
-
-// -----------------------------------------------------------------------
-// Two-way alignment (aligned row space, no-base fallback)
-// -----------------------------------------------------------------------
-
-fn assert_two_way_partitions(runs: &[AlignedRun], ours: &str, theirs: &str) {
-    let (b, o, t) = run_lens(runs);
-    assert_eq!(b, 0, "two-way runs carry no base lines");
-    assert_eq!(o, split_lines(ours).len(), "ours lines partitioned");
-    assert_eq!(t, split_lines(theirs).len(), "theirs lines partitioned");
-    let mut op = 0;
-    let mut tp = 0;
-    for run in runs {
-        assert_eq!(run.ours.start, op, "ours ranges contiguous");
-        assert_eq!(run.theirs.start, tp, "theirs ranges contiguous");
-        op = run.ours.end;
-        tp = run.theirs.end;
-    }
-}
-
-#[test]
-fn align_two_way_identity_is_one_unchanged_run() {
-    let text = "a\nb\nc\n";
-    let runs = align_two_way(text, text, DiffAlgorithm::Myers);
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].kind, AlignedRunKind::Unchanged);
-    assert_eq!(runs[0].visual_rows(), 3);
-    assert_two_way_partitions(&runs, text, text);
-}
-
-#[test]
-fn align_two_way_classifies_inserts_deletes_and_replacements() {
-    let ours = "a\nours-only\nb\nreplaced-o\nc\n";
-    let theirs = "a\nb\nreplaced-t\nc\ntheirs-only\n";
-    let runs = align_two_way(ours, theirs, DiffAlgorithm::Myers);
-    assert_two_way_partitions(&runs, ours, theirs);
-
-    let kinds: Vec<_> = runs.iter().map(|r| r.kind).collect();
-    assert_eq!(
-        kinds,
-        vec![
-            AlignedRunKind::Unchanged,
-            AlignedRunKind::OursChanged,
-            AlignedRunKind::Unchanged,
-            AlignedRunKind::Conflict,
-            AlignedRunKind::Unchanged,
-            AlignedRunKind::TheirsChanged,
-        ],
-    );
-    // The replaced line pairs 1:1 on a single visual row.
-    assert_eq!(runs[3].visual_rows(), 1);
-    // Deletion pads theirs; insertion pads ours.
-    assert_eq!(runs[1].theirs.len(), 0);
-    assert_eq!(runs[5].ours.len(), 0);
-}
-
-#[test]
-fn align_two_way_pairs_uneven_replacement_top_aligned() {
-    let ours = "ctx\no1\no2\nrest\n";
-    let theirs = "ctx\nt1\nt2\nt3\nt4\nrest\n";
-    let runs = align_two_way(ours, theirs, DiffAlgorithm::Myers);
-    assert_two_way_partitions(&runs, ours, theirs);
-
-    let conflict = runs
-        .iter()
-        .find(|r| r.kind == AlignedRunKind::Conflict)
-        .expect("replacement region");
-    assert_eq!(conflict.ours.len(), 2);
-    assert_eq!(conflict.theirs.len(), 4);
-    assert_eq!(conflict.visual_rows(), 4, "shorter side padded below");
-}
-
-#[test]
-fn align_two_way_handles_empty_sides() {
-    assert!(align_two_way("", "", DiffAlgorithm::Myers).is_empty());
-
-    let runs = align_two_way("", "added\n", DiffAlgorithm::Myers);
-    assert_two_way_partitions(&runs, "", "added\n");
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].kind, AlignedRunKind::TheirsChanged);
-
-    let runs = align_two_way("gone\n", "", DiffAlgorithm::Myers);
-    assert_two_way_partitions(&runs, "gone\n", "");
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].kind, AlignedRunKind::OursChanged);
 }
 
 #[test]

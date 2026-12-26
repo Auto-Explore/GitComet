@@ -1216,9 +1216,13 @@ impl SettingsWindowView {
         &self,
         theme: AppTheme,
         cx: &mut gpui::Context<Self>,
-    ) -> [Stateful<gpui::Div>; 2] {
-        [ExternalTool::Diff, ExternalTool::Merge]
-            .map(|kind| self.external_tool_row(kind, theme, cx))
+    ) -> Vec<Stateful<gpui::Div>> {
+        let mut rows = vec![
+            self.external_tool_row(ExternalTool::Diff, theme, cx),
+            self.external_tool_row(ExternalTool::Merge, theme, cx),
+        ];
+        rows.extend(self.git_tools_row(theme, cx));
+        rows
     }
 
     fn external_tool_row(

@@ -2299,32 +2299,9 @@ fn resolve_conflict_write_and_stage_clears_conflict() {
         .merge_plan
         .as_ref()
         .expect("full-text Gix session should retain its stage merge plan");
-    assert_eq!(session.region_plan_blocks.len(), session.regions.len());
-    assert!(
-        session
-            .region_plan_blocks
-            .iter()
-            .all(|block_index| plan.blocks.get(*block_index).is_some()),
-        "every displayed region should map to a valid plan block",
-    );
-    let marker_projection = gitcomet_core::merge::render_merge_plan(
-        plan,
-        &gitcomet_core::merge::MergeOptions {
-            style: gitcomet_core::merge::ConflictStyle::Diff3,
-            ..Default::default()
-        },
-    )
-    .output;
+    assert_eq!(plan.unresolved_count(), 1);
     let worktree_content = fs::read_to_string(repo.join("doc.txt")).unwrap();
     assert_eq!(session.current_text(), Some(worktree_content.as_str()));
-    assert_eq!(
-        session.marker_projection_text(),
-        Some(marker_projection.as_str())
-    );
-    assert!(
-        marker_projection.contains("|||||||"),
-        "stage-backed three-way geometry should include the ancestor section",
-    );
 
     // 3. Verify worktree file contains conflict markers
     let validation = gitcomet_core::services::validate_conflict_resolution_text(&worktree_content);
@@ -2392,8 +2369,8 @@ fn resolve_both_added_conflict_write_and_stage_clears_conflict() {
         .expect("conflict session for both-added path");
     assert_eq!(session.strategy, ConflictResolverStrategy::FullTextResolver);
     assert_eq!(session.conflict_kind, FileConflictKind::BothAdded);
-    assert_eq!(session.total_regions(), 1);
-    assert_eq!(session.unsolved_count(), 1);
+    let plan = session.merge_plan.expect("the plan of both added texts");
+    assert_eq!(plan.unresolved_count(), 1);
 
     let resolved = "resolved both-added\n";
     write(repo, "new.txt", resolved);
@@ -2423,10 +2400,10 @@ fn resolve_both_added_conflict_write_and_stage_clears_conflict() {
     assert_eq!(fs::read_to_string(repo.join("new.txt")).unwrap(), resolved);
 }
 
-/// End-to-end test: the stage-backed merge plan materializes trivial changes
-/// as automatic context and exposes only genuine conflicts as regions.
+/// End-to-end test: the merge plan comes from the stages. It takes trivial
+/// changes itself, even where the worktree file marks them as conflicts.
 #[test]
-fn autosolve_safe_resolves_trivial_conflict_regions_end_to_end() {
+fn the_plan_of_the_stages_leaves_only_genuine_conflicts_open() {
     test_git_env::ensure_initialized();
 
     let dir = tempfile::tempdir().unwrap();
@@ -2444,9 +2421,9 @@ fn autosolve_safe_resolves_trivial_conflict_regions_end_to_end() {
 
     // Create a BothModified conflict using synthetic stages.
     // Write a worktree file with conflict markers containing three regions:
-    //   Region 0: only ours changed (trivial → OnlyOursChanged)
+    //   Region 0: only ours changed (trivial)
     //   Region 1: both changed differently (genuine conflict)
-    //   Region 2: both sides identical (trivial → IdenticalSides)
+    //   Region 2: both sides identical (trivial)
     let base_blob = hash_blob(repo, b"base-r0\nbase-r1\nbase-r2\n");
     let ours_blob = hash_blob(repo, b"ours-r0\nours-r1\nsame-r2\n");
     let theirs_blob = hash_blob(repo, b"base-r0\ntheirs-r1\nsame-r2\n");
@@ -2487,32 +2464,21 @@ fn autosolve_safe_resolves_trivial_conflict_regions_end_to_end() {
     let backend = GixBackend;
     let opened = backend.open(repo).unwrap();
 
-    let mut session = opened
+    let session = opened
         .conflict_session(Path::new("multi.txt"), None)
         .unwrap()
         .expect("stage-backed conflict session");
 
     assert_eq!(session.strategy, ConflictResolverStrategy::FullTextResolver);
-    assert!(session.merge_plan.is_some());
-    assert_eq!(session.total_regions(), 1);
-    assert_eq!(
-        session.unsolved_count(),
-        1,
-        "only the genuine conflict should be exposed as a region",
-    );
     assert_eq!(session.current_text(), Some(merged_markers));
-    let projected = session.marker_projection_text().expect("marker projection");
-    assert_eq!(projected.matches("<<<<<<<").count(), 1);
-    assert!(projected.contains("ours-r0\n"));
-    assert!(projected.contains("same-r2\n"));
-
-    // The plan already resolved the trivial stage changes, so the legacy safe
-    // pass has no additional marker region to process.
-    let auto_resolved = session.auto_resolve_safe();
-    assert_eq!(auto_resolved, 0);
-    assert_eq!(session.unsolved_count(), 1);
-    assert_eq!(session.next_unresolved_after(0), Some(0));
-    assert_eq!(session.prev_unresolved_before(0), Some(0));
+    let plan = session.merge_plan.expect("the plan of the stages");
+    let options = gitcomet_core::merge::MergeOptions::default();
+    let merged = gitcomet_core::merge::render_merge_plan(&plan, &options);
+    assert_eq!(merged.conflict_count, 1);
+    assert_eq!(
+        merged.output,
+        "ours-r0\n<<<<<<<\nours-r1\n=======\ntheirs-r1\n>>>>>>>\nsame-r2\n"
+    );
 }
 
 /// End-to-end test: conflict session for a modify/delete conflict
@@ -2573,17 +2539,15 @@ fn conflict_session_modify_delete_keep_resolves_conflict() {
         session.ours.is_absent(),
         "ours (delete side) should be absent"
     );
-    assert!(
-        session.theirs.as_text().is_some(),
+    assert_eq!(
+        session.theirs.as_text(),
+        Some("modified by feature\n"),
         "theirs (modify side) should have text"
     );
-    assert_eq!(
-        session.unsolved_count(),
-        1,
-        "two-way non-marker conflict sessions should expose one unresolved decision region"
+    assert!(
+        session.merge_plan.is_none(),
+        "a decision about the whole file has no merge plan"
     );
-    assert_eq!(session.regions[0].ours, "");
-    assert_eq!(session.regions[0].theirs, "modified by feature\n");
 
     // Resolve by keeping theirs (the modified version)
     opened
@@ -2689,7 +2653,6 @@ fn conflict_session_both_deleted_restore_from_base_resolves_conflict() {
         session.current.as_ref(),
         Some(ConflictPayload::Absent)
     ));
-    assert_eq!(session.unsolved_count(), 1);
 
     // Resolve by accepting deletion
     opened
@@ -2740,7 +2703,7 @@ fn both_deleted_decoded_base_keeps_original_stage_bytes() {
         assert_eq!(session.strategy, ConflictResolverStrategy::DecisionOnly);
         assert!(session.current_format.is_none());
         assert_eq!(session.base.as_text(), Some(text));
-        assert_eq!(session.base_bytes(), Some(bytes));
+        assert_eq!(session.base.as_bytes(), Some(bytes));
         assert_eq!(session.base.into_stage_parts().0.as_deref(), Some(bytes));
     }
 }
@@ -2797,7 +2760,6 @@ fn conflict_session_added_by_us_keep_resolves_conflict() {
         session.current.as_ref(),
         Some(ConflictPayload::Absent)
     ));
-    assert_eq!(session.unsolved_count(), 1);
 
     // Resolve by keeping ours (the added file)
     opened
@@ -2888,7 +2850,6 @@ fn conflict_session_added_by_them_keep_resolves_conflict() {
         session.current.as_ref(),
         Some(ConflictPayload::Absent)
     ));
-    assert_eq!(session.unsolved_count(), 1);
 
     // Resolve by keeping theirs (the added file)
     opened
@@ -2987,9 +2948,6 @@ fn conflict_session_deleted_by_them_keep_ours_resolves_conflict() {
         session.theirs.is_absent(),
         "theirs (delete side) should be absent"
     );
-    assert_eq!(session.unsolved_count(), 1);
-    assert_eq!(session.regions[0].ours, "modified by us\n");
-    assert_eq!(session.regions[0].theirs, "");
 
     // Resolve by keeping ours (the modified version)
     opened

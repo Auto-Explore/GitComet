@@ -2531,11 +2531,9 @@ version = "0.4.0"
 dependencies = [
  "gitcomet-core",
  "gitcomet-text",
- "gpui_ce_shared_string",
  "gpui_ce_sum_tree",
  "memchr",
  "rustc-hash 2.1.5",
- "smallvec",
 ]
 
 [[package]]
@@ -2546,10 +2544,10 @@ dependencies = [
  "encoding_rs",
  "faster-hex",
  "filetime",
- "fnv",
  "gitcomet-base",
  "gitcomet-core",
  "gitcomet-filesystem-native",
+ "gix-imara-diff",
  "gix-quote",
  "gix-validate",
  "jiff",

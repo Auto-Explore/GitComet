@@ -60,6 +60,20 @@ impl DiffRenderer {
         self.set_diff_whitespace_mode(next, cx);
     }
 
+    /// The whitespace mode of another pane, which comes back once an override
+    /// ends that shows whitespace.
+    pub(in crate::view) fn follow_diff_whitespace_mode(
+        &mut self,
+        next: DiffWhitespaceMode,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let chosen = self.diff_engine_override.as_mut();
+        match chosen.and_then(|chosen| chosen.restores_whitespace.as_mut()) {
+            Some(restored) => *restored = next,
+            None => self.set_diff_whitespace_mode(next, cx),
+        }
+    }
+
     /// Drops the override, restoring the whitespace mode it replaced; the
     /// caller rebuilds.
     fn end_diff_engine_override(&mut self, cx: &mut gpui::Context<Self>) {
@@ -115,6 +129,21 @@ impl DiffRenderer {
         self.ensure_file_diff_cache(cx);
         self.diff_search_recompute_matches();
         cx.notify();
+    }
+
+    /// What is simpler in the merge on screen than people asked for, and why:
+    /// the words that are marked, and the colours of a very long text.
+    pub(in crate::view) fn merge_notice(&self, cx: &gpui::App) -> Option<SharedString> {
+        let is_shown =
+            self.comparison_pane().is_none() && !self.is_conflict_rendered_preview_active();
+        let merge = self.merge_view().filter(|_| is_shown)?.read(cx);
+        let highlighting = merge
+            .highlights_line_by_line(cx)
+            .then(|| "Simpler syntax highlighting · File is longer than 8 MiB".into());
+        match (merge.difftastic_fallback(), highlighting) {
+            (Some(words), Some(highlighting)) => Some(format!("{words}\n{highlighting}").into()),
+            (words, highlighting) => words.or(highlighting),
+        }
     }
 
     /// What the notice above the diff says.

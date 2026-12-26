@@ -1,4 +1,5 @@
 //! Hosted controls and list-boundary projection for the shared diff renderer.
+use super::conflict_actions::ComparedMerge;
 use super::helpers::state::CollapsedDiffVisibleRow;
 use super::*;
 use gitcomet_extension_api::{
@@ -156,6 +157,10 @@ pub(in crate::view) struct HostedDiffDecor {
     markers: Arc<Vec<(f32, gpui::Hsla)>>,
     pub(super) search_document: std::cell::RefCell<Option<diff_search::SourceSearchDocument>>,
     pub(super) stops: super::hosted_change_stops::ReportedStops,
+    /// Set for a diff of two versions of a merge.
+    pub(super) compared_merge: Option<ComparedMerge>,
+    /// The line to open the diff at, until it did.
+    pub(super) opens_at: Option<(DiffLineSide, u32)>,
     #[cfg(test)]
     pub(in crate::view) marker_builds: usize,
 }
@@ -409,7 +414,7 @@ impl DiffRenderer {
             })
     }
 
-    fn hosted_source_line_numbers(&self, source: usize) -> (Option<u32>, Option<u32>) {
+    pub(super) fn hosted_source_line_numbers(&self, source: usize) -> (Option<u32>, Option<u32>) {
         if self
             .rendered_diff_target()
             .and_then(DiffTarget::file_path)

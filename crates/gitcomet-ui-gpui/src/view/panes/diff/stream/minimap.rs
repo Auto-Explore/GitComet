@@ -93,7 +93,7 @@ impl MapView for DiffStreamView {
             boundary: (settled || self.settled(ix + 1)).then_some(self.tops[ix + 1]),
             block,
             edits: section.edits(),
-            merge: None,
+            conflicts: &[],
         }
     }
 

@@ -1,22 +1,20 @@
-use super::helpers::{
-    build_focused_mergetool_save_payload, checked_out_conflict_side,
-    focused_mergetool_save_exit_code,
-};
-use super::{
-    DiffCommand, DiffRenderer, FOCUSED_MERGETOOL_EXIT_ERROR, FOCUSED_MERGETOOL_EXIT_SUCCESS,
-};
-use crate::kit::text_model::TextModelSnapshot;
-use crate::view::{RepoId, ThreeWayColumn, components, conflict_resolver};
+use super::conflict_actions::Preparation;
+use super::merge::MergeVersion;
+use super::{DiffCommand, DiffRenderer};
+use crate::MergeOutcome;
+use crate::view::merge_files::MergeFiles;
+use crate::view::pane_store::PaneStore;
+use crate::view::{RepoId, ThreeWayColumn, components};
 use gitcomet_core::conflict_session::ConflictPayload;
 use gitcomet_core::filesystem::{
     DiskVersion, ItemOutcome, MergeOutput, Operation, OperationId, OperationResult, Request,
     absolute_identity,
 };
+use gitcomet_core::services::{CancellationToken, GitRepository};
 use gitcomet_state::msg::{ContentBytes, Msg};
-use gpui::Context;
+use gpui::{Context, PromptButton, PromptLevel, Window};
 use std::path::{Path, PathBuf};
 
-mod output;
 mod reload;
 mod worktree;
 
@@ -32,13 +30,15 @@ pub(super) async fn save_receipt(
 
 #[derive(Default)]
 pub(super) struct ConflictEditSession {
-    pub(super) preview: output::OutputPreview,
-    /// Byte ownership for displayed conflict blocks in the live output.
-    pub(super) blocks: conflict_resolver::ResolvedOutputBlockMap,
-    pub(super) saved_snapshot: Option<TextModelSnapshot>,
+    /// The merge as the file on disk has it.
+    pub(super) saved: Option<MergeVersion>,
     pub(super) modified: bool,
-    /// Reselecting a file can create a store session with no choices yet.
+    /// Unsaved work is on screen again, and the store has yet to read its file.
     pub(super) rejoining: bool,
+    /// A long merge that is made ready to be shown.
+    pub(super) preparation: Option<Preparation>,
+    /// The merge window is done with this file, so nothing of it is kept.
+    done: bool,
     /// Format supplied by this conflict's session, before any pending conversion.
     pub(super) source_format: Option<gitcomet_core::text_format::SideTextFormat>,
     /// A watcher load started before the last write can arrive afterwards.
@@ -74,13 +74,147 @@ enum FocusedSave {
     Pending {
         submission: Submission,
         id: OperationId,
-        snapshot: TextModelSnapshot,
+        version: Option<MergeVersion>,
         format: Option<gitcomet_core::text_format::TextFormat>,
         exporting: bool,
     },
 }
 
+impl ConflictEditSession {
+    /// Take out everything about the merge on screen. The drafts stay.
+    fn take_active(&mut self) -> Self {
+        let mut active = std::mem::take(self);
+        self.drafts = std::mem::take(&mut active.drafts);
+        active
+    }
+}
+
 impl DiffRenderer {
+    /// The merge window is done with the file on screen. Its callers hear how
+    /// it ended, and its unsaved work goes.
+    pub(in crate::view) fn finish_merge_file(
+        &mut self,
+        outcome: MergeOutcome,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(files) = self.merge_files.clone() else {
+            return;
+        };
+        self.conflict_edits.done = true;
+        files.update(cx, |files, cx| files.finish(outcome, cx));
+    }
+
+    /// The buttons that save and the list of files say what the merge window
+    /// does next.
+    pub(super) fn follow_merge_files(
+        files: Option<&gpui::Entity<MergeFiles>>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(files) = files {
+            cx.observe(files, |_, _, cx| cx.notify()).detach();
+        }
+    }
+
+    /// What a window that merges `files` may ask for. Nobody knows who wrote
+    /// the lines of files that are in no repository.
+    pub(super) fn store_for_merging(
+        mut store: PaneStore,
+        files: Option<&gpui::Entity<MergeFiles>>,
+        cx: &gpui::App,
+    ) -> PaneStore {
+        if files.is_some_and(|files| files.read(cx).are_loose()) {
+            let mut policy = store.policy;
+            policy.allow_annotate = false;
+            store.set_policy(policy);
+        }
+        store
+    }
+
+    /// Whether the merge window opens another file after the one on screen.
+    pub(in crate::view) fn merge_window_goes_on(&self, cx: &gpui::App) -> bool {
+        self.merge_files
+            .as_ref()
+            .is_some_and(|files| files.read(cx).goes_on(self.active_repo()))
+    }
+
+    /// What the merge window does once the file on screen is done, as the
+    /// buttons that end it say.
+    pub(in crate::view) fn next_or_close(&self, cx: &gpui::App) -> &'static str {
+        if self.merge_window_goes_on(cx) {
+            "next"
+        } else {
+            "close"
+        }
+    }
+
+    /// Give up the file on screen for the one that waits. Like closing the
+    /// window, this asks first when there is unsaved work. Returns whether
+    /// there is another file.
+    pub(super) fn cancel_merge_file(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let is_waiting = |files: &gpui::Entity<MergeFiles>| {
+            let files = files.read(cx);
+            files.next_waiting().is_some()
+        };
+        if !self.merge_files.as_ref().is_some_and(is_waiting) {
+            return false;
+        }
+        if !self.conflict_resolved_output_is_modified() {
+            self.finish_merge_file(MergeOutcome::Cancelled, cx);
+            return true;
+        }
+        let given_up = self.merge_version(cx);
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Close this file without saving?",
+            Some("This discards unsaved edits and decisions. The file on disk stays unchanged."),
+            &[
+                PromptButton::cancel("Cancel"),
+                PromptButton::new("Close without saving"),
+            ],
+            cx,
+        );
+        cx.spawn(async move |pane, cx| {
+            if answer.await.ok() != Some(1) {
+                return;
+            }
+            let _ = pane.update(cx, |pane, cx| {
+                if pane.merge_version(cx) == given_up {
+                    pane.finish_merge_file(MergeOutcome::Cancelled, cx);
+                }
+            });
+        })
+        .detach();
+        true
+    }
+
+    /// What the callers of the file on screen hear once the window closes.
+    pub(super) fn merge_file_closes_as(&mut self, outcome: MergeOutcome, cx: &mut Context<Self>) {
+        if let Some(files) = &self.merge_files {
+            files.update(cx, |files, _| files.close_as(outcome));
+        }
+    }
+
+    /// Whether the merge on screen differs from its file on disk, in its text
+    /// or in how that is written.
+    pub(in crate::view) fn conflict_resolved_output_is_modified(&self) -> bool {
+        self.conflict_edits.modified || self.conflict_resolver.output_save_format.is_some()
+    }
+
+    /// Take what is on screen for what the file on disk says.
+    #[cfg(test)]
+    pub(in crate::view) fn mark_conflict_resolved_output_saved(&mut self, cx: &mut Context<Self>) {
+        if self.conflict_resolver.output_save_format.is_some() {
+            self.conflict_resolver.output_saved_format = self.conflict_output_text_format();
+            self.conflict_resolver.output_save_format = None;
+        }
+        self.conflict_edits.saved = self.merge_version(cx);
+        self.conflict_edits.modified = false;
+    }
+
     pub(super) fn holds_resolver_output(&self) -> bool {
         if self.holds_worktree_output() {
             return true;
@@ -234,34 +368,12 @@ impl DiffRenderer {
         path: &Path,
         cx: &mut Context<Self>,
     ) -> Option<gitcomet_state::msg::ContentBytes> {
-        use gitcomet_core::conflict_output::ConflictMarkerLabels;
-        let labels = self.focused_mergetool_labels_or_default();
-        let materialized_output = (!self.conflict_resolved_output_is_streamed()).then(|| {
-            self.conflict_resolver_input
-                .read_with(cx, |input, _| input.text().to_string())
-        });
-        let save_payload = build_focused_mergetool_save_payload(
-            &self.conflict_resolver.marker_segments,
-            &self.conflict_resolver.conflict_region_indices,
-            &self.conflict_edits.blocks,
-            materialized_output.as_deref(),
-            ConflictMarkerLabels {
-                local: labels.local.as_str(),
-                remote: labels.remote.as_str(),
-                base: labels.base.as_str(),
-            },
-        );
-        if focused_mergetool_save_exit_code(
-            save_payload.total_conflicts,
-            save_payload.resolved_conflicts,
-        ) != FOCUSED_MERGETOOL_EXIT_SUCCESS
-            || conflict_resolver::text_contains_conflict_markers(&save_payload.output)
-        {
+        if self.conflict_save_check(cx).blocks_save() {
             cx.notify();
             return None;
         }
-
-        let output = self.conflict_output_text_for_save(repo_id, path, save_payload.output);
+        let output = self.merge_text_for_save(cx)?;
+        let output = self.conflict_output_text_for_save(repo_id, path, output);
         self.conflict_output_bytes_for_save(output, cx)
     }
 
@@ -283,6 +395,7 @@ impl DiffRenderer {
             return;
         };
         let workdir = repo.spec.workdir.clone();
+        let read = self.store.repository_read(repo.id, repo.lifetime());
         let expected = if export.is_some() {
             None
         } else {
@@ -331,16 +444,18 @@ impl DiffRenderer {
         self.conflict_edits.focused = FocusedSave::Pending {
             submission: submission.clone(),
             id,
-            snapshot: self.conflict_resolver_input.read(cx).text_snapshot(),
+            version: self.merge_version(cx),
             format: self.conflict_resolver.output_save_format,
             exporting: export.is_some(),
         };
         cx.notify();
         cx.spawn(async move |view, cx| {
-            let operation = crate::ui_runtime::background_compute(move || {
-                prepare_focused_output(workdir, &submission, expected, contents, export)
-            })
-            .await;
+            let operation = read
+                .run(CancellationToken::new(), move |repo, _| {
+                    prepare_focused_output(workdir, &submission, expected, contents, export, repo)
+                })
+                .await
+                .unwrap_or_else(|| Err(std::io::Error::other("The save was cancelled.")));
             let _ = view.update(cx, |this, cx| {
                 let FocusedSave::Pending {
                     submission,
@@ -355,7 +470,7 @@ impl DiffRenderer {
                 }
                 if !this.holds_focused_output() {
                     this.conflict_edits.focused = FocusedSave::Idle;
-                    this.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
+                    this.merge_file_closes_as(MergeOutcome::Failed, cx);
                     cx.notify();
                     return;
                 }
@@ -379,7 +494,7 @@ impl DiffRenderer {
         let FocusedSave::Pending {
             submission,
             id,
-            snapshot,
+            version,
             format,
             exporting,
         } = &self.conflict_edits.focused
@@ -391,12 +506,12 @@ impl DiffRenderer {
         }
         if !self.holds_focused_output() {
             self.conflict_edits.focused = FocusedSave::Idle;
-            self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
+            self.merge_file_closes_as(MergeOutcome::Failed, cx);
             cx.notify();
             return true;
         }
         let submission = submission.clone();
-        let changed = *snapshot != self.conflict_resolver_input.read(cx).text_snapshot()
+        let changed = *version != self.merge_version(cx)
             || *format != self.conflict_resolver.output_save_format;
         if !matches!(result.items.as_slice(), [item] if matches!(item.outcome, ItemOutcome::Completed))
             || (submission.action != Action::Delete && result.saved_version.is_none())
@@ -427,8 +542,7 @@ impl DiffRenderer {
             self.focused_save_failed(submission, "Newer edits are still unsaved.", cx);
         } else {
             self.conflict_edits.focused = FocusedSave::Idle;
-            self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_SUCCESS);
-            cx.quit();
+            self.finish_merge_file(MergeOutcome::Saved, cx);
         }
         true
     }
@@ -444,7 +558,7 @@ impl DiffRenderer {
             "{error}\n\nCould not finish merging {}.",
             request.path.display()
         );
-        self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
+        self.merge_file_closes_as(MergeOutcome::Failed, cx);
         self.conflict_edits.focused = FocusedSave::Failed(request);
         self.commands.defer(
             DiffCommand::Toast(components::ToastKind::Error, message.into()),
@@ -460,9 +574,17 @@ fn prepare_focused_output(
     expected: Option<DiskVersion>,
     contents: Option<ContentBytes>,
     export: Option<PathBuf>,
+    repo: Option<&dyn GitRepository>,
 ) -> std::io::Result<Operation> {
     let relative = gitcomet_core::path_utils::validated_repo_relative_path(&submission.path)?;
     let path = worktree.join(&relative);
+    let expected = expected.map(|loaded| match DiskVersion::read_file(&path, u64::MAX) {
+        // Git puts the conflicted file back when it stops waiting for a merge:
+        // the same text in another file.
+        Ok(now) if now.same_contents(&loaded) => now,
+        // The save says what is wrong.
+        _ => loaded,
+    });
     let copy = export
         .map(|copy| {
             let copy = absolute_identity(&copy)?;
@@ -484,7 +606,10 @@ fn prepare_focused_output(
             let bytes = payload.as_bytes().ok_or_else(|| {
                 std::io::Error::other("The selected side is unavailable. Reload the conflict.")
             })?;
-            MergeOutput::Write(checked_out_conflict_side(&worktree, &relative, bytes)?.into())
+            let repo = repo
+                .ok_or_else(|| std::io::Error::other("The repository is no longer available."))?;
+            let checked_out = repo.checked_out_conflict_side(&relative, bytes);
+            MergeOutput::Write(checked_out.map_err(std::io::Error::other)?.into())
         }
         Action::Save => MergeOutput::Write(
             contents

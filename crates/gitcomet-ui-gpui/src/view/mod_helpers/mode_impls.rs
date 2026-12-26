@@ -1,39 +1,6 @@
 use super::*;
 use gitcomet_ui_terminal::TerminalViewportView;
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(crate) enum ResolverPickTarget {
-    /// Append a specific line from the 3-way resolver pane.
-    ThreeWayLine {
-        line_ix: usize,
-        choice: conflict_resolver::ConflictChoice,
-    },
-    /// Append a specific line from the 2-way split resolver pane.
-    TwoWaySplitLine {
-        row_ix: usize,
-        side: conflict_resolver::ConflictPickSide,
-    },
-    /// Pick a full conflict chunk for the requested side.
-    Chunk {
-        conflict_ix: usize,
-        choice: conflict_resolver::ConflictChoice,
-        /// Optional resolved-output line that initiated this pick.
-        /// When present, chunk pick scopes to the marker chunk at this line.
-        output_line_ix: Option<usize>,
-    },
-}
-
-/// Identity captured when a conflict-region Join entry is built. The action
-/// is accepted only while this exact resolver revision remains current, so an
-/// open menu cannot join a different pair after region indices shift.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct ConflictResolverJoinTarget {
-    pub(crate) repo_id: RepoId,
-    pub(crate) path: gitcomet_state::msg::RepoPath,
-    pub(crate) conflict_rev: u64,
-    pub(crate) first_region_index: usize,
-}
-
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct TerminalMenuContext {
     pub(crate) has_session: bool,
@@ -194,6 +161,19 @@ impl SubmoduleLeaveBehindPrompt {
             palette_message,
         }
     }
+}
+
+/// A menu that a button in the header of a merge opens.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MergeHeaderMenu {
+    /// The ways to arrange the texts.
+    Layout,
+    /// The rules that resolve simple conflicts.
+    Simple,
+    /// The files of the merge window.
+    Files,
+    /// Two versions to compare.
+    Versions,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -445,6 +425,7 @@ pub(crate) enum PopoverKind {
     },
     DiffMenu,
     MergetoolSettingsMenu,
+    MergeHeaderMenu(MergeHeaderMenu),
     DiffHunkMenu {
         repo_id: RepoId,
         src_ix: usize,
@@ -496,46 +477,13 @@ pub(crate) enum PopoverKind {
         copy_text: Option<String>,
         copy_target: Option<(usize, DiffTextRegion)>,
     },
-    ConflictResolverInputRowMenu {
-        line_label: SharedString,
-        line_target: ResolverPickTarget,
-        chunk_label: SharedString,
-        chunk_target: ResolverPickTarget,
+    /// A right click in the merge tool, on a change or beside them.
+    MergeMenu {
+        pane: panes::diff::merge::Pane,
+        change: Option<usize>,
     },
-    ConflictResolverChunkMenu {
-        conflict_ix: usize,
-        has_base: bool,
-        is_three_way: bool,
-        selected_choices: Vec<conflict_resolver::ConflictChoice>,
-        output_line_ix: Option<usize>,
-        /// Split: row count of a valid split selection in this block, or
-        /// `None` when there is no splittable selection (hides the entry).
-        split_selection_rows: Option<usize>,
-        /// Revision-bound target for joining this chunk with its previous
-        /// neighbour, when one exists.
-        join_previous_region: Option<ConflictResolverJoinTarget>,
-        /// Revision-bound target for joining this chunk with its next
-        /// neighbour, when one exists.
-        join_next_region: Option<ConflictResolverJoinTarget>,
-        /// kdiff3 manual diff help: how many source columns carry a pending
-        /// alignment mark. Zero hides the "align" entry.
-        alignment_marked_columns: usize,
-        /// Whether this file already has pinned alignments to clear.
-        has_manual_alignments: bool,
-        /// Whether the merged output is the untouched worktree payload rather
-        /// than our projection. Every resolution action refuses to run in that
-        /// state, so the entries grey out instead of silently doing nothing —
-        /// the toolbar already gates the same picks this way.
-        output_is_protected: bool,
-    },
-    ConflictResolverOutputMenu {
-        cursor_line: usize,
-        selected_text: Option<String>,
-        has_source_a: bool,
-        has_source_b: bool,
-        has_source_c: bool,
-        is_three_way: bool,
-    },
+    /// The conflicts of the merge on screen, to find one and go there.
+    MergeConflicts,
     CommitMenu {
         repo_id: RepoId,
         commit_id: CommitId,
@@ -937,8 +885,8 @@ pub struct GitCometViewConfig {
     pub initial_repository_launch_mode: InitialRepositoryLaunchMode,
     pub view_mode: GitCometViewMode,
     pub focused_diff: Option<crate::FocusedDiffConfig>,
-    pub focused_mergetool: Option<FocusedMergetoolViewConfig>,
-    pub focused_mergetool_exit_code: Option<Arc<AtomicI32>>,
+    /// The file that a merge window opens with.
+    pub focused_mergetool: Option<crate::FocusedMergetoolConfig>,
     pub startup_crash_report: Option<StartupCrashReport>,
     pub workspace: WorkspaceBootstrap,
 }
@@ -951,7 +899,6 @@ impl GitCometViewConfig {
             view_mode: GitCometViewMode::Normal,
             focused_diff: None,
             focused_mergetool: None,
-            focused_mergetool_exit_code: None,
             startup_crash_report,
             workspace: WorkspaceBootstrap::LegacySession,
         }
@@ -967,7 +914,6 @@ impl GitCometViewConfig {
             view_mode: GitCometViewMode::Normal,
             focused_diff: None,
             focused_mergetool: None,
-            focused_mergetool_exit_code: None,
             startup_crash_report,
             workspace: WorkspaceBootstrap::Empty,
         }
@@ -983,28 +929,14 @@ pub struct StartupCrashReport {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FocusedMergetoolLabels {
-    pub local: String,
-    pub remote: String,
-    pub base: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FocusedMergetoolViewConfig {
-    pub repo_path: std::path::PathBuf,
-    pub conflicted_file_path: std::path::PathBuf,
-    pub labels: FocusedMergetoolLabels,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct FocusedMergetoolBootstrap {
     pub(crate) repo_path: std::path::PathBuf,
     pub(crate) target_path: std::path::PathBuf,
 }
 
 impl FocusedMergetoolBootstrap {
-    pub(crate) fn from_view_config(config: FocusedMergetoolViewConfig) -> Self {
-        let repo_path = normalize_bootstrap_repo_path(config.repo_path);
+    pub(crate) fn for_file(config: &crate::FocusedMergetoolConfig) -> Self {
+        let repo_path = normalize_bootstrap_repo_path(config.repo_path.clone());
         let target_path = focused_mergetool_target_path(&repo_path, &config.conflicted_file_path);
         Self {
             repo_path,
@@ -1758,6 +1690,16 @@ impl DiffCaseMode {
 pub(crate) struct DiffComparison {
     pub(crate) whitespace: DiffWhitespaceMode,
     pub(crate) case: DiffCaseMode,
+}
+
+impl DiffComparison {
+    /// What two texts can differ in without a mark.
+    pub(crate) fn ignored(self) -> gitcomet_core::merge::IgnoredDifferences {
+        gitcomet_core::merge::IgnoredDifferences {
+            whitespace: self.whitespace == DiffWhitespaceMode::Ignore,
+            case: self.case == DiffCaseMode::Ignore,
+        }
+    }
 }
 
 impl From<DiffWhitespaceMode> for DiffComparison {

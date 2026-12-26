@@ -12,8 +12,8 @@ mod display;
 mod prepared;
 
 pub(in crate::view) use display::{
-    DIFF_TEXT_DERIVED_CACHE_MAX_ENTRIES, display_diff_text, display_plain_text,
-    display_styled_slice, line_display_text,
+    DIFF_TEXT_DERIVED_CACHE_MAX_ENTRIES, display_plain_text, display_styled_slice,
+    line_display_text,
 };
 
 use gitcomet_syntax as syntax;
@@ -52,11 +52,6 @@ pub(in crate::view) use prepared::prepare_diff_syntax_document_in_background_tex
 /// production request API is the byte-range one above.
 #[cfg(any(test, feature = "benchmarks"))]
 pub(in crate::view) use prepared::request_syntax_highlights_for_prepared_document_line_range;
-pub(super) use prepared::{
-    PreparedDocumentLineStyledText,
-    build_cached_diff_styled_text_for_prepared_document_line_nonblocking,
-    build_cached_diff_styled_text_for_prepared_document_line_nonblocking_with_palette,
-};
 #[cfg(feature = "benchmarks")]
 #[allow(unused_imports)]
 pub(in crate::view) use prepared::{
@@ -80,6 +75,10 @@ pub(in crate::view) use prepared::{
     prepared_diff_syntax_occurrences_at_display_offset,
     prepared_diff_syntax_pair_at_display_offset, prepared_diff_syntax_reparse_seed,
     request_syntax_highlights_for_prepared_document_byte_range,
+};
+pub(super) use prepared::{
+    build_cached_diff_styled_text_for_prepared_document_line_nonblocking,
+    build_cached_diff_styled_text_for_prepared_document_line_nonblocking_with_palette,
 };
 #[cfg(test)]
 pub(in crate::view) use prepared::{
@@ -127,24 +126,6 @@ pub(super) fn syntax_highlights_for_streamed_line_slice_heuristic(
     ))
 }
 
-/// Extracts the text content of a specific line from a document using precomputed
-/// line starts. Returns an empty string if the line index is out of bounds.
-/// Strips trailing newline.
-pub(in crate::view) fn resolved_output_line_text<'a>(
-    text: &'a str,
-    line_starts: &[usize],
-    line_ix: usize,
-) -> &'a str {
-    if text.is_empty() {
-        return "";
-    }
-    let (start, end) = line_byte_bounds(text, line_starts, line_ix);
-    if start >= text.len() {
-        return "";
-    }
-    text.get(start..end).unwrap_or("")
-}
-
 #[cfg(test)]
 pub(in crate::view) fn whitespace_visible_text(text: &str) -> SharedString {
     whitespace_visible_text_and_highlights(text, &[]).0
@@ -158,16 +139,9 @@ pub(in crate::view) fn whitespace_visible_line_text(text: &str) -> SharedString 
 pub(in crate::view) fn whitespace_visible_multiline_text(text: &str) -> SharedString {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
-        match ch {
-            ' ' => out.push('\u{00B7}'),
-            '\t' => out.push('\u{2192}'),
-            '\r' => out.push('\u{240D}'),
-            '\n' => {
-                out.push('\u{21B5}');
-                out.push('\n');
-            }
-            _ if ch.is_whitespace() => out.push('\u{2420}'),
-            _ => out.push(ch),
+        out.push(crate::text_runs::visible_whitespace(ch).unwrap_or(ch));
+        if ch == '\n' {
+            out.push(ch);
         }
     }
     out.into()
@@ -507,14 +481,7 @@ fn whitespace_visible_text_and_highlights_impl(
 
     for (start, ch) in text.char_indices() {
         byte_map[start] = out.len();
-        match ch {
-            ' ' => out.push('\u{00B7}'),
-            '\t' => out.push('\u{2192}'),
-            '\r' => out.push('\u{240D}'),
-            '\n' => out.push('\u{21B5}'),
-            _ if ch.is_whitespace() => out.push('\u{2420}'),
-            _ => out.push(ch),
-        }
+        out.push(crate::text_runs::visible_whitespace(ch).unwrap_or(ch));
         let end = start + ch.len_utf8();
         let mapped_end = out.len();
         for mapped in byte_map.iter_mut().take(end + 1).skip(start + 1) {

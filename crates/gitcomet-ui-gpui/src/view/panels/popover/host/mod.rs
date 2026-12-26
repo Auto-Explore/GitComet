@@ -447,10 +447,9 @@ impl PopoverHost {
         // does not affect the button state, and Enter inserts a newline).
         let squash_description_input_subscription =
             cx.observe(&squash_description_input, |this, _input, cx| {
-                if !matches!(this.popover, Some(PopoverKind::SquashPrompt { .. })) {
-                    return;
+                if matches!(this.popover, Some(PopoverKind::SquashPrompt { .. })) {
+                    cx.notify();
                 }
-                cx.notify();
             });
 
         let commit_prompt_message_scroll = ScrollHandle::new();
@@ -819,6 +818,7 @@ impl PopoverHost {
             pending_worktree_add_prefill: None,
             submodule_picker_selected_index: None,
             history_author_filter_selected_index: None,
+            merge_conflicts: Default::default(),
             history_author_suggestions: None,
             branch_picker_rows_cache: rows_cache::RowsCache::default(),
             remote_branch_picker_rows_cache: rows_cache::RowsCache::default(),
@@ -1315,9 +1315,8 @@ impl PopoverHost {
                         | PopoverKind::DiffStructuralMenu { .. }
                         | PopoverKind::DiffEditorMenu { .. }
                         | PopoverKind::TextFormatMenu { .. }
-                        | PopoverKind::ConflictResolverChunkMenu { .. }
-                        | PopoverKind::ConflictResolverInputRowMenu { .. }
-                        | PopoverKind::ConflictResolverOutputMenu { .. }
+                        | PopoverKind::MergeMenu { .. }
+                        | PopoverKind::MergeConflicts
                 )
             )
         {
@@ -1528,6 +1527,7 @@ impl PopoverHost {
                         | PopoverKind::LocalFileLinkMenu { .. }
                         | PopoverKind::DiffMenu
                         | PopoverKind::MergetoolSettingsMenu
+                        | PopoverKind::MergeHeaderMenu(_)
                         | PopoverKind::DiffHunkMenu { .. }
                         | PopoverKind::DiffStructuralMenu { .. }
                         | PopoverKind::DiffEditorMenu { .. }
@@ -1735,7 +1735,12 @@ impl PopoverHost {
         tooltip::set_window_tooltips_suppressed(self.window_id, kind.is_some(), cx);
         self.diff_settings_subscription = matches!(
             kind,
-            Some(PopoverKind::DiffMenu | PopoverKind::MergetoolSettingsMenu)
+            Some(
+                PopoverKind::DiffMenu
+                    | PopoverKind::MergetoolSettingsMenu
+                    | PopoverKind::MergeConflicts
+                    | PopoverKind::MergeHeaderMenu(MergeHeaderMenu::Files)
+            )
         )
         .then(|| cx.observe(&self.diff_renderer, |_, _, cx| cx.notify()));
     }
@@ -1860,6 +1865,23 @@ impl PopoverHost {
         } else {
             None
         };
+    }
+
+    /// Rows are keyed by the data they were built from, so a stale slot can
+    /// only be reused when that data is unchanged. Dropping them on open still
+    /// keeps the memory from outliving the picker that needed it.
+    fn drop_picker_rows(&self) {
+        self.branch_picker_rows_cache.clear();
+        self.remote_branch_picker_rows_cache.clear();
+        self.worktree_badge_picker_rows_cache.clear();
+        self.repo_picker_rows_cache.clear();
+        self.stash_picker_rows_cache.clear();
+        self.file_history_file_picker_rows_cache.clear();
+        self.submodule_picker_rows_cache.clear();
+        self.worktree_picker_rows_cache.clear();
+        self.branch_ref_rows_cache.clear();
+        self.history_author_rows_cache.clear();
+        self.merge_conflicts.rows.clear();
     }
 
     pub(super) fn open_popover(
@@ -2011,19 +2033,7 @@ impl PopoverHost {
         self.worktree_badge_picker_selected_index = None;
         self.submodule_picker_selected_index = None;
         self.history_author_filter_selected_index = None;
-        // Rows are keyed by the data they were built from, so a stale slot can
-        // only be reused when that data is unchanged. Dropping them on open still
-        // keeps the memory from outliving the picker that needed it.
-        self.branch_picker_rows_cache.clear();
-        self.remote_branch_picker_rows_cache.clear();
-        self.worktree_badge_picker_rows_cache.clear();
-        self.repo_picker_rows_cache.clear();
-        self.stash_picker_rows_cache.clear();
-        self.file_history_file_picker_rows_cache.clear();
-        self.submodule_picker_rows_cache.clear();
-        self.worktree_picker_rows_cache.clear();
-        self.branch_ref_rows_cache.clear();
-        self.history_author_rows_cache.clear();
+        self.drop_picker_rows();
         if is_context_menu {
             self.popover = Some(kind);
             self.context_menu_selected_ix = self
@@ -2385,6 +2395,7 @@ impl PopoverHost {
                         },
                     ));
                 }
+                PopoverKind::MergeConflicts => merge_conflicts::begin(self, window, cx),
                 PopoverKind::PushSetUpstreamPrompt {
                     repo_id, target, ..
                 } => {
@@ -2632,5 +2643,7 @@ fn popover_keeps_its_invoker_lit(kind: &PopoverKind) -> bool {
             }
             // The upstream badge, or the Pull button whose menu opened it.
             | PopoverKind::RemoteBranchPicker(_)
+            // The count of the conflicts left.
+            | PopoverKind::MergeConflicts
     )
 }

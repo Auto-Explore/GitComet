@@ -245,6 +245,17 @@ pub(super) fn editable_path<'a>(
     (!is_picture(path)).then_some(path)
 }
 
+pub(super) const CHOOSE_ENCODING: &str =
+    "Choose another encoding under “Save with encoding” in the encoding menu.";
+
+pub(super) fn refused_save_report(repo_id: RepoId, path: &Path, reason: &str) -> ErrorReport {
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    ErrorReport::message(Some(repo_id), format!("Couldn't save {name}\n\n{reason}"))
+}
+
 /// The error the user sees for a save that wrote nothing. With `editor`, the
 /// dialog offers to save as UTF-8 and to go to the character.
 pub(in crate::view) fn save_error_report(
@@ -253,16 +264,7 @@ pub(in crate::view) fn save_error_report(
     error: &SaveEncodeError,
     editor: bool,
 ) -> ErrorReport {
-    let name = path.file_name().map_or_else(
-        || path.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    );
-    let mut report = ErrorReport::message(
-        Some(repo_id),
-        format!(
-            "Couldn't save {name}\n\n{error} Choose another encoding under “Save with encoding” in the encoding menu."
-        ),
-    );
+    let mut report = refused_save_report(repo_id, path, &format!("{error} {CHOOSE_ENCODING}"));
     if editor {
         report = report.with_action(ErrorAction::SaveEditorAs {
             repo_id,
@@ -953,7 +955,7 @@ impl DiffRenderer {
         let (snapshot, deltas) = self.file_editor_input.update(cx, |input, _| {
             (input.text_snapshot(), input.drain_recent_utf8_edit_deltas())
         });
-        let edit = coalesce_resolved_output_edit_deltas(&deltas);
+        let edit = coalesce_edit_deltas(&deltas);
         let text_moved = !deltas.is_empty();
         // Ahead of the `text_moved` early return, and gated on the buffer's
         // revision rather than on the deltas: a wholesale `set_text` (a reload
@@ -1659,7 +1661,7 @@ impl DiffRenderer {
         match self.file_editor_live_syntax.as_mut() {
             Some(_) if text_is_unchanged && edit.is_none() => {}
             Some(document) => {
-                let outcome = document.sync(rope.clone(), Arc::default(), edit, budget);
+                let outcome = document.sync(rope.clone(), edit, budget);
                 if outcome == rows::LiveSyntaxSyncOutcome::Abandoned {
                     self.file_editor_live_syntax = None;
                     self.file_editor_live_syntax_source = None;
@@ -1686,12 +1688,7 @@ impl DiffRenderer {
                 self.file_editor_live_syntax = language
                     .filter(|_| supported && !already_building)
                     .and_then(|language| {
-                        rows::LiveSyntaxDocument::new(
-                            language,
-                            rope.clone(),
-                            Arc::default(),
-                            budget,
-                        )
+                        rows::LiveSyntaxDocument::new(language, rope.clone(), budget)
                     });
                 self.file_editor_live_syntax_source =
                     self.file_editor_live_syntax.is_some().then_some(revision);
@@ -1727,7 +1724,7 @@ impl DiffRenderer {
         self.file_editor_live_syntax_building = Some(ownership);
         self.file_editor_live_syntax_build = Some(self.run_live_syntax_background_compute(
             cx,
-            move || rows::LiveSyntaxDocument::new(language, rope, Arc::default(), None),
+            move || rows::LiveSyntaxDocument::new(language, rope, None),
             move |this, cx, built| {
                 if this.file_editor_live_syntax_building != Some(ownership) {
                     return;
@@ -1869,12 +1866,7 @@ impl DiffRenderer {
                     highlights: apply_file_editor_search_highlights(
                         language
                             .map(|language| {
-                                resolved_output_heuristic_highlights_for_range(
-                                    theme,
-                                    &rope,
-                                    language,
-                                    byte_range.clone(),
-                                )
+                                line_highlights_in_range(theme, &rope, language, byte_range.clone())
                             })
                             .unwrap_or_default(),
                         &search_overlay,

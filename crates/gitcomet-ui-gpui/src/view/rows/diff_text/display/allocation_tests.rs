@@ -4,8 +4,7 @@ use crate::perf_alloc::{in_allocation_test_process, measure_allocations};
 fn prepare_rows(rows: &[(SharedString, CachedDiffStyledText)]) {
     for (source, styled) in rows {
         std::hint::black_box(display_plain_text(source.clone()));
-        std::hint::black_box(display_diff_text(None, source.clone()));
-        std::hint::black_box(display_diff_text(Some(styled), source.clone()));
+        std::hint::black_box(display_styled_slice(styled, 0..styled.text.len(), true));
         // One middle slice straddles the interior CR in the third fixture;
         // the last slice includes the hidden terminator where present.
         std::hint::black_box(display_styled_slice(styled, 20_352..20_608, false));

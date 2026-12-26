@@ -7,7 +7,7 @@ use crate::model::{
     AppNotification, AppNotificationKind, AppState, CommandLogEntry, CommandLogKind,
     DiagnosticEntry, DiagnosticKind, GitLogSettings, Loadable, RepoId, RepoState,
 };
-use crate::msg::{ConflictAutosolveMode, ConflictAutosolveStats, Effect, RepoCommandKind};
+use crate::msg::{Effect, RepoCommandKind};
 use crate::msg::{ReferenceEffect, StatusEffect};
 use crate::store::reducer::prepared::ReducerInputs;
 #[cfg(test)]
@@ -1230,70 +1230,6 @@ fn command_log_text(text: &str) -> Arc<str> {
             MAX_COMMAND_LOG_OUTPUT_BYTES,
         ))
     }
-}
-
-pub(super) fn conflict_autosolve_telemetry_command(
-    mode: ConflictAutosolveMode,
-    path: Option<&Path>,
-) -> String {
-    let mut command = format!("telemetry.conflict_autosolve.{}", mode.as_str());
-    if let Some(path) = path {
-        command.push(' ');
-        command.push_str(
-            &path
-                .to_str()
-                .map(ToOwned::to_owned)
-                .unwrap_or_else(|| format!("{path:?}")),
-        );
-    }
-    command
-}
-
-pub(super) fn conflict_autosolve_telemetry_summary(
-    mode: ConflictAutosolveMode,
-    path: Option<&Path>,
-    total_conflicts_before: usize,
-    total_conflicts_after: usize,
-    unresolved_before: usize,
-    unresolved_after: usize,
-    stats: ConflictAutosolveStats,
-) -> String {
-    let resolved = stats.total_resolved();
-    let mode_label = match mode {
-        ConflictAutosolveMode::Safe => "safe",
-        ConflictAutosolveMode::Regex => "regex",
-        ConflictAutosolveMode::History => "history",
-    };
-
-    let path_label = path
-        .map(|p| format!(" in {}", p.display()))
-        .unwrap_or_default();
-
-    let mut details = Vec::new();
-    if stats.pass1 > 0 {
-        details.push(format!("pass1={}", stats.pass1));
-    }
-    if stats.pass2_split > 0 {
-        details.push(format!("pass2_split={}", stats.pass2_split));
-    }
-    if stats.pass1_after_split > 0 {
-        details.push(format!("pass1_after_split={}", stats.pass1_after_split));
-    }
-    if stats.regex > 0 {
-        details.push(format!("regex={}", stats.regex));
-    }
-    if stats.history > 0 {
-        details.push(format!("history={}", stats.history));
-    }
-    let details = if details.is_empty() {
-        "details=none".to_string()
-    } else {
-        details.join(", ")
-    };
-
-    format!(
-        "Conflict autosolve ({mode_label}): resolved {resolved}; unresolved {unresolved_before} -> {unresolved_after}; conflicts {total_conflicts_before} -> {total_conflicts_after}{path_label} ({details})"
-    )
 }
 
 /// A sequencer command (rebase / cherry-pick / continue) that reported Ok

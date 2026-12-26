@@ -288,6 +288,8 @@ git mergetool --gui
 Expected:
 - Git detects the conflict.
 - GitComet opens the focused GPUI merge window under WSLg.
+- Local, Result and Remote stand beside each other. The Result shows `base` on a red row.
+- After **Save & close** the window closes and Git stages the file.
 
 ## Troubleshooting
 

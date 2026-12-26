@@ -2293,8 +2293,9 @@ fn repository_command_shortcuts_leave_terminal_and_nested_prompt_inputs_alone(
 
 #[test]
 fn focused_mergetool_title_uses_file_name_when_available() {
-    let title = focused_mergetool_window_title(Path::new("/repo/src/conflict.txt"));
+    let title = focused_mergetool_window_title(Some(Path::new("/repo/src/conflict.txt")));
     assert_eq!(title, "GitComet - Mergetool (conflict.txt)");
+    assert_eq!(focused_mergetool_window_title(None), "GitComet - Mergetool");
 }
 
 #[test]
@@ -2305,36 +2306,29 @@ fn focused_mergetool_launch_config_sets_focused_view_mode_and_repo() {
         label_local: "LOCAL".to_string(),
         label_remote: "REMOTE".to_string(),
         label_base: "BASE".to_string(),
+        loose_sides: None,
     };
 
-    let launch = focused_mergetool_launch_config(&config, None);
+    let launch = focused_mergetool_launch_config(&config);
     assert_eq!(launch.app_id, "gitcomet-mergetool");
     assert_eq!(launch.title, "GitComet - Mergetool (conflict.txt)");
-    assert_eq!(launch.view_config.initial_path, Some(config.repo_path));
+    assert_eq!(
+        launch.view_config.initial_path.as_ref(),
+        Some(&config.repo_path)
+    );
     assert_eq!(
         launch.view_config.view_mode,
         GitCometViewMode::FocusedMergetool
     );
-    assert_eq!(
-        launch.view_config.focused_mergetool,
-        Some(FocusedMergetoolViewConfig {
-            repo_path: PathBuf::from("/repo"),
-            conflicted_file_path: PathBuf::from("/repo/src/conflict.txt"),
-            labels: FocusedMergetoolLabels {
-                local: "LOCAL".to_string(),
-                remote: "REMOTE".to_string(),
-                base: "BASE".to_string(),
-            },
-        })
-    );
-    assert!(launch.view_config.focused_mergetool_exit_code.is_none());
+    assert_eq!(launch.view_config.focused_mergetool, Some(config));
 }
 
 #[test]
 fn focused_mergetool_exit_codes_match_mergetool_contract() {
-    assert_eq!(FOCUSED_MERGETOOL_EXIT_SUCCESS, 0);
-    assert_eq!(FOCUSED_MERGETOOL_EXIT_CANCELED, 1);
-    assert_eq!(FOCUSED_MERGETOOL_EXIT_ERROR, 2);
+    use crate::MergeOutcome;
+    assert_eq!(MergeOutcome::Saved.exit_code(), 0);
+    assert_eq!(MergeOutcome::Cancelled.exit_code(), 1);
+    assert_eq!(MergeOutcome::Failed.exit_code(), 2);
 }
 
 #[gpui::test]
@@ -2732,16 +2726,14 @@ fn text_input_control_redo_shortcut_triggers_redo(cx: &mut gpui::TestAppContext)
 #[test]
 fn should_quit_when_all_windows_closed_depends_on_launch_mode() {
     let normal = normal_launch_config(None, None);
-    let focused = focused_mergetool_launch_config(
-        &FocusedMergetoolConfig {
-            repo_path: PathBuf::from("/repo"),
-            conflicted_file_path: PathBuf::from("/repo/conflict.txt"),
-            label_local: "LOCAL".to_string(),
-            label_remote: "REMOTE".to_string(),
-            label_base: "BASE".to_string(),
-        },
-        None,
-    );
+    let focused = focused_mergetool_launch_config(&FocusedMergetoolConfig {
+        repo_path: PathBuf::from("/repo"),
+        conflicted_file_path: PathBuf::from("/repo/conflict.txt"),
+        label_local: "LOCAL".to_string(),
+        label_remote: "REMOTE".to_string(),
+        label_base: "BASE".to_string(),
+        loose_sides: None,
+    });
 
     #[cfg(target_os = "macos")]
     assert!(!should_quit_when_all_windows_closed(&normal));

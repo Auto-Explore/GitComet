@@ -75,6 +75,10 @@ fn profile_paths_work_when_an_application_runs_from_a_deps_directory() {
             session::browser_instance_file_path(),
             Some(state.join("browser-instance.json"))
         );
+        assert_eq!(
+            session::merge_window_file_path("key"),
+            Some(state.join("merge-windows").join("key.json"))
+        );
         assert_eq!(session::journal_storage_dir(), Some(state.join("journal")));
         assert_eq!(
             session::user_themes_dir(),

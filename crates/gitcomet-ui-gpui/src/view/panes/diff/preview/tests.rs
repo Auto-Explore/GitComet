@@ -111,9 +111,9 @@ fn conflict_preview_mapping_decodes_identical_payloads_once() {
 #[test]
 fn build_conflict_markdown_preview_documents_parses_each_side() {
     let documents = build_conflict_markdown_preview_documents(&ThreeWaySides {
-        base: "# Base\n".into(),
-        ours: "- item\n".into(),
-        theirs: "plain text".into(),
+        base: Some("# Base\n".into()),
+        ours: Some("- item\n".into()),
+        theirs: Some("plain text".into()),
     });
 
     assert!(matches!(documents.base, Loadable::Ready(_)));
@@ -179,11 +179,12 @@ fn materialized_preview_line_raw_text_avoids_full_source_copy() {
 #[test]
 fn build_conflict_markdown_preview_documents_reports_per_side_size_limits() {
     let documents = build_conflict_markdown_preview_documents(&ThreeWaySides {
-        base: "x"
-            .repeat(crate::view::markdown_preview::MAX_PREVIEW_SOURCE_BYTES + 1)
-            .into(),
-        ours: "".into(),
-        theirs: "".into(),
+        base: Some(
+            "x".repeat(crate::view::markdown_preview::MAX_PREVIEW_SOURCE_BYTES + 1)
+                .into(),
+        ),
+        ours: Some("".into()),
+        theirs: Some("".into()),
     });
 
     let Loadable::Error(message) = documents.base else {
@@ -199,10 +200,11 @@ fn build_conflict_markdown_preview_documents_reports_per_side_size_limits() {
 
 #[test]
 fn build_conflict_markdown_preview_documents_handles_empty_sources() {
+    // A side that does not have the file reads like an empty one.
     let documents = build_conflict_markdown_preview_documents(&ThreeWaySides {
-        base: "".into(),
-        ours: "".into(),
-        theirs: "".into(),
+        base: None,
+        ours: Some("".into()),
+        theirs: Some("".into()),
     });
 
     // Empty sources should still produce Ready documents, not errors.
@@ -217,9 +219,9 @@ fn conflict_markdown_preview_state_document_returns_correct_side() {
         source_hash: Some(42),
         columns: ThreeWaySides::default(),
         documents: build_conflict_markdown_preview_documents(&ThreeWaySides {
-            base: "# Base".into(),
-            ours: "# Ours".into(),
-            theirs: "# Theirs".into(),
+            base: Some("# Base".into()),
+            ours: Some("# Ours".into()),
+            theirs: Some("# Theirs".into()),
         }),
     };
 

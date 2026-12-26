@@ -1,6 +1,6 @@
 //! Diff and conflict state for the selected file.
 
-use super::{Loadable, RepoState, Shared};
+use super::{ConflictBlame, Loadable, RepoState, Shared};
 use crate::msg::RepoPath;
 use gitcomet_core::conflict_session::{
     ConflictPayload, ConflictSession, ConflictStageParts, canonicalize_stage_parts,
@@ -452,12 +452,10 @@ pub struct ConflictState {
     pub conflict_file_path: Option<PathBuf>,
     pub conflict_file_load_mode: ConflictFileLoadMode,
     pub conflict_file: Loadable<Option<ConflictFile>>,
-    pub conflict_session: Option<ConflictSession>,
-    /// Session stashed across a same-path conflict reload so
-    /// `conflict_file_loaded` can restore resolutions (and skip the on-open
-    /// autosolve). Cleared on path switch and consumed on load completion.
-    pub session_pending_restore: Option<ConflictSession>,
-    pub conflict_hide_resolved: bool,
+    /// The versions of the file and the plan of their merge. Shared, since both
+    /// can be long and nothing changes them until the file is read again.
+    pub conflict_session: Option<Arc<ConflictSession>>,
+    pub blame: ConflictBlame,
     pub conflict_rev: u64,
 }
 
@@ -520,8 +518,7 @@ impl Default for ConflictState {
             conflict_file_load_mode: ConflictFileLoadMode::CurrentOnly,
             conflict_file: Loadable::NotLoaded,
             conflict_session: None,
-            session_pending_restore: None,
-            conflict_hide_resolved: false,
+            blame: ConflictBlame::default(),
             conflict_rev: 0,
         }
     }
@@ -695,20 +692,16 @@ impl RepoState {
         }
         self.set_conflict_file_load_mode(mode);
         self.set_conflict_file(Loadable::Loading);
-        if !same_path {
-            self.conflict_state.session_pending_restore = None;
-        }
-        if let Some(session) = self.conflict_state.conflict_session.take() {
-            if same_path {
-                self.conflict_state.session_pending_restore = Some(session);
-            }
+        if self.conflict_state.conflict_session.take().is_some() {
             self.bump_conflict_rev();
         }
-        self.set_conflict_hide_resolved(false);
         self.conflict_state.load_request
     }
 
     pub(crate) fn set_conflict_file_path(&mut self, v: Option<PathBuf>) {
+        if self.conflict_state.conflict_file_path != v {
+            self.conflict_state.blame.clear();
+        }
         self.conflict_state.conflict_file_path = v;
         self.conflict_state.conflict_rev = self.conflict_state.conflict_rev.wrapping_add(1);
     }
@@ -726,16 +719,11 @@ impl RepoState {
         self.conflict_state.conflict_rev = self.conflict_state.conflict_rev.wrapping_add(1);
     }
 
-    pub(crate) fn set_conflict_session(&mut self, v: Option<ConflictSession>) {
-        self.conflict_state.conflict_session = v;
-        self.conflict_state.conflict_rev = self.conflict_state.conflict_rev.wrapping_add(1);
-    }
-
-    pub(crate) fn set_conflict_hide_resolved(&mut self, v: bool) {
-        if self.conflict_state.conflict_hide_resolved == v {
-            return;
+    pub(crate) fn set_conflict_session(&mut self, v: Option<Arc<ConflictSession>>) {
+        if let Some(session) = &v {
+            self.conflict_state.blame.follow(session);
         }
-        self.conflict_state.conflict_hide_resolved = v;
+        self.conflict_state.conflict_session = v;
         self.conflict_state.conflict_rev = self.conflict_state.conflict_rev.wrapping_add(1);
     }
 

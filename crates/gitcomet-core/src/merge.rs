@@ -10,18 +10,18 @@ use crate::file_diff::split_lines;
 use std::borrow::Cow;
 use std::fmt;
 
-mod minimap;
 mod plan;
+mod words;
 
-pub use minimap::{MinimapRowKind, minimap_row_kind, minimap_rows};
 pub(crate) use plan::normalized_without_whitespace;
 pub use plan::{
     AlignedRow, InteractiveMergePlanBudget, ManualAlignment, ManualAlignmentList, MergeBlock,
-    MergeBlockClassification, MergeBlockId, MergePlan, MergeSource, OrderedSelection,
-    build_merge_plan, build_merge_plan_with_alignments, build_merge_plan_with_optional_base,
-    interactive_merge_plan_is_practical, try_build_interactive_merge_plan_with_alignments,
+    MergeBlockClassification, MergePlan, MergeSource, OrderedSelection, build_merge_plan,
+    build_merge_plan_with_alignments, build_merge_plan_with_optional_base, differing_line_ranges,
+    try_build_interactive_merge_plan_with_alignments,
     try_build_interactive_merge_plan_with_optional_base,
 };
+pub use words::{IgnoredDifferences, differing_word_ranges, merge_words};
 
 /// Default conflict marker width (matches git's default).
 pub const DEFAULT_MARKER_SIZE: usize = 7;
@@ -293,202 +293,6 @@ pub fn merge_file_with_optional_base(
     render_merge_plan(&plan, options)
 }
 
-/// How the sides relate within one aligned run.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AlignedRunKind {
-    /// No side changed this region.
-    Unchanged,
-    /// Only ours changed from base.
-    OursChanged,
-    /// Only theirs changed from base.
-    TheirsChanged,
-    /// Both sides changed and agree (identical result).
-    BothSame,
-    /// Both sides changed differently.
-    Conflict,
-}
-
-/// One run of a kdiff3-style three-way alignment.
-///
-/// The three ranges are line ranges into base/ours/theirs respectively; a
-/// run renders as `max(len)` visual rows with shorter sides padded, so
-/// corresponding lines always sit at the same visual height.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AlignedRun {
-    pub base: std::ops::Range<usize>,
-    pub ours: std::ops::Range<usize>,
-    pub theirs: std::ops::Range<usize>,
-    pub kind: AlignedRunKind,
-}
-
-impl AlignedRun {
-    /// Number of visual rows this run occupies in the aligned space.
-    pub fn visual_rows(&self) -> usize {
-        self.base.len().max(self.ours.len()).max(self.theirs.len())
-    }
-}
-
-/// Compute the three-way alignment of base/ours/theirs (aligned row
-/// space). This projects the shared KDiff3-compatible plan into per-side line
-/// ranges. The runs partition each input exactly.
-pub fn align_three_way(
-    base: &str,
-    ours: &str,
-    theirs: &str,
-    algorithm: DiffAlgorithm,
-) -> Vec<AlignedRun> {
-    let options = MergeOptions {
-        diff_algorithm: algorithm,
-        ..MergeOptions::default()
-    };
-    let plan = build_merge_plan(base, ours, theirs, &options);
-    aligned_plan_to_runs(&plan)
-}
-
-/// Compute a direct two-way alignment of ours/theirs (aligned row space,
-/// two-way full mode without a base version — e.g. both-added conflicts).
-///
-/// Runs carry empty base ranges. A replaced region pairs its lines 1:1
-/// top-aligned as one `Conflict` run; lines present on only one side become
-/// `OursChanged` (deletion) or `TheirsChanged` (insertion) runs. The runs
-/// partition both inputs exactly.
-pub fn align_two_way(ours: &str, theirs: &str, algorithm: DiffAlgorithm) -> Vec<AlignedRun> {
-    let options = MergeOptions {
-        diff_algorithm: algorithm,
-        ..MergeOptions::default()
-    };
-    let plan = build_merge_plan_with_optional_base(None, ours, theirs, &options);
-    aligned_plan_to_runs(&plan)
-}
-
-/// Project an existing shared merge plan into the legacy aligned-run API.
-pub fn align_merge_plan(plan: &MergePlan) -> Vec<AlignedRun> {
-    aligned_plan_to_runs(plan)
-}
-
-fn aligned_row_kind(row: &AlignedRow, three_way: bool) -> AlignedRunKind {
-    if !three_way {
-        return match (row.a, row.b) {
-            (Some(_), Some(_)) if row.equal_ab => AlignedRunKind::Unchanged,
-            (Some(_), Some(_)) => AlignedRunKind::Conflict,
-            (Some(_), None) => AlignedRunKind::OursChanged,
-            (None, Some(_)) => AlignedRunKind::TheirsChanged,
-            (None, None) => AlignedRunKind::Unchanged,
-        };
-    }
-
-    match (row.a, row.b, row.c) {
-        (Some(_), Some(_), Some(_)) if row.equal_ab && row.equal_ac => AlignedRunKind::Unchanged,
-        (Some(_), Some(_), Some(_)) if row.equal_ab => AlignedRunKind::TheirsChanged,
-        (Some(_), Some(_), Some(_)) if row.equal_ac => AlignedRunKind::OursChanged,
-        (Some(_), Some(_), Some(_)) if row.equal_bc => AlignedRunKind::BothSame,
-        (Some(_), Some(_), Some(_)) => AlignedRunKind::Conflict,
-        (Some(_), Some(_), None) if row.equal_ab => AlignedRunKind::TheirsChanged,
-        (Some(_), None, Some(_)) if row.equal_ac => AlignedRunKind::OursChanged,
-        (None, Some(_), Some(_)) if row.equal_bc => AlignedRunKind::BothSame,
-        (None, Some(_), None) => AlignedRunKind::OursChanged,
-        (None, None, Some(_)) => AlignedRunKind::TheirsChanged,
-        (Some(_), None, None) => AlignedRunKind::BothSame,
-        _ => AlignedRunKind::Conflict,
-    }
-}
-
-fn aligned_plan_to_runs(plan: &MergePlan) -> Vec<AlignedRun> {
-    let three_way = plan.has_base();
-    // Only two-input plans force rows; `aligned_rows_to_runs` treats an
-    // out-of-range index as not forced, so three-way plans pass no vector.
-    let mut forced_conflict = if three_way {
-        Vec::new()
-    } else {
-        vec![false; plan.rows.len()]
-    };
-
-    // In true two-input mode KDiff3 groups an uneven replacement as one
-    // conflict block. The aligned-row projection must keep that block whole:
-    // trailing rows on the longer side are padding within the replacement,
-    // not independent insertions or deletions.
-    if !three_way {
-        for block in &plan.blocks {
-            let contains_replacement = plan.rows[block.rows.clone()]
-                .iter()
-                .any(|row| row.a.is_some() && row.b.is_some() && !row.equal_ab);
-            if block.original_conflict && contains_replacement {
-                forced_conflict[block.rows.clone()].fill(true);
-            }
-        }
-    }
-
-    aligned_rows_to_runs(&plan.rows, three_way, &forced_conflict)
-}
-
-fn aligned_rows_to_runs(
-    rows: &[AlignedRow],
-    three_way: bool,
-    forced_conflict: &[bool],
-) -> Vec<AlignedRun> {
-    let mut runs = Vec::<AlignedRun>::new();
-    let mut a = 0usize;
-    let mut b = 0usize;
-    let mut c = 0usize;
-
-    for (row_index, row) in rows.iter().enumerate() {
-        let (base_present, ours_present, theirs_present) = if three_way {
-            (row.a.is_some(), row.b.is_some(), row.c.is_some())
-        } else {
-            (false, row.a.is_some(), row.b.is_some())
-        };
-        let kind = if forced_conflict.get(row_index).copied().unwrap_or(false) {
-            AlignedRunKind::Conflict
-        } else {
-            aligned_row_kind(row, three_way)
-        };
-        let next = AlignedRun {
-            base: a..a + usize::from(base_present),
-            ours: b..b + usize::from(ours_present),
-            theirs: c..c + usize::from(theirs_present),
-            kind,
-        };
-        a = next.base.end;
-        b = next.ours.end;
-        c = next.theirs.end;
-
-        let mut coalesced = false;
-        if let Some(previous) = runs.last_mut()
-            && previous.kind == kind
-        {
-            let previous_rows = previous.visual_rows();
-            let previous_presence = (
-                previous.base.len() == previous_rows,
-                previous.ours.len() == previous_rows,
-                previous.theirs.len() == previous_rows,
-            );
-            let next_presence = (base_present, ours_present, theirs_present);
-            let combined_rows = next.base.end.saturating_sub(previous.base.start).max(
-                next.ours
-                    .end
-                    .saturating_sub(previous.ours.start)
-                    .max(next.theirs.end.saturating_sub(previous.theirs.start)),
-            );
-            // A run can represent the rows exactly when extending its longest
-            // range adds one visual row. Presence changes are only folded for
-            // rows explicitly kept in a two-input replacement block.
-            if combined_rows == previous_rows + 1
-                && (previous_presence == next_presence
-                    || forced_conflict.get(row_index).copied().unwrap_or(false))
-            {
-                previous.base.end = next.base.end;
-                previous.ours.end = next.ours.end;
-                previous.theirs.end = next.theirs.end;
-                coalesced = true;
-            }
-        }
-        if !coalesced {
-            runs.push(next);
-        }
-    }
-    runs
-}
-
 struct MergePlanLineSlices<'a> {
     a: Vec<&'a str>,
     b: Vec<&'a str>,
@@ -643,20 +447,11 @@ pub fn render_merge_plan(plan: &MergePlan, options: &MergeOptions) -> MergeResul
     }
 
     if !final_block_is_manual {
-        let base_text = plan.base.as_deref().unwrap_or_default();
-        let base_lines = if plan.has_base() {
-            lines.source(MergeSource::A)
-        } else {
-            &[]
-        };
         apply_trailing_newline_decision(
             &mut output,
-            base_text,
-            base_lines,
+            plan.base.as_deref(),
             &plan.local,
-            lines.source(plan.local_source()),
             &plan.remote,
-            lines.source(plan.remote_source()),
         );
     }
 
@@ -666,65 +461,56 @@ pub fn render_merge_plan(plan: &MergePlan, options: &MergeOptions) -> MergeResul
     }
 }
 
-/// 3-way merge decision for whether the output should end with a trailing
-/// newline. Checks which input(s) contributed the output's last line, then
-/// applies merge logic to the trailing-LF "bit".
+/// Whether a merged text whose last line is `last_line` ends with a newline.
+///
+/// The inputs that end in the same line decide, and their final newline is
+/// merged like any other change. A line no input ends with keeps its newline.
+pub fn merged_text_ends_with_newline(
+    last_line: &str,
+    base: Option<&str>,
+    ours: &str,
+    theirs: &str,
+) -> bool {
+    let has_trailing = |text: &str| text.is_empty() || text.ends_with('\n');
+    let ends_in = |text: &str| text.lines().next_back() == Some(last_line);
+    let base = base.unwrap_or_default();
+    let ours_has_trailing = has_trailing(ours);
+    let theirs_has_trailing = has_trailing(theirs);
+
+    match (ends_in(ours), ends_in(theirs)) {
+        (true, true) => {
+            // The side whose newline differs from the base changed it. Both
+            // changing it is a conflict, which goes to ours.
+            let only_theirs_changed = ours_has_trailing != theirs_has_trailing
+                && ends_in(base)
+                && has_trailing(base) == ours_has_trailing;
+            if only_theirs_changed {
+                theirs_has_trailing
+            } else {
+                ours_has_trailing
+            }
+        }
+        (true, false) => ours_has_trailing,
+        (false, true) => theirs_has_trailing,
+        (false, false) => !ends_in(base) || has_trailing(base),
+    }
+}
+
+/// Drop the output's final newline unless the inputs give it one.
 fn apply_trailing_newline_decision(
     output: &mut String,
-    base_text: &str,
-    base_lines: &[&str],
-    ours_text: &str,
-    ours_lines: &[&str],
-    theirs_text: &str,
-    theirs_lines: &[&str],
+    base: Option<&str>,
+    ours: &str,
+    theirs: &str,
 ) {
-    let ours_has_trailing = ours_text.is_empty() || ours_text.ends_with('\n');
-    let theirs_has_trailing = theirs_text.is_empty() || theirs_text.ends_with('\n');
-    let base_has_trailing = base_text.is_empty() || base_text.ends_with('\n');
-
-    let output_last = output
-        .trim_end_matches('\n')
-        .trim_end_matches('\r')
-        .rsplit('\n')
-        .next()
-        .unwrap_or("");
-
-    let ours_last_matches = ours_lines.last().is_some_and(|l| *l == output_last);
-    let theirs_last_matches = theirs_lines.last().is_some_and(|l| *l == output_last);
-    let base_last_matches = base_lines.last().is_some_and(|l| *l == output_last);
-
-    // Each branch has distinct semantics even when the result expression
-    // happens to be the same (`ours_has_trailing`):
-    //   - agree    → both match, pick either
-    //   - ours-only→ only ours diverged from base, pick ours
-    //   - conflict → both diverged, prefer ours
-    #[allow(clippy::if_same_then_else)]
-    let want_trailing = if ours_last_matches && theirs_last_matches {
-        if ours_has_trailing == theirs_has_trailing {
-            ours_has_trailing
-        } else if base_last_matches && base_has_trailing == theirs_has_trailing {
-            ours_has_trailing // only ours changed
-        } else if base_last_matches && base_has_trailing == ours_has_trailing {
-            theirs_has_trailing // only theirs changed
-        } else {
-            ours_has_trailing // both changed; prefer ours
-        }
-    } else if ours_last_matches {
-        ours_has_trailing
-    } else if theirs_last_matches {
-        theirs_has_trailing
-    } else if base_last_matches {
-        base_has_trailing
-    } else {
-        true // conflict marker or union content — keep trailing LF
-    };
-
-    if !want_trailing {
-        if output.ends_with("\r\n") {
-            output.truncate(output.len() - 2);
-        } else if output.ends_with('\n') {
-            output.truncate(output.len() - 1);
-        }
+    let last_line = output.lines().next_back().unwrap_or_default();
+    if merged_text_ends_with_newline(last_line, base, ours, theirs) {
+        return;
+    }
+    if output.ends_with("\r\n") {
+        output.truncate(output.len() - 2);
+    } else if output.ends_with('\n') {
+        output.truncate(output.len() - 1);
     }
 }
 

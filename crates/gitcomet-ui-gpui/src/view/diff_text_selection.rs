@@ -167,47 +167,6 @@ impl gitcomet_ui_kit::paint_hook::PaintHook for DiffTextSelectionTracker {
     }
 }
 
-/// Split: zero-size element that ends a conflict row-drag on mouse-up
-/// anywhere in the window (per-row handlers cover extend inside the columns).
-pub(super) struct ConflictRowSelectionTracker {
-    pub(super) view: Entity<DiffRenderer>,
-}
-
-impl gpui::IntoElement for ConflictRowSelectionTracker {
-    type Element = gitcomet_ui_kit::paint_hook::PaintHookElement<Self>;
-
-    fn into_element(self) -> Self::Element {
-        gitcomet_ui_kit::paint_hook::PaintHookElement(self)
-    }
-}
-
-impl gitcomet_ui_kit::paint_hook::PaintHook for ConflictRowSelectionTracker {
-    fn paint(&mut self, window: &mut Window, cx: &mut App) {
-        let selecting = self
-            .view
-            .read(cx)
-            .conflict_resolver
-            .row_selection
-            .is_some_and(|selection| selection.selecting);
-        if !selecting {
-            return;
-        }
-
-        let view_for_up = self.view.clone();
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
-            if phase != gpui::DispatchPhase::Bubble {
-                return;
-            }
-            if event.button != MouseButton::Left {
-                return;
-            }
-            view_for_up.update(cx, |this, cx| {
-                this.conflict_resolver_end_row_selection(cx);
-            });
-        });
-    }
-}
-
 pub(super) struct DiffTextSelectionOverlay {
     pub(super) view: Entity<DiffRenderer>,
     pub(super) visible_ix: usize,

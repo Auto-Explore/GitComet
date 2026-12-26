@@ -8,7 +8,9 @@
 //!
 //! [`AppLaunch::run_cli`] is the executable entry: before any GUI work a
 //! browser launch forwards to a running instance. From a terminal, release
-//! builds start a detached copy and wait for its first window.
+//! builds start a detached copy and wait for its first window. A merge goes
+//! to the merge window of its repository, or to that of all files that are in
+//! none. Release builds start these as a detached copy as well.
 //! [`AppLaunch::run`] and [`AppLaunch::run_with_args`] are library entries
 //! that never detach.
 
@@ -32,8 +34,14 @@ mod launch;
     all(test, feature = "ui-gpui-runtime")
 ))]
 mod linux_wayland_fallback;
+#[cfg(feature = "ui-gpui-runtime")]
+mod local_broker;
+#[cfg(feature = "ui-gpui-runtime")]
+mod loose_merges;
 #[cfg(any(target_os = "macos", all(test, unix)))]
 mod macos_launch_path;
+#[cfg(feature = "ui-gpui-runtime")]
+mod merge_window;
 mod mergetool_mode;
 #[cfg(all(unix, feature = "ui-gpui-runtime"))]
 mod process_launch;
@@ -215,6 +223,11 @@ impl AppLaunch {
             eprintln!("Could not raise the process file descriptor limit: {error}");
         }
 
+        #[cfg(feature = "ui-gpui-runtime")]
+        let (args, merge_window) = merge_window::MergeWindow::from_args(
+            args,
+            matches!(entry, LaunchEntry::Library) || merge_window::stays_in_process(),
+        );
         let parsed = {
             let _stage = gitcomet_core::startup_trace::span("parse_cli");
             cli::parse_launch(args.clone(), &about)
@@ -307,6 +320,8 @@ impl AppLaunch {
                     on_ready: on_ready.take(),
                     bundle: bundle_relaunch,
                     browser_probed,
+                    #[cfg(feature = "ui-gpui-runtime")]
+                    merge_window,
                     executable: matches!(entry, LaunchEntry::Executable),
                 },
             )

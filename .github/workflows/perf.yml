@@ -70,11 +70,8 @@ jobs:
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
     - name: Benchmark manual PR subset
       run: |
-        # Conflict and markdown hot paths (existing)
-        cargo bench -p gitcomet-ui-gpui --features benchmarks --bench performance -- conflict_three_way_scroll/style_window
-        cargo bench -p gitcomet-ui-gpui --features benchmarks --bench performance -- conflict_two_way_split_scroll/window_200
-        cargo bench -p gitcomet-ui-gpui --features benchmarks --bench performance -- conflict_search_query_update/window/200
-        cargo bench -p gitcomet-ui-gpui --features benchmarks --bench performance -- conflict_split_resize_step/window/200
+        # Merge tool and markdown hot paths
+        cargo bench -p gitcomet-ui-gpui --features benchmarks --bench performance -- merge_tool
         cargo bench -p gitcomet-ui-gpui --features benchmarks --bench performance -- markdown_preview_parse_build/single_document/medium
         cargo bench -p gitcomet-ui-gpui --features benchmarks --bench performance -- markdown_preview_parse_build/two_sided_diff/medium
         cargo bench -p gitcomet-ui-gpui --features benchmarks --bench performance -- markdown_preview_render_single/window_rows/200
@@ -104,9 +101,6 @@ jobs:
         cargo bench -p gitcomet-ui-gpui --features benchmarks --bench performance -- 'diff_refresh_rev_only_same_content'
         # Text input highlight streaming — dense streamed cursor is the main hot path
         cargo bench -p gitcomet-ui-gpui --features benchmarks --bench performance -- 'text_input_runs_streamed_highlight_dense/streamed_cursor'
-        cargo bench -p gitcomet-ui-gpui --features benchmarks --bench performance -- merge_open_bootstrap/large_streamed
-        # Conflict edit path — incremental resolved-output recompute should stay local, not fall back to full rebuilds
-        cargo bench -p gitcomet-ui-gpui --features benchmarks --bench performance -- 'resolved_output_recompute_incremental/incremental_recompute'
         # Git data layer (Phase 4)
         cargo bench -p gitcomet-ui-gpui --features benchmarks --bench performance -- 'git_ops/log_walk_100k_commits_shallow'
         # Search (Phase 4)
@@ -117,8 +111,6 @@ jobs:
         cargo bench -p gitcomet-ui-gpui --features benchmarks --bench performance -- 'keyboard/stage_unstage_toggle_rapid'
         # Staging (Phase 4) — batch stage is the most common staging path at scale
         cargo bench -p gitcomet-ui-gpui --features benchmarks --bench performance -- 'staging/stage_all_10k_files'
-        # Undo/redo (Phase 4) — deep conflict undo stack is the heaviest undo/redo path
-        cargo bench -p gitcomet-ui-gpui --features benchmarks --bench performance -- 'undo_redo/conflict_resolution_deep_stack'
         # Frame timing (Phase 4) — rapid commit selection is the most user-visible jank risk
         cargo bench -p gitcomet-ui-gpui --features benchmarks --bench performance -- 'frame_timing/rapid_commit_selection_changes'
         # Filesystem event (Phase 4) — single-file save is the most common fs event path

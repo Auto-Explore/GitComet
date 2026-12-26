@@ -685,17 +685,6 @@ pub(in crate::view) struct AnnotateResizeState {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ConflictVSplitResizeHandle {
-    Divider,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct ConflictVSplitResizeState {
-    pub(super) start_y: Pixels,
-    pub(super) start_height: Pixels,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum StatusSectionResizeHandle {
     ChangeTrackingAndStaged,
     UntrackedAndUnstaged,
@@ -706,30 +695,6 @@ pub(super) struct StatusSectionResizeState {
     pub(super) handle: StatusSectionResizeHandle,
     pub(super) start_y: Pixels,
     pub(super) start_height: Pixels,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ConflictHSplitResizeHandle {
-    First,
-    Second,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct ConflictHSplitResizeState {
-    pub(super) handle: ConflictHSplitResizeHandle,
-    pub(super) start_x: Pixels,
-    pub(super) start_ratios: [f32; 2],
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ConflictDiffSplitResizeHandle {
-    Divider,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct ConflictDiffSplitResizeState {
-    pub(super) start_x: Pixels,
-    pub(super) start_ratio: f32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -865,17 +830,6 @@ pub(super) struct DiffTextMotionTarget {
     pub(super) bounds: Bounds<Pixels>,
     pub(super) start: DiffTextPos,
     pub(super) end: DiffTextPos,
-}
-
-/// Where one merge-tool column row painted its text, and the line it shaped.
-///
-/// The conflict columns are their own canvases and register nothing in
-/// [`DiffTextHitbox`], so quick search's sideways reveal measures against this
-/// instead. `layout.text` is exactly what was painted, so offsets into it are
-/// the display offsets `x_for_index` wants.
-pub(super) struct ConflictTextHitbox {
-    pub(super) bounds: Bounds<Pixels>,
-    pub(super) layout: gpui::ShapedLine,
 }
 
 /// The wrapped layout a row painted, plus what it takes to read offsets back
@@ -1057,7 +1011,8 @@ pub struct GitCometView {
     /// closes. Shared by the command palette and the Reveal Commit dialog.
     pub(super) pre_palette_focus: Option<FocusHandle>,
     pub(super) focused_diff_pane: Option<FocusedDiffPane>,
-    pub(super) focused_mergetool_bootstrap: Option<FocusedMergetoolBootstrap>,
+    /// Only in the merge window.
+    pub(super) merge_files: Option<Entity<super::merge_files::MergeFiles>>,
     pub(super) pending_submodule: Option<super::repo_open::PendingSubmoduleNavigation>,
     pub(super) deferred_repo_bootstrap: Option<DeferredRepoBootstrap>,
     pub(super) startup_repo_runtime_adoption: Option<gitcomet_core::process::GitRuntimeState>,

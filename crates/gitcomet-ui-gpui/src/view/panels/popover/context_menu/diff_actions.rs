@@ -43,23 +43,37 @@ pub(in super::super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenu
     model
         .items
         .push(ContextMenuItem::Header("Diff engine".into()));
-    for engine in [
-        None,
-        Some(DiffEngine::LineByLine),
-        Some(DiffEngine::Difftastic),
-    ] {
+    model.items.extend(engine_entries(pane));
+    model
+}
+
+/// What can say how two texts differ, with a tick at the one in use.
+fn engine_entries(pane: &DiffRenderer) -> impl Iterator<Item = ContextMenuItem> {
+    let engines = DiffEngine::ALL.map(Some);
+    [None].into_iter().chain(engines).map(|engine| {
         let label = engine
             .map(|engine| engine.label().to_owned())
             .unwrap_or_else(|| format!("Use default ({})", pane.diff_engine_default.label()));
-        model.items.push(ContextMenuItem::Entry {
+        ContextMenuItem::Entry {
             label: label.into(),
             icon: (pane.diff_engine_override() == engine).then_some("icons/check.svg".into()),
             shortcut: None,
             disabled_reason: None,
             action: Box::new(ContextMenuAction::SetDiffEngineOverride { engine }),
-        });
-    }
-    model
+        }
+    })
+}
+
+/// The same choice for a merge, where it is only about the marks.
+pub(super) fn engine_submenu(pane: &DiffRenderer) -> ContextMenuItem {
+    let about = "Marks the changed words. Files are merged line by line.";
+    let about = ContextMenuItem::Description(about.into());
+    let items = [about].into_iter().chain(engine_entries(pane)).collect();
+    ContextMenuItem::submenu(
+        "Diff engine",
+        "icons/list_tree.svg",
+        ContextMenuModel::new(items),
+    )
 }
 
 fn mode_controls(pane: &DiffRenderer) -> Vec<ContextMenuItem> {
@@ -113,6 +127,52 @@ pub(super) fn marker_map_entry(enabled: bool) -> ContextMenuItem {
     }
 }
 
+/// How the diff view and the merge tool show a text: which changes count,
+/// whether its whitespace is to be seen, and what happens to long lines.
+pub(super) fn text_entries(
+    comparison: DiffComparison,
+    reveal_whitespace_chars: bool,
+    word_wrap: bool,
+) -> [ContextMenuItem; 4] {
+    let entry = |label: &'static str, is_on: bool, action| ContextMenuItem::Entry {
+        label: label.into(),
+        icon: is_on.then_some("icons/check.svg".into()),
+        shortcut: None,
+        disabled_reason: None,
+        action: Box::new(action),
+    };
+    [
+        entry(
+            "Show whitespace changes",
+            comparison.whitespace == DiffWhitespaceMode::Show,
+            ContextMenuAction::SetDiffWhitespaceMode {
+                mode: comparison.whitespace.toggled(),
+            },
+        ),
+        entry(
+            "Ignore case",
+            comparison.case == DiffCaseMode::Ignore,
+            ContextMenuAction::SetDiffCaseMode {
+                mode: comparison.case.toggled(),
+            },
+        ),
+        entry(
+            "Reveal whitespace characters",
+            reveal_whitespace_chars,
+            ContextMenuAction::SetDiffRevealWhitespaceChars {
+                enabled: !reveal_whitespace_chars,
+            },
+        ),
+        entry(
+            "Word wrap",
+            word_wrap,
+            ContextMenuAction::SetDiffWordWrap {
+                enabled: !word_wrap,
+            },
+        ),
+    ]
+}
+
 fn model_for_diff_actions(
     comparison: DiffComparison,
     reveal_whitespace_chars: bool,
@@ -121,47 +181,15 @@ fn model_for_diff_actions(
     show_marker_map: bool,
     italic_comments: bool,
 ) -> ContextMenuModel {
-    let show_whitespace = comparison.whitespace == DiffWhitespaceMode::Show;
-    let next_mode = comparison.whitespace.toggled();
-    let ignore_case = comparison.case == DiffCaseMode::Ignore;
-
+    let [whitespace_changes, ignored_case, whitespace_chars, wrapping] =
+        text_entries(comparison, reveal_whitespace_chars, word_wrap);
     ContextMenuModel::new(vec![
         ContextMenuItem::Header("Diff actions".into()),
         ContextMenuItem::Separator,
-        ContextMenuItem::Entry {
-            label: "Show whitespace changes".into(),
-            icon: show_whitespace.then_some("icons/check.svg".into()),
-            shortcut: None,
-            disabled_reason: None,
-            action: Box::new(ContextMenuAction::SetDiffWhitespaceMode { mode: next_mode }),
-        },
-        ContextMenuItem::Entry {
-            label: "Ignore case".into(),
-            icon: ignore_case.then_some("icons/check.svg".into()),
-            shortcut: None,
-            disabled_reason: None,
-            action: Box::new(ContextMenuAction::SetDiffCaseMode {
-                mode: comparison.case.toggled(),
-            }),
-        },
-        ContextMenuItem::Entry {
-            label: "Reveal whitespace characters".into(),
-            icon: reveal_whitespace_chars.then_some("icons/check.svg".into()),
-            shortcut: None,
-            disabled_reason: None,
-            action: Box::new(ContextMenuAction::SetDiffRevealWhitespaceChars {
-                enabled: !reveal_whitespace_chars,
-            }),
-        },
-        ContextMenuItem::Entry {
-            label: "Word wrap".into(),
-            icon: word_wrap.then_some("icons/check.svg".into()),
-            shortcut: None,
-            disabled_reason: None,
-            action: Box::new(ContextMenuAction::SetDiffWordWrap {
-                enabled: !word_wrap,
-            }),
-        },
+        whitespace_changes,
+        ignored_case,
+        whitespace_chars,
+        wrapping,
         ContextMenuItem::Entry {
             label: "Show line numbers".into(),
             icon: show_line_numbers.then_some("icons/check.svg".into()),

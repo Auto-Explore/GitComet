@@ -55,6 +55,8 @@ pub(super) fn bstr_to_arc_str(bytes: &[u8]) -> Arc<str> {
     }
 }
 
+pub use loose_merge::{LooseMergeBackend, LooseMergeFiles};
+
 mod annex;
 mod apply_change;
 pub(crate) mod bare;
@@ -80,6 +82,7 @@ mod large_files;
 mod lfs;
 mod line_stats;
 mod log;
+mod loose_merge;
 mod maintenance;
 mod mergetool;
 mod mergetool_builtin;
@@ -1668,6 +1671,12 @@ impl GitRepository for GixRepo {
         self.conflict_session_with_encoding_impl(path, encoding)
     }
 
+    fn checked_out_conflict_side(&self, path: &Path, bytes: &[u8]) -> Result<Vec<u8>> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.checked_out_conflict_side_impl(path, bytes)
+    }
+
     fn create_branch(&self, name: &str, target: &CommitId) -> Result<()> {
         let _operation = self.operation_lease()?;
         self.create_branch_impl(name, target)
@@ -2289,6 +2298,13 @@ impl GitRepository for GixRepo {
         self.require_working_tree()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Blame);
         self.blame_worktree_file_impl(path, area)
+    }
+
+    fn blame_conflict_side(&self, path: &Path, side: ConflictSide) -> Result<Vec<BlameLine>> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        let _scope = git_ops_trace::scope(GitOpTraceKind::Blame);
+        self.blame_conflict_side_impl(path, side)
     }
 
     fn resolve_file_path_at_commit(

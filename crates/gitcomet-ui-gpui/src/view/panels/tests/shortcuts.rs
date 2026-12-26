@@ -328,34 +328,6 @@ fn diff_search_active(
     cx.update(|_window, app| view.read(app).diff_renderer.read(app).diff_search_active)
 }
 
-fn conflict_navigation_anchor(
-    cx: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<super::super::GitCometView>,
-) -> Option<usize> {
-    cx.update(|_window, app| {
-        view.read(app)
-            .diff_renderer
-            .read(app)
-            .conflict_resolver
-            .nav_anchor
-            .map(|anchor| anchor.order_hint)
-    })
-}
-
-fn active_conflict_ix(
-    cx: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<super::super::GitCometView>,
-) -> usize {
-    cx.update(|_window, app| {
-        view.read(app)
-            .diff_renderer
-            .read(app)
-            .conflict_resolver
-            .active_conflict
-            .expect("test resolver should have an actionable displayed conflict")
-    })
-}
-
 fn open_change_tracking_settings_popover(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
@@ -382,7 +354,7 @@ fn bind_app_keys_for_test(cx: &mut gpui::VisualTestContext) {
     });
 }
 
-fn bind_app_keys_and_global_diff_fallback_for_test(cx: &mut gpui::VisualTestContext) {
+pub(super) fn bind_app_keys_and_global_diff_fallback_for_test(cx: &mut gpui::VisualTestContext) {
     cx.update(|_window, app| {
         app.clear_key_bindings();
         crate::app::bind_app_keys_for_test(app);
@@ -601,9 +573,9 @@ fn simple_conflict_repo(
     path: &std::path::Path,
 ) -> RepoState {
     let path = path.to_path_buf();
-    let base = "base one\nbase two\n";
-    let ours = "ours one\nours two\n";
-    let theirs = "theirs one\ntheirs two\n";
+    let base = "context before\nbase one\nmiddle context\nbase two\n";
+    let ours = "context before\nours one\nmiddle context\nours two\n";
+    let theirs = "context before\ntheirs one\nmiddle context\ntheirs two\n";
     let current = concat!(
         "context before\n",
         "<<<<<<< ours\n",
@@ -622,14 +594,17 @@ fn simple_conflict_repo(
     let mut repo = shortcut_fixture_repo(repo_id, workdir, commit_id);
     set_test_conflict_status(&mut repo, path.clone(), DiffArea::Unstaged);
     set_test_conflict_file(&mut repo, path.clone(), base, ours, theirs, current);
-    repo.conflict_state.conflict_session = Some(ConflictSession::from_merged_text(
-        path,
-        gitcomet_core::domain::FileConflictKind::BothModified,
-        ConflictPayload::Text(base.into()),
-        ConflictPayload::Text(ours.into()),
-        ConflictPayload::Text(theirs.into()),
-        current,
-    ));
+    repo.conflict_state.conflict_session = Some(
+        ConflictSession::from_stage_inputs_with_current(
+            path,
+            gitcomet_core::domain::FileConflictKind::BothModified,
+            ConflictPayload::Text(base.into()),
+            ConflictPayload::Text(ours.into()),
+            ConflictPayload::Text(theirs.into()),
+            Some(ConflictPayload::Text(current.into())),
+        )
+        .into(),
+    );
     repo.conflict_state.conflict_rev = 1;
     repo
 }

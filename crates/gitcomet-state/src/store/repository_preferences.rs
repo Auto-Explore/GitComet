@@ -4,7 +4,7 @@ use crate::model::{
     RepositoryKey, RepositoryPreferenceUpdate, RepositoryPreferencesSnapshot,
     SharedRepositoryPreferences,
 };
-use gitcomet_core::services::GitRepository;
+use gitcomet_core::services::{GitBackend, GitRepository};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -65,6 +65,19 @@ impl PreferenceHub {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         Arc::clone(hubs.entry(path.clone()).or_insert_with(|| Self::new(path)))
+    }
+
+    /// The hub that `saved` gives, or one that saves nothing for a backend
+    /// whose repositories are not to be remembered.
+    pub(super) fn for_backend(
+        backend: &dyn GitBackend,
+        saved: impl FnOnce() -> Arc<Self>,
+    ) -> Arc<Self> {
+        if backend.remembers_repositories() {
+            saved()
+        } else {
+            Self::new(None)
+        }
     }
 
     pub(super) fn subscribe(&self, id: u64, subscriber: Subscriber) {

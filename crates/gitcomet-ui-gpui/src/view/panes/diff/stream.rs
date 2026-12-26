@@ -1377,8 +1377,7 @@ impl DiffStreamView {
         let init = DiffRendererInit {
             theme: self.theme,
             view_mode: self.view_mode,
-            focused_mergetool_labels: None,
-            focused_mergetool_exit_code: None,
+            merge_files: None,
         };
         // The list's own width: its box already leaves the scrollbar's gutter.
         let width = self.scroll.handle().bounds().size.width;

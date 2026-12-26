@@ -290,7 +290,7 @@ impl CommandOutput {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ConflictSide {
     Ours,
     Theirs,
@@ -1566,6 +1566,14 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// The whole of a conflicted file's side as it belongs in the worktree.
+    /// `bytes` are the side's as [`Self::conflict_session`] read them.
+    fn checked_out_conflict_side(&self, _path: &Path, _bytes: &[u8]) -> Result<Vec<u8>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "checking out a conflict side is not implemented for this backend",
+        )))
+    }
+
     /// Build a backend-native conflict session for a conflicted path.
     ///
     /// Backends that support conflict stages and conflict-kind detection should
@@ -2331,6 +2339,15 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// Blame the text that `side` brings to the conflict of `path`. A text that
+    /// was never committed, such as that of a patch, has "Not Committed Yet"
+    /// entries for the lines that `HEAD` does not have.
+    fn blame_conflict_side(&self, _path: &Path, _side: ConflictSide) -> Result<Vec<BlameLine>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "git blame of a conflict is not implemented for this backend",
+        )))
+    }
+
     fn checkout_conflict_side(&self, _path: &Path, _side: ConflictSide) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "conflict resolution is not implemented for this backend",
@@ -3054,6 +3071,12 @@ pub trait GitBackend: Send + Sync {
         )))
     }
 
+    /// Whether what this backend opens belongs in the saved session and the
+    /// recent repositories.
+    fn remembers_repositories(&self) -> bool {
+        true
+    }
+
     /// Releases the object stores of every repository this backend opened on
     /// `common_dir`, in every window, so git can delete the packs they map.
     fn release_object_stores(&self, _common_dir: &Path) {}
@@ -3127,6 +3150,10 @@ impl ConfiguredBackend {
 }
 
 impl GitBackend for ConfiguredBackend {
+    fn remembers_repositories(&self) -> bool {
+        self.inner.remembers_repositories()
+    }
+
     fn repository_location(&self, workdir: &Path) -> Result<RepositoryLocation> {
         self.inner.repository_location(workdir)
     }

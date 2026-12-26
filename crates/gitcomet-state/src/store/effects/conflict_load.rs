@@ -6,6 +6,7 @@ use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession, ConflictStageParts};
 use gitcomet_core::domain::{DiffArea, DiffTarget};
 use gitcomet_core::error::ErrorKind;
+use gitcomet_core::merge::MergePlan;
 use gitcomet_core::mergetool_trace::{
     self, MergetoolTraceEvent, MergetoolTraceSideStats, MergetoolTraceStage,
 };
@@ -106,7 +107,11 @@ pub(super) fn schedule_load_conflict_file(
             .with_theirs(trace_payload_stats(
                 session_ref.map(|session| &session.theirs),
             ))
-            .with_conflict_block_count(session_ref.map(|session| session.regions.len()))
+            .with_conflict_block_count(
+                session_ref
+                    .and_then(|session| session.merge_plan.as_ref())
+                    .map(MergePlan::unresolved_count),
+            )
         });
 
         let stages_started = Instant::now();
@@ -180,7 +185,7 @@ pub(super) fn schedule_load_conflict_file(
                 repo_id,
                 path,
                 result: Box::new(result),
-                conflict_session: conflict_session.map(Box::new),
+                conflict_session: conflict_session.map(Arc::new),
             }),
         );
     });

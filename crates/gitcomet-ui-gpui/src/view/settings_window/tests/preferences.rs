@@ -2290,6 +2290,8 @@ fn history_branch_names_options_update_every_main_window(cx: &mut gpui::TestAppC
 fn repository_wrap_survives_a_stale_settings_window_and_a_merge_menu_change(
     cx: &mut gpui::TestAppContext,
 ) {
+    use crate::view::preferences::patch::MergeSetting;
+
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (main, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| open_settings_window(app));
@@ -2310,9 +2312,9 @@ fn repository_wrap_survives_a_stale_settings_window_and_a_merge_menu_change(
             root.set_diff_word_wrap(wrap, cx);
             root.set_diff_word_wrap(wrap, cx);
             renderer.update(cx, |renderer, cx| {
-                let advance = !renderer.mergetool_auto_advance;
-                renderer.set_mergetool_auto_advance_and_persist(advance, cx);
-                renderer.set_mergetool_auto_advance_and_persist(advance, cx);
+                let advance = !renderer.merge_tool.auto_advance;
+                renderer.change_merge_setting(MergeSetting::AutoAdvance(advance), cx);
+                renderer.change_merge_setting(MergeSetting::AutoAdvance(advance), cx);
                 advance
             })
         });

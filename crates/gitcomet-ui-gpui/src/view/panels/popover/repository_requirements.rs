@@ -124,15 +124,15 @@ impl PopoverKind {
             | Self::TerminalMenu { .. }
             | Self::DiffMenu
             | Self::MergetoolSettingsMenu
+            | Self::MergeHeaderMenu(_)
             | Self::DiffHunkMenu { .. }
             | Self::WebLinkMenu { .. }
             | Self::LocalFileLinkMenu { .. }
             | Self::CommitShaLinkMenu { .. }
             | Self::DiffStructuralMenu { .. }
             | Self::DiffEditorMenu { .. }
-            | Self::ConflictResolverInputRowMenu { .. }
-            | Self::ConflictResolverChunkMenu { .. }
-            | Self::ConflictResolverOutputMenu { .. }
+            | Self::MergeMenu { .. }
+            | Self::MergeConflicts
             | Self::CommitMenu { .. }
             | Self::StatusFileMenu { .. }
             | Self::StatusConflictMenu { .. }
@@ -315,14 +315,7 @@ impl PopoverHost {
             | ContextMenuAction::UseCommitMessage { .. }
             | ContextMenuAction::SetInteractiveRebaseAction { .. }
             | ContextMenuAction::SetInteractiveRebaseAutosquashMode { .. }
-            | ContextMenuAction::ConflictResolverPick { .. }
-            | ContextMenuAction::ConflictResolverUnresolve { .. }
-            | ContextMenuAction::ConflictResolverSplitSelection
-            | ContextMenuAction::ConflictResolverAlignManually
-            | ContextMenuAction::ConflictResolverClearManualAlignments
-            | ContextMenuAction::ConflictResolverJoinRegions { .. }
-            | ContextMenuAction::ConflictResolverOutputCut { .. }
-            | ContextMenuAction::ConflictResolverOutputPaste => self.active_repo_id(),
+            | ContextMenuAction::Merge(_) => self.active_repo_id(),
             ContextMenuAction::PreviewDisableBareMode { .. }
             | ContextMenuAction::NavigateTo { .. }
             | ContextMenuAction::Hosted(_)
@@ -405,11 +398,6 @@ impl PopoverHost {
             | ContextMenuAction::PushWithTags { .. }
             | ContextMenuAction::Push { .. }
             | ContextMenuAction::OpenFileHistory { .. }
-            | ContextMenuAction::SetMergetoolAutoAdvance { .. }
-            | ContextMenuAction::ToggleMergetoolCollapseUnchanged
-            | ContextMenuAction::SetMergetoolOutputScrollSync { .. }
-            | ContextMenuAction::SetMergetoolShowLineNumbers { .. }
-            | ContextMenuAction::SetMergetoolThreeWayView { .. }
             | ContextMenuAction::CopyText { .. }
             | ContextMenuAction::CopyCommitSha { .. }
             | ContextMenuAction::LoadRemoteMarkdownImage { .. }

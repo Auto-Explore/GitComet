@@ -616,13 +616,13 @@ fn load_conflict_file_effect_reuses_conflict_session_payloads_without_stage_fetc
         spec: RepoSpec {
             workdir: base.clone(),
         },
-        session: ConflictSession::from_merged_text(
+        session: ConflictSession::from_stage_inputs_with_current(
             rel.clone(),
             FileConflictKind::BothModified,
             ConflictPayload::Text(base_text.to_string().into()),
             ConflictPayload::Text(ours_text.to_string().into()),
             ConflictPayload::Text(theirs_text.to_string().into()),
-            current_text,
+            Some(ConflictPayload::Text(current_text.into())),
         ),
         stage_calls: stage_calls.clone(),
     });
@@ -781,13 +781,13 @@ fn load_conflict_file_effect_preserves_binary_payloads_when_reusing_session() {
         spec: RepoSpec {
             workdir: base.clone(),
         },
-        session: ConflictSession::new_with_current(
+        session: ConflictSession::from_stage_inputs_with_current(
             rel.clone(),
             FileConflictKind::BothModified,
             ConflictPayload::Binary(base_payload.clone()),
             ConflictPayload::Binary(ours_payload.clone()),
             ConflictPayload::Binary(theirs_payload.clone()),
-            ConflictPayload::Binary(current_bytes.clone().into()),
+            Some(ConflictPayload::Binary(current_bytes.clone().into())),
         ),
         stage_calls: stage_calls.clone(),
     });
@@ -954,13 +954,13 @@ fn load_conflict_file_effect_reuses_absent_current_payload_without_rereading_wor
         spec: RepoSpec {
             workdir: base.clone(),
         },
-        session: ConflictSession::new_with_current(
+        session: ConflictSession::from_stage_inputs_with_current(
             rel.clone(),
             FileConflictKind::BothDeleted,
             ConflictPayload::Text(base_text.into()),
             ConflictPayload::Absent,
             ConflictPayload::Absent,
-            ConflictPayload::Absent,
+            Some(ConflictPayload::Absent),
         ),
         stage_calls: stage_calls.clone(),
     });
@@ -1154,13 +1154,13 @@ fn load_conflict_file_effect_records_trace_stages_and_sizes() {
             ours: Some(ours_text.to_string().into()),
             theirs: Some(theirs_text.to_string().into()),
         },
-        session: ConflictSession::from_merged_text(
+        session: ConflictSession::from_stage_inputs_with_current(
             rel.clone(),
             FileConflictKind::BothModified,
             ConflictPayload::Text(base_text.to_string().into()),
             ConflictPayload::Text(ours_text.to_string().into()),
             ConflictPayload::Text(theirs_text.to_string().into()),
-            &current_text,
+            Some(ConflictPayload::Text(current_text.as_str().into())),
         ),
     });
 
@@ -1203,7 +1203,8 @@ fn load_conflict_file_effect_records_trace_stages_and_sizes() {
                     conflict_session,
                 })) if rid == repo_id && path == rel => {
                     let session = conflict_session.expect("trace test should receive a session");
-                    assert_eq!(session.regions.len(), 1);
+                    let plan = session.merge_plan.as_ref().expect("the plan of the stages");
+                    assert_eq!(plan.unresolved_count(), 1);
                     break result.unwrap().unwrap();
                 }
                 Ok(_) => {}
@@ -1241,7 +1242,7 @@ fn load_conflict_file_effect_records_trace_stages_and_sizes() {
     assert_eq!(
         session_event.conflict_block_count,
         Some(1),
-        "session trace should report the parsed conflict block count"
+        "session trace should report how many conflicts the plan leaves"
     );
 
     let stages_event = path_events

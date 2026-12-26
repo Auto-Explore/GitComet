@@ -26,6 +26,13 @@ pub(crate) fn history_graph_heads_from_branches<'a>(
         .collect()
 }
 
+/// The text of one line without its line break; nothing past the last line.
+pub(crate) fn line_text<'a>(text: &'a str, line_starts: &[usize], line_ix: usize) -> &'a str {
+    gitcomet_core::text_utils::line_byte_range(line_starts, text.len(), line_ix)
+        .and_then(|range| text.get(range))
+        .unwrap_or("")
+}
+
 pub(in crate::view) fn prepare_bench_diff_syntax_document(
     language: DiffSyntaxLanguage,
     budget: DiffSyntaxBudget,

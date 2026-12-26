@@ -1,6 +1,7 @@
 pub(in crate::view) mod patch;
 
 use super::branch_sidebar::worktree_sort::WorktreeSort;
+use super::panes::diff::merge::{Borders, MergeLayout};
 use super::*;
 use gitcomet_core::domain::HistoryMode;
 use gitcomet_state::model::GitLogTagFetchMode;
@@ -259,23 +260,54 @@ impl Default for SecurityPreferences {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// What the merge tool remembers about how it is shown.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct MergeToolPreferences {
+    /// Go on to the next open conflict once one is decided.
     pub(super) auto_advance: bool,
-    pub(super) collapse_unchanged: bool,
-    pub(super) output_scroll_sync: bool,
+    /// Show line numbers beside every text.
     pub(super) show_line_numbers: bool,
-    pub(super) view_three_way: bool,
+    /// Show the base in a pane of its own.
+    pub(super) show_base: bool,
+    /// How to arrange the texts. `None` does what fits the window.
+    pub(super) layout: Option<MergeLayout>,
+    /// Hide the lines that no side changed.
+    pub(super) collapse_unchanged: bool,
+    /// Where the borders between the texts are.
+    pub(super) borders: Borders,
 }
 
 impl Default for MergeToolPreferences {
     fn default() -> Self {
         Self {
             auto_advance: true,
-            collapse_unchanged: false,
-            output_scroll_sync: true,
             show_line_numbers: true,
-            view_three_way: true,
+            show_base: false,
+            layout: None,
+            collapse_unchanged: false,
+            borders: Borders::default(),
+        }
+    }
+}
+
+impl MergeToolPreferences {
+    fn from_ui_session(session: &session::UiSession) -> Self {
+        let defaults = Self::default();
+        let layout = session.mergetool_layout.as_deref();
+        let borders = session.mergetool_borders.as_ref();
+        Self {
+            auto_advance: session
+                .mergetool_auto_advance
+                .unwrap_or(defaults.auto_advance),
+            show_line_numbers: session
+                .mergetool_show_line_numbers
+                .unwrap_or(defaults.show_line_numbers),
+            show_base: session.mergetool_show_base.unwrap_or(defaults.show_base),
+            layout: layout.and_then(MergeLayout::from_key),
+            collapse_unchanged: session
+                .mergetool_collapse_unchanged
+                .unwrap_or(defaults.collapse_unchanged),
+            borders: borders.map(Borders::remembered).unwrap_or_default(),
         }
     }
 }
@@ -612,13 +644,7 @@ impl UiPreferences {
                     .unwrap_or_default(),
                 check_for_updates_on_startup: session.check_for_updates_on_startup.unwrap_or(true),
             },
-            merge_tool: MergeToolPreferences {
-                auto_advance: session.mergetool_auto_advance.unwrap_or(true),
-                collapse_unchanged: session.mergetool_collapse_unchanged.unwrap_or(false),
-                output_scroll_sync: session.mergetool_output_scroll_sync.unwrap_or(true),
-                show_line_numbers: session.mergetool_show_line_numbers.unwrap_or(true),
-                view_three_way: session.mergetool_view_three_way.unwrap_or(true),
-            },
+            merge_tool: MergeToolPreferences::from_ui_session(session),
             history: HistoryPreferences {
                 branch_names: session
                     .history_branch_names
@@ -716,6 +742,33 @@ mod tests {
     }
 
     #[test]
+    fn the_merge_tool_is_shown_as_people_left_it() {
+        let of = |session| UiPreferences::from_session(&session).merge_tool;
+        assert_eq!(of(Default::default()), MergeToolPreferences::default());
+
+        let borders = std::collections::BTreeMap::from([("texts".into(), vec![3_000, 9_000])]);
+        let left = MergeToolPreferences {
+            auto_advance: false,
+            show_line_numbers: false,
+            show_base: true,
+            layout: Some(MergeLayout::Stacked),
+            collapse_unchanged: true,
+            borders: Borders::remembered(&borders),
+        };
+        assert_ne!(left.borders, Borders::default());
+        let session = session::UiSession {
+            mergetool_auto_advance: Some(false),
+            mergetool_show_line_numbers: Some(false),
+            mergetool_show_base: Some(true),
+            mergetool_layout: Some("stacked".into()),
+            mergetool_collapse_unchanged: Some(true),
+            mergetool_borders: Some(borders),
+            ..Default::default()
+        };
+        assert_eq!(of(session), left);
+    }
+
+    #[test]
     fn history_branch_names_restores_modes_and_defaults_unknown_values() {
         for (raw, expected) in [
             (None, HistoryBranchNamesMode::SeparateColumn),
@@ -731,6 +784,19 @@ mod tests {
                 ..Default::default()
             });
             assert_eq!(preferences.history.branch_names, expected);
+        }
+    }
+
+    #[test]
+    fn an_unknown_layout_of_the_merge_tool_fits_the_window() {
+        let layouts = MergeLayout::ALL.map(|layout| (Some(layout.key()), Some(layout)));
+        let others = [None, Some("fit"), Some("future_layout")].map(|raw| (raw, None));
+        for (raw, expected) in layouts.into_iter().chain(others) {
+            let preferences = UiPreferences::from_session(&session::UiSession {
+                mergetool_layout: raw.map(str::to_owned),
+                ..Default::default()
+            });
+            assert_eq!(preferences.merge_tool.layout, expected);
         }
     }
 
@@ -771,7 +837,7 @@ mod tests {
             preferences.history.files_follow_selected_commit,
             gitcomet_state::model::FileBrowserSettings::default().follow_selected_commit
         );
-        assert!(preferences.merge_tool.view_three_way);
+        assert!(preferences.merge_tool.auto_advance);
         assert!(preferences.remotes.prune_deleted_remote_branches_on_fetch);
         assert!(!preferences.remotes.auto_fetch.enabled);
         assert_eq!(preferences.remotes.auto_fetch.interval.minutes(), 30);

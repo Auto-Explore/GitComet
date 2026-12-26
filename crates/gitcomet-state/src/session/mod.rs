@@ -81,10 +81,13 @@ macro_rules! settings_struct {
             pub commit_summary_warning: Option<usize>,
             pub commit_line_limit: Option<usize>,
             pub mergetool_auto_advance: Option<bool>,
+            /// Where somebody moved the borders between the texts of a merge
+            /// to, by the names of the splits.
+            pub mergetool_borders: Option<BTreeMap<String, Vec<u16>>>,
             pub mergetool_collapse_unchanged: Option<bool>,
-            pub mergetool_output_scroll_sync: Option<bool>,
             pub mergetool_show_line_numbers: Option<bool>,
-            pub mergetool_view_three_way: Option<bool>,
+            pub mergetool_show_base: Option<bool>,
+            pub mergetool_layout: Option<String>,
             pub change_tracking_height: Option<u32>,
             pub untracked_height: Option<u32>,
             pub history_branch_names: Option<String>,
@@ -355,13 +358,15 @@ pub(crate) struct UiSessionFile {
     #[serde(default, deserialize_with = "lenient")]
     mergetool_auto_advance: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
-    mergetool_collapse_unchanged: Option<bool>,
+    mergetool_borders: Option<BTreeMap<String, Vec<u16>>>,
     #[serde(default, deserialize_with = "lenient")]
-    mergetool_output_scroll_sync: Option<bool>,
+    mergetool_collapse_unchanged: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     mergetool_show_line_numbers: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
-    mergetool_view_three_way: Option<bool>,
+    mergetool_show_base: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    mergetool_layout: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     change_tracking_height: Option<u32>,
     #[serde(default, deserialize_with = "lenient")]
@@ -675,10 +680,11 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         commit_summary_warning: file.commit_summary_warning,
         commit_line_limit: file.commit_line_limit,
         mergetool_auto_advance: file.mergetool_auto_advance,
+        mergetool_borders: file.mergetool_borders,
         mergetool_collapse_unchanged: file.mergetool_collapse_unchanged,
-        mergetool_output_scroll_sync: file.mergetool_output_scroll_sync,
         mergetool_show_line_numbers: file.mergetool_show_line_numbers,
-        mergetool_view_three_way: file.mergetool_view_three_way,
+        mergetool_show_base: file.mergetool_show_base,
+        mergetool_layout: file.mergetool_layout,
         change_tracking_height: layout
             .change_tracking_height
             .or(file.change_tracking_height),
@@ -967,7 +973,9 @@ mod workspaces;
 pub use documents::*;
 pub use history_mode::*;
 pub(crate) use locations::default_session_file_path;
-pub use locations::{browser_instance_file_path, journal_storage_dir, user_themes_dir};
+pub use locations::{
+    browser_instance_file_path, journal_storage_dir, merge_window_file_path, user_themes_dir,
+};
 pub use maintenance::{
     MAINTENANCE_CHECK_INTERVAL_SECONDS, MAINTENANCE_SNOOZE_SECONDS, claim_repo_maintenance_check,
     claim_repo_maintenance_check_to_path, persist_repo_maintenance_snooze,

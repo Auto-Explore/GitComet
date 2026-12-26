@@ -137,18 +137,17 @@ fn edit_spans_stay_compact() {
 #[derive(Default)]
 struct Merge {
     edits: Vec<EditSpan>,
-    merge: MergeIndex,
+    conflicts: Vec<usize>,
 }
 
 impl Merge {
-    fn push(&mut self, row: usize, kind: MergeMarkerKind) {
-        let marker = MergeMarker {
-            visible: row..row + 1,
-            kind,
-            target: MergeMarkerTarget::Navigation(self.edits.len()),
-        };
-        self.merge
-            .push(&mut self.edits, EditSpan::merge(marker, px(20.)));
+    fn push(&mut self, lines: Range<usize>, tone: Tone) {
+        let index = self.edits.len();
+        let lines = px(20. * lines.start as f32)..px(20. * lines.end as f32);
+        if tone == Tone::Conflict {
+            self.conflicts.push(index);
+        }
+        self.edits.push(EditSpan::merge(index, lines, tone));
     }
 }
 
@@ -170,7 +169,7 @@ impl MapView for Merge {
             boundary: None,
             block: None,
             edits: &self.edits,
-            merge: Some(&self.merge),
+            conflicts: &self.conflicts,
         }
     }
     fn map_jump(&mut self, _: usize, _: EditSpan, _: &mut Context<Self>) {
@@ -182,19 +181,19 @@ impl MapView for Merge {
 }
 
 #[test]
-fn edge_dots_prefer_the_closest_unresolved_conflict_in_each_direction() {
-    use MergeMarkerKind::*;
+fn edge_dots_prefer_the_closest_undecided_conflict_in_each_direction() {
+    use Tone::*;
     let rows = [
-        (0, Unresolved),
-        (30, Unresolved),
-        (31, Local),
-        (150, Remote),
-        (151, Unresolved),
-        (200, Unresolved),
+        (0, Conflict),
+        (30, Conflict),
+        (31, Added),
+        (150, Modified),
+        (151, Conflict),
+        (200, Conflict),
     ];
     let mut view = Merge::default();
-    for (row, kind) in rows {
-        view.push(row, kind);
+    for (row, tone) in rows {
+        view.push(row..row + 1, tone);
     }
     let bounds = Bounds::new(point(px(0.), px(0.)), gpui::size(px(20.), px(224.)));
     let map = Projection::new(bounds, px(0.)..px(4400.), None, px(1800.), px(200.), None).unwrap();
@@ -206,68 +205,32 @@ fn edge_dots_prefer_the_closest_unresolved_conflict_in_each_direction() {
         }
     };
     verify(&view, 1, 4);
-    view.merge.clear();
-    for edit in &mut view.edits {
-        if let EditTarget::Navigation(index, Unresolved) = edit.target {
-            edit.target = EditTarget::Navigation(index, Resolved);
-        }
-    }
+    view.conflicts.clear();
     verify(&view, 2, 3);
 }
 
 #[test]
-fn shared_ticks_paint_and_hit_the_highest_priority_target_even_when_rows_coincide() {
-    use MergeMarkerKind::*;
+fn a_conflict_shows_and_is_hit_among_the_changes_at_its_height() {
+    use Tone::*;
     let mut view = Merge::default();
-    for kind in [Remote, Unresolved, Resolved, Local] {
-        view.push(10, kind);
+    // Lines that are gone take no room, so several changes can be in one place.
+    for (lines, tone) in [
+        (9..10, Added),
+        (10..10, Removed),
+        (10..10, Conflict),
+        (10..11, Modified),
+    ] {
+        view.push(lines, tone);
     }
     let bounds = Bounds::new(point(px(0.), px(0.)), gpui::size(px(20.), px(224.)));
     let map = Projection::new(bounds, px(0.)..px(4400.), None, px(0.), px(200.), None).unwrap();
     let guide = Guide::new(&view, map, px(0.), px(4400.));
     let mut ticks = Vec::new();
     guide.ticks(|y, mark| ticks.push((y, mark)));
-    assert_eq!(ticks.len(), 1);
-    assert_eq!(ticks[0].1, Tick::Merge(Unresolved));
+    let (y, mark) = *ticks.last().unwrap();
+    assert_eq!(mark, Tick::Merge(Conflict));
     assert_eq!(
-        guide.hit(point(px(10.), ticks[0].0)),
-        guide.target(0, 1, view.edits[1])
+        guide.hit(point(px(10.), y)),
+        guide.target(0, 2, view.edits[2])
     );
-}
-
-#[test]
-fn a_long_fold_is_one_paint_and_hit_candidate_and_retains_directional_targets() {
-    use MergeMarkerKind::*;
-    let mut view = Merge::default();
-    view.push(0, Local);
-    for _ in 0..10_000 {
-        view.push(100, Local);
-        view.push(100, Remote);
-    }
-    view.push(120, Resolved);
-    view.push(120, Unresolved);
-    view.push(120, Unresolved);
-    view.push(120, Remote);
-    view.push(160, Local);
-    let section = view.map_section(0);
-    let mut visible = section.visible(px(2_000.), px(2_400.));
-    assert_eq!(visible.next(), Some((1, view.edits[1], Tick::Merge(Both))));
-    assert!(visible.next().is_none());
-    let mut clipped = section.visible(px(2_020.), px(4_000.));
-    assert_eq!(
-        clipped.next(),
-        Some((20_002, view.edits[20_002], Tick::Merge(Unresolved)))
-    );
-    assert_eq!(
-        clipped.next(),
-        Some((20_005, view.edits[20_005], Tick::Merge(Local)))
-    );
-    assert!(clipped.next().is_none());
-    let bounds = Bounds::new(point(px(0.), px(0.)), gpui::size(px(20.), px(224.)));
-    for (top, below, index) in [(0., true, 20_002), (4_000., false, 20_003)] {
-        let map =
-            Projection::new(bounds, px(0.)..px(4400.), None, px(top), px(200.), None).unwrap();
-        let guide = Guide::new(&view, map, px(top), px(4400.));
-        assert_eq!(guide.edge_edit(below), Some((index, view.edits[index])));
-    }
 }

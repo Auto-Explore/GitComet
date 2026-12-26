@@ -146,7 +146,7 @@ fn assert_rope_agrees_with_array(control: &str, model: &TextModel, edit_at: usiz
     for &start in array {
         offsets.extend([start.saturating_sub(1), start, start + 1]);
     }
-    let unshaped = PlainLineLayouts::new(line_count, 0, 0);
+    let unshaped = PlainLineLayouts::new(line_count, 0);
     for offset in offsets {
         assert_eq!(
             rope.lines_starting_through(offset),
@@ -170,7 +170,7 @@ fn assert_rope_agrees_with_array(control: &str, model: &TextModel, edit_at: usiz
         starts: array,
     };
     let flat = LineTextSource::whole(control, &rope);
-    let window = LineTextSource::window(&snapshot, 0..line_count, None);
+    let window = LineTextSource::window(&snapshot, 0..line_count);
     for line_ix in 0..line_count + 1 {
         let expected = line_text_for_index(control, array, line_ix);
         assert_eq!(whole.line_text(line_ix), expected);

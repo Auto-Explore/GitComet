@@ -4,12 +4,14 @@ use gitcomet_core::services::Result;
 #[derive(Clone, Copy)]
 pub(crate) enum RootRef {
     CherryPick,
+    Rebase,
     Revert,
 }
 impl RootRef {
     fn name(self) -> &'static str {
         match self {
             Self::CherryPick => "CHERRY_PICK_HEAD",
+            Self::Rebase => "REBASE_HEAD",
             Self::Revert => "REVERT_HEAD",
         }
     }

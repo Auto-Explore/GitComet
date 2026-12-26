@@ -15,20 +15,27 @@ fn mergetool(
     }));
     let config = GitCometViewConfig {
         view_mode: GitCometViewMode::FocusedMergetool,
-        focused_mergetool: Some(FocusedMergetoolViewConfig {
+        focused_mergetool: Some(crate::FocusedMergetoolConfig {
             repo_path: PathBuf::from("/tmp/focused-mergetool-host-repo"),
             conflicted_file_path: PathBuf::from("conflicted.txt"),
-            labels: FocusedMergetoolLabels {
-                local: "LOCAL".to_string(),
-                remote: "REMOTE".to_string(),
-                base: "BASE".to_string(),
-            },
+            label_local: "LOCAL".to_string(),
+            label_remote: "REMOTE".to_string(),
+            label_base: "BASE".to_string(),
+            loose_sides: None,
         }),
-        focused_mergetool_exit_code: Some(exit_code),
         ..GitCometViewConfig::default()
     };
     let (view, cx) = cx.add_window_view(|window, cx| {
         GitCometView::new_with_config(store, events, config, window, cx)
+    });
+    cx.update(|_, app| {
+        let files = view.read(app).merge_files().unwrap();
+        let config = files.read(app).open_config().unwrap().clone();
+        let request = crate::MergeRequest {
+            file: config,
+            caller: Box::new(crate::view::merge_files::test_support::ExitCode(exit_code)),
+        };
+        files.update(app, |files, cx| files.add(request, cx));
     });
     test_support::drain_store_worker(&view, cx);
     (view, cx)
@@ -699,13 +706,24 @@ fn cancelling_the_focused_mergetool_runs_the_close_guards(cx: &mut gpui::TestApp
     cx.run_until_parked();
     test_support::redraw(cx);
     assert!(cx.debug_bounds("close_guard_reasons").is_some());
-    assert_eq!(exit_code.load(Ordering::SeqCst), 1, "cancelled");
+    let closing = cx.update(|_, app| {
+        let files = view.read(app).merge_files().unwrap();
+        files.read(app).closing_code()
+    });
+    assert_eq!(closing, Some(1), "cancelled");
+    assert_eq!(
+        exit_code.load(Ordering::SeqCst),
+        -7,
+        "Git waits while the window is open"
+    );
     cx.update(|_, app| assert!(host.is_open(app), "the guard holds the window"));
 
     click_debug_selector(cx, "close_guard_confirm");
     cx.run_until_parked();
     cx.cx
         .update(|app| assert!(!host.is_open(app), "confirming closes it"));
+    drop((view, diff_renderer));
+    cx.cx.update(|_| {});
     assert_eq!(exit_code.load(Ordering::SeqCst), 1);
 }
 

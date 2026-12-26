@@ -12,7 +12,7 @@ Source of truth:
 - `crates/gitcomet-ui-gpui/src/view/panes/history/find.rs`
 - `crates/gitcomet-ui-gpui/src/view/rows/history/mod.rs`
 - `crates/gitcomet-ui-gpui/src/view/panes/file_history.rs`
-- `crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/`
+- `crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view/keys.rs`
 
 Notes:
 - `Cmd` and `Option` are the macOS names. `Ctrl` and `Alt` are the Windows/Linux equivalents.
@@ -114,7 +114,7 @@ Tab and Shift-Tab move focus as they do in a web browser, on every platform.
 - Tab moves between fields without inserting a tab character. In the [commit composer](#commit-composer), it visits Summary and Description before leaving the editor.
 - Selectable read-only text, such as commit details, is passed over. A file shown read-only in an editor is still reached, so its text can be selected.
 - While a dialog or popover is open, Tab from outside it (for example after switching back to the window) moves into it.
-- These keep Tab for themselves: the embedded terminal (the shell completes with it); the diff file editor, the Documents editor and the conflict resolver's output, which type a tab character; pickers, the command palette and the Home search, where it selects the next result; and menus, where it moves the selection. In the editors Shift-Tab still moves to the previous field, and so does Tab while the file cannot be edited.
+- These keep Tab for themselves: the embedded terminal (the shell completes with it); the diff file editor, the Documents editor and the Result of a merge, which type a tab character; pickers, the command palette and the Home search, where it selects the next result; and menus, where it moves the selection. In the editors Shift-Tab still moves to the previous field, and so does Tab while the file cannot be edited.
 
 ## Text input shortcuts
 
@@ -392,7 +392,7 @@ diff, including when you return from editing. GitComet keeps your current
 view settings and finds the closest visible line if the old one is folded.
 Opening a file afresh uses its usual starting position.
 
-These shortcuts apply in the main diff panel, including conflict resolution views where noted.
+These shortcuts apply in the main diff panel. A file with conflicts has [more of them](#merge-tool-shortcuts).
 
 | Action | macOS | Windows / Linux | Scope / notes |
 | --- | --- | --- | --- |
@@ -404,37 +404,28 @@ These shortcuts apply in the main diff panel, including conflict resolution view
 | Return to the file list | `Escape` | `Escape` | With diff focus, returns to the matching row and keeps its preview open. If no row matches, closes the preview and focuses the graph. Closes search, an editor, or an inline submodule first. Standalone diff windows retain their close behavior. |
 | Previous file | `Option-Up`, `F1` | `Alt-Up`, `F1` | Option/Alt-Up from the focused diff lands at the previous file’s last change. When the open file has left the list (its last change was staged or discarded), opens the list's first file. |
 | Next file | `Option-Down`, `F4` | `Alt-Down`, `F4` | Option/Alt-Down from the focused diff lands at the next file’s first change. When the open file has left the list (its last change was staged or discarded), opens the list's first file. |
-| Previous / next change block | `Up`, `Down` | `Up`, `Down` | Focused diff only. At a file boundary, continues to the previous file’s last block or the next file’s first block. Stops at the outermost files. Images and files without text changes remain review stops. Conflicts retain their own navigation. |
-| Scroll the diff by one page | `PageUp`, `PageDown` | `PageUp`, `PageDown` | Focused diff only, outside the conflict resolver. |
-| First / last change block in this file | `Home`, `End` | `Home`, `End` | Focused diff only, outside the conflict resolver. |
-| Previous change | `F2`, `Shift-F7` | `F2`, `Shift-F7` | Moves one change block (a run of consecutive changed lines) at a time, landing on its first line and outlining the block, in Full, Collapsed, and whole-commit diffs alike. Pressed outside a text field, also moves keyboard focus into the diff, so `S` and `U` act on the outlined block. The conflict resolver moves by conflict instead. |
+| Previous / next change block | `Up`, `Down` | `Up`, `Down` | Focused diff only. At a file boundary, continues to the previous file’s last block or the next file’s first block. Stops at the outermost files. Images and files without text changes remain review stops. |
+| Scroll the diff by one page | `PageUp`, `PageDown` | `PageUp`, `PageDown` | Focused diff only. |
+| First / last change block in this file | `Home`, `End` | `Home`, `End` | Focused diff only. |
+| Previous change | `F2`, `Shift-F7` | `F2`, `Shift-F7` | Moves one change block (a run of consecutive changed lines) at a time, landing on its first line and outlining the block, in Full, Collapsed, and whole-commit diffs alike. Pressed outside a text field, also moves keyboard focus into the diff, so `S` and `U` act on the outlined block. |
 | Next change | `F3`, `F7` | `F3`, `F7` | Same unit as Previous change. With nothing selected, goes to the first change block. |
-| Switch to inline diff | `Option-I` | `Alt-I` | Raw file diff only. Conflict resolver keeps split layout. |
+| Switch to inline diff | `Option-I` | `Alt-I` | Raw file diff only. |
 | Enter or leave the file editor | `Option-E` | `Alt-E` | Not while a text field has focus. Escape also leaves the editor. |
 | Save the edited file | `Cmd-S` | `Ctrl-S` | While the file editor is open, wherever focus is. Outside the editor the same chord stages the file. |
-| Stage the current or selected working-tree files | `Cmd-S` | `Ctrl-S` | Outside the file editor. Conflicts with unresolved markers require confirmation. |
+| Stage the current or selected working-tree files | `Cmd-S` | `Ctrl-S` | Outside the file editor and the merge tool. Conflicts with unresolved markers require confirmation. |
 | Unstage the current or selected files | `Cmd-U`, `Delete`, `Backspace` | `Ctrl-U`, `Delete` | Staged file diff or status section. `Delete` (on macOS also `Backspace`) works only in the file list. |
 | Copy the current file’s relative path | `Cmd-Shift-C` | `Ctrl-Shift-C` | Working-tree file diff. |
 | Open the current file in the code editor | `Cmd-E` | `Ctrl-E` | Requires a configured external editor. |
-| Toggle blame / annotation | `Option-B` | `Alt-B` | Raw text diff. |
+| Toggle blame / annotation | `Option-B` | `Alt-B` | Raw text diffs, and Local and Remote in a merge. |
 | Switch to split diff | `Option-S` | `Alt-S` | Raw file diff only. |
-| Toggle whitespace characters | `Option-W` | `Alt-W` | Text diff / conflict diff only. |
+| Toggle whitespace characters | `Option-W` | `Alt-W` | Text diffs and merges. |
 | Stage or unstage the current working-tree file and advance to the adjacent file | `Space` | `Space` | Raw working-tree file diff only, and not while the diff search input has focus. |
 | Discard the file's changes | `Cmd-U`, `Delete`, `Backspace` | `Ctrl-U`, `Delete` | Unstaged working-tree diff or a focused unstaged file list, after a confirmation. `Delete` (on macOS also `Backspace`) works only in the file list. In a staged diff or list the same chord unstages, so a menu shows one or the other, never both. `Cmd-D` / `Ctrl-D` no longer discards: it is next to `Cmd-S` / `Ctrl-S`. |
 | Stage the selected lines | `S` | `S` | Unstaged working-tree diff, while the diff has focus. No modifiers. Acts on the lines selected by dragging over text, by selecting rows, or by right-clicking a line: a right-click focuses the diff, and once its menu closes the keys act on the lines that menu did until the selection changes. With nothing selected it acts on the change block outlined by change navigation or by opening the diff; a mouse selection removes that outline. Pressed outside the diff (e.g. in the file list), but not in a text field, it acts only on that outlined block; the same holds for `U`. After a plain click (a caret only) it does nothing. Once the diff reloads, the next change block is outlined, so `S`, `S`, `S` stages a file block by block. The same as "Stage lines" in the diff's right-click menu. |
 | Unstage the selected lines | `U` | `U` | Staged diff, while the diff has focus. No modifiers. The same as "Unstage lines" in the right-click menu. In an unstaged diff the same key discards instead (next row). |
-| Discard the selected lines | `U` | `U` | Unstaged working-tree diff, while the diff has focus. No modifiers. Reverts the selected lines, or the outlined change block, in the file without asking, as "Discard lines" in the right-click menu does. `U` rather than `D`, so discard is not next to `S`; unstage shares the key but only applies in a staged diff. `D` does nothing in a diff (in the conflict resolver it picks Both). |
+| Discard the selected lines | `U` | `U` | Unstaged working-tree diff, while the diff has focus. No modifiers. Reverts the selected lines, or the outlined change block, in the file without asking, as "Discard lines" in the right-click menu does. `U` rather than `D`, so discard is not next to `S`; unstage shares the key but only applies in a staged diff. `D` does nothing in a diff. |
 | Select all diff text | `Cmd-A` | `Ctrl-A` | File preview and text-selection flows. |
 | Copy selected diff text | `Cmd-C` | `Ctrl-C` | File preview and text-selection flows. |
-| Pick conflict result `Base / Ours / Theirs / Both` | `A`, `B`, `C`, `D` | `A`, `B`, `C`, `D` | Conflict resolver only. |
-| Pick a conflict source | `Cmd-1`, `Cmd-2`, `Cmd-3` | `Ctrl-1`, `Ctrl-2`, `Ctrl-3` | Conflict resolver only; also works from the resolved-output editor. `Ctrl` aliases work on macOS too. Source choices depend on the two-way or three-way layout. |
-| Choose a conflict source everywhere | `Cmd-Shift-1`, `Cmd-Shift-2`, `Cmd-Shift-3` | `Ctrl-Shift-1`, `Ctrl-Shift-2`, `Ctrl-Shift-3` | Includes automatically selected blocks. `Ctrl` aliases work on macOS too. |
-| Mark the current conflict unresolved | `U` | `U` | Conflict resolver only, outside text inputs. |
-| Previous unresolved conflict | `Shift-F2` | `Shift-F2` | Conflict resolver only. Skips conflicts you have already resolved; works while the resolved-output editor has focus. |
-| Next unresolved conflict | `Shift-F3` | `Shift-F3` | Conflict resolver only. Skips conflicts you have already resolved; works while the resolved-output editor has focus. |
-| First / last delta | `Cmd-Home` / `Cmd-End` | `Ctrl-Home` / `Ctrl-End` | Conflict resolver only. Not active while the resolved-output editor has focus, which keeps them for cursor movement. |
-| Align selected lines manually | `Cmd-Y` | `Ctrl-Y` | Conflict resolver only (kdiff3 manual diff help). |
-| Clear all manual alignments | `Cmd-Shift-Y` | `Ctrl-Shift-Y` | Conflict resolver only. |
 
 In a focused status section, `Space` also stages or unstages its single selected
 file and advances when that file is shown in the diff. Keyboard focus stays in
@@ -446,7 +437,8 @@ section's files and open each file in the diff. Keyboard focus stays in the list
 
 When `S`, `U`, the gutter buttons, a diff menu or Discard leaves the open file
 with no changes in its list, the diff opens the next file in that list, or the
-previous one at the end. Global Settings → Change tracking → "Automatically open the
+previous one at the end. A conflict that was resolved and staged leads to the
+next file with conflicts first. Global Settings → Change tracking → "Automatically open the
 next file when the current one has no changes left" turns this off; the diff
 then stays on the file, or closes if you discarded the whole file. `Space` and
 the Stage/Unstage button move to the next file either way.
@@ -455,6 +447,27 @@ Preview-mode note:
 - [Markdown previews](markdown-previews.md) also support text selection, link menus, and keyboard-operated disclosures in embedded descriptions.
 - Rendered markdown preview hides the raw diff navigation controls and ignores the raw-diff-only view toggles, whitespace toggle, and conflict navigation hotkeys until you return to source mode.
 - The function-key navigation aliases remain available from text inputs. Arrow keys and Option/Alt arrows belong to the focused input, terminal, menu, or dialog.
+
+## Merge tool shortcuts
+
+These shortcuts apply while the [merge tool](merge-tool.md) shows a file with conflicts. Letters and arrow keys belong to the text field that has the keyboard, such as the Result.
+
+| Action | macOS | Windows / Linux | Notes |
+| --- | --- | --- | --- |
+| Previous conflict | `F2`, `Shift-F7`, `Up` | `F2`, `Shift-F7`, `Up` | Open or resolved. While the search is open, `F2` goes to its previous match. |
+| Next conflict | `F3`, `F7`, `Down` | `F3`, `F7`, `Down` | Open or resolved. While the search is open, `F3` goes to its next match. |
+| Previous / next open conflict | `Shift-F2`, `Shift-F3` | `Shift-F2`, `Shift-F3` | Skips resolved conflicts. Also works while typing in the Result. |
+| First / last change | `Cmd-Home`, `Cmd-End` | `Ctrl-Home`, `Ctrl-End` | In the Result these keys move the caret. |
+| Use Base, Local or Remote | `A`, `B`, `C`, `Cmd-1`, `Cmd-2`, `Cmd-3` | `A`, `B`, `C`, `Ctrl-1`, `Ctrl-2`, `Ctrl-3` | For the selected change. The digits also work while typing in the Result, and with `Ctrl` on macOS. |
+| Use both sides, Local first | `D` | `D` | For the selected conflict. Its right-click menu has the other order. |
+| Use one side and leave out the other | `Cmd-Click` | `Ctrl-Click` | On the arrow beside a conflict. A plain click leaves the other side to be decided. |
+| Use Base, Local or Remote everywhere | `Cmd-Shift-1`, `Cmd-Shift-2`, `Cmd-Shift-3` | `Ctrl-Shift-1`, `Ctrl-Shift-2`, `Ctrl-Shift-3` | For every change, also those that needed no decision. `Ctrl` works on macOS too. |
+| Open the selected conflict again | `U` | `U` | |
+| Undo / redo | `Cmd-Z`, `Cmd-Shift-Z` | `Ctrl-Z`, `Ctrl-Shift-Z` | Typed text and decisions, also while the Result does not have the keyboard. |
+| Align selected lines | `Cmd-Y` | `Ctrl-Y` | Marks the lines selected in Local, Base or Remote. Pressed again with lines of another text selected, compares both with each other. |
+| Clear all manual alignments | `Cmd-Shift-Y` | `Ctrl-Shift-Y` | |
+| Save | `Cmd-S` | `Ctrl-S` | In the main window, saves the file at any time, and also stages it once no conflict is open. In the window of `git mergetool`, saves and closes the file once no conflict is open. |
+| Leave | `Escape` | `Escape` | Stops aligning, closes the card with a base, or returns from a comparison of two versions to the merge. In the window of `git mergetool` it then closes the file, and asks first when work is unsaved. |
 
 ## Context menu shortcuts
 

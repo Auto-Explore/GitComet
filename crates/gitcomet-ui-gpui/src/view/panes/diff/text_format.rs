@@ -183,22 +183,64 @@ impl DiffRenderer {
         }
     }
 
-    /// The resolved output, with CRLF where Git checked the conflicted file
-    /// at `path` out with CRLF.
+    /// The resolved output, with CRLF where the conflicted file at `path` has
+    /// CRLF, or where the local side has it while nothing is in the file.
     pub(in crate::view) fn conflict_output_text_for_save(
         &self,
         repo_id: RepoId,
         path: &std::path::Path,
         text: String,
     ) -> String {
-        match self
+        let file = self
             .conflict_resolver
-            .cached_loaded_file_for_target(repo_id, path)
-            .and_then(|file| file.current.as_deref())
-        {
-            Some(current) => gitcomet_core::text_format::with_crlf_of(text, current),
+            .cached_loaded_file_for_target(repo_id, path);
+        let on_disk = file.and_then(|file| file.current.as_deref());
+        let example = on_disk
+            .filter(|text| !text.is_empty())
+            .or_else(|| file?.ours.as_deref());
+        match example {
+            Some(example) => gitcomet_core::text_format::with_crlf_of(text, example),
             None => text,
         }
+    }
+
+    /// Why an output with no text of its own cannot be written: the first side
+    /// with the problem that its format reports.
+    fn unreadable_side_reason(&self, repo_id: RepoId, path: &std::path::Path) -> Option<String> {
+        let format = self
+            .conflict_output_text_format()
+            .filter(|format| !format.is_writable())?;
+        let file = self
+            .conflict_resolver
+            .cached_loaded_file_for_target(repo_id, path)
+            .filter(|file| file.current.as_deref().is_none_or(str::is_empty))
+            .filter(|file| file.current_bytes.as_deref().is_none_or(<[u8]>::is_empty))?;
+        let (side, ..) = [
+            ("Base", &file.base_bytes, &file.base),
+            ("Local", &file.ours_bytes, &file.ours),
+            ("Remote", &file.theirs_bytes, &file.theirs),
+        ]
+        .into_iter()
+        .find(|(_, bytes, text)| {
+            let (Some(bytes), Some(text)) = (bytes, text) else {
+                return false;
+            };
+            let decoded = gitcomet_core::text_format::decode_in_format(bytes, format);
+            !decoded.format.is_writable()
+                && decoded.format.malformed == format.malformed
+                && decoded.text == **text
+        })?;
+        let encoding = format.format.encoding;
+        Some(if format.malformed {
+            format!(
+                "The {side} side isn't valid {encoding}, so saving would lose bytes. Close without saving."
+            )
+        } else {
+            format!(
+                "The {side} side can't be written in {encoding} without changing bytes it has. {}",
+                super::file_editor::CHOOSE_ENCODING
+            )
+        })
     }
 
     /// The resolved output as bytes in the conflicted file's encoding, or
@@ -220,7 +262,14 @@ impl DiffRenderer {
                 );
                 let report = match (repo_id, path) {
                     (Some(repo_id), Some(path)) => {
-                        super::file_editor::save_error_report(repo_id, &path, &error, false)
+                        match self.unreadable_side_reason(repo_id, &path) {
+                            Some(reason) => {
+                                super::file_editor::refused_save_report(repo_id, &path, &reason)
+                            }
+                            None => {
+                                super::file_editor::save_error_report(repo_id, &path, &error, false)
+                            }
+                        }
                     }
                     _ => ErrorReport::message(self.active_repo_id(), error.to_string()),
                 };
@@ -363,10 +412,9 @@ impl DiffRenderer {
     /// rendered with another. Called before rows are built each frame.
     pub(in crate::view) fn sync_display_tab_width(&mut self, cx: &mut gpui::Context<Self>) {
         let (size, _) = self.effective_tab_size();
-        // The editors keep tabs as characters and widen them when shaping.
-        for input in [&self.file_editor_input, &self.conflict_resolver_input] {
-            input.update(cx, |input, cx| input.set_tab_size(usize::from(size), cx));
-        }
+        // The editor keeps tabs as characters and widens them when shaping.
+        self.file_editor_input
+            .update(cx, |input, cx| input.set_tab_size(usize::from(size), cx));
         let width = usize::from(size);
         if self.display_tab_width == width {
             return;
@@ -374,10 +422,6 @@ impl DiffRenderer {
         self.display_tab_width = width;
         self.clear_diff_text_style_caches();
         self.clear_diff_text_projected_highlights();
-        self.clear_conflict_diff_style_caches();
-        self.clear_conflict_diff_query_overlay_caches();
-        self.conflict_three_way_segments_cache.clear();
-        self.conflict_three_way_query_segments_cache.clear();
         self.clear_worktree_preview_segments_cache();
         self.worktree_preview_style_cache_epoch =
             self.worktree_preview_style_cache_epoch.wrapping_add(1);

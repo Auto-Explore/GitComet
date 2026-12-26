@@ -31,6 +31,9 @@ pub struct MergetoolRunResult {
 /// - Exit 0: merge succeeded, MERGED file contains resolved content
 /// - Exit 1: merge has unresolved conflicts (MERGED contains markers)
 /// - Exit ≥2: operational error (bad input, I/O failure, etc.)
+///
+/// With `--gui` a merge that leaves conflicts is not written, since the window
+/// opens for it.
 pub fn run_mergetool(config: &MergetoolConfig) -> Result<MergetoolRunResult, String> {
     run_mergetool_with_filesystem(config, &mut Filesystem::default())
 }
@@ -53,9 +56,11 @@ fn run_mergetool_with_filesystem(
         Err(error) => return Err(write_error(error)),
     };
     let (bytes, result) = merge_output(config)?;
-    filesystem
-        .save_merge(path, &bytes, expected.as_ref())
-        .map_err(write_error)?;
+    if !config.gui || result.exit_code == exit_code::SUCCESS {
+        filesystem
+            .save_merge(path, &bytes, expected.as_ref())
+            .map_err(write_error)?;
+    }
     Ok(result)
 }
 

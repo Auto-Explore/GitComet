@@ -790,7 +790,7 @@ fn latin1_merge_conflict_decodes_every_side_and_remembers_the_file_encoding() {
         "decoded stages still build a text merge plan"
     );
     assert_eq!(
-        session.base_bytes().unwrap(),
+        session.base.as_bytes().unwrap(),
         b"Caf\xe9 cr\xe8me br\xfbl\xe9e\n"
     );
     let current = session.current_format.expect("worktree file read");
@@ -811,11 +811,14 @@ fn latin1_merge_conflict_decodes_every_side_and_remembers_the_file_encoding() {
         TextEncoding::from_label("koi8-r")
     );
     assert_ne!(text(&refreshed.base), text(&session.base));
-    assert_eq!(refreshed.base_bytes(), session.base_bytes());
+    assert_eq!(refreshed.base.as_bytes(), session.base.as_bytes());
 }
 
 #[test]
 fn mixed_encoding_conflict_can_save_either_decoded_stage() {
+    use gitcomet_core::conflict_session::{
+        ParsedConflictSegmentRanges, parse_conflict_marker_ranges,
+    };
     test_git_env::ensure_initialized();
     let dir = init_repo();
     let root = dir.path();
@@ -847,10 +850,18 @@ fn mixed_encoding_conflict_can_save_either_decoded_stage() {
     assert_eq!(session.theirs.as_text(), Some("Café crème brûlée 日本語\n"));
     let format = session.output_format.expect("output encoding");
     let current = session.current.as_ref().unwrap().as_text().unwrap();
-    let (ours, theirs) =
-        gitcomet_core::conflict_session::reconstruct_conflict_marker_sides(current);
-    assert_eq!(Some(ours.as_str()), session.ours.as_text());
-    assert_eq!(Some(theirs.as_str()), session.theirs.as_text());
+    let segments = parse_conflict_marker_ranges(current);
+    let [ParsedConflictSegmentRanges::Conflict(conflict)] = segments.as_slice() else {
+        panic!("not one conflict: {current}");
+    };
+    assert_eq!(
+        Some(&current[conflict.ours.clone()]),
+        session.ours.as_text()
+    );
+    assert_eq!(
+        Some(&current[conflict.theirs.clone()]),
+        session.theirs.as_text()
+    );
     assert_eq!(
         session.current.as_ref().unwrap().as_bytes().unwrap(),
         fs::read(root.join("menu.txt")).unwrap()

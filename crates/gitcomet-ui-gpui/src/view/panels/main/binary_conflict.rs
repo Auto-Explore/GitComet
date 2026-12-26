@@ -1,11 +1,32 @@
 use super::*;
-use gitcomet_core::services::ConflictSide;
 
 /// Same units as the binary diff placeholder and the large-file card.
 fn side_size_label(size: Option<usize>) -> SharedString {
     match size {
         None => "absent".into(),
         Some(n) => gitcomet_core::text_utils::human_readable_bytes(n as u64).into(),
+    }
+}
+
+/// The heading of the panel, and what keeps the file from being merged.
+fn why_a_side_is_picked(
+    file: &gitcomet_state::model::ConflictFile,
+) -> (&'static str, &'static str) {
+    if file.current_is_unreadable() {
+        (
+            "Choose a file version",
+            "This working tree entry cannot be edited as text. Choose one of the versions.",
+        )
+    } else if conflict_file_is_binary(file) {
+        (
+            "Binary file conflict",
+            "This file contains binary or non-UTF8 data and cannot be merged as text.",
+        )
+    } else {
+        (
+            "Choose a file version",
+            "This file is not merged yet, and it is too long to merge it here. Choose one of the versions.",
+        )
     }
 }
 
@@ -98,17 +119,7 @@ impl DiffRenderer {
                 .map(|b| b.len())
                 .or_else(|| text.as_ref().map(|t| t.len()))
         });
-        let (heading, description) = if file.current_is_unreadable() {
-            (
-                "Choose a file version",
-                "This working tree entry cannot be edited as text. Choose a version from Git.",
-            )
-        } else {
-            (
-                "Binary file conflict",
-                "This file contains binary or non-UTF8 data and cannot be merged as text.",
-            )
-        };
+        let (heading, description) = why_a_side_is_picked(file);
 
         let info_section = side_information(
             theme,
@@ -123,6 +134,7 @@ impl DiffRenderer {
         let mergetool_path = path.clone();
 
         let focused_mergetool = self.view_mode == GitCometViewMode::FocusedMergetool;
+        let then = self.next_or_close(cx);
 
         let has_base = base_size.is_some();
         let has_ours = ours_size.is_some();
@@ -139,83 +151,50 @@ impl DiffRenderer {
                 components::Button::new(
                     "binary_use_base",
                     if focused_mergetool {
-                        "Use Base & close"
+                        format!("Use Base & {then}")
                     } else {
-                        "Use Base (ancestor)"
+                        "Use Base (ancestor)".to_string()
                     },
                 )
                 .style(components::ButtonStyle::Outlined)
                 .disabled_when(!has_base, "No base version is available.")
                 .on_click(theme, cx, move |this, _e, _w, cx| {
-                    if focused_mergetool {
-                        this.focused_mergetool_write_side_and_exit(
-                            repo_id,
-                            &base_path,
-                            ThreeWayColumn::Base,
-                            cx,
-                        );
-                        return;
-                    }
-                    this.store.dispatch(Msg::CheckoutConflictBase {
-                        repo_id,
-                        path: base_path.clone(),
-                    });
+                    this.take_whole_version(repo_id, base_path.clone(), ThreeWayColumn::Base, cx);
                 }),
             )
             .child(
                 components::Button::new(
                     "binary_use_ours",
                     if focused_mergetool {
-                        "Use Ours & close"
+                        format!("Use Ours & {then}")
                     } else {
-                        "Use Ours (local)"
+                        "Use Ours (local)".to_string()
                     },
                 )
                 .style(components::ButtonStyle::Outlined)
                 .disabled_when(!has_ours, "No local version is available.")
                 .on_click(theme, cx, move |this, _e, _w, cx| {
-                    if focused_mergetool {
-                        this.focused_mergetool_write_side_and_exit(
-                            repo_id,
-                            &ours_path,
-                            ThreeWayColumn::Ours,
-                            cx,
-                        );
-                        return;
-                    }
-                    this.store.dispatch(Msg::CheckoutConflictSide {
-                        repo_id,
-                        path: ours_path.clone(),
-                        side: ConflictSide::Ours,
-                    });
+                    this.take_whole_version(repo_id, ours_path.clone(), ThreeWayColumn::Ours, cx);
                 }),
             )
             .child(
                 components::Button::new(
                     "binary_use_theirs",
                     if focused_mergetool {
-                        "Use Theirs & close"
+                        format!("Use Theirs & {then}")
                     } else {
-                        "Use Theirs (remote)"
+                        "Use Theirs (remote)".to_string()
                     },
                 )
                 .style(components::ButtonStyle::Outlined)
                 .disabled_when(!has_theirs, "No incoming version is available.")
                 .on_click(theme, cx, move |this, _e, _w, cx| {
-                    if focused_mergetool {
-                        this.focused_mergetool_write_side_and_exit(
-                            repo_id,
-                            &theirs_path,
-                            ThreeWayColumn::Theirs,
-                            cx,
-                        );
-                        return;
-                    }
-                    this.store.dispatch(Msg::CheckoutConflictSide {
+                    this.take_whole_version(
                         repo_id,
-                        path: theirs_path.clone(),
-                        side: ConflictSide::Theirs,
-                    });
+                        theirs_path.clone(),
+                        ThreeWayColumn::Theirs,
+                        cx,
+                    );
                 }),
             )
             .when(show_external_mergetool_actions(self.view_mode), |d| {

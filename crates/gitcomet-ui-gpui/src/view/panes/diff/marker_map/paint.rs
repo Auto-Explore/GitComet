@@ -1,6 +1,5 @@
-use super::{DiffChangeSide, Guide, MapView, Tick};
+use super::{DiffChangeSide, Guide, MapView, Tick, Tone};
 use crate::theme::AppTheme;
-use crate::view::conflict_resolver::MergeMarkerKind;
 use gpui::{Bounds, PaintQuad, Pixels, Rgba, point, px, size};
 
 fn rect(x: Pixels, y: Pixels, width: f32, height: f32, color: Rgba) -> PaintQuad {
@@ -8,12 +7,10 @@ fn rect(x: Pixels, y: Pixels, width: f32, height: f32, color: Rgba) -> PaintQuad
 }
 
 struct Palette {
+    theme: AppTheme,
     added: Rgba,
     removed: Rgba,
     accent: Rgba,
-    remote: Rgba,
-    resolved: Rgba,
-    unresolved: Rgba,
 }
 
 impl Palette {
@@ -24,20 +21,14 @@ impl Palette {
             color
         };
         Self {
+            theme,
             added: tint(colors.diff.added.foreground, 0.85),
             removed: tint(colors.diff.removed.foreground, 0.85),
             accent: colors.accent.foreground,
-            remote: tint(colors.accent.foreground, 0.85),
-            resolved: tint(
-                colors.foreground.secondary,
-                if theme.is_dark { 0.55 } else { 0.45 },
-            ),
-            unresolved: colors.status.danger.foreground,
         }
     }
 
     fn halves(&self, tick: Tick) -> (Rgba, Rgba) {
-        use MergeMarkerKind::*;
         match tick {
             Tick::Source(sides) => (
                 if sides.removed {
@@ -51,11 +42,8 @@ impl Palette {
                     self.removed
                 },
             ),
-            Tick::Merge(Local) => (self.added, self.added),
-            Tick::Merge(Remote) => (self.remote, self.remote),
-            Tick::Merge(Both) => (self.added, self.remote),
-            Tick::Merge(Resolved) => (self.resolved, self.resolved),
-            Tick::Merge(Unresolved) => (self.unresolved, self.unresolved),
+            // The colours of the rows themselves.
+            Tick::Merge(tone) => (tone.line(self.theme), tone.line(self.theme)),
         }
     }
 
@@ -138,10 +126,10 @@ impl<V: MapView> Guide<'_, V> {
 
         let palette = Palette::new(theme);
         self.ticks(|y, mark| {
-            if mark == Tick::Merge(MergeMarkerKind::Unresolved) {
-                draw(rect(x - px(7.), y - px(1.5), 14., 3., palette.unresolved));
+            let (left, right) = palette.halves(mark);
+            if mark == Tick::Merge(Tone::Conflict) {
+                draw(rect(x - px(7.), y - px(1.5), 14., 3., left));
             } else {
-                let (left, right) = palette.halves(mark);
                 draw(rect(x - px(6.), y - px(1.), 6., 2., left));
                 draw(rect(x, y - px(1.), 6., 2., right));
             }
@@ -178,27 +166,18 @@ impl<V: MapView> Guide<'_, V> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use MergeMarkerKind::*;
 
     #[test]
-    fn unresolved_conflicts_are_distinct_from_both_sides_and_settled_conflicts() {
+    fn every_tone_of_a_merge_has_a_mark_of_its_own() {
         for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
             let palette = Palette::new(theme);
-            let resolved = palette.dot(Tick::Merge(Resolved));
-            let open = palette.dot(Tick::Merge(Unresolved));
-            assert_ne!(
-                (resolved.red, resolved.green, resolved.blue),
-                (open.red, open.green, open.blue)
-            );
-            assert!(resolved.alpha < open.alpha);
-            assert_eq!(open, theme.colors.status.danger.foreground);
-            let local = palette.dot(Tick::Merge(Local));
-            let remote = palette.dot(Tick::Merge(Remote));
-            assert_ne!(local, remote);
-            assert_ne!(local, open);
-            assert_ne!(remote, open);
-            assert!(local.alpha > 0. && remote.alpha > 0. && resolved.alpha > 0.);
-            assert_eq!(palette.halves(Tick::Merge(Both)), (local, remote));
+            let mut dots = Tone::ALL.map(|tone| {
+                let dot = palette.dot(Tick::Merge(tone));
+                assert!(dot.alpha > 0.);
+                [dot.red, dot.green, dot.blue].map(f32::to_bits)
+            });
+            dots.sort_unstable();
+            assert!(dots.windows(2).all(|pair| pair[0] != pair[1]));
         }
     }
 }

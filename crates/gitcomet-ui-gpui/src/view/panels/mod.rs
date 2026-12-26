@@ -50,6 +50,49 @@ pub(in crate::view) enum AddRepoMenuAction {
     Initialize,
 }
 
+/// What the menus of the merge tool do with the merge on screen.
+#[derive(Clone, PartialEq)]
+pub(in crate::view) enum MergeMenuAction {
+    Decide {
+        change: usize,
+        action: conflict_resolver::document::MergeAction,
+    },
+    Cut {
+        text: String,
+    },
+    Paste,
+    /// Resolve every conflict that a rule can.
+    MergeSimple(conflict_resolver::document::SimpleRule),
+    /// Open every conflict again.
+    Restart,
+    /// Ask whether to drop the merge for what the file says.
+    Reload,
+    Set(crate::view::preferences::patch::MergeSetting),
+    /// Show or hide who wrote the lines of the sides.
+    ToggleBlame,
+    /// Show two versions in a diff in place of the merge.
+    Compare(crate::view::panes::diff::ComparedVersions),
+    /// Open or close the card with the base of a change.
+    ToggleBase {
+        change: usize,
+    },
+    /// Give the selected lines a conflict of their own.
+    Split {
+        conflict: usize,
+    },
+    /// Make one conflict of several changes in a row.
+    Join {
+        changes: std::ops::Range<usize>,
+    },
+    /// Mark the selected lines, or put them beside those that are marked.
+    Align,
+    ClearAlignments,
+    /// Put another file of the merge window on screen.
+    ShowFile {
+        index: usize,
+    },
+}
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Ord, PartialOrd)]
 pub(in crate::view) enum HistoryMenuRef {
     Branch(BranchMenuTarget),
@@ -676,37 +719,7 @@ pub(in crate::view) enum ContextMenuAction {
     SetInteractiveRebaseAutosquashMode {
         mode: AutosquashMode,
     },
-    ConflictResolverPick {
-        target: ResolverPickTarget,
-    },
-    ConflictResolverUnresolve {
-        conflict_ix: usize,
-    },
-    ConflictResolverSplitSelection,
-    /// kdiff3 manual diff help: pin the marked lines onto one another.
-    ConflictResolverAlignManually,
-    /// kdiff3 manual diff help: drop every pin and replan automatically.
-    ConflictResolverClearManualAlignments,
-    ConflictResolverJoinRegions {
-        target: ConflictResolverJoinTarget,
-    },
-    SetMergetoolAutoAdvance {
-        enabled: bool,
-    },
-    ToggleMergetoolCollapseUnchanged,
-    SetMergetoolOutputScrollSync {
-        enabled: bool,
-    },
-    SetMergetoolShowLineNumbers {
-        enabled: bool,
-    },
-    SetMergetoolThreeWayView {
-        enabled: bool,
-    },
-    ConflictResolverOutputCut {
-        text: String,
-    },
-    ConflictResolverOutputPaste,
+    Merge(MergeMenuAction),
     CopyText {
         subject: &'static str,
         text: String,

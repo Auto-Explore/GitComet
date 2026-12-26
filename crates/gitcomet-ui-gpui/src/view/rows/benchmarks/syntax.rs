@@ -411,7 +411,7 @@ impl FileDiffSyntaxPrepareFixture {
         let tab_width = 4;
 
         let line_ix = line_ix.min(line_count.saturating_sub(1));
-        let text = super::diff_text::resolved_output_line_text(text, line_starts, line_ix);
+        let text = line_text(text, line_starts, line_ix);
         let styled =
             super::diff_text::build_cached_diff_styled_text_for_prepared_document_line_nonblocking(
                 tab_width,
@@ -1304,11 +1304,7 @@ impl WorktreePreviewRenderFixture {
         let highlight_palette = super::diff_text::syntax_highlight_palette(self.theme);
         let mut h = FxHasher::default();
         for line_ix in start..end {
-            let line = super::diff_text::resolved_output_line_text(
-                self.source_text.as_ref(),
-                &self.line_starts,
-                line_ix,
-            );
+            let line = line_text(self.source_text.as_ref(), &self.line_starts, line_ix);
             let styled = super::diff_text::build_cached_diff_styled_text_for_prepared_document_line_nonblocking_with_palette(tab_width,
                 self.theme,
                 &highlight_palette,

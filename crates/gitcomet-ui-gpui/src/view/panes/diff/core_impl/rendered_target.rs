@@ -284,7 +284,7 @@ impl DiffRenderer {
             cx.notify();
         }
         self.set_diff_content_mode(next, cx);
-        if self.hosted_decor.is_none() {
+        if self.keeps_settings() {
             self.commands
                 .send(DiffCommand::Preference(DiffPreference::Content(next)), cx);
         }

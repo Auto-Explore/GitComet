@@ -30,9 +30,9 @@ mod tests {
                     "view/panels/repo_tabs_bar.rs",
                     "view/panes/history/history_panel.rs",
                     "view/panes/main/split.rs",
+                    "view/panes/diff/merge/borders.rs",
                     "view/panes/reflog/columns.rs",
                     "view/rows/diff_text/build.rs",
-                    "view/panels/main/conflict_resolver_view.rs",
                     "view/panels/main/diff.rs",
                     "view/panels/main/diff_text.rs",
                     "view/panels/main/diff_view.rs",
@@ -47,7 +47,6 @@ mod tests {
                     "view/diff_text_selection.rs",
                     "view/gitcomet_view_render.rs",
                     "view/panels/layout/status_view.rs",
-                    "view/panels/main/conflict_resolver_view.rs",
                     "view/panels/main/diff.rs",
                     "view/panels/main/diff_text.rs",
                     "view/panels/main/diff_view.rs",
@@ -56,6 +55,8 @@ mod tests {
                     "view/panels/repo_tabs_bar.rs",
                     "view/panes/details.rs",
                     "view/panes/details/review.rs",
+                    "view/panes/diff/merge/borders.rs",
+                    "view/panes/diff/merge/render.rs",
                     "view/panes/diff/stream.rs",
                     "view/panes/file_history.rs",
                     "view/panes/diff/hosted_views.rs",
@@ -63,8 +64,6 @@ mod tests {
                     "view/panes/main/split.rs",
                     "view/panes/reflog/columns.rs",
                     "view/panes/sidebar/keyboard.rs",
-                    "view/rows/conflict_resolver.rs",
-                    "view/rows/conflict_resolver/three_way_rows.rs",
                     "view/rows/diff_text/build.rs",
                     "view/rows/markdown_document.rs",
                     "view/terminal_panel.rs",
@@ -134,7 +133,11 @@ mod tests {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_string();
-            if !name.ends_with(".rs") || name.ends_with("tests.rs") || name == "smoke_tests.rs" {
+            if !name.ends_with(".rs")
+                || name.ends_with("tests.rs")
+                || name == "smoke_tests.rs"
+                || name == "benchmarks.rs"
+            {
                 continue;
             }
             let source = std::fs::read_to_string(&path).expect("read source");
@@ -284,7 +287,6 @@ mod tests {
             // The bottom gutter checks horizontal overflow on the inline
             // list and on both split columns.
             ("view/panels/main/diff_text.rs", 12),
-            ("view/panels/main/diff_view.rs", 2),
             // Pinned headers read the column width and cancel horizontal scroll.
             ("view/rows/diff/headers.rs", 2),
             ("view/panes/diff/hosted_views.rs", 3),

@@ -12,10 +12,7 @@ mod branch_exists_prompt;
 mod commit_authors;
 #[cfg(test)]
 mod comparison_tests;
-mod conflict_interactions;
 mod conflict_load;
-mod conflict_region_commands;
-mod conflict_region_mapping;
 mod diff_follow;
 #[cfg(test)]
 mod diff_follow_tests;
@@ -69,9 +66,7 @@ mod util;
 mod worktree_removal;
 
 use crate::model::{AppState, ComparisonSource, Loadable, NavigationVisitKind, RepoId};
-use crate::msg::{
-    ConflictRegionChoice, Effect, Msg, RepoPath, ViewNavigation, WorktreeSaveBaseline,
-};
+use crate::msg::{Effect, Msg, ViewNavigation, WorktreeSaveBaseline};
 use auth::{annex_adjusted_refusal, annex_takeover};
 use diff_selection::remember_file_content;
 use gitcomet_core::domain::FileSource;
@@ -352,32 +347,6 @@ pub(crate) fn fill_path_action_inline(
     }
     begin_local_action(state, repo_id);
     effects.push(effect);
-}
-
-#[inline]
-pub(crate) fn set_conflict_region_choice_inline(
-    state: &mut AppState,
-    repo_id: RepoId,
-    path: RepoPath,
-    region_index: usize,
-    choice: ConflictRegionChoice,
-) {
-    if refuse_bare_worktree_action(state, repo_id) {
-        return;
-    }
-    conflict_interactions::set_region_choice_inline(state, repo_id, path, region_index, choice);
-}
-
-#[inline]
-pub(crate) fn reset_conflict_resolutions_inline(
-    state: &mut AppState,
-    repo_id: RepoId,
-    path: RepoPath,
-) {
-    if refuse_bare_worktree_action(state, repo_id) {
-        return;
-    }
-    conflict_interactions::reset_resolutions_inline(state, repo_id, path);
 }
 
 /// Records each selected diff's one side as planning its load does, for a
@@ -2121,171 +2090,6 @@ fn reduce_inner(
                 repo_id,
                 merge,
             })]
-        }
-        Msg::RecordConflictAutosolveTelemetry {
-            repo_id,
-            path,
-            mode,
-            total_conflicts_before,
-            total_conflicts_after,
-            unresolved_before,
-            unresolved_after,
-            stats,
-        } => conflict_interactions::record_autosolve_telemetry(
-            inputs,
-            state,
-            repo_id,
-            conflict_interactions::AutosolveTelemetry {
-                path,
-                mode,
-                total_conflicts_before,
-                total_conflicts_after,
-                unresolved_before,
-                unresolved_after,
-                stats,
-            },
-        ),
-        Msg::ConflictSetHideResolved {
-            repo_id,
-            path,
-            hide_resolved,
-        } => conflict_interactions::set_hide_resolved(state, repo_id, path, hide_resolved),
-        Msg::ConflictApplyBulkChoice {
-            repo_id,
-            path,
-            choice,
-            scope,
-        } => conflict_interactions::apply_bulk_choice(state, repo_id, path, choice, scope),
-        Msg::ConflictSetRegionChoice {
-            repo_id,
-            path,
-            region_index,
-            choice,
-        } => conflict_interactions::set_region_choice(state, repo_id, path, region_index, choice),
-        Msg::ConflictToggleRegionSource {
-            repo_id,
-            path,
-            origin,
-            region_index,
-            source,
-        } => conflict_region_commands::toggle_region_source(
-            state,
-            repo_id,
-            path,
-            origin,
-            region_index,
-            source,
-        ),
-        Msg::ConflictReplaceRegionSelection {
-            repo_id,
-            path,
-            origin,
-            region_index,
-            selection,
-        } => conflict_region_commands::replace_region_selection(
-            state,
-            repo_id,
-            path,
-            origin,
-            region_index,
-            selection,
-        ),
-        Msg::ConflictTogglePlanBlockSource {
-            repo_id,
-            path,
-            origin,
-            block_id,
-            source,
-        } => conflict_interactions::toggle_plan_block_source(
-            state, repo_id, path, &origin, block_id, source,
-        ),
-        Msg::ConflictReplacePlanBlockSelection {
-            repo_id,
-            path,
-            origin,
-            block_id,
-            selection,
-        } => conflict_interactions::replace_plan_block_selection(
-            state, repo_id, path, &origin, block_id, selection,
-        ),
-        Msg::ConflictSyncRegionResolutions {
-            repo_id,
-            path,
-            origin,
-            updates,
-        } => {
-            conflict_region_commands::sync_region_resolutions(state, repo_id, path, origin, updates)
-        }
-        Msg::ConflictApplyAutosolve {
-            repo_id,
-            path,
-            mode,
-            whitespace_normalize,
-        } => {
-            conflict_interactions::apply_autosolve(state, repo_id, path, mode, whitespace_normalize)
-        }
-        Msg::ConflictResetResolutions { repo_id, path } => {
-            conflict_interactions::reset_resolutions(state, repo_id, path)
-        }
-        Msg::ConflictSplitRegion {
-            repo_id,
-            path,
-            region_index,
-            boundaries,
-            expected_conflict_rev,
-        } => {
-            let effects = conflict_interactions::split_region(
-                state,
-                repo_id,
-                path,
-                region_index,
-                boundaries,
-                expected_conflict_rev,
-            );
-            if !effects.is_empty() {
-                begin_local_action(state, repo_id);
-            }
-            effects
-        }
-        Msg::ConflictAddManualAlignment {
-            repo_id,
-            path,
-            alignment,
-            expected_conflict_rev,
-        } => conflict_interactions::add_manual_alignment(
-            state,
-            repo_id,
-            path,
-            alignment,
-            expected_conflict_rev,
-        ),
-        Msg::ConflictClearManualAlignments {
-            repo_id,
-            path,
-            expected_conflict_rev,
-        } => conflict_interactions::clear_manual_alignments(
-            state,
-            repo_id,
-            path,
-            expected_conflict_rev,
-        ),
-        Msg::ConflictJoinRegions {
-            repo_id,
-            path,
-            region_index,
-            expected_conflict_rev,
-        } => {
-            let effects = conflict_interactions::join_regions(
-                state,
-                repo_id,
-                path,
-                region_index,
-                expected_conflict_rev,
-            );
-            if !effects.is_empty() {
-                begin_local_action(state, repo_id);
-            }
-            effects
         }
         Msg::Stash {
             repo_id,

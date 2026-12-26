@@ -23,7 +23,6 @@ benchmarks = [
     "gitcomet-git-gix/benchmarks",
     "dep:gitcomet-git-gix",
     "dep:gitcomet-perf",
-    "gitcomet-conflict-resolver/benchmarks",
     "gitcomet-markdown/benchmarks",
     "gitcomet-ui-media/benchmarks",
     "gitcomet-syntax/benchmarks",
@@ -96,7 +95,6 @@ gitcomet-diagrams = { workspace = true, features = ["test-support"] }
 gitcomet-git-gix = { workspace = true, features = ["test-support"] }
 # Activate the optional sidecar writer for the measurement tests.
 gitcomet-perf = { workspace = true }
-gitcomet-conflict-resolver = { workspace = true, features = ["test-support"] }
 gitcomet-markdown = { workspace = true, features = ["test-support"] }
 gitcomet-syntax = { workspace = true, features = ["test-support"] }
 # Only entries that add features over `[dependencies]` belong here — a plain
