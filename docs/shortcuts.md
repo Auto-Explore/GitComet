@@ -466,7 +466,7 @@ These shortcuts apply while the [merge tool](merge-tool.md) shows a file with co
 | Undo / redo | `Cmd-Z`, `Cmd-Shift-Z` | `Ctrl-Z`, `Ctrl-Shift-Z` | Typed text and decisions, also while the Result does not have the keyboard. |
 | Align selected lines | `Cmd-Y` | `Ctrl-Y` | Marks the lines selected in Local, Base or Remote. Pressed again with lines of another text selected, compares both with each other. |
 | Clear all manual alignments | `Cmd-Shift-Y` | `Ctrl-Shift-Y` | |
-| Save | `Cmd-S` | `Ctrl-S` | Saves the file while conflicts are open. Once none is, also stages it, or closes it in the window of `git mergetool`. |
+| Save | `Cmd-S` | `Ctrl-S` | In the main window, saves the file at any time, and also stages it once no conflict is open. In the window of `git mergetool`, saves and closes the file once no conflict is open. |
 | Leave | `Escape` | `Escape` | Stops aligning, closes the card with a base, or returns from a comparison of two versions to the merge. In the window of `git mergetool` it then closes the file, and asks first when work is unsaved. |
 
 ## Context menu shortcuts
