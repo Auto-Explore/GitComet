@@ -802,10 +802,11 @@ fn encoder_covers_v2_sha1_empty_unaligned_and_non_power_of_two_tables() {
 fn log_only_empty_reflog_marker_and_signed_timezone() {
     let hash = gix::hash::Kind::Sha256;
     let h = header(2, hash, 0);
-    for (old, new, timezone, message) in [
-        (0, 0, 0i16, b"".as_slice()),
-        (0, 1, -130, b"message\n"),
-        (1, 1, 530, b"no-newline"),
+    for (old, new, timezone, offset, message) in [
+        (0, 0, 0i16, 0, b"".as_slice()),
+        (0, 1, -130, -5400, b"message\n"),
+        (1, 1, 530, 19800, b"no-newline"),
+        (1, 1, 60, 3600, b"minutes"),
     ] {
         let mut payload = Vec::new();
         let key = [b"HEAD\0".as_slice(), &(u64::MAX - 1).to_be_bytes()].concat();
@@ -842,14 +843,7 @@ fn log_only_empty_reflog_marker_and_signed_timezone() {
         .unwrap();
         let logs = table.logs(b"HEAD", &CancellationToken::new()).unwrap();
         let line = logs[0].1.as_ref().unwrap();
-        assert_eq!(
-            line.signature.time.offset,
-            match timezone {
-                -130 => -5400,
-                530 => 19800,
-                _ => 0,
-            }
-        );
+        assert_eq!(line.signature.time.offset, offset);
         assert_eq!(
             line.message.as_slice(),
             message.strip_suffix(b"\n").unwrap_or(message)
@@ -866,6 +860,25 @@ fn log_only_empty_reflog_marker_and_signed_timezone() {
             usize::from(old != 0 || new != 0)
         );
     }
+}
+
+#[test]
+fn log_timezones_are_minutes_or_the_digits_older_git_wrote() {
+    for hhmm in [
+        -1200i16, -1100, -1000, -930, -900, -800, -700, -600, -500, -400, -330, -300, -230, -200,
+        -100, 0, 100, 200, 300, 330, 400, 430, 500, 530, 545, 600, 630, 700, 800, 845, 900, 930,
+        1000, 1030, 1100, 1200, 1245, 1300, 1345, 1400,
+    ] {
+        let minutes = hhmm / 100 * 60 + hhmm % 100;
+        let seconds = i32::from(minutes) * 60;
+        assert_eq!(log::timezone_seconds(minutes), seconds, "{hhmm} in minutes");
+        // These four are also the minutes of another timezone.
+        if ![300, 330, 600, 630].contains(&hhmm.abs()) {
+            assert_eq!(log::timezone_seconds(hhmm), seconds, "{hhmm} as digits");
+        }
+    }
+    // Neither digits nor a usual timezone.
+    assert_eq!(log::timezone_seconds(67), 67 * 60);
 }
 
 /// A one-block ref table: `first` as a literal name, then `extensions`
