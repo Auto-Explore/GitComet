@@ -2,7 +2,7 @@ use super::conflict_actions::Preparation;
 use super::merge::MergeVersion;
 use super::{DiffCommand, DiffRenderer};
 use crate::MergeOutcome;
-use crate::view::merge_files::MergeFiles;
+use crate::view::merge_files::{MergeFileId, MergeFiles};
 use crate::view::pane_store::PaneStore;
 use crate::view::{RepoId, ThreeWayColumn, components};
 use gitcomet_core::conflict_session::ConflictPayload;
@@ -62,6 +62,8 @@ struct Submission {
     repo_id: RepoId,
     lifetime: Option<u64>,
     path: PathBuf,
+    /// Whose callers hear how it went. Another file can be on screen by then.
+    file: Option<MergeFileId>,
     action: Action,
 }
 
@@ -90,18 +92,38 @@ impl ConflictEditSession {
 }
 
 impl DiffRenderer {
-    /// The merge window is done with the file on screen. Its callers hear how
-    /// it ended, and its unsaved work goes.
+    /// Which file of the merge window the one at `path` is, as long as it is
+    /// not done. The list can have another one open already whose merge is not
+    /// on screen yet.
+    fn merge_file_at(&self, repo_id: RepoId, path: &Path, cx: &gpui::App) -> Option<MergeFileId> {
+        let files = self.merge_files.as_ref()?.read(cx);
+        let repo = self.repositories().iter().find(|repo| repo.id == repo_id);
+        repo.and_then(|repo| files.pending_at(&repo.spec.workdir, path))
+            .or_else(|| files.open_id())
+    }
+
+    /// The file of the merge window that is on screen.
+    pub(in crate::view) fn merge_file_on_screen(&self, cx: &gpui::App) -> Option<MergeFileId> {
+        let resolver = &self.conflict_resolver;
+        match (resolver.repo_id, &resolver.path) {
+            (Some(repo_id), Some(path)) => self.merge_file_at(repo_id, path, cx),
+            _ => self.merge_files.as_ref()?.read(cx).open_id(),
+        }
+    }
+
+    /// The merge window is done with a file whose merge is on screen. Its
+    /// callers hear how it ended, and its unsaved work goes.
     pub(in crate::view) fn finish_merge_file(
         &mut self,
+        file: Option<MergeFileId>,
         outcome: MergeOutcome,
         cx: &mut Context<Self>,
     ) {
-        let Some(files) = self.merge_files.clone() else {
+        let Some((files, file)) = self.merge_files.clone().zip(file) else {
             return;
         };
         self.conflict_edits.done = true;
-        files.update(cx, |files, cx| files.finish(outcome, cx));
+        files.update(cx, |files, cx| files.finish(file, outcome, cx));
     }
 
     /// The buttons that save and the list of files say what the merge window
@@ -111,7 +133,22 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) {
         if let Some(files) = files {
-            cx.observe(files, |_, _, cx| cx.notify()).detach();
+            cx.observe(files, |pane, _, cx| {
+                pane.leave_failed_save(cx);
+                cx.notify();
+            })
+            .detach();
+        }
+    }
+
+    /// A save that failed keeps its merge on screen, but not once somebody goes
+    /// on with another file. That merge is unsaved work then, like any other.
+    fn leave_failed_save(&mut self, cx: &gpui::App) {
+        if let FocusedSave::Failed(submission) = &self.conflict_edits.focused
+            && let Some(files) = &self.merge_files
+            && files.read(cx).open_id() != submission.file
+        {
+            self.conflict_edits.focused = FocusedSave::Idle;
         }
     }
 
@@ -162,8 +199,9 @@ impl DiffRenderer {
         if !self.merge_files.as_ref().is_some_and(is_waiting) {
             return false;
         }
+        let file = self.merge_file_on_screen(cx);
         if !self.conflict_resolved_output_is_modified() {
-            self.finish_merge_file(MergeOutcome::Cancelled, cx);
+            self.finish_merge_file(file, MergeOutcome::Cancelled, cx);
             return true;
         }
         let given_up = self.merge_version(cx);
@@ -183,7 +221,7 @@ impl DiffRenderer {
             }
             let _ = pane.update(cx, |pane, cx| {
                 if pane.merge_version(cx) == given_up {
-                    pane.finish_merge_file(MergeOutcome::Cancelled, cx);
+                    pane.finish_merge_file(file, MergeOutcome::Cancelled, cx);
                 }
             });
         })
@@ -191,10 +229,15 @@ impl DiffRenderer {
         true
     }
 
-    /// What the callers of the file on screen hear once the window closes.
-    pub(super) fn merge_file_closes_as(&mut self, outcome: MergeOutcome, cx: &mut Context<Self>) {
-        if let Some(files) = &self.merge_files {
-            files.update(cx, |files, _| files.close_as(outcome));
+    /// What the callers of a file hear once the window closes.
+    pub(super) fn merge_file_closes_as(
+        &mut self,
+        file: Option<MergeFileId>,
+        outcome: MergeOutcome,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((files, file)) = self.merge_files.as_ref().zip(file) {
+            files.update(cx, |files, _| files.close_as(file, outcome));
         }
     }
 
@@ -301,16 +344,23 @@ impl DiffRenderer {
         path: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        self.begin_focused_save(
-            Submission {
-                repo_id,
-                lifetime: self.active_repo().map(|repo| repo.lifetime()),
-                path,
-                action: Action::Save,
-            },
-            None,
-            cx,
-        );
+        self.begin_focused_save(self.submission(repo_id, path, Action::Save, cx), None, cx);
+    }
+
+    fn submission(
+        &self,
+        repo_id: RepoId,
+        path: PathBuf,
+        action: Action,
+        cx: &gpui::App,
+    ) -> Submission {
+        Submission {
+            repo_id,
+            lifetime: self.active_repo().map(|repo| repo.lifetime()),
+            file: self.merge_file_at(repo_id, &path, cx),
+            path,
+            action,
+        }
     }
 
     pub(in crate::view) fn focused_mergetool_write_side_and_exit(
@@ -332,16 +382,8 @@ impl DiffRenderer {
                 ConflictPayload::from_stage_parts(bytes.clone(), text.clone())
             })
             .unwrap_or(ConflictPayload::Absent);
-        self.begin_focused_save(
-            Submission {
-                repo_id,
-                lifetime: self.active_repo().map(|repo| repo.lifetime()),
-                path: path.to_owned(),
-                action: Action::Checkout(payload),
-            },
-            None,
-            cx,
-        );
+        let submission = self.submission(repo_id, path.to_owned(), Action::Checkout(payload), cx);
+        self.begin_focused_save(submission, None, cx);
     }
 
     pub(in crate::view) fn focused_mergetool_delete_and_exit(
@@ -350,16 +392,8 @@ impl DiffRenderer {
         path: &Path,
         cx: &mut Context<Self>,
     ) {
-        self.begin_focused_save(
-            Submission {
-                repo_id,
-                lifetime: self.active_repo().map(|repo| repo.lifetime()),
-                path: path.to_owned(),
-                action: Action::Delete,
-            },
-            None,
-            cx,
-        );
+        let submission = self.submission(repo_id, path.to_owned(), Action::Delete, cx);
+        self.begin_focused_save(submission, None, cx);
     }
 
     fn focused_bytes(
@@ -469,8 +503,9 @@ impl DiffRenderer {
                     return;
                 }
                 if !this.holds_focused_output() {
+                    let file = submission.file;
                     this.conflict_edits.focused = FocusedSave::Idle;
-                    this.merge_file_closes_as(MergeOutcome::Failed, cx);
+                    this.merge_file_closes_as(file, MergeOutcome::Failed, cx);
                     cx.notify();
                     return;
                 }
@@ -505,8 +540,9 @@ impl DiffRenderer {
             return false;
         }
         if !self.holds_focused_output() {
+            let file = submission.file;
             self.conflict_edits.focused = FocusedSave::Idle;
-            self.merge_file_closes_as(MergeOutcome::Failed, cx);
+            self.merge_file_closes_as(file, MergeOutcome::Failed, cx);
             cx.notify();
             return true;
         }
@@ -542,7 +578,7 @@ impl DiffRenderer {
             self.focused_save_failed(submission, "Newer edits are still unsaved.", cx);
         } else {
             self.conflict_edits.focused = FocusedSave::Idle;
-            self.finish_merge_file(MergeOutcome::Saved, cx);
+            self.finish_merge_file(submission.file, MergeOutcome::Saved, cx);
         }
         true
     }
@@ -558,8 +594,9 @@ impl DiffRenderer {
             "{error}\n\nCould not finish merging {}.",
             request.path.display()
         );
-        self.merge_file_closes_as(MergeOutcome::Failed, cx);
+        self.merge_file_closes_as(request.file, MergeOutcome::Failed, cx);
         self.conflict_edits.focused = FocusedSave::Failed(request);
+        self.leave_failed_save(cx);
         self.commands.defer(
             DiffCommand::Toast(components::ToastKind::Error, message.into()),
             cx,

@@ -39,8 +39,15 @@ struct Caller {
     process: Box<dyn MergeCaller>,
 }
 
+/// Stands for one file of the window, whatever else is on screen by now.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) struct MergeFileId(u64);
+
 pub(in crate::view) struct MergeFile {
+    id: MergeFileId,
     config: FocusedMergetoolConfig,
+    /// Where the store has it.
+    target: FocusedMergetoolBootstrap,
     callers: Vec<Caller>,
     state: MergeFileState,
     /// What the callers hear when the window closes before this is saved.
@@ -48,8 +55,10 @@ pub(in crate::view) struct MergeFile {
 }
 
 impl MergeFile {
-    fn new(config: FocusedMergetoolConfig) -> Self {
+    fn new(id: u64, config: FocusedMergetoolConfig) -> Self {
         Self {
+            id: MergeFileId(id),
+            target: FocusedMergetoolBootstrap::for_file(&config),
             config,
             callers: Vec::new(),
             state: MergeFileState::Waiting,
@@ -112,7 +121,8 @@ pub(crate) struct MergeFiles {
     /// Whoever asked for the file on screen is gone, and so is whoever would
     /// ask for the file after it.
     abandoned: bool,
-    last_caller: u64,
+    /// The last number that a file or a caller got.
+    last_id: u64,
     /// What is left to do until the file on screen has loaded.
     bootstrap: Option<FocusedMergetoolBootstrap>,
     waiting: Option<Task<()>>,
@@ -137,11 +147,11 @@ impl MergeFiles {
             async {}
         });
         let mut files = Self {
-            files: vec![MergeFile::new(first)],
+            files: vec![MergeFile::new(0, first)],
             open: None,
             takes_more: true,
             abandoned: false,
-            last_caller: 0,
+            last_id: 0,
             bootstrap: None,
             waiting: None,
             _on_quit: on_quit,
@@ -160,6 +170,24 @@ impl MergeFiles {
 
     pub(in crate::view) fn open_file(&self) -> Option<&MergeFile> {
         self.open.and_then(|index| self.files.get(index))
+    }
+
+    pub(in crate::view) fn open_id(&self) -> Option<MergeFileId> {
+        self.open_file().map(|file| file.id)
+    }
+
+    /// The file at `path` in `folder`, unless it is done.
+    pub(in crate::view) fn pending_at(&self, folder: &Path, path: &Path) -> Option<MergeFileId> {
+        let is_there = |file: &&MergeFile| {
+            let target = &file.target;
+            file.is_pending() && target.repo_path == folder && target.target_path == path
+        };
+        self.files.iter().find(is_there).map(|file| file.id)
+    }
+
+    fn pending_mut(&mut self, id: MergeFileId) -> Option<&mut MergeFile> {
+        let mut files = self.files.iter_mut();
+        files.find(|file| file.id == id && file.is_pending())
     }
 
     /// What the list calls `file`. Files of two folders can have one name, and
@@ -250,8 +278,7 @@ impl MergeFiles {
             return;
         }
         caller.taken();
-        self.last_caller += 1;
-        let id = self.last_caller;
+        let id = self.next_id();
         if let Some(gone) = caller.gone() {
             cx.spawn(async move |files, cx| {
                 gone.wait().await;
@@ -264,7 +291,8 @@ impl MergeFiles {
             .iter()
             .position(|known| known.is_pending() && known.is_same_file(&file));
         let index = known.unwrap_or_else(|| {
-            self.files.push(MergeFile::new(file));
+            let id = self.next_id();
+            self.files.push(MergeFile::new(id, file));
             self.files.len() - 1
         });
         self.files[index].callers.push(Caller {
@@ -274,6 +302,11 @@ impl MergeFiles {
         self.abandoned = false;
         cx.emit(MergeFilesEvent::Asked);
         cx.notify();
+    }
+
+    fn next_id(&mut self) -> u64 {
+        self.last_id += 1;
+        self.last_id
     }
 
     /// No process can ask for a file any more.
@@ -301,15 +334,22 @@ impl MergeFiles {
         self.abandoned &= file.callers.is_empty();
         self.open = Some(index);
         self.waiting = None;
-        self.bootstrap = Some(FocusedMergetoolBootstrap::for_file(&file.config));
+        self.bootstrap = Some(file.target.clone());
         cx.emit(MergeFilesEvent::Shown);
         cx.notify();
         true
     }
 
-    /// Answer for the file on screen, which is done.
-    pub(in crate::view) fn finish(&mut self, outcome: MergeOutcome, cx: &mut Context<Self>) {
-        let Some(file) = self.open.take().and_then(|open| self.files.get_mut(open)) else {
+    /// Answer for a file that is done. That can be another one than the file
+    /// on screen, which stays then.
+    pub(in crate::view) fn finish(
+        &mut self,
+        id: MergeFileId,
+        outcome: MergeOutcome,
+        cx: &mut Context<Self>,
+    ) {
+        let is_open = self.open_id() == Some(id);
+        let Some(file) = self.pending_mut(id) else {
             return;
         };
         file.state = if outcome == MergeOutcome::Saved {
@@ -318,15 +358,18 @@ impl MergeFiles {
             MergeFileState::Closed
         };
         file.answer(outcome);
-        self.bootstrap = None;
-        cx.emit(MergeFilesEvent::Finished);
+        if is_open {
+            self.open = None;
+            self.bootstrap = None;
+            cx.emit(MergeFilesEvent::Finished);
+        }
         cx.notify();
     }
 
-    /// What the callers of the file on screen hear when the window closes
-    /// before it is saved.
-    pub(in crate::view) fn close_as(&mut self, outcome: MergeOutcome) {
-        if let Some(file) = self.open.and_then(|open| self.files.get_mut(open)) {
+    /// What the callers of a file hear when the window closes before it is
+    /// saved.
+    pub(in crate::view) fn close_as(&mut self, id: MergeFileId, outcome: MergeOutcome) {
+        if let Some(file) = self.pending_mut(id) {
             file.closes_as = outcome;
         }
     }
@@ -424,6 +467,22 @@ pub(in crate::view) mod test_support {
     }
 
     impl MergeFiles {
+        pub(in crate::view) fn finish_open(
+            &mut self,
+            outcome: MergeOutcome,
+            cx: &mut Context<Self>,
+        ) {
+            if let Some(open) = self.open_id() {
+                self.finish(open, outcome, cx);
+            }
+        }
+
+        pub(in crate::view) fn close_open_as(&mut self, outcome: MergeOutcome) {
+            if let Some(open) = self.open_id() {
+                self.close_as(open, outcome);
+            }
+        }
+
         /// What the process that asked for the file on screen exits with when
         /// the window closes now.
         pub(in crate::view) fn closing_code(&self) -> Option<i32> {
@@ -516,7 +575,7 @@ mod tests {
         files.update(cx, |files, cx| {
             files.add(answers.request("git", "a.txt"), cx);
             assert_eq!(states(files), named(&[("a.txt", Open)]));
-            files.finish(MergeOutcome::Saved, cx);
+            files.finish_open(MergeOutcome::Saved, cx);
             assert_eq!(states(files), named(&[("a.txt", Saved)]));
             assert!(files.is_waiting());
         });
@@ -539,10 +598,10 @@ mod tests {
                 states(files),
                 named(&[("a.txt", Waiting), ("b.txt", Waiting), ("c.txt", Open)])
             );
-            files.finish(MergeOutcome::Cancelled, cx);
+            files.finish_open(MergeOutcome::Cancelled, cx);
             assert_eq!(files.next_waiting(), Some(0));
             assert!(files.show(0, cx));
-            files.finish(MergeOutcome::Saved, cx);
+            files.finish_open(MergeOutcome::Saved, cx);
             assert!(!files.show(0, cx), "a finished file stays closed");
             assert_eq!(files.next_waiting(), Some(1));
             assert_eq!(
@@ -553,6 +612,61 @@ mod tests {
         assert_eq!(answers.all(), [("tool", 1), ("tool", 0)]);
     }
 
+    /// A save takes a while, and somebody can choose another file meanwhile.
+    #[gpui::test]
+    fn a_file_that_is_not_on_screen_answers_for_itself(cx: &mut TestAppContext) {
+        let answers = Answers::default();
+        let files = cx.new(|cx| MergeFiles::new(config("a.txt"), cx));
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&events);
+        let _events = cx.update(|cx| {
+            cx.subscribe(&files, move |_, event: &MergeFilesEvent, _| {
+                seen.lock().unwrap().push(*event);
+            })
+        });
+        let [first, second] = files.update(cx, |files, cx| {
+            for (name, path) in [("a", "a.txt"), ("b", "b.txt"), ("c", "c.txt")] {
+                files.add(answers.request(name, path), cx);
+            }
+            let ids = ["a.txt", "b.txt"].map(|path| {
+                let id = files.pending_at(Path::new("/repo"), Path::new(path));
+                id.expect("nobody finished it")
+            });
+            assert_eq!(files.open_id(), Some(ids[0]));
+            for (folder, path) in [("/repo", "d.txt"), ("/other", "a.txt")] {
+                assert_eq!(files.pending_at(Path::new(folder), Path::new(path)), None);
+            }
+            assert!(files.show(1, cx));
+            assert_eq!(files.open_id(), Some(ids[1]));
+            ids
+        });
+        cx.run_until_parked();
+        events.lock().unwrap().clear();
+
+        files.update(cx, |files, cx| {
+            files.finish(first, MergeOutcome::Saved, cx);
+            assert_eq!(answers.all(), [("a", 0)]);
+            let list = [("a.txt", Saved), ("b.txt", Open), ("c.txt", Waiting)];
+            assert_eq!(states(files), named(&list));
+            assert!(files.bootstrap().is_some(), "it can still be loading");
+            // It ended already.
+            files.finish(first, MergeOutcome::Cancelled, cx);
+            files.close_as(first, MergeOutcome::Failed);
+            assert_eq!(states(files), named(&list));
+            let done = files.pending_at(Path::new("/repo"), Path::new("a.txt"));
+            assert_eq!(done, None);
+        });
+        cx.run_until_parked();
+        assert!(events.lock().unwrap().is_empty(), "nothing opens after it");
+        files.update(cx, |files, cx| {
+            files.close_as(second, MergeOutcome::Failed);
+            assert!(files.show(2, cx));
+        });
+        drop(files);
+        cx.update(|_| {});
+        assert_eq!(answers.all(), [("a", 0), ("b", 2), ("c", 1)]);
+    }
+
     #[gpui::test]
     fn the_same_file_asked_for_twice_answers_both(cx: &mut TestAppContext) {
         let answers = Answers::default();
@@ -560,7 +674,7 @@ mod tests {
         files.update(cx, |files, cx| {
             files.add(answers.request("one", "a.txt"), cx);
             files.add(answers.request("two", "a.txt"), cx);
-            files.finish(MergeOutcome::Saved, cx);
+            files.finish_open(MergeOutcome::Saved, cx);
             // Git asks again for a file it did not get.
             files.add(answers.request("again", "a.txt"), cx);
             assert_eq!(
@@ -579,7 +693,7 @@ mod tests {
             files.add(answers.request("open", "a.txt"), cx);
             files.add(answers.request("waiting", "b.txt"), cx);
             // A save that failed is an error, and not a cancelled merge.
-            files.close_as(MergeOutcome::Failed);
+            files.close_open_as(MergeOutcome::Failed);
         });
         drop(files);
         cx.update(|_| {});
@@ -690,7 +804,7 @@ mod tests {
         request.file.repo_path = "/other".into();
         files.update(cx, |files, cx| {
             files.add(request, cx);
-            files.finish(MergeOutcome::Saved, cx);
+            files.finish_open(MergeOutcome::Saved, cx);
             assert_eq!(states(files), named(&[("a.txt", Saved)]));
         });
         assert!(answers.all().is_empty());
@@ -731,7 +845,7 @@ mod tests {
             let label = |files: &MergeFiles, index: usize| files.label(&files.files()[index]);
             assert_eq!([label(files, 0), label(files, 1)], ["a.txt", "b.txt"]);
             assert!(files.goes_on(None));
-            files.finish(MergeOutcome::Saved, cx);
+            files.finish_open(MergeOutcome::Saved, cx);
             assert_eq!(answers.all(), [("one", 0), ("again", 0)]);
 
             assert!(files.show(1, cx));
@@ -759,7 +873,7 @@ mod tests {
             })
         });
         files.update(cx, |files, cx| {
-            files.finish(MergeOutcome::Saved, cx);
+            files.finish_open(MergeOutcome::Saved, cx);
             files.wait(cx);
         });
         cx.executor().advance_clock(NEXT_FILE / 2);
@@ -784,7 +898,7 @@ mod tests {
         );
 
         files.update(cx, |files, cx| {
-            files.finish(MergeOutcome::Saved, cx);
+            files.finish_open(MergeOutcome::Saved, cx);
             files.wait(cx);
         });
         cx.executor().advance_clock(NEXT_FILE);

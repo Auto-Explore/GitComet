@@ -415,6 +415,43 @@ fn files_asked_for_together_can_be_chosen_and_keep_unsaved_work(cx: &mut gpui::T
     run.shows("b.txt");
 }
 
+/// Somebody goes on with another file after a save that failed. Its callers hear
+/// nothing of the file that they do not wait for.
+#[gpui::test]
+fn a_failed_save_does_not_follow_to_another_file(cx: &mut gpui::TestAppContext) {
+    let (mut run, _first) = MergeRun::start(cx, &["a.txt", "b.txt"]);
+    shortcuts::bind_app_keys_and_global_diff_fallback_for_test(run.cx);
+    run.shows("a.txt");
+    let _second = run.ask("b.txt");
+    take_local(run.cx, &run.view);
+    let path = run.directory.path().join("a.txt");
+    let conflicted = run.on_disk("a.txt");
+    std::fs::write(&path, "by another program\n").unwrap();
+    run.click("conflict_save_close");
+    let renderer = crate::view::test_support::diff_renderer(run.cx, &run.view);
+    run.wait("the failed save", |_, app| {
+        renderer.read(app).focused_retry_available().is_some()
+    });
+    assert!(run.is_on_screen("conflict_save_retry"));
+    // From now on, another try would work.
+    std::fs::write(&path, &conflicted).unwrap();
+
+    run.click("merge_files");
+    run.click("context_menu_b_txt_opens_next");
+    run.shows("b.txt");
+    assert!(!run.is_on_screen("conflict_save_retry"));
+    run.save();
+    run.wait_for_answers(&[("b.txt", 0)]);
+    assert_eq!(run.on_disk("b.txt"), "ours\n");
+    assert_eq!(run.on_disk("a.txt"), conflicted);
+
+    run.shows("a.txt");
+    assert_eq!(merge_result(run.cx, &run.view), "ours\n");
+    run.click("conflict_save_close");
+    run.wait_for_answers(&[("b.txt", 0), ("a.txt", 0)]);
+    assert_eq!(run.on_disk("a.txt"), "ours\n");
+}
+
 #[gpui::test]
 fn cancelling_goes_on_to_a_file_that_waits(cx: &mut gpui::TestAppContext) {
     let (mut run, _first) = MergeRun::start(cx, &["a.txt", "b.txt"]);
@@ -434,8 +471,9 @@ fn cancelling_goes_on_to_a_file_that_waits(cx: &mut gpui::TestAppContext) {
     // With nothing left to open, the window closes, and tells Git then. A save
     // that failed before does not count any more.
     let files = run.files();
-    run.cx
-        .update(|_, app| files.update(app, |files, _| files.close_as(MergeOutcome::Failed)));
+    run.cx.update(|_, app| {
+        files.update(app, |files, _| files.close_open_as(MergeOutcome::Failed));
+    });
     run.cx.simulate_keystrokes("escape");
     assert_eq!(run.cx.cx.update(|app| app.windows().len()), 0);
     // Not `TestAppContext::quit`, which frees the context that `run` still has.

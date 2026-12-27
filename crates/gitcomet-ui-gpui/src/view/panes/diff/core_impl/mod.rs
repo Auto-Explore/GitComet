@@ -169,7 +169,8 @@ impl DiffRenderer {
         if self.cancel_merge_file(window, cx) {
             return;
         }
-        self.merge_file_closes_as(crate::MergeOutcome::Cancelled, cx);
+        let file = self.merge_file_on_screen(cx);
+        self.merge_file_closes_as(file, crate::MergeOutcome::Cancelled, cx);
         let handle = window.window_handle();
         // Deferred: the guards update the root view, which may be updating us.
         cx.defer(move |cx| {
@@ -237,7 +238,8 @@ impl DiffRenderer {
                 self.store.dispatch(Msg::ClearDiffSelection { repo_id });
             }
             ClearDiffSelectionAction::ExitFocusedMergetool => {
-                self.merge_file_closes_as(crate::MergeOutcome::Cancelled, cx);
+                let file = self.merge_file_on_screen(cx);
+                self.merge_file_closes_as(file, crate::MergeOutcome::Cancelled, cx);
                 cx.quit();
             }
         }

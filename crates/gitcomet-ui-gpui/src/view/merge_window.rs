@@ -144,8 +144,9 @@ impl GitCometView {
                 cx.quit();
                 return;
             }
+            let file = files.read(cx).open_id();
             renderer.update(cx, |pane, cx| {
-                pane.finish_merge_file(MergeOutcome::Cancelled, cx);
+                pane.finish_merge_file(file, MergeOutcome::Cancelled, cx);
             });
             return;
         }

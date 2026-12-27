@@ -323,7 +323,10 @@ pub(super) fn activate(
             }
         }
         MergeMenuAction::ShowFile { index } => {
-            let files = renderer.read(cx).merge_files.clone();
+            let pane = renderer.read(cx);
+            // The list says that, but may have been drawn before.
+            let is_saving = pane.conflict_save_pending();
+            let files = pane.merge_files.clone().filter(|_| !is_saving);
             if let Some(files) = files {
                 files.update(cx, |files, cx| files.show(index, cx));
             }
