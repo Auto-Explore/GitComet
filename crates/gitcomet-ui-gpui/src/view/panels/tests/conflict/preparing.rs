@@ -228,6 +228,32 @@ fn work_done_before_the_sides_are_compared_stays(cx: &mut TestAppContext) {
     assert_eq!(opened.preparing(), None);
 }
 
+/// Markers only say that a conflict is open, and not that somebody has begun to
+/// decide it.
+#[gpui::test]
+fn a_decision_about_one_side_stays_once_the_sides_are_compared(cx: &mut TestAppContext) {
+    let file = long("long.txt");
+    let mut opened = Opened::showing(cx, &file.path, |repo| file.load_file_into(repo));
+    opened.pick(0, MergeAction::Take(LOCAL));
+    assert_eq!(opened.told(), lines(["local one", "local alone"]));
+    opened.push(|repo| file.load_into(repo));
+    opened.act(|pane, cx| {
+        pick_conflict(pane, 1, MergeAction::Ignore(LOCAL), cx);
+        type_at_end(pane, "typed\n", cx);
+    });
+    opened.draw();
+    let begun = lines(["local one", "local alone", "base two", "typed"]);
+    assert_eq!(opened.told(), begun);
+    assert_eq!(opened.progress().open, [0, 1]);
+    assert!(opened.is_modified());
+
+    opened.pick(0, MergeAction::Ignore(REMOTE));
+    opened.pick(1, MergeAction::Take(REMOTE));
+    let done = lines(["local one", "local alone", "remote two", "typed"]);
+    assert_eq!(opened.told(), done);
+    assert_eq!(opened.progress().open, [0; 0]);
+}
+
 /// It is somebody else who wrote the file. The merge stays until the new one is
 /// ready, or for as long as there is work in it.
 #[gpui::test]

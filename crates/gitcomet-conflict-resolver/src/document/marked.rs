@@ -1,7 +1,8 @@
 //! What became of a file with conflict markers in a document. With that, a
 //! place in one merge of the file can be found in another one.
 
-use super::{MarkerStyle, MergeChange, MergeDocument};
+use super::{ChangeDecision, MarkerStyle, MergeChange, MergeDocument};
+use gitcomet_core::conflict_session::ParsedConflictSegmentRanges;
 use std::ops::Range;
 
 /// A conflict that a file marks.
@@ -30,6 +31,23 @@ pub struct MarkedConflicts {
     marks: Vec<Mark>,
     kept: Vec<KeptText>,
     style: Option<MarkerStyle>,
+}
+
+/// What `before` has decided about one side of the conflicts that `segments`
+/// mark, from the top, if these are its open ones. No marker says that.
+pub(super) fn begun_in(
+    before: Option<&MergeDocument>,
+    segments: &[ParsedConflictSegmentRanges],
+) -> Vec<ChangeDecision> {
+    let is_marked = |segment: &&ParsedConflictSegmentRanges| {
+        matches!(segment, ParsedConflictSegmentRanges::Conflict(_))
+    };
+    let count = segments.iter().filter(is_marked).count();
+    let before = before.filter(|before| before.open_conflict_count() == count);
+    let decisions = before.into_iter().flat_map(|before| {
+        (0..count).filter_map(|nth| before.decision(before.open_conflict(nth)?))
+    });
+    decisions.collect()
 }
 
 impl MarkedConflicts {

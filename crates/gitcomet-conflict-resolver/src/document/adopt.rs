@@ -128,10 +128,22 @@ impl MergeDocument {
     /// marks are undecided, and a change whose text is that of a side is
     /// decided for that side. Whatever else is in the file stays as it is.
     pub fn adopt(&self, fresh: &str, text: &str) -> (Self, String, MarkedConflicts) {
+        self.adopt_from(None, fresh, text)
+    }
+
+    /// The same for a text that `before` wrote. What was decided there about one
+    /// side of a conflict that is still open goes along, since no marker says
+    /// that.
+    pub(super) fn adopt_from(
+        &self,
+        before: Option<&Self>,
+        fresh: &str,
+        text: &str,
+    ) -> (Self, String, MarkedConflicts) {
         let versions = MergeInput::ALL.into_iter();
         let versions = versions.filter_map(|input| Some(&**self.inputs.text(input)?.text()));
         let versions: Vec<_> = versions.collect();
-        let file = FileText::new(text, &versions, self.marker_size);
+        let file = FileText::new(text, &versions, self.marker_size, before);
         let texts = Comparisons::new(self, fresh, &file);
         let mut adopted = Adopted::new(self, &file, &texts);
         let all = InputLines::new(|input| {
@@ -198,10 +210,20 @@ impl<'a> Adopted<'a> {
             return self.push_unmarked(&stretch);
         };
         let pieces = inner.start.min(first.piece)..inner.end.max(last.piece + 1);
-        if self.is_as_written(&stretch, &pieces) {
-            self.put(&pieces, |own| own.push_fresh(&stretch));
-        } else {
-            self.push_as_marked(&stretch);
+        let is_as_written = self.is_as_written(&stretch, &pieces);
+        let is_begun = marked.iter().any(|marked| marked.begun.is_begun());
+        // What somebody has begun to decide stays the conflict that it was, as
+        // long as it can be told from the lines around it.
+        let begun = match marked {
+            [only] => only.begun,
+            _ => ChangeDecision::default(),
+        };
+        let marks = (is_begun || !is_as_written).then(|| self.lines_of_marks(&stretch));
+        match marks {
+            Some(marks) if !is_as_written || marks.iter().all(|mark| mark.is_unedited) => {
+                self.push_as_marked(&stretch, marks);
+            }
+            _ => self.put(&pieces, |own| own.push_fresh(&stretch, begun)),
         }
     }
 
@@ -268,15 +290,16 @@ impl<'a> Adopted<'a> {
         self.put(&pieces, |own| own.keep_change(change, decision, bytes));
     }
 
-    /// The stretch as the merge starts it.
-    fn push_fresh(&mut self, stretch: &Stretch) {
+    /// The stretch as the merge starts it, but for what was decided about one
+    /// side of its conflicts.
+    fn push_fresh(&mut self, stretch: &Stretch, begun: ChangeDecision) {
         let inputs = &self.document.inputs;
         let input = inputs.unchanged();
         for (index, change) in stretch.changes.iter().enumerate() {
             let above = stretch.unchanged(input, index);
             self.builder.push_text(&inputs.lines_text(input, &above));
             self.builder.push_change(&if change.is_conflict() {
-                Part::open_conflict(change.clone())
+                Part::new(change.clone(), begun, None)
             } else {
                 Part::automatic(change.clone())
             });

@@ -260,6 +260,11 @@ impl ChangeDecision {
         self.edited || (self.local != SideState::Open && self.remote != SideState::Open)
     }
 
+    /// Something was decided about one side, and maybe about the other.
+    fn is_begun(&self) -> bool {
+        self.edited || self.local != SideState::Open || self.remote != SideState::Open
+    }
+
     /// The applied sides, in the order of their texts.
     pub fn applied(&self) -> impl Iterator<Item = MergeSide> + use<> {
         let decision = *self;

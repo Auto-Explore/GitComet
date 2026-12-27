@@ -28,8 +28,8 @@ pub(super) struct TextToSave {
 }
 
 impl TextToSave {
-    pub(super) fn put_together(self) -> String {
-        let mut style = self.style;
+    pub(super) fn put_together(&self) -> String {
+        let mut style = self.style.clone();
         if self.result.has_open_conflicts()
             && let Some(session) = &self.session
         {
@@ -46,9 +46,9 @@ struct Versions {
     on_disk: Option<Arc<str>>,
     /// Work that is not saved, which goes along into the merge.
     unsaved: Option<TextToSave>,
-    /// Whether the merge on screen says what is on disk, and has the conflicts
+    /// The merge on screen, if it says what is on disk and has the conflicts
     /// that are marked there.
-    is_on_screen: bool,
+    on_screen: Option<MergeDocument>,
     tab_size: usize,
 }
 
@@ -65,21 +65,30 @@ impl Versions {
 
     fn merge(self) -> ReadyMerge {
         let session = self.session.as_deref();
-        let unsaved = self.unsaved.map(TextToSave::put_together);
+        let unsaved = self.unsaved.as_ref().map(TextToSave::put_together);
         let is_unsaved = unsaved.is_some();
         // Nobody chose Local's text where Git left it without a merge.
         let starts_anew = !is_unsaved && session.is_some_and(|session| session.is_left_unmerged);
         let text = unsaved.as_deref().or(self.on_disk.as_deref());
-        let (document, result, marked) = session
-            .and_then(|session| MergeDocument::from_session(session, text.filter(|_| !starts_anew)))
-            .unwrap_or_else(|| {
-                let marker_size = session.map(|session| session.marker_size);
-                let text = text.unwrap_or_default();
-                MergeDocument::from_markers(text, marker_size.unwrap_or_default())
-            });
+        // The merge that goes on: it says that text, and knows more about it.
+        let before = match &self.unsaved {
+            Some(unsaved) => Some(unsaved.result.document()),
+            None => self.on_screen.as_ref().filter(|_| !starts_anew),
+        };
+        let (document, result, marked) = match before.zip(text) {
+            Some((before, text)) => before.reopened(session, text),
+            None => session
+                .and_then(|session| {
+                    MergeDocument::from_session(session, text.filter(|_| !starts_anew))
+                })
+                .unwrap_or_else(|| {
+                    let marker_size = session.map(|session| session.marker_size);
+                    let text = text.unwrap_or_default();
+                    MergeDocument::from_markers(text, marker_size.unwrap_or_default())
+                }),
+        };
         let marker_style = marked.style().cloned();
-        let keeps_text = is_unsaved || (self.is_on_screen && !starts_anew);
-        let marked = keeps_text.then_some(marked);
+        let marked = before.is_some().then_some(marked);
         ReadyMerge {
             has_conflicts: document.conflict_count() > 0,
             merge: PreparedMerge::new(document, &result, marked, self.tab_size),
@@ -222,8 +231,10 @@ impl DiffRenderer {
             session: session.cloned(),
             on_disk: text_on_disk(session, file),
             unsaved: self.text_to_save(cx).filter(|_| is_unsaved),
-            is_on_screen: on_screen.is_some_and(|merge| merge.planned_session().is_none())
-                && loaded.is_some_and(|loaded| same_on_disk(loaded, file)),
+            on_screen: on_screen
+                .filter(|merge| merge.planned_session().is_none())
+                .filter(|_| loaded.is_some_and(|loaded| same_on_disk(loaded, file)))
+                .and_then(|merge| merge.view.read(cx).document().cloned()),
             tab_size: self.display_tab_width,
         };
         let lifetime = self.active_repo()?.lifetime();

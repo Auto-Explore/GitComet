@@ -1,6 +1,6 @@
 //! Making a document from a merge plan or from conflict markers.
 
-use super::marked::{KeptText, Mark};
+use super::marked::{KeptText, Mark, begun_in};
 use super::{
     ChangeDecision, ChangeKind, ChangeOrigin, ChangeRecord, MarkedConflicts, MarkerStyle,
     MergeChange, MergeDocument, MergeInput, MergeInputs, MergeSide, MergeState, resize_last_piece,
@@ -285,6 +285,30 @@ impl MergeDocument {
         session: &ConflictSession,
         text: Option<&str>,
     ) -> Option<(Self, String, MarkedConflicts)> {
+        Self::of_session(None, session, text)
+    }
+
+    /// This merge with the versions of `session`, or still without them. `text`
+    /// is what it says, with its open conflicts marked. What was decided about
+    /// one side of them goes along, too.
+    pub fn reopened(
+        &self,
+        session: Option<&ConflictSession>,
+        text: &str,
+    ) -> (Self, String, MarkedConflicts) {
+        session
+            .and_then(|session| Self::of_session(Some(self), session, Some(text)))
+            .unwrap_or_else(|| {
+                let marker_size = session.map_or(self.marker_size, |session| session.marker_size);
+                Self::of_markers(Some(self), text, marker_size)
+            })
+    }
+
+    fn of_session(
+        before: Option<&Self>,
+        session: &ConflictSession,
+        text: Option<&str>,
+    ) -> Option<(Self, String, MarkedConflicts)> {
         let own = text.or_else(|| session.current_text());
         let line_ending = [own, session.ours.as_text()]
             .into_iter()
@@ -297,7 +321,7 @@ impl MergeDocument {
         let (mut document, fresh) = Self::from_plan(plan, line_ending);
         document.marker_size = session.marker_size;
         Some(match text {
-            Some(text) => document.adopt(&fresh, text),
+            Some(text) => document.adopt_from(before, &fresh, text),
             None => (document, fresh, MarkedConflicts::default()),
         })
     }
@@ -376,9 +400,18 @@ impl MergeDocument {
     /// yet. It only knows the conflicts that are marked by markers of this size,
     /// and what those say of the inputs.
     pub fn from_markers(text: &str, marker_size: MarkerSize) -> (Self, String, MarkedConflicts) {
+        Self::of_markers(None, text, marker_size)
+    }
+
+    fn of_markers(
+        before: Option<&Self>,
+        text: &str,
+        marker_size: MarkerSize,
+    ) -> (Self, String, MarkedConflicts) {
         use ParsedConflictSegmentRanges as Segment;
 
         let segments = parse_conflict_marker_ranges(text, marker_size);
+        let mut begun = begun_in(before, &segments).into_iter();
         let has_base = segments.iter().all(|segment| match segment {
             Segment::Text(_) => true,
             Segment::Conflict(block) => block.base.is_some(),
@@ -423,7 +456,8 @@ impl MergeDocument {
                         bytes: block.marker_start..block.marker_end,
                         changes: marks.len()..marks.len() + 1,
                     });
-                    builder.push_change(&Part::open_conflict(change));
+                    let begun = begun.next().unwrap_or_default();
+                    builder.push_change(&Part::new(change, begun, None));
                     style.get_or_insert_with(|| MarkerStyle::of(text, block));
                 }
             }

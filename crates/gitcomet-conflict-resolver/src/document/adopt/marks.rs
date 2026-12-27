@@ -124,22 +124,48 @@ impl<'a> StretchText<'a> {
     }
 }
 
+/// What a marked conflict is about.
+pub(super) struct MarkedLines {
+    lines: InputLines,
+    /// Whether it still says what the sides have there.
+    pub(super) is_unedited: bool,
+}
+
+/// What is left of some lines below others.
+fn below(lines: &InputLines, free: &InputLines) -> InputLines {
+    InputLines::new(|input| lines.of(input).end..free.of(input).end)
+}
+
 impl Adopted<'_> {
-    /// Take the conflicts as the file marks them, and what is between them as
-    /// changes of their own.
-    pub(super) fn push_as_marked(&mut self, stretch: &Stretch) {
+    /// The lines of every conflict that is marked in a stretch, from the top.
+    pub(super) fn lines_of_marks(&self, stretch: &Stretch) -> Vec<MarkedLines> {
+        let text = StretchText::new(self.document, &stretch.lines);
+        // Those that no conflict above has.
+        let mut free = stretch.lines.clone();
+        let marked = &self.file.marked[self.file.marked_in(&stretch.pieces())];
+        let marks = marked.iter().map(|marked| {
+            let own = self.lines_of_mark(marked, &text, &free);
+            free = below(&own.lines, &free);
+            own
+        });
+        marks.collect()
+    }
+
+    /// Take the conflicts as the file marks them, with what was decided about
+    /// one side of them, and what is between them as changes of their own.
+    pub(super) fn push_as_marked(&mut self, stretch: &Stretch, marks: Vec<MarkedLines>) {
         let inputs = &self.document.inputs;
         let pieces = stretch.pieces();
-        let text = StretchText::new(self.document, &stretch.lines);
         // The lines and the pieces that are not in the document yet.
         let mut free = stretch.lines.clone();
         let mut next = pieces.start;
-        for marked in &self.file.marked[self.file.marked_in(&pieces)] {
+        let marked = &self.file.marked[self.file.marked_in(&pieces)];
+        for (marked, own) in marked.iter().zip(marks) {
+            let MarkedLines { lines, is_unedited } = own;
             let own = marked.piece..marked.piece + 1;
-            let (lines, is_unedited) = self.lines_of_mark(marked, &text, &free);
             let above = InputLines::new(|input| free.of(input).start..lines.of(input).start);
             self.push_between(above, next..own.start);
-            free = InputLines::new(|input| lines.of(input).end..free.of(input).end);
+            free = below(&lines, &free);
             next = own.end;
 
             let mut origin = lines.origin(inputs);
@@ -151,7 +177,7 @@ impl Adopted<'_> {
             change.whitespace_only = rows.differ_only_in_whitespace(&(0..rows.len()));
             let conflict = Stretch::new(vec![change], lines, &own);
             if is_unedited {
-                self.put(&own, |adopted| adopted.push_fresh(&conflict));
+                self.put(&own, |adopted| adopted.push_fresh(&conflict, marked.begun));
             } else {
                 self.push_typed(&conflict, own);
             }
@@ -159,14 +185,13 @@ impl Adopted<'_> {
         self.push_between(free, next..pieces.end);
     }
 
-    /// Which of the `free` lines of a stretch a marked conflict is about, and
-    /// whether it still says what the sides have there.
+    /// Which of the `free` lines of a stretch a marked conflict is about.
     fn lines_of_mark(
         &self,
         marked: &Marked,
         text: &StretchText<'_>,
         free: &InputLines,
-    ) -> (InputLines, bool) {
+    ) -> MarkedLines {
         let [start, end] = [marked.piece, marked.piece + 1]
             .map(|piece| self.texts.sides.each_ref().map(|side| side.lines_at(piece)));
         let found = MergeSide::ALL.map(|side| {
@@ -185,12 +210,14 @@ impl Adopted<'_> {
         };
         let base = text.base_of(&sides, self.file.base(marked), &free.base);
         let [local, remote] = sides;
-        let lines = InputLines {
-            base,
-            local,
-            remote,
-        };
-        (lines, is_unedited)
+        MarkedLines {
+            lines: InputLines {
+                base,
+                local,
+                remote,
+            },
+            is_unedited,
+        }
     }
 
     /// Lines above, between or below marked conflicts, with changes that end

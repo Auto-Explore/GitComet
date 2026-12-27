@@ -281,6 +281,19 @@ fn a_saved_file_opens_as_it_was() {
             editing.document.open_conflict_count(),
             "seed {seed}"
         );
+        // The merge that wrote it knows more.
+        let (document, fresh) = &editing.fresh;
+        let adopted = document.adopt_from(Some(&editing.document), fresh, &saved);
+        let adopted = Editing::from(adopted);
+        // The line above markers always ends.
+        let [now, before] = [&adopted, &editing].map(Editing::text);
+        assert_eq!(now.trim_end(), before.trim_end(), "seed {seed}");
+        let sides = [&adopted, &editing].map(|editing| {
+            let open = 0..editing.document.open_conflict_count();
+            open.map(|nth| editing.sides(editing.document.open_conflict(nth).unwrap()))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(sides[0], sides[1], "seed {seed}");
     }
 }
 
@@ -333,6 +346,59 @@ fn conflicts_marked_by_another_tool_open_undecided() {
             wrong.push(seed);
         }
     }
+    // Lines that repeat this often fit to several places.
+    assert!(wrong.len() <= 1, "seeds {wrong:?}");
+}
+
+/// What another comparison takes for one conflict can be several of this merge,
+/// or only a part of one.
+#[test]
+fn half_decided_conflicts_stay_as_they_were_marked() {
+    let (mut wrong, mut found) = (Vec::new(), 0);
+    for seed in 0..4_000 {
+        let mut rng = Rng::new(seed);
+        let mut other = editing(&mut rng);
+        for _ in 0..rng.below(4) {
+            let count = other.document.changes().len();
+            let index = rng.below(count);
+            match rng.below(2) {
+                0 if count > 0 => split_somewhere(&mut other, index, &mut rng),
+                1 if count > 0 => join_some(&mut other, index, &mut rng),
+                _ => {}
+            }
+        }
+        let count = other.document.open_conflict_count();
+        let begun = rng.below(count);
+        let Some(begun) = other.document.open_conflict(begun) else {
+            continue;
+        };
+        let side = MergeSide::ALL[rng.below(2)];
+        let action = [MergeAction::Take(side), MergeAction::Ignore(side)][rng.below(2)].clone();
+        other.act(begun, action);
+        found += 1;
+
+        let (document, fresh) = &other.fresh;
+        let adopted = document.adopt_from(Some(&other.document), fresh, &other.with_markers());
+        let (document, text, marked) = adopted;
+        let now = marked.change(&other.document, &document, begun);
+        let mut adopted = Editing::from((document, text));
+        check_changes(&adopted.document, seed);
+        // A line that both sides removed can be a change of its own now, so the
+        // text is only the same once it is decided.
+        let is_same = now.is_some_and(|now| {
+            let is_begun = adopted.sides(now) == other.sides(begun);
+            for (editing, index) in [(&mut other, begun), (&mut adopted, now)] {
+                for side in MergeSide::ALL {
+                    editing.act(index, MergeAction::Take(side));
+                }
+            }
+            is_begun && adopted.change_text(now).trim_end() == other.change_text(begun).trim_end()
+        });
+        if !is_same {
+            wrong.push(seed);
+        }
+    }
+    assert!(found > 1_000, "{found}");
     // Lines that repeat this often fit to several places.
     assert!(wrong.len() <= 1, "seeds {wrong:?}");
 }

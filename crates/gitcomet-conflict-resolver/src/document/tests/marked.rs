@@ -16,7 +16,8 @@ impl Reopened {
         let mut before = Editing::from_markers(text);
         edit(&mut before);
         let (document, fresh) = &merge.fresh;
-        let (document, result, marked) = document.adopt(fresh, &before.with_markers());
+        let text = before.with_markers();
+        let (document, result, marked) = document.adopt_from(Some(&before.document), fresh, &text);
         Self {
             before,
             now: Editing::from((document, result)),
@@ -124,6 +125,96 @@ fn a_conflict_is_found_among_what_is_marked_with_it() {
     let reopened = Reopened::new(text, &merge, |_| {});
     assert_eq!(reopened.now.document.open_conflict_count(), 0);
     assert_eq!(reopened.change(0), Some(0));
+}
+
+const BEGUN: [(MergeAction, (SideState, SideState)); 4] = [
+    (
+        MergeAction::Take(LOCAL),
+        (SideState::Applied, SideState::Open),
+    ),
+    (
+        MergeAction::Take(REMOTE),
+        (SideState::Open, SideState::Applied),
+    ),
+    (
+        MergeAction::Ignore(LOCAL),
+        (SideState::Ignored, SideState::Open),
+    ),
+    (
+        MergeAction::Ignore(REMOTE),
+        (SideState::Open, SideState::Ignored),
+    ),
+];
+
+/// Markers say nothing of that.
+#[test]
+fn a_decision_about_one_side_of_a_conflict_goes_along() {
+    let merge = merge();
+    let undecided = (SideState::Open, SideState::Open);
+    for (action, sides) in BEGUN {
+        for begun in 0..3 {
+            let mut reopened = Reopened::new(MARKED, &merge, |before| {
+                before.act(begun, action.clone());
+            });
+            reopened.check();
+            let now = [0, 1, 2].map(|index| reopened.change(index).unwrap());
+            for (index, now) in now.into_iter().enumerate() {
+                let expected = if index == begun { sides } else { undecided };
+                assert_eq!(reopened.now.sides(now), expected, "{index} {action:?}");
+            }
+
+            // The rest of the decision has the same outcome as before.
+            let open = if sides.0 == SideState::Open {
+                LOCAL
+            } else {
+                REMOTE
+            };
+            reopened.before.act(begun, MergeAction::Take(open));
+            reopened.now.act(now[begun], MergeAction::Take(open));
+            let text = |editing: &Editing| {
+                let open: Vec<_> = editing.document.open_changes().collect();
+                editing.text_for(LOCAL, open)
+            };
+            let [before, now] = [&reopened.before, &reopened.now].map(text);
+            assert_eq!(now, before, "{begun} {action:?}");
+        }
+    }
+}
+
+/// The merge that takes over has other conflicts there. Somebody saw this one.
+#[test]
+fn a_conflict_that_is_half_decided_keeps_its_lines() {
+    let merge = Editing::new("top\na\nb\nend\n", "top\nA\nl\nend\n", "top\na\nr\nend\n");
+    let text = "top\n<<<<<<< ours\nA\nl\n=======\na\nr\n>>>>>>> theirs\nend\n";
+    let mut reopened = Reopened::new(text, &merge, |before| {
+        before.act(0, MergeAction::Take(REMOTE));
+    });
+    assert_eq!(reopened.now.origins(), [ChangeOrigin::Conflict]);
+    assert_eq!(reopened.now.text(), "top\na\nr\nend\n");
+    reopened.now.act(0, MergeAction::Ignore(LOCAL));
+    assert_eq!(reopened.now.text(), "top\na\nr\nend\n");
+    assert_eq!(reopened.now.document.open_conflict_count(), 0);
+}
+
+/// The sides of a file can take a while, and it can be read more than once
+/// until they are there.
+#[test]
+fn a_file_without_its_sides_keeps_the_same_decisions() {
+    for (action, sides) in BEGUN {
+        let mut before = Editing::from_markers(MARKED);
+        before.act(1, action);
+        let text = before.with_markers();
+        let now = Editing::from(before.document.reopened(None, &text));
+        assert_eq!(now.text(), before.text());
+        assert_eq!(now.sides(1), sides);
+        // It says so of the text that it wrote, and of no other.
+        let other = Editing::from(before.document.reopened(None, "nothing\n"));
+        assert_eq!(other.text(), "nothing\n");
+        let fewer = text.replacen("<<<<<<<", "-------", 1);
+        let fewer = Editing::from(before.document.reopened(None, &fewer));
+        assert_eq!(fewer.document.open_conflict_count(), 2);
+        assert_eq!(fewer.sides(1), (SideState::Open, SideState::Open));
+    }
 }
 
 /// The text of a side can have markers, too.

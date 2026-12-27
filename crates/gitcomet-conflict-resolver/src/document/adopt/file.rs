@@ -1,6 +1,7 @@
 //! The text of a file that marks conflicts.
 
-use crate::document::{MarkerStyle, MergeSide};
+use crate::document::marked::begun_in;
+use crate::document::{ChangeDecision, MarkerStyle, MergeDocument, MergeSide};
 use gitcomet_core::conflict_session::{
     MarkerSize, ParsedConflictBlockRanges, ParsedConflictSegmentRanges,
     parse_conflict_marker_ranges_of_versions,
@@ -14,6 +15,8 @@ pub(super) struct Marked {
     /// The piece of the file that it is.
     pub(super) piece: usize,
     parsed: ParsedConflictBlockRanges,
+    /// What was decided about one of its sides, which the file does not say.
+    pub(super) begun: ChangeDecision,
 }
 
 impl Marked {
@@ -44,8 +47,14 @@ fn openings(text: &str, size: MarkerSize) -> impl Iterator<Item = &str> {
 
 impl<'a> FileText<'a> {
     /// `versions` are the texts that are merged. They can have what looks like
-    /// marked conflicts, which are not those of this merge.
-    pub(super) fn new(text: &'a str, versions: &[&str], size: MarkerSize) -> Self {
+    /// marked conflicts, which are not those of this merge. `before` is the
+    /// merge that wrote the file, if it is still there.
+    pub(super) fn new(
+        text: &'a str,
+        versions: &[&str],
+        size: MarkerSize,
+        before: Option<&MergeDocument>,
+    ) -> Self {
         let mut file = Self {
             text,
             starts: Vec::new(),
@@ -66,15 +75,21 @@ impl<'a> FileText<'a> {
             })
         };
         let segments = parse_conflict_marker_ranges_of_versions(text, size, is_text_of_a_version);
+        let mut begun = begun_in(before, &segments).into_iter();
         for segment in segments {
             let lines = match segment {
                 ParsedConflictSegmentRanges::Text(range) => range,
                 ParsedConflictSegmentRanges::Conflict(parsed) => {
+                    let begun = begun.next().unwrap_or_default();
                     let bytes = parsed.marker_start..parsed.marker_end;
                     if !is_text_of_a_version(&text[parsed.marker_start..parsed.theirs.start]) {
                         let piece = file.starts.len();
                         file.starts.push(bytes.start);
-                        file.marked.push(Marked { piece, parsed });
+                        file.marked.push(Marked {
+                            piece,
+                            parsed,
+                            begun,
+                        });
                         continue;
                     }
                     file.literal.push(bytes.clone());
