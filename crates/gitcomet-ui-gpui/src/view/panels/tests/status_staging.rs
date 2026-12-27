@@ -1827,10 +1827,12 @@ fn a_conflict_with_short_markers_has_to_be_decided(cx: &mut gpui::TestAppContext
         Some("Resolve the remaining conflict first.")
     );
     let on_disk = || std::fs::read_to_string(dir.path().join("a.txt")).unwrap();
+    // What Git calls the sides here depends on its version.
+    let written_by_git = on_disk();
     click(cx, "conflict_save");
     wait_for_conflict_save(cx, &view);
     crate::view::test_support::drain_store_worker(&view, cx);
-    assert_eq!(on_disk(), "<<< ours\nours\n===\ntheirs\n>>> theirs\n");
+    assert_eq!(on_disk(), written_by_git);
 
     cx.update(|_, app| diff_renderer.update(app, |pane, cx| pick_ours(pane, cx)));
     draw_and_drain_test_window(cx);
