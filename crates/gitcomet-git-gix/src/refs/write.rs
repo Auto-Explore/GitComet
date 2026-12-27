@@ -1,4 +1,4 @@
-use super::{RefBackend, Reference, backend, failure};
+use super::{HeadState, RefBackend, Reference, backend, failure};
 use gitcomet_core::services::Result;
 use gix::bstr::ByteSlice as _;
 
@@ -68,6 +68,32 @@ pub(crate) fn create(
     }
     let command = format!("option no-deref\0create {name}\0{id}\0").into_bytes();
     transaction(repo, command, Some(message))
+}
+
+/// Moves what HEAD was on when `head` was read to `new`: its branch, or HEAD
+/// itself when it was detached, and never a branch it has been put on since.
+/// Fails, with nothing changed, unless that is still at the commit in `head`.
+/// Git does the write, so its `reference-transaction` hook runs.
+pub(crate) fn advance_head(
+    repo: &gix::Repository,
+    head: &HeadState,
+    new: gix::ObjectId,
+    message: &str,
+) -> Result<()> {
+    let (option, name, old) = match head {
+        HeadState::Symbolic {
+            name,
+            id: Some(old),
+        } => ("", name.as_bstr(), old),
+        HeadState::Symbolic { id: None, .. } => {
+            return Err(failure("HEAD's branch has no commit to move from"));
+        }
+        HeadState::Detached(old) => ("option no-deref\0", "HEAD".into(), old),
+    };
+    let mut commands = format!("{option}update ").into_bytes();
+    commands.extend_from_slice(name);
+    commands.extend_from_slice(format!("\0{new}\0{old}\0").as_bytes());
+    transaction(repo, commands, Some(message))
 }
 
 pub(crate) fn delete(reference: Reference<'_>) -> Result<()> {

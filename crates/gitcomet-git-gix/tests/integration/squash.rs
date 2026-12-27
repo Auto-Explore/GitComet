@@ -865,6 +865,32 @@ fn interactive_rebase_keeps_the_configured_comment_char_when_no_planned_line_col
     );
 }
 
+/// Git reads its comment character when it runs, which can be after this
+/// repository was opened: a line starting with the new one was deleted, by the
+/// rebase and by the amend of the newest commit.
+#[test]
+fn reword_keeps_a_line_starting_with_a_comment_char_set_after_opening() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let repo = dir.path().join("repo");
+    let (_root, _a, b, _c, _d) = linear_repo(&repo);
+    rewrite_by_rebase(&repo);
+    // Without it only an edited message loses its comment lines.
+    run_git(&repo, &["config", "commit.cleanup", "strip"]);
+    let backend = open_backend(&repo);
+    append_config(&repo, &[("core.commentChar", ";")]);
+
+    let message = "Subject\n\n; Keep this line\nLast line";
+    let written = |revision: &str| git_stdout(&repo, &["log", "-1", "--format=%B", revision]);
+    backend
+        .reword_commit_with_output(&commit_id(&b), message)
+        .expect("reword by rebase");
+    assert_eq!(written("HEAD~2"), message);
+    backend
+        .reword_commit_with_output(&commit_id(&rev_parse(&repo, "HEAD")), message)
+        .expect("reword by amend");
+    assert_eq!(written("HEAD"), message);
+}
+
 /// Captures an expected Git failure while preparing a paused rebase.
 #[cfg(unix)]
 fn run_git_allow_fail(repo: &Path, args: &[&str], envs: &[(&str, &str)]) {

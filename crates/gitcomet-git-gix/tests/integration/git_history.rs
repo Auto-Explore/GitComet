@@ -234,6 +234,8 @@ fn rewording_stays_a_rebase_where_git_history_would_do_less() {
     let signs = git_is_at_least(GitVersion::HISTORY_SQUASH);
     for (key, value, in_place) in [
         ("commit.gpgsign", "true", signs),
+        // Git refuses to run with this one, so nothing says what it would do.
+        ("commit.gpgsign", "tru", false),
         ("commit.cleanup", "verbatim", false),
         ("commit.cleanup", "whitespace", true),
         ("notes.rewriteRef", "refs/notes/*", false),
@@ -459,4 +461,245 @@ fn a_squash_git_history_cannot_do_stays_a_rebase() {
         .interactive_rebase_with_output(&root, &squash)
         .unwrap_err();
     assert_eq!(rev_parse(&repo, "HEAD"), head);
+}
+
+/// Runs the calling test again in a child process that `configure` prepares,
+/// with a directory the child finds in `GITCOMET_HISTORY_TEST_DIR`. False in
+/// the parent, and everywhere on a Git without `git history`.
+fn in_child_with_dir(
+    name: &str,
+    configure: impl FnOnce(&mut std::process::Command, &Path),
+) -> bool {
+    const MARKER: &str = "GITCOMET_HISTORY_TEST_CHILD";
+    if !git_is_at_least(GitVersion::HISTORY_REWORD) {
+        return false;
+    }
+    let dir = std::env::var_os(MARKER)
+        .is_none()
+        .then(|| tempfile::tempdir().unwrap());
+    gitcomet_core::test_support::child_test::in_child(MARKER, module_path!(), name, |command| {
+        let dir = dir.as_ref().unwrap().path();
+        command.env(CHILD_DIR, dir);
+        configure(command, dir);
+    })
+}
+
+const CHILD_DIR: &str = "GITCOMET_HISTORY_TEST_DIR";
+
+fn child_dir() -> std::path::PathBuf {
+    std::env::var_os(CHILD_DIR).unwrap().into()
+}
+
+/// Git finds HEAD's branch after the editor has run, so a switch to another
+/// branch in between sent the rewrite there.
+#[cfg(unix)]
+#[test]
+fn a_branch_switch_during_the_rewrite_moves_no_branch() {
+    if !in_child_with_dir(
+        "a_branch_switch_during_the_rewrite_moves_no_branch",
+        |command, dir| {
+            // The message reaches Git's editor through `cp`: this one switches
+            // the branch first.
+            let shims = dir.join("bin");
+            fs::create_dir(&shims).unwrap();
+            gitcomet_core::test_support::script::write_executable(
+                &shims.join("cp"),
+                "#!/bin/sh\ngit -C \"$GITCOMET_HISTORY_TEST_DIR/repo\" symbolic-ref HEAD refs/heads/other || exit 1\ncommand -p cp \"$@\"\n",
+            );
+            let path = std::env::var_os("PATH").unwrap();
+            let path = std::iter::once(shims).chain(std::env::split_paths(&path));
+            command.env("PATH", std::env::join_paths(path).unwrap());
+        },
+    ) {
+        return;
+    }
+    let repo = child_dir().join("repo");
+    let (_root, a, b, _c, d) = linear_repo(&repo);
+    let branch = git_stdout(&repo, &["symbolic-ref", "HEAD"]);
+    run_git(&repo, &["branch", "other"]);
+    let backend = open_backend(&repo);
+    let unmoved = |error: gitcomet_core::error::Error| {
+        assert!(error.to_string().contains("HEAD"), "{error}");
+        assert_eq!(
+            git_stdout(&repo, &["symbolic-ref", "HEAD"]),
+            "refs/heads/other"
+        );
+        assert_eq!(rev_parse(&repo, &branch), d);
+        assert_eq!(rev_parse(&repo, "refs/heads/other"), d);
+        assert_eq!(status(&repo), "");
+        run_git(&repo, &["symbolic-ref", "HEAD", &branch]);
+    };
+
+    unmoved(
+        backend
+            .reword_commit_with_output(&commit_id(&b), "New B")
+            .unwrap_err(),
+    );
+    if git_is_at_least(GitVersion::HISTORY_SQUASH) {
+        // Nor does the rebase then run, which would rewrite the other branch.
+        unmoved(
+            backend
+                .interactive_rebase_with_output(&a, &plan(&*backend, &a, &SQUASH_TWO))
+                .unwrap_err(),
+        );
+    }
+}
+
+/// With a tag named HEAD, Git can't tell which branch `--update-refs=head`
+/// means: it writes the commits, moves nothing and reports success.
+#[test]
+fn a_rewrite_that_git_history_would_not_apply_stays_a_rebase() {
+    if !git_is_at_least(GitVersion::HISTORY_REWORD) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    let (_root, a, b, c, _d) = linear_repo(&repo);
+    let branch = git_stdout(&repo, &["symbolic-ref", "HEAD"]);
+    run_git(&repo, &["update-ref", "refs/tags/HEAD", &c]);
+
+    let backend = open_backend(&repo);
+    let outcome = backend
+        .reword_commit_with_output(&commit_id(&b), "New B")
+        .unwrap();
+    assert!(
+        outcome.output.command.starts_with("git rebase"),
+        "{}",
+        outcome.output.command
+    );
+    let reworded = rev_parse(&repo, &format!("{branch}~2"));
+    assert_eq!(message(&repo, &reworded), "New B");
+    assert_eq!(outcome.rewritten_id, Some(commit_id(&reworded)));
+
+    if git_is_at_least(GitVersion::HISTORY_SQUASH) {
+        let output = backend
+            .interactive_rebase_with_output(&a, &plan(&*backend, &a, &SQUASH_TWO))
+            .unwrap();
+        assert!(
+            output.command.starts_with("git rebase"),
+            "{}",
+            output.command
+        );
+        assert_eq!(
+            git_stdout(&repo, &["log", "--format=%s", &branch]),
+            "Commit D\nSquashed\nCommit A\nRoot commit"
+        );
+    }
+}
+
+/// Git reads its comment character when it runs, which can be after this
+/// repository was opened, and `git history` drops comment lines whatever
+/// `commit.cleanup` says.
+#[test]
+fn a_comment_character_set_after_opening_deletes_no_line() {
+    if !git_is_at_least(GitVersion::HISTORY_REWORD) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    let (_root, a, b, _c, _d) = linear_repo(&repo);
+    append_config(&repo, &[("commit.cleanup", "whitespace")]);
+    let backend = open_backend(&repo);
+    assert!(backend.can_reword_in_place(&commit_id(&b)));
+    append_config(&repo, &[("core.commentChar", ";")]);
+
+    let new_message = "Subject\n\n; Keep this line\nLast line";
+    let outcome = backend
+        .reword_commit_with_output(&commit_id(&b), new_message)
+        .unwrap();
+    assert!(
+        outcome.output.command.starts_with("git history reword"),
+        "{}",
+        outcome.output.command
+    );
+    assert_eq!(message(&repo, "HEAD~2"), new_message);
+
+    if git_is_at_least(GitVersion::HISTORY_SQUASH) {
+        let mut entries = plan(&*backend, &a, &SQUASH_TWO);
+        entries[0].new_message = Some(new_message.into());
+        let output = backend
+            .interactive_rebase_with_output(&a, &entries)
+            .unwrap();
+        assert!(
+            output.command.starts_with("git history squash"),
+            "{}",
+            output.command
+        );
+        assert_eq!(message(&repo, "HEAD^"), new_message);
+    }
+}
+
+/// A signing program that needs no key, as Git's own configuration names one.
+fn stand_in_signer(dir: &Path) -> String {
+    let signer = dir.join("signer.sh");
+    gitcomet_core::test_support::script::write_executable(
+        &signer,
+        "#!/bin/sh\ncat >/dev/null\necho '[GNUPG:] SIG_CREATED ' >&2\nprintf '%s\\n' '-----BEGIN PGP SIGNATURE-----' '' 'signed' '-----END PGP SIGNATURE-----'\n",
+    );
+    signer.to_string_lossy().replace('\\', "/")
+}
+
+/// Rewords `commit`, two below the newest, where no commit is signed yet, and
+/// returns the command that did it once both rewritten commits are signed.
+fn signed_reword(backend: &dyn GitRepository, repo: &Path, commit: &str) -> String {
+    let signed =
+        |revision: &str| git_stdout(repo, &["cat-file", "commit", revision]).contains("\ngpgsig ");
+    assert!(!signed("HEAD") && !signed("HEAD~2"));
+    let outcome = backend
+        .reword_commit_with_output(&commit_id(commit), "New B")
+        .unwrap();
+    assert_eq!(message(repo, "HEAD~2"), "New B");
+    assert!(signed("HEAD") && signed("HEAD~2"));
+    outcome.output.command
+}
+
+/// `git -c` hands its settings to the Git that GitComet starts, and GitComet's
+/// own reader of the configuration does not see them. Before Git 2.98
+/// `git history` signs nothing, so both commits came out unsigned.
+#[test]
+fn settings_that_only_git_reads_keep_the_rebase() {
+    if !in_child_with_dir(
+        "settings_that_only_git_reads_keep_the_rebase",
+        |command, dir| {
+            command.env(
+                "GIT_CONFIG_PARAMETERS",
+                format!(
+                    "'commit.gpgsign=true' 'gpg.program={}'",
+                    stand_in_signer(dir)
+                ),
+            );
+        },
+    ) {
+        return;
+    }
+    let repo = child_dir().join("repo");
+    let (_root, _a, b, _c, _d) = linear_repo(&repo);
+    let backend = open_backend(&repo);
+    assert!(!backend.can_reword_in_place(&commit_id(&b)));
+    let command = signed_reword(&*backend, &repo, &b);
+    assert!(command.starts_with("git rebase"), "{command}");
+}
+
+/// Git also reads files that GitComet's reader is not given, such as the one
+/// of its own installation. Here it is the global file these tests give to
+/// Git alone, which is why this runs in a process of its own.
+#[test]
+fn signing_set_where_only_git_reads_it_still_signs() {
+    if !in_child_with_dir("signing_set_where_only_git_reads_it_still_signs", |_, _| {}) {
+        return;
+    }
+    let repo = child_dir().join("repo");
+    let (_root, _a, b, _c, _d) = linear_repo(&repo);
+    run_git(&repo, &["config", "--unset", "commit.gpgsign"]);
+    run_git(&repo, &["config", "--global", "commit.gpgsign", "true"]);
+    let signer = stand_in_signer(&child_dir());
+    run_git(&repo, &["config", "--global", "gpg.program", &signer]);
+
+    let command = signed_reword(&*open_backend(&repo), &repo, &b);
+    // From Git 2.98 `git history` signs.
+    assert_eq!(
+        command.starts_with("git history reword"),
+        git_is_at_least(GitVersion::HISTORY_SQUASH),
+        "{command}"
+    );
 }
