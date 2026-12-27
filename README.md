@@ -314,8 +314,9 @@ with existing Git merge and diff preferences.
 open one after another in the same window, and each command waits until its own
 file is saved or closed. A program that starts several commands at once finds all
 of its files in the window's list. Files that are in no repository share one
-window too. Set `GITCOMET_FOREGROUND=1` to open a window for one command alone,
-in its own process.
+window too. Another merge into a file that is still in the list, but of other
+versions, opens in a window of its own. Set `GITCOMET_FOREGROUND=1` to open a
+window for one command alone, in its own process.
 
 The focused editor stays open if it cannot write or delete the file. **Retry**
 checks the original file again. **Save As** exports a new copy and leaves the

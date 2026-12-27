@@ -296,18 +296,66 @@ fn a_file_in_no_repository_comes_with_its_versions() {
         let answer = fixture.call_for(file.clone());
         let mut request = next(&requests);
         assert_eq!(request.file, file);
+        request.caller.taken();
         assert_eq!(
             opened(&request.file),
             Some([base, Some("left"), Some("right")].map(|side| side.map(str::to_string)))
         );
-        request.caller.taken();
         request.caller.answer(MergeOutcome::Saved);
         assert_eq!(exit(&answer), Some(exit_code::SUCCESS));
     }
 
+    // Somebody merges other versions into a file that the window has.
+    let mut other = fixture.loose_file("first.txt");
+    other.loose_sides.as_mut().unwrap().local = folder.join("base");
+    let refused = fixture.call_for(other.clone());
+    drop(next(&requests));
+    assert_eq!(exit(&refused), None);
+    let local = |file| opened(file).and_then(|[_, local, _]| local);
+    assert_eq!(local(&other).as_deref(), Some("left"));
+
     let in_a_repository = fixture.file("a.txt");
     loose.add(&in_a_repository);
     assert_eq!(opened(&in_a_repository), None);
+}
+
+/// The window opens the first file before it can say that it has it.
+#[test]
+#[cfg(feature = "gix")]
+fn the_versions_of_the_first_file_are_known_when_the_window_opens() {
+    let fixture = Fixture::new();
+    let folder = fixture.directory.path();
+    for side in ["base", "left", "right"] {
+        std::fs::write(folder.join(side), side).unwrap();
+    }
+    let instance = fixture.instance();
+    let file = fixture.loose_file("first.txt");
+    let window = thread::spawn({
+        let instance = instance.clone();
+        move || {
+            let loose = LooseMerges::default();
+            serve_window(&instance, &loose, |mut first, _more| {
+                let backend = loose.backend_for(&first.file).expect("it is in none");
+                let repo = backend.open(&first.file.repo_path).unwrap();
+                let session = repo.conflict_session(&first.file.conflicted_file_path, None);
+                assert!(session.unwrap().is_some());
+                first.caller.taken();
+                first.caller.answer(MergeOutcome::Saved);
+                0
+            })
+        }
+    });
+    let started = Instant::now();
+    let code = loop {
+        match hand_over(&instance, &file) {
+            None if started.elapsed() < Duration::from_secs(10) => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            code => break code,
+        }
+    };
+    assert_eq!(code, Some(exit_code::SUCCESS));
+    assert_eq!(window.join().unwrap(), 0);
 }
 
 /// The window process of the test below: it saves every file, except for one

@@ -267,7 +267,8 @@ impl MergeFiles {
 
     /// Take a file from another process. A file that is in the list already
     /// gets another caller instead of a second place. One that belongs in
-    /// another window is refused.
+    /// another window is refused, and so are other versions of a file whose
+    /// merge is not done: nobody would see them here.
     pub(crate) fn add(&mut self, request: MergeRequest, cx: &mut Context<Self>) {
         let MergeRequest { file, mut caller } = request;
         if self
@@ -275,6 +276,13 @@ impl MergeFiles {
             .first()
             .is_some_and(|first| !first.config.shares_a_window_with(&file))
         {
+            return;
+        }
+        let known = self
+            .files
+            .iter()
+            .position(|known| known.is_pending() && known.is_same_file(&file));
+        if known.is_some_and(|known| self.files[known].config.loose_sides != file.loose_sides) {
             return;
         }
         caller.taken();
@@ -286,10 +294,6 @@ impl MergeFiles {
             })
             .detach();
         }
-        let known = self
-            .files
-            .iter()
-            .position(|known| known.is_pending() && known.is_same_file(&file));
         let index = known.unwrap_or_else(|| {
             let id = self.next_id();
             self.files.push(MergeFile::new(id, file));
@@ -859,6 +863,42 @@ mod tests {
                 [label(files, 1), label(files, 2)],
                 [whole("/two"), whole("/one")]
             );
+        });
+    }
+
+    /// They would have one merge for both, of the versions of one of them.
+    #[gpui::test]
+    fn other_versions_of_a_file_that_waits_need_another_window(cx: &mut TestAppContext) {
+        let answers = Answers::default();
+        let files = cx.new(|cx| MergeFiles::new(loose("/one", "a.txt"), cx));
+        files.update(cx, |files, cx| {
+            let mut ask = |name, path, base: Option<&str>| {
+                let mut request = answers.request(name, path);
+                request.file = loose("/one", path);
+                let sides = request.file.loose_sides.as_mut().unwrap();
+                sides.base = base.map(Into::into);
+                files.add(request, cx);
+            };
+            ask("first", "a.txt", None);
+            ask("other", "a.txt", Some("/versions/base"));
+            ask("waiting", "b.txt", None);
+            ask("other", "b.txt", Some("/versions/base"));
+            ask("same", "b.txt", None);
+            let list = [("a.txt", Open), ("b.txt", Waiting)];
+            assert_eq!(states(files), named(&list));
+            files.finish_open(MergeOutcome::Saved, cx);
+            assert!(files.show(1, cx));
+            files.finish_open(MergeOutcome::Saved, cx);
+        });
+        assert_eq!(answers.all(), [("first", 0), ("waiting", 0), ("same", 0)]);
+
+        // Nobody works on it any more.
+        files.update(cx, |files, cx| {
+            let mut request = answers.request("later", "a.txt");
+            request.file = loose("/one", "a.txt");
+            request.file.loose_sides.as_mut().unwrap().base = Some("/versions/base".into());
+            files.add(request, cx);
+            assert_eq!(files.next_waiting(), Some(2));
         });
     }
 

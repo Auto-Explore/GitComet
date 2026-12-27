@@ -272,8 +272,8 @@ fn start_window(instance: &Path, args: &[OsString]) -> io::Result<Child> {
 }
 
 /// Be the window at `instance`: `open` gets the first file and those that come
-/// later, and returns once the window closed. `loose` knows each of them before
-/// `open` gets it.
+/// later, and returns once the window closed. `loose` knows the first one before
+/// that, and every other one as soon as the window takes it.
 pub(crate) fn serve_window(
     instance: &Path,
     loose: &LooseMerges,
@@ -284,6 +284,7 @@ pub(crate) fn serve_window(
             let Some(first) = requests.recv_timeout(FIRST_FILE_TIMEOUT) else {
                 return exit_code::SUCCESS;
             };
+            loose.add(&first.file);
             let code = open(first, requests);
             // Until here, a call that came too late was refused.
             drop(server);
@@ -348,10 +349,11 @@ fn serve(
         &wire.product,
     )?;
     let file = wire.into_file()?;
-    loose.add(&file);
     let (presence, gone) = caller_presence();
     let caller = Box::new(WaitingCall {
         stream: stream.try_clone()?,
+        file: file.clone(),
+        loose: loose.clone(),
         gone: Some(gone),
     });
     // A refused request tells the call by itself, when it is dropped.
@@ -368,11 +370,15 @@ fn serve(
 /// A `gitcomet mergetool` that waits for its answer.
 struct WaitingCall {
     stream: TcpStream,
+    file: FocusedMergetoolConfig,
+    loose: LooseMerges,
     gone: Option<CallerGone>,
 }
 
 impl MergeCaller for WaitingCall {
     fn taken(&mut self) {
+        // Not before: the window can have other versions of the same file.
+        self.loose.add(&self.file);
         let _ = writeln!(self.stream, "{SHOWN_REPLY}");
     }
 
