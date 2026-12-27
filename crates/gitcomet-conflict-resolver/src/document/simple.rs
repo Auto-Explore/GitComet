@@ -7,7 +7,8 @@ use gitcomet_core::merge::merge_words;
 use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
-/// Why a conflict is a simple one.
+/// Why a conflict is a simple one. Only whitespace is without the base: nothing
+/// tells a line that one side added from one that the other side removed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SimpleRule {
     /// Each side changed other words, or other lines beside each other.
@@ -25,6 +26,7 @@ impl SimpleRule {
     fn resolve(self, change: &MergeChange, inputs: &MergeInputs) -> Option<MergeAction> {
         let text = |input| inputs.lines_text(input, change.lines(input));
         let merged = |merge: fn(&str, &str, &str) -> Option<String>, rule| {
+            inputs.text(MergeInput::Base)?;
             let (base, local, remote) = (
                 text(MergeInput::Base),
                 text(MergeInput::Local),

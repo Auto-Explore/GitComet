@@ -160,3 +160,27 @@ fn without_a_base_only_whitespace_is_simple() {
     assert!(editing.apply(&simple, SimpleRule::List).is_empty());
     assert_eq!(editing.document.open_conflict_count(), 1);
 }
+
+/// Without a base nobody knows that Remote removed what Local has.
+#[test]
+fn a_line_that_one_side_removed_does_not_come_back_without_a_base() {
+    for (base, local, remote) in [
+        ("a\nold\nb\n", "a\nnew\nb\n", "a\nb\n"),
+        ("a\nold\nb\n", "a\nb\n", "a\nnew\nb\n"),
+        ("- a\n- old\n- b\n", "- a\n- new\n- b\n", "- a\n- b\n"),
+        ("- a\n- old\n", "- a\n", "- a\n- new\n- other\n"),
+    ] {
+        for base in [None, Some(base)] {
+            let mut editing = Editing::with_base(base, local, remote);
+            let simple = SimpleMerges::find(&editing.document);
+            for rule in SimpleRule::ALL {
+                assert!(editing.apply(&simple, rule).is_empty(), "{rule:?} {base:?}");
+            }
+            assert_eq!(
+                editing.document.open_conflict_count(),
+                1,
+                "{base:?} {local:?}"
+            );
+        }
+    }
+}
