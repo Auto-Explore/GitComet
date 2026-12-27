@@ -1138,7 +1138,6 @@ fn launch_mergetool_override_keeps_failed_or_unresolved_conflicts_unstaged() {
     }
 }
 
-#[cfg(unix)]
 /// Git makes the markers of a file as long as its attributes say.
 #[test]
 fn conflict_markers_of_another_size_are_not_staged() {
@@ -1174,6 +1173,7 @@ fn conflict_markers_of_another_size_are_not_staged() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn launch_mergetool_reports_a_symlink_conflict_as_such() {
     test_git_env::ensure_initialized();
