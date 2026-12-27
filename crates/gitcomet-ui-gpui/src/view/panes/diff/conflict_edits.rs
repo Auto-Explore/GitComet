@@ -406,7 +406,7 @@ impl DiffRenderer {
             cx.notify();
             return None;
         }
-        let output = self.merge_text_for_save(cx)?;
+        let output = self.finished_merge_text(cx)?;
         let output = self.conflict_output_text_for_save(repo_id, path, output);
         self.conflict_output_bytes_for_save(output, cx)
     }

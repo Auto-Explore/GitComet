@@ -7,7 +7,7 @@ use super::scrolling::{Anchor, Place};
 use super::{MergeView, Pane};
 use crate::kit::PreparedText;
 use crate::view::conflict_resolver::document::{
-    MarkedConflicts, MarkerLines, MergeChange, MergeDocument,
+    MarkedConflicts, MarkerLines, MergeChange, MergeDocument, ResultLines,
 };
 use gpui::App;
 
@@ -15,6 +15,7 @@ pub(in crate::view) struct PreparedMerge {
     pub(super) document: MergeDocument,
     pub(super) texts: [PreparedText; PANES],
     pub(super) marker_lines: MarkerLines,
+    pub(super) result_lines: ResultLines,
     /// Which conflicts of the open merge became which changes. `None` when this
     /// one is not made of what that one says.
     marked: Option<MarkedConflicts>,
@@ -39,6 +40,7 @@ impl PreparedMerge {
         let result = texts[Pane::Result.index()].snapshot().rope();
         Self {
             marker_lines: MarkerLines::of(&result, document.marker_size()),
+            result_lines: ResultLines::of(&document, &result),
             document,
             texts,
             marked,

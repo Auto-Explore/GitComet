@@ -11,7 +11,7 @@ impl Editing {
             .collect();
         let indices = actions.iter().map(|(index, _)| *index).collect();
         if let Some(edit) = self.document.decide_all(actions, &self.result) {
-            self.result.replace(edit.range, &edit.text);
+            self.put(edit);
         }
         self.check();
         indices

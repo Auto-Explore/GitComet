@@ -284,7 +284,7 @@ fn several_changes_are_decided_in_one_edit() {
         .document
         .decide_all(actions, &editing.result)
         .unwrap();
-    editing.result.replace(edit.range, &edit.text);
+    editing.put(edit);
     editing.check();
     assert_eq!(editing.text(), "1\nra\n2\nlb\nrb\n3\nrc\n4\n");
     assert_eq!(editing.document.open_conflict_count(), 0);

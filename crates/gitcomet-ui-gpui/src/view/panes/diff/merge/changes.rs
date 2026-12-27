@@ -8,7 +8,7 @@ use super::syntax::TextEdit;
 use super::{MergeEvent, MergeView, Pane};
 use crate::kit::{RowGap, TextInput, UndoCompanion};
 use crate::view::conflict_resolver::document::{
-    MergeAction, MergeChange, MergeDocument, MergeEdit, MergeState,
+    MergeAction, MergeChange, MergeDocument, MergeEdit, MergeState, ResultLines,
 };
 use crate::view::panes::diff::helpers::coalesce_edit_deltas;
 use gpui::{Context, Entity, Window};
@@ -203,10 +203,17 @@ impl MergeView {
     }
 
     pub(super) fn result_changed(&mut self, edited: Option<TextEdit>, cx: &mut Context<Self>) {
-        if let Some((replaced, text)) = &edited {
+        if let Some(document) = &self.document {
             let result = self.input(Pane::Result).read(cx).text_snapshot().rope();
+            // A decision about the same text can still move the changes.
+            let (replaced, inserted) = edited
+                .as_ref()
+                .map_or((0..0, 0), |(replaced, text)| (replaced.clone(), text.len()));
             self.marker_lines
-                .note_edit(replaced.clone(), text.len(), &result);
+                .note_edit(replaced.clone(), inserted, &result);
+            self.result_lines
+                .note_edit(replaced, inserted, document, &result);
+            debug_assert_eq!(self.result_lines, ResultLines::of(document, &result));
         }
         self.lines_moved(cx);
         if edited.is_some() {
@@ -231,10 +238,7 @@ impl MergeView {
         self.drop_needless_excerpts(cx);
         let input = self.input(Pane::Result).clone();
         let result = input.read(cx).text_snapshot().rope();
-        let lines = self
-            .document
-            .as_ref()
-            .map_or_else(Vec::new, |document| document.all_result_lines(&result));
+        let lines = std::mem::take(&mut self.result_lines);
         let mut placed = self.fold_unchanged(&lines, &result, cx);
         if let Some(document) = &self.document {
             if self.layout() == MergeLayout::Cards {
@@ -261,6 +265,7 @@ impl MergeView {
             let gap = RowGap::space(lines[change].end, height);
             placed.push((PaneGap { change, kind }, gap));
         }
+        self.result_lines = lines;
         placed.sort_by_key(|(owner, _)| *owner);
         let (owners, gaps): (Vec<_>, Vec<_>) = placed.into_iter().unzip();
         let is_fold = |(_, owner): &(usize, &PaneGap)| owner.kind == GapKind::Fold;

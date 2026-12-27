@@ -52,6 +52,8 @@ fn places_outside_of_marks(file: &str) -> Vec<usize> {
 struct Editing {
     document: MergeDocument,
     result: Rope,
+    /// Follow every edit.
+    lines: ResultLines,
     /// As it was before any decision.
     fresh: (MergeDocument, String),
 }
@@ -107,17 +109,32 @@ impl Editing {
 
     fn act(&mut self, index: usize, action: MergeAction) -> &mut Self {
         if let Some(edit) = self.document.decide(index, action, &self.result) {
-            self.result.replace(edit.range, &edit.text);
+            self.put(edit);
         }
         self.check();
         self
+    }
+
+    /// Go back to an earlier state, which read `text`.
+    fn restore(&mut self, state: MergeState, text: String) {
+        self.document.restore(state);
+        self.put(MergeEdit::between(&self.result, text));
+        self.check();
+    }
+
+    /// Put an edit of the document into its text.
+    fn put(&mut self, edit: MergeEdit) {
+        self.result.replace(edit.range.clone(), &edit.text);
+        let (replaced, inserted) = (edit.range, edit.text.len());
+        self.lines
+            .note_edit(replaced, inserted, &self.document, &self.result);
     }
 
     /// Give lines of an input a change of their own, and say which one it is.
     fn split(&mut self, index: usize, input: MergeInput, lines: Range<usize>) -> Option<usize> {
         let split = self.document.split(index, input, &lines, &self.result);
         let index = split.map(|(index, edit)| {
-            self.result.replace(edit.range, &edit.text);
+            self.put(edit);
             index
         });
         self.check();
@@ -126,7 +143,7 @@ impl Editing {
 
     fn join(&mut self, changes: Range<usize>) -> &mut Self {
         if let Some(edit) = self.document.join(changes, &self.result) {
-            self.result.replace(edit.range, &edit.text);
+            self.put(edit);
         }
         self.check();
         self
@@ -147,7 +164,10 @@ impl Editing {
 
     fn type_at(&mut self, range: Range<usize>, text: &str) -> &mut Self {
         self.result.replace(range.clone(), text);
-        self.document.note_edit(range, text.len(), &self.result);
+        self.document
+            .note_edit(range.clone(), text.len(), &self.result);
+        self.lines
+            .note_edit(range, text.len(), &self.document, &self.result);
         self.check();
         self
     }
@@ -166,13 +186,20 @@ impl Editing {
     fn check(&self) {
         let document = &self.document;
         assert_eq!(document.result_len(), self.result.len());
-        let lines = document.all_result_lines(&self.result);
-        assert_eq!(lines.len(), document.changes().len());
+        assert_eq!(self.lines, ResultLines::of(document, &self.result));
+        assert_eq!(self.lines.len(), document.changes().len());
+        for (index, (change, is_open)) in document.changes_with_open().enumerate() {
+            assert_eq!(Some(change), document.change(index));
+            assert_eq!(is_open, document.is_open_conflict(index));
+        }
         let mut end = 0;
-        for (index, lines) in lines.into_iter().enumerate() {
+        for (index, lines) in self.lines.iter().enumerate() {
             let range = document.result_range(index).unwrap();
             assert!(range.start >= end && range.end <= self.result.len());
-            assert_eq!(document.result_lines(index, &self.result), Some(lines));
+            assert_eq!(
+                document.result_lines(index, &self.result).as_ref(),
+                Some(lines)
+            );
             end = range.end;
             let decision = document.decision(index).unwrap();
             if decision.edited {
@@ -214,8 +241,10 @@ impl From<(MergeDocument, String, MarkedConflicts)> for Editing {
 
 impl From<(MergeDocument, String)> for Editing {
     fn from((document, fresh): (MergeDocument, String)) -> Self {
+        let result = Rope::from_text(&fresh);
         let editing = Self {
-            result: Rope::from_text(&fresh),
+            lines: ResultLines::of(&document, &result),
+            result,
             fresh: (document.clone(), fresh),
             document,
         };

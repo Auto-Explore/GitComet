@@ -3,7 +3,7 @@
 
 use super::paint::result_background;
 use crate::theme::{AppTheme, composite_over, contrast_ratio, with_alpha};
-use crate::view::conflict_resolver::document::{ChangeKind, MergeDocument};
+use crate::view::conflict_resolver::document::{ChangeKind, MergeChange, MergeDocument};
 use gpui::Rgba;
 
 /// How strong the tints can be, and how faint they get at most.
@@ -34,14 +34,19 @@ impl Tone {
 
     /// The tone of a change as it is decided now.
     pub(super) fn of(document: &MergeDocument, index: usize) -> Option<Self> {
-        if document.is_open_conflict(index) {
-            return Some(Self::Conflict);
+        let change = document.change(index)?;
+        Some(Self::of_change(change, document.is_open_conflict(index)))
+    }
+
+    pub(super) fn of_change(change: &MergeChange, is_open_conflict: bool) -> Self {
+        if is_open_conflict {
+            return Self::Conflict;
         }
-        Some(match document.change(index)?.kind() {
+        match change.kind() {
             ChangeKind::Added => Self::Added,
             ChangeKind::Modified => Self::Modified,
             ChangeKind::Removed => Self::Removed,
-        })
+        }
     }
 
     /// The outline of the change and its mark on the marker map.

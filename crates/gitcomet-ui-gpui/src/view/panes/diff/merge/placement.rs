@@ -174,8 +174,7 @@ impl MergeView {
                     }
                 }
                 None => {
-                    let result = self.input(pane).read(cx).text_snapshot().rope();
-                    for (index, own) in document.all_result_lines(&result).iter().enumerate() {
+                    for (index, own) in self.result_lines.iter().enumerate() {
                         place(index, own);
                     }
                 }

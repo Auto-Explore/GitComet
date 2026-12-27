@@ -5,7 +5,7 @@ use super::{MergeLayout, MergeVersion, MergeView, Pane};
 use crate::kit::rope::Rope;
 use crate::kit::text_runs::overlay_highlights;
 use crate::kit::{LineGeometry, TextInput};
-use crate::view::conflict_resolver::document::{MergeDocument, MergeInput};
+use crate::view::conflict_resolver::document::{MergeDocument, MergeInput, ResultLines};
 use crate::view::panes::diff::diff_search::{DiffSearchMatcher, file_editor_search_ranges};
 use crate::view::panes::diff::helpers::reveal_scroll_x;
 use crate::view::rows::query_highlight_style;
@@ -62,7 +62,7 @@ impl MergeTexts {
     ) -> Vec<MergeMatch> {
         let result = &self.version.text;
         let rope = result.rope();
-        let lines = self.document.all_result_lines(&rope);
+        let lines = ResultLines::of(&self.document, &rope);
         let mut found = Vec::new();
 
         for bytes in file_editor_search_ranges(result, matcher, most) {

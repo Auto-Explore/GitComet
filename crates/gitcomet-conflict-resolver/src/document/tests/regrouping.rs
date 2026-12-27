@@ -237,13 +237,11 @@ fn joining_the_parts_of_a_conflict_gives_the_conflict() {
 fn an_earlier_state_brings_the_changes_back() {
     let mut editing = conflict();
     editing.act(0, MergeAction::TakeOnly(LOCAL));
-    let (state, result) = (editing.document.state().clone(), editing.result.clone());
+    let (state, text) = (editing.document.state().clone(), editing.text());
     editing.split(0, MergeInput::Local, 2..3);
     editing.act(1, MergeAction::TakeOnly(REMOTE));
     editing.join(1..3);
-    editing.document.restore(state);
-    editing.result = result;
-    editing.check();
+    editing.restore(state, text);
     assert_eq!(editing.origins(), [Conflict]);
 }
 

@@ -75,16 +75,15 @@ impl MergeView {
         let Some(document) = &self.document else {
             return;
         };
-        for index in 0..document.changes().len() {
-            let (Some(tone), Some(lines)) =
-                (Tone::of(document, index), self.placement.rows(pane, index))
-            else {
+        for (index, (change, is_open)) in document.changes_with_open().enumerate() {
+            let Some(lines) = self.placement.rows(pane, index) else {
                 continue;
             };
             if self.unmarked.contains(document, index) {
                 continue;
             }
-            if tone == Tone::Conflict {
+            let tone = Tone::of_change(change, is_open);
+            if is_open {
                 marks.conflicts.push(marks.edits.len());
             }
             marks.edits.push(EditSpan::merge(index, lines, tone));

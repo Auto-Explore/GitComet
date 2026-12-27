@@ -198,7 +198,7 @@ fn decisions_in_any_order_give_the_same_text() {
         });
         let actions: Vec<_> = actions.collect();
         if let Some(edit) = at_once.document.decide_all(actions, &at_once.result) {
-            at_once.result.replace(edit.range, &edit.text);
+            at_once.put(edit);
         }
         at_once.check();
         assert_eq!(at_once.text(), editing.text(), "seed {seed}");
@@ -492,7 +492,7 @@ fn folds_hide_the_same_unchanged_lines_everywhere() {
         let mut places: Vec<Option<usize>> = Vec::new();
         for _ in 0..8 {
             let lines = |document: &MergeDocument, result: &Rope| {
-                let own = document.all_result_lines(result);
+                let own = ResultLines::of(document, result);
                 (own, lines_of(0..result.len(), result).end)
             };
             let (own, end) = lines(&editing.document, &editing.result);

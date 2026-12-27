@@ -299,7 +299,12 @@ impl DiffRenderer {
             lifetime,
             contents: previous,
         };
-        let Some(text) = self.merge_text_for_save(cx) else {
+        let text = if stage {
+            self.finished_merge_text(cx)
+        } else {
+            self.merge_text_for_save(cx)
+        };
+        let Some(text) = text else {
             return;
         };
         let text = self.conflict_output_text_for_save(repo_id, &path, text);

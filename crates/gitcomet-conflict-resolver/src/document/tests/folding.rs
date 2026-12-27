@@ -45,7 +45,7 @@ impl Folding {
         let Editing {
             document, result, ..
         } = &self.editing;
-        let own = document.all_result_lines(result);
+        let own = ResultLines::of(document, result);
         self.folds.update(document, result, &own, moved);
     }
 

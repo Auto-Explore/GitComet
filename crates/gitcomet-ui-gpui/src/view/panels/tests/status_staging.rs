@@ -1844,6 +1844,44 @@ fn a_conflict_with_short_markers_has_to_be_decided(cx: &mut gpui::TestAppContext
     crate::view::test_support::drain_store_worker(&view, cx);
 }
 
+/// The button goes by what was followed from edit to edit. The text that is
+/// staged is searched for markers all the same.
+#[gpui::test]
+fn markers_typed_into_the_result_are_not_staged(cx: &mut gpui::TestAppContext) {
+    let (dir, store, view, diff_renderer, cx) = open_text_resolver(cx);
+    wait_for_full_conflict(cx, &view, &store);
+    let on_disk = || std::fs::read(dir.path().join("a.txt")).unwrap();
+    let before = on_disk();
+    cx.update(|_, app| {
+        diff_renderer.update(app, |pane, cx| {
+            pick_ours(pane, cx);
+            type_at_end(pane, "<<<<<<< a\nb\n=======\nc\n>>>>>>> d\n", cx);
+        });
+    });
+    draw_and_drain_test_window(cx);
+    let reason = "Remove the conflict markers from the result first.";
+    let tooltip = crate::kit::test_support::hover_tooltip(cx, "conflict_save_stage");
+    assert_eq!(tooltip.as_deref(), Some(reason));
+
+    cx.update(|_, app| {
+        let merge = diff_renderer.read(app).merge_view().cloned().unwrap();
+        merge.update(app, |merge, _| merge.forget_marker_lines());
+        diff_renderer.update(app, |_, cx| cx.notify());
+    });
+    draw_and_drain_test_window(cx);
+    click(cx, "conflict_save_stage");
+    crate::view::test_support::drain_store_worker(&view, cx);
+    let messages = cx.update(|_, app| {
+        let toasts = view.read(app).toast_host.read(app);
+        toasts.toasts_for_tests(app)
+    });
+    assert!(messages.iter().any(|(_, text)| text == reason));
+    assert_eq!(on_disk(), before);
+    assert!(!git_output(dir.path(), &["ls-files", "--unmerged"]).is_empty());
+    store.dispatch(Msg::CloseRepo { repo_id: REPO });
+    crate::view::test_support::drain_store_worker(&view, cx);
+}
+
 /// Ctrl+S saves the merge, also while two versions of it are compared.
 #[gpui::test]
 fn the_save_shortcut_works_while_versions_are_compared(cx: &mut gpui::TestAppContext) {

@@ -89,17 +89,7 @@ impl ConflictSave {
 
     /// What is left to do in the merge before it can be saved this way.
     fn missing(self, check: ConflictStageSafetyCheck) -> Option<SharedString> {
-        if !self.finishes() {
-            return None;
-        }
-        match check.unresolved_blocks {
-            0 if check.has_conflict_markers => {
-                Some("Remove the conflict markers from the result first.".into())
-            }
-            0 => None,
-            1 => Some("Resolve the remaining conflict first.".into()),
-            n => Some(format!("Resolve the {n} remaining conflicts first.").into()),
-        }
+        self.finishes().then(|| check.missing()).flatten()
     }
 }
 

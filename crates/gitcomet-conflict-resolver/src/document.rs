@@ -21,6 +21,7 @@ mod marker_lines;
 mod output;
 mod recompare;
 mod regroup;
+mod result_lines;
 mod simple;
 
 pub use align::MarkedLines;
@@ -30,6 +31,7 @@ pub use inputs::{InputText, MergeInputs};
 pub use marked::MarkedConflicts;
 pub use marker_lines::MarkerLines;
 pub use output::MarkerStyle;
+pub use result_lines::ResultLines;
 pub use simple::{SimpleMerges, SimpleRule};
 
 use gitcomet_core::conflict_session::{AutosolveRule, MarkerSize};
@@ -515,6 +517,14 @@ impl MergeDocument {
             .is_some_and(|(_, record)| record.is_open_conflict())
     }
 
+    /// Every change, and whether it is an open conflict. This takes less than
+    /// to ask for one after the other, which looks each of them up.
+    pub fn changes_with_open(&self) -> impl Iterator<Item = (&MergeChange, bool)> {
+        let records = self.state.records.iter();
+        let is_open = records.map(ChangeRecord::is_open_conflict);
+        self.state.changes.iter().zip(is_open)
+    }
+
     /// The bytes of the result this document describes.
     pub fn result_len(&self) -> usize {
         self.state.len
@@ -533,18 +543,14 @@ impl MergeDocument {
         Some(lines_of(self.result_range(index)?, result))
     }
 
-    /// The lines of every change in the result, in order.
-    pub fn all_result_lines(&self, result: &Rope) -> Vec<Range<usize>> {
+    /// Where every change is in the result, in order.
+    fn result_ranges(&self) -> impl Iterator<Item = Range<usize>> {
         let mut end = 0;
-        self.state
-            .records
-            .iter()
-            .map(|record| {
-                let start = end + record.gap;
-                end = start + record.len;
-                lines_of(start..end, result)
-            })
-            .collect()
+        self.state.records.iter().map(move |record| {
+            let start = end + record.gap;
+            end = start + record.len;
+            start..end
+        })
     }
 
     /// The changes with text in `range` of the result, or without any text but

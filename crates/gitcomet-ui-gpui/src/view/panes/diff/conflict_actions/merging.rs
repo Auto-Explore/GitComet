@@ -6,6 +6,7 @@ use super::super::DiffRenderer;
 use super::super::merge::{
     MergeDisplay, MergeEvent, MergeStep, MergeVersion, MergeView, Pane, SideNames,
 };
+use super::super::services::DiffCommand;
 use super::ConflictStageSafetyCheck;
 use super::comparing::Comparison;
 use super::preparing::{ReadyMerge, TextToSave};
@@ -13,6 +14,7 @@ use super::searching::MergeSearch;
 use crate::kit::TextInput;
 use crate::theme::AppTheme;
 use crate::view::PopoverKind;
+use crate::view::components::ToastKind;
 use crate::view::conflict_resolver::document::{
     MarkerStyle, MergeAction, MergeDocument, MergeSide,
 };
@@ -343,6 +345,26 @@ impl DiffRenderer {
     /// that are left.
     pub(in crate::view::panes::diff) fn merge_text_for_save(&self, cx: &App) -> Option<String> {
         Some(self.text_to_save(cx)?.put_together())
+    }
+
+    /// The same for a file that is done with this save. The very text that is
+    /// written is searched for what [`Self::conflict_save_check`] has followed
+    /// from edit to edit. Says what is left to do if there is anything.
+    pub(in crate::view::panes::diff) fn finished_merge_text(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let text = self.text_to_save(cx)?;
+        let check = ConflictStageSafetyCheck {
+            has_conflict_markers: text.result.says_markers(),
+            unresolved_blocks: text.result.document().open_conflict_count(),
+        };
+        if let Some(missing) = check.missing() {
+            let toast = DiffCommand::Toast(ToastKind::Warning, missing);
+            self.commands.defer(toast, cx);
+            return None;
+        }
+        Some(text.put_together())
     }
 
     /// What [`Self::merge_text_for_save`] is put together from.

@@ -95,7 +95,7 @@ impl MergeView {
         let result = self.input(Pane::Result).read(cx).text_snapshot().rope();
         let changes = document.changes().iter().enumerate();
         changes
-            .zip(document.all_result_lines(&result))
+            .zip(self.result_lines.iter().cloned())
             .filter(|((_, change), _)| change.is_conflict())
             .filter_map(|((index, _), lines)| {
                 let is_open = document.is_open_conflict(index);

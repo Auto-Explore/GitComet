@@ -150,12 +150,10 @@ fn typing_at_the_end_of_a_last_line_without_newline_is_part_of_it() {
 #[test]
 fn an_earlier_state_is_restored_with_its_text() {
     let mut editing = conflict();
-    let (state, text) = (editing.document.state().clone(), editing.result.clone());
+    let (state, text) = (editing.document.state().clone(), editing.text());
     editing.act(0, MergeAction::TakeOnly(LOCAL));
     editing.replace("local", "typed");
-    editing.document.restore(state);
-    editing.result = text;
-    editing.check();
+    editing.restore(state, text);
     assert_eq!(editing.document.open_conflict_count(), 1);
     editing.act(0, MergeAction::TakeOnly(REMOTE));
     assert_eq!(editing.change_text(0), "remote\n");

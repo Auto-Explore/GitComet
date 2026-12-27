@@ -48,7 +48,7 @@ use crate::kit::text_model::TextModelSnapshot;
 use crate::theme::AppTheme;
 use crate::view::DiffScrollSync;
 use crate::view::conflict_resolver::document::{
-    Folds, MarkerLines, MarkerStyle, MergeDocument, MergeInput, MergeSide, MergeState,
+    Folds, MarkerLines, MarkerStyle, MergeDocument, MergeInput, MergeSide, MergeState, ResultLines,
 };
 use crate::view::rows::{BlameLabelCache, DiffSyntaxLanguage, diff_syntax_language_for_path};
 use align::Aligning;
@@ -196,6 +196,12 @@ impl MergeResult {
         &self.document
     }
 
+    /// Whether the text holds markers of its own. [`MergeView::says_markers`]
+    /// knows that from edit to edit, while this reads all of it.
+    pub(in crate::view) fn says_markers(&self) -> bool {
+        MarkerLines::of(&self.text.rope(), self.document.marker_size()).mark_a_conflict()
+    }
+
     /// The result as it is saved, with markers around the open conflicts. This
     /// takes a while for a long one.
     pub(in crate::view) fn text_with_markers(&self, style: &MarkerStyle) -> String {
@@ -297,6 +303,8 @@ pub(in crate::view) struct MergeView {
     revision: u64,
     /// What the result says that reads like conflict markers.
     marker_lines: MarkerLines,
+    /// Where the changes are in the result.
+    result_lines: ResultLines,
     #[cfg(test)]
     parse_without_budget: bool,
     _result_changes: Subscription,
@@ -349,6 +357,7 @@ impl MergeView {
             marked_pane: Pane::Result,
             revision: 0,
             marker_lines: MarkerLines::default(),
+            result_lines: ResultLines::default(),
             #[cfg(test)]
             parse_without_budget: false,
             _result_changes: result_changes,
@@ -419,6 +428,12 @@ impl MergeView {
     /// stand for the open conflicts.
     pub(in crate::view) fn says_markers(&self) -> bool {
         self.marker_lines.mark_a_conflict()
+    }
+
+    /// As if edits had not been followed.
+    #[cfg(test)]
+    pub(in crate::view) fn forget_marker_lines(&mut self) {
+        self.marker_lines = MarkerLines::default();
     }
 
     /// Show the merge of the file at `path`.
@@ -498,6 +513,7 @@ impl MergeView {
             document,
             texts,
             marker_lines,
+            result_lines,
             ..
         } = merge;
         let line_ending = document.inputs().line_ending();
@@ -534,6 +550,7 @@ impl MergeView {
         }
         self.document = Some(document);
         self.marker_lines = marker_lines;
+        self.result_lines = result_lines;
         self.find_simple(cx);
         self.path = path.into();
         self.language = diff_syntax_language_for_path(path);
