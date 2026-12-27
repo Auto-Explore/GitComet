@@ -299,17 +299,7 @@ fn run_mergetool_gui(
             code
         });
     }
-    // GUI mergetool must go straight into the streamed focused resolver.
-    // Running the eager headless merge first duplicates giant conflict
-    // payloads and defeats the streamed large-file path before the window can
-    // even open. Only `--auto` asks for it, to do without a window when no
-    // choice is left.
-    if config.auto {
-        match mergetool_mode::run_mergetool(config) {
-            Ok(result) if result.exit_code != exit_code::SUCCESS => {}
-            done => return emit(done),
-        }
-    }
+    // Nothing is written to a file that the window would refuse.
     let file = match build_focused_mergetool_gui_config(config) {
         Ok(file) => file,
         Err(msg) => {
@@ -317,6 +307,18 @@ fn run_mergetool_gui(
             return exit_code::ERROR;
         }
     };
+    // GUI mergetool must go straight into the streamed focused resolver.
+    // Running the eager headless merge first duplicates giant conflict
+    // payloads and defeats the streamed large-file path before the window can
+    // even open. Only `--auto` asks for it, to do without a window when no
+    // choice is left.
+    if config.auto {
+        let (worktree, path) = (&file.repo_path, &file.conflicted_file_path);
+        match mergetool_mode::merge_without_window(config, worktree, path) {
+            Ok(result) if result.exit_code != exit_code::SUCCESS => {}
+            done => return emit(done),
+        }
+    }
     if let MergeWindow::Shared(args) = &window
         && let Some(code) = merge_window::merge(&file, args)
     {
@@ -1365,6 +1367,68 @@ mod tests {
             );
         }
         assert_eq!(fs::read(tmp.path().join("real")).unwrap(), b"untouched");
+    }
+
+    /// What `--gui --auto` ends with for a merge into `merged` that leaves no
+    /// choice, so that no window opens.
+    #[cfg(feature = "ui-gpui-runtime")]
+    fn merge_without_a_window(merged: std::path::PathBuf) -> i32 {
+        let versions = tempfile::tempdir().unwrap();
+        for (name, text) in [
+            ("base.txt", "one\n"),
+            ("local.txt", "one\ntwo\n"),
+            ("remote.txt", "one\n"),
+        ] {
+            fs::write(versions.path().join(name), text).unwrap();
+        }
+        let base = versions.path().join("base.txt");
+        let mut config = mergetool_config(versions.path(), merged, Some(base));
+        config.auto = true;
+        run_mergetool_gui(&config, MergeWindow::Own, |_| panic!("no window opens"))
+    }
+
+    #[test]
+    #[cfg(feature = "ui-gpui-runtime")]
+    fn an_automatic_merge_writes_only_where_the_window_would() {
+        let tmp = tempfile::tempdir().unwrap();
+        create_git_root_marker(tmp.path());
+        fs::create_dir(tmp.path().join("nested")).unwrap();
+        for path in [
+            ".git/config",
+            "nested/../../escaped",
+            "nested/../.git/config",
+        ] {
+            let merged = tmp.path().join(path);
+            let before = fs::read(&merged).ok();
+            assert_eq!(merge_without_a_window(merged.clone()), exit_code::ERROR);
+            assert_eq!(fs::read(&merged).ok(), before, "{path}");
+        }
+        for path in ["nested/there.txt", "nested/new.txt"] {
+            let merged = tmp.path().join(path);
+            if path.contains("there") {
+                fs::write(&merged, "conflict").unwrap();
+            }
+            assert_eq!(merge_without_a_window(merged.clone()), exit_code::SUCCESS);
+            assert_eq!(fs::read(&merged).unwrap(), b"one\ntwo\n", "{path}");
+        }
+    }
+
+    #[test]
+    #[cfg(all(feature = "ui-gpui-runtime", unix))]
+    fn an_automatic_merge_does_not_write_through_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        create_git_root_marker(tmp.path());
+        fs::write(outside.path().join("a.txt"), "untouched").unwrap();
+        let file = outside.path().join("a.txt");
+        std::os::unix::fs::symlink(outside.path(), tmp.path().join("folder")).unwrap();
+        std::os::unix::fs::symlink(&file, tmp.path().join("file")).unwrap();
+        for path in ["folder/a.txt", "file", "folder/new.txt"] {
+            let code = merge_without_a_window(tmp.path().join(path));
+            assert_eq!(code, exit_code::ERROR, "{path}");
+        }
+        assert_eq!(fs::read(&file).unwrap(), b"untouched");
+        assert!(!outside.path().join("new.txt").exists());
     }
 
     #[test]
