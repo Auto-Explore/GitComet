@@ -1,4 +1,5 @@
 use super::GixRepo;
+use gitcomet_core::conflict_session::MarkerSize;
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CancellationToken, Result};
 use gitcomet_core::text_format::{
@@ -12,7 +13,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
 
 /// Attributes consulted, in the order `iter_selected` returns them.
-const TEXT_ATTRIBUTES: [&str; 10] = [
+const TEXT_ATTRIBUTES: [&str; 11] = [
     "text",
     "crlf",
     "eol",
@@ -23,6 +24,7 @@ const TEXT_ATTRIBUTES: [&str; 10] = [
     "whitespace",
     "ident",
     "merge",
+    "conflict-marker-size",
 ];
 
 #[derive(Default)]
@@ -163,6 +165,7 @@ fn text_attributes_from(
             whitespace,
             ident,
             merge,
+            marker_size,
         ] = matches;
         attributes.text = match text_attr(&text) {
             TextAttr::Unspecified => text_attr(&crlf),
@@ -203,6 +206,9 @@ fn text_attributes_from(
         attributes.has_filter = matches!(filter, AttrValue::Value(_) | AttrValue::Set);
         attributes.ident = matches!(ident, AttrValue::Set);
         attributes.has_own_merge = has_own_merge(&merge, &config);
+        if let AttrValue::Value(size) = marker_size {
+            attributes.marker_size = MarkerSize::from_attribute(&size);
+        }
         if let AttrValue::Value(label) = wte {
             attributes.working_tree_encoding = Some(EncodingAttr::from_label(&label));
         }

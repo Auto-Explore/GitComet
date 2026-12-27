@@ -1804,6 +1804,46 @@ fn a_conflict_is_saved_with_markers_that_no_line_looks_like(cx: &mut gpui::TestA
     crate::view::test_support::drain_store_worker(&view, cx);
 }
 
+/// A conflict in `a.txt` around which Git writes the markers that the file's
+/// attributes ask for.
+fn conflict_with_short_markers(dir: &Path) {
+    conflicted_merge(dir);
+    let attribute = "a.txt conflict-marker-size=3\n";
+    std::fs::write(dir.join(".gitattributes"), attribute).unwrap();
+    git(dir, &["add", ".gitattributes"]);
+    git(dir, &["checkout", "-q", "--merge", "--", "a.txt"]);
+    let marked = std::fs::read_to_string(dir.join("a.txt")).unwrap();
+    assert!(marked.starts_with("<<< "), "{marked}");
+}
+
+#[gpui::test]
+fn a_conflict_with_short_markers_has_to_be_decided(cx: &mut gpui::TestAppContext) {
+    let (dir, store, view, diff_renderer, cx) = open_resolver_on(cx, conflict_with_short_markers);
+    wait_for_full_conflict(cx, &view, &store);
+    draw_and_drain_test_window(cx);
+    let tooltip = crate::kit::test_support::hover_tooltip(cx, "conflict_save_stage");
+    assert_eq!(
+        tooltip.as_deref(),
+        Some("Resolve the remaining conflict first.")
+    );
+    let on_disk = || std::fs::read_to_string(dir.path().join("a.txt")).unwrap();
+    click(cx, "conflict_save");
+    wait_for_conflict_save(cx, &view);
+    crate::view::test_support::drain_store_worker(&view, cx);
+    assert_eq!(on_disk(), "<<< ours\nours\n===\ntheirs\n>>> theirs\n");
+
+    cx.update(|_, app| diff_renderer.update(app, |pane, cx| pick_ours(pane, cx)));
+    draw_and_drain_test_window(cx);
+    click(cx, "conflict_save_stage");
+    wait_for(cx, &view, &store, "save and stage the resolution", |repo| {
+        repo.local_actions_in_flight == 0
+            && matches!(&repo.status, Loadable::Ready(status) if status.unstaged.is_empty())
+    });
+    assert_eq!(on_disk(), "ours\n");
+    store.dispatch(Msg::CloseRepo { repo_id: REPO });
+    crate::view::test_support::drain_store_worker(&view, cx);
+}
+
 /// Ctrl+S saves the merge, also while two versions of it are compared.
 #[gpui::test]
 fn the_save_shortcut_works_while_versions_are_compared(cx: &mut gpui::TestAppContext) {

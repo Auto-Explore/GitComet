@@ -1139,6 +1139,41 @@ fn launch_mergetool_override_keeps_failed_or_unresolved_conflicts_unstaged() {
 }
 
 #[cfg(unix)]
+/// Git makes the markers of a file as long as its attributes say.
+#[test]
+fn conflict_markers_of_another_size_are_not_staged() {
+    test_git_env::ensure_initialized();
+    let path = Path::new("a.txt");
+    for size in [3, 32] {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        setup_both_modified_text_conflict(repo, "a.txt", "ours\n", "theirs\n");
+        let attribute = format!("*.txt conflict-marker-size={size}\n");
+        write(repo, ".gitattributes", &attribute);
+        run_git(repo, &["checkout", "--merge", "--", "a.txt"]);
+        let marked = fs::read_to_string(repo.join("a.txt")).unwrap();
+        let marker = format!("{} ", "<".repeat(size));
+        assert!(marked.starts_with(&marker), "{marked}");
+
+        let opened = GixBackend.open(repo).unwrap();
+        let session = opened.conflict_session(path, None).unwrap().unwrap();
+        assert_eq!(session.marker_size.get(), size);
+        let unmerged = git_stdout(repo, &["ls-files", "-u"]);
+        let error = opened
+            .launch_mergetool_with_command(path, &override_command("append"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("unresolved conflict markers"), "{error}");
+        assert_eq!(git_stdout(repo, &["ls-files", "-u"]), unmerged);
+
+        let result = opened
+            .launch_mergetool_with_command(path, &override_command("merge"))
+            .unwrap();
+        assert!(result.success, "{result:?}");
+        assert!(git_stdout(repo, &["ls-files", "-u"]).is_empty());
+    }
+}
+
 #[test]
 fn launch_mergetool_reports_a_symlink_conflict_as_such() {
     test_git_env::ensure_initialized();

@@ -203,6 +203,11 @@ impl MergeView {
     }
 
     pub(super) fn result_changed(&mut self, edited: Option<TextEdit>, cx: &mut Context<Self>) {
+        if let Some((replaced, text)) = &edited {
+            let result = self.input(Pane::Result).read(cx).text_snapshot().rope();
+            self.marker_lines
+                .note_edit(replaced.clone(), text.len(), &result);
+        }
         self.lines_moved(cx);
         if edited.is_some() {
             self.sync_syntax(Pane::Result, edited, cx);

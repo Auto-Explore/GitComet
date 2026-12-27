@@ -72,13 +72,18 @@ impl Versions {
         let text = unsaved.as_deref().or(self.on_disk.as_deref());
         let (document, result, marked) = session
             .and_then(|session| MergeDocument::from_session(session, text.filter(|_| !starts_anew)))
-            .unwrap_or_else(|| MergeDocument::from_markers(text.unwrap_or_default()));
+            .unwrap_or_else(|| {
+                let marker_size = session.map(|session| session.marker_size);
+                let text = text.unwrap_or_default();
+                MergeDocument::from_markers(text, marker_size.unwrap_or_default())
+            });
+        let marker_style = marked.style().cloned();
         let keeps_text = is_unsaved || (self.is_on_screen && !starts_anew);
         let marked = keeps_text.then_some(marked);
         ReadyMerge {
             has_conflicts: document.conflict_count() > 0,
             merge: PreparedMerge::new(document, &result, marked, self.tab_size),
-            marker_style: self.on_disk.as_deref().and_then(MarkerStyle::of),
+            marker_style,
             session: self.session,
             is_unsaved,
         }

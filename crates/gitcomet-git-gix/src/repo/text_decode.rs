@@ -84,7 +84,7 @@ pub(super) fn decode_mixed_conflict(
     use gitcomet_core::text_format::decode_bytes;
 
     let bytes = payload.as_bytes()?;
-    let segments = parse_conflict_marker_ranges_bytes(bytes);
+    let segments = parse_conflict_marker_ranges_bytes(bytes, attributes.marker_size);
     if !segments
         .iter()
         .any(|segment| matches!(segment, ParsedConflictSegmentRanges::Conflict(_)))

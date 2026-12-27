@@ -1,7 +1,7 @@
 //! What became of a file with conflict markers in a document. With that, a
 //! place in one merge of the file can be found in another one.
 
-use super::{MergeChange, MergeDocument};
+use super::{MarkerStyle, MergeChange, MergeDocument};
 use std::ops::Range;
 
 /// A conflict that a file marks.
@@ -29,11 +29,17 @@ pub(super) struct KeptText {
 pub struct MarkedConflicts {
     marks: Vec<Mark>,
     kept: Vec<KeptText>,
+    style: Option<MarkerStyle>,
 }
 
 impl MarkedConflicts {
-    pub(super) fn new(marks: Vec<Mark>, kept: Vec<KeptText>) -> Self {
-        Self { marks, kept }
+    pub(super) fn new(marks: Vec<Mark>, kept: Vec<KeptText>, style: Option<MarkerStyle>) -> Self {
+        Self { marks, kept, style }
+    }
+
+    /// How they are marked, if there are any.
+    pub fn style(&self) -> Option<&MarkerStyle> {
+        self.style.as_ref()
     }
 
     /// Where the byte `offset` of the result of `before` is in the document

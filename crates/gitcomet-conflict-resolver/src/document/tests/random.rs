@@ -2,6 +2,7 @@
 //! again.
 
 use super::*;
+use gitcomet_core::conflict_session::{ParsedConflictSegmentRanges, parse_conflict_marker_ranges};
 use gitcomet_core::merge::ManualAlignmentList;
 
 struct Rng(u64);
@@ -590,4 +591,54 @@ fn a_new_comparison_keeps_what_was_done_elsewhere() {
             }
         }
     }
+}
+
+#[test]
+fn marker_lines_follow_every_edit() {
+    let line = |rng: &mut Rng| {
+        let marker = ["<", "=", ">"][rng.below(3)];
+        match rng.below(6) {
+            0 => rng.line(),
+            1 => format!("{} label", marker.repeat(3 + rng.below(7))),
+            _ => marker.repeat([3, 7, 7, 9][rng.below(4)]),
+        }
+    };
+    let (mut found, mut lost) = (0, 0);
+    for seed in 0..2_000 {
+        let mut rng = Rng::new(seed);
+        let size = MarkerSize::from_attribute(["3", "7", "9"][rng.below(3)]);
+        let text = |rng: &mut Rng, most: usize| {
+            let lines = rng.below(most);
+            let lines = (0..lines).map(|_| line(rng)).collect::<Vec<_>>();
+            rng.join(lines)
+        };
+        let mut result = Rope::from_text(&text(&mut rng, 40));
+        let mut lines = MarkerLines::of(&result, size);
+        for _ in 0..12 {
+            let bias = Bias::Left;
+            let start = result.clip_offset(rng.below(result.len() + 1), bias);
+            let most = if rng.one_in(4) { result.len() } else { 9 };
+            let end = result.clip_offset(start + rng.below(most + 1), bias);
+            let typed = match rng.below(4) {
+                0 => String::new(),
+                1 => "\n".to_string(),
+                2 => ["<", "=", ">"][rng.below(3)].to_string(),
+                _ => text(&mut rng, 6),
+            };
+            let before = lines.mark_a_conflict();
+            result.replace(start..end.max(start), &typed);
+            lines.note_edit(start..end.max(start), typed.len(), &result);
+            assert_eq!(lines, MarkerLines::of(&result, size), "{seed}");
+
+            let text = result.text_for_range(0..result.len());
+            let segments = parse_conflict_marker_ranges(&text, size);
+            let mut segments = segments.iter();
+            let is_marked =
+                segments.any(|segment| matches!(segment, ParsedConflictSegmentRanges::Conflict(_)));
+            assert_eq!(lines.mark_a_conflict(), is_marked, "{seed}: {text:?}");
+            found += usize::from(is_marked && !before);
+            lost += usize::from(before && !is_marked);
+        }
+    }
+    assert!(found > 100 && lost > 100, "{found} {lost}");
 }

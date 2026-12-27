@@ -10,6 +10,7 @@ mod deciding;
 mod folding;
 mod inputs;
 mod marked;
+mod marker_lines;
 mod opening;
 mod random;
 mod regrouping;
@@ -64,6 +65,11 @@ impl Editing {
         let options = MergeOptions::default();
         let plan = build_merge_plan_with_optional_base(base, local, remote, &options);
         Self::from(MergeDocument::from_plan(&plan, plan.line_ending))
+    }
+
+    /// The merge of a file whose sides nobody has read.
+    fn from_markers(text: &str) -> Self {
+        Self::from(MergeDocument::from_markers(text, MarkerSize::default()))
     }
 
     /// The same merge without any decision.

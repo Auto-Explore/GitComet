@@ -44,6 +44,12 @@ fn run_override(action: &str) -> io::Result<u8> {
         }
         "markers" => fs::write(merged, b"<<<<<<< left\none\n=======\ntwo\n>>>>>>> right\n")?,
         "noop" => {}
+        // Whatever the file says already stays in it, such as its markers.
+        "append" => {
+            let mut text = fs::read(merged)?;
+            text.extend(b"more\n");
+            fs::write(merged, text)?;
+        }
         _ => return Err(io::Error::other("unknown override action")),
     }
     Ok(0)

@@ -268,7 +268,11 @@ impl MergeDocument {
         let (mut state, text) = joined.builder.finish();
         state.compared = Arc::clone(&other.state.compared);
         state.alignments = Arc::clone(&other.state.alignments);
-        let inputs = Arc::clone(&self.inputs);
-        (Self { inputs, state }, text)
+        let document = Self {
+            inputs: Arc::clone(&self.inputs),
+            state,
+            marker_size: self.marker_size,
+        };
+        (document, text)
     }
 }

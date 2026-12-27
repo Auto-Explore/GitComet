@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_core::conflict_session::MarkerSize;
 
 const BASE: &str = "one\ntwo\nthree\nfour\nfive\n";
 const OURS: &str = "one\nTWO\nthree\nFOUR\nfive\n";
@@ -10,7 +11,7 @@ fn markers(local: &str, remote: &str) -> String {
 
 /// The merge of a file whose sides are not loaded yet.
 fn from_markers(text: &str) -> (MergeDocument, String) {
-    let (document, result, _) = MergeDocument::from_markers(text);
+    let (document, result, _) = MergeDocument::from_markers(text, MarkerSize::default());
     (document, result)
 }
 

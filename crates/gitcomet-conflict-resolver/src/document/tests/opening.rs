@@ -23,7 +23,7 @@ fn session(base: &str, local: &str, remote: &str) -> ConflictSession {
 
 #[test]
 fn markers_say_what_the_inputs_are_until_those_are_loaded() {
-    let editing = Editing::from(MergeDocument::from_markers(MARKED));
+    let editing = Editing::from_markers(MARKED);
     assert_eq!(editing.text(), "top\nbase\nmiddle\nold\n");
     assert_eq!(editing.origins(), [ChangeOrigin::Conflict; 2]);
     assert_eq!(editing.document.open_conflict_count(), 2);
@@ -38,7 +38,7 @@ fn markers_say_what_the_inputs_are_until_those_are_loaded() {
 #[test]
 fn a_conflict_marked_without_its_base_shows_no_text() {
     let marked = "top\r\n<<<<<<< ours\r\nlocal\r\n=======\r\nremote\r\n>>>>>>> theirs\r\n";
-    let mut editing = Editing::from(MergeDocument::from_markers(marked));
+    let mut editing = Editing::from_markers(marked);
     assert!(editing.document.inputs().text(MergeInput::Base).is_none());
     assert_eq!(editing.text(), "top\r\n");
     assert_eq!(editing.with_markers(), marked);
@@ -49,7 +49,7 @@ fn a_conflict_marked_without_its_base_shows_no_text() {
 #[test]
 fn a_text_without_markers_has_no_changes() {
     for text in ["", "\n", "a", "a\nb\n"] {
-        let editing = Editing::from(MergeDocument::from_markers(text));
+        let editing = Editing::from_markers(text);
         assert_eq!(editing.text(), text);
         assert!(editing.document.changes().is_empty());
     }
@@ -167,65 +167,83 @@ fn a_merge_starts_over_with_the_line_endings_of_its_file() {
 
 #[test]
 fn the_markers_of_a_file_keep_their_style() {
-    let style = |text: &str| MarkerStyle::of(text).unwrap();
-    assert_eq!(MarkerStyle::of("a\nb\n"), None);
-    assert_eq!(style(MARKED), with_base());
+    let style = |text: &str| {
+        let (.., marked) = MergeDocument::from_markers(text, MarkerSize::default());
+        marked.style().cloned()
+    };
+    assert_eq!(style("a\nb\n"), None);
+    assert_eq!(style(MARKED), Some(with_base()));
     let marked = "top\n<<<<<<<<< HEAD\nlocal\n=========\nremote\n>>>>>>>>> feature/x (1)\n";
-    let found = style(marked);
-    assert_eq!(
-        found,
-        MarkerStyle {
-            local: "HEAD".to_string(),
-            remote: "feature/x (1)".to_string(),
-            base: None,
-            size: 9,
-        }
-    );
+    let expected = MarkerStyle {
+        local: "HEAD".to_string(),
+        remote: "feature/x (1)".to_string(),
+        base: None,
+        size: 9,
+    };
+    assert_eq!(style(marked).as_ref(), Some(&expected));
     assert_eq!(
         style("<<<<<<<\nlocal\n|||||||\n=======\n>>>>>>>\n"),
-        with_base()
+        Some(with_base())
     );
 
     let session = session("top\nbase\n", "top\nlocal\n", "top\nremote\n");
-    let (document, text, _) = MergeDocument::from_session(&session, Some(marked)).unwrap();
-    let saved = document.text_with_markers(&Rope::from_text(&text), &found);
+    let (document, text, found) = MergeDocument::from_session(&session, Some(marked)).unwrap();
+    assert_eq!(found.style(), Some(&expected));
+    let saved = document.text_with_markers(&Rope::from_text(&text), &expected);
     assert_eq!(saved, marked);
 }
 
+/// `conflict-marker-size` in `.gitattributes`.
 #[test]
-fn markers_in_the_text_itself_are_found_wherever_it_is_cut() {
-    let conflict = "<<<<<<< a\nlocal\n=======\nremote\n>>>>>>> b\n";
-    // The rope keeps its text in pieces, and a marker may start in any of them.
-    for before in 0..300 {
-        let above = format!("{}\n", "x".repeat(before));
-        let has_markers = |text: String| has_conflict_markers(&Rope::from(text.as_str()));
-        assert!(has_markers(format!("{above}{conflict}z\n")), "{before}");
-        assert!(!has_markers(format!("{above} {conflict}")), "{before}");
-        // A heading in Markdown looks like the marker in the middle.
-        assert!(!has_markers(format!("{above}<<<<<<< a\ntitle\n=======\n")));
+fn markers_are_as_long_as_git_makes_them_in_the_file() {
+    let mut session = session("a\nbase\nb\n", "a\nlocal\nb\n", "a\nremote\nb\n");
+    for size in [1, 3, 10, 32] {
+        session.marker_size = MarkerSize::from_attribute(&size.to_string());
+        let style = MarkerStyle {
+            base: Some("base".to_string()),
+            ..MarkerStyle::with_size(session.marker_size)
+        };
+        let fresh = Editing::from(MergeDocument::from_session(&session, None).unwrap());
+        let file = fresh.document.text_with_markers(&fresh.result, &style);
+        let opening = format!("a\n{} ours\nlocal\n", "<".repeat(size));
+        assert!(file.starts_with(&opening), "{file}");
+
+        let (own, text, marked) = MergeDocument::from_session(&session, Some(&file)).unwrap();
+        assert_eq!(own.open_conflict_count(), 1, "{size}");
+        assert_eq!(text, "a\nbase\nb\n");
+        assert_eq!(marked.style(), Some(&style));
+        let (as_marked, text, marked) = MergeDocument::from_markers(&file, session.marker_size);
+        assert_eq!(as_marked.open_conflict_count(), 1, "{size}");
+        assert_eq!(text, "a\nbase\nb\n");
+        assert_eq!(marked.style(), Some(&style));
+
+        // It stays so whatever the merge is made anew from.
+        let (other, fresh) = own.compared_with(ManualAlignmentList::new()).unwrap();
+        let (compared, _) = own.with_changes_of(&other, &fresh, &Rope::from_text(&text));
+        let (restarted, _) = own.restarted(&session).unwrap();
+        for document in [own, as_marked, compared, restarted] {
+            assert_eq!(document.marker_size(), session.marker_size);
+        }
     }
-    assert!(!has_conflict_markers(&Rope::from("")));
 }
 
+/// What a file about conflicts has as an example is shorter than its markers.
 #[test]
-fn only_a_conflict_with_all_of_its_markers_counts() {
-    let has_markers = |text: &str| has_conflict_markers(&Rope::from(text));
-    for text in [
-        "a\r\n<<<<<<< HEAD\r\nours\r\n=======\r\ntheirs\r\n>>>>>>> branch\r\n",
-        "<<<<<<< HEAD\nours\n||||||| base\nbase\n=======\ntheirs\n>>>>>>> branch\n",
-        "let shifted = value <<<<<<< 2;\n<<<<<<< HEAD\n=======\n>>>>>>> branch\n",
-        "<<<<<<< HEAD\nours\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\n",
-    ] {
-        assert!(has_markers(text), "{text}");
-    }
-    for text in [
-        "a\nb\n",
-        "<<<<<<< HEAD\nours\n",
-        "<<<<<<< HEAD\nours\n>>>>>>> branch\n",
-        "=======\n>>>>>>> branch\n<<<<<<< HEAD\nours\n",
-        "let shifted = value <<<<<<< 2;\n=======\n>>>>>>> branch\n",
-        "Markdown heading\n=======\nbody\n",
-    ] {
-        assert!(!has_markers(text), "{text}");
+fn shorter_markers_than_those_of_the_file_are_text() {
+    let example = "<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n";
+    let text = |line: &str| format!("{example}{line}\n");
+    let mut session = session(&text("base"), &text("local"), &text("remote"));
+    session.marker_size = MarkerSize::from_attribute("32");
+    let fresh = Editing::from(MergeDocument::from_session(&session, None).unwrap());
+    let style = MarkerStyle::with_size(session.marker_size);
+    let file = fresh.document.text_with_markers(&fresh.result, &style);
+    let (document, result, marked) = MergeDocument::from_session(&session, Some(&file)).unwrap();
+    assert_eq!(document.open_conflict_count(), 1);
+    assert_eq!(result, text("base"));
+    assert_eq!(marked.style(), Some(&style));
+    // Without its own size it could be a conflict that nobody resolved.
+    for (size, says_one) in [("32", false), ("7", true)] {
+        let lines = MarkerLines::of(&Rope::from_text(&result), MarkerSize::from_attribute(size));
+        assert_eq!(lines.mark_a_conflict(), says_one, "{size}");
     }
 }

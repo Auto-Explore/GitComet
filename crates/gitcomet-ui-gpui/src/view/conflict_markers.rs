@@ -211,6 +211,7 @@ pub(in crate::view) fn check<T: StageOwner>(
         },
     };
     let workdir = repo.spec.workdir.clone();
+    let store = view.stage_status_store();
     let token = Rc::new(());
     pending.0.borrow_mut().insert(key.clone(), token.clone());
     let cancel = cx.observe_keystrokes({
@@ -232,6 +233,7 @@ pub(in crate::view) fn check<T: StageOwner>(
         let mut finish = Some(finish);
         loop {
             let directory = workdir.clone();
+            let store = store.clone();
             let requested = key.paths.clone();
             let lifetime = key.lifetime;
             let checked = executor.spawn(async move {
@@ -243,9 +245,15 @@ pub(in crate::view) fn check<T: StageOwner>(
                         (conflicted_stage_paths(&status, &requested), true)
                     }
                 };
+                let repo = store.and_then(|store| store.repository(repo_id, lifetime.get()));
+                let marker_size = |path: &PathBuf| {
+                    let attributes = repo.as_ref()?.text_attributes(path).ok()?;
+                    Some(attributes.marker_size)
+                };
                 let mut unresolved = Vec::new();
                 for path in &paths {
-                    if worktree_file_has_conflict_markers(&directory.join(path)).map_err(|error| format!("Could not check {} for conflict markers: {error}", path.display()))? {
+                    let size = marker_size(path).unwrap_or_default();
+                    if worktree_file_has_conflict_markers(&directory.join(path), size).map_err(|error| format!("Could not check {} for conflict markers: {error}", path.display()))? {
                         unresolved.push(path.clone());
                     }
                 }

@@ -817,7 +817,7 @@ fn latin1_merge_conflict_decodes_every_side_and_remembers_the_file_encoding() {
 #[test]
 fn mixed_encoding_conflict_can_save_either_decoded_stage() {
     use gitcomet_core::conflict_session::{
-        ParsedConflictSegmentRanges, parse_conflict_marker_ranges,
+        MarkerSize, ParsedConflictSegmentRanges, parse_conflict_marker_ranges,
     };
     test_git_env::ensure_initialized();
     let dir = init_repo();
@@ -850,7 +850,7 @@ fn mixed_encoding_conflict_can_save_either_decoded_stage() {
     assert_eq!(session.theirs.as_text(), Some("Café crème brûlée 日本語\n"));
     let format = session.output_format.expect("output encoding");
     let current = session.current.as_ref().unwrap().as_text().unwrap();
-    let segments = parse_conflict_marker_ranges(current);
+    let segments = parse_conflict_marker_ranges(current, MarkerSize::default());
     let [ParsedConflictSegmentRanges::Conflict(conflict)] = segments.as_slice() else {
         panic!("not one conflict: {current}");
     };

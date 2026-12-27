@@ -17,6 +17,7 @@ mod folds;
 mod inputs;
 mod line_map;
 mod marked;
+mod marker_lines;
 mod output;
 mod recompare;
 mod regroup;
@@ -27,10 +28,11 @@ pub use decide::{MergeAction, MergeEdit};
 pub use folds::{Fold, FoldEdge, Folds};
 pub use inputs::{InputText, MergeInputs};
 pub use marked::MarkedConflicts;
-pub use output::{MarkerStyle, has_conflict_markers};
+pub use marker_lines::MarkerLines;
+pub use output::MarkerStyle;
 pub use simple::{SimpleMerges, SimpleRule};
 
-use gitcomet_core::conflict_session::AutosolveRule;
+use gitcomet_core::conflict_session::{AutosolveRule, MarkerSize};
 use gitcomet_core::merge::{IgnoredDifferences, ManualAlignmentList};
 use gitcomet_text::rope::{Point, Rope};
 use gpui_sum_tree::{Bias, ContextLessSummary, Dimension, Dimensions, Item, SumTree};
@@ -419,11 +421,17 @@ impl MergeState {
 pub struct MergeDocument {
     inputs: Arc<MergeInputs>,
     state: MergeState,
+    marker_size: MarkerSize,
 }
 
 impl MergeDocument {
     pub fn inputs(&self) -> &Arc<MergeInputs> {
         &self.inputs
+    }
+
+    /// How long the conflict markers of the file are.
+    pub fn marker_size(&self) -> MarkerSize {
+        self.marker_size
     }
 
     /// The decisions as they are now, to [`Self::restore`] later.

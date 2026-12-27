@@ -1,4 +1,4 @@
-use crate::conflict_session::ConflictSession;
+use crate::conflict_session::{ConflictSession, MarkerSize};
 use crate::domain::*;
 use crate::error::{Error, ErrorKind};
 use crate::text_format::TextAttributes;
@@ -333,17 +333,13 @@ pub struct ConflictTextValidation {
 /// Every marker of a complete conflict block counts, and so does an opening
 /// or closing marker left on its own. A separator outside a block does not:
 /// that is how a Markdown heading is underlined.
-pub fn validate_conflict_resolution_text(text: &str) -> ConflictTextValidation {
-    use crate::conflict_session::{
-        ParsedConflictSegmentRanges, conflict_marker_run, parse_conflict_marker_ranges,
-    };
+pub fn validate_conflict_resolution_text(text: &str, size: MarkerSize) -> ConflictTextValidation {
+    use crate::conflict_session::{ParsedConflictSegmentRanges, parse_conflict_marker_ranges};
     let stray_marker = |line: &&str| {
-        b"<>".iter().any(|&marker| {
-            conflict_marker_run(line.as_bytes(), marker)
-                .is_some_and(|size| size >= crate::merge::DEFAULT_MARKER_SIZE)
-        })
+        let is_marker = |marker| size.marker_in(line.as_bytes(), marker).is_some();
+        is_marker(b'<') || is_marker(b'>')
     };
-    let marker_lines = parse_conflict_marker_ranges(text)
+    let marker_lines = parse_conflict_marker_ranges(text, size)
         .into_iter()
         .map(|segment| match segment {
             ParsedConflictSegmentRanges::Conflict(block) => 3 + usize::from(block.base.is_some()),

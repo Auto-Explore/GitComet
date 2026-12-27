@@ -13,7 +13,7 @@ impl Reopened {
     /// Open `text` as it is, do something with it, and open the outcome with
     /// the changes of `merge`.
     fn new(text: &str, merge: &Editing, edit: impl FnOnce(&mut Editing)) -> Self {
-        let mut before = Editing::from(MergeDocument::from_markers(text));
+        let mut before = Editing::from_markers(text);
         edit(&mut before);
         let (document, fresh) = &merge.fresh;
         let (document, result, marked) = document.adopt(fresh, &before.with_markers());

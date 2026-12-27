@@ -17,7 +17,7 @@ mod marks;
 
 use super::build::{Builder, InputLines, Part};
 use super::marked::{KeptText, Mark};
-use super::{ChangeDecision, MarkedConflicts, MergeChange, MergeDocument, MergeInput, MergeSide};
+use super::{ChangeDecision, MarkedConflicts, MergeChange, MergeDocument, MergeInput};
 use compare::Comparisons;
 use decided::Decided;
 use file::FileText;
@@ -128,8 +128,10 @@ impl MergeDocument {
     /// marks are undecided, and a change whose text is that of a side is
     /// decided for that side. Whatever else is in the file stays as it is.
     pub fn adopt(&self, fresh: &str, text: &str) -> (Self, String, MarkedConflicts) {
-        let sides = MergeSide::ALL.map(|side| &**self.inputs.side(side).text());
-        let file = FileText::new(text, sides);
+        let versions = MergeInput::ALL.into_iter();
+        let versions = versions.filter_map(|input| Some(&**self.inputs.text(input)?.text()));
+        let versions: Vec<_> = versions.collect();
+        let file = FileText::new(text, &versions, self.marker_size);
         let texts = Comparisons::new(self, fresh, &file);
         let mut adopted = Adopted::new(self, &file, &texts);
         let all = InputLines::new(|input| {
@@ -328,14 +330,18 @@ impl<'a> Adopted<'a> {
         if state.changes == own.changes {
             state.changes = Arc::clone(&own.changes);
         }
-        let inputs = Arc::clone(&self.document.inputs);
+        let document = MergeDocument {
+            inputs: Arc::clone(&self.document.inputs),
+            state,
+            marker_size: self.document.marker_size,
+        };
         let literal = self.file.literal.iter().map(|bytes| Mark {
             bytes: bytes.clone(),
             changes: 0..0,
         });
         self.marks.extend(literal);
         self.marks.sort_by_key(|mark| mark.bytes.start);
-        let marked = MarkedConflicts::new(self.marks, self.kept);
-        (MergeDocument { inputs, state }, text, marked)
+        let marked = MarkedConflicts::new(self.marks, self.kept, self.file.style());
+        (document, text, marked)
     }
 }

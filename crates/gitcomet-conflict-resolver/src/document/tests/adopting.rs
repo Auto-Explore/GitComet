@@ -285,7 +285,7 @@ fn a_line_typed_outside_of_the_marks_changes_nothing_else() {
         let adopted = fresh.adopt(&file);
         assert_eq!(texts(&adopted), texts(&fresh), "{place}");
         assert_eq!(states(&adopted), states(&fresh), "{place}");
-        let (as_marked, ..) = MergeDocument::from_markers(&file);
+        let as_marked = Editing::from_markers(&file).document;
         for side in MergeSide::ALL {
             // The line is where it was in the file, whatever the changes say.
             let conflicts = adopted.document.open_conflicts().map(|(index, _)| index);
@@ -606,4 +606,50 @@ fn an_empty_line_at_the_end_is_not_lost() {
     let adopted = fresh.adopt(&format!("a\n\n{}", marked("l\n", "", "r\n")));
     assert_eq!(adopted.text(), "a\n\n");
     assert_eq!(adopted.text_for(LOCAL, [0]), "a\n\nl");
+}
+
+/// A merge with more than one common ancestor merges those first. What is in
+/// conflict there is in the base as Git marks it, with longer markers.
+#[test]
+fn a_conflict_that_the_base_has_is_no_conflict_of_the_merge() {
+    let within = "<<<<<<<<< Temporary merge branch 1\ny says\n||||||||| 0669142\nbase\n\
+                  =========\nx says\n>>>>>>>>> Temporary merge branch 2\n";
+    let base = format!("top\none\n{within}two\nbottom\n");
+    let fresh = Editing::new(
+        &base,
+        "top\none\nmerged in m1\ntwo\nbottom\n",
+        "top\none\nmerged in m2\ntwo\nbottom\n",
+    );
+    let file = format!(
+        "top\none\n{}two\nbottom\n",
+        marked("merged in m1\n", within, "merged in m2\n")
+    );
+    let adopted = fresh.adopt(&file);
+    assert_eq!(states(&adopted), [(Open, Open)]);
+    assert_eq!(adopted.text(), base);
+}
+
+/// Two files that got the same name are merged one by one first. Git leaves the
+/// conflicts of that in the sides, with longer markers, and there is no base.
+#[test]
+fn conflicts_that_the_sides_have_are_no_conflicts_of_the_merge() {
+    let side = |name: &str| {
+        format!(
+            "same\n<<<<<<<< HEAD:c.txt\nl {name}\n||||||||| 1f2e3d4:{name}.txt\nbase\n\
+             ========\nr {name}\n>>>>>>>> branch:c.txt\n"
+        )
+    };
+    let (local, remote) = (side("a"), side("b"));
+    let fresh = Editing::with_base(None, &local, &remote);
+    let count = fresh.document.open_conflict_count();
+    assert!(count > 0);
+    let [own_local, own_remote] = [&local, &remote].map(|text| text.replacen("same\n", "", 1));
+    let file = format!("same\n<<<<<<< HEAD\n{own_local}=======\n{own_remote}>>>>>>> branch\n");
+    let adopted = fresh.adopt(&file);
+    assert_eq!(adopted.document.open_conflict_count(), count);
+    assert_eq!(adopted.text(), fresh.text());
+    for (side, text) in [(LOCAL, &local), (REMOTE, &remote)] {
+        let conflicts = adopted.document.open_conflicts().map(|(index, _)| index);
+        assert_eq!(adopted.text_for(side, conflicts), *text);
+    }
 }

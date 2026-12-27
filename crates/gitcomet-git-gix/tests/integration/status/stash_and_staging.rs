@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_core::conflict_session::MarkerSize;
 
 fn newest_stash(repo: &dyn gitcomet_core::services::GitRepository) -> CommitId {
     repo.stash_list(&CancellationToken::new()).unwrap()[0]
@@ -2304,7 +2305,10 @@ fn resolve_conflict_write_and_stage_clears_conflict() {
     assert_eq!(session.current_text(), Some(worktree_content.as_str()));
 
     // 3. Verify worktree file contains conflict markers
-    let validation = gitcomet_core::services::validate_conflict_resolution_text(&worktree_content);
+    let validation = gitcomet_core::services::validate_conflict_resolution_text(
+        &worktree_content,
+        MarkerSize::default(),
+    );
     assert!(
         validation.has_conflict_markers,
         "worktree file should contain conflict markers"
@@ -2312,8 +2316,10 @@ fn resolve_conflict_write_and_stage_clears_conflict() {
 
     // 4. Write manually resolved content (pick ours version)
     let resolved_content = "header\nours-version\nfooter\n";
-    let resolved_validation =
-        gitcomet_core::services::validate_conflict_resolution_text(resolved_content);
+    let resolved_validation = gitcomet_core::services::validate_conflict_resolution_text(
+        resolved_content,
+        MarkerSize::default(),
+    );
     assert!(
         !resolved_validation.has_conflict_markers,
         "resolved content should have no conflict markers"
@@ -2376,7 +2382,8 @@ fn resolve_both_added_conflict_write_and_stage_clears_conflict() {
     write(repo, "new.txt", resolved);
     opened.stage(&[Path::new("new.txt")]).unwrap();
 
-    let validation = gitcomet_core::services::validate_conflict_resolution_text(resolved);
+    let validation =
+        gitcomet_core::services::validate_conflict_resolution_text(resolved, MarkerSize::default());
     assert!(!validation.has_conflict_markers);
     assert_eq!(validation.marker_lines, 0);
 
@@ -2580,7 +2587,7 @@ fn validate_conflict_resolution_detects_partial_resolution() {
 
     // Fully resolved text — no markers
     let clean = "line1\nline2\nline3\n";
-    assert!(!validate_conflict_resolution_text(clean).has_conflict_markers);
+    assert!(!validate_conflict_resolution_text(clean, MarkerSize::default()).has_conflict_markers);
 
     // Partially resolved — one conflict block remains
     let partial = concat!(
@@ -2592,7 +2599,7 @@ fn validate_conflict_resolution_detects_partial_resolution() {
         ">>>>>>> feature\n",
         "another resolved section\n",
     );
-    let v = validate_conflict_resolution_text(partial);
+    let v = validate_conflict_resolution_text(partial, MarkerSize::default());
     assert!(v.has_conflict_markers);
     assert_eq!(v.marker_lines, 3); // <<<<<<<, =======, >>>>>>>
 
@@ -2606,7 +2613,7 @@ fn validate_conflict_resolution_detects_partial_resolution() {
         "theirs\n",
         ">>>>>>> feature\n",
     );
-    let v3 = validate_conflict_resolution_text(diff3);
+    let v3 = validate_conflict_resolution_text(diff3, MarkerSize::default());
     assert!(v3.has_conflict_markers);
     assert_eq!(v3.marker_lines, 4); // <<<<<<<, |||||||, =======, >>>>>>>
 }

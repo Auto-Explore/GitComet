@@ -1,10 +1,11 @@
 //! The text of a file that marks conflicts.
 
-use crate::document::MergeSide;
+use crate::document::{MarkerStyle, MergeSide};
 use gitcomet_core::conflict_session::{
-    ParsedConflictBlockRanges, ParsedConflictSegmentRanges, parse_conflict_marker_ranges,
+    MarkerSize, ParsedConflictBlockRanges, ParsedConflictSegmentRanges,
+    parse_conflict_marker_ranges_of_versions,
 };
-use memchr::memmem;
+use memchr::memchr_iter;
 use std::cell::OnceCell;
 use std::ops::Range;
 
@@ -28,21 +29,23 @@ pub(super) struct FileText<'a> {
     /// Where every piece starts, and where the last one ends.
     starts: Vec<usize>,
     pub(super) marked: Vec<Marked>,
-    /// What looks like a marked conflict but is the text of a side.
+    /// What looks like a marked conflict but is the text of a version.
     pub(super) literal: Vec<Range<usize>>,
 }
 
 /// What a text says from every line on that can open a marked conflict.
-fn openings(text: &str) -> impl Iterator<Item = &str> {
-    let found = memmem::find_iter(text.as_bytes(), "<<<<<<<");
-    found
-        .filter(|&at| at == 0 || text.as_bytes()[at - 1] == b'\n')
-        .map(|at| &text[at..])
+fn openings(text: &str, size: MarkerSize) -> impl Iterator<Item = &str> {
+    let below = memchr_iter(b'\n', text.as_bytes()).map(|newline| newline + 1);
+    let starts = [0].into_iter().chain(below);
+    starts
+        .map(|start| &text[start..])
+        .filter(move |text| size.marker_in(text.as_bytes(), b'<').is_some())
 }
 
 impl<'a> FileText<'a> {
-    /// `sides` are the texts of both sides.
-    pub(super) fn new(text: &'a str, sides: [&str; 2]) -> Self {
+    /// `versions` are the texts that are merged. They can have what looks like
+    /// marked conflicts, which are not those of this merge.
+    pub(super) fn new(text: &'a str, versions: &[&str], size: MarkerSize) -> Self {
         let mut file = Self {
             text,
             starts: Vec::new(),
@@ -50,29 +53,32 @@ impl<'a> FileText<'a> {
             literal: Vec::new(),
         };
         let own_openings = OnceCell::new();
-        // Both sides can have changed something in it, each on its own.
-        let is_text_of_a_side = |parsed: &ParsedConflictBlockRanges| {
-            let openings = own_openings
-                .get_or_init(|| sides.into_iter().flat_map(openings).collect::<Vec<_>>());
+        // Both sides can have changed something in it, each on its own. So only
+        // its text above `theirs` is looked for.
+        let is_text_of_a_version = |block: &str| {
+            let openings = own_openings.get_or_init(|| {
+                let openings = versions.iter().flat_map(|text| openings(text, size));
+                openings.collect::<Vec<_>>()
+            });
             openings.iter().any(|own| {
                 let mut own = own.lines();
-                let mut lines = text[parsed.marker_start..parsed.theirs.start].lines();
-                lines.all(|line| own.next() == Some(line))
+                block.lines().all(|line| own.next() == Some(line))
             })
         };
-        for segment in parse_conflict_marker_ranges(text) {
+        let segments = parse_conflict_marker_ranges_of_versions(text, size, is_text_of_a_version);
+        for segment in segments {
             let lines = match segment {
                 ParsedConflictSegmentRanges::Text(range) => range,
-                ParsedConflictSegmentRanges::Conflict(parsed) if is_text_of_a_side(&parsed) => {
+                ParsedConflictSegmentRanges::Conflict(parsed) => {
                     let bytes = parsed.marker_start..parsed.marker_end;
+                    if !is_text_of_a_version(&text[parsed.marker_start..parsed.theirs.start]) {
+                        let piece = file.starts.len();
+                        file.starts.push(bytes.start);
+                        file.marked.push(Marked { piece, parsed });
+                        continue;
+                    }
                     file.literal.push(bytes.clone());
                     bytes
-                }
-                ParsedConflictSegmentRanges::Conflict(parsed) => {
-                    let piece = file.starts.len();
-                    file.starts.push(parsed.marker_start);
-                    file.marked.push(Marked { piece, parsed });
-                    continue;
                 }
             };
             let mut start = lines.start;
@@ -83,6 +89,12 @@ impl<'a> FileText<'a> {
         }
         file.starts.push(text.len());
         file
+    }
+
+    /// How it marks conflicts, if it does.
+    pub(super) fn style(&self) -> Option<MarkerStyle> {
+        let first = self.marked.first()?;
+        Some(MarkerStyle::of(self.text, &first.parsed))
     }
 
     pub(super) fn piece_count(&self) -> usize {

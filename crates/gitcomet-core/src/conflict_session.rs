@@ -8,16 +8,17 @@ use std::sync::Arc;
 
 mod autosolve;
 mod marker_parse;
+mod marker_size;
 mod subchunk;
-
-pub(crate) use marker_parse::conflict_marker_run;
 
 pub use autosolve::{is_whitespace_only_diff, safe_auto_resolve_pick, try_autosolve_merge_plan};
 pub use marker_parse::{
-    ParsedConflictBlockRanges, ParsedConflictSegmentRanges, parse_conflict_marker_ranges,
-    parse_conflict_marker_ranges_bytes, reader_has_conflict_markers, text_has_conflict_markers,
-    worktree_file_has_conflict_markers,
+    ConflictBlocks, ParsedConflictBlockRanges, ParsedConflictSegmentRanges,
+    parse_conflict_marker_ranges, parse_conflict_marker_ranges_bytes,
+    parse_conflict_marker_ranges_of_versions, reader_has_conflict_markers,
+    text_has_conflict_markers, worktree_file_has_conflict_markers,
 };
+pub use marker_size::MarkerSize;
 pub use subchunk::{Subchunk, split_conflict_into_subchunks};
 
 /// The payload content for one side of a conflict.
@@ -301,6 +302,8 @@ pub struct ConflictSession {
     /// Format for resolved output, when it needs to differ from the working
     /// tree's encoding to represent text from every stage.
     pub output_format: Option<crate::text_format::SideTextFormat>,
+    /// How long the conflict markers of the file are.
+    pub marker_size: MarkerSize,
     /// Whether the file on disk has nothing of the merge yet, so that what it
     /// says is nobody's decision. See [`Self::left_unmerged`].
     pub is_left_unmerged: bool,
@@ -344,6 +347,7 @@ impl ConflictSession {
             current,
             current_format: None,
             output_format: None,
+            marker_size: MarkerSize::default(),
             is_left_unmerged: false,
             merge_plan: None,
         };
@@ -394,16 +398,12 @@ impl ConflictSession {
         )
     }
 
-    /// A size for conflict markers that no line of the versions can be
-    /// mistaken for, so that a text with such markers can be read back. See
-    /// [`collision_free_marker_size`](crate::merge::collision_free_marker_size).
+    /// How long conflict markers in the file have to be, so that no line of the
+    /// versions is taken for one when it is read back.
     pub fn collision_free_marker_size(&self) -> usize {
-        crate::merge::collision_free_marker_size(
-            [&self.base, &self.ours, &self.theirs]
-                .into_iter()
-                .filter_map(ConflictPayload::as_text),
-            crate::merge::DEFAULT_MARKER_SIZE,
-        )
+        let versions = [&self.base, &self.ours, &self.theirs];
+        let texts = versions.into_iter().filter_map(ConflictPayload::as_text);
+        self.marker_size.free_of(texts)
     }
 
     /// Returns the loaded current merged/worktree text, when available.

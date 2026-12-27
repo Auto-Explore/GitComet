@@ -13,7 +13,9 @@ use super::searching::MergeSearch;
 use crate::kit::TextInput;
 use crate::theme::AppTheme;
 use crate::view::PopoverKind;
-use crate::view::conflict_resolver::document::{MergeAction, MergeDocument, MergeSide};
+use crate::view::conflict_resolver::document::{
+    MarkerStyle, MergeAction, MergeDocument, MergeSide,
+};
 use crate::view::merge_files::MergeFiles;
 use crate::view::preferences::patch::MergeSetting;
 use gitcomet_core::conflict_session::ConflictSession;
@@ -311,7 +313,9 @@ impl DiffRenderer {
             file.and_then(|file| file.current.as_deref())
         };
         let from_markers = |text| {
-            let (document, result, _) = MergeDocument::from_markers(text);
+            let marker_size = document.map(MergeDocument::marker_size);
+            let (document, result, _) =
+                MergeDocument::from_markers(text, marker_size.unwrap_or_default());
             (document, result)
         };
         let session = self.merge.as_ref().and_then(ShownMerge::planned_session);
@@ -328,7 +332,7 @@ impl DiffRenderer {
     pub(in crate::view) fn conflict_save_check(&self, cx: &App) -> ConflictStageSafetyCheck {
         let view = self.merge_view().map(|view| view.read(cx));
         ConflictStageSafetyCheck {
-            has_conflict_markers: view.is_some_and(|view| view.says_markers(cx)),
+            has_conflict_markers: view.is_some_and(MergeView::says_markers),
             unresolved_blocks: view
                 .and_then(MergeView::document)
                 .map_or(0, MergeDocument::open_conflict_count),
@@ -344,10 +348,11 @@ impl DiffRenderer {
     /// What [`Self::merge_text_for_save`] is put together from.
     pub(super) fn text_to_save(&self, cx: &App) -> Option<TextToSave> {
         let merge = self.merge.as_ref()?;
+        let result = merge.view.read(cx).result(cx)?;
         let style = self.conflict_resolver.marker_style.clone();
         Some(TextToSave {
-            result: merge.view.read(cx).result(cx)?,
-            style: style.unwrap_or_default(),
+            style: style.unwrap_or_else(|| MarkerStyle::with_size(result.document().marker_size())),
+            result,
             session: merge.session.clone(),
         })
     }

@@ -2,13 +2,13 @@
 
 use super::marked::{KeptText, Mark};
 use super::{
-    ChangeDecision, ChangeKind, ChangeOrigin, ChangeRecord, MarkedConflicts, MergeChange,
-    MergeDocument, MergeInput, MergeInputs, MergeSide, MergeState, resize_last_piece,
+    ChangeDecision, ChangeKind, ChangeOrigin, ChangeRecord, MarkedConflicts, MarkerStyle,
+    MergeChange, MergeDocument, MergeInput, MergeInputs, MergeSide, MergeState, resize_last_piece,
     trailing_newline,
 };
 use gitcomet_core::conflict_session::{
-    AutosolveRule, ConflictSession, ParsedConflictBlockRanges, ParsedConflictSegmentRanges,
-    parse_conflict_marker_ranges,
+    AutosolveRule, ConflictSession, MarkerSize, ParsedConflictBlockRanges,
+    ParsedConflictSegmentRanges, parse_conflict_marker_ranges,
 };
 use gitcomet_core::merge::{AlignedRow, ManualAlignmentList, MergeBlock, MergePlan};
 use gitcomet_core::text_format::{LineEnding, LineEndingStats};
@@ -293,7 +293,9 @@ impl MergeDocument {
             .find(|ending| *ending != LineEnding::Cr)
             .map(LineEnding::as_str);
         let plan = session.merge_plan.as_ref()?;
-        let (document, fresh) = Self::from_plan(plan, line_ending.unwrap_or(plan.line_ending));
+        let line_ending = line_ending.unwrap_or(plan.line_ending);
+        let (mut document, fresh) = Self::from_plan(plan, line_ending);
+        document.marker_size = session.marker_size;
         Some(match text {
             Some(text) => document.adopt(&fresh, text),
             None => (document, fresh, MarkedConflicts::default()),
@@ -304,7 +306,9 @@ impl MergeDocument {
     /// here, and its text.
     pub fn restarted(&self, session: &ConflictSession) -> Option<(Self, String)> {
         let plan = session.merge_plan.as_ref()?;
-        Some(Self::from_plan(plan, self.inputs.line_ending()))
+        let (mut document, text) = Self::from_plan(plan, self.inputs.line_ending());
+        document.marker_size = self.marker_size;
+        Some((document, text))
     }
 
     /// The document of a plan as it was made, and the text its result starts
@@ -362,18 +366,19 @@ impl MergeDocument {
         let mut document = Self {
             inputs: Arc::new(inputs),
             state,
+            marker_size: MarkerSize::default(),
         };
         document.state.alignments = Arc::new(alignments.clone());
         (document, text)
     }
 
     /// The document of a file with conflict markers whose inputs are not loaded
-    /// yet. It only knows the marked conflicts, and what the markers say of the
-    /// inputs.
-    pub fn from_markers(text: &str) -> (Self, String, MarkedConflicts) {
+    /// yet. It only knows the conflicts that are marked by markers of this size,
+    /// and what those say of the inputs.
+    pub fn from_markers(text: &str, marker_size: MarkerSize) -> (Self, String, MarkedConflicts) {
         use ParsedConflictSegmentRanges as Segment;
 
-        let segments = parse_conflict_marker_ranges(text);
+        let segments = parse_conflict_marker_ranges(text, marker_size);
         let has_base = segments.iter().all(|segment| match segment {
             Segment::Text(_) => true,
             Segment::Conflict(block) => block.base.is_some(),
@@ -398,7 +403,7 @@ impl MergeDocument {
         let count = |range: &Range<usize>| text[range.clone()].lines().count();
         let mut builder = Builder::new(&inputs, text.len());
         let mut lines = InputLines::default();
-        let (mut marks, mut kept) = (Vec::new(), Vec::new());
+        let (mut marks, mut kept, mut style) = (Vec::new(), Vec::new(), None);
         for segment in &segments {
             match segment {
                 Segment::Text(range) => {
@@ -419,14 +424,18 @@ impl MergeDocument {
                         changes: marks.len()..marks.len() + 1,
                     });
                     builder.push_change(&Part::open_conflict(change));
+                    style.get_or_insert_with(|| MarkerStyle::of(text, block));
                 }
             }
         }
         builder.end_like_inputs();
         let (state, text) = builder.finish();
-        let inputs = Arc::new(inputs);
-        let document = Self { inputs, state };
-        (document, text, MarkedConflicts::new(marks, kept))
+        let document = Self {
+            inputs: Arc::new(inputs),
+            state,
+            marker_size,
+        };
+        (document, text, MarkedConflicts::new(marks, kept, style))
     }
 }
 

@@ -48,7 +48,7 @@ use crate::kit::text_model::TextModelSnapshot;
 use crate::theme::AppTheme;
 use crate::view::DiffScrollSync;
 use crate::view::conflict_resolver::document::{
-    Folds, MarkerStyle, MergeDocument, MergeInput, MergeSide, MergeState, has_conflict_markers,
+    Folds, MarkerLines, MarkerStyle, MergeDocument, MergeInput, MergeSide, MergeState,
 };
 use crate::view::rows::{BlameLabelCache, DiffSyntaxLanguage, diff_syntax_language_for_path};
 use align::Aligning;
@@ -192,6 +192,10 @@ impl MergeResult {
         self.document.open_conflict_count() > 0
     }
 
+    pub(in crate::view) fn document(&self) -> &MergeDocument {
+        &self.document
+    }
+
     /// The result as it is saved, with markers around the open conflicts. This
     /// takes a while for a long one.
     pub(in crate::view) fn text_with_markers(&self, style: &MarkerStyle) -> String {
@@ -291,8 +295,8 @@ pub(in crate::view) struct MergeView {
     marked_pane: Pane,
     /// Raised with everything that can move a line or a change.
     revision: u64,
-    /// Whether a text of the result says conflict markers itself.
-    says_markers: RefCell<Option<(TextModelSnapshot, bool)>>,
+    /// What the result says that reads like conflict markers.
+    marker_lines: MarkerLines,
     #[cfg(test)]
     parse_without_budget: bool,
     _result_changes: Subscription,
@@ -344,7 +348,7 @@ impl MergeView {
             marks: ChangeMarks::default(),
             marked_pane: Pane::Result,
             revision: 0,
-            says_markers: RefCell::default(),
+            marker_lines: MarkerLines::default(),
             #[cfg(test)]
             parse_without_budget: false,
             _result_changes: result_changes,
@@ -412,18 +416,9 @@ impl MergeView {
     }
 
     /// Whether the result holds conflict markers of its own, beside those that
-    /// stand for the open conflicts. Reads the whole text once after an edit.
-    pub(in crate::view) fn says_markers(&self, cx: &App) -> bool {
-        let text = self.input(Pane::Result).read(cx).text_snapshot();
-        let mut known = self.says_markers.borrow_mut();
-        match &*known {
-            Some((own, says)) if *own == text => *says,
-            _ => {
-                let says = has_conflict_markers(&text.rope());
-                *known = Some((text, says));
-                says
-            }
-        }
+    /// stand for the open conflicts.
+    pub(in crate::view) fn says_markers(&self) -> bool {
+        self.marker_lines.mark_a_conflict()
     }
 
     /// Show the merge of the file at `path`.
@@ -500,7 +495,10 @@ impl MergeView {
 
     fn show(&mut self, merge: PreparedMerge, path: &Path, cx: &mut Context<Self>) {
         let PreparedMerge {
-            document, texts, ..
+            document,
+            texts,
+            marker_lines,
+            ..
         } = merge;
         let line_ending = document.inputs().line_ending();
         let display = self.display;
@@ -535,6 +533,7 @@ impl MergeView {
             self.scrolling.aim.level = true;
         }
         self.document = Some(document);
+        self.marker_lines = marker_lines;
         self.find_simple(cx);
         self.path = path.into();
         self.language = diff_syntax_language_for_path(path);

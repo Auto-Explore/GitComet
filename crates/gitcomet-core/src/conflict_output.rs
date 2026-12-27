@@ -65,7 +65,9 @@ pub fn render_unresolved_marker_block(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conflict_session::{ParsedConflictSegmentRanges, parse_conflict_marker_ranges};
+    use crate::conflict_session::{
+        MarkerSize, ParsedConflictSegmentRanges, parse_conflict_marker_ranges,
+    };
 
     fn rendered(base: Option<&str>, ours: &str, theirs: &str) -> String {
         let labels = ConflictMarkerLabels {
@@ -139,7 +141,7 @@ mod tests {
             rendered(Some("base two\n"), "left two\n", "right two\n"),
         ]
         .concat();
-        let read: Vec<_> = parse_conflict_marker_ranges(&text)
+        let read: Vec<_> = parse_conflict_marker_ranges(&text, MarkerSize::default())
             .into_iter()
             .map(|segment| match segment {
                 ParsedConflictSegmentRanges::Text(range) => text[range].to_string(),

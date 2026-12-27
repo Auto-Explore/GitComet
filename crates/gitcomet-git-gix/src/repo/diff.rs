@@ -1374,6 +1374,7 @@ impl GixRepo {
         );
         session.current_format = current_format;
         session.output_format = output_format;
+        session.marker_size = attributes.marker_size;
         if !is_merged_by_line {
             session = session.without_line_merge();
         }
@@ -1634,16 +1635,17 @@ pub(super) fn conflict_output_format(
             .as_ref()
             .and_then(ConflictPayload::as_bytes)
             .is_some_and(|bytes| {
-                gitcomet_core::conflict_session::parse_conflict_marker_ranges_bytes(bytes)
-                    .iter()
-                    .any(|segment| {
-                        matches!(
-                            segment,
-                            gitcomet_core::conflict_session::ParsedConflictSegmentRanges::Conflict(
-                                _
-                            )
-                        )
-                    })
+                gitcomet_core::conflict_session::parse_conflict_marker_ranges_bytes(
+                    bytes,
+                    attributes.marker_size,
+                )
+                .iter()
+                .any(|segment| {
+                    matches!(
+                        segment,
+                        gitcomet_core::conflict_session::ParsedConflictSegmentRanges::Conflict(_)
+                    )
+                })
             });
     if let Some(decoded) = mixed_current {
         *current = Some(decoded);

@@ -255,7 +255,7 @@ fn slice_range<'a>(text: &'a str, range: &std::ops::Range<usize>) -> &'a str {
 #[test]
 fn parse_conflict_marker_ranges_two_way_markers() {
     let merged = "before\n<<<<<<< ours\nlocal 1\n=======\nremote 1\n>>>>>>> theirs\nafter\n";
-    let ranges = parse_conflict_marker_ranges(merged);
+    let ranges = parse_conflict_marker_ranges(merged, MarkerSize::default());
 
     assert_eq!(ranges.len(), 3);
     match &ranges[0] {
@@ -297,7 +297,7 @@ base line
 remote line
 >>>>>>> theirs
 ";
-    let ranges = parse_conflict_marker_ranges(merged);
+    let ranges = parse_conflict_marker_ranges(merged, MarkerSize::default());
 
     assert_eq!(ranges.len(), 1);
     match &ranges[0] {
@@ -320,7 +320,7 @@ remote line
 #[test]
 fn parse_conflict_marker_ranges_preserve_malformed_no_separator_as_text() {
     let merged = "before\n<<<<<<< ours\nours line 1\nours line 2\n";
-    let ranges = parse_conflict_marker_ranges(merged);
+    let ranges = parse_conflict_marker_ranges(merged, MarkerSize::default());
 
     assert_eq!(ranges.len(), 2);
     match &ranges[0] {
@@ -351,7 +351,7 @@ base
 =======
 theirs
 ";
-    let ranges = parse_conflict_marker_ranges(merged);
+    let ranges = parse_conflict_marker_ranges(merged, MarkerSize::default());
 
     assert_eq!(ranges.len(), 2);
     match &ranges[0] {
@@ -460,7 +460,7 @@ fn an_incomplete_conflict_stays_text() {
         "before\n<<<<<<< ours\nours\n||||||| base\nbase\n",
         "before\n<<<<<<< ours\nours\n||||||| base\nbase\n=======\ntheirs\n",
     ] {
-        let read: String = parse_conflict_marker_ranges(text)
+        let read: String = parse_conflict_marker_ranges(text, MarkerSize::default())
             .into_iter()
             .map(|segment| match segment {
                 ParsedConflictSegmentRanges::Text(range) => slice_range(text, &range),
