@@ -247,11 +247,11 @@ impl DiffRenderer {
     /// `None` after telling the user why it cannot be written.
     pub(in crate::view) fn conflict_output_bytes_for_save(
         &mut self,
-        text: String,
+        text: gpui::SharedString,
         cx: &mut gpui::Context<Self>,
     ) -> Option<gitcomet_state::msg::ContentBytes> {
         match crate::view::documents::text::encode_for_save(
-            text.into(),
+            text,
             self.conflict_output_text_format(),
         ) {
             Ok((bytes, _)) => Some(bytes),

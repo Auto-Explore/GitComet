@@ -4,16 +4,19 @@ use super::{DiffCommand, DiffRenderer};
 use crate::MergeOutcome;
 use crate::view::merge_files::{MergeFileId, MergeFiles};
 use crate::view::pane_store::PaneStore;
-use crate::view::{RepoId, ThreeWayColumn, components};
+use crate::view::{ConflictResolverUiState, RepoId, ThreeWayColumn, components};
 use gitcomet_core::conflict_session::ConflictPayload;
 use gitcomet_core::filesystem::{
     DiskVersion, ItemOutcome, MergeOutput, Operation, OperationId, OperationResult, Request,
     absolute_identity,
 };
 use gitcomet_core::services::{CancellationToken, GitRepository};
-use gitcomet_state::msg::{ContentBytes, Msg};
-use gpui::{Context, PromptButton, PromptLevel, Window};
+use gitcomet_core::text_format::SideTextFormat;
+use gitcomet_state::model::{ConflictLoadRequestId, RepoState};
+use gitcomet_state::msg::Msg;
+use gpui::{Context, PromptButton, PromptLevel, SharedString, Window};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 mod reload;
 mod worktree;
@@ -40,14 +43,33 @@ pub(super) struct ConflictEditSession {
     /// The merge window is done with this file, so nothing of it is kept.
     done: bool,
     /// Format supplied by this conflict's session, before any pending conversion.
-    pub(super) source_format: Option<gitcomet_core::text_format::SideTextFormat>,
-    /// A watcher load started before the last write can arrive afterwards.
-    pub(super) superseded: Option<gitcomet_state::model::ConflictLoadRequestId>,
+    pub(super) source_format: Option<SideTextFormat>,
+    /// A load started before the last write can arrive afterwards.
+    pub(super) superseded: Option<ConflictLoadRequestId>,
     focused: FocusedSave,
     pub(super) lifetime: Option<u64>,
     worktree: worktree::Save,
     reload: Option<reload::Reload>,
     drafts: Vec<worktree::Draft>,
+}
+
+/// The text that a save writes into the file.
+#[derive(Clone)]
+struct Written {
+    text: Arc<str>,
+    bytes: Arc<[u8]>,
+    format: Option<SideTextFormat>,
+}
+
+impl Written {
+    /// The save is done, and the file on disk says this now.
+    fn note(self, resolver: &mut ConflictResolverUiState) {
+        if let Some(file) = &mut resolver.loaded_file {
+            file.current = Some(self.text);
+            file.current_bytes = Some(self.bytes);
+        }
+        resolver.output_saved_format = self.format;
+    }
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -78,6 +100,7 @@ enum FocusedSave {
         id: OperationId,
         version: Option<MergeVersion>,
         format: Option<gitcomet_core::text_format::TextFormat>,
+        written: Option<Written>,
         exporting: bool,
     },
 }
@@ -396,19 +419,46 @@ impl DiffRenderer {
         self.begin_focused_save(submission, None, cx);
     }
 
-    fn focused_bytes(
+    fn focused_text(
         &mut self,
         repo_id: RepoId,
         path: &Path,
         cx: &mut Context<Self>,
-    ) -> Option<gitcomet_state::msg::ContentBytes> {
+    ) -> Option<Written> {
         if self.conflict_save_check(cx).blocks_save() {
             cx.notify();
             return None;
         }
-        let output = self.finished_merge_text(cx)?;
-        let output = self.conflict_output_text_for_save(repo_id, path, output);
-        self.conflict_output_bytes_for_save(output, cx)
+        let text = self.finished_merge_text(cx)?;
+        self.text_to_write(repo_id, path, text, cx)
+    }
+
+    /// The result as the file at `path` gets it.
+    fn text_to_write(
+        &mut self,
+        repo_id: RepoId,
+        path: &Path,
+        result: String,
+        cx: &mut Context<Self>,
+    ) -> Option<Written> {
+        let text = self.conflict_output_text_for_save(repo_id, path, result);
+        let text = SharedString::from(text);
+        let bytes = self.conflict_output_bytes_for_save(text.clone(), cx)?;
+        Some(Written {
+            text: text.into(),
+            bytes: bytes.into_bytes(),
+            format: self.conflict_output_text_format(),
+        })
+    }
+
+    /// The last load of the conflict in `repo`. The store can have started one
+    /// that this pane has not heard of.
+    fn newest_load(&self, repo: &RepoState) -> ConflictLoadRequestId {
+        let state = self.store.snapshot();
+        let is_same = |live: &&RepoState| live.id == repo.id && live.lifetime() == repo.lifetime();
+        let live = state.as_ref();
+        let live = live.and_then(|state| state.repos.iter().find(is_same));
+        live.unwrap_or(repo).conflict_state.load_request()
     }
 
     fn begin_focused_save(
@@ -452,7 +502,7 @@ impl DiffRenderer {
                 }
             }
         };
-        let contents = if submission.action == Action::Save {
+        let written = if submission.action == Action::Save {
             if export.is_none()
                 && (self
                     .text_conflict_save_target()
@@ -466,20 +516,21 @@ impl DiffRenderer {
                 );
                 return;
             }
-            let Some(contents) = self.focused_bytes(submission.repo_id, &submission.path, cx)
-            else {
+            let Some(text) = self.focused_text(submission.repo_id, &submission.path, cx) else {
                 return;
             };
-            Some(contents)
+            Some(text)
         } else {
             None
         };
         let id = OperationId::allocate();
+        let contents = written.as_ref().map(|written| written.bytes.clone());
         self.conflict_edits.focused = FocusedSave::Pending {
             submission: submission.clone(),
             id,
             version: self.merge_version(cx),
             format: self.conflict_resolver.output_save_format,
+            written,
             exporting: export.is_some(),
         };
         cx.notify();
@@ -531,6 +582,7 @@ impl DiffRenderer {
             id,
             version,
             format,
+            written,
             exporting,
         } = &self.conflict_edits.focused
         else {
@@ -572,9 +624,17 @@ impl DiffRenderer {
             );
             cx.notify();
         } else if changed {
+            let written = written.clone();
+            // Any load until now can have read the file as it was before.
+            let load = self.active_repo().map(|repo| self.newest_load(repo));
+            self.conflict_edits.superseded = load;
             if let Some(file) = &mut self.conflict_resolver.loaded_file {
                 file.disk_version = Ok(result.saved_version.clone());
             }
+            if let Some(written) = written {
+                written.note(&mut self.conflict_resolver);
+            }
+            self.request_sides_after_save();
             self.focused_save_failed(submission, "Newer edits are still unsaved.", cx);
         } else {
             self.conflict_edits.focused = FocusedSave::Idle;
@@ -609,7 +669,7 @@ fn prepare_focused_output(
     worktree: PathBuf,
     submission: &Submission,
     expected: Option<DiskVersion>,
-    contents: Option<ContentBytes>,
+    contents: Option<Arc<[u8]>>,
     export: Option<PathBuf>,
     repo: Option<&dyn GitRepository>,
 ) -> std::io::Result<Operation> {
@@ -649,9 +709,7 @@ fn prepare_focused_output(
             MergeOutput::Write(checked_out.map_err(std::io::Error::other)?.into())
         }
         Action::Save => MergeOutput::Write(
-            contents
-                .ok_or_else(|| std::io::Error::other("Missing resolved output"))?
-                .into_bytes(),
+            contents.ok_or_else(|| std::io::Error::other("Missing resolved output"))?,
         ),
         Action::Delete => MergeOutput::Delete,
     };

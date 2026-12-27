@@ -617,11 +617,15 @@ impl ConflictFile {
         self.disk_version.is_err() && self.current.is_none() && self.current_bytes.is_none()
     }
 
+    /// What the file on disk says. A read keeps text without its bytes when
+    /// they are the same.
+    pub fn bytes_on_disk(&self) -> Option<&[u8]> {
+        let text = || self.current.as_deref().map(str::as_bytes);
+        self.current_bytes.as_deref().or_else(text)
+    }
+
     pub fn capture_disk_version(&mut self, workdir: &std::path::Path) {
-        let contents = self
-            .current_bytes
-            .as_deref()
-            .or_else(|| self.current.as_deref().map(str::as_bytes));
+        let contents = self.bytes_on_disk();
         self.disk_version = contents
             .map(|bytes| {
                 let relative = gitcomet_core::path_utils::validated_repo_relative_path(&self.path)?;

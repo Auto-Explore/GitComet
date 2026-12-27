@@ -22,7 +22,9 @@ pub(super) fn same_stages(loaded: &ConflictFile, file: &ConflictFile) -> bool {
 
 pub(super) fn same_on_disk(loaded: &ConflictFile, file: &ConflictFile) -> bool {
     loaded.current == file.current
-        && loaded.current_bytes == file.current_bytes
+        // A save leaves its bytes beside the text, also where a read has none.
+        && (loaded.current_bytes == file.current_bytes
+            || loaded.bytes_on_disk() == file.bytes_on_disk())
         && loaded.current_is_unreadable() == file.current_is_unreadable()
 }
 
@@ -97,11 +99,7 @@ impl DiffRenderer {
             .as_ref()
             .is_some_and(|loaded| {
                 loaded.current_bytes.is_some()
-                    && loaded.current_bytes.as_deref()
-                        == file
-                            .current_bytes
-                            .as_deref()
-                            .or_else(|| file.current.as_deref().map(str::as_bytes))
+                    && loaded.bytes_on_disk() == file.bytes_on_disk()
                     && same_stages(loaded, file)
             })
     }

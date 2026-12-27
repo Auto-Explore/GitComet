@@ -1,8 +1,10 @@
 use super::{
-    AppStore, DiffRenderer, Entity, Msg, REPO, View, click, draw_and_drain_test_window, git_output,
-    open_text_resolver, pick_conflict, result_input, result_text, type_at_end, wait_for,
-    wait_for_conflict_save, wait_for_full_conflict, wait_for_merge, without_sides,
+    AppStore, DiffRenderer, Entity, Msg, REPO, View, click, closing_code,
+    draw_and_drain_test_window, git_output, merge_window, open_text_resolver, pick_conflict,
+    result_input, result_text, type_at_end, wait_for, wait_for_conflict_save,
+    wait_for_full_conflict, wait_for_merge, without_sides,
 };
+use crate::view::GitCometViewMode;
 use crate::view::conflict_resolver::document::{MergeAction, MergeSide};
 use crate::view::panes::diff::input::DiffPaneInput;
 use gitcomet_core::filesystem::DiskVersion;
@@ -10,6 +12,7 @@ use gitcomet_core::text_format::{TextEncoding, TextFormat};
 use gitcomet_state::model::{ConflictFileLoadMode, Loadable, RepoId, RepoState};
 use std::fs;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 fn pick_ours(
     cx: &mut gpui::VisualTestContext,
@@ -929,6 +932,129 @@ fn the_resolver_needs_no_sides_of_what_it_staged(cx: &mut gpui::TestAppContext) 
     assert!(is_forgotten(&store.snapshot().repos[0]));
     assert_eq!(fs::read(dir.path().join("a.txt")).unwrap(), b"ours\n");
     finish(cx, &view, &store);
+}
+
+/// Which read of the file arrives between two saves.
+#[derive(Clone, Copy, PartialEq)]
+enum Arrives {
+    /// The sides for a merge that was made from the file alone. They were read
+    /// before the first save.
+    OlderSides,
+    /// The same file once more, also from before the first save.
+    OlderFile,
+    /// The same, after somebody took back everything since the file was opened.
+    OlderFileOnceUndone,
+    /// The sides that are asked for after the first save.
+    NewerSides,
+}
+
+/// What somebody types during a save is saved by the next one. Only this
+/// window wrote the file meanwhile, whatever a read from before says.
+fn save_twice(cx: &mut gpui::TestAppContext, mode: GitCometViewMode, arrives: Arrives) {
+    let (dir, store, view, renderer, cx) = open_text_resolver(cx);
+    let before = wait_for_full_conflict(cx, &view, &store);
+    let on_screen = match arrives {
+        Arrives::OlderFile | Arrives::OlderFileOnceUndone => before.clone(),
+        Arrives::OlderSides | Arrives::NewerSides => without_sides(&before),
+    };
+    let pick = |pane: &DiffRenderer, cx: &mut gpui::App| {
+        pick_conflict(pane, 0, MergeAction::TakeOnly(MergeSide::Local), cx);
+    };
+    let is_merge_window = mode == GitCometViewMode::FocusedMergetool;
+    let save = |pane: &mut DiffRenderer, cx: &mut gpui::Context<DiffRenderer>| {
+        if is_merge_window {
+            pane.focused_mergetool_save_and_exit(REPO, "a.txt".into(), cx);
+        } else {
+            pane.save_worktree_resolution(REPO, "a.txt".into(), false, cx);
+        }
+    };
+    let exit = Arc::new(AtomicI32::new(-1));
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.view_mode = mode;
+            if is_merge_window {
+                pane.merge_files = Some(merge_window("a.txt", &exit, cx));
+            }
+            pane.apply_input(DiffPaneInput::selected(on_screen), cx);
+            pick(pane, cx);
+            save(pane, cx);
+            type_at_end(pane, "later\n", cx);
+        });
+    });
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(closing_code(cx, &renderer), is_merge_window.then_some(2));
+    let file = dir.path().join("a.txt");
+    assert_eq!(fs::read(&file).unwrap(), b"ours\n");
+
+    let undone = arrives == Arrives::OlderFileOnceUndone;
+    if undone {
+        cx.update(|window, app| {
+            let merge = renderer.read(app).merge_view().cloned().unwrap();
+            merge.update(app, |merge, cx| {
+                merge.undo(window, cx);
+                merge.undo(window, cx);
+            });
+        });
+    }
+    let arrived = if arrives == Arrives::NewerSides {
+        wait_for(cx, &view, &store, "the sides after the save", |repo| {
+            let conflict = &repo.conflict_state;
+            let Loadable::Ready(Some(file)) = &conflict.conflict_file else {
+                return false;
+            };
+            file.base.is_some() && file.current.as_deref() == Some("ours\n")
+        })
+    } else {
+        let mut older = (*before).clone();
+        older.repos[0].conflict_state.conflict_rev += 100;
+        Arc::new(older)
+    };
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.apply_input(DiffPaneInput::selected(arrived), cx);
+            let has_base = arrives != Arrives::OlderSides;
+            assert_eq!(pane.merge_has_base(cx), has_base);
+            if undone {
+                assert_eq!(result_text(pane, cx), "base\n");
+                pick(pane, cx);
+            } else {
+                assert_eq!(result_text(pane, cx), "ours\nlater\n");
+            }
+            save(pane, cx);
+        });
+    });
+    wait_for_conflict_save(cx, &view);
+    let answer = if is_merge_window { 0 } else { -1 };
+    assert_eq!(exit.load(Ordering::SeqCst), answer);
+    let saved = if undone { "ours\n" } else { "ours\nlater\n" };
+    assert_eq!(fs::read_to_string(&file).unwrap(), saved);
+    finish(cx, &view, &store);
+}
+
+#[gpui::test]
+fn the_merge_window_saves_again_after_older_sides(cx: &mut gpui::TestAppContext) {
+    save_twice(cx, GitCometViewMode::FocusedMergetool, Arrives::OlderSides);
+}
+
+#[gpui::test]
+fn the_merge_window_saves_again_after_an_older_read(cx: &mut gpui::TestAppContext) {
+    save_twice(cx, GitCometViewMode::FocusedMergetool, Arrives::OlderFile);
+}
+
+#[gpui::test]
+fn the_merge_window_saves_again_after_an_undo_and_an_older_read(cx: &mut gpui::TestAppContext) {
+    let arrives = Arrives::OlderFileOnceUndone;
+    save_twice(cx, GitCometViewMode::FocusedMergetool, arrives);
+}
+
+#[gpui::test]
+fn the_merge_window_gets_its_sides_after_a_save_that_was_faster(cx: &mut gpui::TestAppContext) {
+    save_twice(cx, GitCometViewMode::FocusedMergetool, Arrives::NewerSides);
+}
+
+#[gpui::test]
+fn the_resolver_gets_its_sides_after_a_save_that_was_faster(cx: &mut gpui::TestAppContext) {
+    save_twice(cx, GitCometViewMode::Normal, Arrives::NewerSides);
 }
 
 #[gpui::test]

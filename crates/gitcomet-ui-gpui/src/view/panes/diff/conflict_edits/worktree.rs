@@ -1,5 +1,5 @@
 use super::super::conflict_actions::ShownMerge;
-use super::{DiffCommand, DiffRenderer, MergeVersion, OperationId, RepoId, components};
+use super::{DiffCommand, DiffRenderer, MergeVersion, OperationId, RepoId, Written, components};
 use crate::view::ConflictResolverUiState;
 use gitcomet_core::domain::{DiffArea, DiffTarget};
 use gitcomet_core::text_format::{SideTextFormat, TextFormat};
@@ -23,11 +23,9 @@ pub(super) struct SubmittedEdit {
     lifetime: u64,
     path: PathBuf,
     version: Option<MergeVersion>,
-    text: Arc<str>,
-    bytes: Arc<[u8]>,
+    written: Written,
     load_request: ConflictLoadRequestId,
     chosen_format: Option<TextFormat>,
-    format: Option<SideTextFormat>,
 }
 
 impl Save {
@@ -72,12 +70,10 @@ impl Save {
         let Self::Pending(edit) = std::mem::take(self) else {
             return;
         };
-        if written && let Some(file) = output.resolver.loaded_file.as_mut() {
+        if written && output.resolver.loaded_file.is_some() {
             *output.superseded = Some(edit.load_request);
-            file.current_bytes = Some(edit.bytes);
-            file.current = Some(edit.text);
+            edit.written.note(output.resolver);
             *output.saved = edit.version;
-            output.resolver.output_saved_format = edit.format;
             if output.resolver.output_save_format == edit.chosen_format {
                 output.resolver.output_save_format = None;
             }
@@ -273,17 +269,7 @@ impl DiffRenderer {
         // A watcher read may already be in the store but not yet in the pane.
         // Supersede those reads on success, keeping the displayed bytes as
         // the guard against overwriting an external edit.
-        let load_request = self
-            .store
-            .snapshot()
-            .and_then(|state| {
-                state
-                    .repos
-                    .iter()
-                    .find(|live| live.id == repo_id && live.lifetime() == lifetime)
-                    .map(|live| live.conflict_state.load_request())
-            })
-            .unwrap_or_else(|| repo.conflict_state.load_request());
+        let load_request = self.newest_load(repo);
         let root = repo.spec.workdir.clone();
         let Some(file) = self
             .conflict_resolver
@@ -307,13 +293,11 @@ impl DiffRenderer {
         let Some(text) = text else {
             return;
         };
-        let text = self.conflict_output_text_for_save(repo_id, &path, text);
-        let saved_text = Arc::from(text.as_str());
-        let Some(contents) = self.conflict_output_bytes_for_save(text, cx) else {
+        let Some(written) = self.text_to_write(repo_id, &path, text, cx) else {
             return;
         };
         let id = OperationId::allocate();
-        let bytes = contents.clone().into_bytes();
+        let bytes = written.bytes.clone();
         self.conflict_edits.lifetime = Some(lifetime);
         self.conflict_edits.reload = None;
         self.conflict_edits.worktree = Save::Pending(Box::new(SubmittedEdit {
@@ -322,17 +306,15 @@ impl DiffRenderer {
             lifetime,
             path: path.clone(),
             version: self.merge_version(cx),
-            text: saved_text,
-            bytes: bytes.clone(),
+            written,
             load_request,
             chosen_format: self.conflict_resolver.output_save_format,
-            format: self.conflict_output_text_format(),
         }));
         let (completion, completed) = smol::channel::bounded(1);
         let save = Msg::SaveWorktreeFile {
             repo_id,
             path: path.clone(),
-            contents,
+            contents: bytes.clone().into(),
             expected_contents,
             stage,
             completion: Some(completion),
