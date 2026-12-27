@@ -4,7 +4,7 @@
 use super::{MergeAction, MergeChange, MergeDocument, MergeInput, MergeInputs, MergeSide};
 use gitcomet_core::conflict_session::AutosolveRule;
 use gitcomet_core::merge::merge_words;
-use rustc_hash::FxHashSet;
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
 /// Why a conflict is a simple one. Only whitespace is without the base: nothing
@@ -144,27 +144,41 @@ fn list_entries(text: &str) -> Option<Vec<&str>> {
     })
 }
 
+/// The entries of a side that come before `kept`, or all of them without one.
+/// `None` when it is not there.
+fn entries_above<'a>(
+    side: &mut impl Iterator<Item = &'a str>,
+    kept: Option<&str>,
+) -> Option<Vec<&'a str>> {
+    let mut above = Vec::new();
+    loop {
+        match (side.next(), kept) {
+            (Some(entry), Some(kept)) if entry.trim_end() == kept.trim_end() => return Some(above),
+            (Some(entry), _) => above.push(entry),
+            (None, Some(_)) => return None,
+            (None, None) => return Some(above),
+        }
+    }
+}
+
 /// A list with the entries that both sides added to `base`, the local ones
 /// first where both added some. `None` when a side changed or removed an entry.
 fn merge_lists(base: &str, local: &str, remote: &str) -> Option<String> {
     let base = list_entries(base)?;
-    let mut sides = [list_entries(local)?, list_entries(remote)?].map(|side| side.into_iter());
+    let mut local = list_entries(local)?.into_iter();
+    let mut remote = list_entries(remote)?.into_iter();
     let mut merged = String::new();
     for kept in base.into_iter().map(Some).chain([None]) {
-        let mut added = FxHashSet::default();
-        for side in &mut sides {
-            loop {
-                match (side.next(), kept) {
-                    (Some(entry), Some(kept)) if entry.trim_end() == kept.trim_end() => break,
-                    // Both sides may have added the same one.
-                    (Some(entry), _) => {
-                        if added.insert(entry.trim_end()) {
-                            merged.push_str(entry);
-                        }
-                    }
-                    (None, Some(_)) => return None,
-                    (None, None) => break,
-                }
+        let mut both = FxHashMap::<&str, usize>::default();
+        for entry in entries_above(&mut local, kept)? {
+            merged.push_str(entry);
+            *both.entry(entry.trim_end()).or_default() += 1;
+        }
+        for entry in entries_above(&mut remote, kept)? {
+            match both.get_mut(entry.trim_end()) {
+                // One that both sides added is there already.
+                Some(count @ 1..) => *count -= 1,
+                _ => merged.push_str(entry),
             }
         }
         merged.extend(kept);
@@ -213,6 +227,25 @@ mod tests {
         assert_eq!(
             merge_lists("", "- same\n- a\n", "- same\n- b\n").as_deref(),
             Some("- same\n- a\n- b\n")
+        );
+    }
+
+    #[test]
+    fn an_entry_that_a_side_added_twice_stays_twice() {
+        for (local, remote, merged) in [
+            ("- a\n- a\n", "- b\n", "- a\n- a\n- b\n"),
+            ("- b\n", "- a\n- a\n", "- b\n- a\n- a\n"),
+            // Both sides added it, one of them more often.
+            ("- a\n- a\n", "- a\n- b\n", "- a\n- a\n- b\n"),
+            ("- a\n- b\n", "- a\n- a\n", "- a\n- b\n- a\n"),
+            ("- a\n- a\n", "- a\n- a\n", "- a\n- a\n"),
+        ] {
+            assert_eq!(merge_lists("", local, remote).as_deref(), Some(merged));
+        }
+        // What is added above an entry says nothing about what is below it.
+        assert_eq!(
+            merge_lists("- old\n", "- a\n- old\n", "- old\n- a\n").as_deref(),
+            Some("- a\n- old\n- a\n")
         );
     }
 
