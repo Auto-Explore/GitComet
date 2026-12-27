@@ -499,6 +499,7 @@ pub(in crate::view) mod test_support {
 mod tests {
     use super::test_support::config;
     use super::*;
+    use crate::view::normalize_bootstrap_repo_path;
     use crate::{CallerGone, caller_presence};
     use gitcomet_core::domain::{FileStatus, FileStatusKind, RepoSpec};
     use gitcomet_state::model::{Loadable, RepoId};
@@ -628,17 +629,19 @@ mod tests {
                 seen.lock().unwrap().push(*event);
             })
         });
+        // Windows puts a drive in front of "/repo".
+        let folder = normalize_bootstrap_repo_path("/repo".into());
         let [first, second] = files.update(cx, |files, cx| {
             for (name, path) in [("a", "a.txt"), ("b", "b.txt"), ("c", "c.txt")] {
                 files.add(answers.request(name, path), cx);
             }
             let ids = ["a.txt", "b.txt"].map(|path| {
-                let id = files.pending_at(Path::new("/repo"), Path::new(path));
+                let id = files.pending_at(&folder, Path::new(path));
                 id.expect("nobody finished it")
             });
             assert_eq!(files.open_id(), Some(ids[0]));
-            for (folder, path) in [("/repo", "d.txt"), ("/other", "a.txt")] {
-                assert_eq!(files.pending_at(Path::new(folder), Path::new(path)), None);
+            for (folder, path) in [(&folder, "d.txt"), (&folder.join("other"), "a.txt")] {
+                assert_eq!(files.pending_at(folder, Path::new(path)), None);
             }
             assert!(files.show(1, cx));
             assert_eq!(files.open_id(), Some(ids[1]));
@@ -657,7 +660,7 @@ mod tests {
             files.finish(first, MergeOutcome::Cancelled, cx);
             files.close_as(first, MergeOutcome::Failed);
             assert_eq!(states(files), named(&list));
-            let done = files.pending_at(Path::new("/repo"), Path::new("a.txt"));
+            let done = files.pending_at(&folder, Path::new("a.txt"));
             assert_eq!(done, None);
         });
         cx.run_until_parked();
