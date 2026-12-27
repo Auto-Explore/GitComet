@@ -167,8 +167,7 @@ fn commit_graph_is_behind(repo: &gix::Repository, threshold: usize) -> bool {
     false
 }
 
-/// Whether the user or a timeout ended a command.
-pub(super) fn was_killed(kind: &ErrorKind) -> bool {
+fn was_killed(kind: &ErrorKind) -> bool {
     match kind {
         ErrorKind::Cancelled => true,
         ErrorKind::Git(failure) => failure.id() == gitcomet_core::error::GitFailureId::Timeout,

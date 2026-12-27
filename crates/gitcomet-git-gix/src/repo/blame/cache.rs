@@ -1,4 +1,3 @@
-use crate::repo::{RepoFileStamp, repo_file_stamp};
 use gitcomet_core::services::BlameLine;
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -8,6 +7,8 @@ use std::sync::{Arc, Weak};
 
 const BYTE_LIMIT: usize = super::super::OBJECT_CACHE_BYTES;
 const ATTRIBUTE_BYTE_LIMIT: usize = 64 * 1024;
+/// Some 24,000 revisions. A blame with longer lists is computed every time.
+const IGNORE_LIST_BYTE_LIMIT: u64 = 1024 * 1024;
 const ENTRY_LIMIT: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,7 +51,9 @@ pub(super) struct Key {
     options: WholeFileOptions,
     index: AttributeIndex,
     external_attributes: Vec<Vec<u8>>,
-    ignore_lists: [RepoFileStamp; 2],
+    /// Each list of revisions to look behind, and what it holds: a size and
+    /// time can stay the same when a revision in it is replaced.
+    ignore_lists: Vec<(PathBuf, Option<gix::ObjectId>)>,
 }
 
 impl Key {
@@ -60,7 +63,7 @@ impl Key {
         suspect: gix::ObjectId,
         path: &Path,
         options: WholeFileOptions,
-        ignore_lists: &[PathBuf; 2],
+        ignore_lists: &super::IgnoreLists,
     ) -> Option<Self> {
         if repo.is_shallow().ok()? {
             return None;
@@ -87,6 +90,24 @@ impl Key {
             }
             external_attributes.push(bytes);
         }
+        let mut lists = Vec::new();
+        let mut remaining = IGNORE_LIST_BYTE_LIMIT;
+        for list in ignore_lists.files() {
+            let content = match std::fs::File::open(list) {
+                Ok(file) => {
+                    let mut bytes = Vec::new();
+                    file.take(remaining + 1).read_to_end(&mut bytes).ok()?;
+                    remaining = remaining.checked_sub(bytes.len() as u64)?;
+                    let mut hasher = gix::hash::hasher(gix::hash::Kind::Sha256);
+                    hasher.update(&bytes);
+                    Some(hasher.try_finalize().ok()?)
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                // Git refuses a list it cannot read, and nothing is kept.
+                Err(_) => return None,
+            };
+            lists.push((list.to_owned(), content));
+        }
         Some(Self {
             generation,
             suspect,
@@ -94,7 +115,7 @@ impl Key {
             options,
             index,
             external_attributes,
-            ignore_lists: ignore_lists.each_ref().map(|list| repo_file_stamp(list)),
+            ignore_lists: lists,
         })
     }
 
@@ -105,6 +126,10 @@ impl Key {
                 .external_attributes
                 .iter()
                 .map(Vec::capacity)
+                .sum::<usize>()
+            + self.ignore_lists.capacity() * size_of::<(PathBuf, Option<gix::ObjectId>)>()
+            + (self.ignore_lists.iter())
+                .map(|(path, _)| path.capacity())
                 .sum::<usize>()
     }
 }
@@ -191,7 +216,7 @@ mod tests {
             },
             index: AttributeIndex::HeadTree(oid),
             external_attributes: Vec::new(),
-            ignore_lists: Default::default(),
+            ignore_lists: Vec::new(),
         }
     }
 
