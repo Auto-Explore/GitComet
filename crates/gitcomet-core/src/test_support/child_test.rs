@@ -20,6 +20,12 @@ pub fn in_child(
     false
 }
 
+/// Keep the cross-thread handoff and session passphrase cache private to a
+/// test. Operations using only worker-local auth can run in the parent.
+pub fn in_isolated_auth_test(module: &str, name: &str) -> bool {
+    in_child("GITCOMET_TEST_ISOLATED_AUTH", module, name, |_| {})
+}
+
 /// Runs test `name` of the caller's module (`module_path!()`) again in a child
 /// process built from `command`, and fails unless the child ran that test and
 /// it passed: an unmatched `--exact` filter would otherwise pass silently.

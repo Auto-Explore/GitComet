@@ -29,6 +29,39 @@ fn setup_fixture() -> (tempfile::TempDir, PathBuf) {
 }
 
 #[test]
+fn windows_reflog_directory_timestamps_are_quiet_but_reflog_edits_are_not() {
+    let (_temp, root) = setup_fixture();
+    let mut rules = load_gitignore_rules(&root);
+    let policy = rules.state.snapshot();
+    let modify = |path| notify::Event::new(EventKind::Modify(ModifyKind::Any)).add_path(path);
+    // Recorded during a read-only LFS status after the watcher was ready.
+    let refs = root.join(".git/logs/refs");
+    for path in [refs.clone(), root.join(".git/logs")] {
+        let event = modify(path);
+        assert_eq!(triage(&policy, &event), Triage::Drop, "{event:?}");
+        assert!(
+            summarize(&policy, &mut rules.state.rules, &event)
+                .change
+                .is_none()
+        );
+    }
+
+    for event in [
+        modify(refs.clone()).add_path(root.join(".git/logs/HEAD")),
+        modify(root.join(".git/refs")),
+        notify::Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(refs),
+    ] {
+        assert_eq!(triage(&policy, &event), Triage::Relevant, "{event:?}");
+        assert!(
+            summarize(&policy, &mut rules.state.rules, &event)
+                .change
+                .is_some_and(|change| change.git_state),
+            "{event:?}"
+        );
+    }
+}
+
+#[test]
 fn windows_metadata_setup_keeps_ignore_discovery_without_metadata_bfs() {
     let (_temp, root) = setup_fixture();
     let mut rules = load_gitignore_rules(&root);

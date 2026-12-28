@@ -145,6 +145,8 @@ pub(super) struct MonitorState {
     pub rules: IgnoreRules,
     pub policy: PolicyCell,
     pub plan: WatchPlan,
+    /// Registration can see a missing checkout even when discovery succeeded.
+    workdir_unavailable: bool,
 }
 impl MonitorState {
     pub fn index_locked(&self) -> bool {
@@ -248,6 +250,18 @@ impl MonitorState {
             }
             if !enabled.load(Ordering::Relaxed) {
                 return WatchSetup::Cancelled;
+            }
+            let root = fs::metadata(workdir);
+            self.workdir_unavailable = !root.as_ref().is_ok_and(fs::Metadata::is_dir);
+            if self.workdir_unavailable {
+                if !enabled.load(Ordering::Relaxed) {
+                    return WatchSetup::Cancelled;
+                }
+                let error = root
+                    .err()
+                    .unwrap_or_else(|| std::io::ErrorKind::NotADirectory.into());
+                record_path_failure("create watcher", workdir, error);
+                return WatchSetup::Unavailable;
             }
             // Linux registers each directory in the BFS. Windows establishes
             // recursive root coverage first. macOS needs the final boundaries
@@ -908,11 +922,15 @@ pub(super) fn repo_monitor_thread(
                 policy_dirty = true;
             }
             let mut activation_snapshot = activation_probe.and_then(Result::ok);
-            if state.inputs.stamps.changed() {
-                policy_dirty = true;
-            }
             if state.inputs.indexes.changed() {
                 index_dirty = true;
+            }
+            // A checkout can return between the two probes. An index-only
+            // reload would accept its new stamps without replacing the lost
+            // watcher. Remember registration failures independently of those
+            // stamps, even if the same directory is moved back unchanged.
+            if state.inputs.stamps.changed() || (state.workdir_unavailable && workdir.is_dir()) {
+                policy_dirty = true;
             }
             if !drain_work
                 && outcome.degraded()

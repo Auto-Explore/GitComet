@@ -2,6 +2,16 @@ use super::*;
 
 #[gpui::test]
 fn opening_a_prefetched_file_reuses_its_structural_rows(cx: &mut gpui::TestAppContext) {
+    // Difftastic has one worker per process. A visible diff in another test
+    // can preempt this prefetch, even as the comparison finishes.
+    if !gitcomet_core::test_support::child_test::in_child(
+        "GITCOMET_HOSTED_PREFETCH_TEST",
+        module_path!(),
+        "opening_a_prefetched_file_reuses_its_structural_rows",
+        |_| {},
+    ) {
+        return;
+    }
     let dir = rust_repository();
     let base = head(dir.path());
     git(dir.path(), &["commit", "-qam", "change"]);

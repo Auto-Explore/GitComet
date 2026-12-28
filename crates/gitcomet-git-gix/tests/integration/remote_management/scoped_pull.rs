@@ -5,7 +5,6 @@ fn pull_emits_its_safe_command_before_output_and_keeps_it_on_failure() {
     use gitcomet_core::git_operation::{self, GitOperationContext, GitOperationEvent};
     use std::sync::Arc;
 
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let (remote, work) = init_work_repo_with_remote(dir.path(), "origin");
     let events = Arc::new(Mutex::new(Vec::new()));
@@ -49,7 +48,6 @@ fn pull_emits_its_safe_command_before_output_and_keeps_it_on_failure() {
 
 #[test]
 fn pull_fetches_only_the_configured_upstream_without_pruning() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let (remote, work) = init_work_repo_with_remote(dir.path(), "origin");
     let writer = dir.path().join("writer");
@@ -95,7 +93,6 @@ fn pull_fetches_only_the_configured_upstream_without_pruning() {
 #[test]
 fn pull_of_all_branches_updates_every_tracking_branch_but_integrates_only_the_upstream() {
     for (mode, mode_flag) in [(PullMode::Default, "--ff"), (PullMode::Rebase, "--rebase")] {
-        let _guard = remote_management_test_lock();
         let dir = tempfile::tempdir().unwrap();
         let (remote, work) = init_work_repo_with_remote(dir.path(), "origin");
         let writer = dir.path().join("writer");
@@ -147,7 +144,6 @@ fn pull_of_all_branches_updates_every_tracking_branch_but_integrates_only_the_up
 
 #[test]
 fn pull_of_all_branches_from_a_repository_url_still_names_its_source_ref() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let (remote, work) = init_work_repo_with_remote(dir.path(), "origin");
     let expected = advance_main(dir.path(), &remote);
@@ -183,7 +179,6 @@ fn advance_main(root: &Path, remote: &Path) -> String {
 
 #[test]
 fn configured_pull_uses_fresh_config_without_requiring_a_tracking_ref() {
-    let _guard = remote_management_test_lock();
     for mapping in [
         "+refs/heads/main:refs/remotes/upstream/review",
         "+refs/heads/other:refs/remotes/upstream/other",
@@ -238,7 +233,6 @@ fn configured_pull_uses_fresh_config_without_requiring_a_tracking_ref() {
 
 #[test]
 fn pull_accepts_a_repository_url_as_the_configured_remote() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let (remote, work) = init_work_repo_with_remote(dir.path(), "origin");
     let expected = advance_main(dir.path(), &remote);
@@ -262,7 +256,6 @@ fn pull_accepts_a_repository_url_as_the_configured_remote() {
 
 #[test]
 fn pull_rejects_incomplete_or_multiple_upstreams_before_fetching() {
-    let _guard = remote_management_test_lock();
     for (repository, sources) in [
         (Some("origin"), vec![]),
         (None, vec!["refs/heads/main"]),
@@ -302,7 +295,6 @@ fn pull_rejects_incomplete_or_multiple_upstreams_before_fetching() {
 
 #[test]
 fn automatic_upstream_uses_its_unique_mapping_and_git_rebase_configuration() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let (remote, work) = init_work_repo_with_remote(dir.path(), "upstream");
     let expected = advance_main(dir.path(), &remote);
@@ -340,7 +332,6 @@ fn automatic_upstream_uses_its_unique_mapping_and_git_rebase_configuration() {
 
 #[test]
 fn automatic_upstream_rejects_missing_or_ambiguous_tracking_mappings_before_fetch() {
-    let _guard = remote_management_test_lock();
     for mappings in [
         vec!["+refs/heads/other:refs/remotes/origin/other"],
         vec![
@@ -372,7 +363,6 @@ fn automatic_upstream_rejects_missing_or_ambiguous_tracking_mappings_before_fetc
 
 #[test]
 fn pull_honors_explicit_tag_options_without_pruning_tags() {
-    let _guard = remote_management_test_lock();
     for tag_option in ["--no-tags", "--tags"] {
         let dir = tempfile::tempdir().unwrap();
         let (remote, work) = init_work_repo_with_remote(dir.path(), "origin");
@@ -398,7 +388,6 @@ fn pull_honors_explicit_tag_options_without_pruning_tags() {
 
 #[test]
 fn automatic_upstream_rejects_a_destination_shared_by_other_sources_before_fetch() {
-    let _guard = remote_management_test_lock();
     for (remote_name, excluded) in [
         ("origin", false),
         ("origin", true),

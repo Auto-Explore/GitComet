@@ -3,7 +3,7 @@
 //! and post-hooks that run however the command ends. Nothing here is
 //! Unix-only, so Windows CI runs each script through Git for Windows' `sh`.
 
-use crate::git_cli::run_git;
+use crate::git_cli::{git_stdout, run_git};
 use crate::git_flow_finish::{
     CutOff, commit, completed, conflicting_feature, continued, exists, finish, fixture, open,
     paused, preview, read_config, refusal, rev, snapshot, stopped_at_conflicts, topic,
@@ -377,26 +377,50 @@ fn tag(options: &FinishOptions) -> (&str, &str) {
 
 #[test]
 fn silent_flow_hooks_observe_the_git_timeout() {
-    if !gitcomet_core::test_support::child_test::in_child(
-        "GITCOMET_FLOW_TIMEOUT_CHILD",
-        module_path!(),
-        "silent_flow_hooks_observe_the_git_timeout",
-        |command| {
-            command.env("GITCOMET_GIT_COMMAND_TIMEOUT_SECS", "1");
-        },
-    ) {
+    const REPO: &str = "GITCOMET_FLOW_TIMEOUT_CHILD";
+    const HOOK: &str = "pre-flow-feature-start";
+    let Some(repo) = std::env::var_os(REPO) else {
+        // Create the repositories and inspect the resulting state with the
+        // normal Git timeout. Only the Start operation needs a short deadline.
+        let fixture = fixture();
+        let repo = &fixture.repo;
+        install_hook(
+            repo,
+            HOOK,
+            "#!/bin/sh\nprintf '%s' \"$BRANCH\" > .git/hook-started\nsleep 30\n",
+        );
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        // Git for Windows launches the shell through a Git alias. Allow time
+        // for the shell to start even with many simultaneous Git commands.
+        let seconds = if cfg!(windows) { "5" } else { "1" };
+        child
+            .env(REPO, repo)
+            .env("GITCOMET_GIT_COMMAND_TIMEOUT_SECS", seconds);
+        gitcomet_core::test_support::child_test::run(
+            &mut child,
+            module_path!(),
+            "silent_flow_hooks_observe_the_git_timeout",
+        );
+        assert_eq!(
+            fs::read_to_string(repo.join(".git/hook-started")).expect("the pre-hook ran"),
+            "feature/login"
+        );
+        assert!(git_stdout(repo, &["branch", "--list", "feature/login"]).is_empty());
+        assert!(snapshot(repo).paused.is_none());
         return;
-    }
-    let fixture = fixture();
-    let repo = &fixture.repo;
-    install_hook(repo, "pre-flow-feature-start", "#!/bin/sh\nsleep 4\n");
-    let error = start(repo, "feature", "login").unwrap_err();
-    assert!(
-        matches!(error.kind(), ErrorKind::Git(failure) if failure.id() == gitcomet_core::error::GitFailureId::Timeout),
+    };
+
+    crate::test_git_env::ensure_initialized();
+    let error = start(Path::new(&repo), "feature", "login").unwrap_err();
+    let ErrorKind::Git(failure) = error.kind() else {
+        panic!("expected the silent pre-hook to time out: {error}");
+    };
+    assert_eq!(failure.command(), HOOK, "{error}");
+    assert_eq!(
+        failure.id(),
+        gitcomet_core::error::GitFailureId::Timeout,
         "{error}"
     );
-    assert!(!exists(repo, "feature/login"));
-    assert!(snapshot(repo).paused.is_none());
 }
 
 #[test]

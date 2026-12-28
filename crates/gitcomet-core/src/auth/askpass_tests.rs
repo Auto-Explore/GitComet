@@ -3,11 +3,8 @@ use crate::auth::{
     clear_session_passphrase, remember_session_passphrase, remember_verified_passphrase,
 };
 use crate::services::CancellationToken;
+use crate::test_support::child_test::in_isolated_auth_test;
 use std::process::Stdio;
-
-fn auth_test_lock() -> std::sync::MutexGuard<'static, ()> {
-    super::super::tests::auth_test_lock()
-}
 
 fn challenge(prompt: &str) -> AuthChallenge {
     AuthChallenge::from_prompt(GitAuthKind::Passphrase, normalized_prompt(prompt))
@@ -64,7 +61,12 @@ fn respond(mut command: Command, askpass: &AskPassScript, auth: Option<&PromptAu
 
 #[test]
 fn missing_helper_answer_requests_input_but_unused_credentials_do_not() {
-    let _lock = auth_test_lock();
+    if !in_isolated_auth_test(
+        module_path!(),
+        "missing_helper_answer_requests_input_but_unused_credentials_do_not",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     let askpass = create_askpass_script().expect("askpass helper");
     let request = challenge("Enter passphrase for key 'missing-test-key':");
@@ -93,7 +95,12 @@ fn missing_helper_answer_requests_input_but_unused_credentials_do_not() {
 
 #[test]
 fn supplied_answer_is_not_rejected_by_a_later_merge_or_remote_access_failure() {
-    let _lock = auth_test_lock();
+    if !in_isolated_auth_test(
+        module_path!(),
+        "supplied_answer_is_not_rejected_by_a_later_merge_or_remote_access_failure",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     let askpass = create_askpass_script().expect("askpass helper");
     let request = challenge("Enter passphrase for key 'supplied-test-key':");
@@ -140,7 +147,12 @@ fn supplied_answer_is_not_rejected_by_a_later_merge_or_remote_access_failure() {
 
 #[test]
 fn explicit_key_b_overlays_cached_key_a_without_answering_key_c() {
-    let _lock = auth_test_lock();
+    if !in_isolated_auth_test(
+        module_path!(),
+        "explicit_key_b_overlays_cached_key_a_without_answering_key_c",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     let request_a = challenge("Enter passphrase for key 'overlay-key-a':");
     let request_b = challenge("Enter passphrase for key 'overlay-key-b':");
@@ -187,7 +199,12 @@ fn explicit_key_b_overlays_cached_key_a_without_answering_key_c() {
 
 #[test]
 fn a_later_supplied_key_does_not_reopen_an_earlier_unanswered_identity() {
-    let _lock = auth_test_lock();
+    if !in_isolated_auth_test(
+        module_path!(),
+        "a_later_supplied_key_does_not_reopen_an_earlier_unanswered_identity",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     let dir = tempfile::tempdir().expect("key fixture directory");
     let key_b = dir.path().join("key-b");
@@ -245,7 +262,12 @@ fn a_later_supplied_key_does_not_reopen_an_earlier_unanswered_identity() {
 
 #[test]
 fn custom_prompt_whitespace_preserves_binding_during_the_one_replay() {
-    let _lock = auth_test_lock();
+    if !in_isolated_auth_test(
+        module_path!(),
+        "custom_prompt_whitespace_preserves_binding_during_the_one_replay",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     let prompt = "  Custom passphrase request:   ";
     let missing = create_askpass_script().expect("askpass helper");
@@ -275,7 +297,12 @@ fn custom_prompt_whitespace_preserves_binding_during_the_one_replay() {
 
 #[test]
 fn credential_and_host_requests_keep_their_typed_challenges() {
-    let _lock = auth_test_lock();
+    if !in_isolated_auth_test(
+        module_path!(),
+        "credential_and_host_requests_keep_their_typed_challenges",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     for (kind, prompt, secret) in [
         (
@@ -319,7 +346,12 @@ fn credential_and_host_requests_keep_their_typed_challenges() {
 /// carry the username the user just replaced.
 #[test]
 fn typed_credentials_answer_only_their_own_host() {
-    let _lock = auth_test_lock();
+    if !in_isolated_auth_test(
+        module_path!(),
+        "typed_credentials_answer_only_their_own_host",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     for (challenge_prompt, login, password_prompt) in [
         (
@@ -399,7 +431,12 @@ fn typed_credentials_answer_only_their_own_host() {
 
 #[test]
 fn verified_cache_is_independent_of_git_result_and_invalidates_replaced_keys() {
-    let _lock = auth_test_lock();
+    if !in_isolated_auth_test(
+        module_path!(),
+        "verified_cache_is_independent_of_git_result_and_invalidates_replaced_keys",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     let dir = tempfile::tempdir().expect("key fixture directory");
     let key = dir.path().join("key");
@@ -465,7 +502,12 @@ fn verified_cache_is_independent_of_git_result_and_invalidates_replaced_keys() {
 
 #[test]
 fn independent_key_validation_proves_unlock_and_handles_rejection_cancel_and_unknown() {
-    let _lock = auth_test_lock();
+    if !in_isolated_auth_test(
+        module_path!(),
+        "independent_key_validation_proves_unlock_and_handles_rejection_cancel_and_unknown",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     let dir = tempfile::tempdir().expect("temporary SSH key directory");
     let key = dir.path().join("encrypted test key");
@@ -576,7 +618,12 @@ fatal: Could not read from remote repository.\n";
 
 #[test]
 fn multiline_host_prompt_keeps_its_fingerprint() {
-    let _lock = auth_test_lock();
+    if !in_isolated_auth_test(
+        module_path!(),
+        "multiline_host_prompt_keeps_its_fingerprint",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     // Verbatim from Windows OpenSSH 9.5 through the real helper.
     let prompt = "The authenticity of host 'github.com (140.82.121.4)' can't be established.\n\
@@ -606,7 +653,12 @@ Are you sure you want to continue connecting (yes/no/[fingerprint])?";
 /// submodule was trusted without the user ever seeing its fingerprint.
 #[test]
 fn host_key_confirmation_answers_only_the_host_the_user_saw() {
-    let _lock = auth_test_lock();
+    if !in_isolated_auth_test(
+        module_path!(),
+        "host_key_confirmation_answers_only_the_host_the_user_saw",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     let host_prompt = |host: &str, address: &str, fingerprint: &str| {
         format!(
@@ -680,7 +732,12 @@ fn host_key_confirmation_answers_only_the_host_the_user_saw() {
 /// used to end in a bare failure instead of asking about the first host.
 #[test]
 fn a_replay_asks_about_an_earlier_host_left_unanswered() {
-    let _lock = auth_test_lock();
+    if !in_isolated_auth_test(
+        module_path!(),
+        "a_replay_asks_about_an_earlier_host_left_unanswered",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     let host_prompt = |host: &str| {
         format!(
@@ -728,7 +785,12 @@ fn a_replay_asks_about_an_earlier_host_left_unanswered() {
 
 #[test]
 fn security_key_pin_requests_reopen_input_and_are_answered() {
-    let _lock = auth_test_lock();
+    if !in_isolated_auth_test(
+        module_path!(),
+        "security_key_pin_requests_reopen_input_and_are_answered",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     let prompt =
         "Enter PIN for ED25519-SK key SHA256:0123456789abcdefghijklmnopqrstuvwxyzABCDEFG: ";
@@ -750,7 +812,12 @@ fn security_key_pin_requests_reopen_input_and_are_answered() {
 #[test]
 fn non_ascii_prompts_survive_a_fresh_console_code_page() {
     use std::os::windows::process::CommandExt as _;
-    let _lock = auth_test_lock();
+    if !in_isolated_auth_test(
+        module_path!(),
+        "non_ascii_prompts_survive_a_fresh_console_code_page",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     // The app runs Git without a console window, so the helper gets a new
     // console using the system OEM code page rather than this test's.

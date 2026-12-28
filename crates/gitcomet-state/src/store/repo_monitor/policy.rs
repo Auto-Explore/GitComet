@@ -151,21 +151,27 @@ impl PolicySnapshot {
     }
 
     pub fn is_git_directory_modify(&self, path: &Path, event: &notify::Event) -> bool {
-        if !matches!(event.kind, notify::EventKind::Modify(kind) if !matches!(kind, notify::event::ModifyKind::Name(_)))
-        {
+        let notify::EventKind::Modify(kind) = event.kind else {
+            return false;
+        };
+        if matches!(kind, notify::event::ModifyKind::Name(_)) {
             return false;
         }
         if self.git_roots.contains(path) {
             return true;
         }
-        // Git/LFS can touch the hooks directory while reading status. Match
-        // only the immediate hooks boundary of a discovered Git directory;
-        // names elsewhere and structural events must retain their coverage.
-        if path.file_name().is_none_or(|name| name != "hooks")
-            || !path
-                .parent()
-                .is_some_and(|parent| self.git_roots.contains(parent))
-        {
+        // Git/LFS can touch hooks during status. Windows also reports delayed
+        // timestamp changes on logs and logs/refs as Modify(Any). Its recursive
+        // watch reports the reflog files themselves separately.
+        let windows_echo = cfg!(windows) && kind == notify::event::ModifyKind::Any;
+        let git_dir = if path.ends_with("hooks") || (windows_echo && path.ends_with("logs")) {
+            path.parent()
+        } else if windows_echo && path.ends_with("logs/refs") {
+            path.parent().and_then(Path::parent)
+        } else {
+            None
+        };
+        if !git_dir.is_some_and(|dir| self.git_roots.contains(dir)) {
             return false;
         }
         let Ok(metadata) = fs::symlink_metadata(path) else {

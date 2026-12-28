@@ -4,6 +4,7 @@ use super::*;
 use crate::model::ConflictFile;
 use crate::msg::{PersistenceEffect, RepoCommandEffect, WorktreeSaveBaseline, WorktreeSaveOutcome};
 use crate::store::repository_runtime::RepositoryRuntimes;
+use gitcomet_core::test_support::IO_TIMEOUT;
 
 /// Exercise a worker effect and feed all its replies through the reducer.
 pub(super) fn apply_effect_with_state_for_test(
@@ -1835,7 +1836,7 @@ fn linked_worktree_removal(
 fn removal_result(rx: &std::sync::mpsc::Receiver<Msg>) -> Result<CommandOutput> {
     loop {
         if let Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished { result, .. }) =
-            recv_effect_message(rx, Duration::from_secs(10)).unwrap()
+            recv_effect_message(rx, IO_TIMEOUT).unwrap()
         {
             return result;
         }
@@ -1901,15 +1902,9 @@ fn a_worktree_removal_is_visible_from_dispatch_until_git_finishes() {
     );
     assert!(path.exists());
     drop(release);
-    while store
-        .snapshot()
-        .worktree_removals
-        .running()
-        .next()
-        .is_some()
-    {
-        wait_for_state_changed(&events);
-    }
+    wait_for_store(&store, &events, |state| {
+        state.worktree_removals.running().next().is_none()
+    });
     assert_eq!(
         store.snapshot().worktree_removals.records[0].status,
         crate::model::WorktreeRemovalStatus::Finished
@@ -1999,7 +1994,7 @@ fn create_branch_from_stash(
             action: RepoActionKind::StashBranch,
             result,
             ..
-        }) = recv_effect_message(&rx, Duration::from_secs(10)).unwrap()
+        }) = recv_effect_message(&rx, IO_TIMEOUT).unwrap()
         {
             return result;
         }

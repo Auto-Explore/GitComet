@@ -14,7 +14,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use crate::{auth_test_lock, test_git_env};
+use crate::test_git_env;
 
 const PASSPHRASE: &str = "correct horse battery staple";
 
@@ -69,11 +69,16 @@ fn open(repo: &Path) -> std::sync::Arc<dyn GitRepository> {
 
 #[test]
 fn missing_ssh_signing_passphrase_preserves_the_observed_prompt() {
+    if !crate::in_isolated_auth_test(
+        module_path!(),
+        "missing_ssh_signing_passphrase_preserves_the_observed_prompt",
+    ) {
+        return;
+    }
     if !ssh_signing_available() {
         eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
         return;
     }
-    let _auth_guard = auth_test_lock();
     test_git_env::ensure_initialized();
     clear_staged_git_auth();
     clear_session_passphrase();
@@ -100,6 +105,12 @@ fn missing_ssh_signing_passphrase_preserves_the_observed_prompt() {
 
 #[test]
 fn independently_validated_ssh_signing_passphrase_is_reused_for_the_session() {
+    if !crate::in_isolated_auth_test(
+        module_path!(),
+        "independently_validated_ssh_signing_passphrase_is_reused_for_the_session",
+    ) {
+        return;
+    }
     use gitcomet_core::auth::{
         AuthChallenge, PassphraseValidation, remember_verified_passphrase, validate_passphrase,
     };
@@ -109,7 +120,6 @@ fn independently_validated_ssh_signing_passphrase_is_reused_for_the_session() {
         eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
         return;
     }
-    let _auth_guard = auth_test_lock();
     test_git_env::ensure_initialized();
     clear_staged_git_auth();
     clear_session_passphrase();
@@ -171,11 +181,16 @@ fn independently_validated_ssh_signing_passphrase_is_reused_for_the_session() {
 
 #[test]
 fn successful_signing_does_not_promote_an_unvalidated_staged_answer_to_cache() {
+    if !crate::in_isolated_auth_test(
+        module_path!(),
+        "successful_signing_does_not_promote_an_unvalidated_staged_answer_to_cache",
+    ) {
+        return;
+    }
     if !ssh_signing_available() {
         eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
         return;
     }
-    let _auth_guard = auth_test_lock();
     test_git_env::ensure_initialized();
     clear_staged_git_auth();
     clear_session_passphrase();
@@ -210,6 +225,12 @@ fn successful_signing_does_not_promote_an_unvalidated_staged_answer_to_cache() {
 
 #[test]
 fn unlocked_ssh_key_survives_pull_refused_for_local_changes() {
+    if !crate::in_isolated_auth_test(
+        module_path!(),
+        "unlocked_ssh_key_survives_pull_refused_for_local_changes",
+    ) {
+        return;
+    }
     use gitcomet_core::auth::{
         PassphraseValidation, remember_verified_passphrase, validate_passphrase,
     };
@@ -220,7 +241,6 @@ fn unlocked_ssh_key_survives_pull_refused_for_local_changes() {
         eprintln!("skipping: ssh-keygen is unavailable");
         return;
     }
-    let _auth_guard = auth_test_lock();
     test_git_env::ensure_initialized();
     clear_staged_git_auth();
     clear_session_passphrase();
@@ -377,11 +397,16 @@ fn unlocked_ssh_key_survives_pull_refused_for_local_changes() {
 
 #[test]
 fn revert_needing_a_signing_passphrase_resumes_when_replayed() {
+    if !crate::in_isolated_auth_test(
+        module_path!(),
+        "revert_needing_a_signing_passphrase_resumes_when_replayed",
+    ) {
+        return;
+    }
     if !ssh_signing_available() {
         eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
         return;
     }
-    let _auth_guard = auth_test_lock();
     test_git_env::ensure_initialized();
     clear_staged_git_auth();
     clear_session_passphrase();
@@ -439,11 +464,16 @@ fn revert_needing_a_signing_passphrase_resumes_when_replayed() {
 
 #[test]
 fn reword_head_retries_signing_without_committing_staged_changes() {
+    if !crate::in_isolated_auth_test(
+        module_path!(),
+        "reword_head_retries_signing_without_committing_staged_changes",
+    ) {
+        return;
+    }
     if !ssh_signing_available() {
         eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
         return;
     }
-    let _auth_guard = auth_test_lock();
     test_git_env::ensure_initialized();
     clear_staged_git_auth();
     clear_session_passphrase();
@@ -508,11 +538,16 @@ fn reword_head_retries_signing_without_committing_staged_changes() {
 
 #[test]
 fn reword_signing_continuation_keeps_its_target_through_repeated_failures() {
+    if !crate::in_isolated_auth_test(
+        module_path!(),
+        "reword_signing_continuation_keeps_its_target_through_repeated_failures",
+    ) {
+        return;
+    }
     if !ssh_signing_available() {
         eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
         return;
     }
-    let _auth_guard = auth_test_lock();
     test_git_env::ensure_initialized();
     clear_staged_git_auth();
     clear_session_passphrase();
@@ -662,11 +697,16 @@ fn reword_signing_continuation_keeps_its_target_through_repeated_failures() {
 
 #[test]
 fn reword_continue_keeps_a_later_signing_challenge_after_making_progress() {
+    if !crate::in_isolated_auth_test(
+        module_path!(),
+        "reword_continue_keeps_a_later_signing_challenge_after_making_progress",
+    ) {
+        return;
+    }
     if !ssh_signing_available() {
         eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
         return;
     }
-    let _auth_guard = auth_test_lock();
     test_git_env::ensure_initialized();
     clear_staged_git_auth();
     clear_session_passphrase();

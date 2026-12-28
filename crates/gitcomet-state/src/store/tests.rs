@@ -14,8 +14,36 @@ use gitcomet_core::services::{
 use gitcomet_core::test_support::UnconfiguredRepository;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
+
+#[track_caller]
+pub(super) fn wait_for_store(
+    store: &AppStore,
+    events: &smol::channel::Receiver<StoreEvent>,
+    ready: impl Fn(&AppState) -> bool,
+) {
+    let completed = smol::block_on(smol::future::or(
+        async {
+            while !ready(&store.snapshot()) {
+                events.recv().await.unwrap();
+            }
+            true
+        },
+        async {
+            // Keep the 30-second store wait for multi-step Git operations
+            // and allow the Windows I/O budget when it is longer.
+            let timeout = Duration::from_secs(30).max(gitcomet_core::test_support::IO_TIMEOUT);
+            smol::Timer::after(timeout).await;
+            false
+        },
+    ));
+    assert!(
+        completed,
+        "store condition timed out: {:?}",
+        store.snapshot()
+    );
+}
 
 fn stash_entry(index: usize) -> StashEntry {
     StashEntry {
@@ -101,13 +129,6 @@ fn wait_for_state_changed(event_rx: &smol::channel::Receiver<StoreEvent>) {
             }
         }
     }
-}
-
-pub(crate) fn staged_auth_test_lock() -> MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
 }
 
 fn has_worktree_status_effect(effects: &[Effect], repo_id: RepoId) -> bool {

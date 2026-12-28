@@ -138,6 +138,57 @@ fn corrupt_index_is_not_treated_as_an_empty_repository() {
 }
 
 #[test]
+fn root_restored_after_failed_registration_recovers_on_revalidation() {
+    restored_root_recovers(false);
+}
+
+#[test]
+fn index_change_after_failed_registration_restores_full_coverage() {
+    restored_root_recovers(true);
+}
+
+fn restored_root_recovers(change_index: bool) {
+    let temp = unique_temp_dir("gitcomet-registration-gap");
+    let base = normalized(&temp.path().canonicalize().unwrap());
+    let root = base.join("repository");
+    let parked = base.join("parked");
+    init_repo_for_ignore_tests(&root);
+    let coverage = Arc::new(MonitorCoverage::default());
+    let mut move_once = Some((root.clone(), parked.clone()));
+    let monitor = RunningMonitor::start_custom(
+        &root,
+        Arc::new(gitcomet_git_gix::GixBackend),
+        MonitorConfig {
+            before_registration: Some(Box::new(move || {
+                if let Some((from, to)) = move_once.take() {
+                    fs::rename(from, to).unwrap();
+                }
+            })),
+            coverage: coverage.clone(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        coverage.get(),
+        RepoWatchCoverage::Disabled(WatchDisabledReason::NativeUnavailable)
+    );
+    // Restore the same directory so the policy inputs still match discovery.
+    // When the root returns between the policy and index checks, only the
+    // index can look different. Reproduce that observation without a race.
+    if change_index {
+        fs::remove_file(parked.join(".git/index")).unwrap();
+    }
+    fs::rename(&parked, &root).unwrap();
+    monitor.revalidate();
+    monitor.drain_delivered();
+    assert_eq!(coverage.get(), RepoWatchCoverage::Full);
+    assert!(monitor.rx.try_iter().any(|message| matches!(
+        message,
+        Msg::RepoExternallyChanged { change, .. } if change.worktree && change.index && change.git_state
+    )));
+}
+
+#[test]
 fn root_replacement_during_failed_discovery_retries_with_the_new_repository() {
     struct ReplacingBackend {
         replacement: std::sync::Mutex<Option<PathBuf>>,

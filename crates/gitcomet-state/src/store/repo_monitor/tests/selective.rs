@@ -915,7 +915,8 @@ impl RunningMonitor {
         let result = self.rx.recv_timeout(QUIET_WINDOW);
         assert!(
             matches!(result, Err(mpsc::RecvTimeoutError::Timeout)),
-            "unexpected refresh while quiet: {result:?}"
+            "unexpected refresh while quiet: {result:?}; observations: {:?}",
+            self.observations
         );
     }
 

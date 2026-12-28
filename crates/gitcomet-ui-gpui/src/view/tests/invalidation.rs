@@ -2,6 +2,20 @@
 
 use super::*;
 
+fn publish_to_poller(
+    source: &AppStore,
+    send: &smol::channel::Sender<StoreEvent>,
+    snapshot: Arc<AppState>,
+    cx: &mut gpui::VisualTestContext,
+) {
+    // If a reduction holds the write lock, the live poller reads on a
+    // background thread that GPUI's test scheduler cannot drive. Keep the
+    // snapshot readable until the poller has queued it on the test clock.
+    let _paused = source.pause_with_snapshot_for_test(snapshot);
+    send.try_send(StoreEvent::StateChanged).unwrap();
+    cx.run_until_parked();
+}
+
 #[gpui::test]
 fn store_publications_apply_the_latest_snapshot_once_per_frame(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -33,9 +47,7 @@ fn store_publications_apply_the_latest_snapshot_once_per_frame(cx: &mut gpui::Te
                 message: format!("Warning {warning}"),
             });
         }
-        source.replace_snapshot_for_test(Arc::new(state));
-        let _ = send.try_send(StoreEvent::StateChanged);
-        cx.run_until_parked();
+        publish_to_poller(&source, &send, Arc::new(state), cx);
     };
     publish(1, cx);
     cx.executor().advance_clock(Duration::from_millis(1));
@@ -108,18 +120,15 @@ fn store_publications_apply_the_latest_snapshot_once_per_frame(cx: &mut gpui::Te
     cx.run_until_parked();
     assert_eq!(applications.get(), 6);
     publish(12, cx);
-    source.replace_snapshot_for_test(Arc::new(view_state_with_active_ready_repo(RepoId(42))));
-    let _ = send.try_send(StoreEvent::StateChanged);
-    cx.run_until_parked();
+    let tab = |id| Arc::new(view_state_with_active_ready_repo(RepoId(id)));
+    publish_to_poller(&source, &send, tab(42), cx);
     assert_eq!(
         applications.get(),
         7,
         "switching tabs preempts the idle batch"
     );
     cx.update(|_, app| assert_eq!(view.read(app).state.active_repo, Some(RepoId(42))));
-    source.replace_snapshot_for_test(Arc::new(view_state_with_active_ready_repo(RepoId(43))));
-    let _ = send.try_send(StoreEvent::StateChanged);
-    cx.run_until_parked();
+    publish_to_poller(&source, &send, tab(43), cx);
     cx.executor().advance_clock(Duration::from_millis(1));
     cx.run_until_parked();
     assert_eq!(applications.get(), 7, "the next switch waits for a frame");
@@ -190,9 +199,7 @@ fn matching_selected_commit_details_end_the_idle_batch(cx: &mut gpui::TestAppCon
     });
     let publish = |state: &AppState, cx: &mut gpui::VisualTestContext| {
         let snapshot = Arc::new(state.clone());
-        source.replace_snapshot_for_test(snapshot.clone());
-        let _ = send.try_send(StoreEvent::StateChanged);
-        cx.run_until_parked();
+        publish_to_poller(&source, &send, snapshot.clone(), cx);
         cx.update(|_, app| Arc::ptr_eq(&snapshot, &view.read(app).state))
     };
     let mut state = view_state_with_active_ready_repo(RepoId(1));
