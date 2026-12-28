@@ -10,7 +10,7 @@ pub(super) const CONFLICT_SPLIT_PAGE_SIZE: usize = 256;
 pub(super) const CONFLICT_SPLIT_PAGE_CACHE_MAX_PAGES: usize = 8;
 const CONFLICT_SPLIT_LINE_CHECKPOINT_STRIDE: usize = CONFLICT_SPLIT_PAGE_SIZE;
 const CONFLICT_SEARCH_TRIGRAM_BLOOM_WORDS: usize = 16;
-type ConflictLineRangeBuffer = SmallVec<[Range<usize>; CONFLICT_SPLIT_PAGE_SIZE]>;
+type ConflictLineRangeBuffer = SmallVec<Range<usize>, CONFLICT_SPLIT_PAGE_SIZE>;
 type MatchingLineIx = u32;
 
 /// Sparse line-start checkpoints for lazy row materialization.
@@ -414,7 +414,7 @@ impl LazyConflictSplitPageCache {
 /// this stores compact per-segment metadata and generates rows on demand.
 #[derive(Clone, Debug)]
 pub struct ConflictSplitRowIndex {
-    entries: SmallVec<[SplitLayoutEntry; 4]>,
+    entries: SmallVec<SplitLayoutEntry, 4>,
     total_rows: usize,
     page_size: usize,
     pages: LazyConflictSplitPageCache,
@@ -434,7 +434,7 @@ impl Default for ConflictSplitRowIndex {
 impl ConflictSplitRowIndex {
     /// Build the layout from conflict segments.
     pub fn new(segments: &[ConflictSegment], context_lines: usize) -> Self {
-        let mut entries = SmallVec::<[SplitLayoutEntry; 4]>::with_capacity(segments.len());
+        let mut entries = SmallVec::<SplitLayoutEntry, 4>::with_capacity(segments.len());
         let mut total_rows = 0usize;
         let mut ours_line = 1u32;
         let mut theirs_line = 1u32;
@@ -1294,7 +1294,7 @@ pub struct TwoWaySplitVisibleRow {
 /// Span-based visible projection for the two-way split view in giant mode.
 #[derive(Clone, Debug, Default)]
 pub struct TwoWaySplitProjection {
-    spans: SmallVec<[TwoWaySplitSpan; 4]>,
+    spans: SmallVec<TwoWaySplitSpan, 4>,
     visible_len: usize,
 }
 
@@ -1306,7 +1306,7 @@ impl TwoWaySplitProjection {
         hide_resolved: bool,
     ) -> Self {
         const INLINE_SPAN_CAPACITY: usize = 4;
-        let mut spans = SmallVec::<[TwoWaySplitSpan; 4]>::new();
+        let mut spans = SmallVec::<TwoWaySplitSpan, 4>::new();
         if index.entries.len() > INLINE_SPAN_CAPACITY {
             spans.reserve(index.entries.len() - INLINE_SPAN_CAPACITY);
         }

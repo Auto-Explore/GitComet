@@ -105,12 +105,7 @@ impl Table {
                         let email = c.sized()?.to_vec();
                         let seconds = i64::try_from(c.varint()?)
                             .map_err(|_| c.error("timestamp overflow"))?;
-                        // Git's writer stores signed HHMM, despite the format document's minutes.
-                        let hhmm = i32::from(c.u16()? as i16);
-                        if hhmm.abs() % 100 >= 60 {
-                            return Err(c.error("invalid timezone minutes"));
-                        }
-                        let offset = (hhmm / 100 * 60 + hhmm % 100) * 60;
+                        let offset = timezone_seconds(c.u16()? as i16);
                         let message = c.sized()?;
                         let message = message.strip_suffix(b"\n").unwrap_or(message).into();
                         Some(gix::refs::log::Line {
@@ -141,5 +136,23 @@ impl Table {
                 .ok_or_else(|| header.error("log offset overflow"))?;
         }
         Ok(entries)
+    }
+}
+
+/// The offset from UTC, in seconds, of a log entry's timezone.
+///
+/// The format stores minutes, but Git wrote the digits of `+HHMM` before 2.98:
+/// +05:30 is 330 or 530, and nothing in the table says which. Real timezones
+/// are multiples of 15 minutes, up to 14 hours, so any other number is taken as
+/// digits. ±300, ±330, ±600 and ±630 can be either and count as minutes, as
+/// they do in Git.
+pub(super) fn timezone_seconds(stored: i16) -> i32 {
+    let value = i32::from(stored);
+    let minutes = value % 15 == 0 && value.abs() <= 14 * 60;
+    let digits = value.abs() % 100 < 60;
+    if digits && !minutes {
+        (value / 100 * 60 + value % 100) * 60
+    } else {
+        value * 60
     }
 }

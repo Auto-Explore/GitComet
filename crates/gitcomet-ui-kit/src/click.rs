@@ -60,7 +60,7 @@ impl<T: PartialEq> SubtargetClick<T> {
 struct ClickOrigin {
     pending: Option<PendingClick>,
     /// The controls under the press being dispatched, outermost first.
-    pressed: SmallVec<[PressedControl; 4]>,
+    pressed: SmallVec<PressedControl, 4>,
 }
 crate::global_state!(ClickOrigin);
 
@@ -77,7 +77,7 @@ struct PendingClick {
     down: MouseDownEvent,
     consumed: bool,
     /// The controls under the release, outermost first.
-    released_over: SmallVec<[ClickTarget; 4]>,
+    released_over: SmallVec<ClickTarget, 4>,
     cleanup_scheduled: bool,
     hold: Option<Rc<HoldPress>>,
 }

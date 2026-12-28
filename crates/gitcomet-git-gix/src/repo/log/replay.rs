@@ -13,7 +13,7 @@ use std::collections::hash_map::Entry;
 #[derive(Default)]
 struct Node {
     pending_parents: usize,
-    children: SmallVec<[usize; 1]>,
+    children: SmallVec<usize, 1>,
 }
 
 pub(in crate::repo) struct ReplayOrder<'a> {

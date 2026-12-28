@@ -494,7 +494,7 @@ fn indexed_fixture_with_width(
 
 fn indexed_fixture_with_parents(
     count: usize,
-    links: impl Fn(usize) -> smallvec::SmallVec<[usize; 2]>,
+    links: impl Fn(usize) -> smallvec::SmallVec<usize, 2>,
 ) -> (
     gitcomet_core::history_index::HistoryIndexHandle,
     Vec<Commit>,
@@ -518,7 +518,7 @@ fn indexed_fixture_with_parents(
         let parents = links(row)
             .into_iter()
             .map(|parent| raw(count - parent))
-            .collect::<smallvec::SmallVec<[_; 2]>>();
+            .collect::<smallvec::SmallVec<_, 2>>();
         builder
             .push(&id, parents.iter().map(|id| id.as_slice()), false)
             .unwrap();
@@ -1632,9 +1632,9 @@ fn a_shared_merge_parent_uses_the_node_owner_after_the_reserved_lane_ends(
     cx: &mut gpui::TestAppContext,
 ) {
     let (index, commits) = indexed_fixture_with_parents(4, |row| match row {
-        0 => smallvec::smallvec![2, 1],
-        1 | 2 => smallvec::smallvec![3],
-        _ => smallvec::smallvec![],
+        0 => smallvec::SmallVec::from([2, 1]),
+        1 | 2 => smallvec::SmallVec::from([3]),
+        _ => smallvec::SmallVec::new(),
     });
     let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits.clone(), None)));
     let repo = &mut state.repos[0];

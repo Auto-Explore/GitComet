@@ -25,14 +25,14 @@ struct Gap {
     to: Pixels,
 }
 
-type Gaps = SmallVec<[Gap; 12]>;
+type Gaps = SmallVec<Gap, 12>;
 
 pub(super) struct HalfRow {
     node: Point<Pixels>,
     boundary: Pixels,
     grid: GraphGrid,
-    verticals: SmallVec<[Vertical; 16]>,
-    turns: SmallVec<[Turn; 4]>,
+    verticals: SmallVec<Vertical, 16>,
+    turns: SmallVec<Turn, 4>,
 }
 
 impl HalfRow {
@@ -334,12 +334,12 @@ impl Curve {
     }
 }
 
-type Dashes = SmallVec<[SmallVec<[Point<Pixels>; 8]>; 16]>;
+type Dashes = SmallVec<SmallVec<Point<Pixels>, 8>, 16>;
 
 /// Cuts the line through `points` into dashes whose pattern reaches the last
 /// point at `end_phase`.
 fn dashes(points: impl IntoIterator<Item = Point<Pixels>>, end_phase: f32) -> Dashes {
-    let mut samples = SmallVec::<[(Point<Pixels>, f32); 32]>::new();
+    let mut samples = SmallVec::<(Point<Pixels>, f32), 32>::new();
     let mut length = 0.0;
     for point in points {
         if let Some(&(prev, _)) = samples.last() {

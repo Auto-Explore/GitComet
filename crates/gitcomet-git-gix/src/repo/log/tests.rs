@@ -2667,11 +2667,14 @@ fn renamed_file_history(workdir: &Path, names: &[&str]) -> Vec<CommitId> {
 }
 
 fn follow_walks(run: impl FnOnce()) -> usize {
+    use gitcomet_core::history_perf::{Work, capture, count};
+    let _work = capture();
     let ((), commands) = crate::command_trace::capture(run);
-    commands
+    let by_git = commands
         .iter()
         .filter(|command| command.label == "git log --follow --name-status")
-        .count()
+        .count();
+    count(Work::FileHistoryWalk) as usize + by_git
 }
 
 const RENAMED_NAMES: [&str; 9] = [

@@ -45,8 +45,8 @@ struct PathFact<T> {
 pub(in crate::store) struct ReducerInputs {
     now: SystemTime,
     preferences: SavedPreferences,
-    head: SmallVec<[PathFact<Option<bool>>; 1]>,
-    markers: SmallVec<[PathFact<bool>; 1]>,
+    head: SmallVec<PathFact<Option<bool>>, 1>,
+    markers: SmallVec<PathFact<bool>, 1>,
     auth_worktree_path: Option<PathBuf>,
 }
 
@@ -98,8 +98,8 @@ impl ReducerInputs {
 #[derive(Default)]
 struct InputQueries {
     needs_preferences: bool,
-    head: SmallVec<[HeadQuery; 1]>,
-    markers: SmallVec<[PathFact<PathBuf>; 1]>,
+    head: SmallVec<HeadQuery, 1>,
+    markers: SmallVec<PathFact<PathBuf>, 1>,
     cancellation: Option<CancellationToken>,
 }
 
@@ -454,7 +454,7 @@ impl PreparedReduction {
 }
 
 #[derive(Default)]
-struct PathRequests(SmallVec<[(PathBuf, PathBase); 1]>);
+struct PathRequests(SmallVec<(PathBuf, PathBase), 1>);
 
 enum PathBase {
     Process,
@@ -480,7 +480,7 @@ impl PathRequests {
         if self.0.is_empty() {
             return (message, None);
         }
-        let normalized: SmallVec<[(PathBuf, PathBuf); 1]> = self
+        let normalized: SmallVec<(PathBuf, PathBuf), 1> = self
             .0
             .into_iter()
             .map(|(path, base)| {

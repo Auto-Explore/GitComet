@@ -1258,7 +1258,7 @@ impl SidebarRowContext {
         ahead: Option<NonZeroU32>,
         behind: Option<NonZeroU32>,
         upstream: crate::view::branch_sidebar::SidebarUpstream,
-    ) -> smallvec::SmallVec<[AnyElement; 3]> {
+    ) -> smallvec::SmallVec<AnyElement, 3> {
         use crate::view::branch_sidebar::SidebarUpstream;
         let theme = self.theme;
         let colors = theme.colors.sidebar;

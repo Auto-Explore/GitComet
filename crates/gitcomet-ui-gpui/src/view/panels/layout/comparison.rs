@@ -246,7 +246,7 @@ impl DetailsPaneView {
         ids.hash(&mut hasher);
         let indexed = &repo.history_state.indexed;
         let mut blocks =
-            smallvec::SmallVec::<[Arc<gitcomet_core::history_index::HistoryRange>; 4]>::new();
+            smallvec::SmallVec::<Arc<gitcomet_core::history_index::HistoryRange>, 4>::new();
         for id in ids {
             let block = indexed
                 .range_index

@@ -1775,7 +1775,7 @@ fn test_commit(id: &str, parent: Option<&str>) -> gitcomet_core::domain::Commit 
     gitcomet_core::domain::Commit {
         id: CommitId(id.into()),
         parent_ids: parent
-            .map(|p| smallvec::smallvec![CommitId(p.into())])
+            .map(|p| smallvec::SmallVec::from([CommitId(p.into())]))
             .unwrap_or_default(),
         summary: "s".into(),
         author: "a".into(),
@@ -2340,7 +2340,7 @@ fn head_branch_loaded_does_not_backfill_detached_head_commit_from_filtered_logs(
             LogPage {
                 commits: vec![gitcomet_core::domain::Commit {
                     id: CommitId("visible-non-merge".into()),
-                    parent_ids: smallvec::smallvec![CommitId("hidden-head".into())],
+                    parent_ids: smallvec::SmallVec::from([CommitId("hidden-head".into())]),
                     summary: "visible".into(),
                     author: "a".into(),
                     time: std::time::SystemTime::UNIX_EPOCH,
@@ -2353,7 +2353,10 @@ fn head_branch_loaded_does_not_backfill_detached_head_commit_from_filtered_logs(
             LogPage {
                 commits: vec![gitcomet_core::domain::Commit {
                     id: CommitId("visible-merge".into()),
-                    parent_ids: smallvec::smallvec![CommitId("p0".into()), CommitId("p1".into())],
+                    parent_ids: smallvec::SmallVec::from([
+                        CommitId("p0".into()),
+                        CommitId("p1".into()),
+                    ]),
                     summary: "merge".into(),
                     author: "a".into(),
                     time: std::time::SystemTime::UNIX_EPOCH,

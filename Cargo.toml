@@ -148,7 +148,7 @@ bumpalo = "3.20.4"
 clap = { version = "4.6.10", features = ["derive", "string"] }
 criterion = "0.8.2"
 crc32fast = "1.5"
-flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+flate2 = { version = "1.2", default-features = false, features = ["zlib-rs"] }
 # Charset guess for files that are not UTF-8 (the detector Firefox uses).
 chardetng = { version = "1.0.0", default-features = false }
 # Runs the tree-sitter allocator install before `main` in every binary that
@@ -165,7 +165,7 @@ dispatch2 = "0.3.1"
 embed-resource = "3"
 # Already in the tree via gix-filter; decodes and encodes non-UTF-8 file text.
 encoding_rs = { version = "0.8.44", default-features = false, features = ["alloc", "fast-legacy-encode"] }
-faster-hex = { version = "2.1.0", default-features = false, features = ["std"] }
+faster-hex = { version = "2.2.0", default-features = false, features = ["std"] }
 # Already in the tree via gix-index; the timestamp type of an in-memory index.
 filetime = "0.2.30"
 fnv = "1.0.7"
@@ -223,8 +223,8 @@ resvg = { version = "0.51.0", default-features = false, features = ["text", "sys
 usvg = { version = "0.51.0", default-features = false }
 strum = { version = "0.28", default-features = false, features = ["derive"] }
 rustc-hash = "2.1.5"
-rustfs-mimalloc = "0.8.1"
-rustfs-mimalloc-sys = "0.8.1"
+rustfs-mimalloc = "0.8.2"
+rustfs-mimalloc-sys = "0.8.2"
 rustix = { version = "1.1.7", default-features = false, features = ["std", "process"] }
 same-file = "1.0.6"
 semver = "1.0.28"
@@ -232,12 +232,12 @@ sha2 = "0.11.3"
 schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-signal-hook = "0.4.6"
+signal-hook = "0.4.7"
 shlex = "2"
 # Already in the tree via GPUI; glyph advances for the vendored Mermaid
 # renderer's text measurement.
 skrifa = "0.50"
-smallvec = "1.16.7"
+smallvec = "2.0.0"
 smol = "2.0.2"
 stats_alloc = { version = "0.1.10", features = ["nightly"] }
 streaming-iterator = "0.1.9"
@@ -411,7 +411,7 @@ unicode-segmentation = "1.14.0"
 # Default features on purpose: system proxy settings, the OS trust store and
 # IPv4/IPv6 fallback are what users' networks need. `gitcomet-http` owns it.
 reqwest = { version = "0.13.5", features = ["gzip", "socks"] }
-tokio = { version = "1.55.0", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.55.1", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
 url = "2.5.9"
 wayland-client = "0.31.15"
 winapi-util = "0.1.11"
@@ -426,6 +426,11 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(gitcomet_probe_legacy_repo
 [profile.dev]
 incremental = true
 opt-level = 0
+# Debug info stays in `.dwo` files next to the objects, so that the linker does
+# not copy hundreds of megabytes of it after every edit. Debuggers and backtraces
+# find it there, in the build folder. This is the default on macOS, and Windows
+# always keeps it in a `.pdb`.
+split-debuginfo = "unpacked"
 
 # Dependencies use the same settings under `cargo build` and `cargo test` (the
 # test profile inherits this), so switching between them reuses every artifact.
@@ -486,8 +491,13 @@ debug-assertions = true
 overflow-checks = true
 
 # Overrides the inherited dev dependency debug info.
+# A crate that build scripts or proc macros share with the program compiles once
+# only if both copies have the same settings, and the profile's codegen units do
+# not reach build dependencies. Those keep Cargo's default of 16 this way: split
+# into 256, they take longer to compile.
 [profile.ci-test.package."*"]
 debug = 0
+codegen-units = 16
 
 [profile.ci-test.package.gitcomet-ui-gpui]
 opt-level = 0
@@ -514,6 +524,9 @@ split-debuginfo = "off"
 lto = "off"
 codegen-units = 256
 incremental = false
+
+[profile.ci-bench.package."*"]
+codegen-units = 16
 
 [profile.release]
 lto = "fat"

@@ -20,8 +20,8 @@ const LANE_COLOR_PALETTE_SIZE: usize = GRAPH_LANE_PALETTE_SIZE;
 const INLINE_LANE_CAPACITY: usize = 8;
 const INLINE_EDGE_CAPACITY: usize = 2;
 
-type LanePaints = SmallVec<[LanePaint; INLINE_LANE_CAPACITY]>;
-type GraphEdges = SmallVec<[GraphEdge; INLINE_EDGE_CAPACITY]>;
+type LanePaints = SmallVec<LanePaint, INLINE_LANE_CAPACITY>;
+type GraphEdges = SmallVec<GraphEdge, INLINE_EDGE_CAPACITY>;
 pub(in crate::view) type LaneColorIx = u8;
 
 pub(in crate::view) struct GraphRowStyle {
@@ -157,7 +157,7 @@ pub struct GraphRow {
     pub from_node_cols: FromNodeCols,
 }
 
-pub(in crate::view) type FromNodeCols = SmallVec<[u16; 2]>;
+pub(in crate::view) type FromNodeCols = SmallVec<u16, 2>;
 
 /// Only unbranched nodes can join an author run. Neighbouring rows outside
 /// the display window need neither the frontier nor any paint segments.
@@ -415,7 +415,7 @@ where
         return (Vec::new(), Arc::default());
     }
     let seed = |row: usize| tips.seed(commits[row].id_str());
-    let branch_heads: SmallVec<[&str; 8]> = branch_heads.into_iter().collect();
+    let branch_heads: SmallVec<&str, 8> = branch_heads.into_iter().collect();
     let has_branch_heads = !branch_heads.is_empty();
     // Below the first row, a branch tip changes its lane's colour.
     let tips_below = !has_branch_heads
@@ -499,7 +499,7 @@ where
     let mut walk = GraphWalk::new(Some(main));
     let mut routes = MergeRouteBuilder::default();
     let mut rows = Vec::with_capacity(commits.len());
-    let mut parent_ixs: SmallVec<[usize; 4]> = SmallVec::new();
+    let mut parent_ixs: SmallVec<usize, 4> = SmallVec::new();
     for (commit_ix, commit) in commits.iter().enumerate() {
         let is_merge = commit.parent_ids().len() > 1;
         parent_ixs.clear();

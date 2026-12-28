@@ -44,7 +44,7 @@ pub(in crate::view) struct CommitMessageHoverState {
     /// they are legible.
     pub(in crate::view) author: SharedString,
     pub(in crate::view) when: SharedString,
-    pub(in crate::view) worktrees: smallvec::SmallVec<[HistoryNodeWorktree; 1]>,
+    pub(in crate::view) worktrees: smallvec::SmallVec<HistoryNodeWorktree, 1>,
     pub(in crate::view) source_bounds: Bounds<Pixels>,
     pub(in crate::view) source_pointer_x: Pixels,
 }

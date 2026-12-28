@@ -275,7 +275,7 @@ pub(super) struct StashShapes {
     ruled_out: FxHashSet<gix::ObjectId>,
 }
 
-type StashParents = smallvec::SmallVec<[(gix::ObjectId, Option<gix::ObjectId>); 1]>;
+type StashParents = smallvec::SmallVec<(gix::ObjectId, Option<gix::ObjectId>), 1>;
 
 impl StashShapes {
     /// Takes the commits of a walk in its order, children before parents. A
