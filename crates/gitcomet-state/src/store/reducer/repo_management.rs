@@ -41,7 +41,7 @@ pub(super) use reset::reset_repository_reads;
 const HOT_REPO_SWITCH_SECONDARY_REFRESH_WINDOW: Duration = Duration::from_secs(5);
 const REACTIVATED_FILE_HISTORY_LIMIT: usize = 200;
 pub(crate) const SET_ACTIVE_REPO_INLINE_EFFECT_CAPACITY: usize = 32;
-pub(crate) type SetActiveRepoEffects = SmallVec<[Effect; SET_ACTIVE_REPO_INLINE_EFFECT_CAPACITY]>;
+pub(crate) type SetActiveRepoEffects = SmallVec<Effect, SET_ACTIVE_REPO_INLINE_EFFECT_CAPACITY>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum OpenRepoMode {
@@ -514,7 +514,7 @@ pub(in crate::store::reducer) enum SelectedHistoryReload {
 pub(in crate::store::reducer) fn selected_history_reloads_for_activation(
     repo_state: &RepoState,
     reload_commit: bool,
-) -> SmallVec<[SelectedHistoryReload; 3]> {
+) -> SmallVec<SelectedHistoryReload, 3> {
     let mut reloads = SmallVec::new();
 
     if matches!(repo_state.history_state.file_history, Loadable::NotLoaded)
@@ -547,7 +547,7 @@ pub(in crate::store::reducer) fn selected_history_reloads_for_activation(
 pub(in crate::store::reducer) fn append_selected_history_reload_effects(
     repo_id: RepoId,
     repo_state: &mut RepoState,
-    reloads: SmallVec<[SelectedHistoryReload; 3]>,
+    reloads: SmallVec<SelectedHistoryReload, 3>,
     effects: &mut impl EffectAccumulator,
 ) {
     for reload in reloads {

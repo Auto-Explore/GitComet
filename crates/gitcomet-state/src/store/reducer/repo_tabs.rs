@@ -6,7 +6,7 @@ use gitcomet_core::error::ErrorKind;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
-pub(crate) type RepoTabEffects = SmallVec<[Effect; 1]>;
+pub(crate) type RepoTabEffects = SmallVec<Effect, 1>;
 
 pub(super) fn attach_listed_submodule(repo: &mut RepoState, open: &[RepoState]) {
     if !repo.can_identify_checkout() {

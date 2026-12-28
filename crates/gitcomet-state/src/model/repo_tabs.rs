@@ -43,13 +43,13 @@ impl<'a> RepoTabNode<'a> {
 }
 
 pub struct RepoTabGroup<'a> {
-    pub worktrees: SmallVec<[RepoTabNode<'a>; 1]>,
+    pub worktrees: SmallVec<RepoTabNode<'a>, 1>,
 }
 
 impl<'a> RepoTabGroup<'a> {
     pub fn tabs(&self) -> impl Iterator<Item = &'a RepoState> + '_ {
         let mut worktrees = self.worktrees.iter();
-        let mut pending = SmallVec::<[&RepoTabNode<'a>; 4]>::new();
+        let mut pending = SmallVec::<&RepoTabNode<'a>, 4>::new();
         std::iter::from_fn(move || {
             let node = pending.pop().or_else(|| worktrees.next())?;
             pending.extend(node.children.iter().rev());

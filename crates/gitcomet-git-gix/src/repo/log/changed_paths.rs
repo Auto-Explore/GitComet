@@ -152,7 +152,7 @@ impl CommitGraph {
     }
 
     /// The places of a commit's parents, or `None` if the graph is damaged.
-    pub(super) fn parents(&self, place: u32) -> Option<SmallVec<[u32; 2]>> {
+    pub(super) fn parents(&self, place: u32) -> Option<SmallVec<u32, 2>> {
         let known = self.len();
         self.commit(place)
             .iter_parents()

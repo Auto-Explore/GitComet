@@ -694,7 +694,7 @@ fn truncate_within_focus(
 fn centered_focus_seed_windows(
     boundaries: &[usize],
     focus: &Range<usize>,
-) -> SmallVec<[(usize, usize); 2]> {
+) -> SmallVec<(usize, usize), 2> {
     let Ok(focus_start_ix) = boundaries.binary_search(&focus.start) else {
         return SmallVec::new();
     };
@@ -706,7 +706,7 @@ fn centered_focus_seed_windows(
     }
 
     let midpoint = focus.start + (focus.end.saturating_sub(focus.start) / 2);
-    let mut seeds = SmallVec::<[(usize, usize); 2]>::new();
+    let mut seeds = SmallVec::<(usize, usize), 2>::new();
 
     if let Ok(mid_ix) = boundaries.binary_search(&midpoint)
         && mid_ix > focus_start_ix
@@ -764,7 +764,7 @@ pub(super) fn candidate_from_segments(
     highlights: &[(Range<usize>, HighlightStyle)],
 ) -> CandidateLayout {
     let mut display = String::new();
-    let mut projection_segments = SmallVec::<[ProjectionSegment; 4]>::new();
+    let mut projection_segments = SmallVec::<ProjectionSegment, 4>::new();
     let mut truncated = false;
 
     for segment in segments {

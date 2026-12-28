@@ -99,9 +99,9 @@ impl GraphCheckpoint {
 pub(in crate::view) struct GraphTransition {
     pub paint: GraphRow,
     /// Overrides to the preceding row's outgoing lanes, including whiskers.
-    pub now: SmallVec<[(usize, LanePaint); 4]>,
+    pub now: SmallVec<(usize, LanePaint), 4>,
     /// Only changed outgoing columns; holes and births update labels and spans.
-    pub next: SmallVec<[(usize, LanePaint); 4]>,
+    pub next: SmallVec<(usize, LanePaint), 4>,
     pub next_len: usize,
 }
 
@@ -115,7 +115,7 @@ thread_local! {
 #[derive(Debug)]
 pub(in crate::view) struct GraphWalk {
     lanes: Vec<Option<LiveLane>>,
-    targets: FxHashMap<u32, SmallVec<[usize; 2]>>,
+    targets: FxHashMap<u32, SmallVec<usize, 2>>,
     free: BTreeSet<usize>,
     colors: [u32; LANE_COLOR_PALETTE_SIZE],
     next_id: u32,
@@ -389,7 +389,7 @@ impl GraphWalk {
                     .with_dotted(lane.dotted)
             })
         };
-        let next: SmallVec<[(usize, LanePaint); 4]> = changed
+        let next: SmallVec<(usize, LanePaint), 4> = changed
             .into_iter()
             .map(|col| (col, outgoing(self.lanes.get(col).copied().flatten())))
             .collect();
@@ -455,10 +455,10 @@ impl GraphWalk {
         starts_here: bool,
         priority: &LanePriority,
         seed: impl Fn(usize) -> LaneSeed,
-    ) -> SmallVec<[usize; 4]> {
+    ) -> SmallVec<usize, 4> {
         let node = hits[0];
-        let mut changed = SmallVec::from_slice(hits);
-        let mut ended: SmallVec<[LaneColorIx; 4]> = SmallVec::new();
+        let mut changed = SmallVec::from(hits);
+        let mut ended: SmallVec<LaneColorIx, 4> = SmallVec::new();
         // A reserved column positions HEAD without adding an incoming edge.
         let at_reserved = self.reserved && self.main_target == Some(row);
         self.reserved &= !at_reserved;
@@ -577,7 +577,7 @@ impl GraphWalk {
                 from_node_cols: FromNodeCols::new(),
             },
             now: SmallVec::new(),
-            next: SmallVec::from_slice(&[(col, lane)]),
+            next: SmallVec::from(&[(col, lane)]),
             next_len: self.lanes.len(),
         })
     }
@@ -668,7 +668,7 @@ mod tests {
         // row is a branch head, so head handling crosses restores too.
         let mut walk = GraphWalk::new(Some((3, 0)));
         let mut original = super::super::oracle::OracleGraphWalk::new(Some(3));
-        let parents = |row: usize| -> SmallVec<[usize; 4]> {
+        let parents = |row: usize| -> SmallVec<usize, 4> {
             let mut parents = SmallVec::new();
             if row != 8 && row != 20 {
                 parents.push(row + 6);
@@ -708,7 +708,7 @@ mod tests {
         row: usize,
         count: usize,
         width: usize,
-    ) -> (SmallVec<[usize; 4]>, bool, bool) {
+    ) -> (SmallVec<usize, 4>, bool, bool) {
         let mut below = |limit: usize| {
             *random ^= *random << 13;
             *random ^= *random >> 7;
@@ -721,7 +721,7 @@ mod tests {
             3 => 3,
             _ => 1,
         };
-        let mut parents: SmallVec<[usize; 4]> = SmallVec::new();
+        let mut parents: SmallVec<usize, 4> = SmallVec::new();
         for _ in 0..wanted {
             let parent = row + 1 + below(width);
             if parent < count && !parents.contains(&parent) {
@@ -792,7 +792,7 @@ mod tests {
                 random ^= random << 13;
                 random ^= random >> 7;
                 random ^= random << 17;
-                let mut parents: SmallVec<[usize; 4]> = SmallVec::new();
+                let mut parents: SmallVec<usize, 4> = SmallVec::new();
                 if row + width < count {
                     parents.push(row + width);
                 }

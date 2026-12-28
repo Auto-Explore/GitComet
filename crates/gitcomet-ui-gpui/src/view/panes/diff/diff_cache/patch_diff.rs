@@ -423,7 +423,7 @@ impl PagedPatchSplitRows {
 impl gitcomet_core::domain::DiffRowProvider for PagedPatchSplitRows {
     type RowRef = PatchSplitRow;
     type SliceIter<'a>
-        = smallvec::IntoIter<[PatchSplitRow; PATCH_DIFF_PAGE_SIZE]>
+        = smallvec::IntoIter<PatchSplitRow, PATCH_DIFF_PAGE_SIZE>
     where
         Self: 'a;
 
@@ -436,7 +436,7 @@ impl gitcomet_core::domain::DiffRowProvider for PagedPatchSplitRows {
     }
 
     fn slice(&self, start: usize, end: usize) -> Self::SliceIter<'_> {
-        let mut rows = SmallVec::<[PatchSplitRow; PATCH_DIFF_PAGE_SIZE]>::new();
+        let mut rows = SmallVec::<PatchSplitRow, PATCH_DIFF_PAGE_SIZE>::new();
         let end = end.min(self.len_hint);
         if start < end
             && let Ok(mut state) = self.state.lock()
