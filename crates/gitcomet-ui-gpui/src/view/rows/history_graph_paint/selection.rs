@@ -279,7 +279,7 @@ pub(in crate::view) fn selected_lane_span(
 ) -> SelectedLane {
     let color = worktree_color.unwrap_or(row.node_color_ix);
     let parents = (row.is_merge && worktree_color.is_none()).then(|| {
-        let parents: SmallVec<[_; 2]> = routes.parents(anchor, row).collect();
+        let parents: SmallVec<_, 2> = routes.parents(anchor, row).collect();
         Arc::from(parents.as_slice())
     });
     let run_at = |col: u16, ix| {

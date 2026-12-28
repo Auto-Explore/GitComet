@@ -13,7 +13,7 @@ fn coalesced<T: Copy, K: Eq + std::hash::Hash>(
     items: impl DoubleEndedIterator<Item = T> + Clone,
     geometry: impl Fn(T) -> K,
     selected: impl Fn(T) -> bool,
-) -> SmallVec<[T; 8]> {
+) -> SmallVec<T, 8> {
     let mut seen = rustc_hash::FxHashSet::default();
     let mut winners = SmallVec::new();
     for pass in [true, false] {
@@ -40,9 +40,9 @@ fn coalesced_lanes(
     selected: Option<usize>,
     include: impl Fn(usize, history_graph::LanePaint) -> bool,
     extra_tail: Option<LaneItem>,
-) -> SmallVec<[LaneItem; 8]> {
+) -> SmallVec<LaneItem, 8> {
     let displayed = pin_col.min(lanes.len());
-    let mut winners: SmallVec<[LaneItem; 8]> = lanes[..displayed]
+    let mut winners: SmallVec<LaneItem, 8> = lanes[..displayed]
         .iter()
         .copied()
         .enumerate()
@@ -69,7 +69,7 @@ fn continuing_winners(
     draw_reserved: bool,
     selected: Option<usize>,
     leaves_node: impl Fn(usize, history_graph::LanePaint) -> bool,
-) -> SmallVec<[LaneItem; 8]> {
+) -> SmallVec<LaneItem, 8> {
     let lanes = &row.lanes_next;
     let visible = |col, lane: history_graph::LanePaint| {
         lane.is_active() && (draw_reserved || !lane.reserved()) && !leaves_node(col, lane)
@@ -281,7 +281,7 @@ pub(super) fn paint_history_graph(
         }
     }
 
-    let mut separated = SmallVec::<[u16; 2]>::new();
+    let mut separated = SmallVec::<u16, 2>::new();
     for link in layout.merge_lanes(columns.merge_gaps) {
         let x = left + grid.gap_x(link.gap);
         let color = lane(link.segment);
@@ -674,7 +674,7 @@ pub(super) fn band_lane_segments(
     lanes: &[history_graph::LanePaint],
     node_col: usize,
     connect_from_top_col: Option<usize>,
-) -> SmallVec<[BandLaneSegment; 8]> {
+) -> SmallVec<BandLaneSegment, 8> {
     lanes
         .iter()
         .enumerate()

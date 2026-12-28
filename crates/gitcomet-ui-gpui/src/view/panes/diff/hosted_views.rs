@@ -100,7 +100,7 @@ pub(in crate::view) struct HostedViews {
     /// replacement list.
     projected: Vec<EntityId>,
     /// The views after a line's text, by their line, in list order.
-    line_end_views: FxHashMap<(DiffLineSide, u32), SmallVec<[usize; 1]>>,
+    line_end_views: FxHashMap<(DiffLineSide, u32), SmallVec<usize, 1>>,
     /// The views over the text, in list order, with the edge each lines up
     /// with.
     over_views: Vec<(usize, DiffAlign)>,
@@ -632,7 +632,7 @@ impl DiffRenderer {
             old: shown(DiffLineSide::Old, old),
             new: shown(DiffLineSide::New, new),
         };
-        let mut ends: SmallVec<[usize; 2]> = decor.views.line_end_views_after(lines).collect();
+        let mut ends: SmallVec<usize, 2> = decor.views.line_end_views_after(lines).collect();
         let region = lines.region;
         if ends.is_empty() || self.hosted_text_end_row(row, region) != row {
             return None;
@@ -642,7 +642,7 @@ impl DiffRenderer {
         let row_height = decor.row_height;
         // The pane measures its views before its rows draw.
         let text = decor.views.text.clone().expect("measured before drawn");
-        let ends: SmallVec<[(EntityId, AnyView, Pixels); 2]> = ends
+        let ends: SmallVec<(EntityId, AnyView, Pixels), 2> = ends
             .into_iter()
             .map(|ix| {
                 let view = decor.views.views()[ix].view();

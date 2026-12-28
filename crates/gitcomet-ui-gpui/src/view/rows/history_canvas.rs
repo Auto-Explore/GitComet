@@ -743,7 +743,7 @@ const HISTORY_BRANCH_CHIP_COUNT_MAX: usize = 99;
 /// How faint the upstream-gone icon sits against the pill's text colour.
 const HISTORY_BRANCH_CHIP_MUTED_ALPHA: f32 = 0.55;
 
-type HistoryBranchChipIcons = SmallVec<[HistoryBranchChipIcon; 3]>;
+type HistoryBranchChipIcons = SmallVec<HistoryBranchChipIcon, 3>;
 
 impl HistoryBranchChipIcon {
     fn path(self) -> &'static str {
@@ -1281,7 +1281,7 @@ struct HistoryRefChipPaint {
     shaped: gpui::ShapedLine,
     icons: HistoryBranchChipIcons,
     /// One count per arrow in `icons`, in order.
-    counts: SmallVec<[gpui::ShapedLine; 2]>,
+    counts: SmallVec<gpui::ShapedLine, 2>,
 }
 
 #[derive(Default)]
@@ -1300,7 +1300,7 @@ struct HistoryChipMetrics {
 struct HistoryRefsPaintLayout {
     bounds: Bounds<Pixels>,
     content_bounds: Bounds<Pixels>,
-    chips: SmallVec<[HistoryRefChipPaint; 4]>,
+    chips: SmallVec<HistoryRefChipPaint, 4>,
     metrics: HistoryChipMetrics,
     #[cfg(test)]
     shown: usize,
@@ -1314,11 +1314,11 @@ pub(super) struct HistoryWorktreeChipBounds {
     pub(super) more: std::cell::Cell<Option<Bounds<Pixels>>>,
 }
 
-struct HistoryMenuChips(SmallVec<[(Bounds<Pixels>, HistoryMenuChip); 4]>);
+struct HistoryMenuChips(SmallVec<(Bounds<Pixels>, HistoryMenuChip), 4>);
 
 impl HistoryMenuChips {
     fn new(refs: HistoryRefsPaintLayout, worktrees: Option<&HistoryWorktreeChipBounds>) -> Self {
-        let mut chips: SmallVec<[_; 4]> = refs
+        let mut chips: SmallVec<_, 4> = refs
             .chips
             .into_iter()
             .map(|chip| (chip.bounds.intersect(&refs.content_bounds), chip.target))
@@ -1502,7 +1502,7 @@ fn layout_history_ref_chips(
         let (name, icons, style_kind, target, chip_row) = match entry {
             ChipEntry::Tag(name) => (
                 name,
-                smallvec::smallvec![HistoryBranchChipIcon::Tag],
+                SmallVec::from([HistoryBranchChipIcon::Tag]),
                 HistoryChipStyleKind::Tag,
                 HistoryMenuChip::Tag(name.shared().clone()),
                 row_visual,
@@ -1518,7 +1518,7 @@ fn layout_history_ref_chips(
         let visual =
             history_chip_visual(theme, chip_row, style_kind, open_chip == Some(target.key()));
         // Counts take their room before the name truncates.
-        let counts: SmallVec<[gpui::ShapedLine; 2]> = icons
+        let counts: SmallVec<gpui::ShapedLine, 2> = icons
             .iter()
             .filter_map(|icon| Some((icon.count_label()?, icon.color(&visual))))
             .map(|(label, color)| {
@@ -1795,7 +1795,7 @@ pub(super) fn history_commit_row_canvas(
     annotation: gitcomet_extension_api::HistoryRowAnnotation,
     // The comparison mark's label, on the marked commit's row.
     comparison_mark: Option<SharedString>,
-    node_worktrees: SmallVec<[HistoryNodeWorktree; 1]>,
+    node_worktrees: SmallVec<HistoryNodeWorktree, 1>,
     // Left edge of the worktree chips laid over the end of the message cell.
     worktree_chip_bounds: Option<std::rc::Rc<HistoryWorktreeChipBounds>>,
     // For each mark (leading, trailing), the annotator whose menu it opens.
@@ -1980,8 +1980,7 @@ pub(super) fn history_commit_row_canvas(
             let open_chip = active_context_menu_invoker
                 .as_deref()
                 .and_then(|invoker| history_mark_menu_chip(invoker, repo_id, commit_id.as_ref()));
-            let mut mark_chips: SmallVec<[(MarkTarget, usize, Bounds<Pixels>); 4]> =
-                SmallVec::new();
+            let mut mark_chips: SmallVec<(MarkTarget, usize, Bounds<Pixels>), 4> = SmallVec::new();
             // The hosted file list's glyph size, so a review's state icon
             // reads the same on History as in its changed files.
             let icon_size = scaled_px(ROW_MARK_ICON_PX).min(bounds.size.height);

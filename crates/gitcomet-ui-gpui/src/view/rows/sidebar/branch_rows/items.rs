@@ -318,7 +318,7 @@ impl SidebarPaneView {
                 .ml(ctx.px(12.0) - ctx.part_gap())
                 .gap(ctx.px(9.0))
                 .children(worktree_sync_marks);
-            worktree_sync_marks = smallvec::smallvec![column.into_any_element()];
+            worktree_sync_marks = smallvec::SmallVec::from([column.into_any_element()]);
         }
         let name_color = if selected {
             selected_branch_label_color(theme)

@@ -289,7 +289,7 @@ fn row_stats(lane: ViewPerfRenderLane) -> &'static AtomicRowBatchStats {
 // ---------------------------------------------------------------------------
 
 #[cfg(any(test, feature = "benchmarks"))]
-type FrameTimingDurations = SmallVec<[u64; 256]>;
+type FrameTimingDurations = SmallVec<u64, 256>;
 
 /// Captures per-frame durations during a benchmark interaction loop and
 /// computes percentile statistics, dropped-frame counts, and budget violation

@@ -59,7 +59,7 @@ impl<T: PartialEq> SubtargetClick<T> {
 #[derive(Default)]
 struct ClickOrigin {
     pending: Option<PendingClick>,
-    holds_under_pointer: SmallVec<[Weak<HoldControl>; 1]>,
+    holds_under_pointer: SmallVec<Weak<HoldControl>, 1>,
 }
 crate::global_state!(ClickOrigin);
 

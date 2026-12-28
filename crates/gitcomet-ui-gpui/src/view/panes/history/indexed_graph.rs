@@ -574,7 +574,7 @@ impl IndexedGraph {
     }
 
     /// A row's place in the index and its visible parents below it.
-    fn parents(&self, row: usize) -> (usize, SmallVec<[usize; 4]>, bool) {
+    fn parents(&self, row: usize) -> (usize, SmallVec<usize, 4>, bool) {
         // One raw lookup per row; the parents map through the projection directly.
         let raw = self.projection.raw_position(row).expect("graph row");
         let raw_parents = self.projection.index.parents(raw);
@@ -930,7 +930,7 @@ impl IndexedHistoryFixture {
         )
         .unwrap();
         for row in 0..count {
-            let parents: SmallVec<[[u8; 32]; 2]> = [row + width.max(1), row + 1]
+            let parents: SmallVec<[u8; 32], 2> = [row + width.max(1), row + 1]
                 .into_iter()
                 .enumerate()
                 .filter(|&(ix, parent)| parent < count && (ix == 0 || (width > 1 && row % 37 == 0)))

@@ -134,7 +134,7 @@ struct Visited {
 /// What the walk needs of a commit outside the graph.
 struct Outside {
     tree: gix::ObjectId,
-    parents: SmallVec<[gix::ObjectId; 1]>,
+    parents: SmallVec<gix::ObjectId, 1>,
 }
 
 /// Commits from one tip in the order `git log` visits them: by committer time,
@@ -217,7 +217,7 @@ impl<'a> Walk<'a> {
         while visited.len() < count
             && let Some((_, _, node)) = self.queue.pop()
         {
-            let parents: SmallVec<[Node; 2]> = match node {
+            let parents: SmallVec<Node, 2> = match node {
                 Node::Graph(place) => {
                     let parents = self.graph.parents(place).ok_or(Stop::LeaveToGit)?;
                     parents.into_iter().map(Node::Graph).collect()

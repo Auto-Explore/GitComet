@@ -48,9 +48,9 @@ pub struct SessionReposSnapshot {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct CachedSessionReposSnapshot {
-    repo_ids: SmallVec<[RepoId; 24]>,
-    repo_keys: SmallVec<[Arc<str>; 24]>,
-    dedup_indexes_by_repo: SmallVec<[usize; 24]>,
+    repo_ids: SmallVec<RepoId, 24>,
+    repo_keys: SmallVec<Arc<str>, 24>,
+    dedup_indexes_by_repo: SmallVec<usize, 24>,
     open_repos: Arc<[Arc<str>]>,
 }
 
@@ -127,7 +127,7 @@ fn snapshot_repos_without_provisional_drops(state: &AppState) -> Option<SessionR
                 .map(|repo| repo.id)
         });
 
-    let mut unique_keys = SmallVec::<[Arc<str>; 24]>::new();
+    let mut unique_keys = SmallVec::<Arc<str>, 24>::new();
     let mut active_repo_index = None;
     for repo in state
         .repos
@@ -166,10 +166,10 @@ pub fn snapshot_repos_from_state(state: &AppState) -> SessionReposSnapshot {
     // Repo switches rarely change the open-tab order, so cache the last exact repo sequence and
     // reuse its dedup map on steady-state switches. When the sequence changes, rebuild once with
     // a linear scan over the small user-scale repo list.
-    let mut repo_ids = SmallVec::<[RepoId; 24]>::with_capacity(state.repos.len());
-    let mut repo_keys = SmallVec::<[Arc<str>; 24]>::with_capacity(state.repos.len());
-    let mut unique_keys = SmallVec::<[Arc<str>; 24]>::new();
-    let mut dedup_indexes_by_repo = SmallVec::<[usize; 24]>::with_capacity(state.repos.len());
+    let mut repo_ids = SmallVec::<RepoId, 24>::with_capacity(state.repos.len());
+    let mut repo_keys = SmallVec::<Arc<str>, 24>::with_capacity(state.repos.len());
+    let mut unique_keys = SmallVec::<Arc<str>, 24>::new();
+    let mut dedup_indexes_by_repo = SmallVec::<usize, 24>::with_capacity(state.repos.len());
     let active_repo_id = state.active_repo;
     let mut active_repo_index = None;
 

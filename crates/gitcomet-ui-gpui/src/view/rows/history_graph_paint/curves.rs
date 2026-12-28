@@ -25,14 +25,14 @@ struct Gap {
     to: Pixels,
 }
 
-type Gaps = SmallVec<[Gap; 12]>;
+type Gaps = SmallVec<Gap, 12>;
 
 pub(super) struct HalfRow {
     node: Point<Pixels>,
     boundary: Pixels,
     grid: GraphGrid,
-    verticals: SmallVec<[Vertical; 16]>,
-    turns: SmallVec<[Turn; 4]>,
+    verticals: SmallVec<Vertical, 16>,
+    turns: SmallVec<Turn, 4>,
 }
 
 impl HalfRow {
@@ -342,7 +342,7 @@ impl Section {
     }
 }
 
-type Segments = SmallVec<[(Section, Section); 64]>;
+type Segments = SmallVec<(Section, Section), 64>;
 const VERTICES_PER_SEGMENT: usize = 12;
 
 fn stroke_path(
@@ -371,7 +371,7 @@ fn append_dashes(
     sections: impl IntoIterator<Item = Section>,
     end_phase: f32,
 ) {
-    let mut samples = SmallVec::<[(Section, f32); 32]>::new();
+    let mut samples = SmallVec::<(Section, f32), 32>::new();
     let mut length = 0.0;
     for section in sections {
         if let Some(&(prev, _)) = samples.last() {

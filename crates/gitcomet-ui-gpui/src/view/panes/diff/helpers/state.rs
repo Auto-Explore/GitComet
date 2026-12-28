@@ -772,7 +772,7 @@ pub(crate) struct DiffRenderer {
     /// up to `MAX_OCCURRENCES` for each of them is work proportional to rows
     /// times matches, repeated at frame rate for as long as the highlight is up.
     pub(in crate::view) diff_text_occurrences:
-        FxHashMap<(usize, DiffTextRegion), smallvec::SmallVec<[Range<usize>; 4]>>,
+        FxHashMap<(usize, DiffTextRegion), smallvec::SmallVec<Range<usize>, 4>>,
     /// A pending click keeps the document side even for inline rows.
     pub(in crate::view) syntax_clicks: SyntaxClicks,
     pub(in crate::view) diff_text_hitboxes: FxHashMap<(usize, DiffTextRegion), DiffTextHitbox>,

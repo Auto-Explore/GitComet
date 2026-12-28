@@ -21,7 +21,7 @@ pub struct PathDisplayBenchSnapshot {
 }
 
 #[cfg(not(windows))]
-type PathDisplayCacheBucket = SmallVec<[SharedString; 1]>;
+type PathDisplayCacheBucket = SmallVec<SharedString, 1>;
 #[cfg(not(windows))]
 type PathDisplayCacheMap = FxHashMap<u64, PathDisplayCacheBucket>;
 #[cfg(windows)]
