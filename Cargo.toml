@@ -433,6 +433,11 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(gitcomet_probe_legacy_repo
 [profile.dev]
 incremental = true
 opt-level = 0
+# Debug info stays in `.dwo` files next to the objects, so that the linker does
+# not copy hundreds of megabytes of it after every edit. Debuggers and backtraces
+# find it there, in the build folder. This is the default on macOS, and Windows
+# always keeps it in a `.pdb`.
+split-debuginfo = "unpacked"
 
 # Dependencies use the same settings under `cargo build` and `cargo test` (the
 # test profile inherits this), so switching between them reuses every artifact.
