@@ -11,7 +11,7 @@ use std::sync::atomic::AtomicU64;
 fn commit(id: &str, parent: &str) -> Commit {
     Commit {
         id: CommitId(id.into()),
-        parent_ids: smallvec::smallvec![CommitId(parent.into())],
+        parent_ids: smallvec::SmallVec::from([CommitId(parent.into())]),
         summary: id.into(),
         author: "Tester".into(),
         time: std::time::SystemTime::UNIX_EPOCH,

@@ -893,8 +893,8 @@ pub(in crate::view) fn next_history_stash_tip_for_commit_ix<'a>(
     Some(stash_tip)
 }
 
-type HistoryBranchNameBucket<'a> = SmallVec<[HistoryBranchNameRef<'a>; 2]>;
-type HistoryTagNameBucket<'a> = SmallVec<[&'a str; 1]>;
+type HistoryBranchNameBucket<'a> = SmallVec<HistoryBranchNameRef<'a>, 2>;
+type HistoryTagNameBucket<'a> = SmallVec<&'a str, 1>;
 
 #[derive(Clone, Copy, Debug)]
 enum HistoryBranchNameRef<'a> {
@@ -1217,7 +1217,7 @@ pub(in crate::view) fn build_history_branch_text_by_target<'a>(
 struct HistoryBranchChipGroup {
     has_local: bool,
     local_sync: HistoryBranchSync,
-    remote_targets: SmallVec<[BranchMenuTarget; 2]>,
+    remote_targets: SmallVec<BranchMenuTarget, 2>,
 }
 
 type HistoryBranchChipGroups = FxHashMap<String, HistoryBranchChipGroup>;
@@ -1861,7 +1861,7 @@ impl HistoryWorktreeChip {
 }
 
 pub(in crate::view) type HistoryWorktreeChipsByHead =
-    FxHashMap<CommitId, SmallVec<[HistoryWorktreeChip; 1]>>;
+    FxHashMap<CommitId, SmallVec<HistoryWorktreeChip, 1>>;
 
 /// Every other worktree with a HEAD, grouped by that commit in list order.
 pub(in crate::view) fn history_worktree_chips_by_head(
@@ -1894,7 +1894,7 @@ pub(in crate::view) fn history_commit_worktree_chips(
     chips: &HistoryWorktreeChipsByHead,
     commit_id: &CommitId,
     dirty: &[gitcomet_core::domain::WorktreeDirtySummary],
-) -> SmallVec<[HistoryWorktreeChip; 1]> {
+) -> SmallVec<HistoryWorktreeChip, 1> {
     chips
         .get(commit_id)
         .into_iter()
@@ -1918,7 +1918,7 @@ impl std::fmt::Display for HistoryNodeWorktree {
 }
 
 pub(in crate::view) type HistoryNodeWorktreesByHead =
-    FxHashMap<CommitId, SmallVec<[HistoryNodeWorktree; 1]>>;
+    FxHashMap<CommitId, SmallVec<HistoryNodeWorktree, 1>>;
 
 pub(super) fn history_node_worktrees_by_head(
     worktrees: &[gitcomet_core::domain::Worktree],

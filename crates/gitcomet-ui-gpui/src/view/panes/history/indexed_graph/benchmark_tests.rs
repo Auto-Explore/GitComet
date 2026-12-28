@@ -16,7 +16,7 @@ fn indexed_history_two_million_graph_window_benchmark() {
         HistoryIndexBuilder::new(HistorySnapshot("bench".into()), LogScope::AllBranches, 20)
             .unwrap();
     for row in 0..count {
-        let parents: SmallVec<[[u8; 20]; 2]> = [row + 1, row + 97]
+        let parents: SmallVec<[u8; 20], 2> = [row + 1, row + 97]
             .into_iter()
             .filter(|&parent| parent < count && (parent == row + 1 || row.is_multiple_of(101)))
             .map(raw)

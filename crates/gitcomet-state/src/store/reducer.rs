@@ -84,7 +84,7 @@ pub(super) use repo_management::park_repository;
 pub(crate) use repo_tabs::update_repo_tabs;
 
 /// A stage or unstage emits at most its one effect.
-pub(crate) type PathActionEffects = SmallVec<[Effect; 1]>;
+pub(crate) type PathActionEffects = SmallVec<Effect, 1>;
 
 #[cfg(test)]
 pub(super) fn normalize_repo_path(path: std::path::PathBuf) -> std::path::PathBuf {
@@ -672,7 +672,7 @@ fn withhold_stream_owned_loads(state: &mut AppState, effects: &mut Vec<Effect>) 
     release_withheld_loads(state, &withheld);
 }
 
-type WithheldLoads = SmallVec<[RepoId; 1]>;
+type WithheldLoads = SmallVec<RepoId, 1>;
 
 /// Whether `effect` loads a selection its stream owns, recording whose.
 fn stream_owns_load(state: &AppState, effect: &Effect, withheld: &mut WithheldLoads) -> bool {

@@ -48,7 +48,7 @@ impl<'a> UnifiedHunkRange<'a> {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UnifiedHunkHeader<'a> {
-    pub parents: SmallVec<[UnifiedHunkRange<'a>; 2]>,
+    pub parents: SmallVec<UnifiedHunkRange<'a>, 2>,
     pub result: UnifiedHunkRange<'a>,
     /// Bytes after the closing marker, including any separating whitespace.
     /// A non-UTF-8 heading does not invalidate the coordinates.

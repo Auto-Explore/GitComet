@@ -776,8 +776,8 @@ impl DiffTextPairMatch {
         &self,
         source_visible_ix: usize,
         region: DiffTextRegion,
-    ) -> smallvec::SmallVec<[Range<usize>; 2]> {
-        let mut out: smallvec::SmallVec<[Range<usize>; 2]> = smallvec::SmallVec::new();
+    ) -> smallvec::SmallVec<Range<usize>, 2> {
+        let mut out: smallvec::SmallVec<Range<usize>, 2> = smallvec::SmallVec::new();
         for span in &self.spans {
             if span.source_visible_ix == source_visible_ix
                 && span.region == region

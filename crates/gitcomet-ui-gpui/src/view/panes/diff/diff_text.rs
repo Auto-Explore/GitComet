@@ -1438,7 +1438,7 @@ impl DiffRenderer {
         line_ix: usize,
         side: DiffTextPairSide,
         pos: &DiffTextPos,
-    ) -> FxHashMap<(usize, DiffTextRegion), smallvec::SmallVec<[Range<usize>; 4]>> {
+    ) -> FxHashMap<(usize, DiffTextRegion), smallvec::SmallVec<Range<usize>, 4>> {
         let tab_width = self.display_tab_width;
 
         let ends = rows::prepared_diff_syntax_occurrences_at_display_offset(
@@ -1452,7 +1452,7 @@ impl DiffRenderer {
         // it once here instead -- O(rows + matches) rather than rows times
         // matches.
         let collapsed_rows = self.diff_text_collapsed_row_index();
-        let mut buckets: FxHashMap<(usize, DiffTextRegion), smallvec::SmallVec<[Range<usize>; 4]>> =
+        let mut buckets: FxHashMap<(usize, DiffTextRegion), smallvec::SmallVec<Range<usize>, 4>> =
             FxHashMap::default();
         for end in ends {
             let Some((source_visible_ix, region)) = self.diff_text_pair_row_for_document_line_with(
@@ -1496,7 +1496,7 @@ impl DiffRenderer {
         &self,
         visible_ix: usize,
         region: DiffTextRegion,
-    ) -> smallvec::SmallVec<[Range<usize>; 4]> {
+    ) -> smallvec::SmallVec<Range<usize>, 4> {
         let resolved = self.diff_text_visual_source_range_for_region(visible_ix, region);
         self.diff_text_local_occurrence_ranges_in(region, resolved)
     }
@@ -1505,7 +1505,7 @@ impl DiffRenderer {
         &self,
         region: DiffTextRegion,
         resolved: (usize, Range<usize>),
-    ) -> smallvec::SmallVec<[Range<usize>; 4]> {
+    ) -> smallvec::SmallVec<Range<usize>, 4> {
         if self.diff_text_occurrences.is_empty() {
             return smallvec::SmallVec::new();
         }
@@ -1547,7 +1547,7 @@ impl DiffRenderer {
         &self,
         visible_ix: usize,
         region: DiffTextRegion,
-    ) -> smallvec::SmallVec<[Range<usize>; 2]> {
+    ) -> smallvec::SmallVec<Range<usize>, 2> {
         let resolved = self.diff_text_visual_source_range_for_region(visible_ix, region);
         self.diff_text_local_pair_ranges_in(region, resolved)
     }
@@ -1556,7 +1556,7 @@ impl DiffRenderer {
         &self,
         region: DiffTextRegion,
         resolved: (usize, Range<usize>),
-    ) -> smallvec::SmallVec<[Range<usize>; 2]> {
+    ) -> smallvec::SmallVec<Range<usize>, 2> {
         let Some(pair) = self.diff_text_pair_match.as_ref() else {
             return smallvec::SmallVec::new();
         };

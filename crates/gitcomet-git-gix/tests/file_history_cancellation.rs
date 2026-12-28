@@ -71,9 +71,10 @@ fn cancelling_a_follow_walk_reaps_the_child_and_does_not_cache_partial_results()
         &wrapper,
         r#"#!/bin/sh
 set -eu
+dir=$(dirname "$0")
 case " $* " in
     *" --follow "*)
-        dir=$(dirname "$0")
+        [ -e "$dir/slow" ] && exec sleep 60
         git -C "$dir" log -n1 --pretty=format:%H%x1f%P%x1f%an%x1f%ct%x1f%s%x1e
         echo "$$" > "$dir/started"
         read -r release < "$dir/release"
@@ -86,6 +87,14 @@ exec git "$@"
     .unwrap();
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
     select_git_executable_path(Some(wrapper));
+
+    // What a slow answer about the rename holds back is only the older rows.
+    fs::write(repo.join("slow"), "").unwrap();
+    let cut_short = opened.log_file_page(path, 10, None).unwrap();
+    assert_eq!(cut_short.commits, first.commits);
+    assert_eq!(cut_short.next_cursor, Some(cursor.clone()));
+    fs::remove_file(repo.join("slow")).unwrap();
+
     let token = CancellationToken::new();
     let (begin_tx, begin_rx) = mpsc::channel();
     let mut reader = BufReader::new(started.try_clone().unwrap());

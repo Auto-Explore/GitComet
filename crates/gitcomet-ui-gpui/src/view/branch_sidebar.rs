@@ -2358,7 +2358,7 @@ fn push_slash_tree_rows(
         return;
     }
 
-    let mut children: SmallVec<[(&str, &SlashTree<'_>); 8]> = tree
+    let mut children: SmallVec<(&str, &SlashTree<'_>), 8> = tree
         .children
         .iter()
         .map(|(label, node)| (*label, node))
@@ -2396,7 +2396,7 @@ fn slash_tree_label_needs_sort(label: &str) -> bool {
             .any(|byte| byte.is_ascii_uppercase())
 }
 
-fn slash_tree_segments(name: &str) -> SmallVec<[&str; 8]> {
+fn slash_tree_segments(name: &str) -> SmallVec<&str, 8> {
     let bytes = name.as_bytes();
     let mut segment_start = 0;
     let mut segments = SmallVec::new();
@@ -2420,7 +2420,7 @@ fn slash_tree_segments(name: &str) -> SmallVec<[&str; 8]> {
 
 fn remote_branch_linear_chain<'a>(
     branches: &[&'a str],
-) -> Option<(SmallVec<[&'a str; 8]>, Vec<&'a str>)> {
+) -> Option<(SmallVec<&'a str, 8>, Vec<&'a str>)> {
     let first = *branches.first()?;
     let first_segments = slash_tree_segments(first);
     if first_segments.len() <= 1 {
@@ -2428,7 +2428,7 @@ fn remote_branch_linear_chain<'a>(
     }
 
     let chain_len = first_segments.len() - 1;
-    let chain_segments: SmallVec<[&'a str; 8]> =
+    let chain_segments: SmallVec<&'a str, 8> =
         first_segments[..chain_len].iter().copied().collect();
     let mut leaf_labels = Vec::with_capacity(branches.len());
     leaf_labels.push(first_segments[chain_len]);

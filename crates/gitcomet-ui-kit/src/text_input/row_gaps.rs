@@ -190,7 +190,7 @@ fn total_height<'a>(gaps: impl Iterator<Item = &'a PlacedGap>) -> Pixels {
 /// Runs of consecutive lines, in order. One, unless a fold hides lines
 /// between them.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(super) struct LineRuns(SmallVec<[Range<usize>; 1]>);
+pub(super) struct LineRuns(SmallVec<Range<usize>, 1>);
 
 impl LineRuns {
     pub(super) fn one(lines: Range<usize>) -> Self {

@@ -53,7 +53,7 @@ pub(super) fn cells(
 /// The marks of one frame.
 pub(super) struct WhitespaceMarks {
     content: TextModelSnapshot,
-    shaped: SmallVec<[(char, ShapedLine); 5]>,
+    shaped: SmallVec<(char, ShapedLine), 5>,
 }
 
 impl WhitespaceMarks {

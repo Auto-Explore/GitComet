@@ -165,7 +165,7 @@ impl DiffSearchVisibleTrigramIndex {
         &mut self,
         visible_ix: u32,
         text: &str,
-        trigrams: &mut SmallVec<[u32; 64]>,
+        trigrams: &mut SmallVec<u32, 64>,
     ) {
         collect_unique_ascii_folded_byte_trigrams(text.as_bytes(), trigrams);
         for trigram in trigrams.iter().copied() {
@@ -188,7 +188,7 @@ impl DiffSearchVisibleTrigramIndex {
             return DiffSearchVisibleCandidates::All;
         }
 
-        let mut trigrams = SmallVec::<[u32; 64]>::new();
+        let mut trigrams = SmallVec::<u32, 64>::new();
         collect_unique_ascii_folded_byte_trigrams(needle, &mut trigrams);
 
         let mut best: Option<&[u32]> = None;
@@ -275,7 +275,7 @@ pub(in crate::view) fn diff_search_query_reuse(
     DiffSearchQueryReuse::None
 }
 
-fn collect_unique_ascii_folded_byte_trigrams(bytes: &[u8], trigrams: &mut SmallVec<[u32; 64]>) {
+fn collect_unique_ascii_folded_byte_trigrams(bytes: &[u8], trigrams: &mut SmallVec<u32, 64>) {
     trigrams.clear();
     if bytes.len() < 3 {
         return;
@@ -2009,7 +2009,7 @@ impl DiffRenderer {
 
         if self.diff_search_inline_patch_trigram_index.is_none() {
             let mut index = DiffSearchVisibleTrigramIndex::default();
-            let mut trigrams = SmallVec::<[u32; 64]>::new();
+            let mut trigrams = SmallVec::<u32, 64>::new();
             if let Some(map) = self.diff_visible_inline_map.as_ref() {
                 map.for_each_visible_src_ix(|visible_ix, src_ix| {
                     if let Some(text) = inline_patch_diff_search_text(

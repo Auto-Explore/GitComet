@@ -92,7 +92,7 @@ pub struct BareModeDisabled {
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct CommitId(pub Arc<str>);
 
-pub type CommitParentIds = SmallVec<[CommitId; 2]>;
+pub type CommitParentIds = SmallVec<CommitId, 2>;
 
 impl AsRef<str> for CommitId {
     fn as_ref(&self) -> &str {
@@ -1560,7 +1560,7 @@ pub struct DiffPreviewTextFile {
     pub path: PathBuf,
     pub side: DiffPreviewTextSide,
     pub large_file: Option<crate::large_files::LargeFileSide>,
-    backing: SmallVec<[SideLease; 1]>,
+    backing: SmallVec<SideLease, 1>,
 }
 
 impl DiffPreviewTextFile {
@@ -1884,7 +1884,7 @@ impl From<SharedLineText> for Arc<str> {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FileDiffTextSource {
-    backing: SmallVec<[SideLease; 1]>,
+    backing: SmallVec<SideLease, 1>,
     /// The original, content-addressed bytes before transcoding.
     pub raw_path: Option<PathBuf>,
     /// UTF-8 content, transcoded from the file's encoding when needed.
@@ -2152,7 +2152,7 @@ pub enum DiffLineKind {
 struct UnifiedLineClassifier {
     /// Lines still to come in the current hunk from each parent (one for a
     /// plain diff, one per parent for a combined one).
-    parents_remaining: SmallVec<[u32; 2]>,
+    parents_remaining: SmallVec<u32, 2>,
     /// Lines still to come in the current hunk from the result.
     result_remaining: u32,
 }

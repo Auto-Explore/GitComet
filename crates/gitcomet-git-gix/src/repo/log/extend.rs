@@ -48,7 +48,7 @@ const ADDED_COMMIT_LIMIT: usize = 20_000;
 pub(super) struct Added {
     pub(super) rows: FxHashMap<gix::ObjectId, u32>,
     pub(super) ids: Vec<gix::ObjectId>,
-    pub(super) parents: Vec<smallvec::SmallVec<[gix::ObjectId; 2]>>,
+    pub(super) parents: Vec<smallvec::SmallVec<gix::ObjectId, 2>>,
     pub(super) times: Vec<i64>,
     /// Rows of the older history that a new tip or an added commit points at.
     reached: FxHashSet<u32>,
@@ -59,7 +59,7 @@ fn header(
     id: &gix::oid,
     buffer: &mut Vec<u8>,
     work: Work,
-) -> Result<(smallvec::SmallVec<[gix::ObjectId; 2]>, i64)> {
+) -> Result<(smallvec::SmallVec<gix::ObjectId, 2>, i64)> {
     record(work);
     let failed = |error: &dyn std::fmt::Display| {
         Error::new(ErrorKind::Backend(format!("gix history index: {error}")))

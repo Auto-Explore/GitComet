@@ -8,7 +8,7 @@ use gitcomet_state::store::AppStore;
 use gitcomet_state::store::repository_settings::RepositorySettingsTarget;
 use gpui::{App, SharedString};
 use rustc_hash::{FxHashMap, FxHashSet};
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
@@ -262,7 +262,7 @@ enum LookupKind {
 
 struct Lookup {
     path: PathBuf,
-    tabs: SmallVec<[(Weak<AppStore>, RepoLifetime); 1]>,
+    tabs: SmallVec<(Weak<AppStore>, RepoLifetime), 1>,
     kind: LookupKind,
     location: Option<RepositoryLocation>,
 }
@@ -444,7 +444,7 @@ pub(super) fn lookup_tabs(
             };
             requests.push(Lookup {
                 path: path.clone(),
-                tabs: smallvec![(Arc::downgrade(store), lifetime)],
+                tabs: SmallVec::from([(Arc::downgrade(store), lifetime)]),
                 kind,
                 location: repo.has_tracked_tab_location().then(|| RepositoryLocation {
                     common_dir: repo.tab_common_dir().map(Path::to_owned),

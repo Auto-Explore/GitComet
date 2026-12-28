@@ -541,7 +541,7 @@ impl Element for TextElement {
                         .wrap
                         .offsets(line_height, input.summary_gap(window), &input.row_gaps);
                 visible_lines = geometry.lines_between(visible_top, visible_bottom, guard_rows);
-                let streamed_line_runs: SmallVec<[_; 1]> = visible_lines
+                let streamed_line_runs: SmallVec<_, 1> = visible_lines
                     .iter()
                     .map(|rows| {
                         let runs = input.streamed_highlight_runs_for_visible_window(

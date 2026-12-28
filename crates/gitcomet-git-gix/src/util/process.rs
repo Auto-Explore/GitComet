@@ -1308,6 +1308,30 @@ pub(crate) fn run_git_capture_bytes_cancellable(
     }
 }
 
+/// [`run_git_capture_bytes_cancellable`], but `None` if Git needs longer than
+/// `wait`.
+pub(crate) fn run_git_capture_bytes_within(
+    cmd: Command,
+    label: &str,
+    wait: Option<Duration>,
+    cancellation: &CancellationToken,
+) -> Result<Option<Vec<u8>>> {
+    let Some(wait) = wait else {
+        return run_git_capture_bytes_cancellable(cmd, label, cancellation).map(Some);
+    };
+    match run_command_with_timeout(cmd, label, wait, Some(cancellation)) {
+        Ok(output) if output.status.success() => Ok(Some(output.stdout)),
+        Ok(output) => Err(git_command_failed_error(label, output)),
+        Err(error)
+            if matches!(error.kind(), ErrorKind::Git(failure)
+                if failure.id() == GitFailureId::Timeout) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) fn run_git_capture_bytes(cmd: Command, label: &str) -> Result<Vec<u8>> {
     let output = run_git_checked_output(cmd, label)?;
     Ok(output.stdout)
