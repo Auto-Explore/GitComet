@@ -1,5 +1,6 @@
 use super::authors::HistoryAuthorsCache;
 use super::decode::AuthorFilter;
+use super::follow::{Change, FollowedCommit, Name};
 use super::topology::TopologyWalk;
 use super::walk::{CancellableLogWalkFind, FirstParentChains, LogWalkCancellation};
 use crate::repo::ShallowSnapshot;
@@ -7,6 +8,7 @@ use crate::repo::config::{ConfigInputs, ConfigStamp};
 use crate::repo::shared::SharedStore;
 use gitcomet_core::domain::{Commit, CommitId, HistoryMode, LogPage};
 use gitcomet_core::services::Result;
+use std::collections::hash_map::Entry;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -223,6 +225,37 @@ impl FollowedNames {
             names.by_commit.entry(id).or_insert(line);
         }
         names
+    }
+
+    /// The same from a walk in process, or `None` if it met a name that Git
+    /// would not print as it is.
+    pub(super) fn from_commits(commits: &[FollowedCommit]) -> Option<Self> {
+        let plain = |name: &Name| {
+            let name = std::str::from_utf8(name).ok()?;
+            let quoted = |c: char| c.is_control() || matches!(c, '"' | '\\');
+            (!name.contains(quoted)).then(|| name.to_owned())
+        };
+        let mut names = Self::default();
+        let mut line_ids = rustc_hash::FxHashMap::<&Change, u32>::default();
+        for commit in commits {
+            let line = match line_ids.entry(&commit.change) {
+                Entry::Occupied(line) => *line.get(),
+                Entry::Vacant(line) => {
+                    let text = match &commit.change {
+                        Change::Added(name) => format!("A\t{}", plain(name)?),
+                        Change::Modified(name) => format!("M\t{}", plain(name)?),
+                        Change::Deleted(name) => format!("D\t{}", plain(name)?),
+                        Change::Renamed { from, to } => {
+                            format!("R\t{}\t{}", plain(from)?, plain(to)?)
+                        }
+                    };
+                    names.lines.push(text.into());
+                    *line.insert((names.lines.len() - 1) as u32)
+                }
+            };
+            names.by_commit.entry(commit.id).or_insert(line);
+        }
+        Some(names)
     }
 
     pub(super) fn status_line(&self, commit: &str) -> Option<&str> {

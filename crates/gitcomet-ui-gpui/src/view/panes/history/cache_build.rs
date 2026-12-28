@@ -409,7 +409,7 @@ pub(super) fn build_history_decoration_cache(
 }
 
 /// Each column holds a branch name index and the graph row that supplied it.
-pub(super) type LaneLabels = SmallVec<[Option<(u16, u32)>; 8]>;
+pub(super) type LaneLabels = SmallVec<Option<(u16, u32)>, 8>;
 
 /// Carry branch names down the graph. The paged log supplies every outgoing
 /// column and the indexed log supplies just the ones that changed.

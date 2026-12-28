@@ -25,7 +25,7 @@ use smallvec::SmallVec;
 use std::sync::Arc;
 
 pub(crate) const SELECT_DIFF_INLINE_EFFECT_CAPACITY: usize = 3;
-pub(crate) type SelectDiffEffects = SmallVec<[Effect; SELECT_DIFF_INLINE_EFFECT_CAPACITY]>;
+pub(crate) type SelectDiffEffects = SmallVec<Effect, SELECT_DIFF_INLINE_EFFECT_CAPACITY>;
 
 fn clear_inline_submodule_diff_state(
     repo_state: &mut RepoState,

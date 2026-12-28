@@ -34,10 +34,14 @@ pub enum Work {
     HistoryIndexExtend,
     RepositoryReopen,
     DivergenceWalk,
+    /// A walk that found one file's commits, so that Git did not have to.
+    FileHistoryWalk,
+    /// A commit whose tree such a walk compares with its parent's.
+    FileHistoryCompare,
 }
 
 impl Work {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::IndexObjectRead,
         Self::RangeObjectRead,
         Self::GraphTransition,
@@ -62,6 +66,8 @@ impl Work {
         Self::HistoryIndexExtend,
         Self::RepositoryReopen,
         Self::DivergenceWalk,
+        Self::FileHistoryWalk,
+        Self::FileHistoryCompare,
     ];
 
     pub fn name(self) -> &'static str {
@@ -90,6 +96,8 @@ impl Work {
             Self::HistoryIndexExtend => "history_index_extend",
             Self::RepositoryReopen => "repository_reopen",
             Self::DivergenceWalk => "divergence_walk",
+            Self::FileHistoryWalk => "file_history_walk",
+            Self::FileHistoryCompare => "file_history_compare",
         }
     }
 }

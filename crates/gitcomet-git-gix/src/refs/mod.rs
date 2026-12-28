@@ -305,7 +305,7 @@ impl<'r> RefsView<'r> {
     }
 
     fn resolve_exact(&self, name: &[u8]) -> Result<Option<(gix::ObjectId, Option<gix::ObjectId>)>> {
-        let mut seen = smallvec::SmallVec::<[gix::refs::FullName; 5]>::new();
+        let mut seen = smallvec::SmallVec::<gix::refs::FullName, 5>::new();
         for _ in 0..5 {
             let current = seen.last().map_or(name, |target| target.as_bstr().as_ref());
             match self.find_exact(current)? {

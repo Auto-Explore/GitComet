@@ -1672,7 +1672,7 @@ fn detached_head_target_tracks_current_branch_log_head() {
                 commits: vec![
                     Commit {
                         id: CommitId("c1".into()),
-                        parent_ids: smallvec::smallvec![CommitId("c0".into())],
+                        parent_ids: smallvec::SmallVec::from([CommitId("c0".into())]),
                         summary: "s1".into(),
                         author: "a".into(),
                         time: SystemTime::UNIX_EPOCH,
@@ -1704,7 +1704,7 @@ fn filtered_current_branch_logs_do_not_backfill_detached_head_target() {
             LogScope::NoMerges,
             vec![Commit {
                 id: CommitId("visible-non-merge".into()),
-                parent_ids: smallvec::smallvec![CommitId("hidden-head".into())],
+                parent_ids: smallvec::SmallVec::from([CommitId("hidden-head".into())]),
                 summary: "visible".into(),
                 author: "a".into(),
                 time: SystemTime::UNIX_EPOCH,
@@ -1715,7 +1715,10 @@ fn filtered_current_branch_logs_do_not_backfill_detached_head_target() {
             LogScope::MergesOnly,
             vec![Commit {
                 id: CommitId("visible-merge".into()),
-                parent_ids: smallvec::smallvec![CommitId("p0".into()), CommitId("p1".into())],
+                parent_ids: smallvec::SmallVec::from([
+                    CommitId("p0".into()),
+                    CommitId("p1".into()),
+                ]),
                 summary: "merge".into(),
                 author: "a".into(),
                 time: SystemTime::UNIX_EPOCH,

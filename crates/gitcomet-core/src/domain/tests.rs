@@ -519,7 +519,7 @@ fn commit_struct_is_constructible() {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
     let commit = Commit {
         id: CommitId("1".into()),
-        parent_ids: smallvec::smallvec![CommitId("0".into())],
+        parent_ids: smallvec::SmallVec::from([CommitId("0".into())]),
         summary: "test".into(),
         author: "me".into(),
         time: now,

@@ -28,7 +28,7 @@ struct LaneState {
 ///
 /// Only a brand-new lane may claim a hole (see `alloc_col`). Trailing holes are
 /// truncated so `lanes.len()` still bounds the drawn width.
-type Lanes = SmallVec<[Option<LaneState>; 4]>;
+type Lanes = SmallVec<Option<LaneState>, 4>;
 
 #[inline]
 fn lane_at(lanes: &[Option<LaneState>], col: usize) -> Option<&LaneState> {
@@ -128,8 +128,8 @@ impl OracleGraphWalk {
         let main_target_ix = self.main_target_ix;
         let seeded_main_lane_pending = self.seeded_main_lane_pending;
         let reserved_lane_id = main_lane_id.filter(|_| self.main_lane_reserved);
-        let mut hits: SmallVec<[usize; 4]> = SmallVec::new();
-        let mut ended_colors: SmallVec<[LaneColorIx; 4]> = SmallVec::new();
+        let mut hits: SmallVec<usize, 4> = SmallVec::new();
+        let mut ended_colors: SmallVec<LaneColorIx, 4> = SmallVec::new();
         let pick_lane_color_ix =
             |start: usize, lanes: &[Option<LaneState>], avoid: &[LaneColorIx]| -> LaneColorIx {
                 for offset in 0..LANE_COLOR_PALETTE_SIZE {
@@ -291,7 +291,7 @@ impl OracleGraphWalk {
         };
 
         // Ending a lane leaves a hole rather than compacting the vector.
-        let end_lane = |lanes: &mut Lanes, ended: &mut SmallVec<[LaneColorIx; 4]>, col: usize| {
+        let end_lane = |lanes: &mut Lanes, ended: &mut SmallVec<LaneColorIx, 4>, col: usize| {
             if let Some(lane) = lanes.get_mut(col).and_then(Option::take) {
                 ended.push(lane.color_ix);
             }

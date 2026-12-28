@@ -337,7 +337,7 @@ fn schedule_ranges(history: &mut IndexedHistoryState, repo_id: RepoId) -> Vec<Ef
     let Some(index) = history.range_index.clone() else {
         return Vec::new();
     };
-    let next: smallvec::SmallVec<[_; 2]> = history
+    let next: smallvec::SmallVec<_, 2> = history
         .desired
         .blocks
         .iter()

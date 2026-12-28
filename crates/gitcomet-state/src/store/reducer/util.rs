@@ -16,7 +16,7 @@ use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, FileStatus, Signatur
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use gitcomet_core::services::{CommandOutput, UPSTREAM_CONFIG_WRITE_FAILED};
 use rustc_hash::FxHashSet;
-use smallvec::{Array, SmallVec};
+use smallvec::SmallVec;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -153,10 +153,7 @@ impl EffectAccumulator for Vec<Effect> {
     }
 }
 
-impl<A> EffectAccumulator for SmallVec<A>
-where
-    A: Array<Item = Effect>,
-{
+impl<const N: usize> EffectAccumulator for SmallVec<Effect, N> {
     fn push_effect(&mut self, effect: Effect) {
         self.push(effect);
     }

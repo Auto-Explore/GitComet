@@ -597,8 +597,8 @@ fn history_table_row(
     active_context_menu_invoker: Option<&SharedString>,
     row: crate::view::panes::history::annotations::RowAnnotation,
     // Other worktrees that have this commit checked out and no changes.
-    worktree_chips: SmallVec<[HistoryWorktreeChip; 1]>,
-    node_worktrees: SmallVec<[HistoryNodeWorktree; 1]>,
+    worktree_chips: SmallVec<HistoryWorktreeChip, 1>,
+    node_worktrees: SmallVec<HistoryNodeWorktree, 1>,
     comparison_mark: Option<SharedString>,
     cx: &mut gpui::Context<HistoryView>,
 ) -> Stateful<Div> {

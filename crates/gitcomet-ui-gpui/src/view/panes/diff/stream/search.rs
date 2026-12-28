@@ -169,7 +169,7 @@ impl DiffStreamView {
         self.pending_search_files().next()
     }
 
-    pub(super) fn search_window(&self) -> SmallVec<[usize; SEARCH_WINDOW]> {
+    pub(super) fn search_window(&self) -> SmallVec<usize, SEARCH_WINDOW> {
         let mut batch = SmallVec::new();
         let mut lines = 0u32;
         for ix in self.pending_search_files().take(SEARCH_WINDOW) {
