@@ -244,7 +244,7 @@ shlex = "2"
 # Already in the tree via gpui-ce; glyph advances for the vendored Mermaid
 # renderer's text measurement.
 skrifa = "0.50"
-smallvec = "1.16.7"
+smallvec = "2.0.0"
 smol = "2.0.2"
 stats_alloc = { version = "0.1.10", features = ["nightly"] }
 streaming-iterator = "0.1.9"
