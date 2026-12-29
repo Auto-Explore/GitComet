@@ -264,7 +264,11 @@ impl DiffRenderer {
         &self,
         visible_ix: usize,
     ) -> Option<usize> {
-        if self.is_collapsed_diff_projection_active() {
+        self.mapped_ix_in_projection(visible_ix, self.is_collapsed_diff_projection_active())
+    }
+
+    fn mapped_ix_in_projection(&self, visible_ix: usize, collapsed: bool) -> Option<usize> {
+        if collapsed {
             return self
                 .collapsed_visible_row(visible_ix)
                 .and_then(CollapsedDiffVisibleRow::row_ix);
@@ -358,6 +362,7 @@ impl DiffRenderer {
         } else {
             self.diff_wrap_text_width(self.diff_view, cx)
         };
+        let collapsed_projection_active = self.is_collapsed_diff_projection_active();
         let key = DiffWrapVisibleCacheKey {
             source_len,
             diff_view: self.diff_view,
@@ -367,8 +372,8 @@ impl DiffRenderer {
             } else {
                 0
             },
-            collapsed_projection_active: self.is_collapsed_diff_projection_active(),
-            projection_rev: if self.is_collapsed_diff_projection_active() {
+            collapsed_projection_active,
+            projection_rev: if collapsed_projection_active {
                 self.diff_visible_projection_rev
             } else {
                 0
@@ -594,7 +599,9 @@ impl DiffRenderer {
         }
         // Both full and collapsed projections map to file rows. A collapsed
         // hunk header has no mapped row and takes one visual line.
-        let Some(mapped_ix) = self.diff_source_mapped_ix_for_visible_ix(source_visible_ix) else {
+        let Some(mapped_ix) =
+            self.mapped_ix_in_projection(source_visible_ix, key.collapsed_projection_active)
+        else {
             return (diff_wrap_empty_byte_ranges(), diff_wrap_empty_byte_ranges());
         };
         if key.is_file_view || key.collapsed_projection_active {

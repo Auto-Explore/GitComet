@@ -1,4 +1,4 @@
-use super::VISIBLE_EOL;
+use super::{VISIBLE_EOL, hash_text_content};
 use crate::view::rows::{DiffWrapMetrics, FxLruCache, new_fx_lru_cache};
 use gpui::{Pixels, TextRun, TextSystem, WindowTextSystem, px};
 use rustc_hash::FxHasher;
@@ -11,11 +11,33 @@ use unicode_width::UnicodeWidthStr as _;
 
 const MAX_PROBES_PER_CACHE: usize = 256;
 const MAX_CACHED_WIDTHS: usize = 16_384;
+const MAX_CACHED_BREAKS: usize = 8_192;
+const MAX_CACHED_TEXT_BYTES: usize = 512;
 const ASCII_PITCH_SAMPLE: &str = "i .0i .0=>fi";
+
+#[derive(Hash, Eq, PartialEq)]
+struct BreakKey {
+    metrics: DiffWrapMetrics,
+    fixed_prefix: usize,
+    suffix_hash: u64,
+}
+
+struct CachedBreak {
+    suffix: Box<str>,
+    width: Pixels,
+    end: usize,
+    grapheme_ends: Box<[u16]>,
+}
 
 thread_local! {
     static MEASURED_WIDTHS: RefCell<FxLruCache<u64, Pixels>> =
         crate::bundled_fonts::layout_cache(new_fx_lru_cache(MAX_CACHED_WIDTHS), clear_widths);
+    static MEASURED_BREAKS: RefCell<FxLruCache<BreakKey, CachedBreak>> =
+        crate::bundled_fonts::layout_cache(new_fx_lru_cache(MAX_CACHED_BREAKS), clear_breaks);
+}
+
+fn clear_breaks() {
+    MEASURED_BREAKS.with_borrow_mut(FxLruCache::clear);
 }
 
 fn clear_widths() {
@@ -33,13 +55,12 @@ impl EditorShaper {
     fn row_width(&mut self, text: &str, metrics: DiffWrapMetrics, fixed_ascii: bool) -> Pixels {
         let text = text.trim_end_matches('\n');
         if fixed_ascii {
-            let ascii = printable_ascii_len(text);
-            if ascii == text.len() {
-                return metrics.column * ascii as f32;
+            let prefix = fixed_prefix_len(text);
+            let leading = metrics.column * prefix as f32;
+            if prefix == text.len() {
+                return leading;
             }
-            if let Some(space) = text[..ascii].rfind(' ') {
-                return metrics.column * space as f32 + self.width(&text[space..], metrics);
-            }
+            return leading + self.width(&text[prefix..], metrics);
         }
         self.width(text, metrics)
     }
@@ -116,6 +137,12 @@ impl DiffTextWrapper {
     #[cfg(test)]
     pub(in crate::view) fn clear_width_cache() {
         clear_widths();
+        clear_breaks();
+    }
+
+    #[cfg(test)]
+    pub(in crate::view) fn width_cache_misses() -> u64 {
+        MEASURED_WIDTHS.with_borrow(|cache| cache.metrics().misses)
     }
 
     #[cfg(test)]
@@ -134,6 +161,22 @@ impl DiffTextWrapper {
         &'a mut self,
         text: &'a str,
     ) -> impl Iterator<Item = Range<usize>> + 'a {
+        self.ranges_with(text, Self::cached_prefix)
+    }
+
+    #[cfg(test)]
+    pub(in crate::view) fn measured_ranges<'a>(
+        &'a mut self,
+        text: &'a str,
+    ) -> impl Iterator<Item = Range<usize>> + 'a {
+        self.ranges_with(text, Self::measured_prefix)
+    }
+
+    fn ranges_with<'a>(
+        &'a mut self,
+        text: &'a str,
+        prefix: impl Fn(&mut Self, &str) -> usize + 'a,
+    ) -> impl Iterator<Item = Range<usize>> + 'a {
         let fixed = self.fixed_ascii && printable_ascii_len(text) == text.len();
         let mut next = Some(0);
         std::iter::from_fn(move || {
@@ -144,7 +187,7 @@ impl DiffTextWrapper {
             } else if rest.is_empty() {
                 0
             } else {
-                self.measured_prefix(rest)
+                prefix(self, rest)
             };
             let end = start + len;
             next = (end < text.len()).then_some(end);
@@ -160,10 +203,61 @@ impl DiffTextWrapper {
         }
     }
 
+    fn cached_prefix(&mut self, text: &str) -> usize {
+        if text.len() > MAX_CACHED_TEXT_BYTES {
+            return self.measured_prefix(text);
+        }
+        let fixed_prefix = if self.fixed_ascii {
+            fixed_prefix_len(text)
+        } else {
+            0
+        };
+        if fixed_prefix == text.len() {
+            return self.measured_prefix(text);
+        }
+        let suffix = &text[fixed_prefix..];
+        let key = BreakKey {
+            metrics: self.metrics,
+            fixed_prefix,
+            suffix_hash: hash_text_content(suffix),
+        };
+        self.ends.clear();
+        if let Some(end) = MEASURED_BREAKS.with_borrow_mut(|cache| {
+            let entry = cache.get(&key)?;
+            if entry.suffix.as_ref() != suffix {
+                return None;
+            }
+            if entry.width == self.width {
+                return Some(entry.end);
+            }
+            self.ends
+                .extend(entry.grapheme_ends.iter().map(|&end| usize::from(end)));
+            None
+        }) {
+            return end;
+        }
+        let end = self.measure_from_boundaries(text);
+        if end > fixed_prefix {
+            let entry = CachedBreak {
+                suffix: suffix.into(),
+                width: self.width,
+                end,
+                grapheme_ends: self.ends.iter().map(|&end| end as u16).collect(),
+            };
+            MEASURED_BREAKS.with_borrow_mut(|cache| cache.put(key, entry));
+        }
+        end
+    }
+
     fn measured_prefix(&mut self, text: &str) -> usize {
         self.ends.clear();
-        let mut clusters = text.grapheme_indices(true);
-        let mut done = false;
+        self.measure_from_boundaries(text)
+    }
+
+    fn measure_from_boundaries(&mut self, text: &str) -> usize {
+        let start = self.ends.last().copied().unwrap_or(0);
+        let mut clusters = text[start..].grapheme_indices(true);
+        let mut done = start == text.len() || text[..start].ends_with('\n');
         let mut count = self.columns;
         let mut fit = 0;
         let mut over = usize::MAX;
@@ -171,7 +265,7 @@ impl DiffTextWrapper {
         loop {
             while self.ends.len() < count && !done {
                 let (offset, cluster) = clusters.next().unwrap();
-                let end = offset + cluster.len();
+                let end = start + offset + cluster.len();
                 self.ends.push(end);
                 done = end == text.len() || cluster.ends_with('\n');
             }
@@ -203,25 +297,41 @@ impl DiffTextWrapper {
             return self.ends[0];
         }
         let end = self.ends[fit - 1];
-        if !is_break(&text[end..self.ends[fit]]) && !text[end..].starts_with(VISIBLE_EOL) {
-            for i in (0..fit).rev() {
-                let boundary = self.ends[i];
-                let start = if i == 0 { 0 } else { self.ends[i - 1] };
-                if is_break(&text[start..boundary]) {
-                    if boundary == end || self.width_of(&text[..boundary]) <= self.width {
-                        return boundary;
-                    }
-                    break;
-                }
+        let boundary = self.word_boundary(text, fit);
+        if boundary != end && self.width_of(&text[..boundary]) <= self.width {
+            return boundary;
+        }
+        end
+    }
+
+    fn word_boundary(&self, text: &str, fit: usize) -> usize {
+        let end = self.ends[fit - 1];
+        if is_break(&text[end..self.ends[fit]]) || text[end..].starts_with(VISIBLE_EOL) {
+            return end;
+        }
+        for i in (0..fit).rev() {
+            let boundary = self.ends[i];
+            let start = if i == 0 { 0 } else { self.ends[i - 1] };
+            if is_break(&text[start..boundary]) {
+                return boundary;
             }
         }
         end
     }
 }
 
+fn fixed_prefix_len(text: &str) -> usize {
+    let ascii = printable_ascii_len(text);
+    if ascii == text.len() {
+        ascii
+    } else {
+        memchr::memrchr(b' ', &text.as_bytes()[..ascii]).unwrap_or(0)
+    }
+}
+
 fn printable_ascii_len(text: &str) -> usize {
     text.bytes()
-        .position(|b| !(b' '..=b'~').contains(&b))
+        .position(|b| b.wrapping_sub(b' ') > b'~' - b' ')
         .unwrap_or(text.len())
 }
 
@@ -253,8 +363,5 @@ fn fixed_ascii_prefix(bytes: &[u8], columns: usize) -> usize {
     if bytes[columns] == b' ' {
         return columns;
     }
-    bytes[..columns]
-        .iter()
-        .rposition(|b| *b == b' ')
-        .map_or(columns, |space| space + 1)
+    memchr::memrchr(b' ', &bytes[..columns]).map_or(columns, |space| space + 1)
 }

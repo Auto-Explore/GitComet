@@ -126,7 +126,13 @@ impl Results {
         }
     }
 
-    fn check(&mut self, pane: &DiffRenderer, lines: &[String], case: &str) {
+    fn check(
+        &mut self,
+        pane: &DiffRenderer,
+        lines: &[String],
+        case: &str,
+        wrapper: &mut rows::DiffTextWrapper,
+    ) {
         let region = match pane.diff_view {
             DiffViewMode::Inline => DiffTextRegion::Inline,
             DiffViewMode::Split => DiffTextRegion::SplitRight,
@@ -169,6 +175,16 @@ impl Results {
                 crate::view::tab_width::expand_tabs(pane.display_tab_width, raw).into_owned()
             };
             assert_eq!(actual, expected, "{case} line {source}");
+            let measured = wrapper
+                .measured_ranges(&expected)
+                .map(|range| range.end)
+                .collect::<Vec<_>>();
+            if breaks[source] != measured {
+                self.problem(|| format!(
+                    "{case} line {source}: painted {:?}, measured {measured:?} for {expected:?}",
+                    breaks[source]
+                ));
+            }
             let mut boundaries = expected
                 .grapheme_indices(true)
                 .map(|(i, _)| i)
@@ -297,7 +313,20 @@ fn exercise(cx: &mut gpui::TestAppContext, seed: u64, extended: bool) {
                 let case = format!(
                     "{family} {size}px {mode:?} width={width} reveal={reveal} ligatures={ligatures}"
                 );
-                cx.update(|_, app| result.check(renderer.read(app), &lines, &case));
+                cx.update(|window, app| {
+                    let mut run = window.text_style().to_run(0);
+                    run.font = fonts::current_ui_font(app);
+                    run.font.family = family.into();
+                    let pane = renderer.read(app);
+                    let key = pane.diff_wrap_visible_cache_key.unwrap();
+                    let mut wrapper = rows::DiffTextWrapper::new(
+                        key.metrics,
+                        key.text_width,
+                        app.text_system(),
+                        run,
+                    );
+                    result.check(pane, &lines, &case, &mut wrapper);
+                });
             }
         }
     }
@@ -368,6 +397,98 @@ fn diff_wrap_fuzz_ranges_preserve_graphemes_and_bytes(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
+fn diff_wrap_cached_breaks_match_fresh_layout_after_resize(cx: &mut gpui::TestAppContext) {
+    crate::kit::test_support::use_real_text_backend_with_startup_font(cx);
+    cx.update(|app| crate::bundled_fonts::register_after_first_frame(app).unwrap());
+    let mut rng = Generator(0x1291_8b03);
+    let generated = corpus(&mut rng, 2);
+    let long_line = "a文 かな كلمة ★🌳".repeat(22);
+    let sample = "界界界界";
+    let mut lines = vec![
+        "界界界界界界界界",
+        "fiか\u{3099}更新しましたلا。fiか\u{3099}「比較」مرحبا",
+        "مرحبا بالتغييرات مُرَاجَعَة، العربية と日本語 123",
+        "中英文混合，升级 `README.md` 标点。界界界界界界",
+        "  abcde👨‍👩‍👧‍👦★ e\u{301} ＡＢＣ かな、カタカナ",
+        "office official iff iiii www WWW ffi === ->",
+        "abcdefg\u{301}hi 🚀 abc\u{200b}def xyz    ↵",
+        "initial - 日本語 中文",
+        "a b c d - 日本語 中文",
+        &long_line,
+        "",
+    ];
+    lines.extend(
+        generated
+            .iter()
+            .filter(|s| !s.contains('\t'))
+            .map(String::as_str),
+    );
+    cx.add_empty_window().update(|window, app| {
+        for family in FAMILIES {
+            let (metrics, mut run) = rows::diff_text_wrap_metrics(window, *family, 14, 4);
+            run.len = sample.len();
+            let exact = f32::from(
+                window
+                    .text_system()
+                    .layout_line(sample, metrics.font_size, std::slice::from_ref(&run))
+                    .width,
+            );
+            let project = |width, fresh: bool| {
+                let mut wrapper =
+                    rows::DiffTextWrapper::new(metrics, width, app.text_system(), run.clone());
+                lines
+                    .iter()
+                    .map(|line| {
+                        if fresh {
+                            wrapper.measured_ranges(line).collect::<Vec<_>>()
+                        } else {
+                            wrapper.ranges(line).collect::<Vec<_>>()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            };
+            for width in [
+                191.0,
+                192.0,
+                185.5,
+                120.0,
+                125.0,
+                125.25,
+                300.0,
+                240.0,
+                235.0,
+                230.0,
+                225.0,
+                37.0,
+                exact - 0.01,
+                exact,
+                exact + 0.01,
+                exact,
+                5.0,
+                0.0,
+                1.0,
+                2000.0,
+            ] {
+                let reused = project(px(width), false);
+                let measured = project(px(width), true);
+                rows::DiffTextWrapper::clear_width_cache();
+                let fresh = project(px(width), false);
+                for (i, text) in lines.iter().enumerate() {
+                    assert_eq!(
+                        reused[i], fresh[i],
+                        "reused {family} at {width}px for {text}"
+                    );
+                    assert_eq!(
+                        measured[i], fresh[i],
+                        "measured {family} at {width}px for {text}"
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[gpui::test]
 #[ignore = "timing probe for diff reflow, select corpus with GITCOMET_WRAP_BENCH"]
 fn diff_wrap_reflow_benchmark(cx: &mut gpui::TestAppContext) {
     use std::time::Instant;
@@ -395,19 +516,31 @@ fn diff_wrap_reflow_benchmark(cx: &mut gpui::TestAppContext) {
             assert!(pane.diff_wrap_visible_rows.len() > lines.len());
             let mut cold = Vec::new();
             let mut resize = Vec::new();
+            let mut measurements = Vec::new();
             let width = pane.main_pane_content_width();
             for step in 0..5 {
                 rows::DiffTextWrapper::clear_width_cache();
                 pane.diff_wrap_visible_cache_key = None;
                 pane.measured_content_width = Some(width);
+                let before = rows::DiffTextWrapper::width_cache_misses();
                 let start = Instant::now();
                 pane.ensure_diff_wrap_visible_rows(window, cx);
                 cold.push(start.elapsed());
+                let after = rows::DiffTextWrapper::width_cache_misses();
                 pane.measured_content_width = Some(width + px(step as f32 + 1.0));
                 let start = Instant::now();
                 pane.ensure_diff_wrap_visible_rows(window, cx);
                 resize.push(start.elapsed());
+                measurements.push((
+                    after - before,
+                    rows::DiffTextWrapper::width_cache_misses() - after,
+                ));
             }
+            measurements.sort();
+            eprintln!(
+                "pane {width:?}, cold and resize shapes {:?}",
+                measurements[2]
+            );
             cold.sort();
             resize.sort();
             let start = Instant::now();
