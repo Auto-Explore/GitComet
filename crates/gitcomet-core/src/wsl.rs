@@ -128,24 +128,42 @@ pub fn to_linux_path(path: &str, distro: &str) -> Result<Option<String>, OtherDi
     Ok(windows_drive_to_mnt(path))
 }
 
-/// An argument for Git in `distro`: an absolute Windows path, or the value of
-/// `--option=<path>` and `key=<path>`, translated; `None` when it stays as it
-/// is. Only absolute paths change, never relative paths, refspecs or URLs.
-pub fn to_wsl_arg(arg: &str, distro: &str) -> Result<Option<String>, OtherDistroPath> {
+/// The options whose value is a file or folder on the computer. Others hold a
+/// path in the repository (`--path=`), a search term or a message.
+const HOST_PATH_OPTIONS: [&str; 6] = [
+    "--git-dir",
+    "--pathspec-from-file",
+    "--prefix",
+    "--separate-git-dir",
+    "--template",
+    "--work-tree",
+];
+
+/// An argument for Git in `distro`, which follows `previous` and comes before
+/// any `--`: an absolute Windows path, or the one in an option or a `-c`
+/// setting that holds one, translated; `None` when it stays as it is. Only
+/// absolute paths change, never relative paths, refspecs or URLs.
+pub fn to_wsl_arg(
+    previous: Option<&str>,
+    arg: &str,
+    distro: &str,
+) -> Result<Option<String>, OtherDistroPath> {
     if let Some(path) = to_linux_path(arg, distro)? {
         return Ok(Some(path));
     }
-    let Some((key, value)) = arg.split_once('=') else {
+    let Some((key, value)) = arg
+        .split_once('=')
+        .filter(|(key, _)| previous == Some("-c") || HOST_PATH_OPTIONS.contains(key))
+    else {
         return Ok(None);
     };
-    let key_like = !key.is_empty()
-        && key
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_'));
-    if !key_like {
-        return Ok(None);
-    }
-    Ok(to_linux_path(value, distro)?.map(|path| format!("{key}={path}")))
+    Ok(to_linux_path(value, distro)?.map(|mut path| {
+        // Git joins `--prefix` and a name as they are.
+        if value.ends_with(['/', '\\']) && !path.ends_with('/') {
+            path.push('/');
+        }
+        format!("{key}={path}")
+    }))
 }
 
 /// An environment value for Git in `distro`: an absolute Windows path, or one
@@ -458,6 +476,22 @@ pub fn git_args(cmd: &Command) -> std::process::CommandArgs<'_> {
     args
 }
 
+/// Whether the command takes files on the computer or repository addresses
+/// after `--`. Every other one takes names inside the repository there, and
+/// Linux allows a file called `C:/notes.txt` or `key=C:/notes.txt`.
+fn takes_host_paths_after_separator(cmd: &Command) -> bool {
+    let Some((subcommand, mut args)) = crate::process::git_subcommand(cmd, false) else {
+        return false;
+    };
+    match subcommand {
+        "am" | "apply" | "clone" | "fetch" | "init" | "ls-remote" | "pull" | "push" | "remote"
+        | "worktree" => true,
+        "diff" => args.any(|arg| arg == "--no-index"),
+        "submodule" => args.next().is_some_and(|arg| arg == "add"),
+        _ => false,
+    }
+}
+
 /// The Git program a command starts: the program inside the distribution
 /// for a routed command.
 pub fn git_program_of(cmd: &Command) -> &OsStr {
@@ -506,7 +540,8 @@ pub fn share_file_path(workdir: &Path, relative: &Path) -> Option<PathBuf> {
         .or_else(|| root.strip_prefix(r"\\"))?
         .trim_end_matches('\\');
     let mut full = format!(r"\\?\UNC\{root}");
-    for component in relative.to_str()?.split(['/', '\\']) {
+    // A literal backslash in a Git path names U+F05C on the share.
+    for component in relative.to_str()?.split('/') {
         match component {
             "" => continue,
             "." | ".." => return None,
@@ -522,7 +557,7 @@ pub fn share_file_path(workdir: &Path, relative: &Path) -> Option<PathBuf> {
 /// How the WSL share shows a character Windows forbids in a file name.
 fn share_char(ch: char) -> char {
     match ch {
-        ':' | '*' | '?' | '"' | '<' | '>' | '|' => {
+        '\u{1}'..='\u{1f}' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => {
             char::from_u32(0xF000 + u32::from(ch)).unwrap_or(ch)
         }
         other => other,
@@ -571,25 +606,30 @@ pub fn wsl_git_command(location: &WslLocation) -> Command {
     command
 }
 
-/// Readies a routed command for starting: a copy with every absolute path
-/// argument translated (skipping commit messages), then
-/// [`forward_environment`]. Other commands come back unchanged. Done in the
-/// one place commands start, so no caller can pass a Windows path to Git in a
-/// distribution; it runs before anything sets the command's standard streams,
-/// which a copy cannot carry over.
+/// Readies a routed command for starting: a copy with the absolute paths of
+/// files on the computer translated, but no commit message and no name inside
+/// the repository, then [`forward_environment`]. Other commands come back
+/// unchanged. Done in the one place commands start, so no caller can pass a
+/// Windows path to Git in a distribution; it runs before anything sets the
+/// command's standard streams, which a copy cannot carry over.
 pub fn prepare_routed_command(cmd: Command) -> Result<Command, OtherDistroPath> {
     let Some(distro) = routed_distro(&cmd) else {
         return Ok(cmd);
     };
     let mut routed = crate::process::background_command(cmd.get_program());
-    let mut message_next = false;
+    let host_paths_last = takes_host_paths_after_separator(&cmd);
+    let mut separated = false;
+    let mut previous = None;
     for (ix, arg) in cmd.get_args().enumerate() {
-        let translated = match arg.to_str() {
-            Some(text) if ix >= ROUTING_ARGS && !message_next => to_wsl_arg(text, &distro)?,
+        let text = arg.to_str().filter(|_| ix >= ROUTING_ARGS);
+        let is_message = !separated && matches!(previous, Some("-m" | "--message"));
+        let translated = match text {
+            Some(text) if separated && host_paths_last => to_linux_path(text, &distro)?,
+            Some(text) if !separated && !is_message => to_wsl_arg(previous, text, &distro)?,
             _ => None,
         };
-        message_next =
-            ix >= ROUTING_ARGS && !message_next && matches!(arg.to_str(), Some("-m" | "--message"));
+        separated |= !is_message && text == Some("--");
+        previous = text.filter(|_| !is_message);
         match translated {
             Some(text) => routed.arg(text),
             None => routed.arg(arg),

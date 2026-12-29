@@ -69,6 +69,16 @@ fn drive_paths_map_to_the_default_mount() {
 
 #[test]
 fn only_absolute_paths_are_translated_for_git() {
+    assert_eq!(
+        to_wsl_arg(
+            Some("-c"),
+            r"core.hooksPath=\\wsl.localhost\Ubuntu\hooks",
+            "Ubuntu"
+        )
+        .unwrap()
+        .as_deref(),
+        Some("core.hooksPath=/hooks")
+    );
     let cases = [
         (
             r"\\wsl.localhost\Ubuntu\home\me\repo",
@@ -80,10 +90,10 @@ fn only_absolute_paths_are_translated_for_git() {
             r"--pathspec-from-file=C:\Temp\paths",
             Some("--pathspec-from-file=/mnt/c/Temp/paths"),
         ),
-        (
-            r"core.hooksPath=\\wsl.localhost\Ubuntu\hooks",
-            Some("core.hooksPath=/hooks"),
-        ),
+        (r"--prefix=C:\Temp\old/", Some("--prefix=/mnt/c/Temp/old/")),
+        ("--path=C:/notes.txt", None),
+        ("--grep=C:/notes.txt", None),
+        ("key=C:/notes.txt", None),
         ("src/lib.rs", None),
         ("refs/heads/main:refs/heads/main", None),
         ("https://example.com/repo.git", None),
@@ -94,7 +104,7 @@ fn only_absolute_paths_are_translated_for_git() {
     ];
     for (arg, expected) in cases {
         assert_eq!(
-            to_wsl_arg(arg, "Ubuntu").unwrap().as_deref(),
+            to_wsl_arg(None, arg, "Ubuntu").unwrap().as_deref(),
             expected,
             "{arg}"
         );
@@ -103,10 +113,10 @@ fn only_absolute_paths_are_translated_for_git() {
 
 #[test]
 fn a_path_in_another_distribution_is_refused() {
-    let error = to_wsl_arg(r"\\wsl.localhost\Debian\home\x", "Ubuntu").unwrap_err();
+    let error = to_wsl_arg(None, r"\\wsl.localhost\Debian\home\x", "Ubuntu").unwrap_err();
     assert_eq!(error.expected, "Ubuntu");
     assert!(error.to_string().contains("another WSL distribution"));
-    assert!(to_wsl_arg(r"--git-dir=\\wsl$\Debian\x", "Ubuntu").is_err());
+    assert!(to_wsl_arg(None, r"--git-dir=\\wsl$\Debian\x", "Ubuntu").is_err());
 }
 
 #[test]
@@ -270,6 +280,56 @@ fn a_routed_command_translates_its_paths_and_forwards_its_variables() {
     assert_eq!(routed.get_current_dir(), Some(Path::new(r"C:\")));
 }
 
+/// `args` as Git in the distribution receives them, after `-C <repository>`.
+fn routed_args(args: &[&str]) -> Vec<String> {
+    let mut cmd = wsl_command("Ubuntu", "git");
+    cmd.args(["-C", r"C:\work\repo"]).args(args);
+    let routed = prepare_routed_command(cmd).unwrap();
+    let mut args = git_args(&routed).map(|arg| arg.to_str().unwrap().to_owned());
+    assert_eq!(args.next().as_deref(), Some("-C"));
+    assert_eq!(args.next().as_deref(), Some("/mnt/c/work/repo"));
+    args.collect()
+}
+
+/// `key=C:/doc.txt` and `key=/mnt/c/doc.txt` can be two files of one Linux
+/// repository.
+#[test]
+fn names_in_the_repository_reach_git_unchanged() {
+    let names = ["key=C:/doc.txt", "key=/mnt/c/doc.txt", "C:/doc.txt"];
+    for command in [
+        &["add", "-A", "--"][..],
+        &["-c", "core.quotePath=false", "blame", "--"],
+        &["diff", "--cached", "--"],
+        &["lfs", "track", "--"],
+        &["submodule", "update", "--"],
+    ] {
+        let args = [command, &names].concat();
+        assert_eq!(routed_args(&args), args);
+    }
+    // A message is no separator.
+    assert_eq!(
+        routed_args(&["stash", "push", "-m", "--", "-F", r"C:\Temp\x"]),
+        ["stash", "push", "-m", "--", "-F", "/mnt/c/Temp/x"]
+    );
+}
+
+#[test]
+fn files_on_the_computer_are_translated_after_the_separator_too() {
+    for command in [
+        &["am", "--3way", "--"][..],
+        &["-c", "a.b=c", "clone", "--"],
+        &["diff", "--no-index", "--", "/dev/null"],
+        &["remote", "add", "--", "origin"],
+        &["submodule", "add", "--"],
+        &["worktree", "add", "--"],
+    ] {
+        assert_eq!(
+            routed_args(&[command, &[r"D:\some file"]].concat()),
+            [command, &["/mnt/d/some file"]].concat()
+        );
+    }
+}
+
 #[test]
 fn code_reading_a_git_command_line_sees_past_the_wsl_prefix() {
     let location = parse_wsl_path(r"\\wsl.localhost\Ubuntu\home\me\repo").unwrap();
@@ -308,6 +368,20 @@ fn git_in_a_share_folder_runs_in_its_distribution() {
 fn windows_opens_linux_names_through_the_shares_substitute_characters() {
     let workdir = Path::new(r"\\wsl.localhost\Ubuntu\home\me\repo");
     let open = |relative: &str| share_file_path(workdir, Path::new(relative));
+    assert!(
+        open(r"foo\bar")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with("repo\\foo\u{F05C}bar")
+    );
+    assert!(
+        open("foo/bar")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with(r"repo\foo\bar")
+    );
     assert_eq!(
         open("docs/a:b?.txt"),
         Some(PathBuf::from(
@@ -315,8 +389,8 @@ fn windows_opens_linux_names_through_the_shares_substitute_characters() {
         ))
     );
     assert_eq!(
-        open(r#"x*"<>|.txt"#).unwrap().file_name().unwrap(),
-        "x\u{F02A}\u{F022}\u{F03C}\u{F03E}\u{F07C}.txt"
+        open(r#"x*"<>|.txt"#).unwrap().to_str().unwrap(),
+        "\\\\?\\UNC\\wsl.localhost\\Ubuntu\\home\\me\\repo\\x\u{F02A}\u{F022}\u{F03C}\u{F03E}\u{F07C}.txt"
     );
     // Verbatim, so Windows keeps a trailing dot or space.
     assert!(

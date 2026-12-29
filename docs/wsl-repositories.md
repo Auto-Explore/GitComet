@@ -46,8 +46,13 @@ naming the distribution.
 - Status runs in the distribution. History, diffs and blame still read the
   repository through the share, which is slower than inside the distribution
   but correct.
+- Windows treats a backslash in a Linux filename as a directory separator.
+  If two changed paths differ only in separator spelling, GitComet reports
+  the collision. Use Git inside WSL to resolve it. Paths containing literal
+  backslashes still have limited support outside the change list.
 - Paths are translated only when they are absolute. Relative paths, refspecs
-  and URLs are passed as they are. A path in another distribution is refused,
-  because Git in one distribution cannot open files from another.
+  and URLs are passed as they are, and so are names inside the repository,
+  which may look like a Windows path. A path in another distribution is
+  refused, because Git in one distribution cannot open files from another.
 
 Manual checks for this feature are in [WSL testing](wslg-testing.md).
