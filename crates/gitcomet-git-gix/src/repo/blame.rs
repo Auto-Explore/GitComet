@@ -532,10 +532,25 @@ impl IgnoreLists {
         lists
     }
 
-    /// Every file whose content decides which revisions are looked behind.
-    pub(super) fn files(&self) -> impl Iterator<Item = &Path> {
-        let configured = self.configured.iter().map(|list| list.path.as_path());
-        self.default.as_deref().into_iter().chain(configured)
+    /// Every file whose content decides which revisions are looked behind,
+    /// and whether it is Git's own list, which it reads only where the name
+    /// itself is a regular file and no link to one.
+    pub(super) fn files(&self) -> impl Iterator<Item = (&Path, bool)> {
+        let configured = self.configured.iter().map(|list| (&*list.path, false));
+        let default = self.default.as_deref().map(|path| (path, true));
+        default.into_iter().chain(configured)
+    }
+
+    /// Whether Git has a list to read. gix reads none, so its blame may name
+    /// the very revisions that a list tells Git to look behind.
+    fn any_exists(&self) -> bool {
+        let version = gitcomet_core::process::current_git_runtime().version();
+        let git_reads_default =
+            version.is_none_or(|version| version >= GitVersion::BLAME_DEFAULT_IGNORE_REVS);
+        self.files().any(|(path, default)| match default {
+            true => git_reads_default && is_regular_file_itself(path),
+            false => fs::metadata(path).is_ok(),
+        })
     }
 
     /// How Git gets its lists. It stops at one that is missing, and a
@@ -554,13 +569,15 @@ impl IgnoreLists {
         if version.is_none_or(|version| version < GitVersion::BLAME_DEFAULT_IGNORE_REVS) {
             return ListsForGit::Refused;
         }
-        // Git reads its own list only where it is a regular file.
-        let default = (self.default.as_deref())
-            .filter(|path| fs::symlink_metadata(path).is_ok_and(|file| file.is_file()));
+        let default = (self.default.as_deref()).filter(|path| is_regular_file_itself(path));
         let configured = self.configured.iter().map(|list| list.path.as_path());
         let present = configured.filter(|path| !is_missing(path));
         ListsForGit::Named(default.into_iter().chain(present).collect())
     }
+}
+
+fn is_regular_file_itself(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|file| file.is_file())
 }
 
 enum ListsForGit<'a> {
@@ -626,12 +643,14 @@ impl GixRepo {
         let by_git = || self.committed_blame_lines(&repo, path, suspect, options, &ignore_lists);
         let by_gix = || Self::committed_blame_lines_by_gix(&repo, path, suspect, options);
         let mut repeatable = true;
+        // gix reads no list, so it is asked only where Git has none either.
+        let gix_may_answer = !ignore_lists.any_exists();
         let lines = if matches!(ignore_lists.for_git(), ListsForGit::Refused) {
-            // This Git cannot be made to pass over the missing list. gix reads
-            // no list at all; where its lines are not the whole file, or it
-            // fails, Git's refusal is the answer.
-            match by_gix() {
-                Ok(Some(lines)) => lines,
+            // This Git cannot be made to pass over the missing list. Where
+            // gix's lines are not the whole file, or it fails, or another
+            // list exists, Git's refusal is the answer.
+            match gix_may_answer.then(by_gix) {
+                Some(Ok(Some(lines))) => lines,
                 _ => by_git()?,
             }
         } else {
@@ -641,7 +660,7 @@ impl GixRepo {
             // Git's blame can follow copied lines, but not a copied file. gix
             // can, so it is asked where that can change the answer.
             let copies = options.rewrites.is_some_and(|r| r.copies.is_some());
-            if copies && may_come_from_a_copy(&repo, &lines) {
+            if copies && gix_may_answer && may_come_from_a_copy(&repo, &lines) {
                 match by_gix() {
                     Ok(Some(by_gix)) if same_text(&by_gix, &lines) => lines = by_gix,
                     // gix lost or misplaced a line: every time, for these inputs.
@@ -1468,7 +1487,8 @@ mod tests {
         git_success(root, &["init", "-b", "main"]);
         let files = |repo: &gix::Repository| {
             let lists = IgnoreLists::read(repo, root);
-            lists.files().map(Path::to_path_buf).collect::<Vec<_>>()
+            let files = lists.files().map(|(path, _)| path.to_path_buf());
+            files.collect::<Vec<_>>()
         };
         let default = root.join(".git-blame-ignore-revs");
         assert_eq!(files(&open_gix(root)), std::slice::from_ref(&default));
@@ -1478,7 +1498,7 @@ mod tests {
         git_success(root, &[&add[..], &[":(optional)b"]].concat());
         let lists = IgnoreLists::read(&open_gix(root), root);
         assert_eq!(
-            lists.files().collect::<Vec<_>>(),
+            lists.files().map(|(path, _)| path).collect::<Vec<_>>(),
             [default, root.join("a"), root.join("b")]
         );
         // `a` is missing. Which Git runs decides what can be done about it.

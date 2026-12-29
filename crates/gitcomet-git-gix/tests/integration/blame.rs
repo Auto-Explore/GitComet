@@ -848,3 +848,44 @@ fn blame_fails_while_a_list_of_revisions_cannot_be_read() {
     let lines = opened.blame_file(Path::new("file"), None).unwrap();
     assert_eq!(lines[0].summary.as_ref(), "2");
 }
+
+/// gix reads no list of revisions, so where Git has one, gix is not asked for
+/// copies: it would name the revision that the list tells Git to look behind.
+/// The file is added beside another, which is what would ask gix.
+#[test]
+fn blame_looks_behind_listed_revisions_where_copies_are_to_be_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    let stream = [
+        import_commit(1, 1_600_000_000),
+        import_file("other", "x\n"),
+        import_commit(2, 1_600_000_001),
+        import_file("file", "fn a(){}\n"),
+        import_commit(3, 1_600_000_002),
+        import_file("file", "fn a() {}\n"),
+    ];
+    init_and_import(repo, &stream.concat());
+    run_git(repo, &["config", "diff.renames", "copies"]);
+    assert_eq!(blamed_subjects(repo, "file"), ["3"]);
+    std::fs::write(
+        repo.join("ignored"),
+        git_stdout(repo, &["rev-parse", "HEAD"]),
+    )
+    .unwrap();
+    run_git(repo, &["config", "blame.ignoreRevsFile", "ignored"]);
+    assert_eq!(blamed_subjects(repo, "file"), ["2"]);
+}
+
+/// Git passes over its own list where it is no regular file. Opening a pipe
+/// to see what it holds would wait for a writer that never comes.
+#[cfg(unix)]
+#[test]
+fn blame_does_not_open_a_list_that_is_a_pipe() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    import_three_rewrites(repo);
+    let pipe = repo.join(".git-blame-ignore-revs");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    assert_eq!(blamed_subjects(repo, "file"), ["3", "3"]);
+}

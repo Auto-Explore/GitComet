@@ -92,19 +92,28 @@ impl Key {
         }
         let mut lists = Vec::new();
         let mut remaining = IGNORE_LIST_BYTE_LIMIT;
-        for list in ignore_lists.files() {
-            let content = match std::fs::File::open(list) {
-                Ok(file) => {
+        for (list, default) in ignore_lists.files() {
+            // Asked of the name before it is opened: opening a pipe waits for
+            // its other end, with no timeout such as Git's.
+            let metadata = match default {
+                true => std::fs::symlink_metadata(list),
+                false => std::fs::metadata(list),
+            };
+            let content = match metadata {
+                Ok(metadata) if metadata.is_file() => {
                     let mut bytes = Vec::new();
+                    let file = std::fs::File::open(list).ok()?;
                     file.take(remaining + 1).read_to_end(&mut bytes).ok()?;
                     remaining = remaining.checked_sub(bytes.len() as u64)?;
                     let mut hasher = gix::hash::hasher(gix::hash::Kind::Sha256);
                     hasher.update(&bytes);
                     Some(hasher.try_finalize().ok()?)
                 }
+                // Git passes over its own list where it is no regular file.
+                Ok(_) if default => None,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                 // Git refuses a list it cannot read, and nothing is kept.
-                Err(_) => return None,
+                _ => return None,
             };
             lists.push((list.to_owned(), content));
         }
