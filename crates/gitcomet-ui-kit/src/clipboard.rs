@@ -159,7 +159,7 @@ fn write_platform_text(cx: &mut gpui::App, text: String, source: CopySource) -> 
         let backend = clipboard_backend();
         write_copy_diagnostic(source, text.len(), backend);
         if backend == ClipboardBackend::X11 {
-            return write_text_to_x11(&text);
+            return write_to_x11_bridge(cx, &text, None);
         }
     }
     #[cfg(not(target_os = "linux"))]
@@ -242,7 +242,8 @@ fn path_lines(paths: &[PathBuf]) -> String {
 
 thread_local! {
     /// The files last written through WSLg's X11 bridge, which carries only
-    /// their paths as text. They are still the clipboard's while that text is.
+    /// their paths as text; none when that was text of its own. They are still
+    /// the clipboard's while that text is.
     #[cfg(target_os = "linux")]
     static BRIDGED_FILES: std::cell::RefCell<Option<FilePayload>> = const { std::cell::RefCell::new(None) };
     /// Bumped whenever this process changes the file clipboard. Views key a
@@ -337,11 +338,8 @@ fn try_write_files_owned<T: 'static>(
 fn write_platform_files<T: 'static>(cx: &mut gpui::Context<T>, files: FilePayload) -> bool {
     #[cfg(target_os = "linux")]
     if clipboard_backend() == ClipboardBackend::X11 {
-        let written = write_text_to_x11(&files.text());
-        if written {
-            BRIDGED_FILES.with(|bridged| bridged.replace(Some(files)));
-        }
-        return written;
+        let text = files.text();
+        return write_to_x11_bridge(cx, &text, Some(files));
     }
     // GPUI only logs a clipboard that another application holds open.
     #[cfg(target_os = "windows")]
@@ -521,6 +519,10 @@ fn select_clipboard_backend(
 
 #[cfg(target_os = "linux")]
 fn clipboard_backend() -> ClipboardBackend {
+    #[cfg(test)]
+    if tests::ON_WSLG.get() {
+        return ClipboardBackend::X11;
+    }
     if !copy_diagnostics_enabled() {
         return ClipboardBackend::Gpui;
     }
@@ -586,8 +588,28 @@ fn env_value(name: &str) -> String {
         .unwrap_or_else(|| "<unset>".to_string())
 }
 
+/// `files` are the ones `text` stands for. A path copied as text reads the same
+/// as its cut file, so each write replaces what the last one left.
 #[cfg(target_os = "linux")]
-fn write_text_to_x11(text: &str) -> bool {
+fn write_to_x11_bridge(cx: &mut gpui::App, text: &str, files: Option<FilePayload>) -> bool {
+    let written = write_text_to_x11(cx, text);
+    if written {
+        BRIDGED_FILES.set(files);
+    }
+    written
+}
+
+#[cfg(target_os = "linux")]
+#[cfg_attr(not(test), allow(unused_variables))]
+fn write_text_to_x11(cx: &mut gpui::App, text: &str) -> bool {
+    // WSLg hands the text on to the clipboard that GPUI reads.
+    #[cfg(test)]
+    if tests::ON_WSLG.get() {
+        let item = ClipboardItem::new_string(text.to_owned());
+        cx.write_clipboard(ClipboardKind::Standard, item);
+        return true;
+    }
+
     thread_local! {
         static X11_CLIPBOARD: std::cell::RefCell<Option<x11_clipboard::Clipboard>> =
             const { std::cell::RefCell::new(None) };
@@ -634,11 +656,17 @@ mod tests {
         replace_clipboard_owner, select_clipboard_backend, write_files,
     };
     #[cfg(target_os = "linux")]
-    use super::{clipboard_backend, copy_diagnostics_enabled};
+    use super::{CopySource, clipboard_backend, copy_diagnostics_enabled, write_text};
     #[cfg(target_os = "linux")]
     use crate::ui_runtime::{UiRuntime, with_override};
     use gpui::AppContext as _;
     use std::path::{Path, PathBuf};
+
+    #[cfg(target_os = "linux")]
+    thread_local! {
+        /// Copies take WSLg's X11 bridge, without an X11 server behind it.
+        pub(super) static ON_WSLG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
 
     /// The switch is the runtime, not `cfg(test)`, which a dependent's tests
     /// never see: deterministic runs neither probe the desktop nor log.
@@ -715,6 +743,35 @@ mod tests {
             select_clipboard_backend(true, true, true),
             ClipboardBackend::X11
         );
+    }
+
+    /// The bridge carries a cut file and its copied path as the same text.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn a_path_copied_as_text_on_wslg_is_not_the_file_cut_before(cx: &mut gpui::TestAppContext) {
+        let paths = [PathBuf::from("/repo/notes.txt")];
+        ON_WSLG.set(true);
+        cx.new(|_| ()).update(cx, |_, cx| {
+            let intent = FileTransferOperation::Move;
+            write_files(cx, paths.to_vec(), intent);
+            let cut = read_files(cx).expect("the cut file");
+            assert_eq!((cut.paths.as_slice(), cut.intent), (&paths[..], intent));
+
+            write_text(cx, "/repo/notes.txt".into(), CopySource::ContextMenu);
+            assert_eq!(super::read_text(cx).as_deref(), Some("/repo/notes.txt"));
+            assert_eq!(read_files(cx), None);
+
+            // Nor is it once a paste has moved the file and cleared the cut.
+            write_files(cx, paths.to_vec(), intent);
+            let mut receipt = capture_paste(cx, &paths, intent, Path::to_path_buf)
+                .expect("the clipboard holds this file");
+            receipt.completed(&paths);
+            receipt.finish(cx);
+            let item = gpui::ClipboardItem::new_string("/repo/notes.txt".into());
+            cx.write_clipboard(gpui::ClipboardKind::Standard, item);
+            assert_eq!(read_files(cx), None);
+        });
+        ON_WSLG.set(false);
     }
 
     #[test]
