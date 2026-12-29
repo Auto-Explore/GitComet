@@ -49,7 +49,7 @@ impl HistoryCache {
 
     /// The handle of the last fresh open while a reopen would read the same
     /// config and attach `installed` again. Packed refs are reloaded here on
-    /// any change of their stamp: gix alone only notices a newer mtime.
+    /// any change of their stamp.
     pub(in crate::repo) fn current_handle(
         &self,
         installed: &Arc<SharedStore>,

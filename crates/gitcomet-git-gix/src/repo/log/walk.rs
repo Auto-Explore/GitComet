@@ -68,10 +68,8 @@ impl gix::objs::Find for CancellableLogWalkFind {
 
 /// Read and parse the shallow boundary once for a log request.
 ///
-/// The parsed ids are both the cache fingerprint and the traversal input. This
-/// deliberately bypasses gix's shared shallow snapshot, whose refresh decision
-/// is mtime-only and can therefore retain old contents after a timestamp
-/// collision.
+/// The parsed ids serve as both the cache fingerprint and the traversal input,
+/// even if two versions of the shallow file have the same metadata.
 pub(crate) fn shallow_snapshot(repo: &gix::Repository) -> Result<super::ShallowSnapshot> {
     let path = repo.shallow_file().map_err(|error| {
         Error::new(ErrorKind::Backend(format!(
@@ -165,7 +163,7 @@ pub(super) fn new_commit_time_walk(
         // walks the chain in order rather than by date, and asking for it
         // swaps the queue.
         .parents(parents)
-        .commit_graph(commit_graph),
+        .with_commit_graph(commit_graph),
     ))
 }
 
@@ -308,7 +306,7 @@ const FAR_APART_SHARE: u32 = 8;
 fn tips_lie_far_apart(graph: &gix::commitgraph::Graph, tips: &[gix::ObjectId]) -> bool {
     let generations = tips
         .iter()
-        .filter_map(|tip| Some(graph.commit_by_id(tip)?.generation()));
+        .filter_map(|tip| Some(graph.commit_by_id(tip)?.generation().get()));
     generations_lie_far_apart(generations)
 }
 

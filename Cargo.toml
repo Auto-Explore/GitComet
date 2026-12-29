@@ -171,15 +171,15 @@ filetime = "0.2.30"
 fnv = "1.0.7"
 fontdb = "0.24.0"
 futures = "0.3.34"
-gix = { version = "0.91.0", default-features = false, features = ["max-performance", "zlib-sirocco", "comfort", "basic", "status", "blame", "sha1", "sha256"] }
-gix-fs = "1.0.0"
+gix = { git = "https://github.com/GitoxideLabs/gitoxide.git", rev = "7e894a279fc49a6b084e521c6dc37698cc0f47fe", default-features = false, features = ["max-performance", "comfort", "basic", "status", "blame", "sha1", "sha256"] }
+gix-fs = { git = "https://github.com/GitoxideLabs/gitoxide.git", rev = "7e894a279fc49a6b084e521c6dc37698cc0f47fe", features = ["unstable"] }
 # Share the Git backend's histogram diff implementation with Difftastic.
-gix-imara-diff = { version = "0.3.4", default-features = false }
+gix-imara-diff = { git = "https://github.com/GitoxideLabs/gitoxide.git", rev = "7e894a279fc49a6b084e521c6dc37698cc0f47fe", default-features = false }
 # Already in the tree via gix; Git-compatible quoting for attribute patterns.
-gix-quote = "0.10.2"
+gix-quote = { git = "https://github.com/GitoxideLabs/gitoxide.git", rev = "7e894a279fc49a6b084e521c6dc37698cc0f47fe" }
 # Git's ref-name rules for branch names the UI is about to hand to git. Already
 # in the graph through gix, so this adds no new compilation.
-gix-validate = "0.13.2"
+gix-validate = { git = "https://github.com/GitoxideLabs/gitoxide.git", rev = "7e894a279fc49a6b084e521c6dc37698cc0f47fe" }
 hmac = "0.13.0"
 glob = "0.3.4"
 gpui = { package = "gpui-ce", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }

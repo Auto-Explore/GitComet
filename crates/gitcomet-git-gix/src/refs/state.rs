@@ -148,20 +148,6 @@ pub(crate) fn diff_tree_to_tree<'r>(
         return repo.diff_tree_to_tree(old, new, None).map_err(failure);
     }
     let index = index_or_load_from_head_or_empty(repo)?;
-    let attributes = repo
-        .attributes_only(
-            &index,
-            gix::worktree::stack::state::attributes::Source::IdMapping,
-        )
-        .map_err(failure)?
-        .detach();
-    let mut cache = gix::diff::resource_cache(
-        repo,
-        gix::diff::blob::pipeline::Mode::ToGit,
-        attributes,
-        Default::default(),
-    )
-    .map_err(failure)?;
     let (rewrites, configured) =
         gix::diff::new_rewrites(repo.config_snapshot().plumbing(), true).map_err(failure)?;
     let options = gix::diff::Options::default().with_rewrites(if configured {
@@ -175,7 +161,18 @@ pub(crate) fn diff_tree_to_tree<'r>(
     gix::diff::tree_with_rewrites(
         gix::objs::TreeRefIter::from_bytes(&old.data, repo.object_hash()),
         gix::objs::TreeRefIter::from_bytes(&new.data, repo.object_hash()),
-        &mut cache,
+        || {
+            let attributes = repo.attributes_only(
+                &index,
+                gix::worktree::stack::state::attributes::Source::IdMapping,
+            )?;
+            gix::diff::resource_cache(
+                repo,
+                gix::diff::blob::pipeline::Mode::ToGit,
+                attributes.detach(),
+                Default::default(),
+            )
+        },
         &mut Default::default(),
         &repo.objects,
         |change| -> gix::Result<_> {

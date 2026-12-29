@@ -416,10 +416,9 @@ fn merge_base_ids(
     a: gix::ObjectId,
     b: gix::ObjectId,
 ) -> Result<Option<gix::ObjectId>> {
-    let cache = repo
-        .commit_graph_if_enabled()
-        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix commit-graph: {e}"))))?;
-    let mut graph = repo.revision_graph(cache.as_ref());
+    let mut graph = repo
+        .revision_graph()
+        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix revision graph: {e}"))))?;
     gix::revision::plumbing::merge_base(a, &[b], &mut graph)
         .map(|bases| bases.map(|bases| *bases.first()))
         .map_err(|e| Error::new(ErrorKind::Backend(format!("gix merge-base: {e}"))))

@@ -7,12 +7,13 @@
 //! folded into its directory, so two directories scanned apart report what
 //! one scan of both does.
 
+use super::StatusEntryCollector;
+use gitcomet_core::services::CancellationToken;
 use gix::bstr::{BStr, BString, ByteSlice as _, ByteVec as _};
 use gix::dir::{EntryRef, entry, walk};
 use gix::status::plumbing::{index_as_worktree, index_as_worktree_with_renames as combined};
 use gix::worktree::stack::State;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 
 /// Tracked files below a directory for it to be scanned from a root of its
@@ -24,20 +25,20 @@ type Found = Vec<(gix::dir::Entry, Option<entry::Status>)>;
 
 /// What gix's `index_as_worktree_with_renames` reports without rename
 /// tracking or sorting, in no particular order.
-pub(super) fn index_as_worktree_with_untracked<'index, U, Find>(
-    index: &'index gix::index::State,
+pub(super) fn index_as_worktree_with_untracked<Find, S>(
+    index: &gix::index::State,
     worktree: &Path,
-    collector: &mut impl combined::VisitEntry<'index, ContentChange = (), SubmoduleStatus = U>,
-    submodule: impl index_as_worktree::traits::SubmoduleStatus<Output = U> + Send + Clone,
+    collector: &mut StatusEntryCollector<'_>,
+    submodule: S,
     objects: Find,
-    progress: &mut dyn gix::Progress,
     mut ctx: combined::Context<'_>,
+    cancellation: &CancellationToken,
     tracked: index_as_worktree::Options,
     untracked: walk::Options<'_>,
 ) -> gix::Result<combined::Outcome>
 where
-    U: Send + Clone,
     Find: gix::objs::Find + gix::objs::FindHeader + Send + Clone,
+    S: index_as_worktree::traits::SubmoduleStatus<Output = gix::submodule::Status> + Send + Clone,
 {
     // Only the scan needs ignores; content filters and pathspecs need
     // attributes. This is how gix splits the one stack it is given.
@@ -62,10 +63,6 @@ where
         .patterns()
         .any(|pattern| !pattern.attributes.is_empty())
         .then(|| attributes.clone());
-    let entries = &index.entries()[index
-        .prefixed_entries_range(ctx.pathspec.common_prefix())
-        .unwrap_or(0..index.entries().len())];
-
     let (scanners, shared_directory_files) = sharing(index, untracked);
     let roots = Roots::new();
     let scanner = Scanner {
@@ -74,7 +71,7 @@ where
         index,
         worktree,
         dirwalk: ctx.dirwalk,
-        should_interrupt: ctx.should_interrupt,
+        cancellation,
         options: untracked,
     };
     std::thread::scope(|scope| {
@@ -98,17 +95,17 @@ where
         let tracked = index_as_worktree(
             index,
             worktree,
-            &mut Tracked { collector, entries },
+            collector,
             index_as_worktree::traits::FastEq,
             submodule,
             objects.clone(),
-            progress,
+            &mut super::cancellation::progress(),
             index_as_worktree::Context {
                 pathspec: ctx.pathspec,
                 stack: attributes,
                 filter: ctx.resource_cache.filter.worktree_filter,
-                should_interrupt: ctx.should_interrupt,
             },
+            || cancellation.is_cancelled(),
             tracked,
         );
         if tracked.is_err() {
@@ -127,7 +124,7 @@ where
                     walked.returned_entries += outcome.returned_entries;
                     walked.seen_entries += outcome.seen_entries;
                     for (entry, collapsed_directory_status) in found {
-                        collector.visit_entry(combined::Entry::DirectoryContents {
+                        collector.collect(combined::Entry::DirectoryContents {
                             entry,
                             collapsed_directory_status,
                         });
@@ -180,29 +177,27 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-/// Passes gix's tracked-file changes on as it would itself.
-struct Tracked<'a, 'index, C> {
-    collector: &'a mut C,
-    entries: &'index [gix::index::Entry],
-}
-
-impl<'index, U, C> index_as_worktree::VisitEntry<'index> for Tracked<'_, 'index, C>
-where
-    C: combined::VisitEntry<'index, ContentChange = (), SubmoduleStatus = U>,
-{
+impl<'index> index_as_worktree::VisitEntry<'index> for StatusEntryCollector<'_> {
     type ContentChange = ();
-    type SubmoduleStatus = U;
+    type SubmoduleStatus = gix::submodule::Status;
+
+    fn visit_entry_error(
+        &mut self,
+        error: gix::Exn<gix::status::plumbing::EntryError>,
+    ) -> gix::Result<()> {
+        Err(error.into())
+    }
 
     fn visit_entry(
         &mut self,
-        _entries: &'index [gix::index::Entry],
+        entries: &'index [gix::index::Entry],
         entry: &'index gix::index::Entry,
         entry_index: usize,
         rela_path: &'index BStr,
-        status: index_as_worktree::EntryStatus<(), U>,
+        status: index_as_worktree::EntryStatus<(), Self::SubmoduleStatus>,
     ) {
-        self.collector.visit_entry(combined::Entry::Modification {
-            entries: self.entries,
+        self.collect(combined::Entry::Modification {
+            entries,
             entry,
             entry_index,
             rela_path,
@@ -306,7 +301,7 @@ struct Scanner<'a> {
     index: &'a gix::index::State,
     worktree: &'a Path,
     dirwalk: combined::DirwalkContext<'a>,
-    should_interrupt: &'a AtomicBool,
+    cancellation: &'a CancellationToken,
     options: walk::Options<'a>,
 }
 
@@ -332,25 +327,19 @@ impl Scanner<'_> {
             let walked_root = gix::dir::walk(
                 self.worktree,
                 walk::Context {
-                    should_interrupt: Some(self.should_interrupt),
                     git_dir_realpath: self.dirwalk.git_dir_realpath,
                     current_dir: self.dirwalk.current_dir,
                     index: self.index,
-                    ignore_case_index_lookup: self.dirwalk.ignore_case_index_lookup,
+                    ignore_case_index_lookup: self
+                        .dirwalk
+                        .ignore_case_index_lookup
+                        .map(|(lookup, _)| lookup),
                     pathspec: &mut *pathspec,
-                    pathspec_attributes: &mut |relative_path, case, is_dir, out| {
+                    pathspec_attributes: &mut |relative_path, _, is_dir, out| {
                         let stack = pathspec_attributes
                             .as_deref_mut()
                             .expect("can only be called if attributes are used in patterns");
-                        let mode = if is_dir {
-                            gix::index::entry::Mode::DIR
-                        } else {
-                            gix::index::entry::Mode::FILE
-                        };
-                        stack
-                            .set_case(case)
-                            .at_entry(relative_path, Some(mode), objects)
-                            .is_ok_and(|platform| platform.matching_attributes(out))
+                        stack.collect_attributes(relative_path, is_dir, objects, out)
                     },
                     excludes: excludes.as_deref_mut(),
                     objects,
@@ -435,6 +424,10 @@ impl Delegate<'_> {
 }
 
 impl walk::Delegate for Delegate<'_> {
+    fn should_interrupt(&self) -> bool {
+        self.scanner.cancellation.is_cancelled()
+    }
+
     fn emit(
         &mut self,
         entry: EntryRef<'_>,
@@ -445,25 +438,11 @@ impl walk::Delegate for Delegate<'_> {
             self.found
                 .push((entry.to_owned(), collapsed_directory_status));
         }
-        if self.scanner.should_interrupt.load(Ordering::Relaxed) {
-            std::ops::ControlFlow::Break(())
-        } else {
-            std::ops::ControlFlow::Continue(())
-        }
+        walk::Action::Continue(())
     }
 
-    fn can_recurse(
-        &mut self,
-        entry: EntryRef<'_>,
-        for_deletion: Option<walk::ForDeletionMode>,
-        worktree_root_is_repository: bool,
-    ) -> bool {
-        entry.status.can_recurse(
-            entry.disk_kind,
-            entry.pathspec_match,
-            for_deletion,
-            worktree_root_is_repository,
-        ) && !self.shares(&entry)
+    fn can_recurse(&mut self, entry: EntryRef<'_>, default: bool) -> bool {
+        default && !self.shares(&entry)
     }
 }
 

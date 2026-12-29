@@ -28,8 +28,6 @@ mod cancellation_tests;
 #[path = "status/refresh_tests.rs"]
 mod refresh_tests;
 
-use cancellation::StatusCancellation;
-
 pub(super) fn overlapping_index_path<'a>(
     requested: &FxHashSet<&Path>,
     kept: &'a FxHashSet<PathBuf>,
@@ -509,12 +507,11 @@ pub(super) fn tree_id_for_commit(
 fn whole_repository_pathspec(repo: &gix::Repository) -> Result<gix::Pathspec<'_>> {
     gix::Pathspec::new(
         repo,
-        false,
         std::iter::empty::<gix::bstr::BString>(),
-        false,
         || -> gix::Result<gix::worktree::Stack> {
             unreachable!("empty patterns never require pathspec attributes")
         },
+        gix::pathspec::Options::default(),
     )
     .map_err(|e| Error::new(ErrorKind::Backend(format!("gix pathspec: {e}"))))
 }
@@ -724,7 +721,7 @@ fn read_index_trailing_hash(
 }
 
 /// A single snapshot for every lane of a status refresh. Only the matching
-/// trailer permits reuse of gix's mtime-based shared index. In particular,
+/// trailer permits reuse of gix's shared index. In particular,
 /// two null checksums are never evidence that two versions are the same.
 struct StatusIndex {
     index: gix::worktree::Index,
@@ -1099,7 +1096,10 @@ where
     drop(timing);
     #[cfg(feature = "benchmarks")]
     let timing = crate::status_trace::StageTimer::new("case-insensitive-index");
-    let accelerate_lookup = fs_caps.ignore_case.then(|| index.prepare_icase_backing());
+    let lookup_mode = gix::index::accelerate::Mode::Lazy;
+    let accelerate_lookup = fs_caps
+        .ignore_case
+        .then(|| index.prepare_icase_backing(lookup_mode));
     #[cfg(feature = "benchmarks")]
     drop(timing);
     #[cfg(feature = "benchmarks")]
@@ -1120,13 +1120,8 @@ where
     })?;
     #[cfg(feature = "benchmarks")]
     drop(timing);
-    #[cfg(feature = "benchmarks")]
-    let timing = crate::status_trace::StageTimer::new("cancellation-watcher");
+    cancellation.check_cancelled()?;
     let mut collector = StatusEntryCollector::new(unstaged);
-    let interrupt = StatusCancellation::new(cancellation)?;
-    let mut progress = cancellation::progress(&interrupt.interrupt);
-    #[cfg(feature = "benchmarks")]
-    drop(timing);
     #[cfg(feature = "benchmarks")]
     let timing = crate::status_trace::StageTimer::new("worker-policy");
     let thread_limit = worker_limit::for_index(repo, index, cancellation)?;
@@ -1143,17 +1138,18 @@ where
             .clone()
             .into_arc()
             .expect("arc conversion always works"),
-        &mut progress,
         gix::status::plumbing::index_as_worktree_with_renames::Context {
             pathspec,
             resource_cache,
-            should_interrupt: &interrupt.interrupt,
             dirwalk: gix::status::plumbing::index_as_worktree_with_renames::DirwalkContext {
                 git_dir_realpath: git_dir_realpath.as_path(),
                 current_dir: repo.current_dir(),
-                ignore_case_index_lookup: accelerate_lookup.as_ref(),
+                ignore_case_index_lookup: accelerate_lookup
+                    .as_ref()
+                    .map(|lookup| (lookup, lookup_mode)),
             },
         },
+        cancellation,
         gix::status::plumbing::index_as_worktree::Options {
             fs: fs_caps,
             thread_limit,
@@ -1212,20 +1208,13 @@ impl<'a> StatusEntryCollector<'a> {
             })
         }
     }
-}
 
-impl<'a, 'index> gix::status::plumbing::index_as_worktree_with_renames::VisitEntry<'index>
-    for StatusEntryCollector<'a>
-{
-    type ContentChange = ();
-    type SubmoduleStatus = gix::submodule::Status;
-
-    fn visit_entry(
+    fn collect(
         &mut self,
         entry: gix::status::plumbing::index_as_worktree_with_renames::Entry<
-            'index,
-            Self::ContentChange,
-            Self::SubmoduleStatus,
+            '_,
+            (),
+            gix::submodule::Status,
         >,
     ) {
         if self.error.is_some() {

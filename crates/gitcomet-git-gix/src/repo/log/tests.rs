@@ -2289,6 +2289,22 @@ fn resolve_commit_reports_an_unknown_reference() {
     );
 }
 
+#[test]
+fn open_store_sees_new_packs_immediately_after_an_object_miss() {
+    let tmp = tempfile::tempdir().unwrap();
+    let workdir = tmp.path();
+    init_test_repo(workdir);
+    commit_file(workdir, "a.txt", "one\n", "first");
+    let repo = open_repo(workdir);
+    let git = repo.repo();
+    let head = git.head_id().unwrap().detach();
+    assert!(!git.has_object(git.object_hash().null()).unwrap());
+
+    // The commit is now only in a pack that the previous lookup couldn't see.
+    git_success(workdir, &["repack", "-a", "-d", "-q"]);
+    repo.repo().find_commit(head).expect("newly packed HEAD");
+}
+
 /// Repo whose store has pack A's index loaded but its data unmapped, while a
 /// repack replaced A and a directory now sits at A's `.pack` path: mapping it
 /// fails with an error other than NotFound (ENODEV here, access denied on
@@ -2309,7 +2325,7 @@ fn repo_with_unmappable_loaded_pack(workdir: &Path) -> (GixRepo, String) {
     let repo = open_repo(workdir);
     let first_id = gix::ObjectId::from_hex(first.as_bytes()).expect("first id");
     assert!(
-        repo.repo().has_object(first_id),
+        repo.repo().has_object(first_id).unwrap(),
         "loads only pack A's index"
     );
 
@@ -2376,7 +2392,7 @@ fn indexed_ranges_survive_automatic_and_later_pack_access_retries() {
             .unwrap();
         let id = gix::ObjectId::from_bytes_or_panic(index.id_bytes(0).unwrap());
         assert!(
-            repo.range_reader_repo().unwrap().has_object(id),
+            repo.range_reader_repo().unwrap().has_object(id).unwrap(),
             "load the range reader's pack index without mapping its data"
         );
         let pack = fs::read_dir(workdir.join(".git/objects/pack"))

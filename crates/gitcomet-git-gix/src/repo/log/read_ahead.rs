@@ -341,12 +341,11 @@ fn commit_run(
         return None;
     }
     let samples = SAMPLES.min(count);
-    let mut sampled: Vec<(u64, u32)> = (0..samples)
-        .map(|sample| {
-            let entry = (sample * count / samples) as u32;
-            (index.pack_offset_at_index(entry), entry)
-        })
-        .collect();
+    let mut sampled = Vec::with_capacity(samples);
+    for sample in 0..samples {
+        let entry = (sample * count / samples) as u32;
+        sampled.push((index.pack_offset_at_index(entry).ok()?, entry));
+    }
     sampled.sort_unstable();
     let mut end = u64::MAX;
     let (mut commits, mut strays, mut others) = (0, 0, 0);
@@ -376,7 +375,12 @@ fn commit_run(
     let take = |entries: std::ops::Range<usize>| -> Vec<u8> {
         entries
             .map(|entry| entry as u32)
-            .filter(|&entry| index.pack_offset_at_index(entry) < end)
+            // Leave unreadable entries to the normal object lookup.
+            .filter(|&entry| {
+                index
+                    .pack_offset_at_index(entry)
+                    .is_ok_and(|offset| offset < end)
+            })
             .flat_map(|entry| index.oid_at_index(entry).as_bytes())
             .copied()
             .collect()

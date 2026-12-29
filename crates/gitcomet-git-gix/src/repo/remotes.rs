@@ -1172,7 +1172,10 @@ impl GixRepo {
             };
             // Existence only: decoding every tip would inflate one object per
             // remote-tracking ref, and this list is rebuilt after every fetch.
-            if !repo.has_object(target) {
+            if !repo.has_object(target).map_err(|e| {
+                Error::new(ErrorKind::Backend(format!("gix has_object {target}: {e}")))
+                    .with_source(e)
+            })? {
                 continue;
             }
             tracking_refs.push((reference.name().to_owned(), target));

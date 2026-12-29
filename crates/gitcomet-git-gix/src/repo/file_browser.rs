@@ -4,7 +4,6 @@ use gitcomet_core::services::Result;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use super::GixRepo;
 
@@ -61,7 +60,6 @@ impl GixRepo {
         repo.dirwalk(
             &index,
             Vec::<gix::bstr::BString>::new(),
-            &AtomicBool::default(),
             options,
             &mut listing,
         )
@@ -95,9 +93,6 @@ impl GixRepo {
     }
 }
 
-/// `can_recurse` is deliberately left at its default: it already declines to
-/// descend into ignored directories and into nested repositories, which is the
-/// pruning this listing depends on.
 #[derive(Default)]
 struct WorktreeListing {
     root: WorktreeDir,
@@ -105,6 +100,15 @@ struct WorktreeListing {
 }
 
 impl gix::dir::walk::Delegate for WorktreeListing {
+    fn should_interrupt(&self) -> bool {
+        false
+    }
+
+    fn can_recurse(&mut self, _entry: gix::dir::EntryRef<'_>, default: bool) -> bool {
+        // Keep ignored directories and nested repositories opaque.
+        default
+    }
+
     fn emit(
         &mut self,
         entry: gix::dir::EntryRef<'_>,

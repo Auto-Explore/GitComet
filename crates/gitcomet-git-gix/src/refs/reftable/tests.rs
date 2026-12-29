@@ -637,13 +637,10 @@ fn storage_detection_uses_only_top_level_repository_configuration() {
         .unwrap()
         .replace("refstorage = reftable", "refstorage = future");
     std::fs::write(config, contents).unwrap();
-    let repo = crate::open::open_worktree_repo(dir.path()).unwrap();
-    assert!(
-        super::super::backend(&repo)
-            .unwrap_err()
-            .to_string()
-            .contains("future")
-    );
+    // gix validates the top-level storage extension before returning a handle.
+    let error = crate::open::open_worktree_repo(dir.path()).unwrap_err();
+    assert!(error.is_unsupported(), "{error:#}");
+    assert!(format!("{error:#}").contains("future"), "{error:#}");
 }
 
 #[cfg(unix)]

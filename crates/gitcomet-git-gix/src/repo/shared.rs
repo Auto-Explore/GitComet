@@ -96,6 +96,49 @@ impl WorktreeIdentity {
 /// Unreadable inputs compare equal only within the same repository owner.
 type StoreInput<T> = std::result::Result<T, (u64, String)>;
 
+/// gix skips missing directories when resolving alternates. Keep those inputs
+/// private to this owner until every worktree can identify the same stores.
+fn alternate_identities(objects: &Path, private_scope: u64) -> gix::Result<Vec<Identity>> {
+    fn declared(dir: &Path) -> gix::Result<Vec<PathBuf>> {
+        match std::fs::read(dir.join("info/alternates")) {
+            Ok(data) => gix::odb::alternate::parse(&data),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(gix::Error::from_error(error)),
+        }
+    }
+
+    let direct = declared(objects)?;
+    if direct.is_empty() {
+        return Ok(Vec::new());
+    }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let paths = gix::odb::alternate::resolve(objects.to_owned(), &cwd)?;
+    let mut identities = Vec::new();
+    let mut record_missing = |dir: &Path, entries: Vec<PathBuf>| {
+        for entry in entries {
+            let base = if entry.has_root() { &cwd } else { dir };
+            let path = base.join(entry);
+            if !path.is_dir() {
+                identities.push(Identity {
+                    path,
+                    file: None,
+                    nonce: private_scope,
+                });
+            }
+        }
+    };
+    record_missing(objects, direct);
+    for path in &paths {
+        record_missing(path, declared(path)?);
+    }
+    identities.extend(
+        paths
+            .iter()
+            .map(|path| Identity::read_with_fallback(path, private_scope)),
+    );
+    Ok(identities)
+}
+
 #[derive(Debug, Eq, PartialEq)]
 struct StoreKey {
     objects: Identity,
@@ -104,6 +147,7 @@ struct StoreKey {
     replacements: Vec<(gix::ObjectId, gix::ObjectId)>,
     replacement_refs: StoreInput<Vec<(Vec<u8>, String)>>,
     multi_pack: bool,
+    decode_limits: gix::odb::pack::data::DecodeLimits,
     // Capture effective values from the freshly resolved, worktree-local config.
     // Compression/caches are handle options, but requiring equality here also
     // avoids changing the defaults of newly opened loose stores.
@@ -114,17 +158,8 @@ struct StoreKey {
 impl StoreKey {
     fn read(repo: &gix::Repository, private_scope: u64) -> Self {
         let store = repo.objects.store_ref();
-        let alternates = gix::odb::alternate::resolve(
-            store.path().to_path_buf(),
-            &std::env::current_dir().unwrap_or_default(),
-        );
-        let alternates = alternates
-            .map(|paths| {
-                paths
-                    .iter()
-                    .map(|path| Identity::read_with_fallback(path, private_scope))
-                    .collect()
-            })
+        let objects = Identity::read_with_fallback(store.path(), private_scope);
+        let alternates = alternate_identities(&objects.path, private_scope)
             .map_err(|error| (private_scope, format!("{error:?}")));
         let config = repo.config_snapshot();
         // Include the namespace even when this gix configuration/ref backend
@@ -148,17 +183,20 @@ impl StoreKey {
         })()
         .map_err(|error| (private_scope, error.to_string()));
         Self {
-            objects: Identity::read_with_fallback(store.path(), private_scope),
+            objects,
             alternates,
             hash: repo.object_hash(),
             replacements: store.replacements().collect(),
             replacement_refs,
             multi_pack: store.use_multi_pack_index(),
+            decode_limits: store.decode_limits(),
             options: [
-                "gitoxide.objects.allocLimit",
-                "gitoxide.objects.allocLimitIfReducedTrust",
+                "gitoxide.objects.refreshAfter",
                 "core.looseCompression",
                 "core.compression",
+                "core.sharedRepository",
+                "core.fsync",
+                "core.fsyncMethod",
                 "gitoxide.objects.cacheLimit",
                 "core.deltaBaseCacheLimit",
                 "gitoxide.core.deltaBaseCacheLimit",
@@ -672,6 +710,25 @@ mod tests {
     }
 
     #[test]
+    fn missing_nested_alternates_are_private_until_resolved_from_their_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let objects = dir.path();
+        std::fs::create_dir_all(objects.join("info")).unwrap();
+        std::fs::create_dir_all(objects.join("other/info")).unwrap();
+        std::fs::write(objects.join("info/alternates"), "other\n").unwrap();
+        std::fs::write(objects.join("other/info/alternates"), "nested\n").unwrap();
+
+        let read = |scope| alternate_identities(objects, scope).unwrap();
+        let before = read(1);
+        assert_eq!(before, read(1));
+        assert_ne!(before, read(2));
+
+        std::fs::create_dir(objects.join("other/nested")).unwrap();
+        assert_ne!(before, read(1));
+        assert_eq!(read(1), read(2));
+    }
+
+    #[test]
     fn alternate_resolution_errors_are_stable_and_private() {
         let dir = tempfile::tempdir().unwrap();
         let repo = gix::init(dir.path()).unwrap();
@@ -716,13 +773,8 @@ mod tests {
     fn requesters_cancel_independently_before_the_shared_build_queue() {
         for cancel_all in [false, true] {
             let dir = tempfile::tempdir().unwrap();
-            let repo = Arc::new(
-                GixRepo::new(
-                    dir.path().into(),
-                    gix::init(dir.path()).unwrap().into_sync(),
-                )
-                .unwrap(),
-            );
+            crate::test_support::init_test_repo(dir.path());
+            let repo = Arc::new(crate::test_support::open_repo(dir.path()));
             let shared = repo.shared_store();
             let tokens: Vec<_> = (0..4).map(|_| CancellationToken::new()).collect();
             std::thread::scope(|scope| {

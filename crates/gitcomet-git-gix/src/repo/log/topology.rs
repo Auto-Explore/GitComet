@@ -344,6 +344,7 @@ impl Iterator for TopologyWalk {
                 .map(|&parent| topology.id(parent as usize))
                 .collect(),
             generation: None,
+            ancestry_generation: None,
             commit_time: Some(topology.times[row]),
         })
     }

@@ -488,7 +488,8 @@ impl GixRepo {
         let git_path = gix::path::os_str_into_bstr(path.as_os_str())
             .map(gix::path::to_unix_separators_on_windows)
             .map_err(|_| Error::new(ErrorKind::Unsupported("path is not valid UTF-8")))?;
-        let outcome = match repo.blame_file(git_path.as_ref(), suspect, options.gix()) {
+        let start = gix::blame::Start::Commit(suspect);
+        let outcome = match repo.blame_file(git_path.as_ref(), start, options.gix()) {
             Ok(outcome) => outcome,
             Err(e) => {
                 let msg = format!("gix blame {}: {e}", path.display());
