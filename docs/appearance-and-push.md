@@ -357,9 +357,11 @@ first four refs. The arrow on a branch or stash badge opens its actions.
 ### Contained in
 
 Open **Contained in** to list the branches, remote branches and tags whose
-history has the commit. The current branch comes first. Tags run from oldest
-to newest, so the first tag is the first release with the commit. Select a
-name to go to the commit it points at.
+history has the commit. The current branch comes first. Tags are listed by
+date, oldest first: an annotated tag by the date it was made, a lightweight tag
+by the date of its commit. A lightweight tag made today on an older commit can
+therefore come before an earlier release. Select a name to go to the commit it
+points at.
 
 GitComet asks Git only while the row is open. In a large repository without a
 [commit-graph file](https://git-scm.com/docs/git-commit-graph), the first
