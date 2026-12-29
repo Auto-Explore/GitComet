@@ -623,3 +623,152 @@ fn a_query_chip_matches_its_text_as_written(cx: &mut gpui::TestAppContext) {
     draw(cx);
     assert_eq!(shown(cx, &list), ["src/C++/a.cc"]);
 }
+
+fn switch_commit(cx: &mut gpui::VisualTestContext, list: &HostedFileList, id: &str) {
+    cx.update(|_, app| {
+        list.set_source(
+            gitcomet_extension_api::ChangeSource::Commit(CommitId(id.into())),
+            app,
+        );
+        assert!(list.is_loading(app));
+    });
+    draw(cx);
+}
+
+#[gpui::test]
+fn commit_switches_keep_only_inactive_rows_for_at_most_100_ms(cx: &mut gpui::TestAppContext) {
+    let (list, entity, shell, cx) = mount_changes(cx, vec![edited("a.rs", "a")], None);
+    let id = list_id(cx, &entity);
+    let row = selector(format!("hosted_file_list_{id}_file_a.rs"));
+    let status = selector(format!("hosted_file_list_{id}_status"));
+    cx.update(|_, app| assert!(list.select_path(Path::new("a.rs"), app)));
+    switch_commit(cx, &list, "second");
+    let center = cx.debug_bounds(row).unwrap().center();
+    assert!(cx.debug_bounds(status).is_none());
+    assert!(shown(cx, &list).is_empty());
+    cx.simulate_click(center, gpui::Modifiers::default());
+    cx.simulate_mouse_down(center, gpui::MouseButton::Right, gpui::Modifiers::default());
+    cx.simulate_mouse_up(center, gpui::MouseButton::Right, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(shell_popover(cx, shell).is_none());
+    cx.update(|_, app| {
+        assert!(list.selected(app).is_none());
+        assert!(!list.select_path(Path::new("a.rs"), app));
+        entity.update(app, |view, cx| {
+            assert!(view.streamed_revision().is_none());
+            assert!(view.streamed_files().is_empty());
+            view.follow_streamed_file(Path::new("a.rs"), cx);
+        });
+        assert!(list.selected(app).is_none());
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(70));
+    switch_commit(cx, &list, "third");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(29));
+    draw(cx);
+    assert!(cx.debug_bounds(row).is_some());
+    assert!(cx.debug_bounds(status).is_none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(1));
+    draw(cx);
+    assert!(cx.debug_bounds(row).is_none());
+    assert!(cx.debug_bounds(status).is_some());
+    assert!(cx.update(|_, app| list.is_loading(app)));
+}
+
+#[gpui::test]
+fn fresh_rows_cancel_the_commit_switch_timer(cx: &mut gpui::TestAppContext) {
+    let (list, entity, cx) = mount_list(cx, ["old.rs".into()]);
+    let id = list_id(cx, &entity);
+    switch_commit(cx, &list, "second");
+    cx.update(|_, app| {
+        entity.update(app, |view, cx| {
+            view.apply_files(
+                Loadable::Ready(Arc::new(vec![edited("new.rs", "b")])),
+                3,
+                false,
+                cx,
+            );
+        })
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds(selector(format!("hosted_file_list_{id}_file_old.rs")))
+            .is_none()
+    );
+    assert!(
+        cx.debug_bounds(selector(format!("hosted_file_list_{id}_file_new.rs")))
+            .is_some()
+    );
+    assert_eq!(shown(cx, &list), ["new.rs"]);
+    assert!(!cx.update(|_, app| list.is_loading(app)));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(150));
+    draw(cx);
+    assert_eq!(shown(cx, &list), ["new.rs"]);
+    cx.update(|_, app| assert!(list.select_path(Path::new("new.rs"), app)));
+}
+
+#[gpui::test]
+fn filtered_and_empty_commits_do_not_flash_progress_or_delay_errors(cx: &mut gpui::TestAppContext) {
+    let (list, entity, cx) = mount_list(cx, ["old.rs".into()]);
+    let id = list_id(cx, &entity);
+    let status = selector(format!("hosted_file_list_{id}_status"));
+    cx.update(|_, app| list.set_filter("missing".into(), Default::default(), app));
+    switch_commit(cx, &list, "empty");
+    assert!(cx.debug_bounds(status).is_none());
+    cx.update(|_, app| {
+        entity.update(app, |view, cx| {
+            view.apply_files(Loadable::Ready(Arc::default()), 3, false, cx)
+        });
+        assert!(!list.is_loading(app));
+        list.set_filter("".into(), Default::default(), app);
+    });
+    draw(cx);
+    assert!(cx.debug_bounds(status).is_some());
+    assert!(shown(cx, &list).is_empty());
+    switch_commit(cx, &list, "bad");
+    assert!(cx.debug_bounds(status).is_none());
+    cx.update(|_, app| {
+        entity.update(app, |view, cx| {
+            view.apply_files(Loadable::Error("unavailable".into()), 5, false, cx)
+        });
+        assert!(!list.is_loading(app));
+        assert_eq!(entity.read(app).load_error(), Some("unavailable"));
+    });
+    draw(cx);
+    assert!(cx.debug_bounds(status).is_some());
+}
+
+#[gpui::test]
+fn a_press_on_one_commit_cannot_pick_the_next_commits_row(cx: &mut gpui::TestAppContext) {
+    let (list, entity, shell, cx) = mount_changes(cx, vec![edited("old.rs", "a")], None);
+    let id = list_id(cx, &entity);
+    let center = cx
+        .debug_bounds(selector(format!("hosted_file_list_{id}_file_old.rs")))
+        .unwrap()
+        .center();
+    for (button, commit) in [
+        (gpui::MouseButton::Left, "two"),
+        (gpui::MouseButton::Right, "three"),
+    ] {
+        cx.simulate_mouse_down(center, button, gpui::Modifiers::default());
+        switch_commit(cx, &list, commit);
+        cx.update(|_, app| {
+            entity.update(app, |view, cx| {
+                view.apply_files(
+                    Loadable::Ready(Arc::new(vec![edited("new.rs", commit)])),
+                    3,
+                    false,
+                    cx,
+                )
+            });
+        });
+        draw(cx);
+        cx.simulate_mouse_up(center, button, gpui::Modifiers::default());
+        draw(cx);
+        assert!(cx.update(|_, app| list.selected(app)).is_none());
+        assert!(shell_popover(cx, shell).is_none());
+    }
+}

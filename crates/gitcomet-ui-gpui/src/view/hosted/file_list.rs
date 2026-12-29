@@ -18,9 +18,12 @@ use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use crate::view::changed_file_list::{ChangedFileListView, SharedFileListController};
 use crate::view::file_list_controller::*;
+
+const COMMIT_SWITCH_DELAY: Duration = Duration::from_millis(100);
 
 pub(crate) struct FileListView {
     host: WindowHost,
@@ -39,6 +42,8 @@ pub(crate) struct FileListView {
     /// line-stats revision: the counts arrive after the files.
     list_rev: Option<(u64, Option<u64>)>,
     loading: bool,
+    previous_rows: Option<gpui::Task<()>>,
+    source_generation: u64,
     error: Option<SharedString>,
     on_select: FileSelected,
     scroll: UniformListScrollHandle,
@@ -214,6 +219,8 @@ impl FileListView {
             base: None,
             list_rev: None,
             loading: true,
+            previous_rows: None,
+            source_generation: 0,
             error: None,
             on_select,
             scroll,
@@ -242,40 +249,67 @@ impl FileListView {
             return;
         }
         self.list_rev = Some(key);
-        self.loading = list.is_loading() || matches!(list.files, Loadable::NotLoaded);
+        let files = match (&list.files, line_stats) {
+            (Loadable::Ready(files), Some((_, stats))) => {
+                Loadable::Ready(with_line_stats(files, stats))
+            }
+            _ => list.files.clone(),
+        };
+        self.base = list.base.clone();
+        self.apply_files(files, list.rev, list.is_loading(), cx);
+    }
+
+    pub(in crate::view) fn apply_files(
+        &mut self,
+        files: Loadable<Arc<Vec<CommitFileChange>>>,
+        rev: u64,
+        loading: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.loading = loading || matches!(files, Loadable::NotLoaded | Loadable::Loading);
         self.error = None;
-        match &list.files {
+        match files {
             Loadable::Ready(files) => {
-                self.base = list.base.clone();
-                let files = match line_stats {
-                    Some((_, stats)) => with_line_stats(files, stats),
-                    None => Arc::clone(files),
-                };
-                self.controller.borrow_mut().set_files(files, list.rev);
+                self.previous_rows = None;
+                self.controller.borrow_mut().set_files(files, rev);
             }
             Loadable::Error(error) => {
                 self.base = None;
                 self.controller.borrow_mut().selected = None;
-                self.controller
-                    .borrow_mut()
-                    .set_files(Arc::default(), list.rev);
-                self.error = Some(error.clone().into());
+                self.clear_rows();
+                self.error = Some(error.into());
             }
             Loadable::Loading | Loadable::NotLoaded => {}
         }
         cx.notify();
     }
 
+    fn clear_rows(&mut self) {
+        let rev = self.controller.borrow().files_rev.wrapping_add(1);
+        self.previous_rows = None;
+        self.controller.borrow_mut().set_files(Arc::default(), rev);
+    }
+
     pub(crate) fn set_source(&mut self, source: ChangeSource, cx: &mut gpui::Context<Self>) {
+        let switch = matches!((&self.source, &source), (ChangeSource::Commit(a), ChangeSource::Commit(b)) if a != b);
+        self.source_generation = self.source_generation.wrapping_add(1);
         self.source = source.clone();
         self.loading = true;
         self.error = None;
         self.base = None;
         self.controller.borrow_mut().selected = None;
-        let revision = self.controller.borrow().files_rev.wrapping_add(1);
-        self.controller
-            .borrow_mut()
-            .set_files(Arc::default(), revision);
+        if !switch {
+            self.clear_rows();
+        } else if self.previous_rows.is_none() {
+            let delay = cx.background_executor().timer(COMMIT_SWITCH_DELAY);
+            self.previous_rows = Some(cx.spawn(async move |this, cx| {
+                delay.await;
+                let _ = this.update(cx, |list, cx| {
+                    list.clear_rows();
+                    cx.notify();
+                });
+            }));
+        }
         if let Some(store) = self.store.upgrade() {
             store.dispatch(Msg::DiffSession(DiffSessionMsg::OpenChanges {
                 repo_id: self.repository.repo_id(),
@@ -447,10 +481,16 @@ impl FileListView {
         })
     }
 
+    fn current_files(&self) -> Vec<CommitFileChange> {
+        if self.previous_rows.is_some() {
+            Vec::new()
+        } else {
+            self.controller.borrow_mut().shown_changes()
+        }
+    }
+
     pub(in crate::view) fn streamed_files(&self) -> Vec<(CommitFileChange, DiffTarget)> {
-        self.controller
-            .borrow_mut()
-            .shown_changes()
+        self.current_files()
             .into_iter()
             .map(|change| {
                 let target = self.source.target_for(&change, self.base.as_ref());
@@ -464,7 +504,9 @@ impl FileListView {
         path: &Path,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.controller.borrow().selected.as_deref() == Some(path) {
+        if self.previous_rows.is_some()
+            || self.controller.borrow().selected.as_deref() == Some(path)
+        {
             return;
         }
         let revealed = self.controller.borrow_mut().select_revealed(path);
@@ -480,7 +522,16 @@ impl FileListView {
         let on_select = Rc::clone(&self.on_select);
         cx.notify();
         // Deferred: the callback may update other panes, or this list.
-        cx.defer(move |cx| on_select(&change, target, cx));
+        let list = cx.weak_entity();
+        let generation = self.source_generation;
+        cx.defer(move |cx| {
+            if list
+                .upgrade()
+                .is_some_and(|list| list.read(cx).source_generation == generation)
+            {
+                on_select(&change, target, cx);
+            }
+        });
     }
 
     fn file_row(
@@ -537,6 +588,7 @@ impl FileListView {
             ui_scale_percent,
             cx,
         );
+        let generation = self.source_generation;
         let picked = change.path.clone();
         let context_change = change.clone();
         let mut menu_source = self.source.clone();
@@ -565,7 +617,10 @@ impl FileListView {
                 false,
                 controls::ControlActivation::Composite,
                 cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
-                    if !e.standard_click() {
+                    if !e.standard_click()
+                        || this.previous_rows.is_some()
+                        || this.source_generation != generation
+                    {
                         return;
                     }
                     let change = this.controller.borrow_mut().select(&picked);
@@ -578,6 +633,9 @@ impl FileListView {
                 gpui::MouseButton::Right,
                 cx.listener(move |list, event: &gpui::MouseDownEvent, _, cx| {
                     cx.stop_propagation();
+                    if list.previous_rows.is_some() || list.source_generation != generation {
+                        return;
+                    }
                     let _ = list.host.open_file_context_menu(
                         &list.repository,
                         menu_source.clone(),
@@ -898,7 +956,7 @@ impl Render for FileListView {
             )
             .when_some(
                 self.error.clone().or_else(|| {
-                    (rows == 0).then(|| {
+                    (rows == 0 && self.previous_rows.is_none()).then(|| {
                         if self.loading {
                             "Loading…".into()
                         } else {
@@ -909,13 +967,26 @@ impl Render for FileListView {
                 |list, status| {
                     list.child(
                         div()
+                            .debug_selector(move || format!("hosted_file_list_{list_id}_status"))
                             .p_2()
                             .text_color(theme.colors.foreground.secondary)
                             .child(status),
                     )
                 },
             )
-            .child(self.body.clone())
+            .child(
+                div()
+                    .id(("hosted_file_list_body", self.source_generation))
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.body.clone())
+                    .when(self.previous_rows.is_some(), |body| {
+                        body.child(div().absolute().inset_0().occlude())
+                    }),
+            )
     }
 }
 
@@ -1069,7 +1140,7 @@ impl FileListImpl for HostedFileList {
     }
 
     fn files(&self, cx: &App) -> Vec<CommitFileChange> {
-        self.entity.read(cx).controller.borrow_mut().shown_changes()
+        self.entity.read(cx).current_files()
     }
 
     fn selected(&self, cx: &App) -> Option<CommitFileChange> {
@@ -1078,6 +1149,9 @@ impl FileListImpl for HostedFileList {
 
     fn select_path(&self, path: &Path, cx: &mut App) -> bool {
         self.entity.update(cx, |list, cx| {
+            if list.previous_rows.is_some() {
+                return false;
+            }
             let change = list.controller.borrow_mut().select_revealed(path);
             match change {
                 Some((change, row)) => {
