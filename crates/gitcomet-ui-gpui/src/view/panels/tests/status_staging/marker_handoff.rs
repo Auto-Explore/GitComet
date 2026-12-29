@@ -194,8 +194,21 @@ fn a_status_menu_stage_survives_navigation_away_from_a_pending_diff_shortcut(
 
 #[gpui::test]
 fn markers_of_the_size_in_the_attributes_are_found_before_staging(cx: &mut gpui::TestAppContext) {
+    find_markers_before_staging(cx, conflict_with_short_markers);
+}
+
+#[gpui::test]
+fn markers_from_before_the_attributes_changed_are_found_before_staging(
+    cx: &mut gpui::TestAppContext,
+) {
+    find_markers_before_staging(cx, conflict_with_markers_from_before);
+}
+
+/// Staging the conflict that `fixture` leaves in `a.txt` asks first, and is
+/// refused without a question.
+fn find_markers_before_staging(cx: &mut gpui::TestAppContext, fixture: fn(&Path)) {
     let dir = tempfile::tempdir().unwrap();
-    conflict_with_short_markers(dir.path());
+    fixture(dir.path());
     let (view, store, cx) = open_conflict_window(cx, dir.path());
     let unmerged = git_output(dir.path(), &["ls-files", "--unmerged"]);
     let paths = vec![PathBuf::from("a.txt")];

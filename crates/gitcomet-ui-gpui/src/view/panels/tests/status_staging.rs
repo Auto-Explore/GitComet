@@ -1248,6 +1248,11 @@ fn conflicted_merge_texts(
         std::fs::write(dir.join(file), ours).unwrap();
     }
     commit(dir, "ours");
+    merge_with_conflicts(dir);
+}
+
+/// Merge `theirs` into the branch that is checked out.
+fn merge_with_conflicts(dir: &Path) {
     let merge = gitcomet_core::test_support::git_fixture::git_command()
         .arg("-C")
         .arg(dir)
@@ -1817,9 +1822,38 @@ fn conflict_with_short_markers(dir: &Path) {
     assert!(marked.starts_with("<<< "), "{marked}");
 }
 
+/// A conflict in `a.txt` that Git marked before the merge brought an attribute
+/// that asks for longer markers.
+fn conflict_with_markers_from_before(dir: &Path) {
+    conflicted_merge(dir);
+    git(dir, &["merge", "--abort"]);
+    git(dir, &["checkout", "-q", "theirs"]);
+    let attribute = "a.txt conflict-marker-size=32\n";
+    std::fs::write(dir.join(".gitattributes"), attribute).unwrap();
+    git(dir, &["add", ".gitattributes"]);
+    commit(dir, "longer markers");
+    git(dir, &["checkout", "-q", "main"]);
+    merge_with_conflicts(dir);
+    let marked = std::fs::read_to_string(dir.join("a.txt")).unwrap();
+    assert!(marked.starts_with("<<<<<<< "), "{marked}");
+}
+
 #[gpui::test]
 fn a_conflict_with_short_markers_has_to_be_decided(cx: &mut gpui::TestAppContext) {
-    let (dir, store, view, diff_renderer, cx) = open_resolver_on(cx, conflict_with_short_markers);
+    decide_a_marked_conflict(cx, conflict_with_short_markers, 3);
+}
+
+#[gpui::test]
+fn a_conflict_marked_before_the_attributes_changed_has_to_be_decided(
+    cx: &mut gpui::TestAppContext,
+) {
+    decide_a_marked_conflict(cx, conflict_with_markers_from_before, 32);
+}
+
+/// The conflict that `fixture` leaves in `a.txt` is open until somebody decides
+/// it. When it is saved before that, its markers have `size` characters.
+fn decide_a_marked_conflict(cx: &mut gpui::TestAppContext, fixture: fn(&Path), size: usize) {
+    let (dir, store, view, diff_renderer, cx) = open_resolver_on(cx, fixture);
     wait_for_full_conflict(cx, &view, &store);
     draw_and_drain_test_window(cx);
     let tooltip = crate::kit::test_support::hover_tooltip(cx, "conflict_save_stage");
@@ -1830,10 +1864,18 @@ fn a_conflict_with_short_markers_has_to_be_decided(cx: &mut gpui::TestAppContext
     let on_disk = || std::fs::read_to_string(dir.path().join("a.txt")).unwrap();
     // What Git calls the sides here depends on its version.
     let written_by_git = on_disk();
+    let of_size = |line: &str| match line.chars().next() {
+        Some(marker @ ('<' | '|' | '=' | '>')) => {
+            let name = line.trim_start_matches(marker);
+            format!("{}{name}", marker.to_string().repeat(size))
+        }
+        _ => line.to_string(),
+    };
+    let expected: Vec<_> = written_by_git.lines().map(of_size).collect();
     click(cx, "conflict_save");
     wait_for_conflict_save(cx, &view);
     crate::view::test_support::drain_store_worker(&view, cx);
-    assert_eq!(on_disk(), written_by_git);
+    assert_eq!(on_disk().lines().collect::<Vec<_>>(), expected);
 
     cx.update(|_, app| diff_renderer.update(app, |pane, cx| pick_ours(pane, cx)));
     draw_and_drain_test_window(cx);

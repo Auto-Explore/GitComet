@@ -157,7 +157,7 @@ pub struct TextAttributes {
     /// `-diff` or `binary`: git shows no textual diff.
     pub diff_unset: bool,
     /// `-merge`, `binary` or a merge driver: Git does not merge the lines
-    /// itself.
+    /// itself. For an unmerged file also when that was so before the merge.
     pub has_own_merge: bool,
     /// `conflict-marker-size`.
     pub marker_size: MarkerSize,

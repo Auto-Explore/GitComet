@@ -77,7 +77,7 @@ After the last conflict, **Save & stage** opens another changed file, or closes 
 
 `Ctrl-S`/`Cmd-S` does the furthest of these that the merge is ready for. Choosing another file keeps an unsaved merge with its decisions and undo steps. **Reset conflict markers** opens every conflict again, and **Reload from disk…** reads the file anew.
 
-A file that was resolved in part in another editor, or saved early, opens with the text it has. The conflicts it still marks are open, and everything else is as the file says. Conflict markers are as long as `conflict-marker-size` in `.gitattributes` asks for, or longer where a line of the file looks like one.
+A file that was resolved in part in another editor, or saved early, opens with the text it has. The conflicts it still marks are open, and everything else is as the file says. Conflict markers are as long as `conflict-marker-size` in `.gitattributes` asks for, or longer where a line of the file looks like one. When the merge itself changes that size, the ones that Git left still have the size from before. GitComet knows both.
 
 Git leaves some files without a merge: those with NUL bytes, such as UTF-16, and those with `-merge`, `binary` or a merge driver in `.gitattributes`. They keep the version of Local and have no markers. The merge tool compares their texts all the same, and opens their conflicts for as long as the file says nothing but what Local does.
 

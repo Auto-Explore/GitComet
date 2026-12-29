@@ -8,6 +8,7 @@ use gitcomet_core::text_format::{
 };
 use gix::attrs::StateRef;
 use rustc_hash::FxHasher;
+use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
@@ -107,12 +108,59 @@ impl GixRepo {
         repo: &gix::Repository,
         path: &Path,
     ) -> TextAttributes {
-        let matches = repo.index_or_empty().ok().and_then(|index| {
-            let mut stack = self.attribute_index.stack(repo, &index).ok()?;
+        let index = repo.index_or_empty().ok();
+        let matches = index.as_ref().and_then(|index| {
+            let mut stack = self.attribute_index.stack(repo, index).ok()?;
             selected_attribute_values(&mut stack, path)
         });
-        text_attributes_from(repo, matches)
+        let mut attributes = text_attributes_from(repo, matches);
+        if index.is_some_and(|index| is_unmerged(&index, path)) {
+            let before = text_attributes_from(repo, values_before_merge(repo, path));
+            attributes.marker_size = attributes.marker_size.after(before.marker_size);
+            attributes.has_own_merge |= before.has_own_merge;
+        }
+        attributes
     }
+}
+
+/// How the index calls the file at `path`.
+fn index_path(path: &Path) -> Option<Cow<'_, gix::bstr::BStr>> {
+    let path = gix::path::into_bstr(path).ok()?;
+    Some(gix::path::to_unix_separators_on_windows(path))
+}
+
+fn is_unmerged(index: &gix::index::State, path: &Path) -> bool {
+    let entries = index_path(path).and_then(|path| index.entry_range(&path));
+    let is_unmerged = |entry: &gix::index::Entry| entry.stage_raw() != 0;
+    entries.is_some_and(|range| index.entries()[range].iter().any(is_unmerged))
+}
+
+/// The attributes that Git merged the unmerged file at `path` by. It reads them
+/// before it puts the merged files in place, `.gitattributes` among them, so
+/// they are those of the commit that is checked out.
+fn values_before_merge(
+    repo: &gix::Repository,
+    path: &Path,
+) -> Option<[AttrValue; TEXT_ATTRIBUTES.len()]> {
+    let tree = repo.head_tree().ok()?;
+    let mut entries = gix::index::State::new(repo.object_hash());
+    for folder in path.ancestors().skip(1) {
+        let file = folder.join(".gitattributes");
+        let entry = tree.lookup_entry_by_path(&file).ok()?;
+        if let Some(entry) = entry.filter(|entry| entry.mode().is_blob()) {
+            entries.dangerously_push_entry(
+                Default::default(),
+                entry.object_id(),
+                gix::index::entry::Flags::empty(),
+                gix::index::entry::Mode::FILE,
+                &index_path(&file)?,
+            );
+        }
+    }
+    entries.sort_entries();
+    let source = gix::worktree::stack::state::attributes::Source::IdMapping;
+    let mut stack = repo.attributes_only(&entries, source).ok()?;
+    selected_attribute_values(&mut stack, path)
 }
 
 /// [`GixRepo::resolve_text_attributes`] on an attribute stack the caller keeps

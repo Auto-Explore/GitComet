@@ -41,6 +41,15 @@ fn version(name: &str, who: &str) -> Vec<u8> {
 /// A repository in the middle of a merge that has a conflict in each of these
 /// files.
 fn conflicted(files: &[&str], config: &[[&str; 2]]) -> (tempfile::TempDir, Arc<dyn GitRepository>) {
+    conflicted_by(files, config, ATTRIBUTES)
+}
+
+/// The same for a merge that brings these attributes.
+fn conflicted_by(
+    files: &[&str],
+    config: &[[&str; 2]],
+    merged_attributes: &str,
+) -> (tempfile::TempDir, Arc<dyn GitRepository>) {
     test_git_env::ensure_initialized();
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
@@ -64,6 +73,7 @@ fn conflicted(files: &[&str], config: &[[&str; 2]]) -> (tempfile::TempDir, Arc<d
     };
     commit("base");
     run_git(repo, &["checkout", "-q", "-b", "other"]);
+    fs::write(repo.join(".gitattributes"), merged_attributes).unwrap();
     commit("theirs");
     run_git(repo, &["checkout", "-q", "-"]);
     commit("ours");
@@ -106,6 +116,18 @@ fn ours_is_no_decision_where_git_left_it() {
         assert!(!self::session(&*repo, name).is_left_unmerged, "{name}");
         fs::write(&path, written).unwrap();
         assert!(self::session(&*repo, name).is_left_unmerged, "{name}");
+    }
+}
+
+/// Git reads the attributes before it puts the merged ones in place.
+#[test]
+fn ours_is_no_decision_where_the_attributes_changed_after_git_left_it() {
+    let files = ["yarn.lock", "table.dat"];
+    let (dir, repo) = conflicted_by(&files, &[], "");
+    for name in files {
+        let written = fs::read(dir.path().join(name)).unwrap();
+        assert_eq!(written, version(name, "ours"), "{name}");
+        assert!(session(&*repo, name).is_left_unmerged, "{name}");
     }
 }
 

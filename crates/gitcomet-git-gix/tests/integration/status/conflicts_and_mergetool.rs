@@ -1,5 +1,6 @@
 use super::*;
 use crate::git_cli::git_stdout;
+use gitcomet_core::conflict_session::worktree_file_has_conflict_markers;
 
 #[cfg(unix)]
 #[test]
@@ -1138,11 +1139,40 @@ fn launch_mergetool_override_keeps_failed_or_unresolved_conflicts_unstaged() {
     }
 }
 
+/// The markers that Git left in the file at `path`, so many characters long,
+/// keep it from being staged. New ones would have `size` characters.
+fn stages_without_its_markers(repo: &Path, path: &Path, written: usize, size: usize) {
+    let marked = fs::read_to_string(repo.join(path)).unwrap();
+    let marker = format!("{} ", "<".repeat(written));
+    assert!(marked.starts_with(&marker), "{marked}");
+
+    let opened = GixBackend.open(repo).unwrap();
+    let marker_size = opened.text_attributes(path).unwrap().marker_size;
+    assert_eq!(marker_size.get(), size);
+    let session = opened.conflict_session(path, None).unwrap().unwrap();
+    assert_eq!(session.marker_size, marker_size);
+    let has_markers = || worktree_file_has_conflict_markers(&repo.join(path), marker_size).unwrap();
+    assert!(has_markers(), "{marked}");
+    let unmerged = git_stdout(repo, &["ls-files", "-u"]);
+    let error = opened
+        .launch_mergetool_with_command(path, &override_command("append"))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("unresolved conflict markers"), "{error}");
+    assert_eq!(git_stdout(repo, &["ls-files", "-u"]), unmerged);
+
+    let result = opened
+        .launch_mergetool_with_command(path, &override_command("merge"))
+        .unwrap();
+    assert!(result.success, "{result:?}");
+    assert!(!has_markers());
+    assert!(git_stdout(repo, &["ls-files", "-u"]).is_empty());
+}
+
 /// Git makes the markers of a file as long as its attributes say.
 #[test]
 fn conflict_markers_of_another_size_are_not_staged() {
     test_git_env::ensure_initialized();
-    let path = Path::new("a.txt");
     for size in [3, 32] {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
@@ -1150,26 +1180,44 @@ fn conflict_markers_of_another_size_are_not_staged() {
         let attribute = format!("*.txt conflict-marker-size={size}\n");
         write(repo, ".gitattributes", &attribute);
         run_git(repo, &["checkout", "--merge", "--", "a.txt"]);
-        let marked = fs::read_to_string(repo.join("a.txt")).unwrap();
-        let marker = format!("{} ", "<".repeat(size));
-        assert!(marked.starts_with(&marker), "{marked}");
+        stages_without_its_markers(repo, Path::new("a.txt"), size, size);
+    }
+}
 
-        let opened = GixBackend.open(repo).unwrap();
-        let session = opened.conflict_session(path, None).unwrap().unwrap();
-        assert_eq!(session.marker_size.get(), size);
-        let unmerged = git_stdout(repo, &["ls-files", "-u"]);
-        let error = opened
-            .launch_mergetool_with_command(path, &override_command("append"))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("unresolved conflict markers"), "{error}");
-        assert_eq!(git_stdout(repo, &["ls-files", "-u"]), unmerged);
-
-        let result = opened
-            .launch_mergetool_with_command(path, &override_command("merge"))
-            .unwrap();
-        assert!(result.success, "{result:?}");
-        assert!(git_stdout(repo, &["ls-files", "-u"]).is_empty());
+/// It writes them before it puts the merged attributes in place.
+#[test]
+fn conflict_markers_of_the_size_from_before_the_merge_are_not_staged() {
+    test_git_env::ensure_initialized();
+    let example = "<<<<<<< one\na\n=======\nb\n>>>>>>> two\n";
+    for (before, merged, ours) in [
+        (None, Some(32), "ours\n"),
+        (Some(3), None, "ours\n"),
+        (Some(32), None, "ours\n"),
+        // Such a text is why a file has longer ones.
+        (Some(32), Some(32), example),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        let commit = |size: Option<usize>, text: &str| {
+            let attributes = repo.join("docs/.gitattributes");
+            let _ = fs::remove_file(&attributes);
+            write(repo, "docs/a.txt", text);
+            if let Some(size) = size {
+                let attribute = format!("*.txt conflict-marker-size={size}\n");
+                fs::write(attributes, attribute).unwrap();
+            }
+            run_git(repo, &["add", "--all"]);
+            run_git(repo, &["commit", "-m", "change"]);
+        };
+        init_conflict_fixture(repo);
+        commit(before, "base\n");
+        run_git(repo, &["checkout", "-b", "feature"]);
+        commit(merged, "theirs\n");
+        run_git(repo, &["checkout", "-b", "ours", "feature^"]);
+        commit(before, ours);
+        run_git_expect_failure(repo, &["merge", "feature"]);
+        let [written, size] = [before, merged].map(|size| size.unwrap_or(7));
+        stages_without_its_markers(repo, Path::new("docs/a.txt"), written, size);
     }
 }
 
