@@ -174,41 +174,42 @@ fn matches_blob(path: &Path, entry: &gix::index::Entry) -> Result<bool> {
     Ok(id == entry.id && meta.len() == after.len() && meta.modified()? == after.modified()?)
 }
 
+/// Whether the attributes name a filter for any file of `index`.
+///
+/// `check-attr` prints `-filter`, which switches filters off, like a filter
+/// that is called `unset`. Git's pathspecs tell them apart, so it lists the
+/// files without a filter here, and any other file counts as having one.
 fn uses_filter(
     path: &Path,
     index: &gix::index::State,
     cancellation: &CancellationToken,
 ) -> Result<bool> {
-    let mut paths = BufWriter::new(tempfile::tempfile()?);
-    for entry in index.entries() {
-        cancellation.check_cancelled()?;
-        paths.write_all(entry.path(index))?;
-        paths.write_all(&[0])?;
-    }
-    paths.rewind()?;
     let mut cmd = git_workdir_cmd_for(path);
-    cmd.env("GIT_NO_LAZY_FETCH", "1")
-        .args(["check-attr", "--stdin", "--all", "-z"]);
-    run_git_parsed_stdout_maybe_cancellable(
+    cmd.env("GIT_NO_LAZY_FETCH", "1").args([
+        "ls-files",
+        "-z",
+        "--",
+        ":(top,attr:!filter)",
+        ":(top,attr:-filter)",
+        ":(top,attr:filter)",
+    ]);
+    let unfiltered = run_git_parsed_stdout_maybe_cancellable(
         cmd,
-        "git check-attr",
+        "git ls-files",
         false,
-        Some(paths.into_inner().map_err(failure)?),
+        None,
         Some(cancellation),
         git_command_timeout(),
         |stdout| {
-            let mut fields = BufReader::new(stdout).split(0);
-            let mut filtered = false;
-            while let Some(path) = fields.next() {
+            let mut count = 0;
+            for path in BufReader::new(stdout).split(0) {
                 path?;
-                let incomplete = || failure("Incomplete git check-attr output");
-                let name = fields.next().transpose()?.ok_or_else(incomplete)?;
-                fields.next().transpose()?.ok_or_else(incomplete)?;
-                filtered |= name == b"filter";
+                count += 1;
             }
-            Ok(filtered)
+            Ok(count)
         },
-    )
+    )?;
+    Ok(unfiltered != index.entries().len())
 }
 
 fn check_files(

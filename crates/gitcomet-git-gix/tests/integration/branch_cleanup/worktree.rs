@@ -224,6 +224,39 @@ fn a_clean_tree_with_nested_tracked_files_and_absent_sparse_files_can_go() {
     assert!(!exists(w, "topic") && !tree.exists(), "{outcomes:?}");
 }
 
+/// `git check-attr` prints the first two like filters with those names.
+#[test]
+fn only_an_attribute_that_names_a_filter_keeps_the_worktree() {
+    for (attribute, kept) in [
+        ("-filter", false),
+        ("filter", false),
+        ("filter=unset", true),
+        ("filter=set", true),
+    ] {
+        let f = fixture();
+        let w = &f.work;
+        fs::write(
+            w.join(".git/info/attributes"),
+            format!("base {attribute}\n"),
+        )
+        .unwrap();
+        run_git(w, &["branch", "topic"]);
+        let tree = worktree(&f, "topic");
+        let rows = list(w);
+        let blocked = row(&rows, "topic").blocked();
+        assert_eq!(
+            blocked,
+            kept.then_some(CleanupBlocker::Filter),
+            "{attribute}"
+        );
+
+        let outcomes = clean_up(w, &[row(&rows, "topic").target()]);
+
+        assert_eq!(tree.exists(), kept, "{attribute}: {outcomes:?}");
+        assert_eq!(exists(w, "topic"), kept, "{attribute}: {outcomes:?}");
+    }
+}
+
 #[test]
 fn files_created_by_a_monitor_must_not_be_lost_during_git_removal() {
     let f = fixture();
