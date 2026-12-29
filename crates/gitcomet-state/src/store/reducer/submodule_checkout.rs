@@ -171,6 +171,18 @@ pub(super) fn pointers_followed(
             ),
         );
     }
+    for pointer in &report.awaiting_approval {
+        push_notification(
+            inputs,
+            state,
+            AppNotificationKind::Info,
+            format!(
+                "{} stays where it is: {} comes from a local folder you have not approved. Use Update submodules to review it",
+                name(&pointer.path),
+                short_commit_id(pointer.commit.as_ref())
+            ),
+        );
+    }
     for (pointer, reason) in &report.failed {
         push_notification(
             inputs,

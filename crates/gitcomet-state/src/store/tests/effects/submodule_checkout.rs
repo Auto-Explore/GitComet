@@ -639,6 +639,7 @@ fn followed_pointers_that_stay_or_fail_are_reported() {
             report: SubmoduleFollowReport {
                 checked_out: vec![pointer("a"), pointer("libs/b")],
                 left_with_changes: vec![pointer("vendor/c")],
+                awaiting_approval: vec![pointer("vendor/e")],
                 failed: vec![(pointer("d"), "not our ref".into())],
             },
         }),
@@ -648,6 +649,8 @@ fn followed_pointers_that_stay_or_fail_are_reported() {
         vec![
             "Checked out submodules a at a1b2c3d, b at a1b2c3d".to_string(),
             "c has uncommitted changes, so it stays where it is instead of moving to a1b2c3d"
+                .to_string(),
+            "e stays where it is: a1b2c3d comes from a local folder you have not approved. Use Update submodules to review it"
                 .to_string(),
             "Could not check out d at a1b2c3d: not our ref".to_string(),
         ]

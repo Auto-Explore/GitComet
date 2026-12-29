@@ -14,7 +14,8 @@ use gitcomet_core::domain::{
 use gitcomet_core::error::{Error, ErrorKind, GitFailure};
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::remote_url::{
-    RemoteUrlPolicy, restrict_native_git_transports, validate_remote_url_with_policy,
+    RemoteUrlPolicy, current_remote_url_policy, restrict_native_git_transports,
+    validate_remote_url_with_policy,
 };
 use gitcomet_core::services::{
     CancellationToken, CommandOutput, Result, SubmoduleTrustDecision, SubmoduleTrustTarget,
@@ -237,10 +238,7 @@ impl GixRepo {
             remote_url_policy,
         )?;
         if !found {
-            return Err(Error::new(ErrorKind::Backend(format!(
-                "submodule '{}' is not configured in this repository",
-                path.display()
-            ))));
+            return Err(submodule_not_configured_error(path));
         }
         if sources.is_empty() {
             Ok(SubmoduleTrustDecision::Proceed)
@@ -325,6 +323,21 @@ impl GixRepo {
         }
     }
 
+    /// `git submodule update` for the first-level submodule at `path`, still
+    /// without options. Refused when Git may read an untrusted local source.
+    pub(super) fn first_level_submodule_update_command(&self, path: &Path) -> Result<Command> {
+        let repo = self.reopen_repo()?;
+        let trust_root = submodule_repo_workdir(&repo);
+        for entry in submodule_entries(&repo, Path::new(""))? {
+            let entry = entry?;
+            if entry.relative_path == path {
+                let policy = current_remote_url_policy().unwrap_or_default();
+                return submodule_update_command(&repo, trust_root, &entry, policy);
+            }
+        }
+        Err(submodule_not_configured_error(path))
+    }
+
     pub(super) fn load_submodule_with_output_impl(
         &self,
         path: &Path,
@@ -345,10 +358,7 @@ impl GixRepo {
             remote_url_policy,
         )?;
         if !found {
-            return Err(Error::new(ErrorKind::Backend(format!(
-                "submodule '{}' is not configured in this repository",
-                path.display()
-            ))));
+            return Err(submodule_not_configured_error(path));
         }
         if outputs.is_empty() {
             Ok(CommandOutput::empty_success(format!(
@@ -678,7 +688,8 @@ fn nested_failure_prunes_subtree(kind: &ErrorKind) -> bool {
         | ErrorKind::Git(_)
         | ErrorKind::GitFlow(_)
         | ErrorKind::UnpushedSubmodulePointers(_)
-        | ErrorKind::SubmoduleCheckoutBlocked(_) => true,
+        | ErrorKind::SubmoduleCheckoutBlocked(_)
+        | ErrorKind::SubmoduleSourceNotApproved(_) => true,
         ErrorKind::Cancelled
         | ErrorKind::RepositoryChanged
         | ErrorKind::BareConversionRecovery { .. } => false,
@@ -805,6 +816,38 @@ fn collect_untrusted_submodule_source(
     Ok(())
 }
 
+/// `git submodule update` for one submodule of `repo`, still without options.
+/// Refused when Git may read an untrusted local source for it.
+fn submodule_update_command(
+    repo: &gix::Repository,
+    trust_root: &Path,
+    entry: &SubmoduleEntry<'_>,
+    remote_url_policy: RemoteUrlPolicy,
+) -> Result<Command> {
+    let local_targets = submodule_trust_targets(repo, entry, remote_url_policy)?;
+    for target in &local_targets {
+        if !submodule_source_trusted(trust_root, target)? {
+            return Err(untrusted_local_submodule_error(target, "update"));
+        }
+    }
+    let mut cmd = git_index_write_cmd_for(submodule_repo_workdir(repo));
+    restrict_native_git_transports(&mut cmd, remote_url_policy, None);
+    if local_targets.is_empty() {
+        deny_file_submodule_transport(&mut cmd);
+    } else {
+        allow_file_submodule_transport(&mut cmd);
+    }
+    cmd.args([
+        "-c",
+        "fetch.recurseSubmodules=false",
+        "-c",
+        "submodule.recurse=false",
+        "submodule",
+        "update",
+    ]);
+    Ok(cmd)
+}
+
 /// `git submodule update --init` for one submodule of `repo`, refusing an
 /// untrusted local source, then the same for everything nested in it.
 fn update_submodule_recursive(
@@ -819,30 +862,8 @@ fn update_submodule_recursive(
         full_path,
         ..
     } = entry;
-    let current_workdir = submodule_repo_workdir(repo);
-    let local_targets = submodule_trust_targets(repo, entry, remote_url_policy)?;
-    let mut cmd = git_index_write_cmd_for(current_workdir);
-    restrict_native_git_transports(&mut cmd, remote_url_policy, None);
-    for target in &local_targets {
-        if !submodule_source_trusted(trust_root, target)? {
-            return Err(untrusted_local_submodule_error(target, "update"));
-        }
-    }
-    if local_targets.is_empty() {
-        deny_file_submodule_transport(&mut cmd);
-    } else {
-        allow_file_submodule_transport(&mut cmd);
-    }
-
-    cmd.args([
-        "-c",
-        "fetch.recurseSubmodules=false",
-        "-c",
-        "submodule.recurse=false",
-    ])
-    .arg("submodule")
-    .arg("update")
-    .arg("--init");
+    let mut cmd = submodule_update_command(repo, trust_root, entry, remote_url_policy)?;
+    cmd.arg("--init");
     push_literal_paths(&mut cmd, [submodule_script_path(relative_path)]);
     outputs.push(run_git_with_output(
         cmd,
@@ -1902,8 +1923,15 @@ fn submodule_source_trusted(trust_root: &Path, source: &SubmoduleTrustTarget) ->
     Ok(git_config_get_bool_global_with_retry(trust_root, &key)?.unwrap_or(false))
 }
 
-fn untrusted_local_submodule_error(source: &SubmoduleTrustTarget, action: &str) -> Error {
+fn submodule_not_configured_error(path: &Path) -> Error {
     Error::new(ErrorKind::Backend(format!(
+        "submodule '{}' is not configured in this repository",
+        path.display()
+    )))
+}
+
+fn untrusted_local_submodule_error(source: &SubmoduleTrustTarget, action: &str) -> Error {
+    Error::new(ErrorKind::SubmoduleSourceNotApproved(format!(
         "Refusing to {action} local submodule '{}' from '{}'. Explicit trust is required before enabling file transport.",
         source.submodule_path.display(),
         source.display_source

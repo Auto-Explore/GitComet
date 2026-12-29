@@ -508,6 +508,9 @@ impl GixRepo {
             // fetched, say) does not stop the rest.
             match self.check_out_submodule_at(&row, &pointer.commit, None) {
                 Ok(_) => report.checked_out.push(pointer),
+                Err(error) if matches!(error.kind(), ErrorKind::SubmoduleSourceNotApproved(_)) => {
+                    report.awaiting_approval.push(pointer);
+                }
                 Err(error) => report.failed.push((pointer, error.to_string())),
             }
         }
@@ -563,8 +566,13 @@ impl GixRepo {
         let submodule_workdir = self.spec.workdir.join(&row.path);
         let moves = row.checked_out_head.as_ref() != Some(target);
         // Read before anything is kept, so the answer does not depend on
-        // what the stash below takes out of the checkout.
-        let target_fetched = !moves || commit_exists(&submodule_workdir, target);
+        // what the stash below takes out of the checkout, and a source the
+        // user has not approved leaves the checkout alone.
+        let fetch = if !moves || commit_exists(&submodule_workdir, target) {
+            None
+        } else {
+            Some(self.first_level_submodule_update_command(&row.path)?)
+        };
         let mut done = CheckedOut::default();
         if risk.is_some_and(|risk| risk.has_inner_changes) {
             done.stashed = self.stash_for_checkout(&submodule_workdir, target)?;
@@ -585,7 +593,13 @@ impl GixRepo {
         if !moves {
             return Ok(done);
         }
-        let moved = if target_fetched {
+        let moved = if let Some(mut update) = fetch {
+            // Not fetched yet: Git fetches it the way `submodule update`
+            // does, still without forcing over local changes.
+            update.arg("--checkout");
+            push_literal_paths(&mut update, [submodule_script_path(&row.path)]);
+            run_git_simple(update, "git submodule update --checkout")
+        } else {
             let mut checkout = git_index_write_cmd_for(&submodule_workdir);
             checkout
                 .arg("checkout")
@@ -594,17 +608,6 @@ impl GixRepo {
                 .arg(target.as_ref())
                 .arg("--");
             run_git_simple(checkout, "git checkout --detach")
-        } else {
-            // Not fetched yet: Git fetches it the way `submodule update`
-            // does, still without forcing over local changes.
-            let mut update = self.git_remote_index_write_cmd();
-            update
-                .arg("submodule")
-                .arg("update")
-                .arg("--checkout")
-                .arg("--");
-            push_literal_paths(&mut update, [submodule_script_path(&row.path)]);
-            run_git_simple(update, "git submodule update --checkout")
         };
         // The checkout stayed where it was, so the changes kept for the move
         // go back into it rather than wait in a stash.
