@@ -1745,6 +1745,18 @@ impl PopoverHost {
         .then(|| cx.observe(&self.diff_renderer, |_, _, cx| cx.notify()));
     }
 
+    fn sync_opened_popover(
+        &mut self,
+        kind: &PopoverKind,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.sync_popover_overlays(Some(kind), cx);
+        if matches!(kind, PopoverKind::MergeMenu { .. }) {
+            self.close_with_merge_changes(window, cx);
+        }
+    }
+
     pub(in crate::view) fn open_popover_at(
         &mut self,
         kind: impl Into<PopoverRequest>,
@@ -1941,7 +1953,7 @@ impl PopoverHost {
         }
         self.save_commit_prompt_draft(cx);
         self.warn_of_displaced_abort(cx);
-        self.sync_popover_overlays(Some(&kind), cx);
+        self.sync_opened_popover(&kind, window, cx);
         self.request_lazy_popover_repo_data(&kind);
         if matches!(
             kind,

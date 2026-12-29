@@ -3,7 +3,9 @@
 
 use super::*;
 use crate::kit::components::secondary_shortcut;
-use crate::view::conflict_resolver::document::{MergeAction, MergeDocument, MergeInput, MergeSide};
+use crate::view::conflict_resolver::document::{
+    MergeAction, MergeChange, MergeDocument, MergeInput, MergeSide,
+};
 use crate::view::panels::MergeMenuAction;
 use crate::view::panes::diff::merge::{MergeView, NO_BASE, Pane, change_name};
 use crate::view::preferences::patch::MergeSetting;
@@ -26,6 +28,33 @@ pub(super) fn model(
         }
         PopoverKind::MergetoolSettingsMenu => Some(mergetool_settings::model(host, cx)),
         _ => None,
+    }
+}
+
+impl PopoverHost {
+    /// The changes of the merge on screen.
+    fn merge_changes(&self, cx: &gpui::App) -> Option<Arc<[MergeChange]>> {
+        let merge = self.diff_renderer.read(cx).merge_view()?;
+        Some(Arc::clone(merge.read(cx).document()?.changes()))
+    }
+
+    /// Close the menu of a change once the merge has other changes, as when a
+    /// long file was compared. The number it knows its own by is another's then.
+    pub(in crate::view::panels::popover) fn close_with_merge_changes(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let own = self.merge_changes(cx);
+        let renderer = self.diff_renderer.clone();
+        let changed = cx.observe_in(&renderer, window, move |this, _, window, cx| {
+            let now = this.merge_changes(cx);
+            let is_same = own.as_ref().zip(now.as_ref());
+            if !is_same.is_some_and(|(own, now)| Arc::ptr_eq(own, now)) {
+                this.close_popover_and_restore_focus(window, cx);
+            }
+        });
+        self.diff_settings_subscription = Some(changed);
     }
 }
 

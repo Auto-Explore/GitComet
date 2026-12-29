@@ -254,6 +254,31 @@ fn a_decision_about_one_side_stays_once_the_sides_are_compared(cx: &mut TestAppC
     assert_eq!(opened.progress().open, [0; 0]);
 }
 
+/// The changes have other numbers in the merge that takes the place of the one
+/// on screen.
+#[gpui::test]
+fn the_menu_of_a_conflict_closes_once_the_sides_are_compared(cx: &mut TestAppContext) {
+    const USE_REMOTE: &str = "context_menu_use_remote";
+    let file = long("long.txt");
+    let mut opened = Opened::showing(cx, &file.path, |repo| file.load_file_into(repo));
+    opened.resize(1000.0);
+    focus_diff_panel(opened.cx, &opened.view);
+    opened.keys("down");
+    let title = opened.cx.debug_bounds("merge_card_title_1").unwrap();
+    opened.right_click(title.center());
+    opened.push(|repo| file.load_into(repo));
+    opened.frame();
+    assert!(opened.is_shown(USE_REMOTE), "nothing has changed so far");
+    opened.draw();
+    let compared = ["base one", "local alone", "base two"];
+    assert_eq!(opened.told(), lines(compared));
+    assert!(!opened.is_shown(USE_REMOTE));
+    // The keyboard is back where it was.
+    opened.keys("c");
+    let decided = ["base one", "local alone", "remote two"];
+    assert_eq!(opened.told(), lines(decided));
+}
+
 /// It is somebody else who wrote the file. The merge stays until the new one is
 /// ready, or for as long as there is work in it.
 #[gpui::test]
