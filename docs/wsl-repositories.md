@@ -145,7 +145,8 @@ cargo test --locked -p gitcomet-agent --test session -- --include-ignored
   list can omit unrepresentable unstaged files. Check `git status` in WSL
   for the complete list.
 - Paths are translated only when they are absolute. Relative paths, refspecs
-  and URLs are passed as they are. A path in another distribution is refused,
-  because Git in one distribution cannot open files from another.
+  and URLs are passed as they are, and so are names inside the repository,
+  which may look like a Windows path. A path in another distribution is
+  refused, because Git in one distribution cannot open files from another.
 
 Manual checks for this feature are in [WSL testing](wslg-testing.md).
