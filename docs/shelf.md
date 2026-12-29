@@ -30,6 +30,12 @@ Shelving refuses to start, and says why, when:
 - a checked file has conflicts;
 - a checked file goes through a clean or smudge filter, such as Git LFS or
   git-crypt, whose patch would hold the filtered content;
+- a checked file has staged lines that were changed again afterwards. The
+  shelf saves the version in the folder, so the staged one would be lost.
+  Commit or unstage it first, or use **Keep local changes**, which takes
+  nothing away;
+- a checked file is staged for deletion but still in the folder, or a checked
+  rename's old name is in use again;
 - `HEAD` moved after the dialog opened.
 
 Each patch is written and read back before any file is touched. If writing

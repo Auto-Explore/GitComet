@@ -1,10 +1,12 @@
 //! The shelf's storage under the common Git directory, and the Git commands
 //! that save, remove and re-apply its patches. See `gitcomet_core::shelf`.
 
+mod staged;
+
 use super::GixRepo;
 use crate::util::{
-    git_command_timeout, run_git_capture, run_git_raw_output, run_git_simple,
-    run_git_with_stdin_capture,
+    git_command_timeout, push_literal_paths, run_git_capture, run_git_capture_bytes,
+    run_git_raw_output, run_git_simple, run_git_with_stdin_capture,
 };
 use gitcomet_core::domain::{CommitId, FileStatusKind};
 use gitcomet_core::error::{Error, ErrorKind};
@@ -134,6 +136,9 @@ impl GixRepo {
         let snapshot = self.stash_snapshot_impl(cancellation, None)?;
         let plan = self.plan_shelf(request, &snapshot.files)?;
         self.refuse_filtered(&plan)?;
+        if !request.keep_local {
+            self.refuse_unsaved_versions(&head, &plan, &snapshot.files)?;
+        }
 
         let now = std::time::SystemTime::now();
         let id = ShelfId::for_time(now);
@@ -228,6 +233,13 @@ impl GixRepo {
                     path.display()
                 )));
             }
+            if file.staged == Some(FileStatusKind::Deleted) && file.worktree.is_some() {
+                // Git compares only files in the index with `HEAD`.
+                return Err(failure(format!(
+                    "{} is staged for deletion but still in the folder. Unstage the deletion or move the file away before shelving it.",
+                    path.display()
+                )));
+            }
             let untracked =
                 file.staged.is_none() && file.unstaged == Some(FileStatusKind::Untracked);
             let (status, in_head) = if untracked {
@@ -290,6 +302,76 @@ impl GixRepo {
         Ok(())
     }
 
+    /// Refuses files that have a version the patches do not hold and that
+    /// putting the folder back to `HEAD` would erase.
+    fn refuse_unsaved_versions(
+        &self,
+        head: &CommitId,
+        plan: &[Planned],
+        files: &std::collections::BTreeMap<PathBuf, StashFile>,
+    ) -> Result<()> {
+        for planned in plan {
+            let file = &planned.file;
+            if let Some(old) = &file.old_path
+                && self.is_another_file(old, &file.path)
+            {
+                return Err(failure(format!(
+                    "{} is in the folder again, and shelving its rename to {} would overwrite it. Move it away first.",
+                    old.display(),
+                    file.path.display()
+                )));
+            }
+            if !files
+                .get(&file.path)
+                .is_some_and(|file| file.staged.is_some() && file.unstaged.is_some())
+            {
+                continue;
+            }
+            let mut staged = self.changed_lines_cmd();
+            staged
+                .args(["--cached", "--find-renames"])
+                .arg(head.0.as_ref());
+            push_literal_paths(
+                &mut staged,
+                std::iter::once(&file.path).chain(&file.old_path),
+            );
+            let mut unstaged = self.changed_lines_cmd();
+            push_literal_paths(&mut unstaged, [&file.path]);
+            if staged::staged_change_is_gone(
+                &run_git_capture_bytes(staged, "git diff --cached")?,
+                &run_git_capture_bytes(unstaged, "git diff")?,
+            ) {
+                return Err(failure(format!(
+                    "{} has staged changes that were changed again in the folder. The shelf saves only the version in the folder. Commit or unstage them first, or check “Keep local changes”.",
+                    file.path.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `old` exists apart from `new`. Where names ignore case, both
+    /// can name one file.
+    fn is_another_file(&self, old: &Path, new: &Path) -> bool {
+        let (old, new) = (self.spec.workdir.join(old), self.spec.workdir.join(new));
+        fs::symlink_metadata(&old).is_ok_and(|meta| {
+            meta.is_symlink() || !same_file::is_same_file(&old, &new).unwrap_or_default()
+        })
+    }
+
+    fn changed_lines_cmd(&self) -> Command {
+        let mut cmd = self.git_index_write_cmd();
+        cmd.args([
+            "diff",
+            "--unified=0",
+            "--inter-hunk-context=0",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+        ]);
+        cmd
+    }
+
     fn diff_cmd(&self) -> Command {
         let mut cmd = self.git_index_write_cmd();
         cmd.args([
@@ -327,10 +409,8 @@ impl GixRepo {
             return Ok(output.stdout);
         }
         let mut cmd = self.diff_cmd();
-        cmd.arg(head.0.as_ref()).arg("--").arg(&file.path);
-        if let Some(old) = &file.old_path {
-            cmd.arg(old);
-        }
+        cmd.arg(head.0.as_ref());
+        push_literal_paths(&mut cmd, std::iter::once(&file.path).chain(&file.old_path));
         let output = run_git_raw_output(cmd, "git diff")?;
         if !output.status.success() || output.stdout.is_empty() {
             return Err(failure(format!(
@@ -350,15 +430,14 @@ impl GixRepo {
         let restore = |path: &Path| -> Result<()> {
             let mut cmd = self.git_index_write_cmd();
             cmd.args(["restore", "--staged", "--worktree"])
-                .arg(format!("--source={}", head.0))
-                .arg("--")
-                .arg(path);
+                .arg(format!("--source={}", head.0));
+            push_literal_paths(&mut cmd, [path]);
             run_git_simple(cmd, "git restore")
         };
         let remove = |path: &Path| -> Result<()> {
             let mut cmd = self.git_index_write_cmd();
-            cmd.args(["rm", "--force", "--quiet", "--ignore-unmatch", "--"])
-                .arg(path);
+            cmd.args(["rm", "--force", "--quiet", "--ignore-unmatch"]);
+            push_literal_paths(&mut cmd, [path]);
             run_git_simple(cmd, "git rm")?;
             // `git rm` leaves a file it no longer tracks; remove that too.
             remove_worktree_file(&self.spec.workdir, path)
