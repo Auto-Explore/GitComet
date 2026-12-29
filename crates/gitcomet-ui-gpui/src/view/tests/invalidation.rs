@@ -468,7 +468,7 @@ fn full_chrome_layout_caches_the_pane_subviews() {
     assert!(
         normalized.contains(".when_some(left_dock,")
             && dock_source.contains("self.sidebar_pane.clone()}else{")
-            && dock_source.contains(".child(stable_cached_fill_view(pane.clone()))"),
+            && dock_source.contains("letlist=stable_cached_fill_view(pane.clone());"),
         "expected the expanded sidebar pane to mount behind the stable cache boundary"
     );
     assert!(
