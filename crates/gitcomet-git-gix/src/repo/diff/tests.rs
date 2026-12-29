@@ -1223,7 +1223,8 @@ fn persist_worktree_git_cache_file_replaces_symlink_even_with_identical_content(
     duplicate.write_all(content).expect("write cache candidate");
     duplicate.flush().expect("flush cache candidate");
 
-    persist_worktree_git_cache_file(duplicate, &cache_path).expect("replace symlinked cache file");
+    let _held = persist_worktree_git_cache_file(duplicate, &cache_path)
+        .expect("replace symlinked cache file");
 
     let metadata = std::fs::symlink_metadata(&cache_path).expect("cache metadata");
     assert!(metadata.file_type().is_file());
@@ -1247,7 +1248,7 @@ fn persist_worktree_git_cache_file_replaces_existing_cache_file() {
         .expect("write replacement cache");
     replacement.flush().expect("flush replacement cache");
 
-    persist_worktree_git_cache_file(replacement, &cache_path)
+    let _held = persist_worktree_git_cache_file(replacement, &cache_path)
         .expect("replace stale normalized cache file");
 
     assert_eq!(
@@ -1275,7 +1276,7 @@ fn persist_worktree_git_cache_file_preserves_identical_existing_file() {
         .expect("write identical cache candidate");
     duplicate.flush().expect("flush identical cache candidate");
 
-    persist_worktree_git_cache_file(duplicate, &cache_path)
+    let _held = persist_worktree_git_cache_file(duplicate, &cache_path)
         .expect("keep identical normalized cache file");
 
     let metadata = std::fs::metadata(&cache_path).expect("preserved cache metadata");

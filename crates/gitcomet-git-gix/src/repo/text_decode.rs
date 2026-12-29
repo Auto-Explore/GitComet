@@ -2,8 +2,10 @@
 //! already plain UTF-8 pass through untouched; anything else is transcoded
 //! once into a content-addressed UTF-8 cache file.
 
+use super::diff::preview_cache::{
+    lease_saved_preview, persist_worktree_git_cache_file, preview_cache_dir,
+};
 use super::diff::text_conversion::keep_while_shown;
-use super::diff::{persist_worktree_git_cache_file, preview_cache_dir};
 use super::{DiskFileStamp, GixRepo, TEMP_FILE_MEMO_LIMIT};
 use gitcomet_core::domain::{FileDiffText, FileDiffTextSource, SideLease, WeakSideLease};
 use gitcomet_core::error::Error;
@@ -271,12 +273,15 @@ impl GixRepo {
         if !converted && let Some(entry) = self.text_format_memo_get(key) {
             match entry.transcoded {
                 None => return Ok(source.with_format(entry.format)),
-                Some((path, identity, Some(stamp)))
-                    if DiskFileStamp::read(&path) == Some(stamp) =>
-                {
-                    return Ok(source
-                        .transcoded_at(path, identity)
-                        .with_format(entry.format));
+                Some((path, identity, Some(stamp))) => {
+                    if let Some(saved) = lease_saved_preview(&path)
+                        && DiskFileStamp::read(&path) == Some(stamp)
+                    {
+                        return Ok(source
+                            .transcoded_at(path, identity)
+                            .with_lease(saved)
+                            .with_format(entry.format));
+                    }
                 }
                 Some(_) => {}
             }
@@ -337,10 +342,10 @@ impl GixRepo {
             if format.format.bom { "+bom" } else { "" }
         ));
         let cache_path = utf8_cache_path(logical_path, &identity)?;
-        let created = persist_worktree_git_cache_file(tmp_file, &cache_path)?;
+        let saved = persist_worktree_git_cache_file(tmp_file, &cache_path)?;
         // A file this call created is private to it (0600, content-addressed,
         // never rewritten), so its fresh timestamps cannot hide a later write.
-        let stamp = if created {
+        let stamp = if saved.created {
             DiskFileStamp::read(&cache_path)
         } else {
             DiskFileStamp::read_for_verification_memo(&cache_path)
@@ -354,6 +359,7 @@ impl GixRepo {
         );
         Ok(source
             .transcoded_at(cache_path, identity)
+            .with_lease(saved.lease)
             .with_format(format))
     }
 

@@ -20,7 +20,7 @@ crates/gitcomet-extension-example-app/src/main.rs display-name 1 the example pro
 crates/gitcomet-extension-example/src/lib.rs package-metadata 1 the example product's own identity (definition site)
 crates/gitcomet-fs-watch/src/macos.rs identifier 1 FSEvents dispatch queue label
 crates/gitcomet-git-gix/examples/status-refresh-bench.rs identifier 2 benchmark example scratch names
-crates/gitcomet-git-gix/src/repo/diff.rs identifier 1 preview cache directory name
+crates/gitcomet-git-gix/src/repo/diff/preview_cache.rs identifier 1 preview cache directory name
 crates/gitcomet-git-gix/src/repo/history.rs identifier 2 cherry-pick mainline state files in .git, shared by every product
 crates/gitcomet-git-gix/src/repo/history_rebase.rs identifier 4 rebase state files in .git, shared by every product for resumable rebases
 crates/gitcomet-git-gix/src/repo/maintenance.rs identifier 1 progress thread name (profiler attribution)
