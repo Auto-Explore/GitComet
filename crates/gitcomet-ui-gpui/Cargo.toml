@@ -72,6 +72,8 @@ smol = { workspace = true }
 stats_alloc = { workspace = true }
 sysinfo = { workspace = true }
 tempfile = { workspace = true }
+unicode-segmentation = { workspace = true }
+unicode-width = { workspace = true }
 url = { workspace = true }
 anyhow = { workspace = true }
 

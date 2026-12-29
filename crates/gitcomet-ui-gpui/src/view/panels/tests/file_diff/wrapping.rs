@@ -593,6 +593,81 @@ fn split_diff_word_wrap_copy_omits_soft_wrap_newlines(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
+fn collapsed_markdown_diff_wraps_wide_text_inside_the_painted_column(
+    cx: &mut gpui::TestAppContext,
+) {
+    crate::kit::test_support::use_real_text_backend_with_startup_font(cx);
+    cx.update(|app| crate::bundled_fonts::register_after_first_frame(app).unwrap());
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
+    cx.simulate_resize(gpui::size(px(1400.0), px(620.0)));
+
+    let line = format!(
+        "- 更新 `model.onnx` {}",
+        "提升中英混说、抗噪与标点断句准确率。".repeat(6)
+    );
+    push_regular_diff_content_mode_state(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(70608),
+        "wrap_markdown_cjk",
+        "CHANGELOG.md".into(),
+        format!("--- a/CHANGELOG.md\n+++ b/CHANGELOG.md\n@@ -1 +1,2 @@\n # 更新日志\n+{line}\n"),
+        "# 更新日志\n".into(),
+        format!("# 更新日志\n{line}\n"),
+    );
+    let renderer = crate::view::test_support::diff_renderer(cx, &view);
+    for (mode, region) in [
+        (DiffViewMode::Inline, DiffTextRegion::Inline),
+        (DiffViewMode::Split, DiffTextRegion::SplitRight),
+    ] {
+        cx.update(|_, app| {
+            view.update(app, |this, cx| {
+                this.set_diff_content_mode(DiffContentMode::Collapsed, cx);
+                this.set_diff_view_mode(mode, cx);
+                this.set_diff_word_wrap(true, cx);
+            });
+        });
+        wait_for_main_pane_condition(
+            cx,
+            &view,
+            "wrapped Markdown diff ready",
+            |pane| {
+                pane.diff_view == mode
+                    && pane.is_collapsed_diff_projection_active()
+                    && pane.diff_wrap_projection_active()
+            },
+            |pane| pane.diff_wrap_visible_cache_key,
+        );
+        draw_and_drain_test_window(cx);
+
+        cx.update(|_, app| {
+            let pane = renderer.read(app);
+            let mut painted = String::new();
+            for ix in 0..pane.diff_visible_len() {
+                let Some(hit) = pane.diff_text_hitboxes.get(&(ix, region)) else {
+                    continue;
+                };
+                let layout = &pane
+                    .diff_text_layout_cache
+                    .get(&hit.layout_key)
+                    .unwrap()
+                    .layout;
+                assert!(
+                    layout.width <= hit.bounds.size.width,
+                    "{mode:?} row {ix} measured {:?} in {:?} of space: {:?}",
+                    layout.width,
+                    hit.bounds.size.width,
+                    hit.painted_text
+                );
+                painted.push_str(&hit.painted_text);
+            }
+            assert_eq!(painted, format!("# 更新日志{line}"));
+        });
+    }
+}
+
+#[gpui::test]
 fn collapsed_diff_word_wrap_continuation_rows_use_source_visible_row(
     cx: &mut gpui::TestAppContext,
 ) {

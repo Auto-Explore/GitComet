@@ -1370,10 +1370,9 @@ pub(in crate::view) use self::diff_canvas::annotation::{
 
 pub(in crate::view) use self::diff_canvas::{
     AnnotArea, DiffStageHover, DiffStageSlot, DiffTextWrapSlice, DiffWrapByteRange,
-    LineNumberCells, diff_change_bar_width as diff_canvas_change_bar_width,
-    diff_row_horizontal_padding as diff_canvas_row_horizontal_padding,
-    diff_text_wrap_char_width as diff_canvas_text_wrap_char_width, horizontal_column,
-    is_streamable_diff_text, whitespace_visible_diff_offset_map,
+    DiffWrapMetrics, LineNumberCells, diff_change_bar_width as diff_canvas_change_bar_width,
+    diff_row_horizontal_padding as diff_canvas_row_horizontal_padding, diff_text_wrap_metrics,
+    horizontal_column, is_streamable_diff_text, whitespace_visible_diff_offset_map,
 };
 #[cfg(test)]
 pub(in crate::view) use self::diff_canvas::{
@@ -1381,6 +1380,7 @@ pub(in crate::view) use self::diff_canvas::{
     clear_focused_change_block_paint_log_for_tests,
     diff_inline_text_start as diff_canvas_inline_text_start, diff_paint_log_for_tests,
     diff_single_column_text_start as diff_canvas_single_column_text_start,
+    diff_text_wrap_char_width as diff_canvas_text_wrap_char_width,
     focused_change_block_paint_log_for_tests,
 };
 

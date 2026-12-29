@@ -118,7 +118,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panes/details.rs::apply_state_snapshot
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/details.rs::new 254 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::resync_conflict_resolver_from_state 291 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::sync_conflict_resolver 394 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/diff_wrap.rs::diff_wrap_ranges_for_source_visible_ix 212 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/init.rs::new 539 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/live_syntax.rs::refresh_conflict_resolved_output_syntax 226 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/outline.rs::recompute_conflict_resolved_outline_and_provenance_incremental 300 -

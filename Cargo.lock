@@ -2929,6 +2929,8 @@ dependencies = [
  "tempfile",
  "tree-sitter",
  "tree-sitter-rust",
+ "unicode-segmentation",
+ "unicode-width 0.2.3",
  "url",
 ]
 

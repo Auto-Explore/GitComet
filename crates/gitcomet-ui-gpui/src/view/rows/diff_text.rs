@@ -6,6 +6,8 @@ use rustc_hash::FxHasher;
 use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
+use unicode_segmentation::UnicodeSegmentation as _;
+use unicode_width::UnicodeWidthStr as _;
 
 mod build;
 mod display;
@@ -150,6 +152,8 @@ pub(in crate::view) fn whitespace_visible_text(text: &str) -> SharedString {
     whitespace_visible_text_and_highlights(text, &[]).0
 }
 
+const VISIBLE_EOL: char = '\u{21B5}';
+
 pub(in crate::view) fn whitespace_visible_line_text(text: &str) -> SharedString {
     whitespace_visible_line_text_and_highlights(text, &[]).0
 }
@@ -163,7 +167,7 @@ pub(in crate::view) fn whitespace_visible_multiline_text(text: &str) -> SharedSt
             '\t' => out.push('\u{2192}'),
             '\r' => out.push('\u{240D}'),
             '\n' => {
-                out.push('\u{21B5}');
+                out.push(VISIBLE_EOL);
                 out.push('\n');
             }
             _ if ch.is_whitespace() => out.push('\u{2420}'),
@@ -236,74 +240,6 @@ pub(in crate::view) fn whitespace_visible_line_styled_text_for_raw(
     whitespace_visible_line_styled_text(styled)
 }
 
-#[cfg(test)]
-pub(in crate::view) fn diff_wrap_row_count_for_text(
-    tab_width: usize,
-    text: &str,
-    wrap_columns: usize,
-) -> usize {
-    if text.is_empty() {
-        return 1;
-    }
-
-    let mut row_start = 0usize;
-    let mut line_column = 0usize;
-    let mut count = 0usize;
-    let wrap_columns = wrap_columns.max(1);
-    while row_start < text.len() {
-        let Some((_, next_start)) = diff_wrap_next_range_for_text(
-            tab_width,
-            text,
-            wrap_columns,
-            row_start,
-            &mut line_column,
-        ) else {
-            break;
-        };
-        count += 1;
-        if next_start <= row_start {
-            break;
-        }
-        row_start = next_start;
-    }
-    count.max(1)
-}
-
-#[cfg(test)]
-pub(in crate::view) fn diff_wrap_range_for_text(
-    tab_width: usize,
-    text: &str,
-    wrap_columns: usize,
-    wrap_ix: usize,
-) -> Option<Range<usize>> {
-    if text.is_empty() {
-        return (wrap_ix == 0).then_some(0..0);
-    }
-
-    let mut row_start = 0usize;
-    let mut row_ix = 0usize;
-    let mut line_column = 0usize;
-    let wrap_columns = wrap_columns.max(1);
-    while row_start < text.len() {
-        let (range, next_start) = diff_wrap_next_range_for_text(
-            tab_width,
-            text,
-            wrap_columns,
-            row_start,
-            &mut line_column,
-        )?;
-        if row_ix == wrap_ix {
-            return Some(range);
-        }
-        if next_start <= row_start {
-            break;
-        }
-        row_start = next_start;
-        row_ix += 1;
-    }
-    None
-}
-
 pub(in crate::view) fn slice_cached_diff_styled_text(
     styled: &CachedDiffStyledText,
     range: Range<usize>,
@@ -339,123 +275,69 @@ pub(in crate::view) fn slice_cached_diff_styled_text(
 }
 
 pub(in crate::view) fn diff_wrap_ranges_for_text(
-    tab_width: usize,
+    metrics: DiffWrapMetrics,
     text: &str,
     wrap_columns: usize,
-) -> Vec<Range<usize>> {
-    if text.is_empty() {
-        return std::iter::once(0..0).collect();
-    }
-
-    let wrap_columns = wrap_columns.max(1);
-    let mut ranges = Vec::new();
-    let mut row_start = 0usize;
-    let mut line_column = 0usize;
-
-    while row_start < text.len() {
-        let Some((range, next_start)) = diff_wrap_next_range_for_text(
-            tab_width,
-            text,
-            wrap_columns,
-            row_start,
-            &mut line_column,
-        ) else {
-            break;
-        };
-        ranges.push(range);
-        if next_start <= row_start {
-            break;
+) -> impl Iterator<Item = Range<usize>> {
+    let ascii = text.is_ascii();
+    let column_width = f64::from(metrics.column);
+    let wide_width = f64::from(metrics.wide);
+    let budget = wrap_columns.max(1) as f64 * column_width;
+    let mut next_row = Some(0);
+    let mut line_column = 0;
+    std::iter::from_fn(move || {
+        let row_start = next_row?;
+        let mut end = row_start;
+        let mut used = 0.0;
+        let mut last_break = None;
+        let mut clusters = (!ascii).then(|| text[row_start..].graphemes(true));
+        while end < text.len() {
+            let cluster = match &mut clusters {
+                Some(clusters) => clusters.next()?,
+                None => &text[end..end + 1],
+            };
+            let ch = cluster.chars().next()?;
+            // Tab stops follow the source scalars used by tab expansion. Only
+            // the visual width follows the grapheme and its fallback font.
+            let (advance, cells) = if ch == '\t' {
+                let span = crate::view::tab_width::char_columns(metrics.tab_width, ch, line_column);
+                (span, span)
+            } else if cluster.len() == 1 {
+                (1, 1)
+            } else {
+                (cluster.chars().count(), cluster.width())
+            };
+            let wide = cells == 2 && ch != '\t';
+            let width = if wide {
+                wide_width
+            } else {
+                cells as f64 * column_width
+            };
+            if end > row_start && used + width > budget {
+                // Wide text can break between characters. A following space
+                // or line-end marker also leaves the preceding word intact.
+                if !wide
+                    && !ch.is_whitespace()
+                    && ch != VISIBLE_EOL
+                    && let Some(boundary) = last_break
+                {
+                    (end, line_column) = boundary;
+                }
+                break;
+            }
+            used += width;
+            end += cluster.len();
+            line_column += advance;
+            if cluster.ends_with('\n') {
+                break;
+            }
+            if wide || ch.is_whitespace() {
+                last_break = Some((end, line_column));
+            }
         }
-        row_start = next_start;
-    }
-
-    if ranges.is_empty() {
-        ranges.push(0..0);
-    }
-    ranges
-}
-
-/// The next wrapped row from `row_start`. `line_column` is the line's column
-/// at `row_start` — a tab's width depends on it — and is advanced to the
-/// column where the next row starts.
-fn diff_wrap_next_range_for_text(
-    tab_width: usize,
-    text: &str,
-    wrap_columns: usize,
-    row_start: usize,
-    line_column: &mut usize,
-) -> Option<(Range<usize>, usize)> {
-    if row_start >= text.len() || !text.is_char_boundary(row_start) {
-        return None;
-    }
-
-    let mut end = row_start;
-    let mut column = 0usize;
-    let mut last_break = None;
-    let mut forced_newline = false;
-    let mut saw_char = false;
-    // Line columns at `end` and at `last_break`, so the next row knows its own.
-    let mut end_line_column = *line_column;
-    let mut break_line_column = *line_column;
-
-    for (rel_start, ch) in text[row_start..].char_indices() {
-        let start = row_start + rel_start;
-        let char_end = start + ch.len_utf8();
-        let width = crate::view::tab_width::char_columns(tab_width, ch, end_line_column);
-        if column > 0 && column + width > wrap_columns {
-            break;
-        }
-
-        saw_char = true;
-        column += width;
-        end = char_end;
-        end_line_column += width;
-        if ch.is_whitespace() {
-            last_break = Some(char_end);
-            break_line_column = end_line_column;
-        }
-        if ch == '\n' {
-            forced_newline = true;
-            break;
-        }
-        if column >= wrap_columns {
-            break;
-        }
-    }
-
-    if !saw_char {
-        return None;
-    }
-
-    let next_start = if end >= text.len() || forced_newline {
-        end
-    } else if text[end..].chars().next().is_some_and(char::is_whitespace) {
-        // The word ended exactly on the column boundary, so the row is not
-        // splitting one — keep it full and let the following whitespace open
-        // the next row. Backing up to `last_break` here would drop a whole
-        // word that fit, wrapping the line short of the width it had.
-        end
-    } else {
-        last_break
-            .filter(|break_ix| *break_ix > row_start)
-            .unwrap_or(end)
-    };
-    let next_start = if next_start > row_start {
-        next_start
-    } else {
-        row_start + text[row_start..].chars().next()?.len_utf8()
-    };
-    *line_column = if next_start == end {
-        end_line_column
-    } else if Some(next_start) == last_break {
-        break_line_column
-    } else {
-        // A single character wider than the row: count it from the start.
-        let ch = text[row_start..].chars().next()?;
-        *line_column + crate::view::tab_width::char_columns(tab_width, ch, *line_column)
-    };
-
-    Some((row_start..next_start, next_start))
+        next_row = (end < text.len()).then_some(end);
+        Some(row_start..end)
+    })
 }
 
 fn clamp_to_char_boundary(text: &str, mut ix: usize) -> usize {
@@ -511,7 +393,7 @@ fn whitespace_visible_text_and_highlights_impl(
             ' ' => out.push('\u{00B7}'),
             '\t' => out.push('\u{2192}'),
             '\r' => out.push('\u{240D}'),
-            '\n' => out.push('\u{21B5}'),
+            '\n' => out.push(VISIBLE_EOL),
             _ if ch.is_whitespace() => out.push('\u{2420}'),
             _ => out.push(ch),
         }
@@ -523,7 +405,7 @@ fn whitespace_visible_text_and_highlights_impl(
     }
 
     if append_eol_marker && !text.ends_with('\n') {
-        out.push('\u{21B5}');
+        out.push(VISIBLE_EOL);
     }
 
     let mut remapped = Vec::with_capacity(highlights.len());
