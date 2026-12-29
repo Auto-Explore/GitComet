@@ -6,7 +6,7 @@ use crate::view::test_support::{push_test_state, redraw};
 use gitcomet_core::domain::{
     Branch, Commit, DiffArea, LogPage, RepoStatus, Upstream, UpstreamDivergence,
 };
-use gitcomet_core::services::CommitRewrite;
+use gitcomet_core::services::{CheckedOutHead, CommitRewrite};
 use gitcomet_state::model::CommitMultiSelection;
 
 const REPO: RepoId = RepoId(1);
@@ -81,7 +81,10 @@ fn confirm(commit: u8, rewrite: CommitRewrite) -> PopoverKind {
     PopoverKind::CommitRewriteConfirm {
         repo_id: REPO,
         commit_id: id(commit),
-        expected_head: id(3),
+        expected_head: CheckedOutHead {
+            commit: id(3),
+            branch: Some("main".into()),
+        },
         rewrite,
     }
 }
@@ -392,7 +395,8 @@ fn the_dialog_repaints_for_everything_that_decides_the_action() {
         |repo: RepoState| notify_fingerprint(&app_state_with_repo(repo, REPO), &popover, None);
     let before = fingerprint(repo(2, 4));
     assert_eq!(before, fingerprint(repo(2, 4)));
-    let changes: [(&str, fn(&mut RepoState)); 9] = [
+    type Change = fn(&mut RepoState);
+    let changes: [(&str, Change); 9] = [
         ("busy", |repo| repo.local_actions_in_flight = 1),
         ("log", |repo| repo.history_state.log_rev += 1),
         ("index", |repo| repo.history_state.indexed.rev += 1),

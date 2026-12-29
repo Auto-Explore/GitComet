@@ -589,16 +589,20 @@ pub(super) fn rewrite_commit(
     state: &mut AppState,
     repo_id: RepoId,
     commit_id: gitcomet_core::domain::CommitId,
-    expected_head: gitcomet_core::domain::CommitId,
+    expected_head: gitcomet_core::services::CheckedOutHead,
     rewrite: CommitRewrite,
 ) -> Vec<Effect> {
     let Some(repo) = state.repos.iter().find(|repo| repo.id == repo_id) else {
         return Vec::new();
     };
-    // The history may have changed since the dialog opened.
+    // The history or the checkout may have changed since the dialog opened.
     let head = repo.head_commit_id();
-    let refusal = if head.as_ref() != Some(&expected_head) {
+    let refusal = if head.as_ref() != Some(&expected_head.commit) {
         Some("HEAD has moved since you chose the commit, so nothing was changed.")
+    } else if repo.checked_out_head().as_ref() != Some(&expected_head) {
+        Some(
+            "The branch you chose the commit on is not checked out any more, so nothing was changed.",
+        )
     } else {
         let position = repo.find_first_parent_position(&commit_id, head.as_ref());
         repo.commit_rewrite_disabled_reason(&commit_id, rewrite, position)

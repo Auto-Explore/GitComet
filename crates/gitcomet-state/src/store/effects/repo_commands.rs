@@ -1960,7 +1960,7 @@ fn schedule_rewrite_commit(
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
     commit_id: gitcomet_core::domain::CommitId,
-    expected_head: gitcomet_core::domain::CommitId,
+    expected_head: gitcomet_core::services::CheckedOutHead,
     rewrite: CommitRewrite,
     auth: Option<StagedGitAuth>,
 ) {

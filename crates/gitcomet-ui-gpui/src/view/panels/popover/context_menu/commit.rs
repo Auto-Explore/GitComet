@@ -151,7 +151,7 @@ fn merge_submenu(
 fn rewrite_items(repo: &RepoState, commit_id: &CommitId) -> Vec<ContextMenuItem> {
     let selection = &repo.history_state.multi_selection;
     let Some(expected_head) = repo
-        .head_commit_id()
+        .checked_out_head()
         .filter(|_| !selection.is_multi_with(commit_id))
     else {
         return Vec::new();

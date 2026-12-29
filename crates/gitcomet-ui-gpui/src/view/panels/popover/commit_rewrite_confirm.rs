@@ -6,7 +6,7 @@ use super::{
     dialog_cancel_button, warning_note,
 };
 use gitcomet_core::domain::CommitId;
-use gitcomet_core::services::CommitRewrite;
+use gitcomet_core::services::{CheckedOutHead, CommitRewrite};
 use gitcomet_state::model::{RepoId, RepoState};
 use gitcomet_state::msg::Msg;
 use gpui::prelude::*;
@@ -55,7 +55,7 @@ pub(super) fn panel(
     this: &mut PopoverHost,
     repo_id: RepoId,
     commit_id: CommitId,
-    expected_head: CommitId,
+    expected_head: CheckedOutHead,
     rewrite: CommitRewrite,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {

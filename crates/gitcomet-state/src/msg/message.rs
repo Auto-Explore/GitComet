@@ -15,10 +15,11 @@ use gitcomet_core::process::GitRuntimeState;
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::GitRepository;
 use gitcomet_core::services::{
-    CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome, CommitRewrite, ConflictSide,
-    ForcePushLease, GitHooks, InteractiveRebaseEntry, MergeFastForward, PullMode, RemoteUrlKind,
-    ResetMode, SafePushAfterCommitContext, SafePushAfterCommitDecision, SafePushAfterCommitTarget,
-    SequencerState, SubmoduleTrustDecision, SubmoduleTrustTarget, WorktreeCheckout,
+    CheckedOutHead, CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome, CommitRewrite,
+    ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry, MergeFastForward, PullMode,
+    RemoteUrlKind, ResetMode, SafePushAfterCommitContext, SafePushAfterCommitDecision,
+    SafePushAfterCommitTarget, SequencerState, SubmoduleTrustDecision, SubmoduleTrustTarget,
+    WorktreeCheckout,
 };
 use gitcomet_core::signing_tools::SigningToolsState;
 use std::path::PathBuf;
@@ -1285,11 +1286,11 @@ pub enum Msg {
     },
     /// Folds `commit_id` into the commit before it, or drops it, and replays
     /// the commits after it. Does nothing when HEAD is no longer
-    /// `expected_head`.
+    /// `expected_head`, on the same branch.
     RewriteCommit {
         repo_id: RepoId,
         commit_id: CommitId,
-        expected_head: CommitId,
+        expected_head: CheckedOutHead,
         rewrite: CommitRewrite,
     },
     /// Replaces the message of `commit_id`: HEAD, or a commit on HEAD's

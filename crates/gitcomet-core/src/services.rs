@@ -555,6 +555,15 @@ pub struct CommitOperationOutcome {
     pub post_head: Option<CommitId>,
 }
 
+/// The commit HEAD is at and the branch that moves with it, `None` when it is
+/// detached. Branches can share a commit, so the commit alone does not tell
+/// which of them an action was confirmed for.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedOutHead {
+    pub commit: CommitId,
+    pub branch: Option<String>,
+}
+
 /// A rewrite of one commit on the current branch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum CommitRewrite {
@@ -1851,13 +1860,13 @@ pub trait GitRepository: Send + Sync {
     }
     /// Folds or drops `commit_id`, which must be on HEAD's linear first-parent
     /// history, and replays the commits after it. Refuses when HEAD is no
-    /// longer `expected_head`. A drop that conflicts stays paused and returns
-    /// Git's non-zero exit code; every other failure leaves the branch, the
-    /// index and the files as they were.
+    /// longer `expected_head`, on the same branch. A drop that conflicts stays
+    /// paused and returns Git's non-zero exit code; every other failure leaves
+    /// the branch, the index and the files as they were.
     fn rewrite_commit_with_output(
         &self,
         _commit_id: &CommitId,
-        _expected_head: &CommitId,
+        _expected_head: &CheckedOutHead,
         _rewrite: CommitRewrite,
     ) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(

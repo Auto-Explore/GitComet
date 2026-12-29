@@ -4,7 +4,7 @@ use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::domain::*;
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
-    CommitRewrite, ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry,
+    CheckedOutHead, CommitRewrite, ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry,
     MergeFastForward, PullFetchScope, PullMode, RemoteUrlKind, ResetMode,
     SafePushAfterCommitContext, SafePushAfterCommitTarget, SubmoduleTrustTarget, WorktreeCheckout,
 };
@@ -301,7 +301,7 @@ pub enum RepoCommandEffect {
     RewriteCommit {
         repo_id: RepoId,
         commit_id: CommitId,
-        expected_head: CommitId,
+        expected_head: CheckedOutHead,
         rewrite: CommitRewrite,
         /// Signing auth staged when a rolled-back rewrite runs again.
         auth: Option<StagedGitAuth>,

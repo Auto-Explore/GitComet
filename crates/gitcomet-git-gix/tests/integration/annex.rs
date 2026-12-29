@@ -544,13 +544,17 @@ fn the_adjustment_commit_is_neither_dropped_nor_folded_nor_folded_into() {
     )
     .unwrap();
     let head = || CommitId(git_stdout(&repo, &["rev-parse", "HEAD"]).into());
+    let checked_out = || gitcomet_core::services::CheckedOutHead {
+        commit: head(),
+        branch: Some(git_stdout(&repo, &["branch", "--show-current"])),
+    };
     let refused = |commit: &CommitId, rewrite| {
-        let before = head();
+        let before = checked_out();
         let error = open(&repo)
             .rewrite_commit_with_output(commit, &before, rewrite)
             .expect_err("git-annex would lose the change");
         assert!(error.to_string().contains("adjusted branch"), "{error}");
-        assert_eq!(head(), before);
+        assert_eq!(checked_out(), before);
     };
     let adjustment = head();
     refused(&adjustment, Drop);
@@ -565,7 +569,7 @@ fn the_adjustment_commit_is_neither_dropped_nor_folded_nor_folded_into() {
 
     // The user's own commit can still go.
     open(&repo)
-        .rewrite_commit_with_output(&own, &own, Drop)
+        .rewrite_commit_with_output(&own, &checked_out(), Drop)
         .unwrap();
     assert_eq!(head(), adjustment);
 }

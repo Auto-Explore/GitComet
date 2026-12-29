@@ -1,7 +1,7 @@
 use gitcomet_core::domain::{CommitId, Upstream};
 use gitcomet_core::git_flow::plan::WorktreeCleanup;
 use gitcomet_core::services::{
-    CommitRewrite, ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry,
+    CheckedOutHead, CommitRewrite, ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry,
     MergeFastForward, PullMode, RemoteUrlKind, ResetMode, SafePushAfterCommitTarget,
     SubmoduleTrustTarget, WorktreeCheckout,
 };
@@ -168,7 +168,7 @@ pub enum RepoCommandKind {
     },
     RewriteCommit {
         commit_id: CommitId,
-        expected_head: CommitId,
+        expected_head: CheckedOutHead,
         rewrite: CommitRewrite,
     },
     RewordCommit {

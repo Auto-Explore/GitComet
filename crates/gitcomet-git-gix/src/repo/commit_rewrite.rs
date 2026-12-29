@@ -6,7 +6,9 @@ use super::history_rebase::{first_parent_distance, rebase_state_matches};
 use crate::util::{validate_hex_commit_id, with_shared_git_auth};
 use gitcomet_core::domain::{CommitId, short_commit_id};
 use gitcomet_core::error::{Error, ErrorKind};
-use gitcomet_core::services::{CommandOutput, CommitRewrite, InteractiveRebaseAction, Result};
+use gitcomet_core::services::{
+    CheckedOutHead, CommandOutput, CommitRewrite, InteractiveRebaseAction, Result,
+};
 
 fn rewrite_error(rewrite: CommitRewrite, message: impl std::fmt::Display) -> Error {
     let verb = match rewrite {
@@ -40,7 +42,7 @@ impl GixRepo {
     pub(super) fn rewrite_commit_with_output_impl(
         &self,
         commit_id: &CommitId,
-        expected_head: &CommitId,
+        expected_head: &CheckedOutHead,
         rewrite: CommitRewrite,
     ) -> Result<CommandOutput> {
         with_shared_git_auth(|| self.rewrite_commit(commit_id, expected_head, rewrite))
@@ -49,7 +51,7 @@ impl GixRepo {
     fn rewrite_commit(
         &self,
         commit_id: &CommitId,
-        expected_head: &CommitId,
+        expected_head: &CheckedOutHead,
         rewrite: CommitRewrite,
     ) -> Result<CommandOutput> {
         validate_hex_commit_id(commit_id)?;
@@ -80,7 +82,7 @@ impl GixRepo {
             && let Some(message) = plain_text_message(&peel_commit(&repo, &parent_hex)?)
         {
             let parent = CommitId(parent_hex.into());
-            return self.squash_commits_with_output_impl(&parent, expected_head, &message);
+            return self.squash_commits_with_output_impl(&parent, &expected_head.commit, &message);
         }
         self.replay_rewritten(head, &target, grandparent, distance + 2, rewrite)
     }
@@ -89,18 +91,24 @@ impl GixRepo {
     fn head_to_rewrite(
         &self,
         repo: &gix::Repository,
-        expected_head: &CommitId,
+        expected_head: &CheckedOutHead,
         rewrite: CommitRewrite,
     ) -> Result<gix::ObjectId> {
         let head =
             gix_head_id_or_none(repo)?.ok_or_else(|| rewrite_error(rewrite, "HEAD is unborn"))?;
         if !head
             .to_string()
-            .eq_ignore_ascii_case(expected_head.as_ref())
+            .eq_ignore_ascii_case(expected_head.commit.as_ref())
         {
             return Err(rewrite_error(
                 rewrite,
                 "HEAD has moved since you chose the commit, so nothing was changed",
+            ));
+        }
+        if self.current_branch_name()? != expected_head.branch {
+            return Err(rewrite_error(
+                rewrite,
+                "the branch you chose the commit on is not checked out any more, so nothing was changed",
             ));
         }
         if let Some(operation) = self.operation_in_progress_label()? {

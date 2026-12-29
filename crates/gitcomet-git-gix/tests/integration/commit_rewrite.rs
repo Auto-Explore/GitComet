@@ -12,13 +12,23 @@ use gitcomet_core::auth::{
     stage_git_auth_for_current_thread,
 };
 use gitcomet_core::error::ErrorKind;
-use gitcomet_core::services::{CancellationToken, CommandOutput, CommitRewrite, Result};
+use gitcomet_core::services::{
+    CancellationToken, CheckedOutHead, CommandOutput, CommitRewrite, Result,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 fn rewrite(repo: &Path, commit: &str, rewrite: CommitRewrite) -> Result<CommandOutput> {
-    let head = commit_id(&rev_parse(repo, "HEAD"));
+    let head = checked_out(repo);
     open_backend(repo).rewrite_commit_with_output(&commit_id(commit), &head, rewrite)
+}
+
+fn checked_out(repo: &Path) -> CheckedOutHead {
+    let branch = git_stdout(repo, &["branch", "--show-current"]);
+    CheckedOutHead {
+        commit: commit_id(&rev_parse(repo, "HEAD")),
+        branch: (!branch.is_empty()).then_some(branch),
+    }
 }
 
 fn subjects(repo: &Path) -> String {
@@ -314,12 +324,12 @@ fn a_moved_head_or_a_paused_operation_refuses() {
     let (_dir, repo) = temp_repo();
     let commits = files_repo(&repo, &["root", "a", "b"]);
     let before = snapshot(&repo);
+    let moved = CheckedOutHead {
+        commit: commit_id(&commits[1]),
+        ..checked_out(&repo)
+    };
     let error = open_backend(&repo)
-        .rewrite_commit_with_output(
-            &commit_id(&commits[1]),
-            &commit_id(&commits[1]),
-            CommitRewrite::Drop,
-        )
+        .rewrite_commit_with_output(&moved.commit, &moved, CommitRewrite::Drop)
         .unwrap_err();
     assert!(error.to_string().contains("HEAD has moved"), "{error}");
     assert_eq!(snapshot(&repo), before);
@@ -331,6 +341,48 @@ fn a_moved_head_or_a_paused_operation_refuses() {
         "{error}"
     );
     assert_eq!(rev_parse(&repo, "HEAD"), commits[2]);
+}
+
+#[test]
+fn another_branch_at_the_same_commit_is_not_rewritten() {
+    let (_dir, repo) = temp_repo();
+    let commits = files_repo(&repo, &["root", "a", "b"]);
+    let main = checked_out(&repo);
+    run_git(&repo, &["checkout", "-q", "-b", "feature"]);
+    let feature = checked_out(&repo);
+    run_git(&repo, &["checkout", "-q", "--detach"]);
+    let detached = checked_out(&repo);
+    assert_eq!(main.commit, feature.commit);
+    let refs = || git_stdout(&repo, &["for-each-ref", "refs/heads"]);
+    let before = refs();
+
+    let main_name = main.branch.clone().unwrap();
+    for (checkout, chosen_on) in [
+        (&[main_name.as_str()][..], [&feature, &detached]),
+        (&["--detach"], [&main, &feature]),
+    ] {
+        run_git(&repo, &[&["checkout", "-q"], checkout].concat());
+        for expected in chosen_on {
+            for (commit, action) in [
+                (&commits[1], CommitRewrite::Drop),
+                (&commits[2], CommitRewrite::Drop),
+                (&commits[2], CommitRewrite::Fold),
+            ] {
+                let head = snapshot(&repo);
+                let error = open_backend(&repo)
+                    .rewrite_commit_with_output(&commit_id(commit), expected, action)
+                    .unwrap_err();
+                assert!(error.to_string().contains("not checked out"), "{error}");
+                assert_eq!(snapshot(&repo), head);
+            }
+        }
+    }
+    assert_eq!(refs(), before);
+
+    run_git(&repo, &["checkout", "-q", "feature"]);
+    rewrite(&repo, &commits[2], CommitRewrite::Drop).unwrap();
+    assert_eq!(rev_parse(&repo, "feature"), commits[1]);
+    assert_eq!(rev_parse(&repo, &main_name), commits[2]);
 }
 
 #[test]

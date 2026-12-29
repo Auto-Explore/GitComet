@@ -2,7 +2,7 @@ use super::reword::signing_error;
 use super::*;
 use crate::msg::InternalMsg;
 use gitcomet_core::domain::{Commit, LogPage, RepoStatus};
-use gitcomet_core::services::CommitRewrite;
+use gitcomet_core::services::{CheckedOutHead, CommitRewrite};
 
 const REPO: RepoId = RepoId(1);
 
@@ -10,7 +10,14 @@ fn id(value: u8) -> CommitId {
     CommitId(format!("{value:02x}").repeat(20).into())
 }
 
-/// 3 (HEAD) - 2 - 1 - 0 on `main`, with a clean checkout.
+fn detached(commit: u8) -> CheckedOutHead {
+    CheckedOutHead {
+        commit: id(commit),
+        branch: None,
+    }
+}
+
+/// 3 (HEAD) - 2 - 1 - 0, detached, with a clean checkout.
 fn fixture() -> (RepositoryRuntimes, AppState) {
     let mut repo = RepoState::new_opening(
         REPO,
@@ -49,7 +56,7 @@ fn rewrite(commit: u8, expected_head: u8, rewrite: CommitRewrite) -> Msg {
     Msg::RewriteCommit {
         repo_id: REPO,
         commit_id: id(commit),
-        expected_head: id(expected_head),
+        expected_head: detached(expected_head),
         rewrite,
     }
 }
@@ -59,7 +66,7 @@ fn finished(result: Result<CommandOutput>) -> Msg {
         repo_id: REPO,
         command: RepoCommandKind::RewriteCommit {
             commit_id: id(2),
-            expected_head: id(3),
+            expected_head: detached(3),
             rewrite: CommitRewrite::Drop,
         },
         result,
@@ -76,7 +83,7 @@ fn assert_starts(effects: &[Effect], commit: u8, action: CommitRewrite) {
                 expected_head,
                 rewrite,
                 ..
-            })] if *commit_id == id(commit) && *expected_head == id(3) && *rewrite == action
+            })] if *commit_id == id(commit) && *expected_head == detached(3) && *rewrite == action
         ),
         "{effects:?}"
     );
@@ -111,6 +118,44 @@ fn a_moved_head_or_a_blocked_commit_starts_nothing_and_says_so() {
         assert!(notification.message.starts_with("Drop commit: "));
         assert!(notification.message.contains(text), "{notification:?}");
     }
+}
+
+/// The dialog was opened on `feature`, and `main` was checked out in a
+/// terminal before it was confirmed.
+#[test]
+fn a_rewrite_does_not_follow_a_switch_to_a_branch_at_the_same_commit() {
+    let (mut repos, mut state) = fixture();
+    let branch = |name: &str| gitcomet_core::domain::Branch {
+        name: name.into(),
+        target: id(3),
+        upstream: None,
+        divergence: None,
+        publication: Default::default(),
+        committed_at: None,
+    };
+    let repo = &mut state.repos[0];
+    repo.branches = Loadable::Ready(Arc::new(vec![branch("feature"), branch("main")]));
+    repo.detached_head_commit = None;
+    repo.head_branch = Loadable::Ready("feature".into());
+    let expected_head = repo.checked_out_head().unwrap();
+    assert_eq!(expected_head.branch.as_deref(), Some("feature"));
+    let msg = || Msg::RewriteCommit {
+        repo_id: REPO,
+        commit_id: id(2),
+        expected_head: expected_head.clone(),
+        rewrite: CommitRewrite::Drop,
+    };
+
+    state.repos[0].head_branch = Loadable::Ready("main".into());
+    assert!(send(&mut repos, &mut state, msg()).is_empty());
+    let notification = state.notifications.last().expect("the user is told");
+    assert!(
+        notification.message.contains("not checked out"),
+        "{notification:?}"
+    );
+
+    state.repos[0].head_branch = Loadable::Ready("feature".into());
+    assert_eq!(send(&mut repos, &mut state, msg()).len(), 1);
 }
 
 #[test]
