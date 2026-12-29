@@ -354,6 +354,9 @@ fn a_whole_side_is_converted_as_a_checkout_converts_it() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
     run_git(repo, &["init", "-q"]);
+    // Git for Windows writes CRLF where the attributes leave it open.
+    run_git(repo, &["config", "core.autocrlf", "false"]);
+    run_git(repo, &["config", "core.eol", "lf"]);
     fs::write(
         repo.join(".gitattributes"),
         "crlf.txt text eol=crlf\nnested/wide.txt text working-tree-encoding=UTF-16LE-BOM\n",
