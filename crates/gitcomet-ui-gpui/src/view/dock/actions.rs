@@ -24,6 +24,7 @@ impl GitCometView {
         }
         self.sync_collapse_flags_from_layout(cx);
         self.sync_dock_section_hosts(cx);
+        self.sync_popped_out_sections(cx);
         // Hiding the maximized dock, or emptying it, ends the maximize.
         if self.dock_zoomed.is_some_and(|side| {
             self.dock_layout.dock(side).hidden || !self.dock_has_content(side, cx)
@@ -151,16 +152,20 @@ impl GitCometView {
             DockCommand::SaveLayout => self.save_named_layout(cx),
             DockCommand::ApplySaved(slot) => self.apply_named_layout(slot, cx),
             DockCommand::DeleteSaved(slot) => {
-                if self.update_named_layouts(|layouts| layouts.delete_slot(slot)) {
-                    self.push_toast(
-                        components::ToastKind::Success,
-                        format!(
-                            "Deleted the saved layout {}.",
-                            NamedLayouts::slot_name(slot)
+                let name = NamedLayouts::slot_name(slot);
+                let (kind, message) =
+                    match self.update_named_layouts(|layouts| layouts.delete_slot(slot)) {
+                        Ok(true) => (
+                            components::ToastKind::Success,
+                            format!("Deleted the saved layout {name}."),
                         ),
-                        cx,
-                    );
-                }
+                        Ok(false) => return,
+                        Err(error) => (
+                            components::ToastKind::Error,
+                            format!("Could not delete the saved layout {name}: {error}"),
+                        ),
+                    };
+                self.push_toast(kind, message, cx);
             }
             DockCommand::PopOut(panel) => self.pop_out_dock_panel(&panel, cx),
             DockCommand::ResetDockSize(side) => self.reset_dock_size(side, cx),
@@ -347,9 +352,11 @@ impl GitCometView {
                 // The file decides: another window may have shown it since
                 // this one loaded.
                 this.named_layouts.hint_seen = false;
-                let seen = this.update_named_layouts(|layouts| {
-                    std::mem::replace(&mut layouts.hint_seen, true)
-                });
+                let seen = this
+                    .update_named_layouts(|layouts| std::mem::replace(&mut layouts.hint_seen, true))
+                    // A file that cannot be written does not hold it back.
+                    .unwrap_or(false);
+                this.named_layouts.hint_seen = true;
                 if seen {
                     return;
                 }
@@ -371,17 +378,27 @@ impl GitCometView {
         let mut layout = self.dock_layout.clone();
         let placement = self.main_pane.read(cx).diff_placement(cx);
         layout.diff_placement = Some(placement.key().to_owned());
-        let Some(slot) = self.update_named_layouts(|layouts| layouts.save_in_free_slot(&layout))
-        else {
-            self.push_toast(
-                components::ToastKind::Warning,
-                format!(
-                    "All {NAMED_LAYOUT_SLOTS} saved layouts are in use. Delete one with \
-                     Delete Saved Layout, then save again."
-                ),
-                cx,
-            );
-            return;
+        let slot = match self.update_named_layouts(|layouts| layouts.save_in_free_slot(&layout)) {
+            Ok(Some(slot)) => slot,
+            Ok(None) => {
+                self.push_toast(
+                    components::ToastKind::Warning,
+                    format!(
+                        "All {NAMED_LAYOUT_SLOTS} saved layouts are in use. Delete one with \
+                         Delete Saved Layout, then save again."
+                    ),
+                    cx,
+                );
+                return;
+            }
+            Err(error) => {
+                self.push_toast(
+                    components::ToastKind::Error,
+                    format!("Could not save the layout: {error}"),
+                    cx,
+                );
+                return;
+            }
         };
         let shortcut = if cfg!(target_os = "macos") {
             format!("Cmd+Alt+{slot}")
@@ -431,17 +448,22 @@ impl GitCometView {
     /// read-modify-write of the layouts file, so what other windows saved
     /// survives, and this window's copy becomes what was written. It runs
     /// here rather than on a background task: Save needs the slot it got to
-    /// name the shortcut, and the file is small.
-    fn update_named_layouts<R>(&mut self, mut change: impl FnMut(&mut NamedLayouts) -> R) -> R {
-        if let Some(Ok((layouts, result))) =
-            crate::session_writes::update_named_layouts(&mut change)
-        {
-            self.named_layouts = layouts;
-            return result;
+    /// name the shortcut, and the file is small. When the file cannot be
+    /// read or written, nothing changes: Apply reads it again, so a change
+    /// kept only here would be gone then.
+    fn update_named_layouts<R>(
+        &mut self,
+        mut change: impl FnMut(&mut NamedLayouts) -> R,
+    ) -> std::io::Result<R> {
+        match crate::session_writes::update_named_layouts(&mut change) {
+            Some(written) => {
+                let (layouts, result) = written?;
+                self.named_layouts = layouts;
+                Ok(result)
+            }
+            // No file behind the layouts: the change lasts for this window.
+            None => Ok(change(&mut self.named_layouts)),
         }
-        // No file behind the layouts, or it could not be written: the
-        // change lasts for this window.
-        change(&mut self.named_layouts)
     }
 
     /// Opens the menu for a panel or a section at `position`.

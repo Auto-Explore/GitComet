@@ -270,7 +270,11 @@ impl ChangeSectionsView {
         }
     }
 
-    fn set_sections(&mut self, sections: Vec<&'static str>, cx: &mut gpui::Context<Self>) {
+    pub(super) fn set_sections(
+        &mut self,
+        sections: Vec<&'static str>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         if self.sections != sections {
             self.sections = sections;
             cx.notify();

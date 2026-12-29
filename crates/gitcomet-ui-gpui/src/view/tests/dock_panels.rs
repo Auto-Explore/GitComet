@@ -4,7 +4,8 @@
 
 use super::*;
 use crate::view::dock::{
-    DockCommand, DockHalf, DockMenuEntry, DockMenuTarget, DockSide, PanelId, panel_ids, section_ids,
+    DockCommand, DockHalf, DockMenuEntry, DockMenuTarget, DockSide, PanelId, SectionId, panel_ids,
+    section_ids,
 };
 use crate::view::panels::ContextMenuAction;
 
@@ -102,6 +103,109 @@ fn a_popped_out_panel_comes_back_when_its_window_is_removed(cx: &mut gpui::TestA
     run(&view, cx, DockCommand::PopOut(branches));
     assert_eq!(windows(cx).len(), before.len() + 1);
     assert!(popped_out(&view, cx));
+}
+
+/// A panel that holds sections of both kinds shows both in a window of its
+/// own, as in its dock, and follows the layout while it is there.
+#[gpui::test]
+fn a_popped_out_panel_draws_the_sections_moved_into_it(cx: &mut gpui::TestAppContext) {
+    // Whether the window draws a branch list and the staged files.
+    fn drawn(window: &mut gpui::VisualTestContext) -> [bool; 2] {
+        window.run_until_parked();
+        test_support::redraw(window);
+        ["sidebar_branches_body", "staged_header"].map(|name| window.debug_bounds(name).is_some())
+    }
+    for (host, section, home, without) in [
+        (
+            panel_ids::CHANGES,
+            section_ids::TAGS,
+            panel_ids::BRANCHES,
+            [false, true],
+        ),
+        (
+            panel_ids::BRANCHES,
+            section_ids::STAGED,
+            panel_ids::CHANGES,
+            [true, false],
+        ),
+    ] {
+        let (_store, view, cx) = open_repo_window(cx);
+        let move_to = |target| DockCommand::MoveSection {
+            section: SectionId::from(section),
+            panel: panel(target),
+        };
+        run(&view, cx, move_to(host));
+        run(&view, cx, DockCommand::PopOut(panel(host)));
+        let popped = cx.update(|_window, app| view.read(app).dock_popped_out[&panel(host)].window);
+        let mut popped = gpui::VisualTestContext::from_window(popped, &cx.cx);
+        assert_eq!(drawn(&mut popped), [true, true], "{section} in {host}");
+
+        run(&view, cx, move_to(home));
+        assert_eq!(drawn(&mut popped), without, "{section} back in {home}");
+        run(&view, cx, move_to(host));
+        assert_eq!(
+            drawn(&mut popped),
+            [true, true],
+            "{section} in {host} again"
+        );
+    }
+}
+
+const SESSION_FILE_ENV: &str = "GITCOMET_SESSION_FILE";
+
+/// Applying a saved layout reads the file again, so one that could not be
+/// written there is not saved. Runs in a subprocess with a session file of
+/// its own.
+#[test]
+fn a_layouts_file_that_cannot_be_written_is_reported() {
+    if std::env::var_os(SESSION_FILE_ENV).is_some() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // A folder in its place can be neither read nor replaced.
+    std::fs::create_dir(dir.path().join("layouts.json")).unwrap();
+    let output = gitcomet_core::process::background_command(std::env::current_exe().unwrap())
+        .args(["unwritable_layouts_file_subprocess", "--nocapture"])
+        .env(SESSION_FILE_ENV, dir.path().join("session.json"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "subtest failed:\nstdout:\n{stdout}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[gpui::test]
+fn unwritable_layouts_file_subprocess(cx: &mut gpui::TestAppContext) {
+    if std::env::var_os(SESSION_FILE_ENV).is_none() {
+        return;
+    }
+    let (_store, view, cx) = open_repo_window(cx);
+    for (command, expected) in [
+        (DockCommand::SaveLayout, "Could not save the layout: "),
+        (
+            DockCommand::DeleteSaved(1),
+            "Could not delete the saved layout Layout 1: ",
+        ),
+    ] {
+        cx.update(|window, app| {
+            crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
+                view.update(app, |view, cx| {
+                    view.run_dock_command(command, Some(window), cx)
+                })
+            })
+        });
+        cx.update(|_window, app| {
+            let view = view.read(app);
+            let toasts = view.toast_host.read(app).toasts_for_tests(app);
+            let (kind, message) = toasts.last().expect("a notice");
+            assert_eq!(*kind, components::ToastKind::Error);
+            assert!(message.starts_with(expected), "{message}");
+            assert!(view.named_layouts.slot(1).is_none());
+        });
+    }
 }
 
 /// A tab strip draws only its shown panel. The pane of a hidden tab keeps

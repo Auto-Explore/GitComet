@@ -64,6 +64,29 @@ fn family(panel: &PanelId) -> Family {
     }
 }
 
+/// A panel that holds sections of both kinds: `references` above `changes`,
+/// each in half of the height.
+pub(super) fn stack_sections(
+    theme: AppTheme,
+    references: impl IntoElement,
+    changes: impl IntoElement,
+) -> AnyElement {
+    let half = || div().flex_1().min_h(px(0.0)).flex().flex_col();
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .min_h(px(0.0))
+        .child(half().child(references))
+        .child(
+            half()
+                .border_t_1()
+                .border_color(theme.colors.stroke.subtle)
+                .child(changes),
+        )
+        .into_any_element()
+}
+
 /// One half with something to draw.
 pub(in crate::view) struct DockHalfTabs {
     pub(in crate::view) half: DockHalf,
@@ -523,28 +546,22 @@ impl GitCometView {
         {
             let _ = self.dock_layout.show_panel(&PanelId::from(showing));
         }
-        let mut column = div().flex().flex_col().size_full().min_h(px(0.0)).child(
-            div()
-                .flex_1()
-                .min_h(px(0.0))
-                .child(stable_cached_fill_view(pane.clone())),
-        );
+        let list = stable_cached_fill_view(pane.clone());
         // Change sections placed in Branches draw under its list.
         if pane.read(cx).shown_dock_panel(cx) == Some(panel_ids::BRANCHES) {
             let changes = self.change_sections_in(&BRANCHES);
             if !changes.is_empty() {
                 let host = self.dock_change_host(&BRANCHES, changes, cx);
-                column = column.child(
-                    div()
-                        .flex_1()
-                        .min_h(px(0.0))
-                        .border_t_1()
-                        .border_color(self.theme.colors.stroke.subtle)
-                        .child(stable_cached_fill_view(host)),
-                );
+                return stack_sections(self.theme, list, stable_cached_fill_view(host));
             }
         }
-        column.into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_h(px(0.0))
+            .child(div().flex_1().min_h(px(0.0)).child(list))
+            .into_any_element()
     }
 
     /// Changes: today's details pane, with any reference sections moved
@@ -577,28 +594,7 @@ impl GitCometView {
             panes::SidebarDockConfig::sections_host(references.into()),
             cx,
         );
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .min_h(px(0.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .border_b_1()
-                    .border_color(self.theme.colors.stroke.subtle)
-                    .child(stable_cached_fill_view(host)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .child(details),
-            )
-            .into_any_element()
+        stack_sections(self.theme, stable_cached_fill_view(host), details)
     }
 
     /// Terminal and Reflog as the bottom panel draws them, limited to `tabs`.
