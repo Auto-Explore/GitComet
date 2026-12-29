@@ -649,7 +649,7 @@ impl Render for MainPaneView {
         });
         match self.active_content(cx) {
             MainPaneContent::History => self.history_view.clone().into_any_element(),
-            MainPaneContent::Diff => self.diff_renderer.clone().into_any_element(),
+            MainPaneContent::Diff => DiffRenderer::measured_view(self.diff_renderer.clone()),
             MainPaneContent::Split
                 if matches!(
                     self.diff_renderer.read(cx).effective_placement(),
