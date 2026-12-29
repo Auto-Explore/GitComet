@@ -123,9 +123,110 @@ const MIN_MARKER_SIZE: usize = 7;
 
 /// The length of the run of `marker` that starts `line`, when the run is a
 /// conflict marker: Git follows one with a space (and label) or ends the line.
-pub(crate) fn conflict_marker_run(line: &[u8], marker: u8) -> Option<usize> {
+fn conflict_marker_run(line: &[u8], marker: u8) -> Option<usize> {
     let run = line.iter().take_while(|&&byte| byte == marker).count();
-    (run > 0 && matches!(line.get(run), None | Some(b' ' | b'\t' | b'\r' | b'\n'))).then_some(run)
+    (run > 0 && ends_marker_run(line.get(run).copied())).then_some(run)
+}
+
+fn ends_marker_run(next: Option<u8>) -> bool {
+    matches!(next, None | Some(b' ' | b'\t' | b'\r' | b'\n'))
+}
+
+/// Counts the marker lines of content that is read in pieces, by the rule of
+/// [`crate::services::validate_conflict_resolution_text`].
+#[derive(Debug, Default)]
+pub struct ConflictMarkerScan {
+    line: LineStart,
+    /// The blocks that are open, by the length of their markers.
+    open: rustc_hash::FxHashMap<usize, OpenBlock>,
+    marker_lines: usize,
+}
+
+/// How far the current line can still be a marker.
+#[derive(Clone, Copy, Debug, Default)]
+enum LineStart {
+    #[default]
+    Empty,
+    Run {
+        marker: u8,
+        size: usize,
+    },
+    Decided,
+}
+
+#[derive(Debug, Default)]
+struct OpenBlock {
+    base: bool,
+    separated: bool,
+}
+
+impl ConflictMarkerScan {
+    pub fn feed(&mut self, mut piece: &[u8]) {
+        while let Some((&byte, rest)) = piece.split_first() {
+            match self.line {
+                LineStart::Empty if b"<|=>".contains(&byte) => {
+                    self.line = LineStart::Run {
+                        marker: byte,
+                        size: 1,
+                    };
+                }
+                LineStart::Run { marker, size } if byte == marker => {
+                    self.line = LineStart::Run {
+                        marker,
+                        size: size + 1,
+                    };
+                }
+                LineStart::Run { marker, size } => {
+                    if ends_marker_run(Some(byte)) {
+                        self.count(marker, size);
+                    }
+                    self.line = LineStart::Decided;
+                    // The line may end here.
+                    continue;
+                }
+                LineStart::Empty | LineStart::Decided => {
+                    let Some(end) = memchr::memchr(b'\n', piece) else {
+                        self.line = LineStart::Decided;
+                        return;
+                    };
+                    self.line = LineStart::Empty;
+                    piece = &piece[end + 1..];
+                    continue;
+                }
+            }
+            piece = rest;
+        }
+    }
+
+    /// The marker lines of all the pieces.
+    pub fn finish(mut self) -> usize {
+        if let LineStart::Run { marker, size } = self.line {
+            self.count(marker, size);
+        }
+        self.marker_lines
+    }
+
+    fn count(&mut self, marker: u8, size: usize) {
+        match marker {
+            _ if size < MIN_MARKER_SIZE => {}
+            b'<' => {
+                self.marker_lines += 1;
+                self.open.entry(size).or_default();
+            }
+            b'>' => {
+                self.marker_lines += 1;
+                if let Some(block) = self.open.remove(&size).filter(|block| block.separated) {
+                    self.marker_lines += 1 + usize::from(block.base);
+                }
+            }
+            marker => {
+                if let Some(block) = self.open.get_mut(&size) {
+                    block.base |= marker == b'|' && !block.separated;
+                    block.separated |= marker == b'=';
+                }
+            }
+        }
+    }
 }
 
 /// The marker size of the conflicts in `text`: the longest marker length that
@@ -471,6 +572,42 @@ mod marker_detection_tests {
                 text_has_conflict_markers(text),
                 "streamed and strict scans disagree on {text:?}"
             );
+        }
+    }
+
+    #[test]
+    fn marker_lines_are_counted_whatever_the_pieces() {
+        for (text, count) in [
+            (
+                "a\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> other\nb\n",
+                3,
+            ),
+            ("<<<<<<< a\nx\n||||||| b\ny\n=======\nz\n>>>>>>>", 4),
+            ("<<<<<<<<<< a\r\nx\r\n==========\r\n>>>>>>>>>>\r\n", 3),
+            // A separator counts once, and only between the sides.
+            (
+                "Title\n=======\n\n<<<<<<< a\n=======\nTitle\n=======\n>>>>>>> b\n",
+                3,
+            ),
+            ("kept\n<<<<<<< HEAD\nleft behind\n=======\n", 1),
+            ("kept\n>>>>>>> feature", 1),
+            ("  <<<<<<< indented\n<<<<<<<x\n<<<<<< short\n", 0),
+            ("\n\n", 0),
+        ] {
+            let counted = |pieces: &[&[u8]]| {
+                let mut scan = super::ConflictMarkerScan::default();
+                for piece in pieces {
+                    scan.feed(piece);
+                }
+                scan.finish()
+            };
+            let bytes = text.as_bytes();
+            for split in 0..=bytes.len() {
+                let (start, end) = bytes.split_at(split);
+                assert_eq!(counted(&[start, end]), count, "{text:?} split at {split}");
+            }
+            let single: Vec<_> = bytes.chunks(1).collect();
+            assert_eq!(counted(&single), count, "{text:?} byte by byte");
         }
     }
 

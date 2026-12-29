@@ -1074,7 +1074,6 @@ fn launch_mergetool_override_uses_the_conflict_stages_and_stages_only_the_result
         .unwrap();
     assert!(result.success, "{result:?}");
     let expected = b"base\nours\ntheirs\n";
-    assert_eq!(result.merged_contents.as_deref(), Some(expected.as_slice()));
     assert_eq!(fs::read(repo.join(name)).unwrap(), expected);
     assert_eq!(
         git_stdout(repo, &["show", &format!(":{name}")]),
@@ -1194,7 +1193,6 @@ fn launch_mergetool_keeps_tool_output_when_the_result_is_a_symlink() {
     assert!(!result.success, "{result:?}");
     assert!(result.output.stdout.contains("tool-ran"), "{result:?}");
     assert_eq!(result.output.exit_code, Some(0));
-    assert!(result.merged_contents.is_none(), "{result:?}");
     assert_eq!(
         fs::read_to_string(repo.join("victim.txt")).unwrap(),
         "keep\n"
@@ -1230,7 +1228,6 @@ fn launch_mergetool_trust_exit_false_detects_same_size_content_change() {
     let on_disk = fs::read(repo.join("a.txt")).unwrap();
     assert!(!on_disk.is_empty());
     assert_eq!(on_disk[0], b'R');
-    assert_eq!(result.merged_contents.as_deref(), Some(on_disk.as_slice()));
 
     let status = opened
         .status(&gitcomet_core::services::CancellationToken::new())
@@ -1243,6 +1240,55 @@ fn launch_mergetool_trust_exit_false_detects_same_size_content_change() {
             .any(|e| e.path == Path::new("a.txt") && e.kind == FileStatusKind::Modified),
         "expected staged resolution after content-changing mergetool run, got {status:?}"
     );
+}
+
+/// A preview stops at a size limit; a tool of its own resolves any file.
+#[test]
+fn launch_mergetool_resolves_a_file_or_a_result_too_large_to_preview() {
+    use gitcomet_core::path_utils::MAX_CONFLICT_WORKTREE_BYTES;
+
+    test_git_env::ensure_initialized();
+    for (trust_exit_code, tool, conflicted_len, staged_len) in [
+        (
+            "false",
+            cmd_copy_remote_to_merged_and_exit_success(),
+            Some(MAX_CONFLICT_WORKTREE_BYTES + 1),
+            "theirs\n".len() as u64,
+        ),
+        (
+            "true",
+            cmd_write_large_output_and_exit_success(),
+            None,
+            MAX_CONFLICT_WORKTREE_BYTES + 1,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        setup_both_modified_text_conflict(repo, "a.txt", "ours\n", "theirs\n");
+        if let Some(len) = conflicted_len {
+            let file = fs::OpenOptions::new()
+                .write(true)
+                .open(repo.join("a.txt"))
+                .unwrap();
+            file.set_len(len).unwrap();
+        }
+        run_git(repo, &["config", "core.compression", "0"]);
+        run_git(repo, &["config", "merge.tool", "fake"]);
+        set_repo_local_mergetool_cmd_with_consent(repo, "fake", tool);
+        run_git(
+            repo,
+            &["config", "mergetool.fake.trustExitCode", trust_exit_code],
+        );
+
+        let opened = GixBackend.open(repo).unwrap();
+        let result = opened.launch_mergetool(Path::new("a.txt")).unwrap();
+        assert!(result.success, "{result:?}");
+        assert_eq!(
+            git_stdout(repo, &["cat-file", "-s", ":a.txt"]),
+            staged_len.to_string()
+        );
+        assert!(git_stdout(repo, &["ls-files", "-u"]).is_empty());
+    }
 }
 
 #[test]
@@ -1267,10 +1313,6 @@ fn launch_mergetool_reflects_config_written_after_backend_open() {
     assert!(result.success);
     assert_eq!(result.tool_name, "fake");
     assert_eq!(result.output.exit_code, Some(0));
-    assert_eq!(
-        result.merged_contents.as_deref(),
-        Some("theirs\n".as_bytes())
-    );
     assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "theirs\n");
 
     let status = opened
@@ -1308,7 +1350,6 @@ fn launch_mergetool_trust_exit_false_requires_content_change() {
     assert!(!result.success);
     assert_eq!(result.tool_name, "fake");
     assert_eq!(result.output.exit_code, Some(0));
-    assert!(result.merged_contents.is_none());
 
     let status = opened
         .status(&gitcomet_core::services::CancellationToken::new())
@@ -1349,10 +1390,6 @@ fn launch_mergetool_trust_exit_false_detects_deleted_output_change() {
     assert!(result.success);
     assert_eq!(result.tool_name, "fake");
     assert_eq!(result.output.exit_code, Some(1));
-    assert!(
-        result.merged_contents.is_none(),
-        "deleted-output resolution should not return merged file bytes"
-    );
     assert!(
         !repo.join("a.txt").exists(),
         "mergetool delete output should remove the worktree file"
@@ -1461,10 +1498,6 @@ fn launch_mergetool_custom_cmd_supports_braced_env_variables() {
 
     let on_disk = fs::read_to_string(repo.join(conflicted_path)).unwrap();
     assert_eq!(on_disk, "theirs\n");
-    assert_eq!(
-        result.merged_contents.as_deref(),
-        Some("theirs\n".as_bytes())
-    );
 
     let status = opened
         .status(&gitcomet_core::services::CancellationToken::new())
@@ -1541,10 +1574,6 @@ fn launch_mergetool_custom_cmd_supports_unicode_conflicted_path() {
 
     let on_disk = fs::read_to_string(repo.join(conflicted_path)).unwrap();
     assert_eq!(on_disk, "theirs\n");
-    assert_eq!(
-        result.merged_contents.as_deref(),
-        Some("theirs\n".as_bytes())
-    );
 
     let status = opened
         .status(&gitcomet_core::services::CancellationToken::new())
@@ -1582,7 +1611,6 @@ fn launch_mergetool_prefers_merge_guitool_when_gui_default_true() {
     let result = opened.launch_mergetool(Path::new("a.txt")).unwrap();
     assert!(result.success);
     assert_eq!(result.tool_name, "gui");
-    assert_eq!(result.merged_contents.as_deref(), Some("gui\n".as_bytes()));
     assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "gui\n");
 }
 
@@ -1619,10 +1647,6 @@ fn launch_mergetool_uses_tool_path_override_without_custom_cmd() {
     let result = opened.launch_mergetool(Path::new("a.txt")).unwrap();
     assert!(result.success);
     assert_eq!(result.tool_name, "fake");
-    assert_eq!(
-        result.merged_contents.as_deref(),
-        Some("theirs\n".as_bytes())
-    );
     assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "theirs\n");
 }
 
@@ -1730,10 +1754,6 @@ fn launch_mergetool_builtin_tool_gets_merge_mode_arguments() {
         "kdiff3 should be launched in merge mode: {:?}",
         result.output
     );
-    assert_eq!(
-        result.merged_contents.as_deref(),
-        Some("merged\n".as_bytes())
-    );
     assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "merged\n");
 
     let args: Vec<String> = fs::read_to_string(repo.join("kdiff3-args"))
@@ -1821,7 +1841,6 @@ fn launch_mergetool_prefers_custom_cmd_over_tool_path_override() {
     assert!(result.success);
     assert_eq!(result.tool_name, "fake");
     assert_eq!(result.output.exit_code, Some(0));
-    assert_eq!(result.merged_contents.as_deref(), Some("cmd\n".as_bytes()));
     assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "cmd\n");
     assert!(
         !repo.join("path_invoked").exists(),
@@ -1889,14 +1908,9 @@ fn launch_mergetool_write_to_temp_false_uses_workdir_prefixed_stage_paths() {
     // On Windows the filesystem form uses backslashes, but gix index keys
     // retain slashes. The REMOTE bytes prove those two path forms stayed apart.
     assert_eq!(
-        result.merged_contents.as_deref(),
-        Some("theirs\n".as_bytes()),
-        "the nested conflict's REMOTE stage must reach the mergetool"
-    );
-    assert_eq!(
         fs::read(repo.join("docs/note.txt")).unwrap(),
         b"theirs\n",
-        "the mergetool must not stage an empty resolution for a nested path"
+        "the nested conflict's REMOTE stage must reach the mergetool"
     );
 
     let vars = read_stage_env_vars(&repo.join("docs/note.txt.env"));
