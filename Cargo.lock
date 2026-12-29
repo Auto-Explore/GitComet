@@ -2764,6 +2764,7 @@ dependencies = [
  "tree-sitter-asm",
  "tree-sitter-bash",
  "tree-sitter-bicep",
+ "tree-sitter-blood",
  "tree-sitter-c",
  "tree-sitter-c-sharp",
  "tree-sitter-caddyfile",
@@ -8572,6 +8573,15 @@ name = "tree-sitter-bicep"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c02553520c500f552f1dee90d02a29717c82d5b395204b3995d356c6d15931f9"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-blood"
+version = "0.1.0"
+source = "git+https://github.com/githits-com/tree-sitter-blood?rev=0aeb44e8d5607f64d6f17bfc427166a0329aa426#0aeb44e8d5607f64d6f17bfc427166a0329aa426"
 dependencies = [
  "cc",
  "tree-sitter-language",

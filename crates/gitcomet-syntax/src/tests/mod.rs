@@ -341,6 +341,7 @@ fn all_supported_languages() -> Vec<DiffSyntaxLanguage> {
         DiffSyntaxLanguage::Css,
         DiffSyntaxLanguage::Hcl,
         DiffSyntaxLanguage::Bicep,
+        DiffSyntaxLanguage::Blood,
         DiffSyntaxLanguage::Lua,
         DiffSyntaxLanguage::Makefile,
         DiffSyntaxLanguage::Nix,

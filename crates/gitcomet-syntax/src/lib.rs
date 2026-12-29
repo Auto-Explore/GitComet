@@ -40,6 +40,11 @@ const TS_PREPARED_DOCUMENT_MAX_TEXT_BYTES: usize = PREPARED_DIFF_SYNTAX_DOCUMENT
 const TS_SHARED_DOCUMENT_SEED_MAX_ENTRIES: usize = 64;
 const TS_PENDING_PARSE_REQUEST_MAX_ENTRIES: usize = 8;
 const BASH_HIGHLIGHTS_QUERY: &str = include_str!("queries/bash_highlights.scm");
+const BICEP_QUERIES: TreesitterQueryAsset = TreesitterQueryAsset::with_injections(
+    tree_sitter_bicep::HIGHLIGHTS_QUERY,
+    tree_sitter_bicep::INJECTIONS_QUERY,
+);
+const BLOOD_HIGHLIGHTS_QUERY: &str = include_str!("queries/blood_highlights.scm");
 const C_HIGHLIGHTS_QUERY: &str = include_str!("queries/c_highlights.scm");
 const C_INJECTIONS_QUERY: &str = include_str!("queries/c_injections.scm");
 const CSHARP_HIGHLIGHTS_QUERY: &str = include_str!("queries/csharp_highlights.scm");
@@ -315,6 +320,7 @@ pub enum DiffSyntaxLanguage {
     Css,
     Hcl,
     Bicep,
+    Blood,
     Lua,
     Makefile,
     /// `CMakeLists.txt` and `.cmake`.

@@ -4,7 +4,6 @@
 use super::*;
 
 pub(super) fn is_keyword(language: DiffSyntaxLanguage, ident: &str) -> bool {
-    // NOTE: This is a heuristic fallback when we don't want to use tree-sitter for a line.
     match language {
         DiffSyntaxLanguage::Markdown
         | DiffSyntaxLanguage::MarkdownInline
@@ -80,6 +79,7 @@ pub(super) fn is_keyword(language: DiffSyntaxLanguage, ident: &str) -> bool {
             ident,
             "param" | "var" | "resource" | "module" | "output" | "existing" | "true" | "false"
         ),
+        DiffSyntaxLanguage::Blood => is_blood_keyword(ident),
         DiffSyntaxLanguage::Lua => matches!(
             ident,
             "and"
@@ -2309,4 +2309,68 @@ pub(super) fn is_keyword(language: DiffSyntaxLanguage, ident: &str) -> bool {
                 | "word"
         ),
     }
+}
+
+fn is_blood_keyword(ident: &str) -> bool {
+    matches!(
+        ident,
+        "all"
+            | "as"
+            | "assert"
+            | "break"
+            | "bundle"
+            | "catch"
+            | "const"
+            | "continue"
+            | "default"
+            | "defer"
+            | "dyn"
+            | "else"
+            | "ensures"
+            | "enum"
+            | "errdefer"
+            | "extern"
+            | "fail"
+            | "fails"
+            | "false"
+            | "fn"
+            | "for"
+            | "fork"
+            | "from"
+            | "if"
+            | "impl"
+            | "in"
+            | "is"
+            | "layer"
+            | "let"
+            | "linear"
+            | "loop"
+            | "match"
+            | "move"
+            | "mut"
+            | "namespace"
+            | "needs"
+            | "priv"
+            | "prop"
+            | "provide"
+            | "pub"
+            | "quote"
+            | "race"
+            | "race_ok"
+            | "requires"
+            | "return"
+            | "scope"
+            | "service"
+            | "shareable"
+            | "struct"
+            | "test"
+            | "trait"
+            | "true"
+            | "try"
+            | "type"
+            | "view"
+            | "where"
+            | "while"
+            | "with_timeout"
+    )
 }

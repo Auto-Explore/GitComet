@@ -391,8 +391,6 @@ pub(super) fn heuristic_comment_config(language: DiffSyntaxLanguage) -> Heuristi
         | DiffSyntaxLanguage::TypeScript
         | DiffSyntaxLanguage::Tsx
         | DiffSyntaxLanguage::Go
-        | DiffSyntaxLanguage::GoMod
-        | DiffSyntaxLanguage::GoWork
         | DiffSyntaxLanguage::C
         | DiffSyntaxLanguage::Cpp
         | DiffSyntaxLanguage::ObjectiveC
@@ -405,27 +403,20 @@ pub(super) fn heuristic_comment_config(language: DiffSyntaxLanguage) -> Heuristi
         | DiffSyntaxLanguage::Zig
         | DiffSyntaxLanguage::Groovy
         | DiffSyntaxLanguage::Solidity
-        | DiffSyntaxLanguage::Gleam
         // Not `#`: `#include` and the `#address-cells` property both start with it.
         | DiffSyntaxLanguage::DeviceTree
         | DiffSyntaxLanguage::Apex
         | DiffSyntaxLanguage::Qml
         | DiffSyntaxLanguage::Kdl
         | DiffSyntaxLanguage::Ron
-        | DiffSyntaxLanguage::Cue
         | DiffSyntaxLanguage::V
         | DiffSyntaxLanguage::Proto
-        | DiffSyntaxLanguage::Bicep => HeuristicCommentConfig {
-            line_comment: Some("//"),
-            block_comment: match language {
-                DiffSyntaxLanguage::GoMod
-                | DiffSyntaxLanguage::GoWork
-                | DiffSyntaxLanguage::Gleam
-                | DiffSyntaxLanguage::Cue => None,
-                _ => Some(HEURISTIC_C_BLOCK_COMMENT),
-            },
-            ..HeuristicCommentConfig::base()
-        },
+        | DiffSyntaxLanguage::Bicep => HeuristicCommentConfig::line_block("//", HEURISTIC_C_BLOCK_COMMENT),
+        DiffSyntaxLanguage::GoMod
+        | DiffSyntaxLanguage::GoWork
+        | DiffSyntaxLanguage::Gleam
+        | DiffSyntaxLanguage::Blood
+        | DiffSyntaxLanguage::Cue => HeuristicCommentConfig::line("//"),
         DiffSyntaxLanguage::Hcl | DiffSyntaxLanguage::Php => {
             HeuristicCommentConfig::line_hash_block("//", HEURISTIC_C_BLOCK_COMMENT)
         }

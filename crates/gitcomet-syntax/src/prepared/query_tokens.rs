@@ -22,12 +22,31 @@ fn php_line_continues_a_block(text: &str) -> bool {
     !text.contains("<?") && !text.trim_start().starts_with('<')
 }
 
+/// Blood only admits items and manifests at the root. Isolated effect clauses
+/// follow a signature, while statements need a function body.
+fn blood_line_prefix(text: &str) -> &'static str {
+    let text = text.trim_start();
+    if text.starts_with(['@', '#']) {
+        return "";
+    }
+    let head = text.split([' ', '\t', '{']).next().unwrap_or_default();
+    match head {
+        "needs" | "fails" | "requires" | "ensures" | "where" | "from" => "fn patch()\n",
+        "namespace" | "pub" | "priv" | "fn" | "const" | "linear" | "struct" | "enum" | "type"
+        | "trait" | "impl" | "service" | "shareable" | "extern" | "layer" | "bundle" | "test"
+        | "prop" | "Package" | "Workspace" => "",
+        _ => "fn patch() {\n",
+    }
+}
+
 pub(crate) fn syntax_tokens_for_line_treesitter(
     text: &str,
     language: DiffSyntaxLanguage,
 ) -> Option<Vec<SyntaxToken>> {
     let leading_lines = if language == DiffSyntaxLanguage::Php && php_line_continues_a_block(text) {
         PHP_BLOCK_OPENING_LINE
+    } else if language == DiffSyntaxLanguage::Blood {
+        blood_line_prefix(text)
     } else {
         ""
     };
