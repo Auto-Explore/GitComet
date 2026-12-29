@@ -2,7 +2,9 @@
 //! preview of one hit. Nothing here fetches, prompts or writes a ref.
 
 use super::GixRepo;
-use crate::util::{run_git_capture_cancellable, run_git_parsed_stdout_cancellable};
+use crate::util::{
+    push_literal_paths, run_git_capture_cancellable, run_git_parsed_stdout_cancellable,
+};
 use gitcomet_core::commit_search::{
     self, CommitSearchFile, CommitSearchPage, CommitSearchQuery, HASH_SCAN_LIMIT, MAX_OUTPUT_BYTES,
 };
@@ -77,7 +79,8 @@ impl GixRepo {
         cancellation: &CancellationToken,
     ) -> Result<String> {
         let mut cmd = self.preview_cmd(id)?;
-        cmd.arg("--patch").arg("--").arg(path);
+        cmd.arg("--patch");
+        push_literal_paths(&mut cmd, [path]);
         run_git_capture_cancellable(cmd, "git show --patch", cancellation)
     }
 

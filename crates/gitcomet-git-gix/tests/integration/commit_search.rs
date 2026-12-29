@@ -172,3 +172,24 @@ fn previews_list_files_and_show_one_patch() {
             .is_err()
     );
 }
+
+/// Git reads `[a].txt` as a pattern, which also names `a.txt`.
+#[test]
+fn a_patch_shows_only_the_file_with_that_exact_name() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("repo");
+    init_repo(&path);
+    fs::write(path.join("a.txt"), "plain\n").expect("write file");
+    let id = CommitId(commit_at(&path, "[a].txt", "bracketed", 0).into());
+    let repo = open(&path);
+    let patch = |name: &str| {
+        repo.commit_search_file_patch(&id, Path::new(name), &CancellationToken::new())
+            .expect("patch")
+    };
+    let bracketed = patch("[a].txt");
+    assert!(bracketed.contains("+bracketed"), "{bracketed}");
+    assert!(!bracketed.contains("+plain"), "{bracketed}");
+    let plain = patch("a.txt");
+    assert!(plain.contains("+plain"), "{plain}");
+    assert!(!plain.contains("+bracketed"), "{plain}");
+}
