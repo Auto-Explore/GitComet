@@ -804,7 +804,7 @@ fn a_folder_history_ends_at_its_limit() {
     use gitcomet_core::domain::FOLDER_HISTORY_LIMIT;
 
     let repo_id = RepoId(1);
-    let folder = HistorySubject::Folder(PathBuf::from("src"));
+    let folder = HistorySubject::folder("src");
     let ids: Vec<_> = (0..FOLDER_HISTORY_LIMIT).map(|ix| ix.to_string()).collect();
     let ids: Vec<_> = ids.iter().map(String::as_str).collect();
     let (first, rest) = ids.split_at(2);

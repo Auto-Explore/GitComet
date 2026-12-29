@@ -25,7 +25,7 @@ fn open_folder(
     edit(&base, cx, |repo| configure(repo, &base.commits));
     cx.update(|window, app| {
         base.root.update(app, |view, cx| {
-            view.open_file_history(REPO, HistorySubject::Folder("src".into()), window, cx)
+            view.open_file_history(REPO, HistorySubject::folder("src"), window, cx)
         })
     });
     let pane = cx.update(|_, app| {
@@ -40,7 +40,7 @@ fn open_folder(
     let listed = base.commits.iter().step_by(2).cloned().collect();
     edit(&base, cx, |repo| {
         repo.history_state.set_file_history_for_test(
-            HistorySubject::Folder("src".into()),
+            HistorySubject::folder("src"),
             opening,
             log_page(listed, None),
         );

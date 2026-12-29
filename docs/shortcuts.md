@@ -351,6 +351,7 @@ It opens from a folder's context menu in Files, except on the root, and in the t
 
 The tab lists the commits that changed something in the folder. Picking one selects it in History and opens the first file it changed there.
 
+- While Files shows a commit, the list starts at that commit, and the tab's title names it. Otherwise it starts at `HEAD`.
 - Renames of the folder are not followed: the list ends where the folder got its name.
 - At most the newest 5,000 commits are listed, and the tab says so when there are more.
 

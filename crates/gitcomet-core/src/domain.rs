@@ -606,14 +606,34 @@ pub const FOLDER_HISTORY_LIMIT: usize = 5_000;
 pub enum HistorySubject {
     /// A file, followed through its renames.
     File(PathBuf),
-    /// Everything below a folder.
-    Folder(PathBuf),
+    /// Everything below a folder, from the commit it was browsed at, or from
+    /// `HEAD`.
+    Folder {
+        path: PathBuf,
+        from: Option<CommitId>,
+    },
 }
 
 impl HistorySubject {
+    /// The folder at `path`, from `HEAD`.
+    pub fn folder(path: impl Into<PathBuf>) -> Self {
+        Self::Folder {
+            path: path.into(),
+            from: None,
+        }
+    }
+
     pub fn path(&self) -> &Path {
         match self {
-            Self::File(path) | Self::Folder(path) => path,
+            Self::File(path) | Self::Folder { path, .. } => path,
+        }
+    }
+
+    /// The commit its history starts at, unless that is `HEAD`.
+    pub fn start(&self) -> Option<&CommitId> {
+        match self {
+            Self::File(_) => None,
+            Self::Folder { from, .. } => from.as_ref(),
         }
     }
 
@@ -622,7 +642,7 @@ impl HistorySubject {
         match self {
             // Following a file reads its whole history anyway.
             Self::File(_) => None,
-            Self::Folder(_) => Some(FOLDER_HISTORY_LIMIT),
+            Self::Folder { .. } => Some(FOLDER_HISTORY_LIMIT),
         }
     }
 }

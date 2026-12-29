@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 fn key(i: usize) -> LogFileFollowCacheKey {
     LogFileFollowCacheKey {
-        head_oid: None,
+        start: None,
         subject: HistorySubject::File(format!("tracked-{i}.txt").into()),
         shallow: None,
     }
@@ -76,7 +76,7 @@ fn a_folder_is_not_answered_from_a_file_of_its_path() {
     repo.store_log_file_follow_commits(file.clone(), commits(1, 10), &Default::default())
         .unwrap();
     let folder = LogFileFollowCacheKey {
-        subject: HistorySubject::Folder(file.subject.path().to_path_buf()),
+        subject: HistorySubject::folder(file.subject.path()),
         ..file.clone()
     };
     assert!(repo.cached_log_file_follow_commits(&folder).is_none());

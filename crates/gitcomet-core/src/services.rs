@@ -1021,11 +1021,12 @@ pub trait GitRepository: Send + Sync {
         result
     }
 
-    /// One page of the commits that changed something below `folder`. Renames
-    /// of the folder are not followed.
+    /// One page of the commits that changed something below `folder`, starting
+    /// at `from`, or at `HEAD`. Renames of the folder are not followed.
     fn log_folder_page_cancellable(
         &self,
         _folder: &Path,
+        _from: Option<&CommitId>,
         _limit: usize,
         _cursor: Option<&LogCursor>,
         cancellation: &CancellationToken,

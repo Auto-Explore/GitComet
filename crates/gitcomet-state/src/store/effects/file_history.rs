@@ -35,9 +35,13 @@ pub(super) fn schedule(
             HistorySubject::File(path) => {
                 repo.log_file_page_cancellable(path, limit, cursor_ref, &cancellation)
             }
-            HistorySubject::Folder(folder) => {
-                repo.log_folder_page_cancellable(folder, limit, cursor_ref, &cancellation)
-            }
+            HistorySubject::Folder { path, from } => repo.log_folder_page_cancellable(
+                path,
+                from.as_ref(),
+                limit,
+                cursor_ref,
+                &cancellation,
+            ),
         };
         if cancellation.is_cancelled() {
             return;

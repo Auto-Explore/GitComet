@@ -118,7 +118,12 @@ fn file_history_entry(repo_id: RepoId, path: &std::path::Path) -> ContextMenuIte
     }
 }
 
-fn folder_history_entry(repo_id: RepoId, folder: &std::path::Path) -> ContextMenuItem {
+/// `from` is the commit the folder is browsed at, or `None` for `HEAD`.
+fn folder_history_entry(
+    repo_id: RepoId,
+    folder: &std::path::Path,
+    from: Option<CommitId>,
+) -> ContextMenuItem {
     ContextMenuItem::Entry {
         label: "Folder history".into(),
         icon: Some("icons/history.svg".into()),
@@ -126,7 +131,10 @@ fn folder_history_entry(repo_id: RepoId, folder: &std::path::Path) -> ContextMen
         disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenFileHistory {
             repo_id,
-            subject: gitcomet_core::domain::HistorySubject::Folder(folder.to_path_buf()),
+            subject: gitcomet_core::domain::HistorySubject::Folder {
+                path: folder.to_path_buf(),
+                from,
+            },
         }),
     }
 }

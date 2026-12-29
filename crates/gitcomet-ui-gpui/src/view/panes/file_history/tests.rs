@@ -601,7 +601,7 @@ fn the_footer_reports_older_commits_still_loading(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn a_folder_list_cut_at_the_limit_says_so(cx: &mut gpui::TestAppContext) {
     let (f, cx) = setup(cx);
-    let folder = HistorySubject::Folder("src".into());
+    let folder = HistorySubject::folder("src");
     f.pane.update_in(cx, |pane, window, cx| {
         pane.open(RepoId(1), folder.clone(), window, cx)
     });
@@ -775,6 +775,11 @@ fn reopening_the_same_path_ignores_the_previous_page_and_its_late_close(
 #[test]
 fn a_folder_is_named_with_a_trailing_slash() {
     let path = std::path::PathBuf::from("crates/app");
-    assert_eq!(subject_name(&HistorySubject::Folder(path.clone())), "app/");
+    assert_eq!(subject_name(&HistorySubject::folder(&path)), "app/");
+    let browsed = HistorySubject::Folder {
+        path: path.clone(),
+        from: Some(CommitId("0123456789abcdef".into())),
+    };
+    assert_eq!(subject_name(&browsed), "app/ at 01234567");
     assert_eq!(subject_name(&HistorySubject::File(path)), "app");
 }

@@ -133,6 +133,8 @@ enum Target {
     },
     Folder {
         path: std::path::PathBuf,
+        /// The commit the list starts at, or `None` for `HEAD`.
+        from: Option<CommitId>,
         /// The marked commit the list was last scrolled to. History's
         /// selection is the mark, whichever of the commit's files is shown.
         revealed: Option<CommitId>,
@@ -149,8 +151,9 @@ impl Target {
                     ..FilePicks::default()
                 },
             },
-            HistorySubject::Folder(path) => Self::Folder {
+            HistorySubject::Folder { path, from } => Self::Folder {
                 path,
+                from,
                 revealed: None,
             },
         }
@@ -159,7 +162,10 @@ impl Target {
     fn subject(&self) -> HistorySubject {
         match self {
             Self::File { path, .. } => HistorySubject::File(path.clone()),
-            Self::Folder { path, .. } => HistorySubject::Folder(path.clone()),
+            Self::Folder { path, from, .. } => HistorySubject::Folder {
+                path: path.clone(),
+                from: from.clone(),
+            },
         }
     }
 }
@@ -784,13 +790,19 @@ fn first_file_pick(
         .cloned()
 }
 
-/// The subject's last component; a folder's ends with a slash.
+/// The subject's last component. A folder's ends with a slash and names the
+/// commit its list starts at, unless that is `HEAD`.
 fn subject_name(subject: &HistorySubject) -> String {
     let path = subject.path();
     let name = path.file_name().unwrap_or(path.as_os_str());
+    let name = name.to_string_lossy();
     match subject {
-        HistorySubject::File(_) => name.to_string_lossy().into_owned(),
-        HistorySubject::Folder(_) => format!("{}/", name.to_string_lossy()),
+        HistorySubject::File(_) => name.into_owned(),
+        HistorySubject::Folder { from: None, .. } => format!("{name}/"),
+        HistorySubject::Folder { from: Some(id), .. } => {
+            let sha = id.as_ref();
+            format!("{name}/ at {}", sha.get(..8).unwrap_or(sha))
+        }
     }
 }
 
@@ -832,7 +844,11 @@ impl Render for FileHistoryPaneView {
             return div().into_any_element();
         };
         let (repo_id, subject) = (*repo_id, target.subject());
-        let title: SharedString = subject.path().display().to_string().into();
+        let path = subject.path().display();
+        let title: SharedString = match subject.start() {
+            Some(commit) => format!("{path} at {}", commit.as_ref()).into(),
+            None => path.to_string().into(),
+        };
         let name = subject_name(&subject);
         let mode_switch = match target {
             Target::File { picks, .. } => Some(self.mode_switch(picks.mode, theme, ui_scale, cx)),

@@ -284,7 +284,7 @@ fn commit_folder_menu_applies_the_folders_shown_files(cx: &mut gpui::TestAppCont
     assert!(matches!(
         history,
         Some((_, ContextMenuAction::OpenFileHistory { subject, .. }))
-            if subject == gitcomet_core::domain::HistorySubject::Folder("src".into())
+            if subject == gitcomet_core::domain::HistorySubject::folder("src")
     ));
     let ContextMenuAction::ApplyFileChange { target, .. } = apply.1 else {
         panic!("expected the apply action");

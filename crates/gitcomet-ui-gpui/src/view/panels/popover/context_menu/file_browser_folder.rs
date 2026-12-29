@@ -110,7 +110,11 @@ pub(super) fn model(
         }
         // The root's history is the History view.
         if !root {
-            items.push(folder_history_entry(repo_id, path));
+            // The browsed commit need not be in the history of `HEAD`.
+            let from = repo
+                .filter(|repo| repo.live_file_source().as_ref() != Some(&source))
+                .and_then(|repo| repo.browsing_commit().cloned());
+            items.push(folder_history_entry(repo_id, path, from));
         }
         push_copy_path_entries(items, this, repo_id, path, None);
     });

@@ -131,8 +131,12 @@ impl GixRepo {
             .shallow_file()
             .ok()
             .and_then(|file| crate::repo::config::ConfigStamp::read(&file).ok());
+        let start = match subject.start() {
+            Some(commit) => Some(find_commit_by_id(&repo, commit)?.id),
+            None => gix_head_id_or_none(&repo)?,
+        };
         Ok(super::LogFileFollowCacheKey {
-            head_oid: gix_head_id_or_none(&repo)?,
+            start,
             subject,
             shallow,
         })
@@ -475,7 +479,7 @@ impl GixRepo {
             }
         }
 
-        let walked = match key.head_oid {
+        let walked = match key.start {
             Some(head) => {
                 self.followed_commits(path, head, &Span::ALL, &CancellationToken::new())?
             }
@@ -485,7 +489,7 @@ impl GixRepo {
             .and_then(|followed| super::FollowedNames::from_commits(&followed.commits))
         {
             Some(names) => names,
-            None => self.followed_names_from_git(path, key.head_oid)?,
+            None => self.followed_names_from_git(path, key.start)?,
         };
         let names = Arc::new(names);
 
@@ -667,7 +671,7 @@ impl GixRepo {
                 }
                 ("--follow", path.as_os_str().to_owned())
             }
-            HistorySubject::Folder(path) => {
+            HistorySubject::Folder { path, .. } => {
                 // The slash leaves out a file that once had the folder's name,
                 // and still matches a submodule there.
                 let mut pathspec = path.as_os_str().to_owned();
@@ -1218,6 +1222,7 @@ impl GixRepo {
     pub(in super::super) fn log_folder_page_impl(
         &self,
         folder: &Path,
+        from: Option<&CommitId>,
         limit: usize,
         cursor: Option<&LogCursor>,
         cancellation: &CancellationToken,
@@ -1225,7 +1230,10 @@ impl GixRepo {
         if limit == 0 {
             return Ok(Arc::new(empty_log_page()));
         }
-        let subject = HistorySubject::Folder(folder.to_path_buf());
+        let subject = HistorySubject::Folder {
+            path: folder.to_path_buf(),
+            from: from.cloned(),
+        };
         self.log_subject_page(subject, limit, cursor, cancellation)
     }
 
@@ -1242,9 +1250,12 @@ impl GixRepo {
             Ok(commit)
         };
         let Some(cursor) = cursor else {
-            // Without a commit to start from, Git reads the page or says why not.
-            let head = self.log_file_follow_cache_key(subject.clone()).ok();
-            let head = head.and_then(|key| key.head_oid);
+            let start = match self.log_file_follow_cache_key(subject.clone()) {
+                Ok(key) => key.start,
+                Err(error) if subject.start().is_some() => return Err(error),
+                // Without a `HEAD` to start from, Git reads the page or says why not.
+                Err(_) => None,
+            };
             // One past the limit tells the page whether more follow. A slow
             // answer about a rename must not hold back the rows before it, but
             // an unbounded page is every row.
@@ -1253,7 +1264,7 @@ impl GixRepo {
                 rename_wait: (limit != usize::MAX).then_some(FIRST_PAGE_RENAME_WAIT),
                 ..Span::ALL
             };
-            let rows = self.log_subject_commits(&subject, head, &span, cancellation)?;
+            let rows = self.log_subject_commits(&subject, start, &span, cancellation)?;
             let mut page = paginate_commits(rows.commits.into_iter().map(check), limit, None)?;
             let last = page.commits.last().filter(|_| !rows.complete);
             page.next_cursor = last.map(|last| LogCursor {
@@ -1287,7 +1298,7 @@ impl GixRepo {
                 max_count: limit.map_or(usize::MAX, |limit| limit + 1),
                 ..Span::ALL
             };
-            let rows = self.log_subject_commits(&key.subject, key.head_oid, &span, cancellation)?;
+            let rows = self.log_subject_commits(&key.subject, key.start, &span, cancellation)?;
             let commits = Arc::new(rows.commits);
             self.store_log_file_follow_commits(key, Arc::clone(&commits), cancellation)?;
             commits

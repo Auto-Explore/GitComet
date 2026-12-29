@@ -142,11 +142,12 @@ pub(super) struct LogPageCacheEntry {
     pub(super) page: Arc<LogPage>,
 }
 
-/// What the `git log` of a file or folder walks from `HEAD`: the shallow
-/// boundary moves with a fetch that leaves `HEAD` alone.
+/// What the `git log` of a file or folder walks: the shallow boundary moves
+/// with a fetch that leaves `HEAD` alone.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct LogFileFollowCacheKey {
-    pub(super) head_oid: Option<gix::ObjectId>,
+    /// `HEAD`, or the commit a folder was browsed at.
+    pub(super) start: Option<gix::ObjectId>,
     pub(super) subject: HistorySubject,
     pub(super) shallow: Option<crate::repo::config::ConfigStamp>,
 }

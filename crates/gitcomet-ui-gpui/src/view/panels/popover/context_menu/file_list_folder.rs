@@ -147,11 +147,11 @@ pub(super) fn model(
                     }),
                 });
             }
-            items.push(folder_history_entry(repo_id, path));
+            items.push(folder_history_entry(repo_id, path, None));
         }
         FileListId::CommitFiles | FileListId::RangeFiles => {
             items.push(ContextMenuItem::Separator);
-            items.push(folder_history_entry(repo_id, path));
+            items.push(folder_history_entry(repo_id, path, None));
             // Submodules are left out of `files`; a folder of nothing else
             // has no file change to apply.
             if let Some(source) = apply_source

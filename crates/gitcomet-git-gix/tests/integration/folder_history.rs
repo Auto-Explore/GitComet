@@ -30,14 +30,19 @@ fn open(root: &Path) -> Arc<dyn GitRepository> {
     GixBackend.open(root).unwrap()
 }
 
-/// The folder's commits, oldest first, read in pages of `limit`.
+/// The folder's commits from `HEAD`, oldest first, read in pages of `limit`.
 fn paged(root: &Path, folder: &str, limit: usize) -> Vec<String> {
+    paged_from(root, folder, None, limit)
+}
+
+fn paged_from(root: &Path, folder: &str, from: Option<&CommitId>, limit: usize) -> Vec<String> {
     let repo = open(root);
     let (mut summaries, mut cursor) = (Vec::new(), None);
     loop {
         let page = repo
             .log_folder_page_cancellable(
                 Path::new(folder),
+                from,
                 limit,
                 cursor.as_ref(),
                 &CancellationToken::new(),
@@ -97,6 +102,54 @@ fn a_folder_lists_what_changed_below_it() {
     assert_eq!(history(root, "src/app"), expected);
     run_git(root, &["config", "log.follow", "true"]);
     assert_eq!(history(root, "src/app"), expected, "log.follow is ignored");
+}
+
+#[test]
+fn a_folder_browsed_at_another_branch_lists_that_branch() {
+    let dir = repo();
+    let root = dir.path();
+    write(root, "src/a", "1");
+    commit(root, "shared");
+    run_git(root, &["checkout", "-qb", "feature"]);
+    write(root, "only/a", "1");
+    write(root, "src/a", "2");
+    commit(root, "add on the branch");
+    write(root, "only/a", "2");
+    commit(root, "edit on the branch");
+    let tip = CommitId(git_stdout(root, &["rev-parse", "HEAD"]).into());
+    run_git(root, &["checkout", "-q", "main"]);
+    write(root, "src/a", "3");
+    commit(root, "on main");
+
+    for limit in [100, 1] {
+        assert!(paged(root, "only", limit).is_empty());
+        assert_eq!(
+            paged_from(root, "only", Some(&tip), limit),
+            ["add on the branch", "edit on the branch"]
+        );
+    }
+    // One handle keeps what it read from each start.
+    let repo = open(root);
+    let token = CancellationToken::new();
+    let rest = |from: Option<&CommitId>| {
+        let folder = Path::new("src");
+        let page = |limit, cursor: Option<&_>| {
+            repo.log_folder_page_cancellable(folder, from, limit, cursor, &token)
+                .unwrap()
+        };
+        let first = page(1, None);
+        let rest = page(usize::MAX, first.next_cursor.as_ref());
+        let commits = first.commits.iter().chain(&rest.commits);
+        commits.map(|c| c.summary.to_string()).collect::<Vec<_>>()
+    };
+    for _ in 0..2 {
+        assert_eq!(rest(None), ["on main", "shared"]);
+        assert_eq!(rest(Some(&tip)), ["add on the branch", "shared"]);
+    }
+
+    let gone = CommitId("1".repeat(40).into());
+    let missing = repo.log_folder_page_cancellable(Path::new("src"), Some(&gone), 10, None, &token);
+    assert!(missing.is_err(), "not the history of HEAD instead");
 }
 
 #[test]
@@ -249,11 +302,11 @@ fn a_cancelled_or_repeated_read_leaves_the_list_whole() {
     let token = CancellationToken::new();
     let folder = Path::new("src");
     let first = repo
-        .log_folder_page_cancellable(folder, 1, None, &token)
+        .log_folder_page_cancellable(folder, None, 1, None, &token)
         .unwrap();
     let rest = || {
         let cursor = first.next_cursor.as_ref();
-        repo.log_folder_page_cancellable(folder, usize::MAX, cursor, &token)
+        repo.log_folder_page_cancellable(folder, None, usize::MAX, cursor, &token)
     };
     // The second read comes from the kept walk.
     for _ in 0..2 {
@@ -282,10 +335,10 @@ fn a_long_history_is_read_only_to_its_limit() {
     let repo = open(dir.path());
     let (folder, token) = (Path::new("src"), CancellationToken::new());
     let first = repo
-        .log_folder_page_cancellable(folder, 2, None, &token)
+        .log_folder_page_cancellable(folder, None, 2, None, &token)
         .unwrap();
     let rest = repo
-        .log_folder_page_cancellable(folder, usize::MAX, first.next_cursor.as_ref(), &token)
+        .log_folder_page_cancellable(folder, None, usize::MAX, first.next_cursor.as_ref(), &token)
         .unwrap();
     assert_eq!(
         first.commits.len() + rest.commits.len(),
@@ -293,7 +346,7 @@ fn a_long_history_is_read_only_to_its_limit() {
     );
     let room = FOLDER_HISTORY_LIMIT - first.commits.len();
     let listed = repo
-        .log_folder_page_cancellable(folder, room, first.next_cursor.as_ref(), &token)
+        .log_folder_page_cancellable(folder, None, room, first.next_cursor.as_ref(), &token)
         .unwrap();
     assert_eq!(listed.commits.len(), room);
     assert!(listed.next_cursor.is_some());

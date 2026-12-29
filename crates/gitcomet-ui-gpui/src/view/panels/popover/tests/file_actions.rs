@@ -1978,13 +1978,39 @@ fn file_browser_folder_menu_hides_os_actions_for_a_commit_source(cx: &mut gpui::
     assert!(!context_menu_has_entry(&model, "Open folder location"));
     assert!(!context_menu_has_entry(&model, "Open in code editor"));
     assert!(context_menu_has_entry(&model, "Expand"));
-    assert!(matches!(
-        context_menu_action_for(&model, "Folder history"),
-        ContextMenuAction::OpenFileHistory { subject, .. }
-            if subject == gitcomet_core::domain::HistorySubject::Folder("src".into())
-    ));
     assert!(context_menu_has_entry(&model, "Copy absolute path"));
     assert!(context_menu_has_entry(&model, "Copy relative path"));
+}
+
+/// `HEAD` need not reach the commit being browsed. A bare repository browses
+/// `HEAD` itself by its commit.
+#[gpui::test]
+fn file_browser_folder_history_starts_at_the_browsed_commit(cx: &mut gpui::TestAppContext) {
+    let browsed = CommitId("abc123".into());
+    let source = gitcomet_core::domain::FileSource::Commit(browsed.clone());
+    for (bare, source, from) in [
+        (false, None, None),
+        (false, Some(source.clone()), Some(browsed.clone())),
+        (true, Some(source), None),
+    ] {
+        let model = file_browser_folder_menu_model(cx, |repo| {
+            if bare {
+                repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::Bare);
+                repo.head_commit = Some(browsed.clone());
+            }
+            repo.file_browser.source = source.unwrap_or_default();
+        });
+        let ContextMenuAction::OpenFileHistory { subject, .. } =
+            context_menu_action_for(&model, "Folder history")
+        else {
+            panic!("expected the folder's history");
+        };
+        let path = std::path::PathBuf::from("src");
+        assert_eq!(
+            subject,
+            gitcomet_core::domain::HistorySubject::Folder { path, from }
+        );
+    }
 }
 
 #[gpui::test]
