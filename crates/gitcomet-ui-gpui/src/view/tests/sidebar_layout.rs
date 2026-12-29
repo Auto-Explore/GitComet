@@ -2637,11 +2637,13 @@ fn files_dropped_from_another_application_are_copied(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
-fn shift_moves_files_dropped_from_another_application(cx: &mut gpui::TestAppContext) {
+fn a_shift_released_during_the_drag_does_not_move_the_dropped_files(cx: &mut gpui::TestAppContext) {
     drop_a_desktop_file_and_undo(cx, gpui::Modifiers::shift());
 }
 
-fn drop_a_desktop_file_and_undo(cx: &mut gpui::TestAppContext, modifiers: gpui::Modifiers) {
+/// `last_heard` are the keys that were held when the drag began. The window is
+/// not told of their release.
+fn drop_a_desktop_file_and_undo(cx: &mut gpui::TestAppContext, last_heard: gpui::Modifiers) {
     let directory = tempfile::tempdir().unwrap();
     let repository = directory.path().join("repository");
     let destination = repository.join("target");
@@ -2667,6 +2669,7 @@ fn drop_a_desktop_file_and_undo(cx: &mut gpui::TestAppContext, modifiers: gpui::
     test_support::install_working_tree_repositories(&store);
     sync_view_snapshot(cx, &view);
     let position = cx.debug_bounds("file_browser_row_0").unwrap().center();
+    cx.simulate_modifiers_change(last_heard);
     dispatch_file_drop(
         cx,
         gpui::FileDropEvent::Entered {
@@ -2674,7 +2677,7 @@ fn drop_a_desktop_file_and_undo(cx: &mut gpui::TestAppContext, modifiers: gpui::
             paths: gpui::ExternalPaths([source.clone()].into_iter().collect()),
         },
     );
-    cx.simulate_modifiers_change(modifiers);
+    cx.update(|window, _| assert_eq!(window.modifiers(), last_heard));
     dispatch_file_drop(cx, gpui::FileDropEvent::Submit { position });
     pump_until(cx, "the dropped file", |_| {
         !store.snapshot().filesystem.completed.is_empty()
@@ -2683,7 +2686,10 @@ fn drop_a_desktop_file_and_undo(cx: &mut gpui::TestAppContext, modifiers: gpui::
     // store poller normally delivers the result.
     sync_view_snapshot(cx, &view);
     assert_eq!(std::fs::read(&target).unwrap(), b"saved desktop contents");
-    assert_eq!(source.exists(), !modifiers.shift);
+    assert!(
+        source.exists(),
+        "a copy leaves the dropped file where it was"
+    );
     cx.update(|window, app| {
         view.update(app, |view, cx| {
             view.submit_filesystem_operation(

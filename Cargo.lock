@@ -2844,6 +2844,7 @@ dependencies = [
  "gpui_sum_tree",
  "lru",
  "memchr",
+ "objc2-app-kit 0.3.2",
  "raw-window-handle",
  "regex",
  "rustc-hash 2.1.5",

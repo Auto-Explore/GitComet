@@ -1304,6 +1304,36 @@ fn dragging_a_folder_over_itself_or_its_descendants_offers_no_target(
     }
 }
 
+#[test]
+fn a_drop_moves_only_by_keys_that_are_known_to_be_held() {
+    use gitcomet_core::filesystem::TransferIntent::{Copy, Move};
+    let none = gpui::Modifiers::none();
+    let shift = gpui::Modifiers::shift();
+    let copy = if cfg!(target_os = "macos") {
+        gpui::Modifiers::alt()
+    } else {
+        gpui::Modifiers::control()
+    };
+    for (external, seen, held, intent) in [
+        // GPUI hears of no key while another application's drag is on.
+        (true, none, None, Copy),
+        (true, shift, None, Copy),
+        (true, shift, Some(none), Copy),
+        (true, none, Some(shift), Move),
+        // Nor for the explorer's own drag, once that left the window.
+        (false, none, None, Move),
+        (false, copy, None, Copy),
+        (false, none, Some(none), Move),
+        (false, none, Some(copy), Copy),
+    ] {
+        assert_eq!(
+            explorer_operations::drop_intent(external, seen, held),
+            intent,
+            "external: {external}, seen: {seen:?}, held: {held:?}"
+        );
+    }
+}
+
 #[gpui::test]
 fn hovering_a_dragged_collapsed_folder_does_not_expand_it(cx: &mut gpui::TestAppContext) {
     let (view, _pane, cx) = explorer_window(cx, collapsed_folder_state());

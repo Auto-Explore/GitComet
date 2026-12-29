@@ -3,6 +3,7 @@ use crate::clipboard::FileTransferOperation;
 use crate::kit::{ScrollbarAxis, ScrollbarDriver};
 use gitcomet_core::domain::FileSource;
 use gitcomet_core::filesystem::{Operation, Request, TransferIntent};
+use gitcomet_ui_kit::modifiers::held_now;
 use std::path::Path;
 use std::time::Duration;
 
@@ -118,6 +119,7 @@ impl Render for ExplorerDragPreview {
         let theme = self.theme;
         let scale = ui_scale::current(cx).percent;
         let scaled = |value| ui_scale::design_px_from_percent(value, scale);
+        let copies = drop_intent(false, window.modifiers(), held_now()) == TransferIntent::Copy;
         // GPUI subtracts the row's grab offset. Cancel it here so the bubble
         // follows the cursor at a fixed distance, regardless of where we grabbed.
         div()
@@ -151,7 +153,7 @@ impl Render for ExplorerDragPreview {
                             .whitespace_nowrap()
                             .child(self.label.clone()),
                     )
-                    .when(copy_modifier(window.modifiers()), |bubble| {
+                    .when(copies, |bubble| {
                         bubble.child(
                             div()
                                 .debug_selector(|| "explorer_drag_copy_badge".into())
@@ -168,6 +170,30 @@ fn copy_modifier(modifiers: gpui::Modifiers) -> bool {
         modifiers.alt
     } else {
         modifiers.control
+    }
+}
+
+/// What a drop does with its files. `seen` are the keys GPUI last heard of,
+/// `held` the ones the system says are held, where it tells.
+pub(super) fn drop_intent(
+    external: bool,
+    seen: gpui::Modifiers,
+    held: Option<gpui::Modifiers>,
+) -> TransferIntent {
+    let copies = if external {
+        // GPUI offers every other window a copy, and does not say what the
+        // source of a drop would rather have. What it last heard of is from
+        // before the drag, so only a Shift that is still held moves.
+        !held.is_some_and(|keys| keys.shift)
+    } else {
+        // Either may know better: GPUI as of the drop itself, the system once
+        // the drag has left the window.
+        copy_modifier(seen) || held.is_some_and(copy_modifier)
+    };
+    if copies {
+        TransferIntent::Copy
+    } else {
+        TransferIntent::Move
     }
 }
 
@@ -883,20 +909,7 @@ impl SidebarPaneView {
         if repo.file_browser.source != FileSource::WorkingDirectory {
             return;
         }
-        let modifiers = window.modifiers();
-        let intent = if external {
-            // GPUI offers every other window a copy, and does not say what the
-            // source of a drop would rather have.
-            if modifiers.shift {
-                TransferIntent::Move
-            } else {
-                TransferIntent::Copy
-            }
-        } else if copy_modifier(modifiers) {
-            TransferIntent::Copy
-        } else {
-            TransferIntent::Move
-        };
+        let intent = drop_intent(external, window.modifiers(), held_now());
         let destination = repo
             .spec
             .workdir

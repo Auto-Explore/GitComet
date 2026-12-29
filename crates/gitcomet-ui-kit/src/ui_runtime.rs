@@ -93,6 +93,12 @@ impl UiRuntime {
         matches!(self.mode, UiRuntimeMode::Live)
     }
 
+    /// Drops ask the system which keys are held; otherwise only the keys sent
+    /// to a window count, which a test simulates.
+    pub const fn reads_held_keys(self) -> bool {
+        matches!(self.mode, UiRuntimeMode::Live)
+    }
+
     /// Opening a URL or file starts its default application from a worker
     /// thread; otherwise the request goes to GPUI's platform, which a test
     /// platform only records.

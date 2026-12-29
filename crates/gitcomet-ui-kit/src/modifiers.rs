@@ -24,6 +24,49 @@ pub fn secondary() -> Modifiers {
     }
 }
 
+/// The modifiers held right now, whichever application has the keyboard.
+///
+/// GPUI hears of no key while the system runs a drag, be it one from another
+/// application or its own that left the window, so the ones it last heard of
+/// may be long released. Linux tells only the window that has the keyboard:
+/// `None` there, and in a deterministic run.
+pub fn held_now() -> Option<Modifiers> {
+    if crate::ui_runtime::current().reads_held_keys() {
+        ask_system()
+    } else {
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ask_system() -> Option<Modifiers> {
+    use objc2_app_kit::{NSEvent, NSEventModifierFlags};
+    let flags = NSEvent::modifierFlags_class();
+    Some(Modifiers {
+        control: flags.contains(NSEventModifierFlags::Control),
+        alt: flags.contains(NSEventModifierFlags::Option),
+        shift: flags.contains(NSEventModifierFlags::Shift),
+        platform: flags.contains(NSEventModifierFlags::Command),
+        function: flags.contains(NSEventModifierFlags::Function),
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn ask_system() -> Option<Modifiers> {
+    let keys = gitcomet_win32_window_utils::HeldKeys::read();
+    Some(Modifiers {
+        control: keys.control,
+        alt: keys.alt,
+        shift: keys.shift,
+        ..Modifiers::default()
+    })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn ask_system() -> Option<Modifiers> {
+    None
+}
+
 /// Parses a keystroke, reading `secondary-` as the modifier [`is_secondary`]
 /// looks for.
 pub fn parse_keystroke(source: &str) -> Result<Keystroke, InvalidKeystrokeError> {

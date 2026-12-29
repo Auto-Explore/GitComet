@@ -15,6 +15,9 @@ use windows_sys::Win32::System::Threading::{
     ExitProcess, GetCurrentProcess, GetCurrentThreadId, GetThreadTimes, OpenThread,
     THREAD_QUERY_LIMITED_INFORMATION, TerminateProcess,
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnableMenuItem, GWL_STYLE, GetSystemMenu, GetWindowLongPtrW, HMENU, IsIconic, IsZoomed,
     MENU_ITEM_FLAGS, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, PostMessageW, SC_CLOSE, SC_MAXIMIZE,
@@ -146,6 +149,27 @@ impl Drop for ThreadCpuClock {
 fn filetime_duration(time: FILETIME) -> Duration {
     let ticks = (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
     Duration::from_nanos(ticks.saturating_mul(100))
+}
+
+/// The modifier keys that are down right now, whichever application has the
+/// keyboard.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct HeldKeys {
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
+}
+
+impl HeldKeys {
+    pub fn read() -> Self {
+        // The sign bit is the key's state now; the lowest tells of a past press.
+        let is_down = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key)) } < 0;
+        Self {
+            control: is_down(VK_CONTROL),
+            alt: is_down(VK_MENU),
+            shift: is_down(VK_SHIFT),
+        }
+    }
 }
 
 /// Restore a Win32 window from the maximized state.

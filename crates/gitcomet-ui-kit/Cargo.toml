@@ -53,6 +53,10 @@ url = { workspace = true }
 # Text for the X11 clipboard that WSLg shares with Windows.
 x11-clipboard = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The keys held while the system runs a drag.
+objc2-app-kit = { workspace = true, features = ["std", "NSEvent"] }
+
 [target.'cfg(target_os = "windows")'.dependencies]
 gitcomet-win32-window-utils = { workspace = true }
 raw-window-handle = { workspace = true }
