@@ -114,13 +114,12 @@ impl Sidebar {
             let theme = AppTheme::current(app);
             let fill = composite_over(theme.colors.sidebar.background, drag::drop_fill(theme));
             let scale = window.scale_factor();
-            let drop = window
+            window
                 .painted_quads()
                 .iter()
                 .filter(|quad| quad.background == fill.into())
                 .map(|quad| quad.bounds.map(|value| px(value.0 / scale)))
-                .collect();
-            drop
+                .collect()
         })
     }
 }
@@ -294,6 +293,45 @@ fn the_list_scrolls_while_a_branch_is_held_at_its_edge(cx: &mut gpui::TestAppCon
     drag_to(cx, over);
     release(cx, over);
     assert_eq!(sidebar.popover(cx), drop_menu(dragged, hidden));
+}
+
+#[gpui::test]
+fn escape_at_the_edge_stops_the_list_and_the_highlight(cx: &mut gpui::TestAppContext) {
+    let (sidebar, cx) = Sidebar::open(cx, fixture(400));
+    // The headers of later sections would cover the rows at the edge.
+    let later = SidebarSection::DEFAULT_ORDER
+        .into_iter()
+        .filter(|section| *section != SidebarSection::Local)
+        .map(|section| section.storage_key().to_owned())
+        .collect();
+    cx.update(|_, app| {
+        sidebar.pane.update(app, |pane, cx| {
+            pane.set_sidebar_preferences(SidebarPreferences::hiding(later), cx)
+        })
+    });
+    test_support::redraw(cx);
+    let start = sidebar.row(cx, &local("shared/topic-000001")).center();
+    let scroll = cx.update(|_, app| sidebar.pane.read(app).list_scroll_for_test());
+    let edge = gpui::point(start.x, scroll.bounds().bottom() - px(8.0));
+    let frame = std::time::Duration::from_millis(16);
+    drag_from(cx, start);
+    drag_to(cx, edge);
+    let before = scroll.offset().y;
+    drag_frame(cx, frame);
+    assert!(scroll.offset().y < before);
+    assert_eq!(sidebar.outlined(cx).len(), 1);
+
+    cx.simulate_keystrokes("escape");
+    test_support::redraw(cx);
+    let rest = scroll.offset().y;
+    for _ in 0..3 {
+        drag_frame(cx, frame);
+    }
+    assert_eq!(scroll.offset().y, rest);
+    assert!(sidebar.outlined(cx).is_empty());
+    assert!(cx.debug_bounds("branch_drag_preview").is_none());
+    release(cx, edge);
+    assert_eq!(sidebar.popover(cx), None);
 }
 
 #[gpui::test]
