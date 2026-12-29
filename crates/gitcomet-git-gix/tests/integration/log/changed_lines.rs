@@ -207,6 +207,41 @@ fn a_merge_matches_only_by_lines_no_parent_accounts_for() {
     );
 }
 
+/// One side renames the file, the other one edits it under its old name.
+#[test]
+fn a_merge_is_not_credited_with_a_line_from_before_a_rename() {
+    let body = "1\n2\n3\n4\n5\n6\n7\n8\n";
+    for (renames, adds, also_edited) in [
+        ("main", "side", ""),
+        ("main", "side", "0\n"),
+        ("side", "main", ""),
+        ("side", "main", "0\n"),
+    ] {
+        let repo = Fixture::new();
+        repo.change("old", body, "base");
+        repo.git(&["branch", "side"]);
+        repo.git(&["checkout", "-q", renames]);
+        repo.git(&["mv", "old", "new"]);
+        repo.change("new", format!("{also_edited}{body}"), "rename");
+        repo.git(&["checkout", "-q", adds]);
+        repo.change("old", format!("{body}needle\n"), "add the line");
+        repo.git(&["checkout", "-q", "main"]);
+        let merge = ["merge", "-q", "--no-ff", "--no-commit", "side"];
+        repo.git(&merge);
+        let merged = format!("{also_edited}{body}needle\n");
+        let new = repo.dir.path().join("new");
+        assert_eq!(fs::read_to_string(&new).unwrap(), merged);
+        repo.commit("merge");
+        assert_eq!(repo.found("needle"), ["add the line"], "{renames} renames");
+
+        // What the resolution adds by itself still counts.
+        repo.git(&["reset", "-q", "--hard", "HEAD^"]);
+        repo.git(&merge);
+        repo.change("new", format!("{merged}needle again\n"), "merge");
+        assert_eq!(repo.found("needle"), ["add the line", "merge"]);
+    }
+}
+
 #[test]
 fn a_stash_matches_by_its_first_parent_and_its_untracked_files() {
     let repo = Fixture::new();

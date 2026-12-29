@@ -74,6 +74,14 @@ struct FileChange {
     new: Option<gix::ObjectId>,
 }
 
+/// A merge and the parents it is compared with, the first parent first.
+struct Merge<'a, 'repo> {
+    parents: Vec<&'a gix::Tree<'repo>>,
+    result: &'a gix::Tree<'repo>,
+    /// For each parent the files it has and the merge has not, once needed.
+    gone: Vec<Option<Vec<gix::ObjectId>>>,
+}
+
 struct Search<'repo> {
     owner: &'repo GixRepo,
     query: HistoryFindQuery,
@@ -193,6 +201,12 @@ impl<'repo> Search<'repo> {
         new: &gix::Tree<'_>,
         other_parents: &[gix::Tree<'_>],
     ) -> Result<bool> {
+        let parents: Vec<_> = std::iter::once(old).chain(other_parents).collect();
+        let mut merge = Merge {
+            gone: vec![None; parents.len()],
+            parents,
+            result: new,
+        };
         for change in self.changed_files(repo, old, new)? {
             self.cancellation.check_cancelled()?;
             let matched = if other_parents.is_empty() {
@@ -200,7 +214,7 @@ impl<'repo> Search<'repo> {
                 let new = self.lines_of(repo, change.new)?;
                 matches!((old, new), (Some(old), Some(new)) if old != new)
             } else {
-                self.merge_changes_line(repo, &change, other_parents)?
+                self.merge_changes_line(repo, &mut merge, &change)?
             };
             if matched {
                 return Ok(true);
@@ -214,11 +228,11 @@ impl<'repo> Search<'repo> {
     fn merge_changes_line(
         &mut self,
         repo: &gix::Repository,
+        merge: &mut Merge<'_, '_>,
         change: &FileChange,
-        other_parents: &[gix::Tree<'_>],
     ) -> Result<bool> {
         let mut parents = vec![change.old];
-        for parent in other_parents {
+        for parent in &merge.parents[1..] {
             let entry = blob_at(parent, change.path.as_ref())?;
             // The merge took this parent's version.
             if entry == change.new {
@@ -227,8 +241,8 @@ impl<'repo> Search<'repo> {
             parents.push(entry);
         }
         let mut versions = Vec::with_capacity(parents.len());
-        for parent in parents {
-            let Some(lines) = self.lines_of(repo, parent)? else {
+        for parent in &parents {
+            let Some(lines) = self.lines_of(repo, *parent)? else {
                 return Ok(false);
             };
             versions.push(lines);
@@ -237,16 +251,58 @@ impl<'repo> Search<'repo> {
             return Ok(false);
         };
         let has = |lines: &[u64], line: &u64| lines.binary_search(line).is_ok();
-        let gained = merged
-            .iter()
-            .any(|line| versions.iter().all(|version| !has(version, line)));
         let lost = versions[0].iter().any(|line| {
             !has(&merged, line) && versions[1..].iter().all(|version| has(version, line))
         });
-        Ok(gained || lost)
+        if lost {
+            return Ok(true);
+        }
+        let mut gained: Vec<u64> = merged.iter().copied().collect();
+        gained.retain(|line| versions.iter().all(|version| !has(version, line)));
+        // A parent without this path can have the file under the name it had
+        // before the other side renamed it.
+        for (index, _) in parents.iter().enumerate().filter(|(_, id)| id.is_none()) {
+            if gained.is_empty() {
+                break;
+            }
+            for id in self.gone_from_parent(repo, merge, index)? {
+                self.cancellation.check_cancelled()?;
+                if let Some(lines) = self.lines_of(repo, Some(*id))? {
+                    gained.retain(|line| !has(&lines, line));
+                }
+            }
+        }
+        Ok(!gained.is_empty())
     }
 
+    /// The files that the parent at `index` has and the merge has not.
+    fn gone_from_parent<'m>(
+        &mut self,
+        repo: &gix::Repository,
+        merge: &'m mut Merge<'_, '_>,
+        index: usize,
+    ) -> Result<&'m [gix::ObjectId]> {
+        if merge.gone[index].is_none() {
+            let changes = self.tree_changes(repo, merge.parents[index], merge.result)?;
+            let gone = changes.iter().filter(|change| change.new.is_none());
+            merge.gone[index] = Some(gone.filter_map(|change| change.old).collect());
+        }
+        Ok(merge.gone[index].as_deref().unwrap_or_default())
+    }
+
+    /// The files a commit changes, apart from those that only moved.
     fn changed_files(
+        &mut self,
+        repo: &gix::Repository,
+        old: &gix::Tree<'_>,
+        new: &gix::Tree<'_>,
+    ) -> Result<Vec<FileChange>> {
+        let mut changes = self.tree_changes(repo, old, new)?;
+        drop_pure_renames(&mut changes);
+        Ok(changes)
+    }
+
+    fn tree_changes(
         &mut self,
         repo: &gix::Repository,
         old: &gix::Tree<'_>,
@@ -263,7 +319,7 @@ impl<'repo> Search<'repo> {
             &mut recorder,
         )
         .map_err(|e| read_error("compare searched commit", e))?;
-        let mut changes: Vec<FileChange> = recorder
+        let changes = recorder
             .records
             .into_iter()
             .map(|change| match change {
@@ -300,10 +356,8 @@ impl<'repo> Search<'repo> {
                 },
             })
             // Trees, submodules and mode changes.
-            .filter(|change| change.old != change.new)
-            .collect();
-        drop_pure_renames(&mut changes);
-        Ok(changes)
+            .filter(|change| change.old != change.new);
+        Ok(changes.collect())
     }
 
     /// The matching lines of one version; none where the file is absent.
