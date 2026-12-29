@@ -569,23 +569,58 @@ fn materialize_mergetool_stage_files(
             conflict_path.display()
         ))));
     }
-    let mut stage_paths =
-        build_stage_paths(workdir, conflict_path, write_to_temp, keep_temporaries)?;
+    let (mut stage_paths, files) =
+        create_stage_files(workdir, conflict_path, write_to_temp, keep_temporaries)?;
     stage_paths.base_present = base.is_some();
-    for (stage, id, path) in [
-        (1, base, &stage_paths.base),
-        (2, ours, &stage_paths.local),
-        (3, theirs, &stage_paths.remote),
-    ] {
+    for ((stage, id), mut file) in [(1, base), (2, ours), (3, theirs)].into_iter().zip(files) {
         let bytes = gix_blob_bytes_from_object_id_optional(repo, conflict_path, stage, id)?;
-        write_stage_bytes(
-            workdir,
-            path,
-            bytes.as_deref().unwrap_or_default(),
-            &mut stage_paths.created_files,
-        )?;
+        file.write_all(bytes.as_deref().unwrap_or_default())?;
     }
     Ok(stage_paths)
+}
+
+/// How many names a set of stage files tries before it gives up.
+const MAX_STAGE_NAME_ATTEMPTS: u32 = 1000;
+
+/// Creates the three stage files, still empty, all with the same number in
+/// their names. When one of the names is taken, for example by the files that
+/// `mergetool.keepTemporaries` left behind, the whole set gets another number.
+fn create_stage_files(
+    workdir: &Path,
+    conflict_path: &Path,
+    write_to_temp: bool,
+    keep_temporaries: bool,
+) -> Result<(StagePaths, Vec<std::fs::File>)> {
+    let pid = std::process::id();
+    for attempt in 1..=MAX_STAGE_NAME_ATTEMPTS {
+        let suffix = match attempt {
+            1 => pid.to_string(),
+            _ => format!("{pid}_{attempt}"),
+        };
+        let mut paths = build_stage_paths(
+            workdir,
+            conflict_path,
+            write_to_temp,
+            keep_temporaries,
+            &suffix,
+        )?;
+        let mut files = Vec::with_capacity(3);
+        for path in [&paths.base, &paths.local, &paths.remote] {
+            match create_stage_file(workdir, path, &mut paths.created_files)? {
+                Some(file) => files.push(file),
+                None => break,
+            }
+        }
+        if files.len() == 3 {
+            return Ok((paths, files));
+        }
+        // Only a complete set is worth keeping.
+        paths.cleanup_files = true;
+    }
+    Err(
+        Error::from(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
+            .with_context("create merge stages", Some(conflict_path)),
+    )
 }
 
 fn build_stage_paths(
@@ -593,10 +628,10 @@ fn build_stage_paths(
     conflict_path: &Path,
     write_to_temp: bool,
     keep_temporaries: bool,
+    suffix: &str,
 ) -> Result<StagePaths> {
     let normalized_conflict_path = validated_mergetool_path(conflict_path)?;
     let (mut merge_base, ext) = split_merged_path_and_extension(&normalized_conflict_path);
-    let pid = std::process::id();
 
     if write_to_temp {
         let tmp_dir = tempfile::Builder::new()
@@ -614,19 +649,19 @@ fn build_stage_paths(
         let base = tmp_dir_path.join(build_stage_variant_file_name(
             merge_base_name,
             "BASE",
-            pid,
+            suffix,
             &ext,
         ));
         let local = tmp_dir_path.join(build_stage_variant_file_name(
             merge_base_name,
             "LOCAL",
-            pid,
+            suffix,
             &ext,
         ));
         let remote = tmp_dir_path.join(build_stage_variant_file_name(
             merge_base_name,
             "REMOTE",
-            pid,
+            suffix,
             &ext,
         ));
 
@@ -648,19 +683,19 @@ fn build_stage_paths(
     let base = parent.join(build_stage_variant_file_name(
         merge_base_name,
         "BASE",
-        pid,
+        suffix,
         &ext,
     ));
     let local = parent.join(build_stage_variant_file_name(
         merge_base_name,
         "LOCAL",
-        pid,
+        suffix,
         &ext,
     ));
     let remote = parent.join(build_stage_variant_file_name(
         merge_base_name,
         "REMOTE",
-        pid,
+        suffix,
         &ext,
     ));
 
@@ -688,11 +723,11 @@ fn split_merged_path_and_extension(path: &Path) -> (PathBuf, Option<OsString>) {
 fn build_stage_variant_file_name(
     base_name: &OsStr,
     role: &str,
-    pid: u32,
+    suffix: &str,
     ext: &Option<OsString>,
 ) -> OsString {
     let mut name = base_name.to_os_string();
-    name.push(format!("_{role}_{pid}"));
+    name.push(format!("_{role}_{suffix}"));
     if let Some(ext) = ext.as_deref() {
         name.push(".");
         name.push(ext);
@@ -756,12 +791,12 @@ fn stage_path_to_fs_path(workdir: &Path, stage_path: &Path) -> Result<PathBuf> {
     }
 }
 
-fn write_stage_bytes(
+/// Creates an empty stage file. `None` when something has that name already.
+fn create_stage_file(
     workdir: &Path,
     stage_path: &Path,
-    bytes: &[u8],
     created_files: &mut Vec<(PathBuf, same_file::Handle)>,
-) -> Result<()> {
+) -> Result<Option<std::fs::File>> {
     let path = stage_path_to_fs_path(workdir, stage_path)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(Error::from)?;
@@ -773,15 +808,18 @@ fn write_stage_bytes(
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
-    let mut file = options
-        .open(&path)
-        .map_err(|error| Error::from(error).with_context("create merge stage", Some(&path)))?;
-    let result = file.write_all(bytes);
+    let file = match options.open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(None),
+        Err(error) => {
+            return Err(Error::from(error).with_context("create merge stage", Some(&path)));
+        }
+    };
     if !stage_path.is_absolute() {
-        let identity = same_file::Handle::from_file(file)?;
+        let identity = same_file::Handle::from_file(file.try_clone()?)?;
         created_files.push((stage_path.to_path_buf(), identity));
     }
-    result.map_err(Error::from)
+    Ok(Some(file))
 }
 
 /// Read a git config value. Returns `Ok(None)` if the key is not set.
