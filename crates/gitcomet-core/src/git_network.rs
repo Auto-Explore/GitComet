@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fmt;
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{OnceLock, RwLock};
@@ -224,6 +224,64 @@ fn validate_bypass_host(host: &str) -> Result<(), ProxyUrlError> {
         return Err(ProxyUrlError::BypassHost);
     }
     Ok(())
+}
+
+/// The host of an HTTP or HTTPS URL, without the brackets of an IPv6 address.
+fn url_host(url: &str) -> Option<&str> {
+    let (_, rest) = url.trim().split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host_port)| host_port);
+    match host_port.strip_prefix('[') {
+        Some(bracketed) => bracketed.split_once(']').map(|(host, _)| host),
+        None => host_port.split(':').next(),
+    }
+}
+
+/// Whether the bypass list covers `host`, the way curl reads it: a name also
+/// covers its subdomains, and `*` covers everything only when it stands alone.
+fn bypass_covers(bypass: &[String], host: &str) -> bool {
+    if matches!(bypass, [only] if only == "*") {
+        return true;
+    }
+    match host.parse::<IpAddr>() {
+        Ok(address) => bypass.iter().any(|entry| covers_address(entry, address)),
+        Err(_) => bypass.iter().any(|entry| covers_name(entry, host)),
+    }
+}
+
+fn covers_name(entry: &str, host: &str) -> bool {
+    let entry = entry.strip_suffix('.').unwrap_or(entry);
+    let entry = entry.strip_prefix('.').unwrap_or(entry);
+    let host = host.strip_suffix('.').unwrap_or(host);
+    let (entry, host) = (entry.as_bytes(), host.as_bytes());
+    let Some(at) = host.len().checked_sub(entry.len()) else {
+        return false;
+    };
+    host[at..].eq_ignore_ascii_case(entry) && (at == 0 || host[at - 1] == b'.')
+}
+
+/// An address on its own, or a range such as `10.0.0.0/8`.
+fn covers_address(entry: &str, address: IpAddr) -> bool {
+    let (network, bits) = entry.split_once('/').unwrap_or((entry, ""));
+    let (address, network, width) =
+        match (address, network.trim_matches(['[', ']']).parse::<IpAddr>()) {
+            (IpAddr::V4(address), Ok(IpAddr::V4(network))) => {
+                let wide = |address: Ipv4Addr| u128::from(address.to_bits());
+                (wide(address), wide(network), 32)
+            }
+            (IpAddr::V6(address), Ok(IpAddr::V6(network))) => {
+                (address.to_bits(), network.to_bits(), 128)
+            }
+            _ => return false,
+        };
+    let bits = bits
+        .parse::<u32>()
+        .ok()
+        .filter(|bits| *bits != 0)
+        .unwrap_or(width);
+    bits <= width && (address ^ network) >> (width - bits) == 0
 }
 
 /// Masks the password of every URL in `text`, such as Git's error output:
@@ -489,22 +547,31 @@ pub fn probe_proxy(
     Err(last)
 }
 
-/// Overall time allowed for a connection test.
+/// Time allowed for Git in a connection test.
 pub const CONNECTION_TEST_BUDGET: Duration = Duration::from_secs(10);
 
-/// How a tested command reached the remote.
+/// How a tested command goes to the remote.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConnectionRoute {
     Proxy,
     Direct,
+    /// Past the custom proxy, whose bypass list covers the host.
+    Bypass,
+    /// However Git's own configuration and the environment say.
     System,
 }
 
 impl ConnectionRoute {
-    pub fn of(policy: &ProxyPolicy) -> Self {
+    /// The way to the remote at `url` under `policy`.
+    pub fn for_remote(url: &str, policy: &ProxyPolicy) -> Self {
         match policy {
             ProxyPolicy::System => Self::System,
             ProxyPolicy::Direct => Self::Direct,
+            ProxyPolicy::Custom { bypass, .. }
+                if url_host(url).is_some_and(|host| bypass_covers(bypass, host)) =>
+            {
+                Self::Bypass
+            }
             ProxyPolicy::Custom { .. } => Self::Proxy,
         }
     }
@@ -542,6 +609,7 @@ impl RemoteConnectionTest {
                 let how = match route {
                     ConnectionRoute::Proxy => " through the proxy",
                     ConnectionRoute::Direct => " directly",
+                    ConnectionRoute::Bypass => ", which is on the bypass list",
                     ConnectionRoute::System => "",
                 };
                 format!("Reached {remote}{how} ({} ms)", elapsed.as_millis())

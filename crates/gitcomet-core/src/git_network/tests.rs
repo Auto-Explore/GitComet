@@ -265,6 +265,52 @@ fn a_listening_proxy_is_reached_and_a_closed_port_is_reported() {
 }
 
 #[test]
+fn the_bypass_list_decides_the_route_like_curl_does() {
+    let route = |url: &str, bypass: &str| {
+        let policy = ProxyPolicy::custom("http://proxy:8080", bypass).unwrap();
+        ConnectionRoute::for_remote(url, &policy)
+    };
+    for (host, bypass) in [
+        ("localhost", "localhost"),
+        ("me:pw@LocalHost:3000", "10.0.0.0/8, localhost"),
+        ("git.example.com", "example.com"),
+        ("git.example.com.", ".example.com"),
+        ("example.com", ".example.com."),
+        ("10.1.2.3:8080", "10.0.0.0/8"),
+        ("10.1.2.3", "10.1.2.3"),
+        ("[::1]:3000", "::1"),
+        ("[fe80::1]", "fe80::/10"),
+        ("anything.test", "*"),
+    ] {
+        let url = format!("https://{host}/r.git");
+        assert_eq!(route(&url, bypass), ConnectionRoute::Bypass, "{url}");
+    }
+    for (host, bypass) in [
+        ("example.com", ""),
+        ("notexample.com", "example.com"),
+        ("example.com", "git.example.com"),
+        ("example.com.evil.test", "example.com"),
+        ("11.1.2.3", "10.0.0.0/8"),
+        ("10.1.2.3", "0.0.0.0/0, 10.1.2.4, 10.1.2.3/64"),
+        ("[::1]", "0.0.0.1, ::2"),
+        ("anything.test", "*, localhost"),
+        ("localhost@example.com", "localhost"),
+    ] {
+        let url = format!("https://{host}/r.git");
+        assert_eq!(route(&url, bypass), ConnectionRoute::Proxy, "{url}");
+    }
+    let url = "https://localhost/r.git";
+    assert_eq!(
+        ConnectionRoute::for_remote(url, &ProxyPolicy::Direct),
+        ConnectionRoute::Direct
+    );
+    assert_eq!(
+        ConnectionRoute::for_remote(url, &ProxyPolicy::System),
+        ConnectionRoute::System
+    );
+}
+
+#[test]
 fn the_test_prefers_an_http_origin_and_skips_ssh_remotes() {
     let remote = |name: &str, url: &str| crate::domain::Remote {
         name: name.into(),

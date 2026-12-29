@@ -40,9 +40,11 @@ this repository. All linked worktrees of the repository share the choice.
 
 **Test connection** runs `git ls-remote --heads` against the repository's
 `origin` remote, or its first HTTP or HTTPS remote. It reports how long that
-took, for example "Reached origin through the proxy (182 ms)", or what went
-wrong, such as "Cannot connect to the proxy at 127.0.0.1:7890". The test never
-asks for credentials. It gives up after 10 seconds.
+took, for example "Reached origin through the proxy (182 ms)" or "Reached
+origin, which is on the bypass list (12 ms)". When Git fails on the way
+through a custom proxy, GitComet checks the proxy itself, and says so if it is
+the cause: "Cannot connect to the proxy at 127.0.0.1:7890". The test never
+asks for credentials. Git gets 10 seconds, and the check of the proxy 3 more.
 
 ## Passwords
 
@@ -60,7 +62,8 @@ GitComet masks it in error messages.
   Set up a proxy for SSH in your SSH configuration, for example with
   `ProxyCommand` or `ProxyJump`.
 - A `remote.<name>.proxy` value in a repository's configuration still applies
-  to that remote, because Git prefers it to `http.proxy`.
+  to that remote, and an `http.<url>.proxy` value to that URL, because Git
+  prefers both to `http.proxy`.
 - Git LFS follows the setting. Other tools that your hooks start see the same
   environment variables.
 
