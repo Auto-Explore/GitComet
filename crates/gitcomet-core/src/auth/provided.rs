@@ -1,0 +1,280 @@
+use super::askpass::PromptAuth;
+use super::{AuthChallenge, GitAuthKind};
+use crate::services::CancellationToken;
+use std::ffi::OsStr;
+use std::path::Path;
+use std::process::Command;
+use std::sync::{Arc, RwLock};
+
+#[cfg(test)]
+#[path = "provided_tests.rs"]
+mod tests;
+
+const CONFIG_COUNT_ENV: &str = "GIT_CONFIG_COUNT";
+const LOG_ENV: &str = "GITCOMET_PROVIDED_CREDENTIAL_LOG";
+const USERNAME_ENV_PREFIX: &str = "GITCOMET_PROVIDED_USERNAME_";
+const SECRET_ENV_PREFIX: &str = "GITCOMET_PROVIDED_SECRET_";
+const SETTINGS_PER_CREDENTIAL: usize = 3;
+
+const NETWORK_SUBCOMMANDS: [&str; 8] = [
+    "clone",
+    "fetch",
+    "pull",
+    "push",
+    "ls-remote",
+    "submodule",
+    "lfs",
+    "annex",
+];
+
+const WORKING_TREE_WRITERS: [&str; 10] = [
+    "checkout",
+    "switch",
+    "restore",
+    "reset",
+    "merge",
+    "rebase",
+    "cherry-pick",
+    "revert",
+    "stash",
+    "worktree",
+];
+
+pub fn writes_the_working_tree(subcommand: &str) -> bool {
+    WORKING_TREE_WRITERS.contains(&subcommand)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum GitCredentialTarget<'a> {
+    Repository(&'a Path),
+    Clone(&'a str),
+}
+
+pub struct GitCredentialRequest<'a> {
+    pub target: GitCredentialTarget<'a>,
+    pub cancellation: &'a CancellationToken,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnavailableGitCredential {
+    pub url: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GitCredentialAnswer {
+    pub credentials: Vec<ProvidedGitCredential>,
+    pub unavailable: Vec<UnavailableGitCredential>,
+}
+
+pub type GitCredentialProvider =
+    Arc<dyn Fn(&GitCredentialRequest<'_>) -> GitCredentialAnswer + Send + Sync>;
+
+static PROVIDER: RwLock<Option<GitCredentialProvider>> = RwLock::new(None);
+
+pub fn install_git_credential_provider(provider: Option<GitCredentialProvider>) {
+    *PROVIDER.write().unwrap_or_else(|e| e.into_inner()) = provider;
+}
+
+fn installed_provider() -> Option<GitCredentialProvider> {
+    PROVIDER.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+pub fn provide_git_credentials(
+    cmd: &mut Command,
+    request: &GitCredentialRequest<'_>,
+    uses_lfs: bool,
+    auth: Option<&PromptAuth>,
+) -> std::io::Result<Option<ProvidedGitCredentials>> {
+    let asks = crate::process::git_subcommand(cmd, false).is_some_and(|(subcommand, _)| {
+        NETWORK_SUBCOMMANDS.contains(&subcommand)
+            || (uses_lfs && writes_the_working_tree(subcommand))
+    });
+    let Some(provider) = installed_provider().filter(|_| asks) else {
+        return Ok(None);
+    };
+    ProvidedGitCredentials::configure(cmd, provider(request), auth)
+}
+
+pub struct ProvidedGitCredentials {
+    log: tempfile::TempPath,
+    credentials: Vec<ProvidedGitCredential>,
+    unavailable: Vec<UnavailableGitCredential>,
+}
+
+impl ProvidedGitCredentials {
+    fn configure(
+        cmd: &mut Command,
+        answer: GitCredentialAnswer,
+        auth: Option<&PromptAuth>,
+    ) -> std::io::Result<Option<Self>> {
+        let typed_for = auth.and_then(typed_login_host);
+        let credentials: Vec<ProvidedGitCredential> = answer
+            .credentials
+            .into_iter()
+            .filter(|credential| typed_for.as_deref() != Some(credential.host()))
+            .collect();
+        if credentials.is_empty() && answer.unavailable.is_empty() {
+            return Ok(None);
+        }
+        let log = tempfile::Builder::new()
+            .prefix("gitcomet-provided-credentials-")
+            .tempfile()?
+            .into_temp_path();
+        let first = existing_setting_count(cmd);
+        for (index, credential) in credentials.iter().enumerate() {
+            let context = format!("credential.{}", credential.url);
+            let settings = [
+                (format!("{context}.helper"), String::new()),
+                (format!("{context}.helper"), helper(index)),
+                (format!("{context}.useHttpPath"), "true".to_owned()),
+            ];
+            for (offset, (key, value)) in settings.into_iter().enumerate() {
+                let place = first + index * SETTINGS_PER_CREDENTIAL + offset;
+                cmd.env(format!("GIT_CONFIG_KEY_{place}"), key);
+                cmd.env(format!("GIT_CONFIG_VALUE_{place}"), value);
+            }
+            cmd.env(
+                format!("{USERNAME_ENV_PREFIX}{index}"),
+                &credential.username,
+            );
+            cmd.env(format!("{SECRET_ENV_PREFIX}{index}"), &credential.secret);
+        }
+        if !credentials.is_empty() {
+            cmd.env(
+                CONFIG_COUNT_ENV,
+                (first + credentials.len() * SETTINGS_PER_CREDENTIAL).to_string(),
+            );
+            cmd.env(LOG_ENV, &log);
+        }
+        Ok(Some(Self {
+            log,
+            credentials,
+            unavailable: answer.unavailable,
+        }))
+    }
+}
+
+fn helper(index: usize) -> String {
+    format!(
+        "!f() {{ echo \"$1 {index}\" >> \"${LOG_ENV}\"; if test \"$1\" = get; then printf 'username=%s\\npassword=%s\\n' \"${USERNAME_ENV_PREFIX}{index}\" \"${SECRET_ENV_PREFIX}{index}\"; fi; }}; f"
+    )
+}
+
+fn existing_setting_count(cmd: &Command) -> usize {
+    let set_on_the_command = cmd
+        .get_envs()
+        .find(|(name, _)| *name == OsStr::new(CONFIG_COUNT_ENV))
+        .map(|(_, value)| value.map(OsStr::to_owned));
+    set_on_the_command
+        .unwrap_or_else(|| std::env::var_os(CONFIG_COUNT_ENV))
+        .and_then(|count| count.to_str()?.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+fn typed_login_host(auth: &PromptAuth) -> Option<String> {
+    let PromptAuth::Explicit(typed) = auth else {
+        return None;
+    };
+    if typed.kind != GitAuthKind::UsernamePassword {
+        return None;
+    }
+    let (scheme, authority) = super::askpass::prompted_address(&typed.challenge.as_ref()?.prompt)?;
+    Some(format!("{scheme}://{authority}"))
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProvidedGitCredential {
+    url: String,
+    username: String,
+    secret: String,
+    description: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum InvalidGitCredential {
+    #[error(
+        "a provided Git credential needs an http or https address with no login, query or fragment"
+    )]
+    Address,
+    #[error("a provided Git credential needs a username on one line")]
+    Username,
+    #[error("a provided Git credential needs a secret on one line")]
+    Secret,
+    #[error("a provided Git credential's description has to fit on one line")]
+    Description,
+}
+
+impl ProvidedGitCredential {
+    pub fn new(
+        url: impl Into<String>,
+        username: impl Into<String>,
+        secret: impl Into<String>,
+        description: impl Into<String>,
+    ) -> Result<Self, InvalidGitCredential> {
+        let credential = Self {
+            url: url.into(),
+            username: username.into(),
+            secret: secret.into(),
+            description: description.into(),
+        };
+        if !names_a_git_credential_context(&credential.url) {
+            return Err(InvalidGitCredential::Address);
+        }
+        if credential.username.is_empty() || !is_one_line(&credential.username) {
+            return Err(InvalidGitCredential::Username);
+        }
+        if credential.secret.is_empty() || !is_one_line(&credential.secret) {
+            return Err(InvalidGitCredential::Secret);
+        }
+        if !is_one_line(&credential.description) {
+            return Err(InvalidGitCredential::Description);
+        }
+        Ok(credential)
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    fn host(&self) -> &str {
+        let after_scheme = self.url.find("://").map_or(0, |at| at + 3);
+        let end = self.url[after_scheme..]
+            .find('/')
+            .map_or(self.url.len(), |at| after_scheme + at);
+        &self.url[..end]
+    }
+
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+}
+
+impl std::fmt::Debug for ProvidedGitCredential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const REDACTED: &str = "<redacted>";
+
+        f.debug_struct("ProvidedGitCredential")
+            .field("url", &self.url)
+            .field("username", &REDACTED)
+            .field("secret", &REDACTED)
+            .field("description", &self.description)
+            .finish()
+    }
+}
+
+fn is_one_line(value: &str) -> bool {
+    !value.chars().any(char::is_control)
+}
+
+fn names_a_git_credential_context(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    matches!(scheme, "http" | "https")
+        && !authority.is_empty()
+        && !authority.contains('@')
+        && !url.contains(['?', '#'])
+        && !url.chars().any(|ch| ch.is_control() || ch.is_whitespace())
+}

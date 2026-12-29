@@ -1,5 +1,6 @@
 pub mod askpass;
 mod challenge;
+pub mod provided;
 
 pub use askpass::validate_passphrase;
 pub use challenge::{

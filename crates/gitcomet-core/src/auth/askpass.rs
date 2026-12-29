@@ -452,7 +452,22 @@ fn credential_prompt_pair(
     challenge_prompt: &str,
     username: Option<&str>,
 ) -> Option<(String, String)> {
-    let prompt = challenge_prompt.trim_end();
+    let (scheme, host_and_path) = prompted_address_and_path(challenge_prompt)?;
+    let username_prompt = format!("Username for '{scheme}://{host_and_path}': ");
+    let password_prompt = match username.filter(|username| !username.is_empty()) {
+        Some(username) => format!(
+            "Password for '{scheme}://{}@{host_and_path}': ",
+            crate::url_encoding::encode_component(username)
+        ),
+        None => format!("Password for '{scheme}://{host_and_path}': "),
+    };
+    Some((username_prompt, password_prompt))
+}
+
+/// The scheme and the address after any user name in Git's `Username for
+/// '<url>': ` or `Password for '<user>@<url>': `.
+fn prompted_address_and_path(prompt: &str) -> Option<(&str, &str)> {
+    let prompt = prompt.trim_end();
     let url = prompt
         .strip_prefix("Username for '")
         .or_else(|| prompt.strip_prefix("Password for '"))?
@@ -463,15 +478,14 @@ fn credential_prompt_pair(
         Some(at) => &rest[at + 1..],
         None => rest,
     };
-    let username_prompt = format!("Username for '{scheme}://{host_and_path}': ");
-    let password_prompt = match username.filter(|username| !username.is_empty()) {
-        Some(username) => format!(
-            "Password for '{scheme}://{}@{host_and_path}': ",
-            crate::url_encoding::encode_component(username)
-        ),
-        None => format!("Password for '{scheme}://{host_and_path}': "),
-    };
-    Some((username_prompt, password_prompt))
+    Some((scheme, host_and_path))
+}
+
+/// The scheme and host, with its port, such a prompt asks about.
+pub(super) fn prompted_address(prompt: &str) -> Option<(&str, &str)> {
+    let (scheme, host_and_path) = prompted_address_and_path(prompt)?;
+    let host = host_and_path.split('/').next()?;
+    Some((scheme, host))
 }
 
 /// OpenSSH names the host and the address it reached, `'github.com

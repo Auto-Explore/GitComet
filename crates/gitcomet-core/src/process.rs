@@ -359,6 +359,31 @@ pub fn git_command() -> Command {
     git_command_for_preference(&current_git_executable_preference())
 }
 
+/// Skips Git's global options and returns the subcommand with the arguments
+/// after it. `None` for a non-UTF-8 argument or no subcommand. `strict` also
+/// rejects global options outside a known side-effect-free set.
+pub fn git_subcommand(
+    cmd: &Command,
+    strict: bool,
+) -> Option<(&str, std::process::CommandArgs<'_>)> {
+    let mut args = cmd.get_args();
+    while let Some(arg) = args.next() {
+        match arg.to_str()? {
+            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" => {
+                args.next()?;
+            }
+            "--no-optional-locks" | "--no-pager" => {}
+            value if value.starts_with('-') => {
+                if strict {
+                    return None;
+                }
+            }
+            subcommand => return Some((subcommand, args)),
+        }
+    }
+    None
+}
+
 pub fn current_git_runtime() -> GitRuntimeState {
     git_runtime_slot()
         .read()

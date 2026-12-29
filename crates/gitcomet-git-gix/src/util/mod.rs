@@ -9,7 +9,7 @@ use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId, WorktreeR
 use gitcomet_core::git_operation::{
     self, GitOperationContext, GitOperationEvent, GitOutputChunk, GitOutputStream, HookExecutionId,
 };
-use gitcomet_core::process::{configure_background_command, git_command};
+use gitcomet_core::process::{configure_background_command, git_command, git_subcommand};
 use gitcomet_core::services::{CancellationToken, CommandOutput, Result};
 use std::io::{self, BufRead as _, Read};
 use std::path::{Path, PathBuf};
