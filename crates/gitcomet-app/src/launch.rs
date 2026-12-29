@@ -867,15 +867,7 @@ fn loose_merge_files(
 ) -> Result<gitcomet_git_gix::LooseMergeFiles, String> {
     let readable = |label: &str, path: &std::path::Path| {
         let path = cwd.join(path);
-        std::fs::File::open(&path)
-            .and_then(|file| file.metadata())
-            .and_then(|metadata| {
-                if metadata.is_file() {
-                    Ok(())
-                } else {
-                    Err(std::io::Error::other("not a regular file"))
-                }
-            })
+        gitcomet_core::filesystem::open_regular_read_source(&path)
             .map_err(|error| format!("Cannot read {label} file {}: {error}", path.display()))?;
         Ok::<_, String>(path)
     };
@@ -1420,8 +1412,26 @@ mod tests {
         }
         #[cfg(unix)]
         {
-            std::os::unix::fs::symlink("local.txt", files.join("merged.txt")).unwrap();
+            let merged = files.join("merged.txt");
+            std::os::unix::fs::symlink("local.txt", &merged).unwrap();
             assert!(build_focused_mergetool_gui_config_from(&config, &files).is_err());
+
+            // Opening a pipe nobody writes to waits for ever.
+            fs::remove_file(merged).unwrap();
+            let local = files.join("local.txt");
+            fs::remove_file(&local).unwrap();
+            let made = std::process::Command::new("mkfifo").arg(&local).status();
+            assert!(made.expect("run mkfifo").success());
+            let (answer, answered) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let config = build_focused_mergetool_gui_config_from(&config, &files);
+                answer.send(config.map(|_| ()))
+            });
+            let error = answered
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("an answer without a writer")
+                .unwrap_err();
+            assert!(error.starts_with("Cannot read local file"), "{error}");
         }
     }
 

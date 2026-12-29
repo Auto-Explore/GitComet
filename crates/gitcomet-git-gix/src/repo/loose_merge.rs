@@ -8,7 +8,7 @@ use gitcomet_core::conflict_session::{
 };
 use gitcomet_core::domain::*;
 use gitcomet_core::error::{Error, ErrorKind};
-use gitcomet_core::filesystem::read_worktree_file_if_present;
+use gitcomet_core::filesystem::{open_regular_read_source, read_worktree_file_if_present};
 use gitcomet_core::services::*;
 use gitcomet_core::submodule_checkout::{
     DiscardTarget, SubmoduleCheckoutPolicy, SubmoduleCheckoutReport,
@@ -16,6 +16,7 @@ use gitcomet_core::submodule_checkout::{
 use gitcomet_core::text_format::{
     LineEndingStats, SideTextFormat, TextAttributes, TextEncoding, encode,
 };
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -77,8 +78,11 @@ fn unsupported<T>() -> Result<T> {
 }
 
 fn read_side(path: &Path) -> Result<Vec<u8>> {
-    std::fs::read(path)
-        .map_err(|error| Error::from(error).with_context("read a side of the merge", Some(path)))
+    let mut bytes = Vec::new();
+    open_regular_read_source(path)
+        .and_then(|mut file| file.read_to_end(&mut bytes))
+        .map_err(|error| Error::from(error).with_context("read a side of the merge", Some(path)))?;
+    Ok(bytes)
 }
 
 impl LooseMerge {

@@ -254,6 +254,29 @@ fn a_side_that_cannot_be_read_is_an_error() {
     }
 }
 
+/// It was a file when the merge window started. A plain read would wait for
+/// somebody to write to it.
+#[cfg(unix)]
+#[test]
+fn a_side_that_became_a_pipe_is_refused_without_waiting() {
+    let merge = Merge::new(None, b"local\n", b"remote\n");
+    let local = merge.dir.path().join("local");
+    fs::remove_file(&local).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(&local).status();
+    assert!(made.expect("run mkfifo").success());
+    let repo = merge.open();
+    let (answer, answered) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let session = repo.conflict_session(Path::new(OUTPUT), None);
+        answer.send(session.map(|_| ()))
+    });
+    let error = answered
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("an answer without a writer")
+        .unwrap_err();
+    assert!(error.to_string().contains("local"), "{error}");
+}
+
 #[test]
 fn a_side_is_taken_as_it_is() {
     let merge = Merge::new(None, b"local\r\n", b"remote\n");
