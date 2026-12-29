@@ -93,6 +93,18 @@ fn yaml_block_scalar_insertions_keep_the_surrounding_commands_aligned() {
 }
 
 #[test]
+fn yaml_appending_a_command_preserves_trailing_spaces_on_the_previous_line() {
+    assert_eq!(
+        compare_texts(
+            "workflow.yml",
+            "run: |\n  first  \nnext: ok\n",
+            "run: |\n  first  \n  last\nnext: ok\n",
+        ),
+        "YAML | 0:0 1:1 -:2 2:3 | R2[0-6]"
+    );
+}
+
+#[test]
 fn yaml_folded_scalar_marks_only_the_edited_line() {
     assert_eq!(
         compare_texts(

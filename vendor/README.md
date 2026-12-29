@@ -134,10 +134,10 @@ Changes against the baseline (`git log -- vendor/difftastic`):
   span, which `MatchedPos::new` filtered out when it was empty, so a string that
   starts with a newline (a Perl heredoc) keeps its rows.
 - YAML literal and folded block scalars use the header as the opening
-  delimiter and each body line as an atom. This keeps blank lines and
-  indentation significant while letting unchanged commands align across an
-  insertion in a workflow script. For `|+` and `>+`, include trailing blank
-  lines that the YAML grammar leaves outside the node before the next key.
+  delimiter and each body line as an atom. Unchanged commands stay aligned
+  across insertions, and changes to indentation, trailing spaces and blank
+  lines remain visible. For `|+` and `>+`, include trailing blank lines that
+  the YAML grammar leaves outside the node before the next key.
 - Stopping: `api::compare` takes a `should_stop` closure, checked by
   tree-sitter's parse and query progress callbacks (embedded languages
   included), on the graph search's first vertex and every

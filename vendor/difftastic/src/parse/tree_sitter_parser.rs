@@ -2130,12 +2130,19 @@ fn yaml_block_scalar<'a>(
     let keep_trailing_lines = node
         .child(0)
         .is_some_and(|indicator| src[indicator.byte_range()].contains('+'));
+    // The YAML scanner can stop at the last non-space character before
+    // the next key. Keep the final command identical when a line is appended.
     if keep_trailing_lines {
         range.end += src[range.end..]
             .split_inclusive('\n')
             .take_while(|line| line.trim_ascii().is_empty())
             .map(str::len)
             .sum::<usize>();
+    } else if node.start_position().row < node.end_position().row {
+        range.end += src[range.end..]
+            .bytes()
+            .take_while(|b| matches!(b, b' ' | b'\t'))
+            .count();
     }
 
     let spans = nl_pos.from_region(range.start, range.end);
