@@ -1,4 +1,4 @@
-use super::super::SavePolicy;
+use super::super::{SavePolicy, rename_exclusive};
 use super::{
     Arc, DiskVersion, Filesystem, Operation, Path, Request, Write, canonical_path, fs, io, success,
 };
@@ -209,6 +209,41 @@ fn a_partial_staging_write_or_failed_install_preserves_the_original() {
         );
         assert_eq!(fs::read(&path).unwrap(), original);
         assert_eq!(DiskVersion::read(&path).unwrap(), version);
+        assert_eq!(service.revision(), 0);
+    }
+}
+
+/// Another program creates the file after it was read as missing: before the
+/// save starts, or after the save has checked that it is still missing.
+#[test]
+fn saving_a_missing_file_keeps_one_that_was_created_meanwhile() {
+    for during_the_save in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = canonical_path(directory.path()).unwrap();
+        let path = root.join(".gitattributes");
+        let mut service = Filesystem::default();
+        if !during_the_save {
+            fs::write(&path, b"theirs").unwrap();
+        }
+        service
+            .save_file_with(
+                &path,
+                Some(&root),
+                None,
+                SavePolicy::editor(false),
+                |file| {
+                    file.write_all(b"mine")?;
+                    fs::write(&path, b"theirs")
+                },
+                rename_exclusive,
+            )
+            .unwrap_err();
+        assert_eq!(fs::read(&path).unwrap(), b"theirs");
+        assert_eq!(
+            fs::read_dir(&root).unwrap().count(),
+            1,
+            "nothing of the refused save stays behind"
+        );
         assert_eq!(service.revision(), 0);
     }
 }
