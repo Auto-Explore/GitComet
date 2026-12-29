@@ -280,6 +280,7 @@ fn viewport_blocks(
     projection: &gitcomet_core::history_index::HistoryProjection,
     rows: std::ops::Range<usize>,
     logical: &super::scroll::LogicalViewport,
+    body_previews: bool,
 ) -> HistoryViewport {
     let screen = logical.visible_range().len().max(1);
     let (ahead, behind) = if logical.down { (2, 1) } else { (1, 2) };
@@ -298,6 +299,7 @@ fn viewport_blocks(
     HistoryViewport {
         blocks,
         visible_count,
+        body_previews,
     }
 }
 
@@ -866,7 +868,12 @@ impl HistoryView {
             }
         }
         let (first, last) = window_commit_range(&shown, &plan, &logical);
-        let viewport = viewport_blocks(&shown.graph.projection, first..last, &logical);
+        let viewport = viewport_blocks(
+            &shown.graph.projection,
+            first..last,
+            &logical,
+            self.history_show_message_body,
+        );
         let snapshot = shown.graph.projection.index.snapshot.clone();
         if self
             .indexed
@@ -1307,6 +1314,7 @@ impl HistoryView {
                 || HistoryViewport {
                     blocks: block.into_iter().collect(),
                     visible_count: usize::from(block.is_some()),
+                    body_previews: self.history_show_message_body,
                 },
                 |(_, viewport)| viewport.clone(),
             );
@@ -1645,9 +1653,9 @@ mod cache_regressions {
         let mut logical =
             super::super::scroll::LogicalViewport::new(projection.len(), 1.0, (screen - 1) as f64);
         logical.set_position((HISTORY_BLOCK_SIZE - screen) as f64);
-        let before = viewport_blocks(&projection, logical.visible_range(), &logical);
+        let before = viewport_blocks(&projection, logical.visible_range(), &logical, false);
         logical.set_position(logical.position() + 1.0);
-        let after = viewport_blocks(&projection, logical.visible_range(), &logical);
+        let after = viewport_blocks(&projection, logical.visible_range(), &logical, false);
         assert_eq!(before.blocks, [0, HISTORY_BLOCK_SIZE]);
         assert_eq!(before.blocks, after.blocks);
         assert_eq!((before.visible_count, after.visible_count), (1, 2));
@@ -1921,6 +1929,29 @@ mod cancellation_tests {
             scroll_request(&history, cx, beyond).expect("smaller context releases extra block");
             cx.run_until_parked();
             assert_eq!(current(cx).loaded.len(), B);
+        }
+    }
+
+    /// Blocks are read with message previews only while rows show them, and
+    /// changing the setting asks again for the blocks already on screen.
+    #[gpui::test]
+    fn the_message_body_setting_decides_what_visible_blocks_are_read_with(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (history, cx) = indexed_history(cx, 2 * HISTORY_BLOCK_SIZE);
+        for shown in [true, false, true] {
+            cx.update(|_, app| {
+                history.update(app, |history, cx| {
+                    history.set_history_show_message_body(shown, cx);
+                })
+            });
+            cx.run_until_parked();
+            cx.update(|_, app| {
+                let requested = &history.read(app).indexed.requested_blocks;
+                let (_, viewport) = requested.as_ref().expect("requested blocks");
+                assert_eq!(viewport.body_previews, shown);
+                assert_eq!(viewport.blocks.first(), Some(&0));
+            });
         }
     }
 

@@ -713,7 +713,7 @@ fn a_reused_repository_reloads_packed_refs_rewritten_without_a_newer_mtime() {
 }
 
 #[test]
-fn only_the_shared_range_read_carries_message_previews() {
+fn message_previews_are_read_only_for_rows_that_show_them() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
     run_git(path, &["init", "-q", "-b", "main"]);
@@ -731,21 +731,33 @@ fn only_the_shared_range_read_carries_message_previews() {
     let index = index(repo.as_ref(), HistoryMode::FullReachable, None);
     let cancel = CancellationToken::new();
 
-    let shared = repo
-        .read_history_range_shared(&index, 0..index.len(), &cancel)
+    let rows = 0..index.len();
+    let plain = repo
+        .read_history_range_shared(&index, rows.clone(), &cancel)
         .unwrap();
-    let previews: Vec<Option<&str>> = shared
+    assert_eq!(plain.body_previews, None);
+
+    // Previews are turned on while the block is still shared.
+    let shown = repo
+        .read_history_range_with_previews(&index, rows.clone(), &cancel)
+        .unwrap();
+    let previews: Vec<Option<&str>> = shown
         .body_previews
         .as_deref()
-        .expect("the view's read decodes previews")
+        .expect("a slot per commit")
         .iter()
         .map(Option::as_deref)
         .collect();
     assert_eq!(previews, [Some("Why it changed."), None]);
+    assert_eq!(plain.commits, shown.commits);
 
-    let plain = repo
-        .read_history_range(&index, 0..index.len(), &cancel)
+    // Turned off again, the block with previews serves as well.
+    drop(plain);
+    let reused = repo
+        .read_history_range_shared(&index, rows.clone(), &cancel)
         .unwrap();
-    assert_eq!(plain.commits, shared.commits);
-    assert_eq!(plain.body_previews, None, "find's read skips the messages");
+    assert!(Arc::ptr_eq(&shown, &reused));
+
+    let found = repo.read_history_range(&index, rows, &cancel).unwrap();
+    assert_eq!(found.body_previews, None, "find's read skips the messages");
 }

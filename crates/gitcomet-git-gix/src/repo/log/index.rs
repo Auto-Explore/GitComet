@@ -273,9 +273,8 @@ impl GixRepo {
     }
 }
 
-/// What a history range read decodes for each commit. The view's shared
-/// blocks carry the message previews its rows paint; a search that scans
-/// whole histories reads summaries alone.
+/// What a history range read decodes for each commit. Only rows that show
+/// message previews pay for them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in super::super) enum HistoryRangeContent {
     Summaries,

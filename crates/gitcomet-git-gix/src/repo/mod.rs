@@ -996,7 +996,23 @@ impl GitRepository for GixRepo {
         cancellation: &CancellationToken,
     ) -> Result<Arc<gitcomet_core::history_index::HistoryRange>> {
         let _operation = self.operation_lease()?;
-        self.with_store_retry(|| self.read_shared_history_range(index, range.clone(), cancellation))
+        let content = log::HistoryRangeContent::Summaries;
+        self.with_store_retry(|| {
+            self.read_shared_history_range(index, range.clone(), content, cancellation)
+        })
+    }
+
+    fn read_history_range_with_previews(
+        &self,
+        index: &gitcomet_core::history_index::HistoryIndexHandle,
+        range: std::ops::Range<usize>,
+        cancellation: &CancellationToken,
+    ) -> Result<Arc<gitcomet_core::history_index::HistoryRange>> {
+        let _operation = self.operation_lease()?;
+        let content = log::HistoryRangeContent::WithBodyPreviews;
+        self.with_store_retry(|| {
+            self.read_shared_history_range(index, range.clone(), content, cancellation)
+        })
     }
 
     fn read_history(

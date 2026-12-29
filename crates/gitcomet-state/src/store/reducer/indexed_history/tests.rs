@@ -148,6 +148,75 @@ fn a_range_keeps_previews_only_when_each_commit_has_its_slot() {
     );
 }
 
+/// Blocks are read with message previews only while rows show them.
+#[test]
+fn turning_previews_on_reads_loaded_blocks_again() {
+    let (mut state, index) = fixture();
+    let viewport = |state: &mut AppState, body_previews| {
+        let event = Event::RequestViewport {
+            repo_id: RepoId(1),
+            snapshot: index.snapshot.clone(),
+            viewport: HistoryViewport {
+                blocks: vec![0],
+                visible_count: 1,
+                body_previews,
+            },
+            retry: false,
+        };
+        let work = reduce(&clock(), state, event);
+        assert!(work.iter().all(|work| matches!(
+            work,
+            Effect::IndexedHistory(Work::Range { body_previews: asked, .. })
+                if *asked == body_previews
+        )));
+        work
+    };
+    let shown = |state: &AppState| {
+        let block = state.repos[0].history_state.indexed.ranges.get(&0);
+        block.map(|block| block.body_previews.is_some())
+    };
+    let with_previews = |event: Event| match event {
+        Event::RangeLoaded {
+            repo_id,
+            seq,
+            snapshot,
+            start,
+            result: Ok(mut block),
+        } => {
+            Arc::make_mut(&mut block).body_previews = Some(vec![None; 256].into());
+            Event::RangeLoaded {
+                repo_id,
+                seq,
+                snapshot,
+                start,
+                result: Ok(block),
+            }
+        }
+        _ => panic!("expected a loaded range"),
+    };
+
+    let off = viewport(&mut state, false).remove(0);
+    assert!(reduce(&clock(), &mut state, loaded(off)).is_empty());
+    assert_eq!(shown(&state), Some(false));
+    assert!(viewport(&mut state, false).is_empty());
+
+    let on = viewport(&mut state, true).remove(0);
+    assert_eq!(shown(&state), Some(false), "rows stay until then");
+    let work = reduce(&clock(), &mut state, with_previews(loaded(on)));
+    assert!(work.is_empty());
+    assert_eq!(shown(&state), Some(true));
+    for body_previews in [true, false] {
+        assert!(viewport(&mut state, body_previews).is_empty());
+    }
+
+    // A reply without the previews it was asked for is not asked for again.
+    let (mut state, _) = fixture();
+    let on = viewport(&mut state, true).remove(0);
+    assert!(reduce(&clock(), &mut state, loaded(on)).is_empty());
+    let history = &state.repos[0].history_state.indexed;
+    assert!(history.range_errors.contains_key(&0) && history.ranges.is_empty());
+}
+
 #[test]
 fn built_index_shares_the_log_snapshot_allocation() {
     let (mut state, _) = fixture();
@@ -273,6 +342,7 @@ fn visible_blocks_preempt_pending_prefetch_even_when_the_blocks_stay_in_view() {
         viewport: HistoryViewport {
             blocks,
             visible_count,
+            body_previews: false,
         },
         retry: false,
     };

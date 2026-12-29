@@ -502,14 +502,19 @@ The opt-in `scenario_history_memory` diagnostic reports optional retained bytes,
 caller-pinned bytes and retained rows separately; the two byte counts overlap
 when both callers and the cache own a block and must not be added together.
 
-The shared blocks also carry each commit's message preview: the text after its
-first line without the final trailer block, cut to 300 characters, which
-History rows paint after the summary. The plain `read_history_range`, which
-find uses to scan whole histories, leaves previews out. Building previews adds
-about 1 µs per commit to a block decode. These are paired optimized
-test-profile reads of the same blocks:
+While **Show message body after summary** is on, the view reads its blocks with
+`read_history_range_with_previews`. They then also carry each commit's message
+preview: the text after its first line without the final trailer block, cut to
+300 characters, which History rows paint after the summary. With the setting
+off, and in the reads find uses to scan whole histories, blocks are decoded
+without previews. A block with previews also serves a view that does not show
+them. When the setting is turned on, blocks without previews are read again, and
+their rows stay on screen until the new block arrives.
 
-| Repository | Commits | Warm 256-row read p50 ms, before → after | Charged bytes per retained row |
+Building previews adds about 1 µs per commit to a block decode. These are paired
+optimized test-profile reads of the same blocks:
+
+| Repository | Commits | Warm 256-row read p50 ms, without → with previews | Charged bytes per retained row |
 | --- | ---: | ---: | ---: |
 | GitComet | 3,287 | 1.23 → 1.61 | +40% |
 | bun | 72,926 | 1.41 → 1.76 | +6% |

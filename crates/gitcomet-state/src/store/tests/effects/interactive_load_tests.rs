@@ -70,6 +70,7 @@ fn visible_history_and_diff_content_finish_while_repository_loads_are_blocked() 
             index: index.clone(),
             start: 0,
             priority,
+            body_previews: false,
             cancellation,
         })
     };

@@ -2399,7 +2399,12 @@ fn indexed_ranges_survive_automatic_and_later_pack_access_retries() {
         let mut attempts = 0;
         let result = repo.with_store_retry(|| {
             attempts += 1;
-            let result = repo.read_shared_history_range(&index, 0..1, &cancel);
+            let result = repo.read_shared_history_range(
+                &index,
+                0..1,
+                HistoryRangeContent::Summaries,
+                &cancel,
+            );
             if attempts == 1 {
                 assert!(result.is_err(), "the initial pack access must fail");
                 if restore_before_retry {

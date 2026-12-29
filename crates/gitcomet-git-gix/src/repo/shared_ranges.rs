@@ -1,6 +1,7 @@
 //! Optional decoded retention is bounded globally; caller-pinned blocks are
 //! registered weakly and remain reusable even after their retention is evicted.
 use super::GixRepo;
+use super::log::HistoryRangeContent;
 use gitcomet_core::history_index::{
     HISTORY_ROW_CACHE_LIMIT, HistoryIndex, HistoryIndexHandle, HistoryRange,
 };
@@ -19,6 +20,7 @@ struct Entry {
     generation: u64,
     index: Weak<HistoryIndex>,
     rows: Range<usize>,
+    content: HistoryRangeContent,
     block: Weak<HistoryRange>,
     retained: Option<Arc<HistoryRange>>,
     bytes: usize,
@@ -64,6 +66,13 @@ fn block_bytes(block: &HistoryRange) -> usize {
     bytes
 }
 
+impl Entry {
+    /// A block with previews also serves a reader that does not show them.
+    fn serves(&self, content: HistoryRangeContent) -> bool {
+        self.content == content || self.content == HistoryRangeContent::WithBodyPreviews
+    }
+}
+
 impl Cache {
     fn prune(&mut self) {
         for entry in &mut self.entries {
@@ -79,12 +88,14 @@ impl Cache {
         generation: u64,
         index: &HistoryIndexHandle,
         rows: &Range<usize>,
+        content: HistoryRangeContent,
     ) -> Option<Arc<HistoryRange>> {
         self.prune();
         let at = self.entries.iter().position(|entry| {
             entry.generation == generation
                 && entry.index.ptr_eq(&Arc::downgrade(index))
                 && &entry.rows == rows
+                && entry.serves(content)
         })?;
         let entry = self.entries.remove(at)?;
         let block = entry.block.upgrade();
@@ -99,13 +110,28 @@ impl Cache {
         index: &HistoryIndexHandle,
         block: &Arc<HistoryRange>,
     ) {
+        let index = Arc::downgrade(index);
+        let content = match block.body_previews {
+            Some(_) => HistoryRangeContent::WithBodyPreviews,
+            None => HistoryRangeContent::Summaries,
+        };
+        // Previews were turned on: the same rows are not kept twice.
+        for entry in &mut self.entries {
+            if entry.generation == generation
+                && entry.index.ptr_eq(&index)
+                && entry.rows == block.range()
+            {
+                entry.retained = None;
+            }
+        }
         self.prune();
         let bytes = block_bytes(block);
         self.entries.push_back(Entry {
             common,
             generation,
-            index: Arc::downgrade(index),
+            index,
             rows: block.range(),
+            content,
             block: Arc::downgrade(block),
             retained: Some(block.clone()),
             bytes,
@@ -164,8 +190,9 @@ pub(crate) fn memory() -> (usize, usize, usize) {
         })
 }
 
-/// The index's address and rows. A flight's leader keeps the index alive.
-type BlockKey = (usize, Range<usize>);
+/// The index's address, the rows and what is decoded for them. A flight's
+/// leader keeps the index alive.
+type BlockKey = (usize, Range<usize>, HistoryRangeContent);
 
 /// Blocks being decoded for one store: one decode per block, while other
 /// blocks decode in parallel.
@@ -205,9 +232,10 @@ impl DecodeFlights {
         generation: u64,
         index: &HistoryIndexHandle,
         rows: &Range<usize>,
+        content: HistoryRangeContent,
         cancellation: &CancellationToken,
     ) -> Result<std::result::Result<Arc<HistoryRange>, DecodeFlight<'_>>> {
-        let key = (Arc::as_ptr(index) as usize, rows.clone());
+        let key = (Arc::as_ptr(index) as usize, rows.clone(), content);
         let mut active = self.active.lock().expect("range decode flights");
         let mut waited = false;
         loop {
@@ -218,7 +246,7 @@ impl DecodeFlights {
                 if let Some(block) = CACHE
                     .lock()
                     .expect("shared ranges")
-                    .get(generation, index, rows)
+                    .get(generation, index, rows, content)
                 {
                     return Ok(Ok(block));
                 }
@@ -259,15 +287,11 @@ impl GixRepo {
         &self,
         index: &HistoryIndexHandle,
         rows: Range<usize>,
+        content: HistoryRangeContent,
         cancellation: &CancellationToken,
     ) -> Result<Arc<HistoryRange>> {
-        self.read_shared_history_range_with(index, rows.clone(), cancellation, || {
-            self.decode_history_range(
-                index,
-                rows,
-                super::log::HistoryRangeContent::WithBodyPreviews,
-                cancellation,
-            )
+        self.read_shared_history_range_with(index, rows.clone(), content, cancellation, || {
+            self.decode_history_range(index, rows, content, cancellation)
         })
     }
 
@@ -275,6 +299,7 @@ impl GixRepo {
         &self,
         index: &HistoryIndexHandle,
         rows: Range<usize>,
+        content: HistoryRangeContent,
         cancellation: &CancellationToken,
         decode: impl FnOnce() -> Result<HistoryRange>,
     ) -> Result<Arc<HistoryRange>> {
@@ -283,7 +308,10 @@ impl GixRepo {
         self.validate_history_store(index, &shared)?;
         // Decode a block once for concurrent callers, without holding the
         // global cache lock, or any other, through I/O.
-        let flight = match shared.decode.join(shared.id, index, &rows, cancellation)? {
+        let joined = shared
+            .decode
+            .join(shared.id, index, &rows, content, cancellation)?;
+        let flight = match joined {
             Ok(block) => return Ok(block),
             Err(flight) => flight,
         };
@@ -311,6 +339,8 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
+
+    const SUMMARIES: HistoryRangeContent = HistoryRangeContent::Summaries;
 
     fn two_commits() -> (tempfile::TempDir, GixRepo, HistoryIndexHandle) {
         let dir = tempfile::tempdir().unwrap();
@@ -344,16 +374,22 @@ mod tests {
             for rows in [0..1, 1..2] {
                 let (repo, index, cancel, active, peak) = (&repo, &index, &cancel, &active, &peak);
                 scope.spawn(move || {
-                    repo.read_shared_history_range_with(index, rows.clone(), cancel, || {
-                        peak.fetch_max(active.fetch_add(1, SeqCst) + 1, SeqCst);
-                        // Stay in the decode until the other block joins it.
-                        let deadline = Instant::now() + Duration::from_secs(2);
-                        while peak.load(SeqCst) < 2 && Instant::now() < deadline {
-                            std::thread::sleep(Duration::from_millis(1));
-                        }
-                        active.fetch_sub(1, SeqCst);
-                        repo.read_history_range_impl(index, rows, cancel)
-                    })
+                    repo.read_shared_history_range_with(
+                        index,
+                        rows.clone(),
+                        SUMMARIES,
+                        cancel,
+                        || {
+                            peak.fetch_max(active.fetch_add(1, SeqCst) + 1, SeqCst);
+                            // Stay in the decode until the other block joins it.
+                            let deadline = Instant::now() + Duration::from_secs(2);
+                            while peak.load(SeqCst) < 2 && Instant::now() < deadline {
+                                std::thread::sleep(Duration::from_millis(1));
+                            }
+                            active.fetch_sub(1, SeqCst);
+                            repo.read_history_range_impl(index, rows, cancel)
+                        },
+                    )
                     .unwrap();
                 });
             }
@@ -375,7 +411,7 @@ mod tests {
         let (repo, index, cancel, decodes) = (&repo, &index, &cancel, &decodes);
         std::thread::scope(move |scope| {
             let leader = scope.spawn(move || {
-                repo.read_shared_history_range_with(index, 0..2, cancel, || {
+                repo.read_shared_history_range_with(index, 0..2, SUMMARIES, cancel, || {
                     decodes.fetch_add(1, SeqCst);
                     started_tx.send(()).unwrap();
                     gate.recv().unwrap();
@@ -384,7 +420,7 @@ mod tests {
             });
             started.recv().unwrap();
             let waiter = scope.spawn(move || {
-                repo.read_shared_history_range_with(index, 0..2, cancel, || {
+                repo.read_shared_history_range_with(index, 0..2, SUMMARIES, cancel, || {
                     decodes.fetch_add(1, SeqCst);
                     repo.read_history_range_impl(index, 0..2, cancel)
                 })
@@ -410,7 +446,7 @@ mod tests {
         let (repo, index, cancel, decodes) = (&repo, &index, &cancel, &decodes);
         std::thread::scope(move |scope| {
             let leader = scope.spawn(move || {
-                repo.read_shared_history_range_with(index, 0..2, cancel, || {
+                repo.read_shared_history_range_with(index, 0..2, SUMMARIES, cancel, || {
                     started_tx.send(()).unwrap();
                     gate.recv().unwrap();
                     Err(gitcomet_core::error::Error::new(
@@ -420,7 +456,7 @@ mod tests {
             });
             started.recv().unwrap();
             let waiter = scope.spawn(move || {
-                repo.read_shared_history_range_with(index, 0..2, cancel, || {
+                repo.read_shared_history_range_with(index, 0..2, SUMMARIES, cancel, || {
                     decodes.fetch_add(1, SeqCst);
                     repo.read_history_range_impl(index, 0..2, cancel)
                 })
@@ -450,7 +486,7 @@ mod tests {
         let (leader_cancel, waiter_cancel) = (&leader_cancel, &waiter_cancel);
         std::thread::scope(move |scope| {
             let leader = scope.spawn(move || {
-                repo.read_shared_history_range_with(index, 0..2, leader_cancel, || {
+                repo.read_shared_history_range_with(index, 0..2, SUMMARIES, leader_cancel, || {
                     started_tx.send(()).unwrap();
                     gate.recv().unwrap();
                     repo.read_history_range_impl(index, 0..2, leader_cancel)
@@ -458,7 +494,7 @@ mod tests {
             });
             started.recv().unwrap();
             scope.spawn(move || {
-                let result = repo.read_shared_history_range(index, 0..2, waiter_cancel);
+                let result = repo.read_shared_history_range(index, 0..2, SUMMARIES, waiter_cancel);
                 done_tx.send(result).unwrap();
             });
             // Let the waiter reach its wait before it is cancelled.
@@ -517,7 +553,10 @@ mod tests {
             8192
         );
         assert!(
-            Arc::ptr_eq(&cache.get(0, &index, &(0..256)).unwrap(), &pinned[0]),
+            Arc::ptr_eq(
+                &cache.get(0, &index, &(0..256), SUMMARIES).unwrap(),
+                &pinned[0]
+            ),
             "caller-pinned eviction stays shared"
         );
         for common in 2..10 {
