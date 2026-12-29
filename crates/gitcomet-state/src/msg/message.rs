@@ -829,6 +829,11 @@ pub enum Msg {
         repo_id: RepoId,
         reference: CommitId,
     },
+    /// The history walk exhausted the visible refs. The object lookup can still succeed.
+    CommitOutsideLog {
+        repo_id: RepoId,
+        reference: CommitId,
+    },
     /// The history view has finished (or given up on) the pending reveal.
     FinishCommitReveal {
         repo_id: RepoId,

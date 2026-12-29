@@ -2045,6 +2045,22 @@ impl HistoryView {
         false
     }
 
+    fn note_missed_reveal(&mut self, pending: &PendingHistoryReveal, cx: &mut gpui::Context<Self>) {
+        match &pending.target {
+            HistoryRevealTarget::Tag(tag) => self.note_tag_not_in_log(tag, cx),
+            HistoryRevealTarget::Commit
+                if pending.fallback_scope == Some(LogScope::AllBranches) =>
+            {
+                self.pending_history_reveal = None;
+                self.store.dispatch(Msg::CommitOutsideLog {
+                    repo_id: pending.repo_id,
+                    reference: pending.commit_id.clone(),
+                });
+            }
+            _ => {}
+        }
+    }
+
     fn finish_pending_history_reveal(
         &mut self,
         decision: PendingHistoryRevealDecision,
@@ -2064,11 +2080,6 @@ impl HistoryView {
             && self.retry_missed_reveal(&pending, decision.set_scope)
         {
             return;
-        }
-        if decision.not_found
-            && let HistoryRevealTarget::Tag(tag) = &pending.target
-        {
-            self.note_tag_not_in_log(tag, cx);
         }
 
         match (&pending.target, decision.select_commit) {
@@ -2146,6 +2157,9 @@ impl HistoryView {
         }
 
         if decision.clear_pending {
+            if decision.not_found {
+                self.note_missed_reveal(&pending, cx);
+            }
             // The target no longer needs shielding from page reconciliation.
             self.retire_history_reveal();
             cx.notify();

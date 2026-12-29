@@ -1494,9 +1494,7 @@ impl HistoryView {
                     if self.retry_missed_reveal(&pending, None) {
                         return true;
                     }
-                    if let HistoryRevealTarget::Tag(tag) = &pending.target {
-                        self.note_tag_not_in_log(tag, cx);
-                    }
+                    self.note_missed_reveal(&pending, cx);
                     self.cancel_history_scroll_reveal();
                 }
                 IndexedRevealMiss::Wait => {}

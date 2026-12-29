@@ -166,6 +166,12 @@ pub struct DiffFollowRow {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) enum RevealResult {
+    OutsideLog,
+    Resolved(CommitId),
+}
+
+#[derive(Clone, Debug)]
 pub struct HistoryState {
     pub indexed: crate::indexed_history::IndexedHistoryState,
     pub authors: crate::history_authors::HistoryAuthorsState,
@@ -198,12 +204,10 @@ pub struct HistoryState {
     /// Last processed UI selection request, even when it did not change focus.
     /// Automatic store reconciliation leaves this acknowledgment unchanged.
     pub selection_ack: Option<u64>,
-    /// The commit a "reveal in history" is currently walking toward.
-    ///
-    /// It is selected the moment the reveal starts, before the log has paged far
-    /// enough to contain its row, so page reconciliation has to be told not to
-    /// mistake "not loaded yet" for "no longer exists".
+    /// The requested reference until lookup succeeds, then the selected commit
+    /// until History finishes looking for its row.
     pub reveal_target: Option<CommitId>,
+    pub(crate) reveal_result: Option<RevealResult>,
     pub commit_details: Loadable<Shared<CommitDetails>>,
     pub commit_details_rev: u64,
     pub pending_diff_follow: Option<PendingDiffFollow>,
@@ -376,6 +380,7 @@ impl Default for HistoryState {
             selected_commit_id_rev: 0,
             selection_ack: None,
             reveal_target: None,
+            reveal_result: None,
             commit_details: Loadable::NotLoaded,
             commit_details_rev: 0,
             pending_diff_follow: None,
@@ -848,6 +853,7 @@ impl RepoState {
 
     pub(crate) fn set_reveal_target(&mut self, v: Option<CommitId>) {
         self.history_state.reveal_target = v;
+        self.history_state.reveal_result = None;
     }
 
     /// Start a new Reveal Commit lookup, returning the request id the reply has
@@ -913,7 +919,7 @@ impl RepoState {
         // means the user moved on, and the reveal's exemption from page
         // reconciliation retires with it.
         if self.history_state.reveal_target != v {
-            self.history_state.reveal_target = None;
+            self.set_reveal_target(None);
         }
         // A diff follow waits for one selection's details and ends with it.
         if self

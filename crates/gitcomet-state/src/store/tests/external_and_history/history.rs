@@ -1807,3 +1807,183 @@ fn set_history_scope_bumps_log_rev() {
         "log_rev should bump after SetHistoryScope"
     );
 }
+
+fn reveal(reference: &CommitId) -> Msg {
+    Msg::RevealCommit {
+        repo_id: RepoId(1),
+        reference: reference.clone(),
+    }
+}
+
+fn missing_row(reference: &CommitId) -> Msg {
+    Msg::CommitOutsideLog {
+        repo_id: RepoId(1),
+        reference: reference.clone(),
+    }
+}
+
+fn resolved(reference: &CommitId, full: &CommitId) -> Msg {
+    Msg::Internal(crate::msg::InternalMsg::CommitRevealResolved {
+        repo_id: RepoId(1),
+        reference: reference.clone(),
+        result: Ok(commit_details_for(full, "private change")),
+    })
+}
+
+#[test]
+fn an_unlisted_commit_keeps_its_details_whichever_lookup_finishes_first() {
+    for log_first in [true, false] {
+        let (mut repos, id_alloc, mut state) = lookup_state();
+        let reference = CommitId("deadbee".into());
+        let full = CommitId("deadbeef0123456789abcdef0123456789abcdef".into());
+        let missing = missing_row(&reference);
+        let details = resolved(&reference, &full);
+        let (first, last) = if log_first {
+            (missing, details)
+        } else {
+            (details, missing)
+        };
+        for message in [reveal(&reference), first] {
+            reduce(&mut repos, &id_alloc, &mut state, message);
+        }
+        assert!(state.notifications.is_empty());
+        reduce(&mut repos, &id_alloc, &mut state, last);
+        let history = &state.repos[0].history_state;
+        assert_eq!(history.selected_commit.as_ref(), Some(&full));
+        assert!(history.reveal_target.is_none());
+        assert_eq!(history.commit_details.ready().unwrap().id, full);
+        assert_eq!(state.notifications.len(), 1);
+        assert!(state.notifications[0].message.contains("no graph row"));
+        assert_eq!(state.nav_visits_after(0).len(), 1);
+    }
+}
+
+#[test]
+fn a_new_reveal_supersedes_an_unlisted_commit_still_resolving() {
+    let (mut repos, id_alloc, mut state) = lookup_state();
+    let old = CommitId("deadbee".into());
+    let new = CommitId("1234abc".into());
+    for message in [
+        reveal(&old),
+        missing_row(&old),
+        reveal(&new),
+        resolved(&old, &old),
+        resolved(&new, &new),
+        missing_row(&old),
+    ] {
+        reduce(&mut repos, &id_alloc, &mut state, message);
+    }
+    let history = &state.repos[0].history_state;
+    assert_eq!(history.selected_commit.as_ref(), Some(&new));
+    assert_eq!(history.reveal_target.as_ref(), Some(&new));
+    assert!(state.notifications.is_empty());
+}
+
+#[test]
+fn reselecting_the_current_row_cancels_the_unlisted_commit_lookup() {
+    for worktree in [false, true] {
+        let (mut repos, id_alloc, mut state) = lookup_state();
+        let repo_id = RepoId(1);
+        let path = PathBuf::from("/tmp/other");
+        let current = CommitId("1234abc".into());
+        let other = CommitId("deadbee".into());
+        let select = || {
+            if worktree {
+                Msg::SelectWorktreeUncommitted {
+                    repo_id,
+                    path: path.clone(),
+                    request_id: None,
+                }
+            } else {
+                Msg::SelectCommit {
+                    repo_id,
+                    commit_id: current.clone(),
+                    request_id: None,
+                }
+            }
+        };
+        for message in [
+            select(),
+            reveal(&other),
+            missing_row(&other),
+            select(),
+            resolved(&other, &other),
+        ] {
+            reduce(&mut repos, &id_alloc, &mut state, message);
+        }
+        let history = &state.repos[0].history_state;
+        assert_eq!(history.selected_commit, (!worktree).then_some(current));
+        assert_eq!(history.worktree_selection, worktree.then_some(path));
+        assert!(history.reveal_target.is_none());
+        assert!(state.notifications.is_empty());
+    }
+}
+
+#[test]
+fn replacing_the_log_during_an_unlisted_commit_lookup_preserves_the_request() {
+    let (mut repos, id_alloc, mut state) = lookup_state();
+    let repo_id = RepoId(1);
+    let target = CommitId("deadbee".into());
+    state.repos[0].history_state.history_scope = LogScope::AllBranches;
+    let seq = expect_log_reply(&mut state.repos[0], LogScope::AllBranches, None, None);
+    for msg in [
+        Msg::SelectCommit {
+            repo_id,
+            commit_id: CommitId("old".into()),
+            request_id: None,
+        },
+        reveal(&target),
+        Msg::Internal(crate::msg::InternalMsg::LogLoaded {
+            repo_id,
+            seq,
+            scope: LogScope::AllBranches,
+            cursor: None,
+            result: Ok(Arc::new(LogPage {
+                commits: commits_named("other", 1),
+                next_cursor: None,
+            })
+            .into()),
+        }),
+        missing_row(&target),
+        resolved(&target, &target),
+    ] {
+        reduce(&mut repos, &id_alloc, &mut state, msg);
+    }
+    let history = &state.repos[0].history_state;
+    assert!(history.log.ready().is_some());
+    assert_eq!(history.selected_commit.as_ref(), Some(&target));
+    assert_eq!(history.commit_details.ready().unwrap().id, target);
+}
+
+#[test]
+fn revealing_an_unlisted_commit_with_cached_details_leaves_comparison() {
+    let (mut repos, id_alloc, mut state) = lookup_state();
+    let target = CommitId("deadbeef0123456789abcdef0123456789abcdef".into());
+    for msg in [
+        reveal(&target),
+        resolved(&target, &target),
+        missing_row(&target),
+        Msg::CompareCommitRange {
+            repo_id: RepoId(1),
+            from: CommitId("old".into()),
+            to: target.clone(),
+            from_label: "old".into(),
+            to_label: "new".into(),
+        },
+        reveal(&target),
+        missing_row(&target),
+    ] {
+        reduce(&mut repos, &id_alloc, &mut state, msg);
+    }
+    assert!(state.repos[0].history_state.range_selection.is_some());
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        resolved(&target, &target),
+    );
+    let history = &state.repos[0].history_state;
+    assert!(history.range_selection.is_none());
+    assert_eq!(history.commit_details.ready().unwrap().id, target);
+    assert!(history.reveal_target.is_none());
+}

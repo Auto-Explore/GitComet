@@ -133,3 +133,88 @@ fn a_commit_history_leaves_out_shows_all_branches(cx: &mut gpui::TestAppContext)
         LogScope::AllBranches
     );
 }
+
+#[gpui::test]
+fn an_extension_can_show_details_without_a_graph_row(cx: &mut gpui::TestAppContext) {
+    unlisted_commit(cx, false);
+}
+
+#[gpui::test]
+fn an_extension_can_show_details_without_an_indexed_row(cx: &mut gpui::TestAppContext) {
+    unlisted_commit(cx, true);
+}
+
+fn unlisted_commit(cx: &mut gpui::TestAppContext, indexed: bool) {
+    let (view, store, cx) = history_of(cx, 6, LogScope::AllBranches);
+    if indexed {
+        let (index, commits) = refresh::indexed_fixture(6);
+        let mut state = (*store.snapshot()).clone();
+        state.repos[0].history_state.log = Loadable::Ready(Arc::new(log_page(commits, None)));
+        state.repos[0].history_state.log_rev += 1;
+        install_index(&mut state, index);
+        store.replace_snapshot_for_test(Arc::new(state));
+        sync_view_with_store(cx, &view);
+        let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
+        wait_until(cx, "indexed history", |cx| {
+            cx.update(|_, app| history.read(app).indexed.presentation.is_some())
+        });
+    }
+    let tab = cx.debug_bounds("repository_view_0").unwrap().center();
+    cx.simulate_click(tab, gpui::Modifiers::default());
+    drain_store_worker(&view, cx);
+    assert!(cx.debug_bounds("example_review_view").is_some());
+    cx.update(|_, app| view.update(app, |view, cx| view.set_details_collapsed(true, cx)));
+    let id = CommitId("abc1234567890123456789012345678901234567".into());
+    reveal(&view, id.as_ref(), cx);
+    drain_store_worker(&view, cx);
+    assert_eq!(
+        store.snapshot().repos[0]
+            .history_state
+            .reveal_target
+            .as_ref(),
+        Some(&id)
+    );
+    store.dispatch(Msg::Internal(
+        gitcomet_state::msg::InternalMsg::CommitRevealResolved {
+            repo_id: RepoId(1),
+            reference: id.clone(),
+            result: Ok(gitcomet_core::domain::CommitDetails {
+                id: id.clone(),
+                message: "Review change".into(),
+                author_name: "Test".into(),
+                author_email: "test@example.invalid".into(),
+                authored_at_unix: 0,
+                committed_at: String::new(),
+                committed_at_unix: 0,
+                parent_ids: vec![],
+                files: vec![],
+            }),
+        },
+    ));
+    drain_store_worker(&view, cx);
+    let state = store.snapshot();
+    let history = &state.repos[0].history_state;
+    assert_eq!(history.selected_commit.as_ref(), Some(&id));
+    assert_eq!(history.commit_details.ready().unwrap().id, id);
+    assert_eq!(history.log.ready().unwrap().commits.len(), 6);
+    assert!(history.reveal_target.is_none());
+    sync_view_with_store(cx, &view);
+    assert!(!cx.update(|_, app| view.read(app).details_collapsed));
+    wait_until(cx, "an explanation of the missing graph row", |cx| {
+        sync_view_with_store(cx, &view);
+        cx.update(|_, app| {
+            view.read(app)
+                .toast_host
+                .read(app)
+                .toasts_for_tests(app)
+                .iter()
+                .any(|(_, message)| message.contains("no graph row"))
+        })
+    });
+    cx.update(|_, app| view.update(app, |view, cx| view.dispatch_global_nav(false, cx)));
+    drain_store_worker(&view, cx);
+    wait_until(cx, "one Back to return to Review", |cx| {
+        sync_view_with_store(cx, &view);
+        cx.debug_bounds("example_review_view").is_some()
+    });
+}
