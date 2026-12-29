@@ -692,11 +692,14 @@ fn windows_worktree_verification_repairs_cache_and_observes_open_writer() {
         .unwrap();
     repo.cached_git_normalized_worktree_file_source(&repo.repo(), path)
         .unwrap();
-    let modified = std::fs::metadata(&source.path).unwrap().modified().unwrap();
-    std::fs::write(&source.path, b"altered content\n").unwrap();
+    // Windows lets nobody write to a preview while a diff holds it.
+    let saved = source.path.clone();
+    drop(source);
+    let modified = std::fs::metadata(&saved).unwrap().modified().unwrap();
+    std::fs::write(&saved, b"altered content\n").unwrap();
     std::fs::File::options()
         .write(true)
-        .open(&source.path)
+        .open(&saved)
         .unwrap()
         .set_times(std::fs::FileTimes::new().set_modified(modified))
         .unwrap();
