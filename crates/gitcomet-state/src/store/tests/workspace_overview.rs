@@ -469,3 +469,65 @@ fn closing_a_tab_in_the_batch_counts_it_skipped() {
         })
     );
 }
+
+#[test]
+fn closing_running_tabs_goes_on_with_the_next_one() {
+    type Close = fn(&mut Harness, [RepoId; 2]) -> Vec<Effect>;
+    let close_one_by_one = |harness: &mut Harness, ids: [RepoId; 2]| {
+        let mut effects = harness.send(Msg::CloseRepo { repo_id: ids[0] });
+        effects.extend(harness.send(Msg::CloseRepo { repo_id: ids[1] }));
+        effects
+    };
+    let close_together = |harness: &mut Harness, ids: [RepoId; 2]| {
+        harness.send(Msg::CloseRepos {
+            repo_ids: ids.to_vec(),
+            activate_after: None,
+        })
+    };
+    let closers: [Close; 2] = [close_one_by_one, close_together];
+    for close in closers {
+        let mut harness = Harness::new();
+        let [first, second, third] = [1, 2, 3].map(|id| harness.tab(id));
+        let open_reads = harness.overview(WorkspaceOverviewMsg::Open);
+        assert_eq!(reads(&open_reads).len(), 2);
+        let effects = harness.overview(WorkspaceOverviewMsg::FetchAll);
+        assert_eq!(handle_fetches(&effects), vec![first, second]);
+        let generation = harness.generation();
+
+        let effects = close(&mut harness, [first, second]);
+        assert_eq!(handle_fetches(&effects), vec![third]);
+        assert_eq!(
+            reads(&effects)
+                .iter()
+                .map(|(id, _)| *id)
+                .collect::<Vec<_>>(),
+            vec![third],
+            "the reads go on as well"
+        );
+
+        let fetched = |repo_id| WorkspaceOverviewReply::Fetched {
+            repo_id,
+            generation,
+            result: Ok(CommandOutput::empty_success("git fetch")),
+        };
+        for closed in [first, second] {
+            assert!(handle_fetches(&harness.reply(fetched(closed))).is_empty());
+            let fetch = harness.state.workspace_overview.fetch.as_ref().unwrap();
+            assert!(
+                fetch.is_fetching(third),
+                "a closed tab's reply ends nothing"
+            );
+        }
+        harness.reply(fetched(third));
+        assert_eq!(
+            harness.state.workspace_overview.last_batch,
+            Some(BatchTotals {
+                total: 3,
+                fetched: 1,
+                updated: 0,
+                failed: 0,
+                skipped: 2,
+            })
+        );
+    }
+}

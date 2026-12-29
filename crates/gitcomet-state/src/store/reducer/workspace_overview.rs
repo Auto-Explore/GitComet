@@ -372,8 +372,10 @@ fn mark_tab(
 }
 
 /// A closed tab leaves the overview; its place in a batch counts as skipped.
-pub(super) fn forget(inputs: &ReducerInputs, state: &mut AppState, repo_id: RepoId) {
+/// [`resume`] gives that place to the next tab once the closed ones are gone.
+pub(super) fn forget(state: &mut AppState, repo_id: RepoId) {
     let overview = &mut state.workspace_overview;
+    overview.rev = overview.rev.wrapping_add(1);
     overview.reads.remove(&repo_id);
     overview.read_queue.retain(|id| *id != repo_id);
     overview.reads_in_flight.retain(|id| *id != repo_id);
@@ -384,5 +386,16 @@ pub(super) fn forget(inputs: &ReducerInputs, state: &mut AppState, repo_id: Repo
     fetch.queue.retain(|id| *id != repo_id);
     fetch.in_flight.retain(|id| *id != repo_id);
     fetch.totals.skipped += before - fetch.queue.len() - fetch.in_flight.len();
-    finish_if_done(inputs, state);
+}
+
+/// Goes on with the reads and the batch after tabs were closed. Nothing else
+/// would: the reply of a closed tab no longer belongs to either.
+pub(super) fn resume(
+    inputs: &ReducerInputs,
+    repos: &mut RepositoryRuntimes,
+    state: &mut AppState,
+) -> Vec<Effect> {
+    let mut effects = pump_reads(state);
+    effects.extend(pump_fetches(inputs, repos, state));
+    effects
 }
