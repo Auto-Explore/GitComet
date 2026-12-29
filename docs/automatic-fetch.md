@@ -82,12 +82,18 @@ use **Fetch all** to complete it.
 
 Automatic fetch skips a checkout if its Git configuration or its includes
 define a credential helper, SSH command, Git proxy command, upload-pack command,
-remote helper, or Git hook setting. Helpers configured outside the checkout
-through your Git user or system configuration can still supply credentials.
+remote helper, or Git hook setting. An empty credential helper does not count,
+because it only drops the helpers set before it. Helpers configured outside the
+checkout through your Git user or system configuration can still supply
+credentials.
 The Pull menu shows why the checkout was skipped. Use **Fetch all** if you
 trust the checkout and want its configuration to apply. The check runs before
 Git starts fetching. A shared folder whose Git settings can change during the
 fetch still requires a trusted owner.
+
+GitComet also looks up which tags are on each remote without being asked, and
+skips the same checkouts. Tag menus there do not offer to delete a tag from a
+remote, because GitComet cannot tell which remotes have it.
 
 ## Failures
 

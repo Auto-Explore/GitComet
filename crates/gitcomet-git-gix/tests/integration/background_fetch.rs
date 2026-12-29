@@ -251,11 +251,26 @@ fn background_fetch_updates_tracking_refs_without_changing_checkout() {
 fn background_fetch_skips_repository_credential_helpers_and_manual_fetch_works() {
     let root = tempfile::tempdir().expect("fixture directory");
     let remote = repository(root.path(), "remote");
-    let first = commit(&remote, "first");
+    commit(&remote, "first");
+    git_stdout(&remote, &["tag", "v1"]);
     let local = repository(root.path(), "local");
     git_stdout(&local, &["remote", "add", "origin", &remote_url(&remote)]);
     git_stdout(&local, &["fetch", "origin"]);
-    let latest = commit(&remote, "second");
+    // An empty helper only drops the helpers set before it.
+    git_stdout(&local, &["config", "credential.helper", ""]);
+    let opened = GixBackend.open(&local).expect("open repository");
+    let remote_tags = || {
+        opened
+            .list_remote_tags(&CancellationToken::new())
+            .expect("tag lookup")
+    };
+    assert_eq!(remote_tags().len(), 1);
+    let fetched = commit(&remote, "second");
+    opened
+        .fetch_all_background(false, &CancellationToken::new())
+        .expect("an empty helper starts no program");
+    assert_eq!(git_stdout(&local, &["rev-parse", "origin/main"]), fetched);
+    let latest = commit(&remote, "third");
     let included = local.join("credential-config");
     fs::write(&included, "[credential]\nhelper = cache\n").expect("write inert config");
     git_stdout(
@@ -268,7 +283,6 @@ fn background_fetch_skips_repository_credential_helpers_and_manual_fetch_works()
         ],
     );
 
-    let opened = GixBackend.open(&local).expect("open repository");
     let error = opened
         .fetch_all_background(false, &CancellationToken::new())
         .expect_err("repository helper must pause unattended fetch");
@@ -277,7 +291,11 @@ fn background_fetch_skips_repository_credential_helpers_and_manual_fetch_works()
             .to_string()
             .contains("repository-configured credential helper")
     );
-    assert_eq!(git_stdout(&local, &["rev-parse", "origin/main"]), first);
+    assert_eq!(git_stdout(&local, &["rev-parse", "origin/main"]), fetched);
+    assert!(
+        remote_tags().is_empty(),
+        "the tag lookup is unattended too and contacts no remote"
+    );
 
     opened.fetch_all(false).expect("manual fetch still works");
     assert_eq!(git_stdout(&local, &["rev-parse", "origin/main"]), latest);
@@ -449,10 +467,25 @@ mod transport {
             shell_path(&helper_called),
             shell_path(&popup),
         );
-        git_stdout(&local, &["config", "credential.helper", &helper]);
         git_stdout(&local, &["config", "credential.interactive", "true"]);
+        // The repository's own helper is not started at all.
+        git_stdout(&local, &["config", "credential.helper", &helper]);
         let opened = GixBackend.open(&local).expect("open repository");
+        assert!(
+            opened
+                .list_remote_tags(&CancellationToken::new())
+                .expect("tag lookup")
+                .is_empty()
+        );
+        assert!(!helper_called.exists(), "the repository chose this program");
 
+        git_stdout(&local, &["config", "--unset", "credential.helper"]);
+        set_trusted_config(
+            &local,
+            &root.path().join("trusted.gitconfig"),
+            "credential.helper",
+            &helper,
+        );
         // Remote tags are best-effort: a refused remote leaves no tags.
         let tags = opened
             .list_remote_tags(&CancellationToken::new())

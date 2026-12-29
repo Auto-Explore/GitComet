@@ -149,6 +149,12 @@ impl GixRepo {
     ) -> Result<Vec<RemoteTag>> {
         cancellation.check_cancelled()?;
         let remotes = self.list_remotes_impl()?;
+        // Nobody asked for this lookup, so like an automatic fetch it starts
+        // no program that the repository chose. The tags are then unknown, as
+        // they are for a remote that cannot be reached.
+        if remotes.is_empty() || self.check_automatic_fetch_helpers().is_err() {
+            return Ok(Vec::new());
+        }
         let workdir = self.spec.workdir.clone();
         let remote_url_policy = current_remote_url_policy();
         let mut handles = Vec::new();

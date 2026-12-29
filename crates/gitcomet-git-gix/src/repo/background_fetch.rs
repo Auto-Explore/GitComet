@@ -1,5 +1,5 @@
 use super::GixRepo;
-use crate::util::{path_buf_from_git_bytes, run_git_metadata_capture};
+use crate::util::{git_command_failed_error, path_buf_from_git_bytes, run_git_metadata_output};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::Result;
@@ -13,10 +13,15 @@ impl GixRepo {
             "--null",
             "--show-scope",
             "--show-origin",
-            "--name-only",
             "--list",
         ]);
-        let listing = run_git_metadata_capture(command, "git config --show-origin")?;
+        let label = "git config --show-origin";
+        let mut output = run_git_metadata_output(command, label)?;
+        if !output.status.success() {
+            // Values can hold passwords, so the error carries none of them.
+            output.stdout.clear();
+            return Err(git_command_failed_error(label, output));
+        }
         let repo = self.repo();
         let roots = [
             self.spec.workdir.as_path(),
@@ -29,14 +34,20 @@ impl GixRepo {
                 "Could not check Git configuration before automatic fetch.",
             ))
         };
-        let mut fields = listing
+        let mut fields = output
+            .stdout
             .strip_suffix(b"\0")
             .ok_or_else(malformed)?
             .split(|&byte| byte == 0);
         while let Some(scope) = fields.next() {
             let origin = fields.next().ok_or_else(malformed)?;
-            let key = fields.next().ok_or_else(malformed)?;
-            let Some(helper) = automatic_fetch_helper(key) else {
+            // A line break ends the key; a key set without `=` has none.
+            let mut setting = fields
+                .next()
+                .ok_or_else(malformed)?
+                .splitn(2, |&byte| byte == b'\n');
+            let key = setting.next().ok_or_else(malformed)?;
+            let Some(helper) = automatic_fetch_helper(key, setting.next()) else {
                 continue;
             };
             let repository_scope = matches!(scope, b"local" | b"worktree");
@@ -57,9 +68,10 @@ impl GixRepo {
     }
 }
 
-fn automatic_fetch_helper(key: &[u8]) -> Option<&'static str> {
+fn automatic_fetch_helper(key: &[u8], value: Option<&[u8]>) -> Option<&'static str> {
     if key.starts_with(b"credential.") && key.ends_with(b".helper") {
-        return Some("credential helper");
+        // An empty helper starts nothing: it drops the ones set before it.
+        return (value != Some(b"")).then_some("credential helper");
     }
     if key.starts_with(b"hook.") {
         return Some("hook setting");
