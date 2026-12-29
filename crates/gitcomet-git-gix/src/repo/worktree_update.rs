@@ -111,8 +111,15 @@ impl GixRepo {
 
     fn has_upstream(&self, branch: &str) -> bool {
         let mut cmd = self.git_workdir_cmd();
-        cmd.args(["rev-parse", "--verify", "--quiet", "--symbolic-full-name"])
-            .arg(format!("refs/heads/{branch}@{{upstream}}"));
+        cmd.args([
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--symbolic-full-name",
+            "--end-of-options",
+        ])
+        // `@{upstream}` takes a branch name: Git finds none for a full ref.
+        .arg(format!("{branch}@{{upstream}}"));
         run_git_capture(cmd, "git rev-parse upstream").is_ok_and(|name| !name.trim().is_empty())
     }
 
@@ -176,6 +183,11 @@ impl GixRepo {
         let mut cmd = git_index_write_cmd_for(&preview.path);
         // The outcome is read from Git's English messages.
         cmd.env("LC_ALL", "C");
+        // Per-branch merge options could silently turn a merge or a
+        // fast-forward into a squash, which leaves the branch where it was.
+        if let Some(branch) = &preview.branch {
+            cmd.arg("-c").arg(format!("branch.{branch}.mergeoptions="));
+        }
         let base = preview.base.as_ref();
         let strategy = match update.strategy {
             // `merge --ff-only` cannot stash; with no own commits a rebase
@@ -193,11 +205,6 @@ impl GixRepo {
                 update.strategy
             }
             WorktreeUpdateStrategy::Merge => {
-                // Per-branch merge options could silently turn this into a
-                // squash.
-                if let Some(branch) = &preview.branch {
-                    cmd.arg("-c").arg(format!("branch.{branch}.mergeoptions="));
-                }
                 cmd.args(["merge", "--no-edit", "-m"])
                     .arg(format!("Merge branch '{}'", preview.base_branch));
                 if autostash {

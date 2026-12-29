@@ -266,3 +266,61 @@ fn a_head_that_moved_after_the_preview_is_refused() {
         "nothing moved"
     );
 }
+
+/// With `--squash`, Git stages the changes, reports success and leaves the
+/// branch where it was.
+#[test]
+fn merge_options_of_the_branch_do_not_apply() {
+    for strategy in [
+        WorktreeUpdateStrategy::FastForward,
+        WorktreeUpdateStrategy::Merge,
+    ] {
+        let fx = fixture();
+        git(
+            &fx.main,
+            &["config", "branch.feature.mergeoptions", "--squash"],
+        );
+        if strategy == WorktreeUpdateStrategy::Merge {
+            commit(&fx.linked, "c.txt", "feature one");
+        }
+        run(&fx, &update(&fx, strategy, false)).unwrap();
+        let updated = match strategy {
+            WorktreeUpdateStrategy::Merge => "HEAD^2",
+            _ => "HEAD",
+        };
+        assert_eq!(tip(&fx.linked, updated), tip(&fx.main, "main"));
+        assert_eq!(git(&fx.linked, &["status", "--porcelain"]), "");
+    }
+}
+
+#[test]
+fn a_published_branch_is_merged_rather_than_rebased() {
+    let fx = fixture();
+    commit(&fx.linked, "c.txt", "feature one");
+    let preview = || {
+        open(&fx.main)
+            .preview_worktree_update(&fx.linked, &CancellationToken::new())
+            .unwrap()
+    };
+    assert!(!preview().has_upstream);
+
+    let head = tip(&fx.linked, "HEAD");
+    git(
+        &fx.main,
+        &["update-ref", "refs/remotes/origin/feature", head.as_ref()],
+    );
+    git(&fx.main, &["remote", "add", "origin", "../origin.git"]);
+    git(
+        &fx.main,
+        &[
+            "branch",
+            "-q",
+            "--set-upstream-to=origin/feature",
+            "feature",
+        ],
+    );
+    // A tag of the same name is not the branch.
+    git(&fx.main, &["tag", "feature", "main"]);
+    assert!(preview().has_upstream);
+    assert_eq!(preview().recommended(), WorktreeUpdateStrategy::Merge);
+}
