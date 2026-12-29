@@ -11,10 +11,11 @@ use gitcomet_core::large_files::{
     LargeFileSupport, LargeFileWorktree, LfsRepoInfo, LfsTrackedPattern, UncommittedLargeFiles,
 };
 use gitcomet_core::lfs;
+use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::{CancellationToken, Result};
 use gix::bstr::ByteSlice;
 use std::io::{Read as _, Seek as _};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Larger status snapshots are not classified: each row costs an attribute
 /// lookup and a small read, and such trees are rarely all large files.
@@ -111,7 +112,11 @@ fn lfs_storage_dir(repo: &gix::Repository) -> PathBuf {
     let storage = config
         .string("lfs.storage")
         .and_then(|value| gix::path::from_bstring(value).ok());
-    lfs::storage_dir(storage.as_deref(), repo.common_dir())
+    lfs::storage_dir(storage.as_deref(), &resolved_common_dir(repo))
+}
+
+fn resolved_common_dir(repo: &gix::Repository) -> PathBuf {
+    canonicalize_or_original(repo.common_dir().to_path_buf())
 }
 
 /// Whether a commit `head` reaches and `hidden` does not adds or changes a
@@ -313,10 +318,11 @@ impl LocalStores {
             .config_snapshot()
             .boolean("annex.tune.objecthash1")
             .unwrap_or(false);
+        let common_dir = resolved_common_dir(repo);
         Self {
-            common_dir: repo.common_dir().to_path_buf(),
             lfs: lfs_storage_dir(repo),
-            annex_objects: repo.common_dir().join("annex").join("objects"),
+            annex_objects: common_dir.join("annex").join("objects"),
+            common_dir,
             annex_levels: if objecthash1 { 1 } else { 2 },
         }
     }
@@ -336,9 +342,16 @@ impl LocalStores {
         match pointer {
             LargeFilePointer::Lfs(pointer) => {
                 let object = lfs::object_relative_path(&pointer.oid);
-                let (root, relative) = match self.lfs.strip_prefix(&self.common_dir) {
-                    Ok(relative) => (self.common_dir.as_path(), relative.join(object)),
-                    Err(_) => (self.lfs.as_path(), object),
+                // Links are refused below the Git directory, or below a store
+                // elsewhere. An absolute path can also lead out with `..`.
+                let inside = self
+                    .lfs
+                    .strip_prefix(&self.common_dir)
+                    .ok()
+                    .filter(|store| !store.components().any(|part| part == Component::ParentDir));
+                let (root, relative) = match inside {
+                    Some(store) => (self.common_dir.as_path(), store.join(object)),
+                    None => (self.lfs.as_path(), object),
                 };
                 open_worktree_regular_file(root, &relative).ok().flatten()
             }
@@ -401,27 +414,41 @@ fn managed_preview_reads_regular_objects_without_following_store_links() {
     std::fs::create_dir_all(object.parent().unwrap()).unwrap();
     std::fs::write(&object, b"note").unwrap();
     let pointer = LargeFilePointer::Lfs(pointer);
-    let external_store = LocalStores {
-        common_dir: common_dir.clone(),
-        lfs: external.clone(),
-        annex_objects: common_dir.join("annex/objects"),
-        annex_levels: 2,
+    let read = |configured: Option<&Path>| {
+        let stores = LocalStores {
+            common_dir: common_dir.clone(),
+            lfs: lfs::storage_dir(configured, &common_dir),
+            annex_objects: common_dir.join("annex/objects"),
+            annex_levels: 2,
+        };
+        read_preview_object(stores.open_preview_object(&pointer), 8)
     };
-    assert_eq!(
-        read_preview_object(external_store.open_preview_object(&pointer), 8),
-        (LargeFileContent::Available, Some(b"note".to_vec()))
-    );
+    let beside_the_repository = [
+        external.clone(),
+        PathBuf::from("../external-lfs"),
+        common_dir.join("../external-lfs"),
+    ];
+    for configured in &beside_the_repository {
+        assert_eq!(
+            read(Some(configured)),
+            (LargeFileContent::Available, Some(b"note".to_vec())),
+            "{configured:?}"
+        );
+    }
 
-    let local = common_dir.join("lfs");
-    std::os::unix::fs::symlink(&external, &local).unwrap();
-    let local_store = LocalStores {
-        lfs: local,
-        ..external_store
-    };
-    assert_eq!(
-        read_preview_object(local_store.open_preview_object(&pointer), 8),
-        (LargeFileContent::MissingLocally, None)
-    );
+    std::os::unix::fs::symlink(&external, common_dir.join("lfs")).unwrap();
+    assert_eq!(read(None), (LargeFileContent::MissingLocally, None));
+
+    let elsewhere = root.path().join("elsewhere");
+    std::fs::rename(external.join("objects"), &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, external.join("objects")).unwrap();
+    for configured in &beside_the_repository {
+        assert_eq!(
+            read(Some(configured)),
+            (LargeFileContent::MissingLocally, None),
+            "{configured:?}"
+        );
+    }
 }
 
 fn has_annex_branch(repo: &gix::Repository) -> bool {

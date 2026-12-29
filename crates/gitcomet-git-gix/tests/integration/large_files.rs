@@ -2537,16 +2537,15 @@ fn storage_changes_refresh_rows_and_all_diff_resolvers_on_the_same_handle() {
     };
     let cancellation = CancellationToken::new();
     let mut previous = repo.join(".git/lfs");
-    for configured in [PathBuf::from("moved-lfs"), root.join("external-lfs")] {
+    for (configured, storage) in [
+        ("moved-lfs".into(), repo.join(".git/moved-lfs")),
+        ("../../sibling-lfs".into(), root.join("sibling-lfs")),
+        (root.join("external-lfs"), root.join("external-lfs")),
+    ] {
         run_git(
             &repo,
             &["config", "lfs.storage", configured.to_str().unwrap()],
         );
-        let storage = if configured.is_absolute() {
-            configured
-        } else {
-            repo.join(".git").join(configured)
-        };
         let support = opened.large_file_support(&cancellation).unwrap();
         assert_eq!(support.lfs.storage_dir, storage);
         assert!(!support.lfs.has_local_store);
