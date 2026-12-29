@@ -29,6 +29,8 @@ pub enum IssueLinkRefusal {
     NotOneId,
     /// The number would choose the site.
     IdInHost,
+    /// No browser takes the site's name or its port.
+    InvalidHost,
 }
 
 impl IssueLink {
@@ -68,11 +70,13 @@ impl IssueLink {
             .split_once(ID)
             .filter(|(_, after)| !after.contains(ID))
             .ok_or(IssueLinkRefusal::NotOneId)?;
-        Ok(Self {
+        let link = Self {
             prefix: prefix.into(),
             before_number: before.into(),
             after_number: after.into(),
-        })
+        };
+        url::Url::parse(&link.address("1")).map_err(|_| IssueLinkRefusal::InvalidHost)?;
+        Ok(link)
     }
 
     fn address(&self, number: &str) -> String {
@@ -262,6 +266,7 @@ mod tests {
                 "HTTP://a.test:8080/?id=12&all=1",
             ),
             ("https://a.test#{id}", "https://a.test#12"),
+            ("http://[::1]:3000/{id}", "http://[::1]:3000/12"),
         ] {
             let link = IssueLink::parse("bug ", address).unwrap();
             assert_eq!(
@@ -301,6 +306,17 @@ mod tests {
             ("#", "https://a.test/{id}/{id}", IssueLinkRefusal::NotOneId),
             ("#", "https://a{id}.test/", IssueLinkRefusal::IdInHost),
             ("#", "https://a{id}.test/{id}", IssueLinkRefusal::IdInHost),
+            (
+                "#",
+                "https://tracker.example:bad/browse/{id}",
+                IssueLinkRefusal::InvalidHost,
+            ),
+            (
+                "#",
+                "https://tracker.example:65536/{id}",
+                IssueLinkRefusal::InvalidHost,
+            ),
+            ("#", "https://[broken/{id}", IssueLinkRefusal::InvalidHost),
         ] {
             assert_eq!(
                 IssueLink::parse(prefix, address),

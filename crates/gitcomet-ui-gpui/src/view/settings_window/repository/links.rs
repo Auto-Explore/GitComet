@@ -67,6 +67,9 @@ impl Problem {
             IssueLinkRefusal::IdInHost => {
                 Self::Address("Put {id} after the site's name, such as https://example.com/{id}.")
             }
+            IssueLinkRefusal::InvalidHost => {
+                Self::Address("The site's name or port in the address isn't valid.")
+            }
         }
     }
 
