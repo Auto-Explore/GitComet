@@ -3,7 +3,7 @@ mod details;
 mod header;
 pub(in crate::view) mod hidden_sections;
 mod keyboard;
-pub(in crate::view) mod section_preferences;
+pub(in crate::view) mod sidebar_preferences;
 
 pub(in crate::view) struct SidebarHeaderChanged;
 

@@ -734,8 +734,7 @@ pub(crate) struct SettingsWindowView {
     _hidden_ref_prefix_subscriptions: Vec<gpui::Subscription>,
     recommend_repo_maintenance: bool,
     follow_submodule_pointers: bool,
-    /// Hidden sidebar sections and the built-in sections' order.
-    sidebar_sections: crate::view::preferences::SidebarPreferences,
+    sidebar_preferences: crate::view::preferences::SidebarPreferences,
     current_view: SettingsView,
     selected_category: SettingsCategory,
     /// Extension pages, fixed when the window opens; empty without extensions.
@@ -1255,7 +1254,7 @@ impl SettingsWindowView {
         let auto_fetch = ui_preferences.remotes.auto_fetch;
         let large_file_settings = ui_preferences.large_files;
         let hidden_ref_settings = ui_preferences.history.hidden_ref_settings.clone();
-        let sidebar_sections = ui_preferences.sidebar.clone();
+        let sidebar_preferences = ui_preferences.sidebar.clone();
         let external_editor_setting = initial_external_editor_setting(&ui_session);
         // Only the saved editor's entry is needed to render the summary row;
         // installed editors are detected once the row is expanded, see
@@ -1647,7 +1646,7 @@ impl SettingsWindowView {
             _hidden_ref_prefix_subscriptions: hidden_ref_prefix_subscriptions,
             recommend_repo_maintenance: ui_preferences.maintenance.recommend,
             follow_submodule_pointers: ui_preferences.submodules.follow_pointers,
-            sidebar_sections,
+            sidebar_preferences,
             current_view: SettingsView::Root,
             selected_category: SettingsCategory::General,
             extension_pages: extension_pages::extension_pages(cx),

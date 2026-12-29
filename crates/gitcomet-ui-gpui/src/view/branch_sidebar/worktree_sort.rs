@@ -39,12 +39,12 @@ impl WorktreeSort {
     pub(in crate::view) fn label(self) -> &'static str {
         match self {
             Self::GitOrder => "Git order",
-            Self::ActivityNewest => "Last activity — Newest first",
-            Self::ActivityOldest => "Last activity — Oldest first",
-            Self::BranchAscending => "Branch — A–Z",
-            Self::BranchDescending => "Branch — Z–A",
-            Self::FolderAscending => "Folder — A–Z",
-            Self::FolderDescending => "Folder — Z–A",
+            Self::ActivityNewest => "Last activity: Newest",
+            Self::ActivityOldest => "Last activity: Oldest",
+            Self::BranchAscending => "Branch: Ascending",
+            Self::BranchDescending => "Branch: Descending",
+            Self::FolderAscending => "Folder: Ascending",
+            Self::FolderDescending => "Folder: Descending",
         }
     }
 
@@ -73,13 +73,13 @@ impl WorktreeSort {
         if self == Self::GitOrder {
             return WorktreeSortSource::Rows;
         }
-        let Some(trees) = repo.worktrees.ready().filter(|trees| trees.len() > 1) else {
-            return WorktreeSortSource::Rows;
-        };
         let Some(rows) = worktree_rows(rows) else {
             return WorktreeSortSource::Rows;
         };
         if matches!(self, Self::ActivityNewest | Self::ActivityOldest) {
+            let Some(trees) = repo.worktrees.ready() else {
+                return WorktreeSortSource::Rows;
+            };
             self.sort_activity(rows, trees);
             return WorktreeSortSource::Activity(repo.worktrees_rev);
         }

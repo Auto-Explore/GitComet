@@ -504,7 +504,7 @@ impl GitCometView {
         self.save_preference(PreferenceChange::ShowTimezone(enabled), cx);
     }
 
-    pub(in crate::view) fn set_sidebar_sections_preference(
+    pub(in crate::view) fn set_sidebar_preference(
         &mut self,
         sidebar: super::preferences::SidebarPreferences,
         cx: &mut gpui::Context<Self>,
@@ -1430,9 +1430,9 @@ impl GitCometView {
             PreferenceChange::SubmoduleSettings(settings) => {
                 self.set_submodule_settings_preference(settings, cx)
             }
-            PreferenceChange::SidebarSections => {
-                if let Some(sidebar) = panes::section_preferences::current_sidebar_preferences(cx) {
-                    self.set_sidebar_sections_preference(sidebar, cx);
+            PreferenceChange::SidebarPreferences => {
+                if let Some(sidebar) = panes::sidebar_preferences::current_sidebar_preferences(cx) {
+                    self.set_sidebar_preference(sidebar, cx);
                 }
             }
             PreferenceChange::ResetHistoryColumnWidths => self.reset_history_column_widths(cx),

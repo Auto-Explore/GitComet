@@ -66,7 +66,7 @@ pub(in crate::view) enum PreferenceChange {
     AutoFetch(gitcomet_state::model::AutoFetchSettings),
     MaintenanceRecommendations(bool),
     SubmoduleSettings(gitcomet_state::model::SubmoduleSettings),
-    SidebarSections,
+    SidebarPreferences,
     GitActivityAutoOpen(gitcomet_state::model::GitActivityAutoOpen),
     ResetHistoryColumnWidths,
     /// A new Git executable was probed; the window's signing probe restarts.

@@ -1,6 +1,6 @@
 use super::*;
 use crate::view::branch_sidebar::section_order::{SectionMove, SectionOrder};
-use crate::view::panes::{hidden_sections, section_preferences};
+use crate::view::panes::{hidden_sections, sidebar_preferences};
 use crate::view::preferences::SidebarPreferences;
 
 impl SettingsWindowView {
@@ -1296,18 +1296,18 @@ impl SettingsWindowView {
 
     /// The sidebar preferences a change starts from: the latest published
     /// ones, which this window may not have applied yet.
-    fn latest_sidebar_sections(&self, cx: &gpui::App) -> SidebarPreferences {
-        section_preferences::current_sidebar_preferences(cx)
-            .unwrap_or_else(|| self.sidebar_sections.clone())
+    fn latest_sidebar_preferences(&self, cx: &gpui::App) -> SidebarPreferences {
+        sidebar_preferences::current_sidebar_preferences(cx)
+            .unwrap_or_else(|| self.sidebar_preferences.clone())
     }
 
-    fn publish_sidebar_sections(
+    fn publish_sidebar_preferences(
         &mut self,
         sidebar: SidebarPreferences,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.sidebar_sections = sidebar.clone();
-        section_preferences::publish_sidebar_preferences(sidebar, cx);
+        self.sidebar_preferences = sidebar.clone();
+        sidebar_preferences::publish_sidebar_preferences(sidebar, cx);
         cx.notify();
     }
 
@@ -1318,7 +1318,7 @@ impl SettingsWindowView {
         shown: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        let mut sidebar = self.latest_sidebar_sections(cx);
+        let mut sidebar = self.latest_sidebar_preferences(cx);
         let hidden = Arc::make_mut(&mut sidebar.hidden_sections);
         let changed = if shown {
             hidden.remove(key)
@@ -1326,7 +1326,7 @@ impl SettingsWindowView {
             hidden.insert(key.to_owned())
         };
         if changed {
-            self.publish_sidebar_sections(sidebar, cx);
+            self.publish_sidebar_preferences(sidebar, cx);
         }
     }
 
@@ -1336,7 +1336,7 @@ impl SettingsWindowView {
         way: SectionMove,
         cx: &mut gpui::Context<Self>,
     ) {
-        let mut sidebar = self.latest_sidebar_sections(cx);
+        let mut sidebar = self.latest_sidebar_preferences(cx);
         let moved = hidden_sections::move_section(
             &sidebar.section_order,
             key,
@@ -1346,15 +1346,15 @@ impl SettingsWindowView {
         );
         if moved != sidebar.section_order {
             sidebar.section_order = moved;
-            self.publish_sidebar_sections(sidebar, cx);
+            self.publish_sidebar_preferences(sidebar, cx);
         }
     }
 
     pub(super) fn reset_sidebar_section_order(&mut self, cx: &mut gpui::Context<Self>) {
-        let mut sidebar = self.latest_sidebar_sections(cx);
+        let mut sidebar = self.latest_sidebar_preferences(cx);
         if !sidebar.section_order.is_default() {
             sidebar.section_order = SectionOrder::default();
-            self.publish_sidebar_sections(sidebar, cx);
+            self.publish_sidebar_preferences(sidebar, cx);
         }
     }
 
@@ -1365,11 +1365,11 @@ impl SettingsWindowView {
         change: &PreferenceChange,
         cx: &mut gpui::Context<Self>,
     ) {
-        if let PreferenceChange::SidebarSections = change
-            && let Some(sidebar) = section_preferences::current_sidebar_preferences(cx)
-            && self.sidebar_sections != sidebar
+        if let PreferenceChange::SidebarPreferences = change
+            && let Some(sidebar) = sidebar_preferences::current_sidebar_preferences(cx)
+            && self.sidebar_preferences != sidebar
         {
-            self.sidebar_sections = sidebar;
+            self.sidebar_preferences = sidebar;
             cx.notify();
         }
     }

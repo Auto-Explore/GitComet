@@ -1451,11 +1451,11 @@ fn collapsed_worktrees_popover_offers_its_section_menu(cx: &mut gpui::TestAppCon
     let sort = cx.debug_bounds("sidebar_worktree_sort").unwrap();
     cx.simulate_click(sort.center(), gpui::Modifiers::default());
     test_support::redraw(cx);
-    let order = cx.debug_bounds("context_menu_folder_z_a").unwrap();
+    let order = cx.debug_bounds("context_menu_folder_descending").unwrap();
     cx.simulate_click(order.center(), gpui::Modifiers::default());
     test_support::redraw(cx);
     assert!(cx.debug_bounds("collapsed_sidebar_popover").is_some());
-    assert!(cx.debug_bounds("context_menu_folder_z_a").is_none());
+    assert!(cx.debug_bounds("context_menu_folder_descending").is_none());
 
     // Low in the panel, below the header and the empty state.
     let empty_point = gpui::point(panel.center().x, panel.bottom() - px(24.0));

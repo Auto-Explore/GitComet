@@ -1,7 +1,7 @@
 //! Hiding sidebar sections: the header's menu button, what a hidden section
 //! leaves behind, and the change reaching every window.
 
-use super::section_preferences::publish_sidebar_preferences;
+use super::sidebar_preferences::publish_sidebar_preferences;
 use super::*;
 use crate::view::preferences::SidebarPreferences;
 use crate::view::test_support::{self, TestBackend};

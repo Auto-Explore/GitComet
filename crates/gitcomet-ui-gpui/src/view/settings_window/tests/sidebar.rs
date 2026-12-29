@@ -2,7 +2,7 @@ use super::*;
 use crate::view::branch_sidebar::section_order::{SectionMove, SectionOrder};
 use crate::view::branch_sidebar::worktree_sort::WorktreeSort;
 use crate::view::branch_sidebar::{self, BranchSidebarRow, EmptySection, SidebarSection};
-use crate::view::panes::{hidden_sections::move_section, section_preferences};
+use crate::view::panes::{hidden_sections::move_section, sidebar_preferences};
 use crate::view::preferences::SidebarPreferences;
 use gitcomet_state::model::{Loadable, RepoId, RepoState};
 use std::collections::BTreeSet;
@@ -97,7 +97,7 @@ fn the_sidebar_page_hides_and_restores_a_section_in_every_window(cx: &mut gpui::
                 .unwrap();
             let settings = settings
                 .read_with(app, |view, _| {
-                    (*view.sidebar_sections.hidden_sections).clone()
+                    (*view.sidebar_preferences.hidden_sections).clone()
                 })
                 .unwrap();
             assert_eq!(main, other, "both main windows agree");
@@ -241,7 +241,9 @@ fn the_sidebar_page_moves_sections_and_resets_their_order_in_every_window(
                 })
                 .unwrap();
             let settings = settings
-                .read_with(app, |view, _| view.sidebar_sections.section_order.clone())
+                .read_with(app, |view, _| {
+                    view.sidebar_preferences.section_order.clone()
+                })
                 .unwrap();
             assert_eq!(main, other, "both main windows agree");
             assert_eq!(main, settings, "and Settings shows what they have");
@@ -369,7 +371,7 @@ fn sidebar_everywhere(
             .sidebar_preferences()
             .clone();
         let shown = settings
-            .read_with(app, |view, _| view.sidebar_sections.clone())
+            .read_with(app, |view, _| view.sidebar_preferences.clone())
             .unwrap();
         assert_eq!(main, shown, "Settings shows what the window has");
         main
@@ -524,7 +526,7 @@ fn moving_and_resetting_sections_keep_hidden_ones_hidden(cx: &mut gpui::TestAppC
     let (settings, mut settings_cx) = sidebar_page(cx);
     let hidden = BTreeSet::from([branch_sidebar::stash_section_storage_key().to_owned()]);
     cx.update(|_window, app| {
-        section_preferences::publish_sidebar_preferences(
+        sidebar_preferences::publish_sidebar_preferences(
             SidebarPreferences::hiding(hidden.clone()),
             app,
         )
@@ -574,7 +576,7 @@ fn a_section_hidden_from_its_menu_is_off_in_the_open_settings_window(
     cx.update(|_window, app| {
         assert_eq!(
             settings
-                .read_with(app, |view, _| (*view.sidebar_sections.hidden_sections)
+                .read_with(app, |view, _| (*view.sidebar_preferences.hidden_sections)
                     .clone())
                 .unwrap(),
             BTreeSet::from([tags_key.to_string()])
@@ -591,7 +593,7 @@ fn the_all_hidden_card_opens_settings_on_the_sidebar_page(cx: &mut gpui::TestApp
         .map(|section| section.key.to_string())
         .collect();
     cx.update(|_window, app| {
-        section_preferences::publish_sidebar_preferences(
+        sidebar_preferences::publish_sidebar_preferences(
             SidebarPreferences::hiding(every.clone()),
             app,
         )
@@ -627,7 +629,7 @@ fn the_all_hidden_card_opens_settings_on_the_sidebar_page(cx: &mut gpui::TestApp
         );
         assert_eq!(
             settings
-                .read_with(app, |view, _| (*view.sidebar_sections.hidden_sections)
+                .read_with(app, |view, _| (*view.sidebar_preferences.hidden_sections)
                     .clone())
                 .unwrap(),
             every,
@@ -671,7 +673,7 @@ fn newly_opened_windows_use_unpersisted_sidebar_changes(cx: &mut gpui::TestAppCo
     cx.update(|app| {
         let mut preferences = SidebarPreferences::hiding(BTreeSet::from([key.to_owned()]));
         preferences.worktree_sort = WorktreeSort::FolderDescending;
-        section_preferences::publish_sidebar_preferences(preferences, app)
+        sidebar_preferences::publish_sidebar_preferences(preferences, app)
     });
     let (main, cx) = main_window(cx);
     assert!(!sidebar_rows(cx, &main).0);
@@ -709,7 +711,7 @@ fn a_hidden_section_of_an_unloaded_extension_is_listed_by_its_key(cx: &mut gpui:
     let settings = settings_window(cx);
     let key = "section:extension:com.example.gone/agents";
     cx.update(|_window, app| {
-        section_preferences::publish_sidebar_preferences(
+        sidebar_preferences::publish_sidebar_preferences(
             SidebarPreferences::hiding(BTreeSet::from([key.to_string()])),
             app,
         )

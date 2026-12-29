@@ -1142,12 +1142,12 @@ fn worktree_sort_moves_expanded_details_with_their_checkout(cx: &mut gpui::TestA
     click(cx, sort.center(), 1);
     for selector in [
         "context_menu_git_order",
-        "context_menu_last_activity_newest_first",
-        "context_menu_last_activity_oldest_first",
-        "context_menu_branch_a_z",
-        "context_menu_branch_z_a",
-        "context_menu_folder_a_z",
-        "context_menu_folder_z_a",
+        "context_menu_last_activity_newest",
+        "context_menu_last_activity_oldest",
+        "context_menu_branch_ascending",
+        "context_menu_branch_descending",
+        "context_menu_folder_ascending",
+        "context_menu_folder_descending",
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector}");
     }
@@ -1156,10 +1156,10 @@ fn worktree_sort_moves_expanded_details_with_their_checkout(cx: &mut gpui::TestA
             .is_some()
     );
     assert!(
-        cx.debug_bounds("context_menu_entry_icon_Branch — A–Z")
+        cx.debug_bounds("context_menu_entry_icon_Branch: Ascending")
             .is_none()
     );
-    let branch = cx.debug_bounds("context_menu_branch_a_z").unwrap();
+    let branch = cx.debug_bounds("context_menu_branch_ascending").unwrap();
     click(cx, branch.center(), 1);
     assert_eq!(
         cx.update(|_, app| test_support::popover_kind(view.read(app), app)),
@@ -1176,7 +1176,7 @@ fn worktree_sort_moves_expanded_details_with_their_checkout(cx: &mut gpui::TestA
             .is_none()
     );
     assert!(
-        cx.debug_bounds("context_menu_entry_icon_Branch — A–Z")
+        cx.debug_bounds("context_menu_entry_icon_Branch: Ascending")
             .is_some()
     );
     cx.simulate_keystrokes("escape");

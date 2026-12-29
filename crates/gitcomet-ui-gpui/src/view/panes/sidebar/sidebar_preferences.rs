@@ -15,17 +15,17 @@ fn sidebar_preferences_writer() -> &'static PreferenceWriter {
 
 /// Window updates and disk writes are asynchronous. New windows and edits
 /// made before either completes must see the latest preferences.
-struct SidebarSections(SidebarPreferences);
-gitcomet_ui_kit::global_state!(SidebarSections);
+struct LatestSidebarPreferences(SidebarPreferences);
+gitcomet_ui_kit::global_state!(LatestSidebarPreferences);
 
 pub(in crate::view) fn current_sidebar_preferences(cx: &App) -> Option<SidebarPreferences> {
-    cx.try_read_global::<SidebarSections>()
-        .map(|sections| sections.0.clone())
+    cx.try_read_global::<LatestSidebarPreferences>()
+        .map(|latest| latest.0.clone())
 }
 
 /// Saves `preferences` and applies them to every window.
 pub(in crate::view) fn publish_sidebar_preferences(preferences: SidebarPreferences, cx: &mut App) {
-    gitcomet_ui_kit::globals::set(cx, SidebarSections(preferences.clone()));
+    gitcomet_ui_kit::globals::set(cx, LatestSidebarPreferences(preferences.clone()));
     let writer = sidebar_preferences_writer().clone();
     let sequence = writer.next();
     cx.background_spawn(async move {
@@ -35,7 +35,7 @@ pub(in crate::view) fn publish_sidebar_preferences(preferences: SidebarPreferenc
     })
     .detach();
     crate::view::preference_sync::apply_to_windows_after_this_update(
-        PreferenceChange::SidebarSections,
+        PreferenceChange::SidebarPreferences,
         cx,
     );
 }

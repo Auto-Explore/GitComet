@@ -2037,8 +2037,8 @@ impl SettingsWindowView {
 
     fn sidebar_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {
         use crate::view::panes::hidden_sections;
-        let order = &self.sidebar_sections.section_order;
-        let hidden = &self.sidebar_sections.hidden_sections;
+        let order = &self.sidebar_preferences.section_order;
+        let hidden = &self.sidebar_preferences.hidden_sections;
         let known = hidden_sections::known_contributed_sections(cx);
         let ordered = hidden_sections::ordered_sections(order, &known, hidden);
         let movable = ordered.len();

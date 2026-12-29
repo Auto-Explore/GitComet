@@ -537,7 +537,7 @@ impl UiPreferences {
         if let Some(enabled) = super::preference_sync::current_tab_grouping(cx) {
             preferences.appearance.group_worktree_tabs = enabled;
         }
-        if let Some(sidebar) = super::panes::section_preferences::current_sidebar_preferences(cx) {
+        if let Some(sidebar) = super::panes::sidebar_preferences::current_sidebar_preferences(cx) {
             preferences.sidebar = sidebar;
         }
         preferences

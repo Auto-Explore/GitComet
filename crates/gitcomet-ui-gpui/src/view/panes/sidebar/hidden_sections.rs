@@ -2,7 +2,7 @@
 //! sidebar's section preferences: a section's header menu adds to it, and
 //! Settings > Sidebar shows it and takes sections back out.
 
-use super::section_preferences::publish_sidebar_preferences;
+use super::sidebar_preferences::publish_sidebar_preferences;
 use super::{CollapsedSidebarSection, SidebarPaneView};
 use crate::view::branch_sidebar::SidebarSection;
 use crate::view::branch_sidebar::section_order::{SectionMove, SectionOrder};
