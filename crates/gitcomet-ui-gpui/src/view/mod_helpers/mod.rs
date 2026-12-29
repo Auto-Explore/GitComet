@@ -85,15 +85,6 @@ pub(in crate::view) fn head_is_detached(repo: &RepoState) -> bool {
     matches!(&repo.head_branch, Loadable::Ready(head) if head.is_empty() || head == "HEAD")
 }
 
-/// Whether the checked-out branch has no commit yet. Git lists a branch only
-/// once it has one, so the loaded list does not name it.
-pub(in crate::view) fn head_branch_is_unborn(repo: &RepoState) -> bool {
-    let (Some(head), Some(branches)) = (repo.head_branch.ready(), repo.branches.ready()) else {
-        return false;
-    };
-    !head_is_detached(repo) && !branches.iter().any(|branch| branch.name == *head)
-}
-
 /// The checked-out branch's upstream: a live tracking branch, or one set by
 /// "Create new" before its first push. A detached HEAD has none.
 pub(in crate::view) fn head_branch_upstream<'a>(
@@ -165,7 +156,14 @@ pub(in crate::view) fn amend_disabled_reason(repo: &RepoState) -> Option<&'stati
     if repo.detached_head_commit.is_some() {
         return None;
     }
-    head_branch_is_unborn(repo).then_some("There is no previous commit on this branch to amend.")
+    let head = repo.head_branch.ready()?;
+    (head != "HEAD"
+        && !repo
+            .branches
+            .ready()?
+            .iter()
+            .any(|branch| branch.name == *head))
+    .then_some("There is no previous commit on this branch to amend.")
 }
 
 pub(in crate::view) fn commit_allowed(is_merge_active: bool, staged_count: usize) -> bool {

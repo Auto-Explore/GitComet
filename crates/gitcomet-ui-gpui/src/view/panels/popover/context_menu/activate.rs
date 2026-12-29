@@ -1145,11 +1145,10 @@ impl PopoverHost {
                     .repos
                     .iter()
                     .find(|repo| repo.id == repo_id)
-                    .map(|repo| push_request(repo, &self.state.large_file_settings))
-                    .unwrap_or(PushRequest::NotReady);
+                    .map(|repo| push_request(repo, &self.state.large_file_settings));
                 match request {
-                    PushRequest::Push => self.store.dispatch(Msg::Push { repo_id }),
-                    PushRequest::SetUpstream { remote } => {
+                    Some(PushRequest::Push) => self.store.dispatch(Msg::Push { repo_id }),
+                    Some(PushRequest::SetUpstream { remote }) => {
                         self.open_popover_at(
                             PopoverKind::PushSetUpstreamPrompt {
                                 repo_id,
@@ -1162,7 +1161,7 @@ impl PopoverHost {
                         );
                         return;
                     }
-                    PushRequest::NoRemotes | PushRequest::NoCommits | PushRequest::NotReady => {}
+                    Some(PushRequest::Unavailable(_)) | None => {}
                 }
             }
             ContextMenuAction::LoadInteractiveRebaseSetup { repo_id, base } => {

@@ -274,42 +274,52 @@ fn push_request_on_an_annex_adjusted_branch_never_offers_set_upstream() {
     );
 }
 
-/// A branch with no commit yet is not in the branch list. Push took that for
-/// a repository still loading, and said so until the first commit.
 #[test]
-fn push_on_a_branch_without_commits_says_so() {
-    let origin = Remote {
-        name: "origin".to_string(),
-        url: Some("https://example.com/repo.git".to_string()),
-        default_branch: None,
+fn push_waits_for_the_branch_list_before_reporting_no_commits() {
+    let mut repo = repo_with_push_state(None, Loadable::Loading);
+    let check = |repo: &RepoState, reason| {
+        let actions = BranchActions::new(repo, &Default::default());
+        assert_eq!(actions.push().unavailable_reason(), Some(reason));
+        assert_eq!(actions.tag_push_unavailable(), Some(reason));
     };
-    let mut repo = repo_with_push_state(None, Loadable::Ready(Arc::new(vec![origin])));
-    repo.branches = Loadable::Ready(Arc::new(Vec::new()));
-    let reason = Some("Make a commit on this branch first");
-    assert_eq!(
-        push_request(&repo, &Default::default()).unavailable_reason(),
-        reason
-    );
-    assert_eq!(
-        crate::view::branch_actions::BranchActions::new(&repo, &Default::default())
-            .tag_push_unavailable(),
-        reason
-    );
 
     repo.branches = Loadable::Loading;
-    assert_eq!(
-        push_request(&repo, &Default::default()).unavailable_reason(),
-        Some("The repository is still loading")
-    );
-
-    // A detached HEAD names no branch, and its commit may not be loaded yet.
+    check(&repo, "The repository is still loading");
     repo.branches = Loadable::Ready(Arc::new(Vec::new()));
-    repo.head_branch = Loadable::Ready("HEAD".to_string());
-    assert_eq!(
-        crate::view::branch_actions::BranchActions::new(&repo, &Default::default())
-            .tag_push_unavailable(),
-        Some("HEAD is detached — check out a branch first")
+    check(&repo, "Make a commit on this branch first");
+    repo.head_branch = Loadable::Loading;
+    check(&repo, "The repository is still loading");
+}
+
+#[test]
+fn push_with_tags_refuses_a_detached_head_during_and_after_checkout() {
+    let mut repo = repo_with_push_state(
+        None,
+        Loadable::Ready(Arc::new(vec![Remote {
+            name: "origin".into(),
+            url: None,
+            default_branch: None,
+        }])),
     );
+    let check_detached = |repo: &RepoState| {
+        let actions = BranchActions::new(repo, &Default::default());
+        assert_eq!(actions.push(), PushRequest::Push);
+        assert_eq!(
+            actions.tag_push_unavailable(),
+            Some("HEAD is detached — check out a branch first")
+        );
+    };
+    assert_eq!(
+        BranchActions::new(&repo, &Default::default()).tag_push_unavailable(),
+        None
+    );
+    repo.detached_head_commit = Some(CommitId("deadbeef".into()));
+    check_detached(&repo);
+    repo.detached_head_commit = None;
+    for name in ["HEAD", ""] {
+        repo.head_branch = Loadable::Ready(name.into());
+        check_detached(&repo);
+    }
 }
 
 #[test]
@@ -318,19 +328,11 @@ fn push_request_distinguishes_no_remotes_from_loading_data() {
     let loading = repo_with_push_state(None, Loadable::Loading);
 
     assert_eq!(
-        push_request(&no_remotes, &Default::default()),
-        PushRequest::NoRemotes
-    );
-    assert_eq!(
-        push_request(&loading, &Default::default()),
-        PushRequest::NotReady
-    );
-    assert_eq!(
-        PushRequest::NoRemotes.unavailable_reason(),
+        push_request(&no_remotes, &Default::default()).unavailable_reason(),
         Some("Add a remote to push to first")
     );
     assert_eq!(
-        PushRequest::NotReady.unavailable_reason(),
+        push_request(&loading, &Default::default()).unavailable_reason(),
         Some("The repository is still loading")
     );
     assert_eq!(PushRequest::Push.unavailable_reason(), None);
