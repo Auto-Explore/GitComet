@@ -114,6 +114,11 @@ impl DiffTextWrapper {
     }
 
     #[cfg(test)]
+    pub(in crate::view) fn clear_width_cache() {
+        clear_widths();
+    }
+
+    #[cfg(test)]
     pub(in crate::view) fn monospace(tab_width: usize, columns: usize) -> Self {
         Self {
             metrics: DiffWrapMetrics::monospace(tab_width),
