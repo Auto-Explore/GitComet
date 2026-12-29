@@ -60,8 +60,10 @@ impl MergeDocument {
                 own.contains(&replaced.start)
                     || (own.end == replaced.start && !starts_line(own.end))
             };
+            let mut taken = 0;
             if takes_text {
-                next.len += std::mem::take(&mut to_insert);
+                taken = std::mem::take(&mut to_insert);
+                next.len += taken;
             } else if replaced.start < own.start {
                 next.gap += std::mem::take(&mut to_insert);
             }
@@ -71,7 +73,7 @@ impl MergeDocument {
                 own.start == replaced.end && !own.is_empty() && !starts_line(inserted_end);
             let is_surrounded = own.start > replaced.start && own.end < replaced.end;
             if removed > 0
-                || (takes_text && inserted > 0)
+                || taken > 0
                 || (is_joined && !replaced.is_empty())
                 || (is_surrounded && !record.decision.is_resolved())
             {

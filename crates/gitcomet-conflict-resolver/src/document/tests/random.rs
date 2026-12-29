@@ -210,12 +210,15 @@ fn typing_only_changes_what_it_touches() {
     for seed in 0..4_000 {
         let mut rng = Rng::new(seed);
         let mut editing = editing(&mut rng);
-        let count = editing.document.changes().len();
         for step in 0..12 {
+            let count = editing.document.changes().len();
             if count > 0 && rng.one_in(3) {
-                let action = rng.action();
                 let index = rng.below(count);
-                editing.act(index, action);
+                if rng.one_in(4) {
+                    split_somewhere(&mut editing, index, &mut rng);
+                } else {
+                    editing.act(index, rng.action());
+                }
                 continue;
             }
             let len = editing.result.len();
@@ -238,7 +241,12 @@ fn typing_only_changes_what_it_touches() {
                     (range, editing.change_text(index))
                 })
                 .collect();
+            let open = editing.document.open_conflict_count();
             editing.type_at(start..end.max(start), &typed);
+            if end <= start {
+                let decided = open - editing.document.open_conflict_count();
+                assert!(decided <= 1, "seed {seed}, step {step}");
+            }
             for (index, (range, text)) in before.into_iter().enumerate() {
                 if range.end < start || range.start > end {
                     assert_eq!(editing.change_text(index), text, "seed {seed}, step {step}");

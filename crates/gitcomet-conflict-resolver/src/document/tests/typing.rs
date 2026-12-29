@@ -115,6 +115,31 @@ fn lines_pasted_at_a_conflict_without_text_are_its_text() {
 }
 
 #[test]
+fn only_one_of_two_conflicts_at_a_place_takes_what_is_pasted() {
+    // The second one is without text too, or a side is in it already.
+    for second in ["", "r2\n"] {
+        let mut editing = Editing::with_base(None, "a\nl1\nl2\nz\n", "a\nr1\nr2\nz\n");
+        editing.split(0, MergeInput::Remote, 2..3);
+        if !second.is_empty() {
+            editing.act(1, MergeAction::Take(REMOTE));
+        }
+        assert_eq!(editing.text(), format!("a\n{second}z\n"));
+        let before = editing.document.decision(1);
+        editing.type_at(2..2, "chosen\n");
+        assert_eq!(editing.change_text(0), "chosen\n");
+        assert!(is_edited(&editing));
+        // Nobody said anything about the second one, so it keeps its markers.
+        assert_eq!(editing.change_text(1), second);
+        assert_eq!(editing.document.decision(1), before);
+        assert_eq!(editing.document.open_conflict_count(), 1);
+        let saved = editing.with_markers();
+        assert!(saved.starts_with("a\nchosen\n<<<<<<<"), "{saved}");
+        editing.act(1, MergeAction::TakeOnly(REMOTE));
+        assert_eq!(editing.text(), "a\nchosen\nr2\nz\n");
+    }
+}
+
+#[test]
 fn a_change_without_text_stays_between_lines() {
     let mut editing = Editing::new("a\nb\nc\nd\n", "a\nb\nd\n", "a\nb\nc\nd\n");
     assert_eq!(editing.text(), "a\nb\nd\n");
