@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::view::panes::diff::input::DiffPaneInput;
+use gitcomet_core::text_format::{TextEncoding, TextFormat};
 
 /// Merge conflicts in `files`, and a change of `m.txt` that nobody merged.
 fn conflicts_and_a_change(dir: &Path, files: &[&str]) {
@@ -128,10 +129,14 @@ fn a_resolution_stays_on_screen_when_no_other_file_may_open(cx: &mut gpui::TestA
     assert_eq!(unmerged(&dir), b"b.txt\n");
 }
 
-/// Git does not have that text yet. The status can say that the file is staged
-/// before the save tells the pane.
-#[gpui::test]
-fn text_typed_during_the_save_stays_on_screen(cx: &mut gpui::TestAppContext) {
+/// Somebody goes on with `a.txt` while it is saved and staged, so what they did
+/// is not in Git yet. The status can say that the file is staged before the save
+/// tells the pane.
+fn go_on_during_the_save(
+    cx: &mut gpui::TestAppContext,
+    go_on: impl FnOnce(&mut DiffRenderer, &mut gpui::Context<DiffRenderer>),
+    check: impl FnOnce(&DiffRenderer, &gpui::App),
+) {
     let (dir, store, view, renderer, cx) =
         open_resolver_on(cx, |dir| conflicts_and_a_change(dir, &["a.txt", "b.txt"]));
     wait_for_full_conflict(cx, &view, &store);
@@ -139,7 +144,7 @@ fn text_typed_during_the_save_stays_on_screen(cx: &mut gpui::TestAppContext) {
         renderer.update(app, |pane, cx| {
             pick_ours(pane, cx);
             pane.save_worktree_resolution(REPO, "a.txt".into(), true, cx);
-            type_at_end(pane, "later\n", cx);
+            go_on(pane, cx);
         });
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -160,9 +165,38 @@ fn text_typed_during_the_save_stays_on_screen(cx: &mut gpui::TestAppContext) {
     wait_for_conflict_save(cx, &view);
     draw_and_drain_test_window(cx);
     assert_eq!(shown(&store.snapshot().repos[0]), Some(Path::new("a.txt")));
-    let text = cx.update(|_, app| result_text(renderer.read(app), app));
-    assert_eq!(text, "ours\nlater\n");
+    cx.update(|_, app| {
+        let pane = renderer.read(app);
+        assert!(pane.conflict_resolved_output_is_modified());
+        check(pane, app);
+    });
     assert_eq!(unmerged(&dir), b"b.txt\n");
+}
+
+#[gpui::test]
+fn text_typed_during_the_save_stays_on_screen(cx: &mut gpui::TestAppContext) {
+    go_on_during_the_save(
+        cx,
+        |pane, cx| type_at_end(pane, "later\n", cx),
+        |pane, app| assert_eq!(result_text(pane, app), "ours\nlater\n"),
+    );
+}
+
+/// All of the text is saved, but in the encoding from before.
+#[gpui::test]
+fn an_encoding_chosen_during_the_save_stays_on_screen(cx: &mut gpui::TestAppContext) {
+    let utf_16 = TextFormat {
+        encoding: TextEncoding::UTF_16LE,
+        bom: true,
+    };
+    go_on_during_the_save(
+        cx,
+        |pane, cx| pane.set_save_text_format(utf_16, cx),
+        |pane, app| {
+            assert_eq!(result_text(pane, app), "ours\n");
+            assert_eq!(pane.conflict_resolver.output_save_format, Some(utf_16));
+        },
+    );
 }
 
 /// Git has the file open elsewhere, so nothing is staged.

@@ -395,7 +395,7 @@ impl DiffRenderer {
             if written && !is_staged {
                 self.request_sides_after_save();
             }
-            if is_staged && !self.conflict_edits.modified {
+            if is_staged && !self.conflict_resolved_output_is_modified() {
                 self.advance_after_resolution(cx);
             } else {
                 self.next_file_advance = None;
