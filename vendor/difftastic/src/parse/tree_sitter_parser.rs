@@ -1250,7 +1250,6 @@ fn build_config(language: guess::Language) -> TreeSitterConfig {
                     "string_scalar",
                     "double_quote_scalar",
                     "single_quote_scalar",
-                    "block_scalar",
                 ]
                 .into_iter()
                 .collect(),
@@ -1906,7 +1905,10 @@ fn syntax_from_cursor<'a>(
         errors.record(&node);
     }
 
-    if config.atom_nodes.contains(node.kind()) || highlights.comment_ids.contains(&node.id()) {
+    let kind = node.kind();
+    if kind == "block_scalar" {
+        yaml_block_scalar(arena, src, nl_pos, node)
+    } else if config.atom_nodes.contains(kind) || highlights.comment_ids.contains(&node.id()) {
         // Treat nodes like string literals as atoms, regardless
         // of whether they have children.
         //
@@ -2116,6 +2118,42 @@ fn list_from_cursor<'a>(
             outer_close_position,
         )
     }
+}
+
+fn yaml_block_scalar<'a>(
+    arena: &'a Arena<Syntax<'a>>,
+    src: &str,
+    nl_pos: &LinePositions,
+    node: ts::Node<'_>,
+) -> Option<&'a Syntax<'a>> {
+    let mut range = node.byte_range();
+    let keep_trailing_lines = node
+        .child(0)
+        .is_some_and(|indicator| src[indicator.byte_range()].contains('+'));
+    if keep_trailing_lines {
+        range.end += src[range.end..]
+            .split_inclusive('\n')
+            .take_while(|line| line.trim_ascii().is_empty())
+            .map(str::len)
+            .sum::<usize>();
+    }
+
+    let spans = nl_pos.from_region(range.start, range.end);
+    let mut lines = src[range].lines().zip(spans);
+    let (header, header_pos) = lines.next()?;
+    let children = lines
+        .map(|(line, span)| {
+            Syntax::new_atom(arena, vec![span], line.to_owned(), AtomKind::YamlBlockLine)
+        })
+        .collect();
+    Some(Syntax::new_list(
+        arena,
+        header,
+        vec![header_pos],
+        children,
+        "",
+        vec![],
+    ))
 }
 
 /// Convert the tree-sitter node at `cursor` to a difftastic atom.

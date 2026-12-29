@@ -79,6 +79,74 @@ fn rust_change_aligns_lines_and_marks_tokens() {
 }
 
 #[test]
+fn yaml_block_scalar_insertions_keep_the_surrounding_commands_aligned() {
+    let old = "run: |\n  echo first\n  echo last\nnext: ok\n";
+    let new = "run: |\n  echo first\n  echo middle\n  echo last\nnext: ok\n";
+    assert_eq!(
+        compare_texts("workflow.yml", old, new),
+        "YAML | 0:0 1:1 -:2 2:3 3:4 | R2[0-13]"
+    );
+    assert_eq!(
+        compare_texts("workflow.yml", new, old),
+        "YAML | 0:0 1:1 2:- 3:2 4:3 | L2[0-13]"
+    );
+}
+
+#[test]
+fn yaml_folded_scalar_marks_only_the_edited_line() {
+    assert_eq!(
+        compare_texts(
+            "notes.yaml",
+            "text: >-\n  first\n  two\n  last",
+            "text: >-\n  first\n  trois\n  last",
+        ),
+        "YAML | 0:0 1:1 2:2 3:3 | L2[0-5] R2[0-7]"
+    );
+}
+
+#[test]
+fn yaml_block_scalar_keeps_a_new_blank_line() {
+    assert_eq!(
+        compare_texts(
+            "workflow.yml",
+            "run: |\n  first\n  last\n",
+            "run: |\n  first\n\n  last\n",
+        ),
+        "YAML | 0:0 1:1 -:2 2:3 | R2[0-0]"
+    );
+}
+
+#[test]
+fn yaml_block_scalar_marks_the_header_separately_from_the_body() {
+    assert_eq!(
+        compare_texts(
+            "notes.yaml",
+            "run: |\n  one\n  two\n",
+            "run: >-\n  one\n  two\n"
+        ),
+        "YAML | 0:0 1:1 2:2 | L0[5-6] R0[5-7]"
+    );
+}
+
+#[test]
+fn yaml_keep_chomping_includes_blank_lines_before_the_next_key() {
+    let before = "run: |+\n  cmd\nnext: ok\n";
+    let after = "run: |+\n  cmd\n\nnext: ok\n";
+    assert_eq!(
+        compare_texts("workflow.yml", before, after),
+        "YAML | 0:0 1:1 -:2 2:3 | R2[0-0]"
+    );
+    assert_eq!(
+        compare_texts(
+            "workflow.yml",
+            &before.replace("|+", "| # +"),
+            &after.replace("|+", "| # +"),
+        ),
+        "Unchanged"
+    );
+}
+
+#[test]
 fn missing_final_newline_still_parses_line_oriented_grammars() {
     assert_eq!(
         compare_texts("Makefile", "all:\n\techo a", "all:\n\techo b"),

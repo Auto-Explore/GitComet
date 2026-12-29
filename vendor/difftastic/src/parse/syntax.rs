@@ -199,14 +199,13 @@ impl<'a> Syntax<'a> {
         close_content: &str,
         close_position: Vec<SingleLineSpan>,
     ) -> &'a Self {
-        // Skip empty atoms: they aren't displayed, so there's no
-        // point making our syntax tree bigger. These occur when we're
-        // parsing incomplete or malformed programs.
         let children = children
             .into_iter()
             .filter(|n| match n {
                 List { .. } => true,
-                Atom { content, .. } => !content.is_empty(),
+                Atom { kind, content, .. } => {
+                    *kind == AtomKind::YamlBlockLine || !content.is_empty()
+                }
             })
             .collect::<Vec<_>>();
 
@@ -577,6 +576,7 @@ pub(crate) enum AtomKind {
     /// it. This is typically a variable, e.g. `foo`, or a literal
     /// `123`. Note that string literals have a separate kind.
     Normal,
+    YamlBlockLine,
     // TODO: We should either have a AtomWithWords(HighlightKind) or a
     // separate String, Text and Comment kind.
     String(StringKind),
@@ -812,7 +812,12 @@ impl MatchedPos {
         // multiline atoms, as a multiline string literal may include
         // empty lines.
         let atom_pos = pos;
-        let pos = filter_empty_ends(pos);
+        let is_block_line = highlight == TokenKind::Atom(AtomKind::YamlBlockLine);
+        let pos = if is_block_line {
+            pos.to_vec()
+        } else {
+            filter_empty_ends(pos)
+        };
 
         match ck {
             ReplacedComment(this, opposite) | ReplacedString(this, opposite) => {
@@ -899,7 +904,7 @@ impl MatchedPos {
                     // Don't create a MatchedPos for entirely empty positions. This
                     // occurs when we have lists with empty open/close
                     // delimiter positions, such as the top-level list of syntax items.
-                    if pos.len() == 1 && line_pos.start_col == line_pos.end_col {
+                    if !is_block_line && pos.len() == 1 && line_pos.start_col == line_pos.end_col {
                         continue;
                     }
 
