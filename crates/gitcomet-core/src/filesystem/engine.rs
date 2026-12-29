@@ -474,7 +474,7 @@ impl Filesystem {
         let mut builder = tempfile::Builder::new();
         builder.prefix(crate::path_utils::SAVE_STAGING_PREFIX);
         #[cfg(unix)]
-        if policy == SavePolicy::Merge && metadata.is_none() {
+        if metadata.is_none() {
             use std::os::unix::fs::PermissionsExt;
             builder.permissions(fs::Permissions::from_mode(0o666));
         }

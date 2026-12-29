@@ -24,16 +24,16 @@ impl RootFile {
     fn read(workdir: &Path, name: &'static str) -> Result<Self, Error> {
         let (_, path) = resolve_worktree_save_target(workdir, Path::new(name))?;
         let missing = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
-        let failed = |error, path: &Path| Error::from(error).with_context("read", Some(path));
+        let failed = |error| failed(name, "read", error, &path);
         let version = match DiskVersion::read(&path) {
             Ok(version) => Some(version),
             Err(error) if missing(&error) => None,
-            Err(error) => return Err(failed(error, &path)),
+            Err(error) => return Err(failed(error)),
         };
         let contents = match std::fs::read(&path) {
             Ok(contents) => contents,
             Err(error) if missing(&error) => Vec::new(),
-            Err(error) => return Err(failed(error, &path)),
+            Err(error) => return Err(failed(error)),
         };
         Ok(Self {
             name,
@@ -47,17 +47,25 @@ impl RootFile {
         filesystem
             .save(&self.path, contents, self.version.as_ref(), false)
             .map(drop)
-            .map_err(|error| {
-                Error::new(ErrorKind::Backend(error.to_string()))
-                    .with_source(error)
-                    .with_context("save", Some(&self.path))
-            })
+            .map_err(|error| failed(self.name, "saved", error, &self.path))
     }
 
     fn refused(&self, reason: &str) -> Error {
-        let message = format!("{} {reason}; edit it manually", self.name);
-        Error::new(ErrorKind::Backend(message)).with_context("read", Some(&self.path))
+        let path = self.path.display();
+        let message = format!("{} {reason}; edit it manually\n{path}", self.name);
+        Error::new(ErrorKind::Backend(message))
     }
+}
+
+/// The path comes last: a notification shows only the start of the text.
+fn failed(name: &str, done: &str, error: std::io::Error, path: &Path) -> Error {
+    let path = path.display().to_string();
+    let mut message = format!("{name} could not be {done}: {error}");
+    if !message.contains(&path) {
+        message.push('\n');
+        message.push_str(&path);
+    }
+    Error::new(ErrorKind::Backend(message)).with_source(error)
 }
 
 fn updated(name: &str, stdout: String) -> CommandOutput {
@@ -199,11 +207,7 @@ fn save_templates(
             if told.is_empty() {
                 return Err(error);
             }
-            let message = format!(
-                "{}. {} was not changed: {error}",
-                told.join(". "),
-                merged.file.name
-            );
+            let message = format!("{}. {error}", told.join(". "));
             return Err(Error::new(ErrorKind::Backend(message)));
         }
         told.extend(merged.describe());

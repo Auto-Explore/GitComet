@@ -40,7 +40,7 @@ impl Fixture {
         cx.update(|_, app| {
             fixture
                 .view
-                .update(app, |view, _| view.offer_templates_when_open(&workdir));
+                .update(app, |view, cx| view.offer_templates_when_open(&workdir, cx));
         });
         (fixture, cx)
     }
@@ -160,7 +160,7 @@ fn a_repository_that_did_not_open_is_not_offered_templates_later(cx: &mut gpui::
         cx.update(|_, app| {
             fixture
                 .view
-                .update(app, |view, _| view.offer_templates_when_open(&workdir));
+                .update(app, |view, cx| view.offer_templates_when_open(&workdir, cx));
         });
         fixture.push(case(&fixture), cx);
         fixture.push(
@@ -169,4 +169,33 @@ fn a_repository_that_did_not_open_is_not_offered_templates_later(cx: &mut gpui::
         );
         assert_eq!(fixture.offers(cx), 0);
     }
+}
+
+#[gpui::test]
+fn a_repository_an_extension_kept_closed_is_not_offered_templates_later(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_extension_example::review;
+    let registry =
+        gitcomet_extension_api::Registry::build(vec![Box::new(review::ReviewExtension)]).unwrap();
+    cx.update(|app| crate::view::extension_host::install(registry, app));
+    let (fixture, cx) = Fixture::open(cx, "target/\n");
+    let workdir = fixture.workdir();
+    std::fs::create_dir(&workdir).unwrap();
+    let marker = workdir.join(review::DENY_MARKER);
+    std::fs::write(&marker, "").unwrap();
+    let offer = |cx: &mut gpui::VisualTestContext| {
+        fixture.push(Arc::new(AppState::test_default()), cx);
+        cx.update(|_, app| {
+            fixture
+                .view
+                .update(app, |view, cx| view.offer_templates_when_open(&workdir, cx));
+        });
+        let opened = app_state_with_repo(fixture.repo(Loadable::Ready(())), NEW);
+        fixture.push(opened, cx);
+        fixture.offers(cx)
+    };
+    assert_eq!(offer(cx), 0);
+    std::fs::remove_file(&marker).unwrap();
+    assert_eq!(offer(cx), 1);
 }

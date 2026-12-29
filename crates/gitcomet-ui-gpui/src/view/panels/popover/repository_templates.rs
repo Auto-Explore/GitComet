@@ -15,7 +15,7 @@ use gitcomet_core::repository_templates::{
 use gitcomet_ui_kit::focus_order;
 use gpui::{
     AnyElement, Entity, FocusHandle, FontWeight, KeyDownEvent, ListAlignment, ListSizingBehavior,
-    ListState, Subscription, Task, prelude::*,
+    ListState, Rems, Subscription, Task, prelude::*, rems,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,6 +32,8 @@ pub(super) struct RepositoryTemplates {
     /// The row the arrow keys are on, always one that can be checked.
     cursor: Option<usize>,
     scroll: ListState,
+    /// How high the list was before the filter, which it keeps while filtered.
+    unfiltered_height: Option<Rems>,
     focus: FocusHandle,
     _subscriptions: [Subscription; 2],
 }
@@ -194,6 +196,7 @@ impl PopoverHost {
             cursor: None,
             // The first layout measures the rows within the overdraw.
             scroll: ListState::new(0, ListAlignment::Top, window.viewport_size().height),
+            unfiltered_height: None,
             focus: focus_order::field(cx),
             _subscriptions: [filtered, activated],
         }));
@@ -250,7 +253,14 @@ impl PopoverHost {
         let Some(templates) = self.repository_templates.as_mut() else {
             return;
         };
-        let changed = templates.rebuild_rows(filter.read(cx).text());
+        let query = filter.read(cx).text();
+        if query.trim().is_empty() {
+            templates.unfiltered_height = None;
+        } else if templates.unfiltered_height.is_none() {
+            let height = templates.scroll.viewport_bounds().size.height;
+            templates.unfiltered_height = Some(rems(height / window.rem_size()));
+        }
+        let changed = templates.rebuild_rows(query);
         let to_list = keys.arrow_down && templates.cursor.is_some();
         if to_list {
             window.focus(&templates.focus, cx);
@@ -449,9 +459,11 @@ fn template_list(
         components::Scrollbar::visible_gutter(&scroll, components::ScrollbarAxis::Vertical);
     div()
         .relative()
+        .mb_2()
         .flex()
         .flex_col()
         .min_h(px(0.0))
+        .when_some(templates.unfiltered_height, |list, height| list.h(height))
         .child(
             div()
                 .id("repository_templates_list")

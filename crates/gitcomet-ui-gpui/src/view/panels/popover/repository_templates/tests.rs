@@ -285,6 +285,56 @@ fn the_folder_can_be_opened_before_it_exists(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn the_buttons_stay_in_place_while_the_list_is_filtered(cx: &mut gpui::TestAppContext) {
+    let names = (10..18).map(|n| format!("Name {n}.gitignore"));
+    let names = names.collect::<Vec<_>>();
+    let templates = names.iter().map(|name| (name.as_str(), b"x\n".as_slice()));
+    let (fixture, cx) = Fixture::open(cx, &templates.collect::<Vec<_>>());
+    let button = |cx: &mut gpui::VisualTestContext| {
+        redraw(cx);
+        cx.debug_bounds("repository_templates_go").unwrap().origin.y
+    };
+    let before = button(cx);
+    cx.simulate_input("1");
+    cx.simulate_input("7");
+    cx.run_until_parked();
+    assert_eq!(fixture.rows(cx).len(), 2);
+    assert_eq!(button(cx), before);
+    cx.simulate_input("7");
+    cx.run_until_parked();
+    assert!(fixture.rows(cx).is_empty());
+    assert_eq!(button(cx), before);
+
+    // The kept height goes with the filter.
+    for name in &names[2..] {
+        std::fs::remove_file(fixture.dir.path().join("templates").join(name)).unwrap();
+    }
+    press(cx, "backspace backspace backspace");
+    fixture.return_to_window(cx);
+    assert_eq!(fixture.rows(cx).len(), 3);
+    assert!(button(cx) < before);
+}
+
+#[gpui::test]
+fn another_dialog_over_this_one_ends_it(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = Fixture::open(cx, &[("Rust.gitignore", b"target/\n")]);
+    let other = PopoverKind::RebaseOntoConfirm {
+        repo_id: REPO,
+        onto: "main".into(),
+    };
+    cx.update(|window, app| {
+        fixture.view.update(app, |view, cx| {
+            view.open_popover_centered(other.clone(), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    fixture.host(cx).read_with(cx, |host, _| {
+        assert!(host.is_kind_open(&other));
+        assert!(host.repository_templates.is_none());
+    });
+}
+
+#[gpui::test]
 fn the_dialog_closes_with_its_repository(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = Fixture::open(cx, &[("Rust.gitignore", b"target/\n")]);
     let other = RepoId(7523);

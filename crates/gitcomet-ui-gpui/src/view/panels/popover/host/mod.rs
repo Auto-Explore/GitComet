@@ -1953,6 +1953,7 @@ impl PopoverHost {
         self.publish_active_context_menu_invoker(cx);
 
         self.stash_prompt = None;
+        self.repository_templates = None;
         self.popover_anchor = Some(anchor);
         self.cancel_tag_push_previews();
         self.pending_tag_push = None;

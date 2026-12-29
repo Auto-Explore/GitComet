@@ -874,7 +874,7 @@ impl GitCometView {
                             format!("Initialized repository at {}", path.display()),
                             cx,
                         );
-                        this.offer_templates_when_open(&path);
+                        this.offer_templates_when_open(&path, cx);
                         this.open_repo_path(path, cx);
                     }
                     Err(message) => {

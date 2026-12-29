@@ -12,6 +12,10 @@ fn unity() -> Arc<Template> {
     template(TemplateFile::Gitattributes, "Unity", "* text=auto\n")
 }
 
+fn canonical(dir: &Path) -> PathBuf {
+    gitcomet_core::path_utils::canonicalize_or_original(dir.to_path_buf())
+}
+
 #[track_caller]
 fn read(dir: &Path, name: &str) -> String {
     std::fs::read_to_string(dir.join(name)).unwrap()
@@ -57,11 +61,41 @@ fn a_file_that_must_be_refused_leaves_the_other_alone() {
     std::fs::write(dir.join(".gitignore"), "*.log\n").unwrap();
     std::fs::write(dir.join(".gitattributes"), b"\xff\xfe*\0\n\0").unwrap();
     let error = add(dir, &[rust(), unity()]).unwrap_err().to_string();
-    assert!(
-        error.contains(".gitattributes is in an encoding Git cannot read"),
-        "{error}"
+    let path = canonical(dir).join(".gitattributes");
+    assert_eq!(
+        error,
+        format!(
+            ".gitattributes is in an encoding Git cannot read; edit it manually\n{}",
+            path.display()
+        )
     );
     assert_eq!(read(dir, ".gitignore"), "*.log\n");
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_named_before_its_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    std::fs::create_dir(dir.join(".gitignore")).unwrap();
+    let error = add(dir, &[rust()]).unwrap_err().to_string();
+    let path = canonical(dir).join(".gitignore");
+    assert!(
+        error.starts_with(".gitignore could not be read: ")
+            && error.ends_with(&format!("\n{}", path.display())),
+        "{error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_new_file_gets_the_mode_any_new_file_gets() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    add(dir, &[rust(), unity()]).unwrap();
+    std::fs::write(dir.join("sibling"), "").unwrap();
+    let mode = |name| std::fs::metadata(dir.join(name)).unwrap().permissions();
+    assert_eq!(mode(".gitignore"), mode("sibling"));
+    assert_eq!(mode(".gitattributes"), mode("sibling"));
 }
 
 #[cfg(unix)]
@@ -113,9 +147,13 @@ fn a_failure_after_the_first_file_says_what_was_written() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("Added Rust to .gitignore. .gitattributes was not changed: "),
+        error.starts_with(
+            "Added Rust to .gitignore. .gitattributes could not be saved: The original changed"
+        ),
         "{error}"
     );
+    let path = canonical(dir).join(".gitattributes").display().to_string();
+    assert_eq!(error.matches(&path).count(), 1, "{error}");
     assert_eq!(read(dir, ".gitignore"), "# Rust\ntarget/\n");
     assert_eq!(read(dir, ".gitattributes"), "*.sh eol=lf\n");
 }

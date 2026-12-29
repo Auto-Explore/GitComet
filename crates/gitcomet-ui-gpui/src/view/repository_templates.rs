@@ -1,10 +1,12 @@
 //! The user's templates for `.gitignore` and `.gitattributes`: where they are,
 //! and the offer to add one to a repository that was just initialized.
 
+use super::extension_host::entry_decision;
 use super::mod_helpers::ToastAction;
 use super::repo_open::{Awaited, AwaitedRepository};
 use super::{GitCometView, RepoId};
 use gitcomet_core::repository_templates::{ListedTemplate, list};
+use gitcomet_extension_api::{EntryOrigin, GateDecision};
 use gpui::App;
 use gpui::context::AppContextTask as _;
 use std::path::{Path, PathBuf};
@@ -21,10 +23,12 @@ pub(super) fn folder(cx: &App) -> Option<PathBuf> {
 
 impl GitCometView {
     /// Offers a template once the new repository at `workdir` is open.
-    pub(super) fn offer_templates_when_open(&mut self, workdir: &Path) {
+    pub(super) fn offer_templates_when_open(&mut self, workdir: &Path, cx: &App) {
         let workdir = super::normalize_bootstrap_repo_path(workdir.to_path_buf());
-        let repository = AwaitedRepository::new(workdir, &self.store);
-        self.after_opening.template_offer = Some(repository);
+        // A denied open never reports back, so nothing would end the wait.
+        let allowed = entry_decision(&workdir, EntryOrigin::Chooser, cx) == GateDecision::Allow;
+        self.after_opening.template_offer =
+            allowed.then(|| AwaitedRepository::new(workdir, &self.store));
     }
 
     pub(super) fn sync_template_offer(&mut self, switched: bool, cx: &mut gpui::Context<Self>) {
