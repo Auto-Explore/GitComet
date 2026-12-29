@@ -26,6 +26,19 @@ const LANGUAGE_BASELINES: &[(DiffSyntaxLanguage, &str, &[SyntaxTokenKind])] = {
             ],
         ),
         (
+            DiffSyntaxLanguage::Rattle,
+            "// c\nghost limit: { ℕ } = { 100 };\nfn main() { log(\"start\", 1); }\n",
+            &[
+                K::Comment,
+                K::String,
+                K::StringSpecial,
+                K::Number,
+                K::Keyword,
+                K::Function,
+                K::PunctuationBracket,
+            ],
+        ),
+        (
             DiffSyntaxLanguage::Python,
             "# c\ndef main():\n    x = \"s\"\n    n = 1\n    f(x)\n",
             &[

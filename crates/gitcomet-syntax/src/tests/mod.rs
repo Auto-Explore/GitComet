@@ -357,6 +357,7 @@ fn all_supported_languages() -> Vec<DiffSyntaxLanguage> {
         DiffSyntaxLanguage::Solidity,
         DiffSyntaxLanguage::Assembly,
         DiffSyntaxLanguage::Rust,
+        DiffSyntaxLanguage::Rattle,
         DiffSyntaxLanguage::Python,
         DiffSyntaxLanguage::JavaScript,
         DiffSyntaxLanguage::Jsdoc,

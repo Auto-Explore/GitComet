@@ -12,6 +12,19 @@ pub(crate) struct DocumentTokenCollectionContext<'a> {
     pub(crate) host: HostLayers<'a>,
 }
 
+/// An isolated contract clause needs the signature from the preceding line.
+/// Contextual words such as `spec` can also be ordinary identifiers.
+fn rattle_line_is_contract(text: &str) -> bool {
+    let text = text.trim_start();
+    let head = text.split([' ', '\t', '*', '{']).next().unwrap_or_default();
+    match head {
+        "requires" | "ensures" => true,
+        "for" => text[head.len()..].trim_start().starts_with('"'),
+        "always" | "canceled" | "panics_only_if" | "spec" | "total_if" => text.contains('{'),
+        _ => false,
+    }
+}
+
 /// What a PHP block opens with. PHP's grammar reads a line without it as
 /// template text, and a line inside a block has none of its own.
 const PHP_BLOCK_OPENING_LINE: &str = "<?php\n";
@@ -26,7 +39,9 @@ pub(crate) fn syntax_tokens_for_line_treesitter(
     text: &str,
     language: DiffSyntaxLanguage,
 ) -> Option<Vec<SyntaxToken>> {
-    let leading_lines = if language == DiffSyntaxLanguage::Php && php_line_continues_a_block(text) {
+    let leading_lines = if language == DiffSyntaxLanguage::Rattle && rattle_line_is_contract(text) {
+        "fn patch()\n"
+    } else if language == DiffSyntaxLanguage::Php && php_line_continues_a_block(text) {
         PHP_BLOCK_OPENING_LINE
     } else {
         ""

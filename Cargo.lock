@@ -2829,6 +2829,7 @@ dependencies = [
  "tree-sitter-qmljs",
  "tree-sitter-r",
  "tree-sitter-racket",
+ "tree-sitter-rattle",
  "tree-sitter-razor-modern",
  "tree-sitter-regex",
  "tree-sitter-ron",
@@ -9177,6 +9178,15 @@ name = "tree-sitter-racket"
 version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "066bd54f4513d35a21b44f733da74bb065bb6734e565db96b516a79dd7c29e5f"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-rattle"
+version = "0.1.0"
+source = "git+https://github.com/dabeeruhlaq12-cell/tree-sitter-rattle?rev=fce05a9d5fc49b41d30dd2e38c44c0fbcfe39d0b#fce05a9d5fc49b41d30dd2e38c44c0fbcfe39d0b"
 dependencies = [
  "cc",
  "tree-sitter-language",
