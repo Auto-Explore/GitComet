@@ -58,7 +58,8 @@ fn ask_system() -> Option<Modifiers> {
         control: keys.control,
         alt: keys.alt,
         shift: keys.shift,
-        ..Modifiers::default()
+        platform: keys.windows,
+        function: false,
     })
 }
 

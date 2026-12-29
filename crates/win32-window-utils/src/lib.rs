@@ -16,7 +16,7 @@ use windows_sys::Win32::System::Threading::{
     THREAD_QUERY_LIMITED_INFORMATION, TerminateProcess,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT,
+    GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnableMenuItem, GWL_STYLE, GetSystemMenu, GetWindowLongPtrW, HMENU, IsIconic, IsZoomed,
@@ -158,6 +158,7 @@ pub struct HeldKeys {
     pub control: bool,
     pub alt: bool,
     pub shift: bool,
+    pub windows: bool,
 }
 
 impl HeldKeys {
@@ -168,6 +169,7 @@ impl HeldKeys {
             control: is_down(VK_CONTROL),
             alt: is_down(VK_MENU),
             shift: is_down(VK_SHIFT),
+            windows: is_down(VK_LWIN) || is_down(VK_RWIN),
         }
     }
 }

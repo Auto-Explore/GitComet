@@ -64,7 +64,7 @@ impl Parts {
             add_strip(&mut widths, part.content_mask.bounds, part.bounds);
         }
         let interior = self.0.iter().find(|part| !is_strip(part));
-        let mut quad = interior.unwrap_or(&self.0[0]).clone();
+        let mut quad = *interior.unwrap_or(&self.0[0]);
         if interior.is_none() {
             quad.background = gpui::transparent_black().into();
         }

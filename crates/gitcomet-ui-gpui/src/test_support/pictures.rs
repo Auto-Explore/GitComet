@@ -31,7 +31,7 @@ pub(crate) fn save(cx: &mut TestAppContext, window: AnyWindowHandle, path: &Path
     let picture = cx.capture_screenshot(window).expect("a GPU renderer");
     let [width, height] = [picture.size().width, picture.size().height].map(|side| side.0 as u32);
     let mut pixels = picture.into_bytes();
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     image::RgbaImage::from_raw(width, height, pixels)
