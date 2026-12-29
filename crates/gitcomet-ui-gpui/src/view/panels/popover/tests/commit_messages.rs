@@ -88,6 +88,16 @@ fn menu(
 }
 
 fn copy(fixture: &Fixture, cx: &mut gpui::VisualTestContext, clicked: &CommitId, label: &str) {
+    start_copy(fixture, cx, clicked, label);
+    cx.run_until_parked();
+}
+
+fn start_copy(
+    fixture: &Fixture,
+    cx: &mut gpui::VisualTestContext,
+    clicked: &CommitId,
+    label: &str,
+) {
     let model = menu(fixture, cx, clicked);
     let labels = model.entry_labels();
     let entries: Vec<_> = labels
@@ -102,7 +112,6 @@ fn copy(fixture: &Fixture, cx: &mut gpui::VisualTestContext, clicked: &CommitId,
             host.context_menu_activate_action(action, window, cx);
         });
     });
-    cx.run_until_parked();
 }
 
 fn clipboard(cx: &mut gpui::VisualTestContext) -> Option<String> {
@@ -161,6 +170,28 @@ fn selected_commit_messages_copy_while_history_reloads(cx: &mut gpui::TestAppCon
     copy(&fixture, cx, &newer, "Copy 2 commit messages");
 
     assert_eq!(clipboard(cx).as_deref(), Some("Older\n\nNewer"));
+}
+
+#[gpui::test]
+fn changes_copied_in_another_window_win_over_an_unfinished_message_copy(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut other = cx.clone();
+    let (first, left) = Fixture::new(cx);
+    let (second, right) = Fixture::new(&mut other);
+    let [oldest, middle, newest] = &first.ids;
+    select(&first, left, 3, &[oldest, middle, newest]);
+
+    start_copy(&first, left, newest, "Copy 3 commit messages");
+    second.queue(right, 2, "Copy changes to clipboard");
+    right.run_until_parked();
+
+    assert_eq!(
+        clipboard(right).as_deref(),
+        Some("readme.txt\n@@ -2 +2 @@\n-old\n+new\n")
+    );
+    assert!(first.toasts(left).is_empty());
+    assert_eq!(second.toasts(right).len(), 1);
 }
 
 #[gpui::test]

@@ -83,7 +83,7 @@ impl Fixture {
         cx.run_until_parked();
     }
 
-    fn queue(&self, cx: &mut gpui::VisualTestContext, index: usize, label: &str) {
+    pub(super) fn queue(&self, cx: &mut gpui::VisualTestContext, index: usize, label: &str) {
         let model = self.menu(cx, index, false);
         let action = context_menu_action_for(model.submenu("Export"), label);
         cx.update(|window, app| {
