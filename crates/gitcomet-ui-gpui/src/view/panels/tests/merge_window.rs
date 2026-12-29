@@ -669,10 +669,11 @@ fn unsaved_work_in_a_file_that_waits_outlives_its_process(cx: &mut gpui::TestApp
     run.cx
         .update(|window, app| merge.update(app, |merge, cx| merge.redo(window, cx)));
     run.click("conflict_save_close");
-    let file = run.directory.path().join("a.txt");
-    run.wait("the save", |_, _| {
-        std::fs::read_to_string(&file).unwrap() == "ours\n"
+    run.wait("the save", |view, app| {
+        view.merge_files()
+            .is_some_and(|files| files.read(app).is_waiting())
     });
+    assert_eq!(run.on_disk("a.txt"), "ours\n");
     run.wait_for_answers(&[("b.txt", 0)]);
 }
 
