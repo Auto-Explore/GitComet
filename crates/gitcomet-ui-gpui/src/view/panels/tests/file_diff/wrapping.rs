@@ -1167,7 +1167,7 @@ index 1111111..2222222 100644
             .read(app)
             .diff_wrap_visible_cache_key
             .expect("expected default wrap cache key")
-            .inline_columns
+            .columns()
     });
 
     cx.update(|_window, app| {
@@ -1180,7 +1180,7 @@ index 1111111..2222222 100644
             .read(app)
             .diff_wrap_visible_cache_key
             .expect("expected zoomed wrap cache key")
-            .inline_columns
+            .columns()
     });
 
     assert!(
@@ -1202,7 +1202,7 @@ index 1111111..2222222 100644
             .read(app)
             .diff_wrap_visible_cache_key
             .expect("expected updated wrap cache after changing editor size")
-            .inline_columns
+            .columns()
     });
     assert!(
         larger_editor_columns < default_columns,
@@ -1270,7 +1270,7 @@ async fn diff_word_wrap_column_count_consistency_with_available_width(
         let cache_key = pane
             .diff_wrap_visible_cache_key
             .expect("wrap cache key must be populated after rendering with wrap on");
-        let inline_columns = cache_key.inline_columns;
+        let inline_columns = cache_key.columns();
         let char_width = rows::diff_canvas_text_wrap_char_width(
             window,
             editor_font_family,
@@ -1415,7 +1415,7 @@ async fn diff_word_wrap_segments_are_maximal_for_their_column_budget(
         let wrap_columns = pane
             .diff_wrap_visible_cache_key
             .expect("wrap cache key must be populated after rendering with wrap on")
-            .inline_columns;
+            .columns();
         assert!(
             wrap_columns > 8,
             "degenerate wrap budget ({wrap_columns} columns)"

@@ -144,10 +144,9 @@ fn whitespace_visible_styled_text_can_omit_synthetic_eol_marker() {
 
 #[test]
 fn diff_wrap_ranges_prefer_word_boundaries() {
-    let metrics = DiffWrapMetrics::monospace(4);
-
     let text = "alpha beta gamma";
-    let rows = diff_wrap_ranges_for_text(metrics, text, 9)
+    let rows = DiffTextWrapper::monospace(4, 9)
+        .ranges(text)
         .map(|range| text[range].to_string())
         .collect::<Vec<_>>();
 
@@ -156,13 +155,12 @@ fn diff_wrap_ranges_prefer_word_boundaries() {
 
 #[test]
 fn diff_wrap_ranges_keep_a_word_that_ends_on_the_column_boundary() {
-    let metrics = DiffWrapMetrics::monospace(4);
-
     // "alpha beta" is exactly 10 columns and the next character is a space,
     // so the row is not splitting a word: giving "beta" back to the next row
     // would wrap the line four columns short of the width it had.
     let text = "alpha beta gamma";
-    let rows = diff_wrap_ranges_for_text(metrics, text, 10)
+    let rows = DiffTextWrapper::monospace(4, 10)
+        .ranges(text)
         .map(|range| text[range].to_string())
         .collect::<Vec<_>>();
 
@@ -171,11 +169,11 @@ fn diff_wrap_ranges_keep_a_word_that_ends_on_the_column_boundary() {
 
 #[test]
 fn diff_wrap_ranges_tile_the_line_and_respect_the_column_budget() {
-    let metrics = DiffWrapMetrics::monospace(4);
-
     let text = "alpha beta gamma delta";
     for columns in 1..=text.len() + 4 {
-        let ranges = diff_wrap_ranges_for_text(metrics, text, columns).collect::<Vec<_>>();
+        let ranges = DiffTextWrapper::monospace(4, columns)
+            .ranges(text)
+            .collect::<Vec<_>>();
         let joined = ranges
             .iter()
             .cloned()
@@ -196,10 +194,9 @@ fn diff_wrap_ranges_tile_the_line_and_respect_the_column_budget() {
 
 #[test]
 fn diff_wrap_ranges_hard_break_long_words() {
-    let metrics = DiffWrapMetrics::monospace(4);
-
     let text = "abcdefghijkl";
-    let rows = diff_wrap_ranges_for_text(metrics, text, 5)
+    let rows = DiffTextWrapper::monospace(4, 5)
+        .ranges(text)
         .map(|range| text[range].to_string())
         .collect::<Vec<_>>();
 
@@ -208,24 +205,24 @@ fn diff_wrap_ranges_hard_break_long_words() {
 
 #[test]
 fn diff_wrap_ranges_count_tabs_to_their_tab_stop() {
-    let metrics = DiffWrapMetrics::monospace(4);
-
     // At column 3 the tab takes one column, so "aaa\t" fills a row of 4.
     let text = "aaa\tbbb";
-    let rows = diff_wrap_ranges_for_text(metrics, text, 4)
+    let rows = DiffTextWrapper::monospace(4, 4)
+        .ranges(text)
         .map(|range| text[range].to_string())
         .collect::<Vec<_>>();
     assert_eq!(rows, ["aaa\t", "bbb"]);
-    assert_eq!(diff_wrap_ranges_for_text(metrics, text, 4).count(), 2);
+    assert_eq!(DiffTextWrapper::monospace(4, 4).ranges(text).count(), 2);
 
     // A tab at column 0 takes the whole row.
     let text = "\tbbb";
-    let rows = diff_wrap_ranges_for_text(metrics, text, 4)
+    let rows = DiffTextWrapper::monospace(4, 4)
+        .ranges(text)
         .map(|range| text[range].to_string())
         .collect::<Vec<_>>();
     assert_eq!(rows, ["\t", "bbb"]);
     assert_eq!(
-        diff_wrap_ranges_for_text(metrics, text, 4).nth(1),
+        DiffTextWrapper::monospace(4, 4).ranges(text).nth(1),
         Some(1..4)
     );
 }
@@ -233,7 +230,8 @@ fn diff_wrap_ranges_count_tabs_to_their_tab_stop() {
 #[test]
 fn diff_wrap_ranges_keep_utf8_text_and_hard_breaks() {
     let text = "alpha beta γamma\nnext\trow";
-    let rows = diff_wrap_ranges_for_text(DiffWrapMetrics::monospace(4), text, 9)
+    let rows = DiffTextWrapper::monospace(4, 9)
+        .ranges(text)
         .map(|range| &text[range])
         .collect::<Vec<_>>();
     assert_eq!(rows, ["alpha ", "beta ", "γamma\n", "next\t", "row"]);
@@ -241,7 +239,6 @@ fn diff_wrap_ranges_keep_utf8_text_and_hard_breaks() {
 
 #[test]
 fn diff_wrap_ranges_keep_wide_and_combining_graphemes_whole() {
-    let metrics = DiffWrapMetrics::monospace(4);
     for (text, columns, expected) in [
         ("- 更新日志", 6, vec!["- 更新", "日志"]),
         ("ab中cd", 3, vec!["ab", "中", "cd"]),
@@ -249,7 +246,8 @@ fn diff_wrap_ranges_keep_wide_and_combining_graphemes_whole() {
         ("e\u{301}日👩‍💻", 3, vec!["e\u{301}日", "👩‍💻"]),
         ("日\tb", 5, vec!["日\t", "b"]),
     ] {
-        let rows = diff_wrap_ranges_for_text(metrics, text, columns)
+        let rows = DiffTextWrapper::monospace(4, columns)
+            .ranges(text)
             .map(|range| &text[range])
             .collect::<Vec<_>>();
         assert_eq!(rows, expected, "{text:?} at {columns} columns");

@@ -6,12 +6,13 @@ use rustc_hash::FxHasher;
 use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
-use unicode_segmentation::UnicodeSegmentation as _;
-use unicode_width::UnicodeWidthStr as _;
 
 mod build;
 mod display;
 mod prepared;
+mod wrap;
+
+pub(in crate::view) use wrap::DiffTextWrapper;
 
 pub(in crate::view) use display::{
     DIFF_TEXT_DERIVED_CACHE_MAX_ENTRIES, display_diff_text, display_plain_text,
@@ -272,72 +273,6 @@ pub(in crate::view) fn slice_cached_diff_styled_text(
         highlights_hash,
         text_hash,
     }
-}
-
-pub(in crate::view) fn diff_wrap_ranges_for_text(
-    metrics: DiffWrapMetrics,
-    text: &str,
-    wrap_columns: usize,
-) -> impl Iterator<Item = Range<usize>> {
-    let ascii = text.is_ascii();
-    let column_width = f64::from(metrics.column);
-    let wide_width = f64::from(metrics.wide);
-    let budget = wrap_columns.max(1) as f64 * column_width;
-    let mut next_row = Some(0);
-    let mut line_column = 0;
-    std::iter::from_fn(move || {
-        let row_start = next_row?;
-        let mut end = row_start;
-        let mut used = 0.0;
-        let mut last_break = None;
-        let mut clusters = (!ascii).then(|| text[row_start..].graphemes(true));
-        while end < text.len() {
-            let cluster = match &mut clusters {
-                Some(clusters) => clusters.next()?,
-                None => &text[end..end + 1],
-            };
-            let ch = cluster.chars().next()?;
-            // Tab stops follow the source scalars used by tab expansion. Only
-            // the visual width follows the grapheme and its fallback font.
-            let (advance, cells) = if ch == '\t' {
-                let span = crate::view::tab_width::char_columns(metrics.tab_width, ch, line_column);
-                (span, span)
-            } else if cluster.len() == 1 {
-                (1, 1)
-            } else {
-                (cluster.chars().count(), cluster.width())
-            };
-            let wide = cells == 2 && ch != '\t';
-            let width = if wide {
-                wide_width
-            } else {
-                cells as f64 * column_width
-            };
-            if end > row_start && used + width > budget {
-                // Wide text can break between characters. A following space
-                // or line-end marker also leaves the preceding word intact.
-                if !wide
-                    && !ch.is_whitespace()
-                    && ch != VISIBLE_EOL
-                    && let Some(boundary) = last_break
-                {
-                    (end, line_column) = boundary;
-                }
-                break;
-            }
-            used += width;
-            end += cluster.len();
-            line_column += advance;
-            if cluster.ends_with('\n') {
-                break;
-            }
-            if wide || ch.is_whitespace() {
-                last_break = Some((end, line_column));
-            }
-        }
-        next_row = (end < text.len()).then_some(end);
-        Some(row_start..end)
-    })
 }
 
 fn clamp_to_char_boundary(text: &str, mut ix: usize) -> usize {

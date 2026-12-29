@@ -1342,12 +1342,11 @@ pub(in crate::view) use diff_text::has_pending_prepared_diff_syntax_chunk_builds
 // `DiffTextPairMatch::kind`.
 pub(in crate::view) use diff_text::{
     BackgroundPreparedDiffSyntaxDocument, DiffSearchMatchEmphasis, DiffSyntaxBudget,
-    DiffSyntaxEdit, DiffSyntaxLanguage, DiffSyntaxMode, LiveSyntaxDocument, LiveSyntaxSnapshot,
-    LiveSyntaxSyncOutcome, PREPARED_DIFF_SYNTAX_DOCUMENT_MAX_TEXT_BYTES,
+    DiffSyntaxEdit, DiffSyntaxLanguage, DiffSyntaxMode, DiffTextWrapper, LiveSyntaxDocument,
+    LiveSyntaxSnapshot, LiveSyntaxSyncOutcome, PREPARED_DIFF_SYNTAX_DOCUMENT_MAX_TEXT_BYTES,
     PrepareDiffSyntaxDocumentResult, PreparedDiffSyntaxDocument, PreparedDiffSyntaxLine,
     PreparedDiffSyntaxReparseSeed, SyntaxPair, default_diff_syntax_budget,
-    diff_syntax_language_for_path, diff_wrap_ranges_for_text,
-    drain_completed_prepared_diff_syntax_chunk_builds,
+    diff_syntax_language_for_path, drain_completed_prepared_diff_syntax_chunk_builds,
     drain_completed_prepared_diff_syntax_chunk_builds_for_document,
     has_pending_prepared_diff_syntax_chunk_builds, inject_background_prepared_diff_syntax_document,
     line_display_text, live_syntax_document_supported, live_syntax_reparse,

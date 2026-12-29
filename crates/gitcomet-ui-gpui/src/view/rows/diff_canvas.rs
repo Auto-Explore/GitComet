@@ -1191,59 +1191,54 @@ struct WorktreePreviewRowPrepaintState {
     blame: Option<BlameColumn>,
 }
 
-/// Advances used to project a diff into visual rows without shaping every
-/// offscreen line. The fallback font's full-width glyphs can occupy a
-/// fractional number of editor columns.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(in crate::view) struct DiffWrapMetrics {
     pub(in crate::view) tab_width: usize,
     pub(in crate::view) column: Pixels,
-    pub(in crate::view) wide: Pixels,
+    pub(in crate::view) font_size: Pixels,
+    font_hash: u64,
 }
 
-#[cfg(test)]
 impl DiffWrapMetrics {
+    pub(in crate::view) fn columns(self, width: Pixels) -> usize {
+        ((f32::from(width) / f32::from(self.column)).floor() as usize).max(1)
+    }
+
+    #[cfg(test)]
     pub(in crate::view) fn monospace(tab_width: usize) -> Self {
         Self {
             tab_width,
             column: px(1.0),
-            wide: px(2.0),
+            font_size: px(1.0),
+            font_hash: 0,
         }
     }
 }
 
-/// Measure the editor and fallback advances in `editor_font_family`.
-///
-/// The family must be passed in rather than taken from the ambient text style:
-/// wrap columns are computed while the diff pane builds its element tree, which
-/// is before the rows container pushes `.font_family(editor_font)` onto the
-/// window text style stack. `window.text_style()` still resolves to the
-/// proportional UI font at that point, and measuring the `W` sample there
-/// overestimates the column width by ~1.5x (IBM Plex Sans `W` is 0.891em vs
-/// Lilex 0.600em), so every line wrapped at about two thirds of the width it
-/// actually had.
 pub(in crate::view) fn diff_text_wrap_metrics(
     window: &mut Window,
     editor_font_family: impl Into<gpui::SharedString>,
     editor_font_size_px: u32,
     tab_width: usize,
-) -> DiffWrapMetrics {
+) -> (DiffWrapMetrics, gpui::TextRun) {
     let mut style = diff_text_style(window);
     style.font_family = editor_font_family.into();
     let font_size = crate::ui_scale::design_px_from_window(editor_font_size_px as f32, window);
-    let measure = |sample: &str| {
-        window
-            .text_system()
-            .layout_line(sample, font_size, &[style.to_run(sample.len())])
-            .width
-    };
-    let column = (measure(DIFF_TEXT_WRAP_WIDTH_SAMPLE) / DIFF_TEXT_WRAP_WIDTH_SAMPLE.len() as f32)
-        .max(px(1.0));
-    DiffWrapMetrics {
+    let sample = DIFF_TEXT_WRAP_WIDTH_SAMPLE;
+    let run = style.to_run(sample.len());
+    let width = window
+        .text_system()
+        .layout_line(sample, font_size, std::slice::from_ref(&run))
+        .width;
+    let mut hasher = FxHasher::default();
+    run.font.hash(&mut hasher);
+    let metrics = DiffWrapMetrics {
         tab_width,
-        column,
-        wide: measure("界").max(column),
-    }
+        column: (width / sample.len() as f32).max(px(1.0)),
+        font_size,
+        font_hash: hasher.finish(),
+    };
+    (metrics, run)
 }
 
 #[cfg(test)]
@@ -1252,7 +1247,9 @@ pub(in crate::view) fn diff_text_wrap_char_width(
     editor_font_family: impl Into<gpui::SharedString>,
     editor_font_size_px: u32,
 ) -> Pixels {
-    diff_text_wrap_metrics(window, editor_font_family, editor_font_size_px, 4).column
+    diff_text_wrap_metrics(window, editor_font_family, editor_font_size_px, 4)
+        .0
+        .column
 }
 
 fn px_2(window: &Window) -> Pixels {

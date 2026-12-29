@@ -440,16 +440,19 @@ pub(in crate::view) struct DiffWrapVisibleCacheKey {
     pub(in crate::view) projection_rev: u64,
     pub(in crate::view) diff_cache_rev: u64,
     pub(in crate::view) file_diff_cache_seq: u64,
-    pub(in crate::view) inline_columns: usize,
-    pub(in crate::view) split_columns: usize,
+    pub(in crate::view) text_width: Pixels,
     pub(in crate::view) metrics: rows::DiffWrapMetrics,
-    /// Columns a file preview row wraps at. The preview is a single column
-    /// with its own gutter, so neither of the diff's two widths describes it.
-    pub(in crate::view) preview_columns: usize,
     /// Bumped when the previewed file's content changes, so the rows are
     /// rebuilt for the new text rather than kept from the old.
     pub(in crate::view) preview_content_rev: u64,
     pub(in crate::view) reveal_whitespace_chars: bool,
+}
+
+#[cfg(test)]
+impl DiffWrapVisibleCacheKey {
+    pub(in crate::view) fn columns(self) -> usize {
+        self.metrics.columns(self.text_width)
+    }
 }
 
 impl DiffHorizontalScrollColumn {

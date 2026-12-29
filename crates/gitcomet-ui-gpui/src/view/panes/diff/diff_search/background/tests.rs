@@ -162,7 +162,7 @@ fn search_snapshot_shares_rows_and_resize_only_invalidates_changed_wrap_plans(
             pane.ensure_diff_wrap_visible_rows(window, cx);
             let wrapped_key = pane.diff_search_document_key();
             let mut plan = pane.diff_wrap_visible_cache_key.unwrap();
-            plan.inline_columns += 1;
+            plan.text_width += gpui::px(1.0);
             pane.diff_wrap_visible_cache_key = Some(plan);
             assert!(
                 wrapped_key != pane.diff_search_document_key(),

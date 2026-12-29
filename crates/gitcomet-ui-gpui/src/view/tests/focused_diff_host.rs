@@ -462,9 +462,14 @@ fn focused_diff_wraps_on_the_first_frame_after_resize(cx: &mut gpui::TestAppCont
             renderer.update(app, |pane, cx| {
                 assert!((px(width - 32.0)..=px(width)).contains(&pane.main_pane_content_width()));
                 let key = pane.diff_wrap_visible_cache_key.unwrap();
+                let (inline, split) = pane.diff_wrap_columns(window, cx);
                 assert_eq!(
-                    (key.inline_columns, key.split_columns),
-                    pane.diff_wrap_columns(window, cx),
+                    key.columns(),
+                    if key.diff_view == DiffViewMode::Inline {
+                        inline
+                    } else {
+                        split
+                    },
                     "the first frame at {width}px must use the new pane width"
                 );
             });
