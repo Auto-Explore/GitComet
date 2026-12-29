@@ -7,12 +7,12 @@ use std::io::IsTerminal as _;
 use std::time::Duration;
 
 /// How long a failed launch waits for the desktop to take its notification.
-const NOTIFICATION_TIMEOUT: Duration = Duration::from_secs(3);
+pub(super) const NOTIFICATION_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Shows `err` on the desktop, then returns so that the caller can end the
-/// launch. A Nix package without drivers ends it here instead: that is a matter
-/// of how the app was installed, and nobody can act on a crash report about it.
-pub(super) fn announce(err: &anyhow::Error, nix_without_drivers: bool) {
+/// Passes `err` to `notify`, then returns so that the caller can end the launch.
+/// A Nix package without drivers ends it here instead: that is a matter of how
+/// the app was installed, and nobody can act on a crash report about it.
+pub(super) fn announce(err: &anyhow::Error, nix_without_drivers: bool, notify: impl FnOnce(&str)) {
     if nix_without_drivers {
         notify(
             "No graphics driver could be loaded. Nix packages need nixGL, or Home Manager's \
@@ -40,9 +40,10 @@ fn nix_without_drivers_message(err: &anyhow::Error) -> String {
     )
 }
 
-/// An app started from a launcher has no terminal to show its error in.
-fn notify(body: &str) {
-    if cfg!(test) || std::io::stderr().is_terminal() {
+/// Shows `body` on the desktop: an app started from a launcher has no terminal
+/// to show its error in.
+pub(super) fn notify(body: &str) {
+    if std::io::stderr().is_terminal() {
         return;
     }
     let identity = identity::current();

@@ -1006,7 +1006,7 @@ pub(super) fn open_gitcomet_window(
         #[cfg(target_os = "linux")]
         if cx.windows().is_empty() {
             let nix_without_drivers = gitcomet_core::platform::nix::lacks_graphics_drivers();
-            super::startup_failure::announce(&err, nix_without_drivers);
+            startup_failure::announce(&err, nix_without_drivers, startup_failure::notify);
         }
         panic!("{}", window_open_failure_message(&err))
     });
