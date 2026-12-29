@@ -506,6 +506,41 @@ fn hidden_remote_branches_follow_their_fetch_refspecs() {
     assert!(gone(HiddenBranch::branch(None, "bots/a")).is_empty());
 }
 
+#[test]
+fn hiding_the_branch_of_a_single_branch_clone_hides_its_head_alias() {
+    let dir = tempfile::tempdir().unwrap();
+    let origin = dir.path().join("origin");
+    std::fs::create_dir(&origin).unwrap();
+    run_git(&origin, &["init", "-q", "-b", "main"]);
+    run_git(&origin, &["config", "user.name", "Committer"]);
+    run_git(&origin, &["config", "user.email", "committer@example.com"]);
+    commit_as(&origin, "base", "base.txt");
+    commit_as(&origin, "ahead", "ahead.txt");
+    run_git(
+        dir.path(),
+        &["clone", "-q", "--single-branch", "origin", "clone"],
+    );
+    let clone = dir.path().join("clone");
+    // Behind the remote, so only its branch reaches the newest commit.
+    run_git(&clone, &["reset", "-q", "--hard", "HEAD~1"]);
+    assert_eq!(
+        git_stdout(&clone, &["symbolic-ref", "refs/remotes/origin/HEAD"]),
+        "refs/remotes/origin/main"
+    );
+    assert_eq!(
+        git_stdout(&clone, &["config", "remote.origin.fetch"]),
+        "+refs/heads/main:refs/remotes/origin/main"
+    );
+
+    let opened = GixBackend.open(&clone).unwrap();
+    let repo = opened.as_ref();
+    assert_eq!(sorted(hiding(repo, &[])), ["ahead.txt", "base.txt"]);
+    let main = HiddenBranch::branch(Some("origin"), "main");
+    let walk = all_branches_without(&[main]);
+    assert_eq!(walked(repo, &walk, &Default::default()), ["base.txt"]);
+    assert_eq!(hiding(repo, &["origin"]), ["base.txt"]);
+}
+
 fn index_for(repo: &dyn GitRepository, walk: &HistoryWalk) -> HistoryIndexHandle {
     repo.build_history_index(
         walk,

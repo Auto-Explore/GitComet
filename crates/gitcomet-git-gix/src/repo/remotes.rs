@@ -2100,15 +2100,11 @@ pub(super) fn hidden_remote_tracking_refs(
     let tracking_refs = remote_tracking_ref_names(repo, refs, cancellation)?;
     let mut hidden = vec![false; tracking_refs.len()];
     let mut shown = vec![false; tracking_refs.len()];
-    let mut aliases = Vec::new();
     for owner in tracking_ref_owners(repo, &tracking_refs, cancellation)? {
         let branch = owner
             .source
             .strip_prefix(b"refs/heads/")
             .map(|branch| branch.to_str_lossy());
-        if branch.as_deref() == Some("HEAD") {
-            aliases.push(owner.tracking_ix);
-        }
         if hidden_remotes.iter().any(|name| **name == *owner.remote)
             || branch.is_some_and(|branch| {
                 hidden_branches
@@ -2127,8 +2123,12 @@ pub(super) fn hidden_remote_tracking_refs(
         .filter(|(ix, _)| hidden[*ix] && !shown[*ix])
         .map(|(_, (name, _))| name.clone())
         .collect();
-    for alias in aliases {
-        let name = &tracking_refs[alias].0;
+    // No refspec has to cover an alias: `git clone --single-branch` writes one
+    // that only fetches the branch it names.
+    for (name, _) in &tracking_refs {
+        if !name.as_bstr().ends_with(b"/HEAD") {
+            continue;
+        }
         let reference = refs
             .find(name.as_bstr())
             .map_err(|e| Error::new(ErrorKind::Backend(format!("gix ref: {e}"))).with_source(e))?;
