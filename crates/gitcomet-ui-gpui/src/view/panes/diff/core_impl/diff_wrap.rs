@@ -296,27 +296,24 @@ impl DiffRenderer {
             return None;
         }
         let row = self.diff_wrap_visible_rows.get(visible_ix)?;
-        let is_split_source = row.wrap_ix > 0
-            || self
-                .diff_wrap_visible_rows
-                .get(visible_ix.saturating_add(1))
-                .is_some_and(|next| next.source_visible_ix == row.source_visible_ix);
-        if !is_split_source {
+        let next = self
+            .diff_wrap_visible_rows
+            .get(visible_ix + 1)
+            .filter(|next| next.source_visible_ix == row.source_visible_ix);
+        if row.wrap_ix == 0 && next.is_none() {
             return None;
         }
-        let key = self.diff_wrap_visible_cache_key?;
-        let columns = if self.is_file_preview_active() {
-            // The preview is one column whatever the diff view is set to.
-            key.preview_columns
-        } else {
-            match self.diff_view {
-                DiffViewMode::Inline => key.inline_columns,
-                DiffViewMode::Split => key.split_columns,
-            }
-        };
+        let last = |end, next_end| (row.wrap_ix == 0 || end != 0) && next_end == 0;
         Some(rows::DiffTextWrapSlice {
             wrap_ix: row.wrap_ix,
-            wrap_columns: columns,
+            primary_is_last: last(
+                row.primary_range.end,
+                next.map_or(0, |row| row.primary_range.end),
+            ),
+            secondary_is_last: last(
+                row.secondary_range.end,
+                next.map_or(0, |row| row.secondary_range.end),
+            ),
             primary_range: row.primary_range,
             secondary_range: row.secondary_range,
         })
