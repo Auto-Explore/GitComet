@@ -117,8 +117,9 @@ pub(in crate::view) enum MergeFilesEvent {
     Shown,
     /// The file on screen is done.
     Finished,
-    /// Nobody waits for the file on screen any more.
-    Abandoned,
+    /// Nobody waits for this file any more. It can have unsaved work, on screen
+    /// or while it waits.
+    Abandoned(MergeFileId),
     /// No other file came in time.
     NothingCame,
 }
@@ -411,21 +412,28 @@ impl MergeFiles {
         };
         let file = &mut self.files[index];
         file.callers.retain(|caller| caller.id != id);
-        if !file.callers.is_empty() {
+        if file.callers.is_empty() {
+            cx.emit(MergeFilesEvent::Abandoned(file.id));
+            self.abandoned |= self.open == Some(index);
+            cx.notify();
+        }
+    }
+
+    /// The file with this `id`, if it is not done and nobody waits for it.
+    pub(in crate::view) fn abandoned_file(&self, id: MergeFileId) -> Option<&MergeFile> {
+        let mut files = self.files.iter();
+        files.find(|file| file.id == id && file.is_pending() && file.callers.is_empty())
+    }
+
+    /// Take a file off the list that nobody waits for, unless it is on screen.
+    pub(in crate::view) fn forget(&mut self, id: MergeFileId, cx: &mut Context<Self>) {
+        let on_screen = self.open_id();
+        if on_screen == Some(id) || self.abandoned_file(id).is_none() {
             return;
         }
-        if file.state == MergeFileState::Open {
-            self.abandoned = true;
-            cx.emit(MergeFilesEvent::Abandoned);
-        } else if file.state == MergeFileState::Waiting {
-            // Nobody needs it any more.
-            self.files.remove(index);
-            if let Some(open) = &mut self.open
-                && *open > index
-            {
-                *open -= 1;
-            }
-        }
+        self.files.retain(|file| file.id != id);
+        let mut files = self.files.iter();
+        self.open = files.position(|file| Some(file.id) == on_screen);
         cx.notify();
     }
 
@@ -717,12 +725,13 @@ mod tests {
         assert_eq!(answers.all(), [("open", 2), ("waiting", 1)]);
     }
 
+    /// Its unsaved work is something that only the window knows of.
     #[gpui::test]
-    fn a_file_nobody_waits_for_leaves_the_list(cx: &mut TestAppContext) {
+    fn a_file_nobody_waits_for_can_leave_the_list(cx: &mut TestAppContext) {
         let answers = Answers::default();
         let (stay_open, gone_open) = caller_presence();
         let (stay_waiting, gone_waiting) = caller_presence();
-        let files = cx.new(|cx| MergeFiles::new(config("b.txt"), cx));
+        let files = cx.new(|cx| MergeFiles::new(config("a.txt"), cx));
         let events = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&events);
         let _events = cx.update(|cx| {
@@ -730,27 +739,42 @@ mod tests {
                 seen.lock().unwrap().push(*event);
             })
         });
-        files.update(cx, |files, cx| {
+        let [waiting, open, asked_for] = files.update(cx, |files, cx| {
             files.add(answers.leaving("a", "a.txt", Some(gone_waiting)), cx);
             files.add(answers.leaving("b", "b.txt", Some(gone_open)), cx);
+            files.add(answers.request("c", "c.txt"), cx);
+            assert!(files.show(1, cx));
+            [0, 1, 2].map(|index: usize| files.files()[index].id)
         });
+        cx.run_until_parked();
+        events.lock().unwrap().clear();
+
         drop(stay_waiting);
         cx.run_until_parked();
-        files.read_with(cx, |files, _| {
-            assert_eq!(states(files), named(&[("b.txt", Open)]));
-            assert_eq!(files.open_index(), Some(0));
+        let left = MergeFilesEvent::Abandoned(waiting);
+        assert_eq!(events.lock().unwrap().as_slice(), [left]);
+        files.update(cx, |files, cx| {
+            let list = [("a.txt", Waiting), ("b.txt", Open), ("c.txt", Waiting)];
+            assert_eq!(states(files), named(&list));
+            assert!(files.may_get_more(None), "Git is there for the one below");
+            assert!(files.abandoned_file(asked_for).is_none());
+            files.forget(asked_for, cx);
+            files.forget(waiting, cx);
+            assert_eq!(states(files), named(&list[1..]));
+            assert_eq!(files.open_id(), Some(open));
         });
+
         drop(stay_open);
         cx.run_until_parked();
-        assert_eq!(
-            events.lock().unwrap().as_slice(),
-            [
-                MergeFilesEvent::Asked,
-                MergeFilesEvent::Asked,
-                MergeFilesEvent::Abandoned
-            ],
-            "the file on screen can still be saved"
-        );
+        let left = [left, MergeFilesEvent::Abandoned(open)];
+        assert_eq!(events.lock().unwrap().as_slice(), left);
+        files.update(cx, |files, cx| {
+            files.forget(open, cx);
+            assert_eq!(files.open_id(), Some(open), "it can still be saved");
+            // Another run asks for it.
+            files.add(answers.request("again", "b.txt"), cx);
+            assert!(files.abandoned_file(open).is_none());
+        });
         assert!(answers.all().is_empty(), "nobody is there to hear it");
     }
 

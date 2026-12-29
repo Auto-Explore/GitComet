@@ -140,6 +140,20 @@ impl DiffRenderer {
         }
     }
 
+    /// Whether a file of the merge window has unsaved work, on screen or in a
+    /// draft.
+    pub(in crate::view) fn has_unsaved_merge(&self, file: MergeFileId, cx: &gpui::App) -> bool {
+        let Some(files) = &self.merge_files else {
+            return false;
+        };
+        let files = files.read(cx);
+        self.unsaved_resolutions().any(|(repo_id, path)| {
+            let mut repos = self.repositories().iter();
+            let repo = repos.find(|repo| repo.id == repo_id);
+            repo.and_then(|repo| files.pending_at(&repo.spec.workdir, &path)) == Some(file)
+        })
+    }
+
     /// The merge window is done with a file whose merge is on screen. Its
     /// callers hear how it ended, and its unsaved work goes.
     pub(in crate::view) fn finish_merge_file(

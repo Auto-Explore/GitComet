@@ -162,6 +162,13 @@ impl<'a> MergeRun<'a> {
         });
     }
 
+    /// Wait until the open merge has all of its versions. Until then it only
+    /// knows what its file marks.
+    fn has_its_sides(&mut self) {
+        let renderer = crate::view::test_support::diff_renderer(self.cx, &self.view);
+        self.wait("the sides", |_, app| renderer.read(app).merge_has_base(app));
+    }
+
     /// Every file that the list has, with what it says about it. The ones that
     /// can be chosen have a star.
     fn list(&mut self) -> Vec<String> {
@@ -256,9 +263,9 @@ impl<'a> MergeRun<'a> {
 fn a_decision_made_before_the_sides_are_loaded_stays(cx: &mut gpui::TestAppContext) {
     let (mut run, _presence) = MergeRun::start(cx, &["a.txt"]);
     run.shows("a.txt");
+    run.has_its_sides();
     let renderer = crate::view::test_support::diff_renderer(run.cx, &run.view);
     let is_modified = |app: &gpui::App| renderer.read(app).conflict_resolved_output_is_modified();
-    run.wait("the sides", |_, app| renderer.read(app).merge_has_base(app));
     let loaded = run.store.snapshot();
     let show = |run: &mut MergeRun, state: Arc<AppState>| {
         let input = DiffPaneInput::selected(state);
@@ -605,6 +612,68 @@ fn unsaved_work_outlives_the_process_that_asked_for_it(cx: &mut gpui::TestAppCon
         run.answers.lock().unwrap().is_empty(),
         "nobody is there to hear it"
     );
+}
+
+/// Somebody stops a run and goes on with the file of another one. Only what is
+/// not saved yet keeps its place in the list, and it opens in its turn.
+#[gpui::test]
+fn unsaved_work_in_a_file_that_waits_outlives_its_process(cx: &mut gpui::TestAppContext) {
+    let (mut run, edited) = MergeRun::start(cx, &["a.txt", "b.txt", "c.txt"]);
+    run.shows("a.txt");
+    run.has_its_sides();
+    let _second = run.ask("b.txt");
+    let looked_at = run.ask("c.txt");
+    take_local(run.cx, &run.view);
+    run.click("merge_files");
+    run.click("context_menu_c_txt_waiting");
+    run.shows("c.txt");
+    run.click("merge_files");
+    run.click("context_menu_b_txt_waiting");
+    run.shows("b.txt");
+    assert_eq!(
+        run.list(),
+        [
+            "a.txt (opens next) *",
+            "b.txt (1 conflict left) *",
+            "c.txt (waiting) *"
+        ]
+    );
+
+    drop(looked_at);
+    run.cx.run_until_parked();
+    let messages = run.messages();
+    assert!(messages.is_empty(), "nothing is lost: {messages:?}");
+    drop(edited);
+    run.cx.run_until_parked();
+    let messages = run.messages();
+    let is_about_the_edited = |text: &String| text.starts_with("Git stopped waiting for a.txt");
+    assert!(messages.iter().any(is_about_the_edited), "{messages:?}");
+    // The last one is there because Git can still ask for it.
+    assert_eq!(
+        run.list(),
+        [
+            "a.txt (opens next) *",
+            "b.txt (1 conflict left) *",
+            "c.txt (waiting)"
+        ]
+    );
+
+    run.save();
+    run.wait_for_answers(&[("b.txt", 0)]);
+    run.shows("a.txt");
+    assert_eq!(merge_result(run.cx, &run.view), "ours\n");
+    let merge = merge_view(run.cx, &run.view);
+    run.cx
+        .update(|window, app| merge.update(app, |merge, cx| merge.undo(window, cx)));
+    assert_eq!(merge_result(run.cx, &run.view), "base\n");
+    run.cx
+        .update(|window, app| merge.update(app, |merge, cx| merge.redo(window, cx)));
+    run.click("conflict_save_close");
+    let file = run.directory.path().join("a.txt");
+    run.wait("the save", |_, _| {
+        std::fs::read_to_string(&file).unwrap() == "ours\n"
+    });
+    run.wait_for_answers(&[("b.txt", 0)]);
 }
 
 /// Git was stopped and started again while the window had unsaved work.

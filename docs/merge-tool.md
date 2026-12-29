@@ -87,7 +87,7 @@ Git leaves some files without a merge: those with NUL bytes, such as UTF-16, and
 
 Git starts a merge tool once for every file and waits for its answer. GitComet opens all of them in one window with a list of the files. After a file is saved, the window waits up to five seconds for Git to ask for the next one, and closes when none comes. Closing a file without saving tells Git that it is not resolved. Git then puts the file back as it was and asks whether to go on. A client that starts several files at once finds them all in the list, where they can be resolved in any order.
 
-If Git stops waiting, for example after `Ctrl-C` in its terminal, unsaved work stays open and can still be saved.
+If Git stops waiting, for example after `Ctrl-C` in its terminal, unsaved work stays open and can still be saved. In a file that is not on screen, it keeps its place in the list.
 
 ## Other version control systems
 

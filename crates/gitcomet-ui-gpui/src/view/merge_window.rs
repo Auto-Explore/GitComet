@@ -2,7 +2,7 @@
 //! after it.
 
 use super::icons::svg_spinner;
-use super::merge_files::{MergeFiles, MergeFilesEvent};
+use super::merge_files::{MergeFileId, MergeFiles, MergeFilesEvent};
 use super::{
     FocusedMergetoolBootstrapAction, GitCometView, components, focused_mergetool_bootstrap_action,
 };
@@ -50,7 +50,7 @@ impl GitCometView {
                 self.focus_open_merge(window, cx);
             }
             MergeFilesEvent::Finished => self.show_next_merge(files, window, cx),
-            MergeFilesEvent::Abandoned => self.leave_abandoned_merge(files, cx),
+            MergeFilesEvent::Abandoned(file) => self.leave_abandoned_merge(files, *file, cx),
             MergeFilesEvent::NothingCame => cx.quit(),
         }
         cx.notify();
@@ -130,32 +130,41 @@ impl GitCometView {
         }
     }
 
-    /// The process that asked for the file on screen is gone, most likely with
-    /// Git. A merge with unsaved work stays, because it can still be saved.
-    fn leave_abandoned_merge(&mut self, files: &Entity<MergeFiles>, cx: &mut gpui::Context<Self>) {
+    /// The process that asked for `file` is gone, most likely with Git. A merge
+    /// with unsaved work stays, because it can still be saved. One that is not
+    /// on screen opens in its turn.
+    fn leave_abandoned_merge(
+        &mut self,
+        files: &Entity<MergeFiles>,
+        file: MergeFileId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let list = files.read(cx);
+        let Some(abandoned) = list.abandoned_file(file) else {
+            // Somebody asked for it again.
+            return;
+        };
+        let is_open = list.open_id() == Some(file);
         let renderer = self.diff_renderer.clone();
         let pane = renderer.read(cx);
-        if pane.conflict_save_pending() {
+        if is_open && pane.conflict_save_pending() {
             // The save ends this file too.
             return;
         }
-        if !pane.conflict_resolved_output_is_modified() {
-            if files.read(cx).next_waiting().is_none() {
+        if !pane.has_unsaved_merge(file, cx) {
+            if !is_open {
+                files.update(cx, |files, cx| files.forget(file, cx));
+            } else if list.next_waiting().is_none() {
                 cx.quit();
-                return;
+            } else {
+                renderer.update(cx, |pane, cx| {
+                    pane.finish_merge_file(Some(file), MergeOutcome::Cancelled, cx);
+                });
             }
-            let file = files.read(cx).open_id();
-            renderer.update(cx, |pane, cx| {
-                pane.finish_merge_file(file, MergeOutcome::Cancelled, cx);
-            });
             return;
         }
-        let files = files.read(cx);
-        let name = files
-            .open_file()
-            .map(|file| file.path().display().to_string())
-            .unwrap_or_default();
-        let caller = if files.are_loose() {
+        let name = abandoned.path().display();
+        let caller = if list.are_loose() {
             "The other program"
         } else {
             "Git"
