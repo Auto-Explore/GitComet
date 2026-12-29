@@ -1465,9 +1465,14 @@ fn restore_paths_summary(
     if unchanged {
         return target.unchanged_notice();
     }
-    match target.paths.as_slice() {
-        [path] => format!("Restored {} to {revision}", path.display()),
-        paths => format!("Restored {} items to {revision}", paths.len()),
+    let files = match target.paths.as_slice() {
+        [path] => path.display().to_string(),
+        paths => format!("{} files", paths.len()),
+    };
+    if target.only_deletes() {
+        format!("Deleted {files}")
+    } else {
+        format!("Restored {files} to {revision}")
     }
 }
 

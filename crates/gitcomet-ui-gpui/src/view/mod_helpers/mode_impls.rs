@@ -334,6 +334,8 @@ pub(crate) enum PopoverKind {
     RestorePathsConfirm {
         repo_id: RepoId,
         target: gitcomet_core::domain::RestorePathsTarget,
+        /// The one chosen file, when it has another name than in the commit.
+        renamed_to: Option<std::path::PathBuf>,
     },
     MergeCommitConfirm {
         repo_id: RepoId,

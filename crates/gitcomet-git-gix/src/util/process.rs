@@ -54,12 +54,23 @@ pub(crate) fn credentials_without_prompts(cmd: &mut Command) {
 /// Appends `--` and a user's file paths. Paths after `--` are still
 /// pathspecs, so without literal pathspecs `[a].txt` also matches `a.txt`
 /// and `*` matches everything: every git pathspec built from a user's file
-/// goes through here or [`push_literal_pathspec_file`].
+/// goes through here, [`push_literal_paths_in_any_case`] or
+/// [`push_literal_pathspec_file`].
 pub(crate) fn push_literal_paths<P: AsRef<std::ffi::OsStr>>(
     cmd: &mut Command,
     paths: impl IntoIterator<Item = P>,
 ) {
     cmd.env("GIT_LITERAL_PATHSPECS", "1").arg("--").args(paths);
+}
+
+/// [`push_literal_paths`], for tracked files under any upper- and lowercase
+/// spelling. `ls-tree` knows no such pathspec.
+pub(crate) fn push_literal_paths_in_any_case(cmd: &mut Command, paths: &[PathBuf]) {
+    cmd.arg("--").args(paths.iter().map(|path| {
+        let mut pathspec = std::ffi::OsString::from(":(icase,literal)");
+        pathspec.push(path);
+        pathspec
+    }));
 }
 
 /// A path for `git submodule`, a shell script on Git for Windows. Git starts

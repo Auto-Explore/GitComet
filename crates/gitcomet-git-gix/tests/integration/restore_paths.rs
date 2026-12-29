@@ -293,6 +293,125 @@ fn edits_hidden_by_index_flags_need_agreement() {
         );
         assert_eq!(f.read("changed.txt"), "mine\n", "{flag}");
         assert_eq!(f.read("same.txt"), "mine\n", "{flag}");
+
+        for paths in [&["same.txt"][..], &["changed.txt"]] {
+            f.restore(&old, paths).expect("restore one file");
+        }
+        assert_eq!(f.read("changed.txt"), "old\n", "{flag}");
+        assert_eq!(f.read("same.txt"), "same\n", "{flag}");
+    }
+}
+
+#[test]
+fn a_folder_restores_files_with_index_flags() {
+    for flag in ["--assume-unchanged", "--skip-worktree"] {
+        let f = Fixture::new();
+        f.write("dir/changed.txt", "old\n");
+        f.write("dir/same.txt", "same\n");
+        let old = f.commit();
+        f.write("dir/changed.txt", "new\n");
+        f.write("dir/added.txt", "new\n");
+        f.commit();
+        let files = ["dir/changed.txt", "dir/same.txt", "dir/added.txt"];
+        run_git(
+            &f.repo,
+            &["update-index", flag, files[0], files[1], files[2]],
+        );
+        f.write("dir/same.txt", "mine\n");
+
+        f.restore(&old, &["dir"]).expect("restore");
+
+        assert_eq!(f.read("dir/changed.txt"), "old\n", "{flag}");
+        assert_eq!(f.read("dir/same.txt"), "same\n", "{flag}");
+        assert!(!f.exists("dir/added.txt"), "{flag}");
+    }
+}
+
+#[test]
+fn files_a_sparse_checkout_left_out_do_not_stop_the_others() {
+    let f = Fixture::new();
+    f.write("in/a.txt", "old\n");
+    f.write("out/same.txt", "same\n");
+    let old = f.commit();
+    f.write("in/a.txt", "new\n");
+    f.write("out/added.txt", "new\n");
+    f.commit();
+    run_git(&f.repo, &["sparse-checkout", "set", "in"]);
+    assert!(!f.exists("out/same.txt"));
+
+    f.restore(&old, &["in/a.txt", "out/same.txt"])
+        .expect("restore");
+    assert_eq!(f.read("in/a.txt"), "old\n");
+    assert!(!f.exists("out/same.txt"));
+    assert_eq!(
+        f.losses(&old, &["out"]).unwrap(),
+        None,
+        "the files left out match, and the added one is not here to delete"
+    );
+}
+
+/// On a disk that ignores case, `Foo.txt` and `foo.txt` are one file. Runs
+/// only where the temporary folder is on one.
+#[test]
+fn a_file_whose_name_changed_case_is_kept() {
+    let f = Fixture::new();
+    f.write("dir/Foo.txt", "old\n");
+    if !f.exists("dir/foo.txt") {
+        return;
+    }
+    let old = f.commit();
+    run_git(&f.repo, &["mv", "dir/Foo.txt", "dir/foo.txt"]);
+    f.write("dir/foo.txt", "new\n");
+    let new = f.commit();
+
+    for path in ["dir", "dir/Foo.txt"] {
+        assert_eq!(
+            f.losses(&old, &[path]).unwrap(),
+            Some(RestorePathsLosses::default()),
+            "{path}"
+        );
+        f.restore(&old, &[path]).expect("restore");
+        assert_eq!(f.read("dir/Foo.txt"), "old\n", "{path}");
+
+        f.write("dir/foo.txt", "mine\n");
+        f.assert_overwrites(&old, &[path], &["dir/foo.txt"]);
+        run_git(&f.repo, &["reset", "--hard", &new]);
+    }
+}
+
+/// Git can track one folder of such a disk under two spellings. Restoring one
+/// of them leaves the files under the other alone.
+#[test]
+fn a_folder_tracked_under_two_spellings_restores_only_the_named_one() {
+    let f = Fixture::new();
+    append_config(&f.repo, &[("core.ignorecase", "true")]);
+    let track = |name: &str, content: &str| {
+        f.write(name, content);
+        let blob = git_stdout(&f.repo, &["hash-object", "-w", name]);
+        let entry = format!("100644,{blob},{name}");
+        run_git(&f.repo, &["update-index", "--add", "--cacheinfo", &entry]);
+    };
+    let commit = || {
+        run_git(&f.repo, &["commit", "-m", "change"]);
+        git_stdout(&f.repo, &["rev-parse", "HEAD"])
+    };
+    track("Src/a.txt", "kept\n");
+    track("src/b.txt", "old\n");
+    let old = commit();
+    track("src/b.txt", "new\n");
+    commit();
+
+    for kept in ["kept\n", "edited\n"] {
+        f.write("Src/a.txt", kept);
+        f.write("src/b.txt", "new\n");
+        assert_eq!(
+            f.losses(&old, &["src"]).unwrap(),
+            Some(RestorePathsLosses::default()),
+            "{kept}"
+        );
+        f.restore(&old, &["src"]).expect("restore");
+        assert_eq!(f.read("src/b.txt"), "old\n");
+        assert_eq!(f.read("Src/a.txt"), kept);
     }
 }
 
@@ -429,6 +548,28 @@ fn line_ending_conversion_applies() {
     f.restore(&old, &["a.txt"]).expect("restore");
 
     assert_eq!(f.read("a.txt"), "old\r\n");
+}
+
+#[test]
+fn an_lfs_file_gets_its_content_from_local_objects() {
+    if !crate::large_files::git_lfs_available() {
+        return;
+    }
+    let f = Fixture::new();
+    crate::large_files::configure_lfs_filters(&f.repo);
+    f.write(
+        ".gitattributes",
+        "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+    );
+    f.write("a.bin", "old content\n");
+    let old = f.commit();
+    f.write("a.bin", "new content\n");
+    f.commit();
+
+    f.restore(&old, &["a.bin"]).expect("restore");
+
+    assert_eq!(f.read("a.bin"), "old content\n");
+    assert_eq!(f.status(), " M a.bin\n");
 }
 
 #[cfg(unix)]

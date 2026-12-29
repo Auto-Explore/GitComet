@@ -22,7 +22,7 @@ mod bare;
 const ANNEX_KEY: &str =
     "SHA256E-s5--2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824.bin";
 
-fn git_lfs_available() -> bool {
+pub(crate) fn git_lfs_available() -> bool {
     let available = git_command()
         .args(["lfs", "version"])
         .output()
@@ -998,7 +998,7 @@ fn lfs_textconv_recipe_keeps_the_large_file_view() {
     );
 }
 
-fn configure_lfs_filters(repo: &Path) {
+pub(crate) fn configure_lfs_filters(repo: &Path) {
     for (key, value) in [
         ("filter.lfs.process", "git-lfs filter-process"),
         ("filter.lfs.clean", "git-lfs clean -- %f"),

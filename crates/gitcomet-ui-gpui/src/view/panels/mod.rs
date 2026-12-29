@@ -469,6 +469,8 @@ pub(in crate::view) enum ContextMenuAction {
         repo_id: RepoId,
         commit_id: CommitId,
         paths: Vec<std::path::PathBuf>,
+        /// `paths` are today's names, which the commit may not use.
+        follow_renames: bool,
     },
     /// Opens the squash confirmation prompt for the current multi-selection.
     SquashSelectedCommits {

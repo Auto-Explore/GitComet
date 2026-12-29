@@ -290,6 +290,15 @@ fn commit_folder_menu_applies_the_folders_shown_files(cx: &mut gpui::TestAppCont
         "the folder's files in drawn order"
     );
 
+    let (_, restore) = folder_menu_entries(cx, &view, &kind)
+        .into_iter()
+        .find(|(label, _)| label == "Restore to this commit (2)")
+        .expect("a restore entry with the file count");
+    let ContextMenuAction::RestorePaths { paths, .. } = restore else {
+        panic!("expected the restore action");
+    };
+    assert_eq!(paths, target.paths);
+
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, _cx| {

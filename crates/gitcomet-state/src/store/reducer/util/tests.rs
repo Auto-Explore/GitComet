@@ -1318,11 +1318,20 @@ fn summarize_command_success_covers_status_variants() {
         assert_eq!(summary, expected);
     }
 
-    for (paths, stdout, expected) in [
-        (&["src/a.rs"][..], "", "Restored src/a.rs to abcdef1"),
-        (&["a", "b"][..], "", "Restored 2 items to abcdef1"),
+    for (paths, removed, stdout, expected) in [
         (
             &["src/a.rs"][..],
+            &[][..],
+            "",
+            "Restored src/a.rs to abcdef1",
+        ),
+        (&["a", "b"], &["b"], "", "Restored 2 files to abcdef1"),
+        (&["src/a.rs"], &["src/a.rs"], "", "Deleted src/a.rs"),
+        (&["a", "b"], &["b", "a"], "", "Deleted 2 files"),
+        (&["dir"], &["dir/a"], "", "Restored dir to abcdef1"),
+        (
+            &["src/a.rs"],
+            &[],
             gitcomet_core::services::RESTORE_PATHS_UNCHANGED_SENTINEL,
             "src/a.rs already matches abcdef1.",
         ),
@@ -1331,7 +1340,10 @@ fn summarize_command_success_covers_status_variants() {
             target: gitcomet_core::domain::RestorePathsTarget {
                 commit_id: CommitId("abcdef1234567890".into()),
                 paths: paths.iter().map(PathBuf::from).collect(),
-                agreed: Default::default(),
+                agreed: gitcomet_core::domain::RestorePathsLosses {
+                    removed: removed.iter().map(PathBuf::from).collect(),
+                    overwritten: Vec::new(),
+                },
             },
         };
         let (_, summary) = summarize_command(

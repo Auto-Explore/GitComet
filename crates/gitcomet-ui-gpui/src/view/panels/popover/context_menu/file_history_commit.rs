@@ -109,12 +109,14 @@ pub(in super::super) fn model(
     );
     items.push(ContextMenuItem::Separator);
     if !is_submodule {
-        super::commit_file::push_commit_change_entries(
-            &mut items,
-            this,
-            repo_id,
-            gitcomet_core::domain::ApplyChangeTarget::commit(commit_id.clone(), path.to_path_buf()),
-        );
+        let change =
+            gitcomet_core::domain::ApplyChangeTarget::commit(commit_id.clone(), path.to_path_buf());
+        items.push(super::commit_file::apply_change_entry(
+            this, repo_id, change,
+        ));
+        items.push(super::commit_file::restore_followed_file_entry(
+            this, repo_id, commit_id, path,
+        ));
         items.push(ContextMenuItem::Separator);
     }
     let actions = super::commit::action_items(this, repo_id, commit_id);

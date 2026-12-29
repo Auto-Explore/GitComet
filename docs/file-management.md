@@ -28,8 +28,10 @@ File history. In the commit's file list it covers the selected files, or the
 folder's listed files. In Files, a folder covers everything the commit has in it.
 
 The files get the content they have in that commit. Tracked files the commit does
-not have are removed, and untracked files in a folder are kept. Nothing is staged
-or committed, so you can review the result, stage part of it or discard it.
+not have are removed, and untracked files in a folder are kept. In File history,
+a file renamed since comes back under the name it had, beside the renamed file.
+Nothing is staged or committed, so you can review the result, stage part of it or
+discard it.
 
 The confirmation lists the files that would be deleted and the files whose
 unstaged changes would be lost. If that list has grown by the time you confirm,

@@ -27,13 +27,34 @@ pub(super) fn apply_change_entry(
     }
 }
 
-/// "Restore to this commit" for files and folders. Shares undo's icon: it takes
-/// them back to an earlier state.
+/// "Restore to this commit" for files and folders by their names in it.
 pub(super) fn restore_paths_entry(
     this: &PopoverHost,
     repo_id: RepoId,
     commit_id: &CommitId,
     paths: Vec<std::path::PathBuf>,
+) -> ContextMenuItem {
+    restore_entry(this, repo_id, commit_id, paths, false)
+}
+
+/// "Restore to this commit" for a row of `path`'s history, which goes back
+/// past its renames.
+pub(super) fn restore_followed_file_entry(
+    this: &PopoverHost,
+    repo_id: RepoId,
+    commit_id: &CommitId,
+    path: &std::path::Path,
+) -> ContextMenuItem {
+    restore_entry(this, repo_id, commit_id, vec![path.to_path_buf()], true)
+}
+
+/// Shares undo's icon: it takes files back to an earlier state.
+fn restore_entry(
+    this: &PopoverHost,
+    repo_id: RepoId,
+    commit_id: &CommitId,
+    paths: Vec<std::path::PathBuf>,
+    follow_renames: bool,
 ) -> ContextMenuItem {
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
     let label = match paths.len() {
@@ -50,6 +71,7 @@ pub(super) fn restore_paths_entry(
             repo_id,
             commit_id: commit_id.clone(),
             paths,
+            follow_renames,
         }),
     }
 }

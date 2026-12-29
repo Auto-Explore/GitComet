@@ -1535,12 +1535,27 @@ pub struct RestorePathsTarget {
 }
 
 impl RestorePathsTarget {
+    /// Whether `files` are exactly the paths to restore, in any order.
+    pub fn covers_all(&self, files: &[PathBuf]) -> bool {
+        if files.len() != self.paths.len() {
+            return false;
+        }
+        let files: rustc_hash::FxHashSet<&PathBuf> = files.iter().collect();
+        self.paths.iter().all(|path| files.contains(path))
+    }
+
+    /// Whether the commit has none of the paths, so that restoring them only
+    /// deletes files.
+    pub fn only_deletes(&self) -> bool {
+        self.covers_all(&self.agreed.removed)
+    }
+
     /// What to say when the files already are as the commit has them.
     pub fn unchanged_notice(&self) -> String {
         let revision = self.commit_id.short();
         match self.paths.as_slice() {
             [path] => format!("{} already matches {revision}.", path.display()),
-            paths => format!("These {} items already match {revision}.", paths.len()),
+            paths => format!("These {} files already match {revision}.", paths.len()),
         }
     }
 }

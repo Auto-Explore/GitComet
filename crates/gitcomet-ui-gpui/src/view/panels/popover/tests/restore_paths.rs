@@ -98,7 +98,12 @@ impl Fixture {
             repo_id: REPO,
             commit_id: self.old.clone(),
             paths: paths.iter().map(PathBuf::from).collect(),
+            follow_renames: false,
         };
+        self.activate(cx, action);
+    }
+
+    fn activate(&self, cx: &mut gpui::VisualTestContext, action: ContextMenuAction) {
         let host = self.host(cx);
         cx.update(|window, app| {
             host.update(app, |host, cx| {
@@ -217,6 +222,71 @@ fn every_menu_of_a_file_or_folder_at_a_commit_offers_restore(cx: &mut gpui::Test
         "{:?}",
         root.entry_labels()
     );
+}
+
+/// A file's history goes back past its renames, so the commit may only know
+/// the file under an old name. Restoring brings that back and deletes nothing.
+#[gpui::test]
+fn file_history_restores_the_name_a_renamed_file_had(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = Fixture::new(cx, &[]);
+    let root = fixture.dir.path();
+    git(root, &["mv", "readme.txt", "guide.txt"]);
+    git(root, &["commit", "-qm", "rename"]);
+    let menu = fixture.menu(
+        cx,
+        PopoverKind::FileHistoryCommitMenu {
+            repo_id: REPO,
+            commit_id: fixture.old.clone(),
+            path: "guide.txt".into(),
+        },
+    );
+
+    fixture.activate(cx, context_menu_action_for(&menu, LABEL));
+    cx.run_until_parked();
+
+    let Some(PopoverKind::RestorePathsConfirm {
+        target, renamed_to, ..
+    }) = fixture.open_popover(cx)
+    else {
+        panic!("the confirmation opens");
+    };
+    assert_eq!(target.paths, [PathBuf::from("readme.txt")]);
+    assert_eq!(renamed_to, Some(PathBuf::from("guide.txt")));
+    assert_eq!(target.agreed, RestorePathsLosses::default());
+    fixture.press_restore(cx);
+    wait_until("the old name", || root.join("readme.txt").exists());
+    fixture.wait_for_content("readme.txt", "old\n");
+    assert_eq!(fixture.read("guide.txt"), "new\n");
+}
+
+/// A file the commit has under no name is one that restoring deletes.
+#[gpui::test]
+fn file_history_deletes_a_file_the_commit_had_deleted(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = Fixture::new(cx, &[]);
+    let root = fixture.dir.path();
+    git(root, &["rm", "-q", "readme.txt"]);
+    git(root, &["commit", "-qm", "delete"]);
+    let deletion = String::from_utf8(git(root, &["rev-parse", "HEAD"])).unwrap();
+    fs::write(root.join("readme.txt"), "back\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "back"]);
+    let menu = fixture.menu(
+        cx,
+        PopoverKind::FileHistoryCommitMenu {
+            repo_id: REPO,
+            commit_id: CommitId(deletion.trim().into()),
+            path: "readme.txt".into(),
+        },
+    );
+
+    fixture.activate(cx, context_menu_action_for(&menu, LABEL));
+    cx.run_until_parked();
+
+    assert!(matches!(
+        fixture.open_popover(cx),
+        Some(PopoverKind::RestorePathsConfirm { target, renamed_to: None, .. })
+            if target.only_deletes()
+    ));
 }
 
 #[gpui::test]
