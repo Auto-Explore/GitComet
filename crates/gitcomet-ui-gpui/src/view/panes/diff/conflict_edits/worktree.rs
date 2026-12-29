@@ -147,13 +147,13 @@ impl DiffRenderer {
         self.conflict_edits.drafts = drafts;
     }
 
-    pub(in crate::view::panes::diff) fn leave_resolution(&mut self) {
+    pub(in crate::view::panes::diff) fn leave_resolution(&mut self, cx: &App) {
         let session = self.conflict_edits.take_active();
         let (Some(repo_id), Some(lifetime)) = (self.conflict_resolver.repo_id, session.lifetime)
         else {
             return;
         };
-        if session.done
+        if self.is_merge_file_done(cx)
             || self.conflict_resolver.uses_side_picker()
             || !self
                 .repositories()

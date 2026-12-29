@@ -932,6 +932,9 @@ pub struct StartupCrashReport {
 pub(crate) struct FocusedMergetoolBootstrap {
     pub(crate) repo_path: std::path::PathBuf,
     pub(crate) target_path: std::path::PathBuf,
+    /// Whether the store was told to select the file. Until then a state that
+    /// has it selected can be from before another one was chosen.
+    pub(crate) is_selected: bool,
 }
 
 impl FocusedMergetoolBootstrap {
@@ -941,6 +944,7 @@ impl FocusedMergetoolBootstrap {
         Self {
             repo_path,
             target_path,
+            is_selected: false,
         }
     }
 }
@@ -1264,7 +1268,7 @@ pub(crate) fn focused_mergetool_bootstrap_action(
     }
 
     let target = DiffTarget::working_tree(bootstrap.target_path.clone(), DiffArea::Unstaged);
-    if repo.diff_state.diff_target.as_ref() != Some(&target) {
+    if !bootstrap.is_selected || repo.diff_state.diff_target.as_ref() != Some(&target) {
         return Some(FocusedMergetoolBootstrapAction::SelectConflictDiff {
             repo_id: repo.id,
             path: bootstrap.target_path.clone(),

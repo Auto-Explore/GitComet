@@ -158,7 +158,7 @@ impl GitCometView {
                 cx.quit();
             } else {
                 renderer.update(cx, |pane, cx| {
-                    pane.finish_merge_file(Some(file), MergeOutcome::Cancelled, cx);
+                    pane.finish_merge_file(file, MergeOutcome::Cancelled, cx);
                 });
             }
             return;
@@ -198,8 +198,13 @@ impl GitCometView {
                 self.store.dispatch(Msg::SetActiveRepo { repo_id });
             }
             FocusedMergetoolBootstrapAction::SelectConflictDiff { repo_id, path } => {
+                if files.read(cx).have_several_folders() {
+                    // Another one can have become the active one since.
+                    self.store.dispatch(Msg::SetActiveRepo { repo_id });
+                }
                 self.store
                     .dispatch(Msg::SelectConflictDiff { repo_id, path });
+                files.update(cx, |files, _| files.note_selected());
             }
             FocusedMergetoolBootstrapAction::LoadConflictFile { repo_id, path } => {
                 self.store.dispatch(Msg::LoadConflictFile {

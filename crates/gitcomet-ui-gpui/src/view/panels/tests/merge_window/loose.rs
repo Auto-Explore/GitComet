@@ -329,6 +329,36 @@ fn files_asked_for_together_share_a_window_wherever_they_are(cx: &mut gpui::Test
     assert_eq!(run.on_disk("second.txt"), "one\nlocal\n");
 }
 
+/// Somebody goes back before the window has the file of the other folder.
+#[gpui::test]
+fn a_file_of_another_folder_can_be_left_at_once(cx: &mut gpui::TestAppContext) {
+    let elsewhere = crate::test_support::canonical_tempdir();
+    let directory = crate::test_support::canonical_tempdir();
+    let backend = LooseMergeBackend::default();
+    let first = versions(&backend, directory.path(), OUTPUT, SIDES);
+    let (mut run, _first) = MergeRun::open(cx, directory, Arc::new(backend.clone()), first);
+    run.shows(OUTPUT);
+    let other = versions(&backend, elsewhere.path(), "other.txt", SIDES);
+    let _other = run.ask_for(other);
+    take_local(run.cx, &run.view);
+    let before = run.store.snapshot();
+    let files = run.files();
+    for index in [1, 0] {
+        run.cx
+            .update(|_, app| assert!(files.update(app, |files, cx| files.show(index, cx))));
+    }
+    run.is_behind(before);
+
+    run.shows(OUTPUT);
+    assert_eq!(merge_result(run.cx, &run.view), "one\nlocal\n");
+    run.click("conflict_save_close");
+    run.wait_for_answers(&[(OUTPUT, 0)]);
+    assert_eq!(run.on_disk(OUTPUT), "one\nlocal\n");
+    run.shows("other.txt");
+    run.save();
+    run.wait_for_answers(&[(OUTPUT, 0), ("other.txt", 0)]);
+}
+
 /// Blame is on from the diff view, and has nothing to say here.
 #[gpui::test]
 fn nobody_is_asked_who_wrote_the_lines(cx: &mut gpui::TestAppContext) {

@@ -793,7 +793,10 @@ fn focused_mergetool_bootstrap_selects_worktree_diff_target() {
 #[test]
 fn focused_mergetool_bootstrap_loads_conflict_file_after_diff_target() {
     let repo = normalize_bootstrap_repo_path(PathBuf::from("/repo"));
-    let bootstrap = focused_bootstrap(repo.clone(), repo.join("src/conflict.txt"));
+    let bootstrap = FocusedMergetoolBootstrap {
+        is_selected: true,
+        ..focused_bootstrap(repo.clone(), repo.join("src/conflict.txt"))
+    };
     let mut state = AppState {
         active_repo: Some(RepoId(1)),
         ..AppState::test_default()
@@ -818,7 +821,7 @@ fn focused_mergetool_bootstrap_loads_conflict_file_after_diff_target() {
 #[test]
 fn focused_mergetool_bootstrap_completes_after_conflict_file_target_set() {
     let repo = normalize_bootstrap_repo_path(PathBuf::from("/repo"));
-    let bootstrap = focused_bootstrap(repo.clone(), repo.join("src/conflict.txt"));
+    let mut bootstrap = focused_bootstrap(repo.clone(), repo.join("src/conflict.txt"));
     let mut state = AppState {
         active_repo: Some(RepoId(1)),
         ..AppState::test_default()
@@ -833,6 +836,13 @@ fn focused_mergetool_bootstrap_completes_after_conflict_file_target_set() {
     repo_state.conflict_state.conflict_file = Loadable::Loading;
     state.repos.push(repo_state);
 
+    // The state can be from before another file was chosen.
+    let action = focused_mergetool_bootstrap_action(&state, &bootstrap);
+    assert!(matches!(
+        action,
+        Some(FocusedMergetoolBootstrapAction::SelectConflictDiff { .. })
+    ));
+    bootstrap.is_selected = true;
     assert_eq!(
         focused_mergetool_bootstrap_action(&state, &bootstrap),
         Some(FocusedMergetoolBootstrapAction::Complete)

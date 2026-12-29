@@ -40,8 +40,6 @@ pub(super) struct ConflictEditSession {
     pub(super) rejoining: bool,
     /// A long merge that is made ready to be shown.
     pub(super) preparation: Option<Preparation>,
-    /// The merge window is done with this file, so nothing of it is kept.
-    done: bool,
     /// Format supplied by this conflict's session, before any pending conversion.
     pub(super) source_format: Option<SideTextFormat>,
     /// A load started before the last write can arrive afterwards.
@@ -127,8 +125,10 @@ impl DiffRenderer {
     fn merge_file_at(&self, repo_id: RepoId, path: &Path, cx: &gpui::App) -> Option<MergeFileId> {
         let files = self.merge_files.as_ref()?.read(cx);
         let repo = self.repositories().iter().find(|repo| repo.id == repo_id);
-        repo.and_then(|repo| files.pending_at(&repo.spec.workdir, path))
-            .or_else(|| files.open_id())
+        match repo.and_then(|repo| files.file_at(&repo.spec.workdir, path)) {
+            Some(file) => file.pending_id(),
+            None => files.open_id(),
+        }
     }
 
     /// The file of the merge window that is on screen.
@@ -138,6 +138,12 @@ impl DiffRenderer {
             (Some(repo_id), Some(path)) => self.merge_file_at(repo_id, path, cx),
             _ => self.merge_files.as_ref()?.read(cx).open_id(),
         }
+    }
+
+    /// Whether the merge window is done with the file on screen. It stays there
+    /// until the next one is loaded, but nothing of it is saved or kept.
+    fn is_merge_file_done(&self, cx: &gpui::App) -> bool {
+        self.merge_files.is_some() && self.merge_file_on_screen(cx).is_none()
     }
 
     /// Whether a file of the merge window has unsaved work, on screen or in a
@@ -154,19 +160,17 @@ impl DiffRenderer {
         })
     }
 
-    /// The merge window is done with a file whose merge is on screen. Its
-    /// callers hear how it ended, and its unsaved work goes.
+    /// The merge window is done with a file. Its callers hear how it ended, and
+    /// its unsaved work goes.
     pub(in crate::view) fn finish_merge_file(
         &mut self,
-        file: Option<MergeFileId>,
+        file: MergeFileId,
         outcome: MergeOutcome,
         cx: &mut Context<Self>,
     ) {
-        let Some((files, file)) = self.merge_files.clone().zip(file) else {
-            return;
-        };
-        self.conflict_edits.done = true;
-        files.update(cx, |files, cx| files.finish(file, outcome, cx));
+        if let Some(files) = &self.merge_files {
+            files.update(cx, |files, cx| files.finish(file, outcome, cx));
+        }
     }
 
     /// The buttons that save and the list of files say what the merge window
@@ -242,7 +246,10 @@ impl DiffRenderer {
         if !self.merge_files.as_ref().is_some_and(is_waiting) {
             return false;
         }
-        let file = self.merge_file_on_screen(cx);
+        let Some(file) = self.merge_file_on_screen(cx) else {
+            // It is done, and the next one is about to come.
+            return true;
+        };
         if !self.conflict_resolved_output_is_modified() {
             self.finish_merge_file(file, MergeOutcome::Cancelled, cx);
             return true;
@@ -489,7 +496,10 @@ impl DiffRenderer {
         export: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        if self.conflict_save_pending() || !self.store.admits_save(false) {
+        if self.conflict_save_pending()
+            || self.is_merge_file_done(cx)
+            || !self.store.admits_save(false)
+        {
             return;
         }
         let Some(repo) = self.repositories().iter().find(|repo| {
@@ -660,7 +670,9 @@ impl DiffRenderer {
             self.offer_another_save(submission, "Newer edits are still unsaved.", cx);
         } else {
             self.conflict_edits.focused = FocusedSave::Idle;
-            self.finish_merge_file(submission.file, MergeOutcome::Saved, cx);
+            if let Some(file) = submission.file {
+                self.finish_merge_file(file, MergeOutcome::Saved, cx);
+            }
         }
         true
     }

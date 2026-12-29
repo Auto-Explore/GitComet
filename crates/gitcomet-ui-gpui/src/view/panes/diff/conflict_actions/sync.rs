@@ -36,7 +36,7 @@ pub(super) fn lacks_sides(file: &ConflictFile) -> bool {
 impl DiffRenderer {
     fn clear_conflict_resolver_state(&mut self, cx: &mut Context<Self>) {
         self.reset_conflict_image_preview_cache(cx);
-        self.leave_resolution();
+        self.leave_resolution(cx);
         self.merge = None;
         self.conflict_resolver = ConflictResolverUiState::default();
     }

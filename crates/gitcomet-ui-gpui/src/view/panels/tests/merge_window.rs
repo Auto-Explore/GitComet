@@ -131,6 +131,16 @@ impl<'a> MergeRun<'a> {
             .expect("a merge window")
     }
 
+    /// The window gets a state that is `older` than what it asked for since.
+    fn is_behind(&mut self, older: Arc<AppState>) {
+        self.cx.update(|_, app| {
+            self.view.update(app, |view, cx| {
+                crate::view::test_support::push_test_state(view, older, cx)
+            });
+        });
+        self.cx.run_until_parked();
+    }
+
     fn wait(&mut self, what: &str, ready: impl Fn(&GitCometView, &gpui::App) -> bool) {
         let (view, store) = (self.view.clone(), self.store.clone());
         shortcuts::wait_until(self.cx, what, |cx| {
@@ -510,6 +520,58 @@ fn a_file_is_saved_once_the_edits_after_it_are_undone(cx: &mut gpui::TestAppCont
     close_after_an_overtaken_save(cx, true);
 }
 
+/// Somebody presses keys once more after a save. The next file is not on screen
+/// yet, so they are not about that one.
+fn press_keys_after_a_save(cx: &mut gpui::TestAppContext, is_merged_before: bool) {
+    let directory = crate::test_support::canonical_tempdir();
+    let names = ["a.txt", "b.txt", "c.txt"];
+    super::status_staging::conflicted_merge_files(directory.path(), false, &names);
+    if is_merged_before {
+        // Such a file can be saved again, since the save does not change it.
+        std::fs::write(directory.path().join("a.txt"), "ours\n").unwrap();
+    }
+    let first = MergeRun::in_repository(directory.path(), "a.txt");
+    let backend = Arc::new(gitcomet_git_gix::GixBackend);
+    let (mut run, _first) = MergeRun::open(cx, directory, backend, first);
+    shortcuts::bind_app_keys_and_global_diff_fallback_for_test(run.cx);
+    run.shows("a.txt");
+    let _waiting = [run.ask("b.txt"), run.ask("c.txt")];
+    if !is_merged_before {
+        take_local(run.cx, &run.view);
+    }
+
+    run.cx.simulate_keystrokes("secondary-s");
+    run.wait_for_answers(&[("a.txt", 0)]);
+    let renderer = crate::view::test_support::diff_renderer(run.cx, &run.view);
+    let on_screen = run
+        .cx
+        .update(|_, app| renderer.read(app).conflict_resolver.path.clone());
+    assert_eq!(on_screen.as_deref(), Some(Path::new("a.txt")));
+    run.cx.simulate_keystrokes("secondary-s escape");
+    run.shows("b.txt");
+    run.wait_for_answers(&[("a.txt", 0)]);
+    assert_eq!(
+        run.list(),
+        [
+            "a.txt (saved)",
+            "b.txt (1 conflict left) *",
+            "c.txt (opens next) *"
+        ]
+    );
+    let messages = run.messages();
+    assert!(messages.is_empty(), "{messages:?}");
+}
+
+#[gpui::test]
+fn keys_after_a_save_do_nothing_to_the_next_file(cx: &mut gpui::TestAppContext) {
+    press_keys_after_a_save(cx, true);
+}
+
+#[gpui::test]
+fn keys_after_a_save_are_no_error(cx: &mut gpui::TestAppContext) {
+    press_keys_after_a_save(cx, false);
+}
+
 #[gpui::test]
 fn cancelling_goes_on_to_a_file_that_waits(cx: &mut gpui::TestAppContext) {
     let (mut run, _first) = MergeRun::start(cx, &["a.txt", "b.txt"]);
@@ -675,6 +737,41 @@ fn unsaved_work_in_a_file_that_waits_outlives_its_process(cx: &mut gpui::TestApp
     });
     assert_eq!(run.on_disk("a.txt"), "ours\n");
     run.wait_for_answers(&[("b.txt", 0)]);
+}
+
+/// Whoever asked for a file is gone before the window has it on screen. The
+/// file before it is still there then, and comes back.
+#[gpui::test]
+fn unsaved_work_outlives_a_file_that_was_only_chosen(cx: &mut gpui::TestAppContext) {
+    let (mut run, _first) = MergeRun::start(cx, &["a.txt", "b.txt", "c.txt"]);
+    run.shows("a.txt");
+    run.has_its_sides();
+    let chosen = run.ask("b.txt");
+    let _third = run.ask("c.txt");
+    take_local(run.cx, &run.view);
+    let before = run.store.snapshot();
+    run.click("merge_files");
+    run.click("context_menu_b_txt_opens_next");
+    drop(chosen);
+    run.cx.run_until_parked();
+    run.is_behind(before);
+    run.shows("a.txt");
+    assert_eq!(
+        run.list(),
+        [
+            "a.txt (no conflicts left) *",
+            "b.txt (closed without saving)",
+            "c.txt (opens next) *"
+        ]
+    );
+
+    run.click("merge_files");
+    run.click("context_menu_c_txt_opens_next");
+    run.shows("c.txt");
+    run.click("merge_files");
+    run.click("context_menu_a_txt_opens_next");
+    run.shows("a.txt");
+    assert_eq!(merge_result(run.cx, &run.view), "ours\n");
 }
 
 /// Git was stopped and started again while the window had unsaved work.

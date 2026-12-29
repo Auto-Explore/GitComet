@@ -83,6 +83,11 @@ impl MergeFile {
         matches!(self.state, MergeFileState::Waiting | MergeFileState::Open)
     }
 
+    /// Stands for the file, unless it is done.
+    pub(in crate::view) fn pending_id(&self) -> Option<MergeFileId> {
+        self.is_pending().then_some(self.id)
+    }
+
     /// What the callers hear of a file that ends like this. Closing one without
     /// another save does not take back what the last save wrote.
     fn ends_as(&self, outcome: MergeOutcome) -> MergeOutcome {
@@ -187,13 +192,20 @@ impl MergeFiles {
         self.open_file().map(|file| file.id)
     }
 
-    /// The file at `path` in `folder`, unless it is done.
-    pub(in crate::view) fn pending_at(&self, folder: &Path, path: &Path) -> Option<MergeFileId> {
+    /// The file at `path` in `folder`. Git can ask again for one that is done,
+    /// and then this is the one that is not.
+    pub(in crate::view) fn file_at(&self, folder: &Path, path: &Path) -> Option<&MergeFile> {
         let is_there = |file: &&MergeFile| {
             let target = &file.target;
-            file.is_pending() && target.repo_path == folder && target.target_path == path
+            target.repo_path == folder && target.target_path == path
         };
-        self.files.iter().find(is_there).map(|file| file.id)
+        let files = self.files.iter().filter(is_there);
+        files.max_by_key(|file| file.is_pending())
+    }
+
+    /// The file at `path` in `folder`, unless it is done.
+    pub(in crate::view) fn pending_at(&self, folder: &Path, path: &Path) -> Option<MergeFileId> {
+        self.file_at(folder, path)?.pending_id()
     }
 
     fn pending_mut(&mut self, id: MergeFileId) -> Option<&mut MergeFile> {
@@ -225,6 +237,20 @@ impl MergeFiles {
 
     pub(in crate::view) fn finish_bootstrap(&mut self) {
         self.bootstrap = None;
+    }
+
+    /// The store was told to select the file on screen.
+    pub(in crate::view) fn note_selected(&mut self) {
+        if let Some(bootstrap) = &mut self.bootstrap {
+            bootstrap.is_selected = true;
+        }
+    }
+
+    /// Whether the files are of more than one folder.
+    pub(in crate::view) fn have_several_folders(&self) -> bool {
+        let mut folders = self.files.iter().map(|file| &file.target.repo_path);
+        let first = folders.next();
+        folders.any(|folder| Some(folder) != first)
     }
 
     /// The first file that waits for its turn.
@@ -333,23 +359,22 @@ impl MergeFiles {
         cx.notify();
     }
 
-    /// Put a file on screen. One that is on screen already waits until it is
-    /// chosen again.
+    /// Put a file on screen. The one before it waits until it is chosen again.
     pub(in crate::view) fn show(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
         if !self.files.get(index).is_some_and(MergeFile::is_pending) {
             return false;
         }
-        if let Some(open) = self.open
-            && open != index
-        {
-            self.files[open].state = MergeFileState::Waiting;
+        let before = self.open.replace(index);
+        if before != Some(index) {
+            if let Some(before) = before {
+                self.files[before].state = MergeFileState::Waiting;
+            }
+            self.bootstrap = Some(self.files[index].target.clone());
         }
         let file = &mut self.files[index];
         file.state = MergeFileState::Open;
         self.abandoned &= file.callers.is_empty();
-        self.open = Some(index);
         self.waiting = None;
-        self.bootstrap = Some(file.target.clone());
         cx.emit(MergeFilesEvent::Shown);
         cx.notify();
         true
@@ -621,6 +646,9 @@ mod tests {
                 states(files),
                 named(&[("a.txt", Waiting), ("b.txt", Waiting), ("c.txt", Open)])
             );
+            files.finish_bootstrap();
+            assert!(files.show(2, cx));
+            assert!(files.bootstrap().is_none(), "it is on screen already");
             files.finish_open(MergeOutcome::Cancelled, cx);
             assert_eq!(files.next_waiting(), Some(0));
             assert!(files.show(0, cx));
@@ -705,6 +733,11 @@ mod tests {
             assert_eq!(
                 states(files),
                 named(&[("a.txt", Saved), ("a.txt", Waiting)])
+            );
+            let folder = normalize_bootstrap_repo_path("/repo".into());
+            assert_eq!(
+                files.pending_at(&folder, Path::new("a.txt")),
+                files.files()[1].pending_id()
             );
         });
         assert_eq!(answers.all(), [("one", 0), ("two", 0)]);
