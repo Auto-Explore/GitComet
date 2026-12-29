@@ -386,7 +386,7 @@ fn clone_repo_popover_clone_button_requires_parent_path(cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
-fn clone_repo_browse_fills_in_the_chosen_parent_folder(cx: &mut gpui::TestAppContext) {
+fn clone_repo_browse_opens_at_the_typed_parent_folder(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let parent = unique_parent_dir("browse");
@@ -400,6 +400,9 @@ fn clone_repo_browse_fills_in_the_chosen_parent_folder(cx: &mut gpui::TestAppCon
                     window,
                     cx,
                 );
+                host.clone_repo_parent_dir_input.update(cx, |input, cx| {
+                    input.set_text(parent.display().to_string(), cx);
+                });
             });
         });
         let _ = window.draw(app);
@@ -410,17 +413,13 @@ fn clone_repo_browse_fills_in_the_chosen_parent_folder(cx: &mut gpui::TestAppCon
         cx.platform().did_prompt_for_paths(),
         "Browse opens a folder dialog"
     );
+    let mut directory = None;
     cx.platform().simulate_path_prompt_response(|options| {
-        assert!(options.directories && !options.files);
-        Some(vec![parent.clone()])
+        directory = options.starting_directory.clone();
+        None
     });
-    cx.run_until_parked();
     let _ = std::fs::remove_dir_all(&parent);
-    let filled_in = cx.update(|_, app| {
-        let host = view.read(app).popover_host.read(app);
-        host.clone_repo_parent_dir_input.read(app).text().to_owned()
-    });
-    assert_eq!(filled_in, parent.display().to_string());
+    assert_eq!(directory, Some(parent));
 }
 
 /// Deactivating the window clears focus and leaves the popover open. Tab then

@@ -364,6 +364,7 @@ pub(super) fn activate(
                 directories: false,
                 multiple: false,
                 prompt: Some("Select patch file".into()),
+                starting_directory: None,
             });
             window
                 .spawn(cx, async move |cx| {

@@ -787,7 +787,7 @@ fn every_window_announces_itself_before_it_draws(cx: &mut gpui::TestAppContext) 
     assert_eq!(windows.len(), 3);
     for window in windows.iter().chain(&windows) {
         window
-            .update(cx, |_, window, app| window.draw(app).clear(app))
+            .update(cx, |_, window, app| window.draw(app))
             .unwrap();
         assert_eq!(
             cx.update(|app| gitcomet_ui_kit::current_window::id(app)),

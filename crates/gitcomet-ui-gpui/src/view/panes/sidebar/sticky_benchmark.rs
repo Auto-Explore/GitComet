@@ -169,7 +169,7 @@ impl SidebarStickyFrameFixture {
         self.cx
             .update_window(self.window.into(), |_, window, app| {
                 window.refresh();
-                window.draw(app).clear(app);
+                window.draw(app);
             })
             .unwrap();
     }

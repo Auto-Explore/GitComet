@@ -753,6 +753,7 @@ impl GitCometView {
             directories: true,
             multiple: false,
             prompt: Some("Open Git Repository".into()),
+            starting_directory: None,
         });
 
         window
@@ -787,6 +788,7 @@ impl GitCometView {
             directories: true,
             multiple: false,
             prompt: Some("Initialize Git Repository".into()),
+            starting_directory: None,
         });
 
         window

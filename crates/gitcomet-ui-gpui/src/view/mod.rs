@@ -395,6 +395,7 @@ mod pane_store;
 mod panels;
 mod panes;
 mod patch_split;
+mod path_prompt;
 mod pending_commit;
 mod perf;
 pub(super) mod platform_open;

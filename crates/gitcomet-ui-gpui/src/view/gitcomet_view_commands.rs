@@ -681,6 +681,7 @@ impl GitCometView {
                         directories: false,
                         multiple: false,
                         prompt: Some("Select patch file".into()),
+                        starting_directory: None,
                     });
                     cx.spawn(async move |cx| {
                         let result = rx.await;

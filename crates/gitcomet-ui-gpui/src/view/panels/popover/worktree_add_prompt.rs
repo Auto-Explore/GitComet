@@ -319,15 +319,31 @@ fn new_branch_checkout(
     })
 }
 
-fn browse_folder(this: &mut PopoverHost, window: &mut Window, cx: &mut gpui::Context<PopoverHost>) {
+fn browse_folder(
+    this: &mut PopoverHost,
+    repo_id: RepoId,
+    window: &mut Window,
+    cx: &mut gpui::Context<PopoverHost>,
+) {
     cx.stop_propagation();
     let view = cx.weak_entity();
     let generation = this.menu_generation;
+    let workdir = this
+        .state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repo_id)
+        .map(|repo| repo.spec.workdir.clone());
+    let directory = crate::view::path_prompt::existing_folder(
+        this.worktree_path_input.read(cx).text(),
+        workdir.as_deref(),
+    );
     let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
         files: false,
         directories: true,
         multiple: false,
         prompt: Some("Select worktree folder".into()),
+        starting_directory: directory,
     });
 
     window
@@ -532,8 +548,8 @@ pub(super) fn panel(
                     components::Button::new("worktree_browse", "Browse")
                         .focus_handle(this.worktree_browse_focus_handle.clone())
                         .style(components::ButtonStyle::Outlined)
-                        .on_click(theme, cx, |this, _e, window, cx| {
-                            browse_folder(this, window, cx);
+                        .on_click(theme, cx, move |this, _e, window, cx| {
+                            browse_folder(this, repo_id, window, cx);
                         }),
                 ),
         )
