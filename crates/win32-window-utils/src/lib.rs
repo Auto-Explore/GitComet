@@ -163,8 +163,13 @@ pub struct HeldKeys {
 
 impl HeldKeys {
     pub fn read() -> Self {
-        // The sign bit is the key's state now; the lowest tells of a past press.
-        let is_down = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key)) } < 0;
+        let is_down = |key: VIRTUAL_KEY| {
+            // SAFETY: this only reads a key's state, whatever the key code. Where
+            // Windows does not tell, it returns 0, which reads as not held.
+            let state = unsafe { GetAsyncKeyState(i32::from(key)) };
+            // The sign bit is the state now; the lowest tells of a past press.
+            state < 0
+        };
         Self {
             control: is_down(VK_CONTROL),
             alt: is_down(VK_MENU),
