@@ -1171,15 +1171,22 @@ fn a_fragment_is_classified_by_a_summary_or_image_tag_in_either_case() {
             "{summary}"
         );
     }
+    // The letters of the destinations stay as they were written.
     for linked in [
-        "<a href=\"https://example.com\"><img src=\"badge.svg\" alt=\"build\"></a>",
-        "<A HREF=\"https://example.com\"><IMG SRC=\"badge.svg\" ALT=\"build\"></A>",
+        "<a href=\"https://example.com/CI/Main\"><img src=\"Build.SVG\" alt=\"build\"></a>",
+        "<A HREF=\"https://example.com/CI/Main\"><IMG SRC=\"Build.SVG\" ALT=\"build\"></A>",
     ] {
         let HtmlHandling::Images(images) = classify_supported_html(linked) else {
             panic!("{linked} holds a picture");
         };
         assert_eq!(images.len(), 1, "{linked}");
         assert_eq!(images[0].alt, "build", "{linked}");
+        assert_eq!(images[0].image.source.as_ref(), "Build.SVG", "{linked}");
+        assert_eq!(
+            images[0].link_url.as_deref(),
+            Some("https://example.com/CI/Main"),
+            "{linked}"
+        );
     }
     // Neither tag: the link is read as a link.
     assert!(matches!(
