@@ -1,6 +1,7 @@
 //! Follows a dispatched commit or amend to its result through the command log.
 
 use super::*;
+use gitcomet_core::commit_message;
 use gitcomet_state::model::{AuthRetryOperation, CommandLogEntry};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -14,6 +15,8 @@ pub(in crate::view) struct PendingCommit {
     pub(in crate::view) message: SharedString,
     /// The trimmed parent message sent with a commit its parent records.
     pub(in crate::view) parent_message: Option<SharedString>,
+    /// The message Git prepared for this commit, whatever was submitted.
+    pub(in crate::view) prepared_message: Option<SharedString>,
     /// The commit failed while a retry took over. The store drops the failed
     /// entry once the window has shown it, so the outcome is kept here.
     failed_awaiting_retry: bool,
@@ -37,8 +40,19 @@ impl PendingCommit {
             amend,
             message,
             parent_message: None,
+            prepared_message: None,
             failed_awaiting_retry: false,
         }
+    }
+
+    /// Whether the commit used up `text`, as submitted or as Git prepared it.
+    pub(in crate::view) fn spent(&self, text: &str) -> bool {
+        // As the summary/body editor shows it.
+        let shown = |message: &str| commit_message::join(&commit_message::split(message.trim()));
+        [Some(&self.message), self.prepared_message.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|message| shown(message) == shown(text))
     }
 
     /// False while a retry will produce another result.

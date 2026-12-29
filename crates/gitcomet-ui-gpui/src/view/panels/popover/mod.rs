@@ -195,8 +195,17 @@ impl DialogFocus {
 #[derive(Default)]
 struct CommitPromptMessage {
     drafts: FxHashMap<RepoId, SharedString>,
-    /// The template the input was filled with; `None` over a draft.
-    filled_with: Option<SharedString>,
+    start: CommitPromptStart,
+}
+
+/// What the Commit Changes dialog's input was filled with.
+#[derive(Clone, Default)]
+enum CommitPromptStart {
+    #[default]
+    Draft,
+    /// Git's own message for a merge or a staged revert.
+    Prepared(SharedString),
+    Template(SharedString),
 }
 
 pub(in super::super) struct PopoverHost {

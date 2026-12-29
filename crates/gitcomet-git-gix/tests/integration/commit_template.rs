@@ -2,13 +2,14 @@
 
 use crate::git_cli::{configure_test_commits, git_cmd, git_stdout, run_checked, run_git};
 use gitcomet_core::services::{GitBackend, GitRepository};
-use gitcomet_git_gix::GixBackend;
+use gitcomet_git_gix::{GixBackend, open_test_repo_with_trusted_config};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
+/// The developer's own global template must not decide what a test sees.
 fn open(path: &Path) -> Arc<dyn GitRepository> {
-    GixBackend.open(path).expect("open repository")
+    open_test_repo_with_trusted_config(path, &[])
 }
 
 fn repository() -> (tempfile::TempDir, Arc<dyn GitRepository>) {
@@ -62,7 +63,9 @@ fn a_relative_template_is_read_from_the_linked_worktree() {
 
 #[test]
 fn a_template_from_an_included_file_counts() {
-    let (dir, repo) = repository();
+    let (dir, _) = repository();
+    // The isolated configuration of the other tests follows no includes.
+    let repo = GixBackend.open(dir.path()).unwrap();
     let shared = tempfile::tempdir().unwrap();
     let template = shared.path().join("template");
     fs::write(&template, "shared\n").unwrap();

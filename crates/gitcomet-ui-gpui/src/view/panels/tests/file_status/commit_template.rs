@@ -146,6 +146,26 @@ fn prepared_messages_replace_an_untouched_template(cx: &mut gpui::TestAppContext
     assert_eq!(commit_box_text_of(cx, &view), "Merge branch 'x'");
 }
 
+/// A repository can finish loading before its window is built, and a second
+/// window opens on one that has.
+#[gpui::test]
+fn a_new_window_starts_from_what_is_already_loaded(cx: &mut gpui::TestAppContext) {
+    let mut merging = templated(staged_repo(REPO.0));
+    merging.merge_commit_message = Loadable::Ready(Some("Merge branch 'topic'".into()));
+    for (repo, expected) in [
+        (templated(staged_repo(REPO.0)), EXPANDED),
+        (merging, "Merge branch 'topic'"),
+    ] {
+        let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+        store.replace_snapshot_for_test(app_state_with_repo(repo.clone(), REPO));
+        let (view, cx) =
+            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        assert_eq!(commit_box_text_of(cx, &view), expected);
+        show(cx, &view, &repo);
+        assert_eq!(commit_box_text_of(cx, &view), expected, "after a snapshot");
+    }
+}
+
 #[gpui::test]
 fn entering_a_merging_tab_shows_its_message_unless_a_draft_waits(cx: &mut gpui::TestAppContext) {
     let (view, cx) = new_commit_view(cx);

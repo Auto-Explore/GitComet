@@ -15,11 +15,11 @@ A relative path starts at the root of the worktree.
 
 The template appears when you open or switch to a repository with no message in progress, and again after each commit. When you check out another branch or change the file, the box follows as long as you have not written in it. GitComet reads the file again with the rest of the repository's state, such as after an action or when you return to the window.
 
-What you write is never replaced by a template. If you clear the box, it stays clear until you commit, switch tabs, check out another branch or change the template.
+What you write is never replaced by a template. If you clear the box, it stays clear until you commit, switch tabs, turn Amend on and off again, or the template's text changes. The text changes when you edit the file, or when a checkout gives a placeholder another value.
 
 Commit stays off while the box holds only the template, as Git refuses to commit an untouched one.
 
-Amend shows the last commit's message instead. A merge or a staged revert brings its own message.
+Amend shows the last commit's message instead. A merge or a staged revert brings its own message, in the box and in the dialog.
 
 ## Branch and ticket
 

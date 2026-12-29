@@ -305,7 +305,21 @@ fn successful_commit_prompt_submission_clears_draft(cx: &mut gpui::TestAppContex
     let repo_id = RepoId(21);
     let (view, mut repo, cx) = submit_prompt_with_staged_repo(cx, repo_id);
 
-    repo.feedback_mut()
+    // The commit ends the merge.
+    repo.merge_commit_message = Loadable::Ready(None);
+    finish_commit(cx, &view, vec![repo]);
+
+    assert_eq!(reopened_prompt_text(&view, cx, repo_id), "");
+}
+
+/// The commit in the first of `repos` succeeds; the last one is active.
+fn finish_commit(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<GitCometView>,
+    mut repos: Vec<RepoState>,
+) {
+    repos[0]
+        .feedback_mut()
         .push_command_result(gitcomet_state::model::CommandLogEntry {
             kind: gitcomet_state::model::CommandLogKind::Other,
             time: std::time::UNIX_EPOCH,
@@ -320,9 +334,18 @@ fn successful_commit_prompt_submission_clears_draft(cx: &mut gpui::TestAppContex
             hook_operation_id: None,
             source: gitcomet_state::model::CommandSource::User,
         });
+    push_repos(cx, view, repos);
+}
+
+/// Shows `repos` with the last one active.
+fn push_repos(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<GitCometView>,
+    repos: Vec<RepoState>,
+) {
     let state = Arc::new(AppState {
-        repos: vec![repo],
-        active_repo: Some(repo_id),
+        active_repo: repos.last().map(|repo| repo.id),
+        repos,
         ..AppState::test_default()
     });
     cx.update(|_window, app| {
@@ -331,16 +354,18 @@ fn successful_commit_prompt_submission_clears_draft(cx: &mut gpui::TestAppContex
         });
     });
     cx.run_until_parked();
-
-    assert_eq!(reopened_prompt_text(&view, cx, repo_id), "");
 }
 
-#[gpui::test]
-fn the_commit_dialog_starts_with_the_projects_template(cx: &mut gpui::TestAppContext) {
-    let repo_id = RepoId(23);
+/// The dialog on a repository with the template "{ticket}: ", on a branch
+/// for ABC-1, during the merge `merging` names.
+fn dialog_with_a_template<'a>(
+    cx: &'a mut gpui::TestAppContext,
+    repo_id: RepoId,
+    merging: Option<&str>,
+) -> (gpui::Entity<GitCometView>, &'a mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let mut repo = open_repo(repo_id, "/tmp/commit-prompt-template");
-    repo.merge_commit_message = Loadable::Ready(Some("Merge branch 'topic'".to_string()));
+    repo.merge_commit_message = Loadable::Ready(merging.map(str::to_string));
     repo.head_branch = Loadable::Ready("feat/ABC-1".into());
     repo.commit_template = Some("{ticket}: ".into());
     store.replace_snapshot_for_test(Arc::new(AppState {
@@ -348,38 +373,212 @@ fn the_commit_dialog_starts_with_the_projects_template(cx: &mut gpui::TestAppCon
         active_repo: Some(repo_id),
         ..AppState::test_default()
     }));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
-    // The dialog's text and why Commit is off, after typing `text` and
-    // reopening it.
-    let mut reopen = |text: Option<&str>| {
-        cx.update(|window, app| {
-            view.update(app, |this, cx| {
-                this.popover_host.update(cx, |host, cx| {
-                    if let Some(text) = text {
-                        host.commit_prompt_message_input
-                            .update(cx, |input, cx| input.set_text(text.to_string(), cx));
-                    }
-                    host.dismiss_prompt_popover(window, cx);
-                    let anchor = gpui::point(gpui::px(120.0), gpui::px(72.0));
-                    host.open_popover_at(PopoverKind::CommitPrompt { repo_id }, anchor, window, cx);
-                    (
-                        host.commit_prompt_message_input.read(cx).text().to_string(),
-                        host.commit_prompt_disabled_reason(cx),
-                    )
-                })
+    cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx))
+}
+
+/// The first repository, with something staged.
+fn shown_repo(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) -> RepoState {
+    let mut repo = cx.update(|_, app| view.read(app).popover_host.read(app).state.repos[0].clone());
+    repo.staged_status = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::FileStatus {
+        path: "x".into(),
+        kind: gitcomet_core::domain::FileStatusKind::Modified,
+        conflict: None,
+        submodule: None,
+    }]));
+    repo.staged_status_rev += 1;
+    repo
+}
+
+/// The dialog's text and why Commit is off, after typing `text` and reopening it.
+fn reopen_dialog(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<GitCometView>,
+    repo_id: RepoId,
+    text: Option<&str>,
+) -> (String, Option<&'static str>) {
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                if let Some(text) = text {
+                    host.commit_prompt_message_input
+                        .update(cx, |input, cx| input.set_text(text.to_string(), cx));
+                }
+                host.dismiss_prompt_popover(window, cx);
+                let anchor = gpui::point(gpui::px(120.0), gpui::px(72.0));
+                host.open_popover_at(PopoverKind::CommitPrompt { repo_id }, anchor, window, cx);
+                (
+                    host.commit_prompt_message_input.read(cx).text().to_string(),
+                    host.commit_prompt_disabled_reason(cx),
+                )
             })
         })
-    };
-    let template = (
-        "ABC-1: ".to_string(),
-        Some("Edit the commit template first."),
-    );
-    assert_eq!(reopen(None), template);
-    assert_eq!(reopen(None), template, "an untouched template is no draft");
+    })
+}
+
+#[gpui::test]
+fn the_commit_dialog_starts_with_the_projects_template(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(23);
+    let (view, cx) = dialog_with_a_template(cx, repo_id, None);
+    let template = "ABC-1: ";
+    for text in [None, None, Some("")] {
+        let (shown, blocked) = reopen_dialog(cx, &view, repo_id, text);
+        assert_eq!(shown, template, "an untouched template is no draft");
+        assert!(blocked.is_some());
+    }
     let typed = "ABC-1: typed";
-    assert_eq!(reopen(Some(typed)), (typed.to_string(), None));
-    assert_eq!(reopen(Some("")), template);
+    assert_eq!(reopen_dialog(cx, &view, repo_id, Some(typed)).0, typed);
+}
+
+fn commit_box_text(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) -> String {
+    cx.update(|_, app| {
+        let details = view.read(app).details_pane.read(app);
+        details.commit_message_editor.read(app).text(app)
+    })
+}
+
+fn commit_from_dialog(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) {
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                assert_eq!(host.commit_prompt_disabled_reason(cx), None);
+                host.submit_commit_prompt(window, cx);
+            });
+        });
+    });
+}
+
+/// Committing from the dialog, with Git's message or another, uses up what
+/// Git prepared: nothing may offer it for the next commit.
+#[gpui::test]
+fn a_revert_committed_from_the_dialog_leaves_the_commit_box(cx: &mut gpui::TestAppContext) {
+    let revert = "Revert \"x\"\n\nThis reverts commit 1.\n";
+    let template = "ABC-1: ";
+    let repo_id = RepoId(25);
+    for (message, leave_tab, amend) in [
+        (None, false, false),
+        (Some("Take x back"), false, false),
+        (None, true, false),
+        (None, false, true),
+    ] {
+        let (view, cx) = dialog_with_a_template(cx, repo_id, None);
+        let mut repo = shown_repo(cx, &view);
+        repo.suggested_commit_message = Some(revert.into());
+        repo.suggested_commit_message_rev += 1;
+        push_repos(cx, &view, vec![repo.clone()]);
+        assert_eq!(commit_box_text(cx, &view).trim(), revert.trim());
+        let toggle_amend = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, app| {
+                let details = view.read(app).details_pane.clone();
+                details.update(app, |pane, cx| {
+                    pane.toggle_commit_amend(cx);
+                    assert_eq!(pane.amend_toggle_disabled_reason(), None);
+                });
+            });
+        };
+        if amend {
+            toggle_amend(cx);
+            assert_ne!(commit_box_text(cx, &view).trim(), revert.trim());
+        }
+        let offered = reopen_dialog(cx, &view, repo_id, None).0;
+        assert_eq!(offered.trim(), revert.trim());
+        if message.is_some() {
+            reopen_dialog(cx, &view, repo_id, message);
+        }
+        commit_from_dialog(cx, &view);
+
+        let mut repos = vec![repo];
+        if leave_tab {
+            repos.push(open_repo(RepoId(26), "/tmp/another-tab"));
+            push_repos(cx, &view, repos.clone());
+        }
+        finish_commit(cx, &view, repos.clone());
+        if leave_tab {
+            repos.rotate_right(1);
+            push_repos(cx, &view, repos);
+        }
+        if amend {
+            toggle_amend(cx);
+        }
+        assert_eq!(commit_box_text(cx, &view), template);
+        let (offered, blocked) = reopen_dialog(cx, &view, repo_id, None);
+        assert_eq!(offered, template);
+        assert!(blocked.is_some());
+    }
+}
+
+/// The store keeps a merge's message after its commit until Git has answered.
+#[gpui::test]
+fn a_committed_merge_offers_its_message_no_more(cx: &mut gpui::TestAppContext) {
+    let merge = "Merge branch 'x'";
+    let template = "ABC-1: ";
+    let repo_id = RepoId(27);
+    for from_box in [false, true] {
+        let (view, cx) = dialog_with_a_template(cx, repo_id, Some(merge));
+        assert_eq!(commit_box_text(cx, &view), merge);
+        let mut repo = shown_repo(cx, &view);
+        push_repos(cx, &view, vec![repo.clone()]);
+        if from_box {
+            cx.update(|window, app| {
+                let details = view.read(app).details_pane.clone();
+                details.update(app, |pane, cx| {
+                    assert!(pane.submit_commit(false, window, cx));
+                });
+            });
+        } else {
+            reopen_dialog(cx, &view, repo_id, None);
+            commit_from_dialog(cx, &view);
+        }
+        assert_eq!(reopen_dialog(cx, &view, repo_id, None).0, merge);
+
+        finish_commit(cx, &view, vec![repo.clone()]);
+        let shown = cx.update(|_, app| {
+            let host = view.read(app).popover_host.read(app);
+            host.commit_prompt_message_input
+                .read(app)
+                .text()
+                .to_string()
+        });
+        assert_eq!(shown, template, "the open dialog");
+        assert_eq!(commit_box_text(cx, &view), template);
+        assert_eq!(reopen_dialog(cx, &view, repo_id, None).0, template);
+
+        repo.merge_commit_message = Loadable::Ready(None);
+        repo.merge_message_rev += 1;
+        push_repos(cx, &view, vec![repo.clone()]);
+        assert_eq!(reopen_dialog(cx, &view, repo_id, None).0, template);
+
+        repo.merge_commit_message = Loadable::Ready(Some(merge.into()));
+        repo.merge_message_rev += 1;
+        push_repos(cx, &view, vec![repo]);
+        assert_eq!(commit_box_text(cx, &view), merge, "a later merge");
+        assert_eq!(reopen_dialog(cx, &view, repo_id, None).0, merge);
+    }
+}
+
+#[gpui::test]
+fn the_commit_dialog_starts_with_the_message_of_a_merge(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(24);
+    let merge = "Merge branch 'topic'";
+    let (view, cx) = dialog_with_a_template(cx, repo_id, Some(merge));
+    let reopened = reopen_dialog(cx, &view, repo_id, None);
+    assert_eq!(
+        reopened,
+        (merge.to_string(), None),
+        "Git's message can be committed"
+    );
+    let cleared = reopen_dialog(cx, &view, repo_id, Some(""));
+    assert_eq!(cleared.0, merge, "clearing it keeps no draft either");
+    let edited = "Merge the topic";
+    assert_eq!(reopen_dialog(cx, &view, repo_id, None).0, merge);
+    let drafts = cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        host.commit_prompt_message.drafts.len()
+    });
+    assert_eq!(
+        drafts, 0,
+        "Git's own message is no draft to show after the merge"
+    );
+    assert_eq!(reopen_dialog(cx, &view, repo_id, Some(edited)).0, edited);
 }
 
 #[gpui::test]

@@ -222,7 +222,7 @@ impl DetailsPaneView {
     /// Commits, or first asks about the submodule changes the commit would
     /// leave behind. The question opens deferred: the commit shortcut runs
     /// inside the root view's update.
-    fn submit_commit(
+    pub(in crate::view) fn submit_commit(
         &mut self,
         push_after_commit: bool,
         window: &Window,
@@ -282,6 +282,9 @@ impl DetailsPaneView {
             message.trim().to_string().into(),
         );
         pending.parent_message = parent_message.clone().map(SharedString::from);
+        pending.prepared_message = self
+            .active_repo()
+            .and_then(|repo| self.prepared_message(repo, cx));
         self.pending_commits.insert(repo_id, pending);
         self.store.dispatch(options.msg(
             repo_id,

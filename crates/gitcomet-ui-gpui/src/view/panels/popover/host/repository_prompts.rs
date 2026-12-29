@@ -323,12 +323,13 @@ impl PopoverHost {
         if self.active_repo().map(|repo| repo.id) != Some(repo_id) {
             return;
         }
-        let parent_message = self
-            .details_pane
-            .read(cx)
-            .parent_message_for(repo_id, false, cx);
+        let details = self.details_pane.read(cx);
+        let parent_message = details.parent_message_for(repo_id, false, cx);
         let mut pending = PendingCommit::new(&self.state, repo_id, false, message.clone().into());
         pending.parent_message = parent_message.clone().map(SharedString::from);
+        pending.prepared_message = self
+            .active_repo()
+            .and_then(|repo| details.prepared_message(repo, cx));
         self.store
             .dispatch(crate::view::panels::layout::CommitOptions::default().msg(
                 repo_id,
@@ -355,6 +356,9 @@ impl PopoverHost {
             }
             let result = pending.advance(&state);
             if result == Some(true) {
+                self.details_pane.update(cx, |pane, cx| {
+                    pane.finish_dialog_commit(*repo_id, pending, cx);
+                });
                 // A parent message the commit used is spent, as after the
                 // commit form's own commit.
                 if let Some(sent) = &pending.parent_message {
@@ -390,6 +394,23 @@ impl PopoverHost {
             cx.notify();
         }
         self.pending_commit_prompts = pending_commits;
+        self.leave_spent_prepared_message(cx);
+    }
+
+    /// An open dialog showing a message Git prepared, untouched, starts over
+    /// once that message is no longer for the next commit.
+    fn leave_spent_prepared_message(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some(PopoverKind::CommitPrompt { repo_id }) = self.popover else {
+            return;
+        };
+        let CommitPromptStart::Prepared(message) = &self.commit_prompt_message.start else {
+            return;
+        };
+        let untouched = self.commit_prompt_message_input.read(cx).text().trim() == message.trim();
+        let current = self.commit_prompt_start(repo_id, cx);
+        if untouched && !matches!(&current, CommitPromptStart::Prepared(now) if now == message) {
+            self.restore_commit_prompt_message(repo_id, cx);
+        }
     }
 
     pub(in crate::view::panels::popover) fn save_commit_prompt_draft(
@@ -399,46 +420,67 @@ impl PopoverHost {
         let Some(PopoverKind::CommitPrompt { repo_id }) = self.popover else {
             return;
         };
-        if self.message_in_commit_prompt(cx) == MessageInBox::Written {
-            let draft = self.commit_prompt_message_input.read(cx).text().to_string();
-            self.commit_prompt_message
-                .drafts
-                .insert(repo_id, draft.into());
+        let text = self.commit_prompt_message_input.read(cx).text();
+        let written = self.message_in_commit_prompt(cx) == MessageInBox::Written
+            && !matches!(
+                &self.commit_prompt_message.start,
+                CommitPromptStart::Prepared(message) if text.trim() == message.trim()
+            );
+        let drafts = &mut self.commit_prompt_message.drafts;
+        if written {
+            drafts.insert(repo_id, text.to_string().into());
         } else {
-            self.commit_prompt_message.drafts.remove(&repo_id);
+            drafts.remove(&repo_id);
         }
     }
 
     fn message_in_commit_prompt(&self, cx: &gpui::App) -> MessageInBox {
-        MessageInBox::of(
-            self.commit_prompt_message_input.read(cx).text(),
-            self.commit_prompt_message.filled_with.as_deref(),
-        )
+        let template = match &self.commit_prompt_message.start {
+            CommitPromptStart::Template(template) => Some(template.as_ref()),
+            CommitPromptStart::Draft | CommitPromptStart::Prepared(_) => None,
+        };
+        MessageInBox::of(self.commit_prompt_message_input.read(cx).text(), template)
     }
 
-    /// The message the dialog kept for `repo_id`, or else the project's template.
+    /// Without a draft the dialog starts as the commit box does: from the
+    /// message Git prepared, or else from the project's template.
+    fn commit_prompt_start(&self, repo_id: RepoId, cx: &gpui::App) -> CommitPromptStart {
+        let Some(repo) = self.state.repos.iter().find(|repo| repo.id == repo_id) else {
+            return CommitPromptStart::Draft;
+        };
+        let details = self.details_pane.read(cx);
+        if let Some(message) = details.prepared_message(repo, cx) {
+            return CommitPromptStart::Prepared(message);
+        }
+        CommitTemplate::of(repo)
+            .text()
+            .map_or(CommitPromptStart::Draft, CommitPromptStart::Template)
+    }
+
+    /// Shows the message the dialog kept for `repo_id`, or starts a new one.
     pub(in crate::view::panels::popover) fn restore_commit_prompt_message(
         &mut self,
         repo_id: RepoId,
         cx: &mut gpui::Context<Self>,
     ) {
         let draft = self.commit_prompt_message.drafts.get(&repo_id).cloned();
-        self.commit_prompt_message.filled_with = if draft.is_some() {
-            None
-        } else {
-            let repo = self.state.repos.iter().find(|repo| repo.id == repo_id);
-            repo.and_then(|repo| CommitTemplate::of(repo).text())
+        let start = match &draft {
+            Some(_) => CommitPromptStart::Draft,
+            None => self.commit_prompt_start(repo_id, cx),
         };
-        let template = self.commit_prompt_message.filled_with.clone();
+        self.commit_prompt_message.start = start.clone();
         self.commit_prompt_message_input.update(cx, |input, cx| {
             input.clear_transient_key_presses();
-            match template {
-                Some(template) => {
+            match start {
+                CommitPromptStart::Template(template) => {
                     input.set_text(template.to_string(), cx);
                     let summary_end = template.find('\n').unwrap_or(template.len());
                     input.set_caret(summary_end, cx);
                 }
-                None => input.set_text(draft.unwrap_or_default().to_string(), cx),
+                CommitPromptStart::Prepared(message) => input.set_text(message.to_string(), cx),
+                CommitPromptStart::Draft => {
+                    input.set_text(draft.unwrap_or_default().to_string(), cx);
+                }
             }
             cx.notify();
         });

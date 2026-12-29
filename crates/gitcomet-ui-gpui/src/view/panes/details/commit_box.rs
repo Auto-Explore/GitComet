@@ -2,9 +2,11 @@
 
 use super::DetailsPaneView;
 use crate::view::commit_template::CommitTemplate;
+use crate::view::pending_commit::PendingCommit;
 use gitcomet_core::commit_message::MessageInBox;
-use gitcomet_state::model::RepoId;
+use gitcomet_state::model::{AppState, Loadable, RepoId, RepoState};
 use gpui::{App, SharedString, point, px};
+use rustc_hash::FxHashMap;
 
 #[derive(Default)]
 pub(super) struct CommitBox {
@@ -16,6 +18,39 @@ pub(super) struct CommitBox {
     /// The text amend replaced with HEAD's message, which amend off puts
     /// back; empty when nothing was written. `None` while not amending.
     pub(super) set_aside: Option<SharedString>,
+    /// Merge messages a commit used up. The store keeps one until it has
+    /// asked Git again.
+    spent_merges: FxHashMap<RepoId, SharedString>,
+}
+
+impl CommitBox {
+    /// The message of the merge `repo` is in, unless it was committed.
+    pub(super) fn merge_message(&self, repo: &RepoState) -> Option<SharedString> {
+        let Loadable::Ready(Some(message)) = &repo.merge_commit_message else {
+            return None;
+        };
+        let spent = self.spent_merges.get(&repo.id);
+        (spent.map(SharedString::as_ref) != Some(message.as_str())).then(|| message.clone().into())
+    }
+
+    pub(super) fn spend_merge(&mut self, repo_id: RepoId, commit: &PendingCommit) {
+        if let Some(message) = &commit.prepared_message {
+            self.spent_merges.insert(repo_id, message.clone());
+        }
+    }
+
+    /// Git has answered since, so a later merge may use the same words.
+    pub(super) fn forget_spent_merges(&mut self, state: &AppState) {
+        self.spent_merges.retain(|repo_id, spent| {
+            state.repos.iter().any(|repo| {
+                repo.id == *repo_id
+                    && matches!(
+                        &repo.merge_commit_message,
+                        Loadable::Ready(Some(message)) if message == spent.as_ref()
+                    )
+            })
+        });
+    }
 }
 
 impl DetailsPaneView {
@@ -32,6 +67,27 @@ impl DetailsPaneView {
             MessageInBox::Blank | MessageInBox::UntouchedTemplate => SharedString::default(),
             MessageInBox::Written => self.commit_message_editor.read(cx).text(cx).into(),
         }
+    }
+
+    /// The message Git prepared for the next commit of `repo`: a merge's, or
+    /// a staged revert's while the box still holds it, since the store keeps
+    /// that one after its commit.
+    pub(in crate::view) fn prepared_message(
+        &self,
+        repo: &RepoState,
+        cx: &App,
+    ) -> Option<SharedString> {
+        if let Some(message) = self.commit_box.merge_message(repo) {
+            return Some(message);
+        }
+        let (_, suggested) = self.applied_commit_suggestions.get(&repo.id)?;
+        let suggested = suggested.as_ref()?;
+        let held = match &self.commit_box.set_aside {
+            Some(text) => text.clone(),
+            None => self.commit_message_editor.read(cx).text(cx).into(),
+        };
+        (self.active_repo_id() == Some(repo.id) && held == *suggested)
+            .then(|| suggested.clone().into())
     }
 
     /// Whether the user wrote nothing, so the box may be filled.
@@ -68,6 +124,47 @@ impl DetailsPaneView {
         match kept.filter(|kept| !kept.is_empty()) {
             Some(kept) => self.set_commit_message_programmatically(kept.to_string(), cx),
             None => self.start_commit_message(cx),
+        }
+    }
+
+    /// A commit from the Commit Changes dialog is done, so the box starts over
+    /// if it still holds a message that commit used up. So does the tab's
+    /// draft.
+    pub(in crate::view) fn finish_dialog_commit(
+        &mut self,
+        repo_id: RepoId,
+        commit: &PendingCommit,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.commit_box.spend_merge(repo_id, commit);
+        if self.active_repo_id() != Some(repo_id) {
+            let drafts = &mut self.commit_message_drafts;
+            if drafts
+                .get(&repo_id)
+                .is_some_and(|draft| commit.spent(draft))
+            {
+                drafts.remove(&repo_id);
+            }
+        } else if self.commit_amend_enabled {
+            let set_aside = &mut self.commit_box.set_aside;
+            if set_aside.as_deref().is_some_and(|text| commit.spent(text)) {
+                *set_aside = Some(SharedString::default());
+            }
+        } else if commit.spent(&self.commit_message_editor.read(cx).text(cx)) {
+            self.start_commit_message(cx);
+            cx.notify();
+        }
+    }
+
+    /// Fills a new pane from a repository that may be loaded already, as in a
+    /// second window.
+    pub(super) fn open_commit_message(&mut self, cx: &mut gpui::Context<Self>) {
+        self.enter_commit_message(None, self.active_repo_id(), cx);
+        let prepared = self
+            .active_repo()
+            .and_then(|repo| self.prepared_message(repo, cx));
+        if let Some(message) = prepared {
+            self.set_commit_message_programmatically(message.to_string(), cx);
         }
     }
 

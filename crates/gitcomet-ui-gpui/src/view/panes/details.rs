@@ -667,6 +667,7 @@ impl DetailsPaneView {
         };
         pane.sync_scaled_section_heights_from_design();
         pane.request_selected_stash();
+        pane.open_commit_message(cx);
         pane
     }
 
@@ -1069,6 +1070,7 @@ impl DetailsPaneView {
             }
             let result = pending.advance(next);
             if result == Some(true) {
+                self.commit_box.spend_merge(*repo_id, pending);
                 let active = self.state.active_repo == Some(*repo_id);
                 if let Some(sent) = &pending.parent_message {
                     changed |= self.parent_message.clear_sent(*repo_id, active, sent, cx);
@@ -1241,10 +1243,8 @@ impl DetailsPaneView {
         let next_range_selection = next_repo.and_then(|r| r.history_state.range_selection.clone());
         let next_selected_commit = next_repo.and_then(|r| r.history_state.selected_commit.clone());
         let next_multi_commits = next_repo.map(|r| r.history_state.multi_selection.commits.clone());
-        let next_merge_message = next_repo.and_then(|r| match &r.merge_commit_message {
-            Loadable::Ready(Some(message)) => Some(message.clone()),
-            _ => None,
-        });
+        self.commit_box.forget_spent_merges(&next);
+        let next_merge_message = next_repo.and_then(|repo| self.commit_box.merge_message(repo));
 
         self.state = next;
         self.advance_commit_reword_submission(cx);
@@ -1361,7 +1361,7 @@ impl DetailsPaneView {
             && !draft_restored
             && let Some(message) = next_merge_message
         {
-            self.set_commit_message_programmatically(message, cx);
+            self.set_commit_message_programmatically(message.to_string(), cx);
         }
 
         self.apply_pending_amend_prefill(cx);
