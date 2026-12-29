@@ -2,6 +2,8 @@
 
 use super::*;
 
+#[path = "commit_reword_bare.rs"]
+mod reword_bare;
 #[path = "commit_reword_lifecycle.rs"]
 mod reword_lifecycle;
 

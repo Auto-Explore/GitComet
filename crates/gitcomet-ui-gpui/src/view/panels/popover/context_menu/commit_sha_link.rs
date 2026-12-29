@@ -23,9 +23,12 @@ pub(super) fn model(
             });
         match availability {
             None => EditEntry::Blocked("The commit is still loading".into()),
-            Some(availability) => match (availability.blocker, availability.published_on) {
-                (Some(blocker), _) => EditEntry::Blocked(blocker.into()),
-                (None, published_on) => EditEntry::Available { published_on },
+            Some(availability) => match availability.blocker {
+                Some(blocker) => EditEntry::Blocked(blocker.into()),
+                None => EditEntry::Available {
+                    published_on: availability.published_on,
+                    rewrites_in_bare: availability.rewrites_in_bare,
+                },
             },
         }
     });
@@ -37,8 +40,12 @@ pub(super) fn model(
 enum EditEntry {
     /// The reason it cannot, worded for the tooltip.
     Blocked(SharedString),
-    /// The upstream that already has the commit, if any.
-    Available { published_on: Option<String> },
+    /// The upstream that already has the commit, if any, and what a bare
+    /// repository's edit rewrites where it is.
+    Available {
+        published_on: Option<String>,
+        rewrites_in_bare: Option<String>,
+    },
 }
 
 fn model_with(repo_id: RepoId, commit_id: &CommitId, edit: Option<EditEntry>) -> ContextMenuModel {
@@ -52,7 +59,19 @@ fn model_with(repo_id: RepoId, commit_id: &CommitId, edit: Option<EditEntry>) ->
         let (disabled, tooltip): (bool, SharedString) = match edit {
             EditEntry::Blocked(reason) => (true, reason),
             EditEntry::Available {
+                rewrites_in_bare: Some(target),
+                ..
+            } => (
+                false,
+                format!(
+                    "Edit the message in place. This repository is bare, so updating \
+                     it rewrites {target} here straight away."
+                )
+                .into(),
+            ),
+            EditEntry::Available {
                 published_on: Some(upstream),
+                ..
             } => (
                 false,
                 format!(
@@ -61,9 +80,7 @@ fn model_with(repo_id: RepoId, commit_id: &CommitId, edit: Option<EditEntry>) ->
                 )
                 .into(),
             ),
-            EditEntry::Available { published_on: None } => {
-                (false, "Edit the message in place".into())
-            }
+            EditEntry::Available { .. } => (false, "Edit the message in place".into()),
         };
         let disabled_reason = if disabled {
             Some(tooltip)
@@ -193,15 +210,29 @@ mod tests {
             (true, "A merge after this commit".to_owned())
         );
         assert_eq!(
-            entry(EditEntry::Available { published_on: None }),
+            entry(EditEntry::Available {
+                published_on: None,
+                rewrites_in_bare: None,
+            }),
             (false, "Edit the message in place".to_owned())
         );
         assert!(
             entry(EditEntry::Available {
-                published_on: Some("origin/main".into())
+                published_on: Some("origin/main".into()),
+                rewrites_in_bare: None,
             })
             .1
             .contains("origin/main already has this commit")
+        );
+        // A bare repository's own branch is rewritten first, whatever the
+        // upstream has.
+        assert!(
+            entry(EditEntry::Available {
+                published_on: Some("origin/main".into()),
+                rewrites_in_bare: Some("main".into()),
+            })
+            .1
+            .contains("rewrites main here straight away")
         );
     }
 }

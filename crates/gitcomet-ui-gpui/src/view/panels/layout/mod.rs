@@ -23,9 +23,11 @@ pub(super) use commit_author_line::CommitAuthorSlot;
 pub(in crate::view) use commit_form::{CommitOptions, submodules_left_behind};
 use commit_metadata::*;
 pub(in crate::view) use commit_reword::commit_reword_availability;
-#[cfg(test)]
-pub(in crate::view) use commit_reword::commit_reword_blocker;
 pub(in crate::view) use commit_reword::commit_reword_submittable;
+#[cfg(test)]
+pub(in crate::view) use commit_reword::{
+    CommitRewordAvailability, bare_rewrite_warning, commit_reword_blocker,
+};
 use comparison::*;
 #[cfg(test)]
 use file_lists::*;

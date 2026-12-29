@@ -520,9 +520,9 @@ use panels::{
 };
 pub(crate) use panes::DiffRenderer;
 use panes::{
-    CollapsedSidebarSection, CommitRewordDraft, CommitRewordSubmission, DetailsPaneInit,
-    DetailsPaneView, DiffRendererInit, HistoryPrimarySelection, HistoryView, MainPaneView,
-    ReflogPaneInit, ReflogPaneView, SidebarPaneView, history_primary_selection,
+    CollapsedSidebarSection, CommitRewordConfirmation, CommitRewordDraft, CommitRewordSubmission,
+    DetailsPaneInit, DetailsPaneView, DiffRendererInit, HistoryPrimarySelection, HistoryView,
+    MainPaneView, ReflogPaneInit, ReflogPaneView, SidebarPaneView, history_primary_selection,
 };
 pub(crate) use settings_window::{SettingsWindowView, open_settings_window};
 use toast_host::ToastHost;
