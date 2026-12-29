@@ -130,7 +130,7 @@ GitComet is built for macOS 13 (Ventura) or later. Our source review found no in
 
 ### Remote protocols
 
-**Settings → Security / Privacy → Allowed remote protocols** controls which explicit URL schemes you can enter. Clone, fetch, pull, push, remote-ref lookups, and submodule operations also apply your HTTP, HTTPS, Git, FTP, and FTPS settings after Git rewrites a URL. Git treats SSH aliases as one transport. Configured remotes continue to use Git's rules for file and SSH transports so local paths and SCP-style addresses remain usable. Git’s own rules also govern custom transport helpers selected by a rewrite. Git LFS and git-annex use their own connection settings.
+**Settings → Security / Privacy → Allowed remote protocols** controls which explicit URL schemes you can enter. Clone, fetch, pull, push, remote-ref lookups, and submodule operations also apply your HTTP, HTTPS, Git, FTP, and FTPS settings after Git rewrites a URL. Git treats SSH aliases as one transport. Configured remotes continue to use Git's rules for file and SSH transports so local paths and SCP-style addresses remain usable. Git’s own rules also govern custom transport helpers selected by a rewrite, with one exception: if GitComet is started with `GIT_ALLOW_PROTOCOL` set, it keeps only the built-in transports from that list, so Git refuses custom helpers. Git LFS and git-annex use their own connection settings.
 
 ### GitComet User Survey
 
