@@ -973,9 +973,10 @@ Git writes no filters unless told to, and then only for new commits. Once the
 newest layer of the graph has them it keeps to that, `git gc` included. So when
 [repository maintenance](../crates/gitcomet-git-gix/src/repo/maintenance.rs)
 writes the graph, because 5,000 commits or more are outside it, a second step
-gives filters to all of its layers. It leaves them out where
-`commitGraph.changedPaths` is `false` or they would go unread. Stopping that step
-keeps the graph of the first. Times and Git's private memory on the same machine:
+gives filters to all of its layers. Where `commitGraph.changedPaths` is `false` or
+they would go unread, it adds none, not even to a graph that has some. Stopping
+the second step keeps the graph of the first. Times and Git's private memory on
+the same machine:
 
 | Repository (commits) | Graph | Filters, once | Graph and filters later | Size of the graph |
 | --- | ---: | ---: | ---: | ---: |

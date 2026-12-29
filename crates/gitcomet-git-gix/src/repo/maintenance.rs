@@ -61,8 +61,15 @@ impl GixRepo {
         if !commit_graph_is_behind(&repo, COMMIT_GRAPH_STALE_COMMITS) {
             return Ok(None);
         }
-        let written = self.write_commit_graph(&["--split"])?;
-        if keeps_changed_path_filters(&repo) && CommitGraph::of(&repo).lacks_filters() {
+        let filters_wanted = keeps_changed_path_filters(&repo);
+        // Git adds to the filters it finds even where they are turned off.
+        let split: &[&str] = if filters_wanted {
+            &["--split"]
+        } else {
+            &["--split", "--no-changed-paths"]
+        };
+        let written = self.write_commit_graph(split)?;
+        if filters_wanted && CommitGraph::of(&repo).lacks_filters() {
             // Several times the work of the graph itself, which is of use
             // already if the user stops this or another Git holds the lock.
             let filters = ["--split=replace", "--changed-paths", "--progress"];

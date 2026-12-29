@@ -225,6 +225,20 @@ fn layers_have_filters(repo: &Path) -> Vec<bool> {
         .collect()
 }
 
+/// Writes a commit-graph of `commit` and its ancestors.
+fn write_commit_graph_up_to(repo: &Path, commit: &str, args: &[&str]) {
+    let id = git_stdout(repo, &["rev-parse", commit]);
+    let mut child = git_cmd(repo)
+        .args(["commit-graph", "write", "--split", "--stdin-commits"])
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("write the graph");
+    std::io::Write::write_all(&mut child.stdin.take().expect("stdin"), id.as_bytes())
+        .expect("name the commit");
+    assert!(child.wait().expect("write the graph").success());
+}
+
 /// History reads walk every commit outside the commit-graph, so a repository
 /// with thousands of them is offered maintenance, and Start writes the graph.
 #[test]
@@ -253,16 +267,7 @@ fn many_commits_outside_the_commit_graph_are_recommended_then_covered() {
 fn maintenance_gives_filters_to_the_commits_already_in_the_graph() {
     let dir = tempfile::tempdir().expect("tempdir");
     let repo = repo_with_linear_history(dir.path(), 5_100);
-    let write = ["commit-graph", "write", "--split", "--stdin-commits"];
-    let old = git_stdout(&repo, &["rev-parse", "main~5050"]);
-    let mut child = git_cmd(&repo)
-        .args(write)
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .expect("write the old graph");
-    std::io::Write::write_all(&mut child.stdin.take().expect("stdin"), old.as_bytes())
-        .expect("name the old commit");
-    assert!(child.wait().expect("write the old graph").success());
+    write_commit_graph_up_to(&repo, "main~5050", &[]);
     assert_eq!(layers_have_filters(&repo), [false]);
 
     let opened = GixBackend.open(&repo).expect("open repo");
@@ -271,6 +276,7 @@ fn maintenance_gives_filters_to_the_commits_already_in_the_graph() {
     run_git(&repo, &["commit-graph", "verify"]);
 }
 
+/// Left to itself, Git adds to the filters that a graph already has.
 #[test]
 fn filters_that_are_turned_off_or_go_unread_are_not_written() {
     for (key, value) in [
@@ -278,11 +284,15 @@ fn filters_that_are_turned_off_or_go_unread_are_not_written() {
         ("commitGraph.changedPathsVersion", "0"),
     ] {
         let dir = tempfile::tempdir().expect("tempdir");
-        let repo = repo_with_linear_history(dir.path(), 5_000);
+        let repo = repo_with_linear_history(dir.path(), 15_100);
+        // Too large for Git to merge the next layer into it.
+        write_commit_graph_up_to(&repo, "main~5000", &["--changed-paths"]);
+        assert_eq!(layers_have_filters(&repo), [true]);
         run_git(&repo, &["config", key, value]);
         let opened = GixBackend.open(&repo).expect("open repo");
         opened.run_maintenance_with_output().expect("maintenance");
-        assert_eq!(layers_have_filters(&repo), [false], "{key}");
+        assert_eq!(layers_have_filters(&repo), [true, false], "{key}");
+        run_git(&repo, &["commit-graph", "verify"]);
     }
 }
 
