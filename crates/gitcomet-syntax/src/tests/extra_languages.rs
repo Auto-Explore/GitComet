@@ -190,7 +190,7 @@ fn yaml_heuristic_reads_a_colon_inside_a_scalar_as_part_of_it() {
             .map(|token| (token.kind, &line[token.range]))
             .collect()
     };
-    use SyntaxTokenKind::{Boolean, Number, Property, Punctuation, String};
+    use SyntaxTokenKind::{Boolean, Comment, Number, Property, Punctuation, String};
     for (line, expected) in [
         (
             "  - https://example.com/a",
@@ -199,6 +199,14 @@ fn yaml_heuristic_reads_a_colon_inside_a_scalar_as_part_of_it() {
         (
             "      - 8080:80",
             vec![(Punctuation, "-"), (String, "8080:80")],
+        ),
+        (
+            "- https://host/docs#install # note",
+            vec![
+                (Punctuation, "-"),
+                (String, "https://host/docs#install"),
+                (Comment, "# note"),
+            ],
         ),
         ("  - example", vec![(Punctuation, "-"), (String, "example")]),
         ("  - 42", vec![(Punctuation, "-"), (Number, "42")]),
