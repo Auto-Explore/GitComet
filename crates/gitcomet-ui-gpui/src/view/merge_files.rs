@@ -50,7 +50,8 @@ pub(in crate::view) struct MergeFile {
     target: FocusedMergetoolBootstrap,
     callers: Vec<Caller>,
     state: MergeFileState,
-    /// What the callers hear when the window closes before this is saved.
+    /// What the callers hear when the window closes now. A file that is saved
+    /// already stays open if somebody went on with it during the save.
     closes_as: MergeOutcome,
 }
 
@@ -80,6 +81,15 @@ impl MergeFile {
 
     fn is_pending(&self) -> bool {
         matches!(self.state, MergeFileState::Waiting | MergeFileState::Open)
+    }
+
+    /// What the callers hear of a file that ends like this. Closing one without
+    /// another save does not take back what the last save wrote.
+    fn ends_as(&self, outcome: MergeOutcome) -> MergeOutcome {
+        match (self.closes_as, outcome) {
+            (MergeOutcome::Saved, MergeOutcome::Cancelled) => MergeOutcome::Saved,
+            _ => outcome,
+        }
     }
 
     fn answer(&mut self, outcome: MergeOutcome) {
@@ -356,6 +366,7 @@ impl MergeFiles {
         let Some(file) = self.pending_mut(id) else {
             return;
         };
+        let outcome = file.ends_as(outcome);
         file.state = if outcome == MergeOutcome::Saved {
             MergeFileState::Saved
         } else {
@@ -370,11 +381,10 @@ impl MergeFiles {
         cx.notify();
     }
 
-    /// What the callers of a file hear when the window closes before it is
-    /// saved.
+    /// What the callers of a file hear when the window closes while it is open.
     pub(in crate::view) fn close_as(&mut self, id: MergeFileId, outcome: MergeOutcome) {
         if let Some(file) = self.pending_mut(id) {
-            file.closes_as = outcome;
+            file.closes_as = file.ends_as(outcome);
         }
     }
 
@@ -742,6 +752,35 @@ mod tests {
             "the file on screen can still be saved"
         );
         assert!(answers.all().is_empty(), "nobody is there to hear it");
+    }
+
+    /// Somebody can go on with a file during its save.
+    #[gpui::test]
+    fn giving_up_a_file_does_not_take_its_save_back(cx: &mut TestAppContext) {
+        use MergeOutcome::{Cancelled, Failed};
+        let answers = Answers::default();
+        let files = cx.new(|cx| MergeFiles::new(config("a.txt"), cx));
+        files.update(cx, |files, cx| {
+            for (name, path) in [("a", "a.txt"), ("b", "b.txt"), ("c", "c.txt")] {
+                files.add(answers.request(name, path), cx);
+            }
+            files.close_open_as(MergeOutcome::Saved);
+            files.close_open_as(Cancelled);
+            files.finish_open(Cancelled, cx);
+            assert!(files.show(1, cx));
+            files.close_open_as(MergeOutcome::Saved);
+            files.close_open_as(Failed);
+            files.close_open_as(Cancelled);
+            files.finish_open(Cancelled, cx);
+            assert!(files.show(2, cx));
+            files.close_open_as(MergeOutcome::Saved);
+            files.close_open_as(Cancelled);
+            let list = [("a.txt", Saved), ("b.txt", Closed), ("c.txt", Open)];
+            assert_eq!(states(files), named(&list));
+        });
+        drop(files);
+        cx.update(|_| {});
+        assert_eq!(answers.all(), [("a", 0), ("b", 1), ("c", 0)]);
     }
 
     #[gpui::test]

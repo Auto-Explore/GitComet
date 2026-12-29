@@ -452,6 +452,57 @@ fn a_failed_save_does_not_follow_to_another_file(cx: &mut gpui::TestAppContext) 
     assert_eq!(run.on_disk("a.txt"), "ours\n");
 }
 
+/// Somebody types on during a save, which wrote a whole merge. Git puts the
+/// conflict back into a file that is not saved, so it hears that this one is.
+fn close_after_an_overtaken_save(cx: &mut gpui::TestAppContext, takes_the_rest_back: bool) {
+    let (mut run, _first) = MergeRun::start(cx, &["a.txt", "b.txt"]);
+    shortcuts::bind_app_keys_and_global_diff_fallback_for_test(run.cx);
+    run.shows("a.txt");
+    let _second = run.ask("b.txt");
+    take_local(run.cx, &run.view);
+    let renderer = crate::view::test_support::diff_renderer(run.cx, &run.view);
+    run.cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            let repo_id = pane.active_repo_id().expect("an open repository");
+            pane.focused_mergetool_save_and_exit(repo_id, "a.txt".into(), cx);
+            type_at_end(pane, "later\n", cx);
+        });
+    });
+    run.wait("the end of the save", |_, app| {
+        renderer.read(app).focused_retry_available().is_some()
+    });
+    assert_eq!(run.on_disk("a.txt"), "ours\n");
+    assert_eq!(merge_result(run.cx, &run.view), "ours\nlater\n");
+    if takes_the_rest_back {
+        let merge = merge_view(run.cx, &run.view);
+        run.cx
+            .update(|window, app| merge.update(app, |merge, cx| merge.undo(window, cx)));
+        assert_eq!(merge_result(run.cx, &run.view), "ours\n");
+    }
+
+    run.cx.simulate_keystrokes("escape");
+    let asks = !takes_the_rest_back;
+    assert_eq!(run.cx.has_pending_prompt(), asks);
+    if asks {
+        run.cx.simulate_prompt_answer("Close without saving");
+        run.cx.run_until_parked();
+    }
+    run.wait_for_answers(&[("a.txt", 0)]);
+    assert_eq!(run.on_disk("a.txt"), "ours\n");
+    run.shows("b.txt");
+    assert_eq!(run.list()[0], "a.txt (saved)");
+}
+
+#[gpui::test]
+fn a_save_counts_when_the_edits_after_it_are_given_up(cx: &mut gpui::TestAppContext) {
+    close_after_an_overtaken_save(cx, false);
+}
+
+#[gpui::test]
+fn a_file_is_saved_once_the_edits_after_it_are_undone(cx: &mut gpui::TestAppContext) {
+    close_after_an_overtaken_save(cx, true);
+}
+
 #[gpui::test]
 fn cancelling_goes_on_to_a_file_that_waits(cx: &mut gpui::TestAppContext) {
     let (mut run, _first) = MergeRun::start(cx, &["a.txt", "b.txt"]);

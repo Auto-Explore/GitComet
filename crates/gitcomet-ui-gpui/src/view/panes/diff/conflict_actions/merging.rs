@@ -151,7 +151,7 @@ impl DiffRenderer {
     }
 
     /// Note whether the merge says something else than its file.
-    pub(super) fn note_merge_version(&mut self, cx: &App) {
+    pub(in crate::view::panes::diff) fn note_merge_version(&mut self, cx: &App) {
         let version = self.merge_version(cx);
         let saved = self.conflict_edits.saved.as_ref();
         self.conflict_edits.modified = saved.is_some() && saved != version.as_ref();

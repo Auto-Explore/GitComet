@@ -948,6 +948,14 @@ enum Arrives {
     NewerSides,
 }
 
+/// Whether the store has the sides of `a.txt`, and what the first save wrote.
+fn is_read_again(repo: &RepoState) -> bool {
+    let Loadable::Ready(Some(file)) = &repo.conflict_state.conflict_file else {
+        return false;
+    };
+    file.base.is_some() && file.current.as_deref() == Some("ours\n")
+}
+
 /// What somebody types during a save is saved by the next one. Only this
 /// window wrote the file meanwhile, whatever a read from before says.
 fn save_twice(cx: &mut gpui::TestAppContext, mode: GitCometViewMode, arrives: Arrives) {
@@ -982,7 +990,7 @@ fn save_twice(cx: &mut gpui::TestAppContext, mode: GitCometViewMode, arrives: Ar
         });
     });
     wait_for_conflict_save(cx, &view);
-    assert_eq!(closing_code(cx, &renderer), is_merge_window.then_some(2));
+    assert_eq!(closing_code(cx, &renderer), is_merge_window.then_some(0));
     let file = dir.path().join("a.txt");
     assert_eq!(fs::read(&file).unwrap(), b"ours\n");
 
@@ -995,15 +1003,28 @@ fn save_twice(cx: &mut gpui::TestAppContext, mode: GitCometViewMode, arrives: Ar
                 merge.undo(window, cx);
             });
         });
+        store.dispatch(Msg::LoadConflictFile {
+            repo_id: REPO,
+            path: "a.txt".into(),
+            mode: ConflictFileLoadMode::Full,
+        });
+        let saved = wait_for(cx, &view, &store, "a read after the save", is_read_again);
+        // This is the text that the file had, but it has another one by now. So
+        // it is unsaved work, which waits while something else is on screen.
+        cx.update(|_, app| {
+            renderer.update(app, |pane, cx| {
+                assert!(pane.conflict_resolved_output_is_modified());
+                pane.apply_input(switched(&saved), cx);
+                assert_eq!(pane.unsaved_resolutions().count(), 1);
+                pane.apply_input(DiffPaneInput::selected(saved), cx);
+                assert_eq!(result_text(pane, cx), "base\n");
+                assert!(pane.conflict_resolved_output_is_modified());
+            });
+        });
     }
     let arrived = if arrives == Arrives::NewerSides {
-        wait_for(cx, &view, &store, "the sides after the save", |repo| {
-            let conflict = &repo.conflict_state;
-            let Loadable::Ready(Some(file)) = &conflict.conflict_file else {
-                return false;
-            };
-            file.base.is_some() && file.current.as_deref() == Some("ours\n")
-        })
+        let read = "the sides after the save";
+        wait_for(cx, &view, &store, read, is_read_again)
     } else {
         let mut older = (*before).clone();
         older.repos[0].conflict_state.conflict_rev += 100;

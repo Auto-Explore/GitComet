@@ -2,7 +2,7 @@ use super::super::conflict_actions::ShownMerge;
 use super::{DiffCommand, DiffRenderer, MergeVersion, OperationId, RepoId, Written, components};
 use crate::view::ConflictResolverUiState;
 use gitcomet_core::domain::{DiffArea, DiffTarget};
-use gitcomet_core::text_format::{SideTextFormat, TextFormat};
+use gitcomet_core::text_format::SideTextFormat;
 use gitcomet_state::model::ConflictLoadRequestId;
 use gitcomet_state::msg::{Msg, WorktreeSaveBaseline, WorktreeSaveOutcome};
 use gpui::{App, Context};
@@ -22,10 +22,8 @@ pub(super) struct SubmittedEdit {
     repo_id: RepoId,
     lifetime: u64,
     path: PathBuf,
-    version: Option<MergeVersion>,
     written: Written,
     load_request: ConflictLoadRequestId,
-    chosen_format: Option<TextFormat>,
 }
 
 impl Save {
@@ -72,11 +70,7 @@ impl Save {
         };
         if written && output.resolver.loaded_file.is_some() {
             *output.superseded = Some(edit.load_request);
-            edit.written.note(output.resolver);
-            *output.saved = edit.version;
-            if output.resolver.output_save_format == edit.chosen_format {
-                output.resolver.output_save_format = None;
-            }
+            edit.written.note(output.resolver, output.saved);
         }
         if warning || output.modified() || output.resolver.output_save_format.is_some() {
             *self = Self::Retained;
@@ -305,10 +299,8 @@ impl DiffRenderer {
             repo_id,
             lifetime,
             path: path.clone(),
-            version: self.merge_version(cx),
             written,
             load_request,
-            chosen_format: self.conflict_resolver.output_save_format,
         }));
         let (completion, completed) = smol::channel::bounded(1);
         let save = Msg::SaveWorktreeFile {

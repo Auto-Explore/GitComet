@@ -1627,7 +1627,8 @@ fn focused_mergetool_keeps_new_edits_during_a_save(cx: &mut gpui::TestAppContext
     });
     wait_for_conflict_save(cx, &view);
     assert_eq!(std::fs::read(&file).unwrap(), b"ours\n");
-    assert_eq!(closing_code(cx, &renderer), Some(2));
+    // Git keeps what is saved if the window closes now.
+    assert_eq!(closing_code(cx, &renderer), Some(0));
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             assert_eq!(result_text(pane, cx), "ours\nlater\n");

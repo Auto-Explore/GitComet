@@ -11,7 +11,7 @@ use gitcomet_core::filesystem::{
     absolute_identity,
 };
 use gitcomet_core::services::{CancellationToken, GitRepository};
-use gitcomet_core::text_format::SideTextFormat;
+use gitcomet_core::text_format::{SideTextFormat, TextFormat};
 use gitcomet_state::model::{ConflictLoadRequestId, RepoState};
 use gitcomet_state::msg::Msg;
 use gpui::{Context, PromptButton, PromptLevel, SharedString, Window};
@@ -53,22 +53,30 @@ pub(super) struct ConflictEditSession {
     drafts: Vec<worktree::Draft>,
 }
 
-/// The text that a save writes into the file.
+/// What a save writes into the file, and the merge that it comes from.
 #[derive(Clone)]
 struct Written {
     text: Arc<str>,
     bytes: Arc<[u8]>,
     format: Option<SideTextFormat>,
+    version: Option<MergeVersion>,
+    /// The encoding that somebody chose for it.
+    chosen_format: Option<TextFormat>,
 }
 
 impl Written {
-    /// The save is done, and the file on disk says this now.
-    fn note(self, resolver: &mut ConflictResolverUiState) {
+    /// The save is done, and the file on disk says this now. Any other version
+    /// of the merge is unsaved, also the one that the file had before.
+    fn note(self, resolver: &mut ConflictResolverUiState, saved: &mut Option<MergeVersion>) {
         if let Some(file) = &mut resolver.loaded_file {
             file.current = Some(self.text);
             file.current_bytes = Some(self.bytes);
         }
         resolver.output_saved_format = self.format;
+        if resolver.output_save_format == self.chosen_format {
+            resolver.output_save_format = None;
+        }
+        *saved = self.version;
     }
 }
 
@@ -98,8 +106,6 @@ enum FocusedSave {
     Pending {
         submission: Submission,
         id: OperationId,
-        version: Option<MergeVersion>,
-        format: Option<gitcomet_core::text_format::TextFormat>,
         written: Option<Written>,
         exporting: bool,
     },
@@ -448,6 +454,8 @@ impl DiffRenderer {
             text: text.into(),
             bytes: bytes.into_bytes(),
             format: self.conflict_output_text_format(),
+            version: self.merge_version(cx),
+            chosen_format: self.conflict_resolver.output_save_format,
         })
     }
 
@@ -528,8 +536,6 @@ impl DiffRenderer {
         self.conflict_edits.focused = FocusedSave::Pending {
             submission: submission.clone(),
             id,
-            version: self.merge_version(cx),
-            format: self.conflict_resolver.output_save_format,
             written,
             exporting: export.is_some(),
         };
@@ -580,8 +586,6 @@ impl DiffRenderer {
         let FocusedSave::Pending {
             submission,
             id,
-            version,
-            format,
             written,
             exporting,
         } = &self.conflict_edits.focused
@@ -599,8 +603,11 @@ impl DiffRenderer {
             return true;
         }
         let submission = submission.clone();
-        let changed = *version != self.merge_version(cx)
-            || *format != self.conflict_resolver.output_save_format;
+        // Where somebody only picks a side, there is nothing to go on with.
+        let overtaken = written.as_ref().filter(|written| {
+            written.version != self.merge_version(cx)
+                || written.chosen_format != self.conflict_resolver.output_save_format
+        });
         if !matches!(result.items.as_slice(), [item] if matches!(item.outcome, ItemOutcome::Completed))
             || (submission.action != Action::Delete && result.saved_version.is_none())
         {
@@ -623,19 +630,20 @@ impl DiffRenderer {
                 cx,
             );
             cx.notify();
-        } else if changed {
-            let written = written.clone();
+        } else if let Some(written) = overtaken.cloned() {
             // Any load until now can have read the file as it was before.
             let load = self.active_repo().map(|repo| self.newest_load(repo));
             self.conflict_edits.superseded = load;
+            written.note(&mut self.conflict_resolver, &mut self.conflict_edits.saved);
             if let Some(file) = &mut self.conflict_resolver.loaded_file {
                 file.disk_version = Ok(result.saved_version.clone());
             }
-            if let Some(written) = written {
-                written.note(&mut self.conflict_resolver);
-            }
+            self.note_merge_version(cx);
+            self.invalidate_diff_surface();
             self.request_sides_after_save();
-            self.focused_save_failed(submission, "Newer edits are still unsaved.", cx);
+            // The file is merged, whatever becomes of the newer edits.
+            self.merge_file_closes_as(submission.file, MergeOutcome::Saved, cx);
+            self.offer_another_save(submission, "Newer edits are still unsaved.", cx);
         } else {
             self.conflict_edits.focused = FocusedSave::Idle;
             self.finish_merge_file(submission.file, MergeOutcome::Saved, cx);
@@ -649,12 +657,22 @@ impl DiffRenderer {
         error: impl std::fmt::Display,
         cx: &mut Context<Self>,
     ) {
+        self.merge_file_closes_as(request.file, MergeOutcome::Failed, cx);
+        self.offer_another_save(request, error, cx);
+    }
+
+    /// The file stays open, and `reason` tells why.
+    fn offer_another_save(
+        &mut self,
+        request: Submission,
+        reason: impl std::fmt::Display,
+        cx: &mut Context<Self>,
+    ) {
         // Only the first paragraph fits in the notice. Keep the path in the details.
         let message = format!(
-            "{error}\n\nCould not finish merging {}.",
+            "{reason}\n\nCould not finish merging {}.",
             request.path.display()
         );
-        self.merge_file_closes_as(request.file, MergeOutcome::Failed, cx);
         self.conflict_edits.focused = FocusedSave::Failed(request);
         self.leave_failed_save(cx);
         self.commands.defer(
