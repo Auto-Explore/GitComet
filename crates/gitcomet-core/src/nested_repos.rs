@@ -32,7 +32,8 @@ const SKIPPED_DIR_NAMES: &[&str] = &[
 pub struct NestedScanLimits {
     /// The deepest folder level visited, where 1 is a direct child of the root.
     pub max_depth: usize,
-    /// The most folders read before the scan stops and reports truncation.
+    /// The most folders looked at before the scan stops and reports
+    /// truncation. Skipped folders do not count.
     pub max_dirs: usize,
 }
 
@@ -108,20 +109,19 @@ pub fn scan_nested_repos(
     let mut visited = 0usize;
     let mut truncated = false;
 
-    while let Some((dir, depth)) = queue.pop_front() {
+    'scan: while let Some((dir, depth)) = queue.pop_front() {
         if cancellation.is_cancelled() {
             truncated = true;
             break;
         }
-        if visited >= limits.max_dirs {
-            truncated = true;
-            break;
-        }
-        visited += 1;
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
+            if cancellation.is_cancelled() {
+                truncated = true;
+                break 'scan;
+            }
             let Ok(file_type) = entry.file_type() else {
                 continue;
             };
@@ -137,6 +137,12 @@ pub fn scan_nested_repos(
             if name.starts_with('.') || SKIPPED_DIR_NAMES.contains(&name) {
                 continue;
             }
+            // One folder can hold any number of others, so each counts.
+            if visited >= limits.max_dirs {
+                truncated = true;
+                break 'scan;
+            }
+            visited += 1;
             let path = entry.path();
             let child_depth = depth + 1;
             if is_repository_root(&path) {

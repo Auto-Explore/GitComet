@@ -185,6 +185,24 @@ fn reports_truncation_at_the_folder_limit() {
 }
 
 #[test]
+fn repositories_side_by_side_count_towards_the_folder_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    for index in 0..10 {
+        repo_dir(temp.path(), &format!("repo{index}"));
+    }
+    fs::create_dir(temp.path().join("node_modules")).unwrap();
+    for (max_dirs, truncated) in [(3, true), (10, false)] {
+        let limits = NestedScanLimits {
+            max_depth: 4,
+            max_dirs,
+        };
+        let found = scan_nested_repos(temp.path(), limits, &CancellationToken::new());
+        assert_eq!(found.repos.len(), max_dirs);
+        assert_eq!(found.truncated, truncated);
+    }
+}
+
+#[test]
 fn a_cancelled_scan_stops_and_says_so() {
     let temp = tempfile::tempdir().unwrap();
     repo_dir(temp.path(), "repo");
