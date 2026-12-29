@@ -7,9 +7,9 @@ use gitcomet_core::domain::{DiffTarget, SubmodulePointer};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
-    CommandOutput, ConflictSide, ForcePushLease, GitBackend, GitHooks, GitRepository,
-    InteractiveRebaseEntry, MergeFastForward, MergeOptions, PullFetchScope, PullMode,
-    RemoteUrlKind, ResetMode, SafePushAfterCommitContext, SafePushAfterCommitTarget,
+    CommandOutput, CommitterDate, ConflictSide, ForcePushLease, GitBackend, GitHooks,
+    GitRepository, InteractiveRebaseEntry, MergeFastForward, MergeOptions, PullFetchScope,
+    PullMode, RemoteUrlKind, ResetMode, SafePushAfterCommitContext, SafePushAfterCommitTarget,
     SubmoduleTrustTarget, TagKind, TagSigning, WorktreeCheckout,
 };
 use gitcomet_core::submodule_push::{
@@ -196,7 +196,7 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
             let subject = message_subject(message).unwrap_or_else(|| "No commit message".into());
             format!("{} · {subject}", short_commit_id(commit_id.as_ref()))
         }
-        RepoCommandKind::Rebase { onto } => format!("Current branch onto {onto}"),
+        RepoCommandKind::Rebase { onto, .. } => format!("Current branch onto {onto}"),
         RepoCommandKind::RebaseContinue => "Current rebase".to_string(),
         RepoCommandKind::RebaseAbort => "Current rebase".to_string(),
         RepoCommandKind::InteractiveRebase { base, .. } => format!("Current branch onto {base}"),
@@ -2014,6 +2014,7 @@ fn schedule_rebase(
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
     onto: String,
+    committer_date: CommitterDate,
 ) {
     let command_onto = onto.clone();
     schedule_repo_command(
@@ -2021,8 +2022,11 @@ fn schedule_rebase(
         repos,
         msg_tx,
         repo_id,
-        RepoCommandKind::Rebase { onto: command_onto },
-        move |repo| repo.rebase_with_output(&onto),
+        RepoCommandKind::Rebase {
+            onto: command_onto,
+            committer_date,
+        },
+        move |repo| repo.rebase_with_output(&onto, committer_date),
     );
 }
 
@@ -2066,6 +2070,7 @@ fn schedule_interactive_rebase(
     repo_id: RepoId,
     base: String,
     entries: Vec<InteractiveRebaseEntry>,
+    committer_date: CommitterDate,
     interactive: bool,
 ) {
     let base_for_cmd = base.clone();
@@ -2078,7 +2083,7 @@ fn schedule_interactive_rebase(
             base: base_for_cmd,
             interactive,
         },
-        move |repo| repo.interactive_rebase_with_output(&base, &entries),
+        move |repo| repo.interactive_rebase_with_output(&base, &entries, committer_date),
     );
 }
 
@@ -3235,9 +3240,11 @@ pub(super) fn schedule(
         } => schedule_reword_commit(
             executor, repos, msg_tx, repo_id, request_id, commit_id, message, resume, auth,
         ),
-        RepoCommandEffect::Rebase { repo_id, onto } => {
-            schedule_rebase(executor, repos, msg_tx, repo_id, onto)
-        }
+        RepoCommandEffect::Rebase {
+            repo_id,
+            onto,
+            committer_date,
+        } => schedule_rebase(executor, repos, msg_tx, repo_id, onto, committer_date),
         RepoCommandEffect::RebaseContinue { repo_id, auth } => {
             schedule_rebase_continue(executor, repos, msg_tx, repo_id, auth);
         }
@@ -3248,6 +3255,7 @@ pub(super) fn schedule(
             repo_id,
             base,
             entries,
+            committer_date,
             interactive,
         } => schedule_interactive_rebase(
             executor,
@@ -3256,6 +3264,7 @@ pub(super) fn schedule(
             repo_id,
             base,
             entries,
+            committer_date,
             interactive,
         ),
         RepoCommandEffect::InteractiveCherryPick {

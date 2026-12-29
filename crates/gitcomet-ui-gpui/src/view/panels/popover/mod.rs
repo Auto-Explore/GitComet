@@ -1,7 +1,7 @@
 use super::*;
 use crate::view::components::ControlInteractionExt;
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
-use gitcomet_core::services::InteractiveRebaseAction;
+use gitcomet_core::services::{CommitterDate, InteractiveRebaseAction};
 use gitcomet_ui_kit::focus_order::{self, TabScope};
 use std::rc::Rc;
 
@@ -429,6 +429,9 @@ pub(in super::super) struct PopoverHost {
     /// "Also delete local branch" in the open Remove-worktree dialog; off on every open.
     worktree_remove_delete_branch: bool,
     worktree_remove_delete_branch_focus_handle: FocusHandle,
+    /// The dates chosen in the open Rebase dialog; the current time on every open.
+    rebase_onto_committer_date: CommitterDate,
+    rebase_onto_author_dates_focus_handle: FocusHandle,
     checkout_remote_branch_focus: DialogFocus,
     stash_message_input: Entity<components::TextInput>,
     stash_prompt: Option<Box<stash_prompt::StashPromptState>>,

@@ -2,7 +2,8 @@ use super::super::super::*;
 use super::{ICommitEditorMode, IRebaseDragState, IRebaseViewState, MainPaneView};
 use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
-use gitcomet_core::services::{InteractiveRebaseAction, InteractiveRebaseEntry};
+use crate::view::author_dates;
+use gitcomet_core::services::{CommitterDate, InteractiveRebaseAction, InteractiveRebaseEntry};
 use rustc_hash::{FxHashMap, FxHasher};
 
 const ACTION_BTN_W: f32 = 76.0;
@@ -1317,11 +1318,17 @@ impl MainPaneView {
                 .into_any_element(),
         };
 
-        let (is_modified, entries_empty) = self
+        let (is_modified, entries_empty, committer_date) = self
             .interactive_rebase_states
             .get(&repo_id)
-            .map(|st| (st.entries != st.original_entries, st.entries.is_empty()))
-            .unwrap_or((false, true));
+            .map(|st| {
+                (
+                    st.entries != st.original_entries || st.committer_date != CommitterDate::Now,
+                    st.entries.is_empty(),
+                    st.committer_date,
+                )
+            })
+            .unwrap_or((false, true, CommitterDate::Now));
 
         div()
             .flex()
@@ -1420,6 +1427,7 @@ impl MainPaneView {
                                                 },
                                             ),
                                     )
+                                    .child(author_dates_checkbox(repo_id, committer_date, theme, cx))
                                 },
                             ),
                     )
@@ -1441,6 +1449,7 @@ impl MainPaneView {
                                             st.entries = st.original_entries.clone();
                                             st.folded.clear();
                                             st.autosquash_mode = None;
+                                            st.committer_date = CommitterDate::Now;
                                             cx.notify();
                                         },
                                     )),
@@ -1497,6 +1506,7 @@ impl MainPaneView {
                                                                 repo_id,
                                                                 base,
                                                                 entries,
+                                                                committer_date: st.committer_date,
                                                             },
                                                         );
                                                         this.store.dispatch(
@@ -1536,6 +1546,33 @@ impl MainPaneView {
                     ),
             )
     }
+}
+
+fn author_dates_checkbox(
+    repo_id: RepoId,
+    committer_date: CommitterDate,
+    theme: AppTheme,
+    cx: &mut gpui::Context<MainPaneView>,
+) -> gpui::Stateful<gpui::Div> {
+    components::checkbox(
+        "irebase_author_dates",
+        Some(author_dates::LABEL.into()),
+        (committer_date == CommitterDate::FromAuthor).into(),
+        false,
+        theme,
+        ui_scale::UiScale::current(cx),
+    )
+    .gitcomet_tooltip(theme, author_dates::EFFECTS.into())
+    .on_activate(
+        false,
+        controls::ControlActivation::Action,
+        cx.listener(move |this, _: &ClickEvent, _, cx| {
+            if let Some(st) = this.interactive_rebase_states.get_mut(&repo_id) {
+                author_dates::toggle(&mut st.committer_date);
+                cx.notify();
+            }
+        }),
+    )
 }
 
 #[cfg(test)]

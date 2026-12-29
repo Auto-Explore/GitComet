@@ -6,7 +6,7 @@
 
 use crate::git_cli::{git_cmd, git_output, run_checked, stdout_text};
 use gitcomet_core::domain::CommitId;
-use gitcomet_core::services::{CancellationToken, GitBackend, MergeOptions};
+use gitcomet_core::services::{CancellationToken, CommitterDate, GitBackend, MergeOptions};
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::Path;
@@ -201,7 +201,7 @@ fn rebase_onto_a_local_branch_uses_the_branch_not_a_same_named_tag() {
 
     let opened = GixBackend.open(&repo).expect("open repository");
     opened
-        .rebase_with_output("topic")
+        .rebase_with_output("topic", CommitterDate::Now)
         .expect("rebase onto local branch topic");
 
     let head = capture(&repo, &["rev-parse", "HEAD"]);

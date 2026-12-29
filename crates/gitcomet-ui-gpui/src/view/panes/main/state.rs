@@ -14,6 +14,7 @@ pub(in crate::view) struct IRebaseViewState {
     /// into `fixup` todo entries when the rebase starts.
     pub(in crate::view) folded:
         FxHashMap<String, Vec<gitcomet_core::services::InteractiveRebaseEntry>>,
+    pub(in crate::view) committer_date: gitcomet_core::services::CommitterDate,
     pub(in crate::view) drag_state: Option<IRebaseDragState>,
     /// Variable-height virtualized list state, lazily created on first render
     /// (`ListState` has no `Default`). Kept in sync with `entries`/`folded` via

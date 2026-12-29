@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_core::services::CommitterDate;
 
 #[test]
 fn merge_ref_emits_effect() {
@@ -80,12 +81,17 @@ fn rebase_emits_effect() {
         Msg::Rebase {
             repo_id: RepoId(1),
             onto: "master".to_string(),
+            committer_date: CommitterDate::FromAuthor,
         },
     );
 
     assert!(matches!(
         effects.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::Rebase { repo_id: RepoId(1), onto })] if onto == "master"
+        [Effect::RepoCommand(RepoCommandEffect::Rebase {
+            repo_id: RepoId(1),
+            onto,
+            committer_date: CommitterDate::FromAuthor,
+        })] if onto == "master"
     ));
 }
 
@@ -400,9 +406,11 @@ fn sequencer_commands_release_their_in_flight_count() {
             Msg::Rebase {
                 repo_id,
                 onto: "main".into(),
+                committer_date: CommitterDate::FromAuthor,
             },
             RepoCommandKind::Rebase {
                 onto: "main".into(),
+                committer_date: CommitterDate::FromAuthor,
             },
         ),
         (
@@ -505,6 +513,7 @@ fn a_squash_below_head_counts_its_rebase_once() {
         effects.as_slice(),
         [Effect::RepoCommand(RepoCommandEffect::InteractiveRebase {
             interactive: false,
+            committer_date: CommitterDate::Now,
             ..
         })]
     ));

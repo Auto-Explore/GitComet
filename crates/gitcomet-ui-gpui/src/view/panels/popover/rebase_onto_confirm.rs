@@ -1,4 +1,6 @@
 use super::*;
+use crate::kit::interaction as controls;
+use crate::view::author_dates;
 
 pub(super) fn panel(
     this: &mut PopoverHost,
@@ -28,6 +30,29 @@ pub(super) fn panel(
             theme,
             "This rewrites commit history. Avoid rebasing commits already pushed to a shared branch.",
         )
+        .divider(theme)
+        .section(
+            div().px_1().child(
+                checkbox_row(
+                    "rebase_onto_author_dates",
+                    "rebase_onto_author_dates",
+                    author_dates::LABEL,
+                    this.rebase_onto_committer_date == CommitterDate::FromAuthor,
+                    &this.rebase_onto_author_dates_focus_handle,
+                    theme,
+                    cx,
+                )
+                .on_activate(
+                    false,
+                    controls::ControlActivation::Action,
+                    cx.listener(|this, _e: &ClickEvent, _w, cx| {
+                        author_dates::toggle(&mut this.rebase_onto_committer_date);
+                        cx.notify();
+                    }),
+                ),
+            ),
+        )
+        .note(theme, author_dates::EFFECTS)
         .render(
             theme,
             dialog_cancel_button("rebase_onto_cancel", "rebase_onto_cancel_hint", theme, cx),
@@ -40,6 +65,7 @@ pub(super) fn panel(
                     this.store.dispatch(Msg::Rebase {
                         repo_id,
                         onto: onto.clone(),
+                        committer_date: this.rebase_onto_committer_date,
                     });
                     this.close_popover(cx);
                 }),

@@ -1,3 +1,4 @@
+use super::history_rebase::COMMITTER_DATE_IS_AUTHOR_DATE;
 use super::patch::write_pathspec_file;
 use super::{GixRepo, oid_to_arc_str};
 use crate::util::{
@@ -8,7 +9,7 @@ use crate::util::{
 use gitcomet_core::domain::{CommitId, short_commit_id};
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use gitcomet_core::services::{
-    CommandOutput, InteractiveRebaseAction, InteractiveRebaseEntry,
+    CommandOutput, CommitterDate, InteractiveRebaseAction, InteractiveRebaseEntry,
     REVERT_ABORT_KEPT_HEAD_SENTINEL, REVERT_NOTHING_TO_REVERT_SENTINEL, REVERT_SKIP_COMMAND,
     ResetMode, Result, SequencerState,
 };
@@ -371,20 +372,30 @@ impl GixRepo {
         &self,
         onto: &str,
         allow_update_refs: bool,
+        committer_date: CommitterDate,
     ) -> Result<CommandOutput> {
         validate_ref_like_arg(onto, "rebase target")?;
         let onto_arg = crate::refs::local_branch_rev_arg(&self.repo(), onto)?;
 
         let mut cmd = self.git_workdir_cmd();
         cmd.arg("rebase");
-        let flags = if allow_update_refs {
-            ""
-        } else {
-            cmd.arg("--no-update-refs");
-            " --no-update-refs"
-        };
-        cmd.arg("--").arg(onto_arg);
-        run_git_with_output(cmd, &format!("git rebase{flags} {onto}"))
+        let mut flags = Vec::new();
+        if !allow_update_refs {
+            flags.push("--no-update-refs");
+        }
+        if committer_date == CommitterDate::FromAuthor {
+            // The apply backend, which `rebase.backend` can choose, forgets
+            // the option when the rebase is continued.
+            flags.extend(["--merge", COMMITTER_DATE_IS_AUTHOR_DATE]);
+        }
+        cmd.args(&flags).arg("--").arg(onto_arg);
+        let label = ["git", "rebase"]
+            .into_iter()
+            .chain(flags)
+            .chain([onto])
+            .collect::<Vec<_>>()
+            .join(" ");
+        run_git_with_output(cmd, &label)
     }
 
     pub(super) fn cherry_pick_with_output_impl(
@@ -1428,7 +1439,7 @@ impl GixRepo {
         // rebase refuses to start over a dirty index or worktree instead of
         // folding unrelated staged changes into the picked commits.
         let label = format!("git cherry-pick --interactive {} commits", entries.len());
-        self.run_planned_rebase(entries, "HEAD", &label)
+        self.run_planned_rebase(entries, "HEAD", CommitterDate::Now, &label)
     }
 
     /// Picks `entries` one at a time with `--no-commit`, each merging into

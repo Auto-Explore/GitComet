@@ -277,6 +277,7 @@ fn note_opened_repos_for_activation(
 }
 
 mod app_model;
+mod author_dates;
 mod bottom_panel_providers;
 mod branch_actions;
 mod branch_ops;

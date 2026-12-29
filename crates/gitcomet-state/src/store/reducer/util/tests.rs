@@ -699,6 +699,7 @@ fn summarize_command_failure_covers_error_labels() {
         (
             RepoCommandKind::Rebase {
                 onto: "main".into(),
+                committer_date: gitcomet_core::services::CommitterDate::Now,
             },
             "Rebase",
         ),
@@ -1063,6 +1064,7 @@ fn summarize_command_success_covers_status_variants() {
     let (_, rebase_summary) = summarize_command(
         &RepoCommandKind::Rebase {
             onto: "origin/main".into(),
+            committer_date: gitcomet_core::services::CommitterDate::Now,
         },
         &command_output("git rebase origin/main", "", ""),
         true,

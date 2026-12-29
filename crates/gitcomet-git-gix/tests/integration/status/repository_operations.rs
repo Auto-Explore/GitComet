@@ -1,5 +1,5 @@
 use super::*;
-use gitcomet_core::services::MergeOptions;
+use gitcomet_core::services::{CommitterDate, MergeOptions};
 
 #[test]
 fn stage_and_unstage_paths_update_status() {
@@ -856,7 +856,9 @@ fn rebase_replays_commits_onto_target_branch() {
     let backend = GixBackend;
     let opened = backend.open(repo).unwrap();
 
-    opened.rebase_with_output("main").unwrap();
+    opened
+        .rebase_with_output("main", CommitterDate::Now)
+        .unwrap();
 
     let parent = git_command()
         .arg("-C")
@@ -908,7 +910,9 @@ fn rebase_replays_commits_onto_target_sha() {
     let backend = GixBackend;
     let opened = backend.open(repo).unwrap();
 
-    opened.rebase_with_output(&target_sha).unwrap();
+    opened
+        .rebase_with_output(&target_sha, CommitterDate::Now)
+        .unwrap();
 
     assert_eq!(run_git_output(repo, &["rev-parse", "HEAD^"]), target_sha);
     assert_eq!(fs::read_to_string(repo.join("b.txt")).unwrap(), "feature\n");
@@ -961,7 +965,11 @@ fn rebase_in_progress_and_abort_round_trip() {
             .rebase_in_progress(&gitcomet_core::services::CancellationToken::new())
             .unwrap()
     );
-    assert!(opened.rebase_with_output("main").is_err());
+    assert!(
+        opened
+            .rebase_with_output("main", CommitterDate::Now)
+            .is_err()
+    );
     assert!(
         opened
             .rebase_in_progress(&gitcomet_core::services::CancellationToken::new())

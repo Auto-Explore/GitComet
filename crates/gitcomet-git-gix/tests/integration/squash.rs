@@ -2,7 +2,7 @@
 use crate::git_cli::git_cmd;
 use crate::git_cli::{git_stdout, run_git, run_git_with_env};
 use gitcomet_core::domain::CommitId;
-use gitcomet_core::services::{GitBackend, GitRepository, InteractiveRebaseAction};
+use gitcomet_core::services::{CommitterDate, GitBackend, GitRepository, InteractiveRebaseAction};
 use gitcomet_core::test_support::git_fixture::append_config;
 use gitcomet_git_gix::GixBackend;
 use std::fs;
@@ -372,7 +372,7 @@ fn interactive_rebase_flattens_merges_like_git() {
 
     // The generated todo must be executable end to end.
     backend
-        .interactive_rebase_with_output(&root, &entries)
+        .interactive_rebase_with_output(&root, &entries, CommitterDate::Now)
         .expect("interactive rebase over a flattened merge completes");
 
     let range = format!("{root}..HEAD");
@@ -412,7 +412,7 @@ fn interactive_rebase_accepts_branch_sha_and_head_relative_bases() {
         entries[0].new_message = Some(format!("Reworded via {case} base"));
 
         backend
-            .interactive_rebase_with_output(&base, &entries)
+            .interactive_rebase_with_output(&base, &entries, CommitterDate::Now)
             .expect("interactive rebase");
 
         let exclude_base = format!("^{expected_base}");
@@ -488,7 +488,7 @@ fn interactive_rebase_drops_picks_that_become_empty() {
     let reordered = vec![entries[0].clone(), entries[2].clone(), entries[1].clone()];
 
     let output = backend
-        .interactive_rebase_with_output(&root, &reordered)
+        .interactive_rebase_with_output(&root, &reordered, CommitterDate::Now)
         .expect("become-empty pick should be dropped, not strand the rebase");
 
     assert_eq!(output.exit_code, Some(0));
@@ -525,7 +525,7 @@ fn interactive_rebase_aborts_when_branch_changes_after_setup() {
     let count_before = git_stdout(&repo, &["rev-list", "--count", "HEAD"]);
 
     let err = backend
-        .interactive_rebase_with_output(&root, &entries)
+        .interactive_rebase_with_output(&root, &entries, CommitterDate::Now)
         .expect_err("stale plan must be rejected");
     assert!(
         err.to_string().contains("changed since"),
@@ -562,7 +562,7 @@ fn interactive_rebase_edited_squash_message_is_applied_once() {
     entries[1].action = InteractiveRebaseAction::Squash;
 
     backend
-        .interactive_rebase_with_output(&root, &entries)
+        .interactive_rebase_with_output(&root, &entries, CommitterDate::Now)
         .expect("interactive rebase");
 
     let exclude_base = format!("^{root}");
@@ -601,7 +601,7 @@ fn interactive_rebase_edited_message_applies_at_trailing_fixup() {
     entries[2].action = InteractiveRebaseAction::Fixup;
 
     backend
-        .interactive_rebase_with_output(&root, &entries)
+        .interactive_rebase_with_output(&root, &entries, CommitterDate::Now)
         .expect("interactive rebase");
 
     let exclude_base = format!("^{root}");
@@ -637,7 +637,7 @@ fn interactive_rebase_edited_squash_message_survives_conflict() {
     entries[2].action = InteractiveRebaseAction::Squash;
 
     backend
-        .interactive_rebase_with_output(&root, &entries)
+        .interactive_rebase_with_output(&root, &entries, CommitterDate::Now)
         .expect("start interactive rebase");
     assert!(
         backend
@@ -685,7 +685,7 @@ fn interactive_rebase_reword_works_in_repo_path_with_spaces() {
     // lives under the space-containing repo's .git dir — the case that
     // word-splits when GIT_EDITOR is not shell-quoted.
     backend
-        .interactive_rebase_with_output(&root, &entries)
+        .interactive_rebase_with_output(&root, &entries, CommitterDate::Now)
         .expect("start interactive rebase");
     assert!(
         backend
@@ -731,7 +731,7 @@ fn interactive_rebase_reword_keeps_lines_starting_with_hash() {
     entries[0].new_message = Some("#123 Fix crash\n\n# Details\nbody".to_string());
 
     backend
-        .interactive_rebase_with_output(&root, &entries)
+        .interactive_rebase_with_output(&root, &entries, CommitterDate::Now)
         .expect("interactive rebase");
 
     assert_eq!(
@@ -757,7 +757,7 @@ fn interactive_rebase_reword_keeps_lines_starting_with_hash_across_conflict() {
     entries[1].new_message = Some("#77 Reworded\n\n# Notes\nkept".to_string());
 
     backend
-        .interactive_rebase_with_output(&root, &entries)
+        .interactive_rebase_with_output(&root, &entries, CommitterDate::Now)
         .expect("start interactive rebase");
     assert!(
         backend
@@ -800,7 +800,7 @@ fn interactive_rebase_squash_without_planned_message_strips_git_instructions() {
     entries[2].new_message = Some("#9 Later reword".to_string());
 
     backend
-        .interactive_rebase_with_output(&root, &entries)
+        .interactive_rebase_with_output(&root, &entries, CommitterDate::Now)
         .expect("interactive rebase");
 
     let exclude_base = format!("^{root}");
@@ -842,7 +842,7 @@ fn interactive_rebase_keeps_the_configured_comment_char_when_no_planned_line_col
     entries[2].new_message = Some("Reworded".to_string());
 
     backend
-        .interactive_rebase_with_output(&root, &entries)
+        .interactive_rebase_with_output(&root, &entries, CommitterDate::Now)
         .expect("interactive rebase");
 
     let exclude_base = format!("^{root}");
@@ -1003,7 +1003,7 @@ fn rebase_continue_rejects_damaged_persisted_reword_state() {
     entries[1].new_message = Some("Edited".to_string());
 
     backend
-        .interactive_rebase_with_output(&root, &entries)
+        .interactive_rebase_with_output(&root, &entries, CommitterDate::Now)
         .expect("start interactive rebase");
     assert!(
         backend
@@ -1051,7 +1051,7 @@ fn rebase_continue_with_unresolved_conflict_keeps_git_error() {
     entries[0].action = InteractiveRebaseAction::Drop;
 
     backend
-        .interactive_rebase_with_output(&root, &entries)
+        .interactive_rebase_with_output(&root, &entries, CommitterDate::Now)
         .expect("start interactive rebase (pauses at conflict)");
     assert!(
         backend
@@ -1096,7 +1096,7 @@ fn rebase_continue_with_signing_failure_keeps_git_error() {
     entries[0].action = InteractiveRebaseAction::Drop;
 
     backend
-        .interactive_rebase_with_output(&root, &entries)
+        .interactive_rebase_with_output(&root, &entries, CommitterDate::Now)
         .expect("start interactive rebase (pauses at conflict)");
 
     fs::write(repo.join("file.txt"), "b\n").expect("resolve conflict");
@@ -1139,7 +1139,7 @@ fn rebase_continue_pausing_at_next_conflict_is_success() {
     entries[1].action = InteractiveRebaseAction::Drop;
 
     backend
-        .interactive_rebase_with_output(&root, &entries)
+        .interactive_rebase_with_output(&root, &entries, CommitterDate::Now)
         .expect("start interactive rebase (pauses at first conflict)");
     assert!(
         backend
@@ -1190,7 +1190,7 @@ fn interactive_rebase_preserves_current_reword_message_across_conflict() {
     entries[1].new_message = Some("Reworded after conflict\n\nPreserved body".to_string());
 
     backend
-        .interactive_rebase_with_output(&root, &entries)
+        .interactive_rebase_with_output(&root, &entries, CommitterDate::Now)
         .expect("start interactive rebase");
     assert!(
         backend
@@ -1244,7 +1244,7 @@ fn interactive_rebase_preserves_later_reword_message_across_conflict() {
     entries[2].new_message = Some("Later message preserved".to_string());
 
     backend
-        .interactive_rebase_with_output(&root, &entries)
+        .interactive_rebase_with_output(&root, &entries, CommitterDate::Now)
         .expect("start interactive rebase");
     assert!(
         backend
@@ -1636,7 +1636,7 @@ fn reword_continue_refuses_an_unrelated_interactive_rebase() {
     entries[1].action = InteractiveRebaseAction::Reword;
     entries[1].new_message = Some("New message".into());
     backend
-        .interactive_rebase_with_output(&root, &entries)
+        .interactive_rebase_with_output(&root, &entries, CommitterDate::Now)
         .unwrap();
     let before = git_stdout(&repo, &["status", "--porcelain=v2", "--branch"]);
     assert!(

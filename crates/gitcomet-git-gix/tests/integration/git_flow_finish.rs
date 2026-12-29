@@ -991,7 +991,7 @@ impl GitRepository for CutOff {
         unstage(&self, paths: &[&Path]) -> Result<()>;
         commit_with_outcome(&self, message: &str) -> Result<CommitOperationOutcome>;
         commit_with_hooks(&self, message: &str, identity: Option<&gitcomet_core::commit_identity::CommitIdentity>, hooks: GitHooks) -> Result<CommitOperationOutcome>;
-        rebase_with_output(&self, onto: &str) -> Result<CommandOutput>;
+        rebase_with_output(&self, onto: &str, committer_date: gitcomet_core::services::CommitterDate) -> Result<CommandOutput>;
         rebase_continue_with_output(&self) -> Result<CommandOutput>;
         rebase_abort_with_output(&self) -> Result<CommandOutput>;
         merge_ref_with_output(&self, reference: &str, options: &MergeOptions) -> Result<CommandOutput>;

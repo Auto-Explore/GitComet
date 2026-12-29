@@ -2470,6 +2470,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
             Effect::RepoCommand(RepoCommandEffect::Rebase {
                 repo_id,
                 onto: "main".to_string(),
+                committer_date: gitcomet_core::services::CommitterDate::Now,
             }),
             1,
         ),

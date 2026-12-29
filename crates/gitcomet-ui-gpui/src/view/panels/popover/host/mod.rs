@@ -709,6 +709,7 @@ impl PopoverHost {
         let create_tag_annotated_focus_handle = focus_order::field(cx);
         let filesystem_conflict_apply_to_all_focus_handle = focus_order::field(cx);
         let worktree_remove_delete_branch_focus_handle = focus_order::field(cx);
+        let rebase_onto_author_dates_focus_handle = focus_order::field(cx);
         let worktree_add_create_branch_focus_handle = focus_order::field(cx);
         let remote_add_focus = DialogFocus::new(cx);
         let remote_edit_focus = DialogFocus::new(cx);
@@ -884,6 +885,8 @@ impl PopoverHost {
             filesystem_conflict_apply_to_all_focus_handle,
             worktree_remove_delete_branch: false,
             worktree_remove_delete_branch_focus_handle,
+            rebase_onto_committer_date: CommitterDate::Now,
+            rebase_onto_author_dates_focus_handle,
             checkout_remote_branch_focus,
             stash_message_input,
             stash_prompt: None,
@@ -2412,6 +2415,7 @@ impl PopoverHost {
                     window.focus(&focus, cx);
                 }
                 PopoverKind::RebaseOntoConfirm { .. } => {
+                    self.rebase_onto_committer_date = CommitterDate::Now;
                     // Focus the primary (Rebase) button so Enter confirms and
                     // Tab/Esc still reach Cancel.
                     window.focus(&self.rebase_onto_submit_focus_handle, cx);

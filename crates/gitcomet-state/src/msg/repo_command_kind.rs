@@ -1,8 +1,9 @@
 use gitcomet_core::domain::{CommitId, Upstream};
 use gitcomet_core::git_flow::plan::WorktreeCleanup;
 use gitcomet_core::services::{
-    ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry, MergeFastForward, PullMode,
-    RemoteUrlKind, ResetMode, SafePushAfterCommitTarget, SubmoduleTrustTarget, WorktreeCheckout,
+    CommitterDate, ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry,
+    MergeFastForward, PullMode, RemoteUrlKind, ResetMode, SafePushAfterCommitTarget,
+    SubmoduleTrustTarget, WorktreeCheckout,
 };
 use std::path::PathBuf;
 
@@ -181,6 +182,7 @@ pub enum RepoCommandKind {
     },
     Rebase {
         onto: String,
+        committer_date: CommitterDate,
     },
     RebaseContinue,
     RebaseAbort,

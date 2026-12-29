@@ -174,6 +174,10 @@ fn start_cherry_pick_asks_whether_to_commit(cx: &mut gpui::TestAppContext) {
         );
     }
 
+    assert!(
+        cx.debug_bounds("irebase_author_dates").is_none(),
+        "a cherry-pick has no dates to choose"
+    );
     click(cx, "irebase_start");
     cx.update(|window, app| {
         let _ = window.draw(app);

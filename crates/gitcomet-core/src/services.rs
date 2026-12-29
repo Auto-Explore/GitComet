@@ -370,6 +370,16 @@ pub struct ConflictFileStages {
     pub theirs: Option<Arc<str>>,
 }
 
+/// The commit date a rebase gives the commits it writes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CommitterDate {
+    #[default]
+    Now,
+    /// Each commit's own author date. Every commit of the range is written
+    /// again, even one already in place.
+    FromAuthor,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResetMode {
     Soft,
@@ -1783,7 +1793,11 @@ pub trait GitRepository: Send + Sync {
         self.commit_amend_with_identity(message, identity)
     }
 
-    fn rebase_with_output(&self, _onto: &str) -> Result<CommandOutput> {
+    fn rebase_with_output(
+        &self,
+        _onto: &str,
+        _committer_date: CommitterDate,
+    ) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "git rebase is not implemented for this backend",
         )))
@@ -1810,6 +1824,7 @@ pub trait GitRepository: Send + Sync {
         &self,
         _base: &str,
         _entries: &[InteractiveRebaseEntry],
+        _committer_date: CommitterDate,
     ) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "git rebase -i is not implemented for this backend",

@@ -1668,7 +1668,7 @@ fn summarize_command(
             format!("Squash {count} commits: Completed")
         }
         RepoCommandKind::RewordCommit { .. } => "Edit commit message: Completed".to_string(),
-        RepoCommandKind::Rebase { onto } => format!("Rebase onto {onto}: Completed"),
+        RepoCommandKind::Rebase { onto, .. } => format!("Rebase onto {onto}: Completed"),
         RepoCommandKind::RebaseContinue => {
             let operation = sequencer_operation_label(output, None);
             if output.command == gitcomet_core::services::REVERT_SKIP_COMMAND {

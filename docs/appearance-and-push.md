@@ -363,6 +363,18 @@ modes. On another branch, **Merge** also includes **Squash into current**.
 The history action **Squash N commits** stays on the main menu because it
 rewrites the selected commits.
 
+A rebase dates the commits it writes with the current time. To keep their
+own dates, tick **Use author dates as commit dates** in the **Rebase**
+dialog or below the list of an interactive rebase. GitComet asks each
+time. Every commit in the range is then written again, including commits
+already in place. Use it when the new base is older than the commits:
+otherwise a commit can end up dated before the one it sits on, and Git
+and other tools that walk history by date may skip commits.
+
+Combined commits keep the first commit's author date. A squash gets the
+last commit's date as its commit date, a fixup the first one's. A fixup
+gets the last one's when it stopped at a conflict.
+
 In history or file history, open **Export** to save changes as a patch.
 **Patch** asks for a folder and writes the clicked commit to
 `commit-<short SHA>.patch`. To save a series, select two or more commits

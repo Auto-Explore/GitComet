@@ -5,8 +5,8 @@ use gitcomet_core::large_files::{AnnexAdjustMode, LargeFileCommand};
 use gitcomet_core::patch_action::{PatchOperation, SourceLineSelection};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
-    ComparisonOptions, GitHooks, GitRepository, MergeOptions, PullMode, RebaseRange, ResetMode,
-    Result, WorktreeCheckout,
+    CommitterDate, ComparisonOptions, GitHooks, GitRepository, MergeOptions, PullMode, RebaseRange,
+    ResetMode, Result, WorktreeCheckout,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -111,11 +111,11 @@ fn direct_worktree_mutations_and_reads_refuse_bare_without_changing_git_data() {
     reject!(repo.merge_ref_with_output("HEAD", &MergeOptions::default()));
     reject!(repo.squash_ref_with_output("HEAD"));
     reject!(repo.merge_abort_with_output());
-    reject!(repo.rebase_with_output("HEAD"));
+    reject!(repo.rebase_with_output("HEAD", CommitterDate::Now));
     reject!(repo.rebase_range_with_output(&range));
     reject!(repo.rebase_continue_with_output());
     reject!(repo.rebase_abort_with_output());
-    reject!(repo.interactive_rebase_with_output("HEAD", &[]));
+    reject!(repo.interactive_rebase_with_output("HEAD", &[], CommitterDate::Now));
     reject!(repo.interactive_cherry_pick_with_output(&[], false));
     reject!(repo.cherry_pick_with_output(&head, true, None));
     reject!(repo.revert_with_output(&head, true, None));

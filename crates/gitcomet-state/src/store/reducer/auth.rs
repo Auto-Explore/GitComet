@@ -441,7 +441,14 @@ pub(super) fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKi
             commit_id,
             message,
         },
-        RepoCommandKind::Rebase { onto } => Msg::Rebase { repo_id, onto },
+        RepoCommandKind::Rebase {
+            onto,
+            committer_date,
+        } => Msg::Rebase {
+            repo_id,
+            onto,
+            committer_date,
+        },
         RepoCommandKind::RebaseContinue => Msg::RebaseContinue { repo_id },
         RepoCommandKind::RebaseAbort => Msg::RebaseAbort { repo_id },
         // Sequencer commands only reach an auth prompt through a signing

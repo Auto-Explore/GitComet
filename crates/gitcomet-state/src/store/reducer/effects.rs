@@ -17,7 +17,7 @@ use gitcomet_core::domain::{
     RepoStatus, Submodule, Tag, UpstreamDivergence, Worktree, empty_tree_id_like, is_empty_tree_id,
 };
 use gitcomet_core::error::Error;
-use gitcomet_core::services::{InteractiveRebaseAction, InteractiveRebaseEntry};
+use gitcomet_core::services::{CommitterDate, InteractiveRebaseAction, InteractiveRebaseEntry};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -3127,6 +3127,7 @@ pub(super) fn squash_rebase_setup_loaded(
         repo_id,
         base,
         entries: todo,
+        committer_date: CommitterDate::Now,
         // Automated squash rebase — no editor window; reports as "Rebase".
         interactive: false,
     })]

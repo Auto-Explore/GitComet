@@ -7,7 +7,8 @@ use crate::util::{
 use gitcomet_core::domain::{CommitId, short_commit_id};
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use gitcomet_core::services::{
-    CommandOutput, InteractiveRebaseAction, InteractiveRebaseEntry, Result, RewordCommitOutcome,
+    CommandOutput, CommitterDate, InteractiveRebaseAction, InteractiveRebaseEntry, Result,
+    RewordCommitOutcome,
 };
 use std::fmt::Write as _;
 use std::fs;
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const PERSISTED_REWORD_DIR: &str = "gitcomet-reword";
+pub(super) const COMMITTER_DATE_IS_AUTHOR_DATE: &str = "--committer-date-is-author-date";
 const PERSISTED_REWORD_STAGING_DIR: &str = "gitcomet-reword.staging";
 const PERSISTED_PLAN_NAME: &str = "planned-todo";
 const PERSISTED_REWORD_OWNER: &str = "commit-message-owner.json";
@@ -418,6 +420,7 @@ impl GixRepo {
         &self,
         base: &str,
         entries: &[InteractiveRebaseEntry],
+        committer_date: CommitterDate,
     ) -> Result<CommandOutput> {
         validate_ref_like_arg(base, "interactive rebase base")?;
 
@@ -439,8 +442,12 @@ impl GixRepo {
             )));
         }
 
-        let label = format!("git rebase -i {base}");
-        self.run_planned_rebase(entries, base, &label)
+        let flags = match committer_date {
+            CommitterDate::Now => String::new(),
+            CommitterDate::FromAuthor => format!(" {COMMITTER_DATE_IS_AUTHOR_DATE}"),
+        };
+        let label = format!("git rebase -i{flags} {base}");
+        self.run_planned_rebase(entries, base, committer_date, &label)
     }
 
     pub(super) fn reword_commit_with_output_impl(
@@ -533,7 +540,7 @@ impl GixRepo {
             message: message.to_string(),
             distance,
         };
-        let result = self.run_planned_rebase(&entries, &base, &label);
+        let result = self.run_planned_rebase(&entries, &base, CommitterDate::Now, &label);
         self.finish_reword_rebase(result, &owner, &identity)
     }
 
@@ -771,6 +778,7 @@ impl GixRepo {
         &self,
         entries: &[InteractiveRebaseEntry],
         upstream: &str,
+        committer_date: CommitterDate,
         label: &str,
     ) -> Result<CommandOutput> {
         let scripts = RebaseScripts::create(entries).map_err(|e| {
@@ -812,6 +820,9 @@ impl GixRepo {
             "--empty=drop"
         };
         cmd.args(["rebase", "-i", empty_policy]);
+        if committer_date == CommitterDate::FromAuthor {
+            cmd.arg(COMMITTER_DATE_IS_AUTHOR_DATE);
+        }
         cmd.arg("--").arg(upstream);
 
         let mut result = self.run_rebase_step_output(cmd, label);

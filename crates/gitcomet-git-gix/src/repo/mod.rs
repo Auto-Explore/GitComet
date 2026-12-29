@@ -12,9 +12,9 @@ use gitcomet_core::git_ops_trace::{self, GitOpTraceKind};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
     BlameLine, CancellationToken, CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome,
-    ConflictFileStages, ConflictSide, DifftoolOutcome, ForcePushLease, GitHooks, GitRepository,
-    InteractiveRebaseEntry, MergeOptions, MergetoolResult, PullFetchScope, PullMode, RemoteUrlKind,
-    ResetMode, Result, RewordCommitOutcome, SafePushAfterCommitContext,
+    CommitterDate, ConflictFileStages, ConflictSide, DifftoolOutcome, ForcePushLease, GitHooks,
+    GitRepository, InteractiveRebaseEntry, MergeOptions, MergetoolResult, PullFetchScope, PullMode,
+    RemoteUrlKind, ResetMode, Result, RewordCommitOutcome, SafePushAfterCommitContext,
     SafePushAfterCommitDecision, SafePushAfterCommitTarget, SequencerState, SubmoduleTrustDecision,
     SubmoduleTrustTarget, WorktreeCheckout,
 };
@@ -1187,7 +1187,7 @@ impl GitRepository for GixRepo {
     fn git_flow_rebase(&self, onto: &str) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.rebase_with_output_impl(onto, false)
+        self.rebase_with_output_impl(onto, false, CommitterDate::Now)
     }
 
     fn git_flow_preflight(
@@ -1974,10 +1974,14 @@ impl GitRepository for GixRepo {
         self.reset_with_output_impl(target, mode)
     }
 
-    fn rebase_with_output(&self, onto: &str) -> Result<CommandOutput> {
+    fn rebase_with_output(
+        &self,
+        onto: &str,
+        committer_date: CommitterDate,
+    ) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.rebase_with_output_impl(onto, true)
+        self.rebase_with_output_impl(onto, true, committer_date)
     }
 
     fn rebase_continue_with_output(&self) -> Result<CommandOutput> {
@@ -2004,10 +2008,11 @@ impl GitRepository for GixRepo {
         &self,
         base: &str,
         entries: &[InteractiveRebaseEntry],
+        committer_date: CommitterDate,
     ) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.interactive_rebase_with_output_impl(base, entries)
+        self.interactive_rebase_with_output_impl(base, entries, committer_date)
     }
 
     fn reword_commit_with_output(

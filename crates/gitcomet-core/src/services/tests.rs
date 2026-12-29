@@ -222,7 +222,7 @@ fn provided_trait_methods_use_unsupported_fallback_behavior() {
         &crate::domain::ApplyChangeTarget::commit(commit.clone(), path.to_path_buf()),
         false,
     ));
-    assert_unsupported(repo.rebase_with_output("main"));
+    assert_unsupported(repo.rebase_with_output("main", super::CommitterDate::Now));
     assert_unsupported(repo.rebase_continue_with_output());
     assert_unsupported(repo.rebase_abort_with_output());
     assert_unsupported(repo.merge_abort_with_output());

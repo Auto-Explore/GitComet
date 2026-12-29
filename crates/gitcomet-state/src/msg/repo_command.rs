@@ -4,9 +4,9 @@ use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::domain::*;
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
-    ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry, MergeFastForward,
-    PullFetchScope, PullMode, RemoteUrlKind, ResetMode, SafePushAfterCommitContext,
-    SafePushAfterCommitTarget, SubmoduleTrustTarget, WorktreeCheckout,
+    CommitterDate, ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry,
+    MergeFastForward, PullFetchScope, PullMode, RemoteUrlKind, ResetMode,
+    SafePushAfterCommitContext, SafePushAfterCommitTarget, SubmoduleTrustTarget, WorktreeCheckout,
 };
 use std::path::PathBuf;
 
@@ -310,6 +310,7 @@ pub enum RepoCommandEffect {
     Rebase {
         repo_id: RepoId,
         onto: String,
+        committer_date: CommitterDate,
     },
     RebaseContinue {
         repo_id: RepoId,
@@ -325,6 +326,7 @@ pub enum RepoCommandEffect {
         repo_id: RepoId,
         base: String,
         entries: Vec<InteractiveRebaseEntry>,
+        committer_date: CommitterDate,
         /// True for the user-opened editor; false for automated todo-list
         /// rebases (e.g. squashing history without HEAD).
         interactive: bool,
@@ -912,9 +914,17 @@ impl RepoCommandEffect {
                 }
                 .finished(repo_id, Err(error)),
             ),
-            RepoCommandEffect::Rebase { repo_id, onto } => {
-                Some(RepoCommandKind::Rebase { onto }.finished(repo_id, Err(error)))
-            }
+            RepoCommandEffect::Rebase {
+                repo_id,
+                onto,
+                committer_date,
+            } => Some(
+                RepoCommandKind::Rebase {
+                    onto,
+                    committer_date,
+                }
+                .finished(repo_id, Err(error)),
+            ),
             RepoCommandEffect::RebaseContinue { repo_id, .. } => {
                 Some(RepoCommandKind::RebaseContinue.finished(repo_id, Err(error)))
             }
@@ -924,8 +934,8 @@ impl RepoCommandEffect {
             RepoCommandEffect::InteractiveRebase {
                 repo_id,
                 base,
-                entries: _,
                 interactive,
+                ..
             } => Some(
                 RepoCommandKind::InteractiveRebase { base, interactive }
                     .finished(repo_id, Err(error)),

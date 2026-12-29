@@ -7,7 +7,7 @@ use gitcomet_core::auth::{
     GitAuthKind, StagedGitAuth, clear_staged_git_auth, stage_git_auth, take_staged_git_auth,
 };
 use gitcomet_core::domain::Upstream;
-use gitcomet_core::services::{ConflictSide, RemoteUrlKind, ResetMode};
+use gitcomet_core::services::{CommitterDate, ConflictSide, RemoteUrlKind, ResetMode};
 
 mod feedback;
 mod retirement;
@@ -1293,6 +1293,19 @@ fn submit_auth_prompt_replays_expected_repo_command_mappings() {
             target,
             mode: ResetMode::Mixed,
         })] if target == "HEAD~1"
+    ));
+
+    let rebase_effects = replay_case(RepoCommandKind::Rebase {
+        onto: "main".to_string(),
+        committer_date: CommitterDate::FromAuthor,
+    });
+    assert!(matches!(
+        rebase_effects.as_slice(),
+        [Effect::RepoCommand(RepoCommandEffect::Rebase {
+            repo_id: RepoId(1),
+            onto,
+            committer_date: CommitterDate::FromAuthor,
+        })] if onto == "main"
     ));
 
     let set_remote_url_effects = replay_case(RepoCommandKind::SetRemoteUrl {

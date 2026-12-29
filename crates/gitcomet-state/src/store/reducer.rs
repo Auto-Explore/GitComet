@@ -1966,11 +1966,16 @@ fn reduce_inner(
             }
             Vec::new()
         }
-        Msg::Rebase { repo_id, onto } => {
+        Msg::Rebase {
+            repo_id,
+            onto,
+            committer_date,
+        } => {
             begin_local_action(state, repo_id);
             vec![Effect::RepoCommand(RepoCommandEffect::Rebase {
                 repo_id,
                 onto,
+                committer_date,
             })]
         }
         Msg::RebaseContinue { repo_id } => sequencer::rebase_continue(inputs, state, repo_id),
@@ -1992,12 +1997,14 @@ fn reduce_inner(
             repo_id,
             base,
             entries,
+            committer_date,
         } => {
             begin_local_action(state, repo_id);
             vec![Effect::RepoCommand(RepoCommandEffect::InteractiveRebase {
                 repo_id,
                 base,
                 entries,
+                committer_date,
                 interactive: true,
             })]
         }

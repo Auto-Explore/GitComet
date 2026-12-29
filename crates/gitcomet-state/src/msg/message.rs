@@ -14,9 +14,9 @@ use gitcomet_core::process::GitRuntimeState;
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::GitRepository;
 use gitcomet_core::services::{
-    CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome, ConflictSide, ForcePushLease,
-    GitHooks, InteractiveRebaseEntry, MergeFastForward, PullMode, RemoteUrlKind, ResetMode,
-    SafePushAfterCommitContext, SafePushAfterCommitDecision, SafePushAfterCommitTarget,
+    CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome, CommitterDate, ConflictSide,
+    ForcePushLease, GitHooks, InteractiveRebaseEntry, MergeFastForward, PullMode, RemoteUrlKind,
+    ResetMode, SafePushAfterCommitContext, SafePushAfterCommitDecision, SafePushAfterCommitTarget,
     SequencerState, SubmoduleTrustDecision, SubmoduleTrustTarget, WorktreeCheckout,
 };
 use gitcomet_core::signing_tools::SigningToolsState;
@@ -1286,6 +1286,7 @@ pub enum Msg {
     Rebase {
         repo_id: RepoId,
         onto: String,
+        committer_date: CommitterDate,
     },
     RebaseContinue {
         repo_id: RepoId,
@@ -1306,6 +1307,7 @@ pub enum Msg {
         repo_id: RepoId,
         base: String,
         entries: Vec<InteractiveRebaseEntry>,
+        committer_date: CommitterDate,
     },
     InteractiveCherryPick {
         repo_id: RepoId,
