@@ -4,6 +4,9 @@ use gitcomet_core::auth::askpass::{
     configure_git_auth_prompt, create_askpass_script, git_command_timeout, resolve_auth_outcome,
     resolve_git_auth,
 };
+use gitcomet_core::auth::provided::{
+    GitCredentialRequest, GitCredentialTarget, ProvidedGitCredentials, git_credential_source,
+};
 use gitcomet_core::auth::{AuthOutcome, StagedGitAuth};
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use gitcomet_core::process::{bytes_to_text_preserving_utf8, git_command};
@@ -327,13 +330,33 @@ pub(super) fn schedule_clone_repo(
             .stdin(Stdio::null())
             .env("GIT_TERMINAL_PROMPT", "0");
 
-        let (askpass_script, prompt_auth) = match (|| {
+        let (askpass_script, prompt_auth, provided) = match (|| {
             let auth = resolve_git_auth(auth);
             let script = create_askpass_script().map_err(|e| {
                 Error::from(e).with_context("create Git authentication prompt script", None)
             })?;
             configure_git_auth_prompt(&mut cmd, auth.as_ref(), &script);
-            Ok::<(AskPassScript, Option<PromptAuth>), Error>((script, auth))
+            let provided = match git_credential_source(&cmd, || false) {
+                Some(credentials) => credentials
+                    .provide(
+                        &mut cmd,
+                        &GitCredentialRequest {
+                            target: GitCredentialTarget::Clone(&url),
+                            cancelled: &|| active_clone.cancel_requested(),
+                        },
+                        auth.as_ref(),
+                    )
+                    .map_err(|e| Error::from(e).with_context("provide Git credentials", None))?,
+                None => None,
+            };
+            Ok::<
+                (
+                    AskPassScript,
+                    Option<PromptAuth>,
+                    Option<ProvidedGitCredentials>,
+                ),
+                Error,
+            >((script, auth, provided))
         })() {
             Ok(context) => context,
             Err(err) => {
@@ -461,12 +484,19 @@ pub(super) fn schedule_clone_repo(
         let auth_outcome = if timed_out || active_clone.cancel_requested() {
             AuthOutcome::Unknown
         } else {
-            resolve_auth_outcome(
+            let success = status.as_ref().is_ok_and(|status| status.success());
+            let outcome = resolve_auth_outcome(
                 prompt_auth.as_ref(),
                 &askpass_script,
                 &stderr_bytes,
-                status.as_ref().is_ok_and(|status| status.success()),
-            )
+                success,
+            );
+            match &provided {
+                Some(provided) => {
+                    provided.finish(outcome, stdout_str.as_bytes(), &mut stderr_bytes, success)
+                }
+                None => outcome,
+            }
         };
         append_host_prompt_to_stderr(&mut stderr_bytes, &askpass_script);
         let stderr_acc = bytes_to_text_preserving_utf8(&stderr_bytes);
@@ -831,5 +861,127 @@ mod tests {
         cleanup_aborted_clone_destination(&dest, false).expect("cleanup succeeds");
 
         assert!(!dest.exists(), "partial file should be removed");
+    }
+
+    #[cfg(unix)]
+    mod provided_credentials {
+        use super::*;
+        use crate::msg::InternalMsg;
+        use gitcomet_core::auth::provided::{GitCredentialAnswer, ProvidedGitCredential};
+        use gitcomet_core::auth::{AuthChallenge, GitAuthKind};
+        use gitcomet_core::remote_url::RemoteProtocol;
+        use gitcomet_core::test_support::git_credentials;
+        use gitcomet_core::test_support::git_tool::{commit_all, init_repo, write_file};
+        use gitcomet_core::test_support::http_remote::HttpRemote;
+        use std::sync::Arc;
+
+        const USERNAME: &str = "x-access-token";
+        const TOKEN: &str = "accepted-test-token";
+
+        fn served(root: &Path) -> HttpRemote {
+            let remote = root.join("remote");
+            fs::create_dir(&remote).expect("create the fixture remote");
+            init_repo(&remote);
+            write_file(&remote, "file.txt", "first\n");
+            commit_all(&remote, "first");
+            HttpRemote::start(&remote, USERNAME, TOKEN)
+        }
+
+        fn signing_in(
+            server: &HttpRemote,
+            token: &str,
+        ) -> git_credentials::InstalledGitCredentialProvider {
+            let asked_for = server.url();
+            let credential = ProvidedGitCredential::new(
+                server.url(),
+                USERNAME,
+                token,
+                "Git signed in as alice through a test connection.",
+            )
+            .expect("a valid credential");
+            git_credentials::install(Some(Arc::new(move |request| {
+                let credentials = match request.target {
+                    GitCredentialTarget::Clone(url) if url == asked_for => {
+                        vec![credential.clone()]
+                    }
+                    _ => Vec::new(),
+                };
+                GitCredentialAnswer {
+                    credentials,
+                    unavailable: Vec::new(),
+                }
+            })))
+        }
+
+        fn clone(url: &str, dest: &Path) -> Result<CommandOutput, Error> {
+            let executor = TaskExecutor::new(1);
+            let (sender, messages) = std::sync::mpsc::channel();
+            schedule_clone_repo(
+                &executor,
+                StoreWorkerSender::for_test_msg_sender(sender),
+                url.to_owned(),
+                dest.to_path_buf(),
+                RemoteUrlPolicy::default().with_allowed(RemoteProtocol::Http, true),
+                None,
+            );
+            loop {
+                let message = messages
+                    .recv_timeout(Duration::from_secs(60))
+                    .expect("the clone finishes");
+                if let Msg::Internal(InternalMsg::CloneRepoFinished { result, .. }) = message {
+                    return result;
+                }
+            }
+        }
+
+        #[test]
+        fn a_clone_signs_in_with_the_provided_credential() {
+            let root = tempfile::tempdir().expect("fixture directory");
+            let server = served(root.path());
+            let _installed = signing_in(&server, TOKEN);
+            let dest = root.path().join("clone");
+
+            clone(&server.url(), &dest).expect("the provided credential permits the clone");
+
+            assert_eq!(
+                fs::read_to_string(dest.join("file.txt")).expect("the cloned file"),
+                "first\n"
+            );
+            assert!(!server.authorized_requests().is_empty());
+        }
+
+        #[test]
+        fn a_clone_whose_provided_credential_is_rejected_asks_for_a_login() {
+            let root = tempfile::tempdir().expect("fixture directory");
+            let server = served(root.path());
+            let _installed = signing_in(&server, "revoked-test-token");
+
+            let rejected = clone(&server.url(), &root.path().join("clone"))
+                .expect_err("the server refuses the revoked token");
+
+            let host = server.url().replace("/repo.git", "");
+            let ErrorKind::Git(failure) = rejected.kind() else {
+                panic!("a Git failure: {rejected:?}");
+            };
+            assert_eq!(
+                failure.auth_outcome(),
+                Some(&AuthOutcome::Rejected(AuthChallenge::from_prompt(
+                    GitAuthKind::UsernamePassword,
+                    format!("Username for '{host}': "),
+                )))
+            );
+        }
+
+        #[test]
+        fn without_a_provider_the_same_clone_is_refused() {
+            let root = tempfile::tempdir().expect("fixture directory");
+            let server = served(root.path());
+            let _nothing = git_credentials::install(None);
+
+            let refused = clone(&server.url(), &root.path().join("clone"));
+
+            assert!(refused.is_err(), "nothing signs this clone in");
+            assert_eq!(server.authorized_requests(), [] as [String; 0]);
+        }
     }
 }
