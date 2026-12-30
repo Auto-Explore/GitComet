@@ -464,8 +464,6 @@ fn credential_prompt_pair(
     Some((username_prompt, password_prompt))
 }
 
-/// The scheme and the address after any user name in Git's `Username for
-/// '<url>': ` or `Password for '<user>@<url>': `.
 fn prompted_address_and_path(prompt: &str) -> Option<(&str, &str)> {
     let prompt = prompt.trim_end();
     let url = prompt
@@ -481,7 +479,6 @@ fn prompted_address_and_path(prompt: &str) -> Option<(&str, &str)> {
     Some((scheme, host_and_path))
 }
 
-/// The scheme and host, with its port, such a prompt asks about.
 pub(super) fn prompted_address(prompt: &str) -> Option<(&str, &str)> {
     let (scheme, host_and_path) = prompted_address_and_path(prompt)?;
     let host = host_and_path.split('/').next()?;

@@ -1,6 +1,5 @@
 use super::askpass::PromptAuth;
-use super::{AuthChallenge, GitAuthKind};
-use crate::services::CancellationToken;
+use super::{AuthChallenge, AuthOutcome, GitAuthKind};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
@@ -52,19 +51,19 @@ pub enum GitCredentialTarget<'a> {
 
 pub struct GitCredentialRequest<'a> {
     pub target: GitCredentialTarget<'a>,
-    pub cancellation: &'a CancellationToken,
+    pub cancelled: &'a dyn Fn() -> bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UnavailableGitCredential {
-    pub url: String,
-    pub reason: String,
+impl GitCredentialRequest<'_> {
+    pub fn is_cancelled(&self) -> bool {
+        (self.cancelled)()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GitCredentialAnswer {
     pub credentials: Vec<ProvidedGitCredential>,
-    pub unavailable: Vec<UnavailableGitCredential>,
+    pub unavailable: Vec<String>,
 }
 
 pub type GitCredentialProvider =
@@ -76,30 +75,40 @@ pub fn install_git_credential_provider(provider: Option<GitCredentialProvider>) 
     *PROVIDER.write().unwrap_or_else(|e| e.into_inner()) = provider;
 }
 
-fn installed_provider() -> Option<GitCredentialProvider> {
-    PROVIDER.read().unwrap_or_else(|e| e.into_inner()).clone()
+pub struct GitCredentialSource(GitCredentialProvider);
+
+pub fn git_credential_source(
+    cmd: &Command,
+    uses_lfs: impl FnOnce() -> bool,
+) -> Option<GitCredentialSource> {
+    let provider = PROVIDER.read().unwrap_or_else(|e| e.into_inner()).clone()?;
+    let (subcommand, _) = crate::process::git_subcommand(cmd, false)?;
+    (NETWORK_SUBCOMMANDS.contains(&subcommand)
+        || (writes_the_working_tree(subcommand) && uses_lfs()))
+    .then_some(GitCredentialSource(provider))
 }
 
-pub fn provide_git_credentials(
-    cmd: &mut Command,
-    request: &GitCredentialRequest<'_>,
-    uses_lfs: bool,
-    auth: Option<&PromptAuth>,
-) -> std::io::Result<Option<ProvidedGitCredentials>> {
-    let asks = crate::process::git_subcommand(cmd, false).is_some_and(|(subcommand, _)| {
-        NETWORK_SUBCOMMANDS.contains(&subcommand)
-            || (uses_lfs && writes_the_working_tree(subcommand))
-    });
-    let Some(provider) = installed_provider().filter(|_| asks) else {
-        return Ok(None);
-    };
-    ProvidedGitCredentials::configure(cmd, provider(request), auth)
+impl GitCredentialSource {
+    pub fn provide(
+        &self,
+        cmd: &mut Command,
+        request: &GitCredentialRequest<'_>,
+        auth: Option<&PromptAuth>,
+    ) -> std::io::Result<Option<ProvidedGitCredentials>> {
+        ProvidedGitCredentials::configure(cmd, (self.0)(request), auth)
+    }
 }
 
 pub struct ProvidedGitCredentials {
-    log: tempfile::TempPath,
+    log: Option<tempfile::TempPath>,
     credentials: Vec<ProvidedGitCredential>,
-    unavailable: Vec<UnavailableGitCredential>,
+    unavailable: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HelperCall {
+    Get,
+    Erase,
 }
 
 impl ProvidedGitCredentials {
@@ -117,10 +126,11 @@ impl ProvidedGitCredentials {
         if credentials.is_empty() && answer.unavailable.is_empty() {
             return Ok(None);
         }
-        let log = tempfile::Builder::new()
-            .prefix("gitcomet-provided-credentials-")
-            .tempfile()?
-            .into_temp_path();
+        let log = if credentials.is_empty() {
+            None
+        } else {
+            Some(tempfile::NamedTempFile::new()?.into_temp_path())
+        };
         let first = existing_setting_count(cmd);
         for (index, credential) in credentials.iter().enumerate() {
             let context = format!("credential.{}", credential.url);
@@ -140,12 +150,12 @@ impl ProvidedGitCredentials {
             );
             cmd.env(format!("{SECRET_ENV_PREFIX}{index}"), &credential.secret);
         }
-        if !credentials.is_empty() {
+        if let Some(log) = &log {
             cmd.env(
                 CONFIG_COUNT_ENV,
                 (first + credentials.len() * SETTINGS_PER_CREDENTIAL).to_string(),
             );
-            cmd.env(LOG_ENV, &log);
+            cmd.env(LOG_ENV, log);
         }
         Ok(Some(Self {
             log,
@@ -153,6 +163,103 @@ impl ProvidedGitCredentials {
             unavailable: answer.unavailable,
         }))
     }
+
+    pub fn finish(
+        &self,
+        outcome: AuthOutcome,
+        stdout: &[u8],
+        stderr: &mut Vec<u8>,
+        success: bool,
+    ) -> AuthOutcome {
+        if !failed_remotely(stdout, stderr, success) {
+            return outcome;
+        }
+        let calls = self.helper_calls();
+        let erased = |index: usize| calls.contains(&(HelperCall::Erase, index));
+        let outcome = match outcome {
+            AuthOutcome::NeedsInput(_) | AuthOutcome::Rejected(_) => outcome,
+            other => calls
+                .iter()
+                .rev()
+                .find(|(call, _)| *call == HelperCall::Erase)
+                .and_then(|(_, index)| self.credentials.get(*index))
+                .map_or(other, |credential| {
+                    AuthOutcome::Rejected(credential.login_challenge())
+                }),
+        };
+        let asked_about = match &outcome {
+            AuthOutcome::NeedsInput(challenge) | AuthOutcome::Rejected(challenge) => {
+                login_host(challenge)
+            }
+            _ => None,
+        };
+        self.append_notes(stderr, &calls, |index, credential| {
+            !(erased(index) && asked_about.as_deref() == Some(credential.host()))
+        });
+        outcome
+    }
+
+    pub fn note_failure(&self, stdout: &[u8], stderr: &mut Vec<u8>, success: bool) {
+        if failed_remotely(stdout, stderr, success) {
+            self.append_notes(stderr, &self.helper_calls(), |_, _| true);
+        }
+    }
+
+    fn append_notes(
+        &self,
+        stderr: &mut Vec<u8>,
+        calls: &[(HelperCall, usize)],
+        mentioned: impl Fn(usize, &ProvidedGitCredential) -> bool,
+    ) {
+        let used = self
+            .credentials
+            .iter()
+            .enumerate()
+            .filter(|(index, credential)| {
+                calls.contains(&(HelperCall::Get, *index)) && mentioned(*index, credential)
+            })
+            .map(|(_, credential)| credential.description.as_str());
+        for note in used.chain(self.unavailable.iter().map(String::as_str)) {
+            append_line(stderr, note);
+        }
+    }
+
+    fn helper_calls(&self) -> Vec<(HelperCall, usize)> {
+        let Some(log) = &self.log else {
+            return Vec::new();
+        };
+        std::fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| {
+                let (operation, index) = line.split_once(' ')?;
+                let call = match operation {
+                    "get" => HelperCall::Get,
+                    "erase" => HelperCall::Erase,
+                    _ => return None,
+                };
+                Some((call, index.trim().parse().ok()?))
+            })
+            .collect()
+    }
+}
+
+fn failed_remotely(stdout: &[u8], stderr: &[u8], success: bool) -> bool {
+    !success
+        && ![stdout, stderr].into_iter().any(|output| {
+            crate::error::git_output_reports_local_refusal(&String::from_utf8_lossy(output))
+        })
+}
+
+fn append_line(stderr: &mut Vec<u8>, line: &str) {
+    if line.is_empty() {
+        return;
+    }
+    if !stderr.is_empty() && !stderr.ends_with(b"\n") {
+        stderr.push(b'\n');
+    }
+    stderr.extend_from_slice(line.as_bytes());
+    stderr.push(b'\n');
 }
 
 fn helper(index: usize) -> String {
@@ -179,7 +286,11 @@ fn typed_login_host(auth: &PromptAuth) -> Option<String> {
     if typed.kind != GitAuthKind::UsernamePassword {
         return None;
     }
-    let (scheme, authority) = super::askpass::prompted_address(&typed.challenge.as_ref()?.prompt)?;
+    login_host(typed.challenge.as_ref()?)
+}
+
+fn login_host(challenge: &AuthChallenge) -> Option<String> {
+    let (scheme, authority) = super::askpass::prompted_address(&challenge.prompt)?;
     Some(format!("{scheme}://{authority}"))
 }
 
@@ -243,6 +354,13 @@ impl ProvidedGitCredential {
             .find('/')
             .map_or(self.url.len(), |at| after_scheme + at);
         &self.url[..end]
+    }
+
+    fn login_challenge(&self) -> AuthChallenge {
+        AuthChallenge::from_prompt(
+            GitAuthKind::UsernamePassword,
+            format!("Username for '{}': ", self.host()),
+        )
     }
 
     pub fn description(&self) -> &str {

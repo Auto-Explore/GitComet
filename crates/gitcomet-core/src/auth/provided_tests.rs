@@ -1,7 +1,10 @@
 use super::*;
 use crate::auth::askpass::PromptAuth;
-use crate::auth::{AuthChallenge, GitAuthKind, StagedGitAuth};
-use std::process::Command;
+use crate::auth::{AuthChallenge, AuthOutcome, GitAuthKind, StagedGitAuth};
+use crate::test_support::git_fixture;
+use std::io::Write as _;
+use std::path::Path;
+use std::process::{Command, Stdio};
 
 fn credential_for(url: &str) -> Result<ProvidedGitCredential, InvalidGitCredential> {
     ProvidedGitCredential::new(
@@ -197,7 +200,10 @@ fn each_credential_becomes_three_settings_for_its_own_address_in_this_command_on
     );
     assert_eq!(
         set(&command, "GITCOMET_PROVIDED_CREDENTIAL_LOG"),
-        Some(provided.log.to_string_lossy().into_owned())
+        provided
+            .log
+            .as_ref()
+            .map(|log| log.to_string_lossy().into_owned())
     );
 }
 
@@ -328,4 +334,580 @@ fn a_passphrase_or_host_key_answer_leaves_every_provided_credential_in() {
             "{kind:?}"
         );
     }
+}
+
+#[test]
+fn a_reason_alone_changes_nothing_about_the_command() {
+    let mut command = fetch();
+
+    let provided = ProvidedGitCredentials::configure(
+        &mut command,
+        GitCredentialAnswer {
+            credentials: Vec::new(),
+            unavailable: vec!["The test connection needs reconnecting.".into()],
+        },
+        None,
+    )
+    .expect("no file is needed")
+    .expect("the reason is kept for a failure");
+
+    assert_eq!(command.get_envs().count(), 0);
+    assert!(provided.log.is_none());
+}
+
+const TEAM_API: &str = "https://forge.test/team/api.git";
+
+struct Helper {
+    configured: Command,
+    provided: ProvidedGitCredentials,
+    home: tempfile::TempDir,
+}
+
+impl Helper {
+    fn for_team_api() -> Self {
+        Self::answering(GitCredentialAnswer {
+            credentials: vec![credential_as(TEAM_API, "x-access-token", "test-token")],
+            unavailable: Vec::new(),
+        })
+    }
+
+    fn answering(answer: GitCredentialAnswer) -> Self {
+        let mut configured = fetch();
+        let provided = ProvidedGitCredentials::configure(&mut configured, answer, None)
+            .expect("the log file is created")
+            .expect("something to provide or report");
+        let home = tempfile::tempdir().expect("a Git home");
+        std::fs::write(home.path().join("gitconfig"), "").expect("an empty Git configuration");
+        Self {
+            configured,
+            provided,
+            home,
+        }
+    }
+
+    fn with_the_users_own_helper(self) -> Self {
+        let called = shell_path(&self.users_helper_log());
+        let configured = git_fixture::git_command()
+            .args(["config", "--file"])
+            .arg(self.home.path().join("gitconfig"))
+            .arg("credential.helper")
+            .arg(format!(
+                "!f() {{ echo \"$1\" >> '{called}'; if test \"$1\" = get; then echo username=own-user; echo password=own-test-secret; fi; }}; f"
+            ))
+            .status()
+            .expect("write the user's own Git configuration");
+        assert!(configured.success());
+        self
+    }
+
+    fn users_helper_log(&self) -> std::path::PathBuf {
+        self.home.path().join("own-helper-calls")
+    }
+
+    fn users_helper_calls(&self) -> String {
+        std::fs::read_to_string(self.users_helper_log()).unwrap_or_default()
+    }
+
+    fn git_credential(&self, operation: &str, description: &str) -> (bool, String) {
+        let mut git = git_fixture::git_command();
+        git.args(["credential", operation])
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", self.home.path().join("gitconfig"))
+            .env("HOME", self.home.path())
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env_remove("GIT_ASKPASS")
+            .env_remove("SSH_ASKPASS")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (name, value) in self.configured.get_envs() {
+            match value {
+                Some(value) => git.env(name, value),
+                None => git.env_remove(name),
+            };
+        }
+        let mut child = git.spawn().expect("run git credential");
+        child
+            .stdin
+            .take()
+            .expect("git's input")
+            .write_all(description.as_bytes())
+            .expect("describe the credential");
+        let output = child.wait_with_output().expect("git credential finishes");
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+        )
+    }
+
+    fn fill(&self, host: &str, path: Option<&Path>) -> (bool, String) {
+        self.git_credential("fill", &request(host, path, None))
+    }
+}
+
+fn shell_path(path: &Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
+fn request(host: &str, path: Option<&Path>, login: Option<(&str, &str)>) -> String {
+    let mut description = format!("protocol=https\nhost={host}\n");
+    if let Some(path) = path {
+        description.push_str(&format!("path={}\n", path.display()));
+    }
+    if let Some((username, password)) = login {
+        description.push_str(&format!("username={username}\npassword={password}\n"));
+    }
+    description.push('\n');
+    description
+}
+
+fn answered_with(output: &str, username: &str, password: &str) -> bool {
+    output
+        .lines()
+        .any(|line| line == format!("username={username}"))
+        && output
+            .lines()
+            .any(|line| line == format!("password={password}"))
+}
+
+#[test]
+fn git_gets_the_credential_for_its_repository_and_what_lies_under_it_only() {
+    let helper = Helper::for_team_api();
+
+    for path in ["team/api.git", "team/api.git/info/lfs"] {
+        let (filled, output) = helper.fill("forge.test", Some(Path::new(path)));
+        assert!(filled, "{path}: {output}");
+        assert!(
+            answered_with(&output, "x-access-token", "test-token"),
+            "{path}: {output}"
+        );
+    }
+    for (host, path) in [
+        ("forge.test", Some("team/other.git")),
+        ("forge.test", Some("team/api.gitx")),
+        ("forge.test", None),
+        ("other.test", Some("team/api.git")),
+    ] {
+        let (filled, output) = helper.fill(host, path.map(Path::new));
+        assert!(!filled, "{host} {path:?}: {output}");
+        assert!(!output.contains("test-token"), "{host} {path:?}: {output}");
+    }
+}
+
+#[test]
+fn the_users_own_helper_is_neither_asked_nor_told_about_a_provided_credential() {
+    let helper = Helper::for_team_api().with_the_users_own_helper();
+
+    let (filled, output) = helper.fill("forge.test", Some(Path::new("team/api.git")));
+    assert!(filled, "{output}");
+    assert!(
+        answered_with(&output, "x-access-token", "test-token"),
+        "{output}"
+    );
+    for operation in ["approve", "reject"] {
+        helper.git_credential(
+            operation,
+            &request(
+                "forge.test",
+                Some(Path::new("team/api.git")),
+                Some(("x-access-token", "test-token")),
+            ),
+        );
+    }
+    assert_eq!(helper.users_helper_calls(), "");
+
+    let (filled, output) = helper.fill("forge.test", Some(Path::new("team/other.git")));
+    assert!(filled, "{output}");
+    assert!(
+        answered_with(&output, "own-user", "own-test-secret"),
+        "{output}"
+    );
+    assert_eq!(helper.users_helper_calls(), "get\n");
+}
+
+fn rejected(helper: &Helper, host: &str, path: &str) {
+    helper.fill(host, Some(Path::new(path)));
+    helper.git_credential(
+        "reject",
+        &request(
+            host,
+            Some(Path::new(path)),
+            Some(("x-access-token", "test-token")),
+        ),
+    );
+}
+
+const FAILED: &[u8] = b"fatal: Authentication failed for 'https://forge.test/team/api.git/'\n";
+
+#[test]
+fn a_credential_the_forge_rejected_asks_for_a_login_on_its_host() {
+    let helper = Helper::answering(answering(vec![credential_as(
+        "https://forge.test:8443/team/api.git",
+        "x-access-token",
+        "test-token",
+    )]));
+    rejected(&helper, "forge.test:8443", "team/api.git");
+    let mut stderr = FAILED.to_vec();
+
+    let outcome = helper
+        .provided
+        .finish(AuthOutcome::NotRequested, b"", &mut stderr, false);
+
+    assert_eq!(
+        outcome,
+        AuthOutcome::Rejected(AuthChallenge::from_prompt(
+            GitAuthKind::UsernamePassword,
+            "Username for 'https://forge.test:8443': ",
+        ))
+    );
+    assert_eq!(stderr, FAILED, "a rejected credential adds no note");
+}
+
+#[test]
+fn a_login_typed_for_that_challenge_replaces_the_rejected_credential() {
+    let helper = Helper::for_team_api();
+    rejected(&helper, "forge.test", "team/api.git");
+    let AuthOutcome::Rejected(challenge) =
+        helper
+            .provided
+            .finish(AuthOutcome::NotRequested, b"", &mut FAILED.to_vec(), false)
+    else {
+        panic!("the rejected credential asks for a login");
+    };
+    let typed = PromptAuth::Explicit(StagedGitAuth {
+        kind: GitAuthKind::UsernamePassword,
+        username: Some("alice".into()),
+        secret: "typed-test-secret".into(),
+        challenge: Some(challenge),
+    });
+    let mut replay = fetch();
+
+    let provided = ProvidedGitCredentials::configure(
+        &mut replay,
+        answering(vec![credential_as(
+            TEAM_API,
+            "x-access-token",
+            "test-token",
+        )]),
+        Some(&typed),
+    )
+    .expect("no file is needed");
+
+    assert!(provided.is_none());
+    assert_eq!(replay.get_envs().count(), 0);
+}
+
+#[test]
+fn a_failure_after_a_credential_was_used_says_whose_it_was() {
+    let helper = Helper::for_team_api();
+    helper.fill("forge.test", Some(Path::new("team/api.git")));
+    let mut stderr = b"remote: Permission to team/api.git denied to alice.".to_vec();
+
+    let outcome = helper
+        .provided
+        .finish(AuthOutcome::NotRequested, b"", &mut stderr, false);
+
+    assert_eq!(outcome, AuthOutcome::NotRequested);
+    assert_eq!(
+        String::from_utf8_lossy(&stderr),
+        "remote: Permission to team/api.git denied to alice.\n\
+         Git signed in as x-access-token through a test connection.\n"
+    );
+}
+
+#[test]
+fn a_credential_git_never_asked_for_is_not_mentioned() {
+    let helper = Helper::for_team_api();
+    let mut stderr = b"fatal: unable to access 'https://other.test/': timed out\n".to_vec();
+    let before = stderr.clone();
+
+    let outcome = helper
+        .provided
+        .finish(AuthOutcome::NotRequested, b"", &mut stderr, false);
+
+    assert_eq!(outcome, AuthOutcome::NotRequested);
+    assert_eq!(stderr, before);
+}
+
+#[test]
+fn a_command_that_succeeded_or_stopped_for_a_local_reason_is_left_as_it_was() {
+    let helper = Helper::answering(GitCredentialAnswer {
+        credentials: vec![credential_as(TEAM_API, "x-access-token", "test-token")],
+        unavailable: vec!["The other connection needs reconnecting.".into()],
+    });
+    rejected(&helper, "forge.test", "team/api.git");
+
+    let mut succeeded = Vec::new();
+    assert_eq!(
+        helper
+            .provided
+            .finish(AuthOutcome::NotRequested, b"", &mut succeeded, true),
+        AuthOutcome::NotRequested
+    );
+    assert_eq!(succeeded, b"");
+
+    let refusal =
+        b"error: Your local changes to the following files would be overwritten by merge:";
+    let mut stopped = refusal.to_vec();
+    assert_eq!(
+        helper
+            .provided
+            .finish(AuthOutcome::Supplied, b"", &mut stopped, false),
+        AuthOutcome::Supplied
+    );
+    assert_eq!(stopped, refusal);
+}
+
+#[test]
+fn a_prompt_already_open_stays_and_a_connection_that_could_not_answer_is_named() {
+    let helper = Helper::answering(GitCredentialAnswer {
+        credentials: vec![credential_as(TEAM_API, "x-access-token", "test-token")],
+        unavailable: vec!["The other connection needs reconnecting.".into()],
+    });
+    rejected(&helper, "forge.test", "team/api.git");
+    let asked = AuthChallenge::from_prompt(
+        GitAuthKind::UsernamePassword,
+        "Username for 'https://forge.test': ",
+    );
+    let mut stderr = Vec::new();
+
+    let outcome = helper.provided.finish(
+        AuthOutcome::NeedsInput(asked.clone()),
+        b"",
+        &mut stderr,
+        false,
+    );
+
+    assert_eq!(outcome, AuthOutcome::NeedsInput(asked));
+    assert_eq!(
+        String::from_utf8_lossy(&stderr),
+        "The other connection needs reconnecting.\n"
+    );
+}
+
+#[test]
+fn a_rejected_credential_is_named_when_the_login_asked_for_is_another_hosts() {
+    let helper = Helper::for_team_api();
+    rejected(&helper, "forge.test", "team/api.git");
+    let asked = AuthChallenge::from_prompt(
+        GitAuthKind::UsernamePassword,
+        "Username for 'https://other.test': ",
+    );
+    let mut stderr = Vec::new();
+
+    let outcome = helper.provided.finish(
+        AuthOutcome::NeedsInput(asked.clone()),
+        b"",
+        &mut stderr,
+        false,
+    );
+
+    assert_eq!(outcome, AuthOutcome::NeedsInput(asked));
+    assert_eq!(
+        String::from_utf8_lossy(&stderr),
+        "Git signed in as x-access-token through a test connection.\n"
+    );
+}
+
+#[test]
+fn of_two_rejected_credentials_the_last_asks_for_a_login_and_the_other_is_named() {
+    let helper = Helper::answering(answering(vec![
+        credential_as(TEAM_API, "x-access-token", "test-token"),
+        credential_as(
+            "https://other.test/team/web.git",
+            "x-access-token",
+            "test-token",
+        ),
+    ]));
+    rejected(&helper, "forge.test", "team/api.git");
+    rejected(&helper, "other.test", "team/web.git");
+    let mut stderr = Vec::new();
+
+    let outcome = helper
+        .provided
+        .finish(AuthOutcome::NotRequested, b"", &mut stderr, false);
+
+    assert_eq!(
+        outcome,
+        AuthOutcome::Rejected(AuthChallenge::from_prompt(
+            GitAuthKind::UsernamePassword,
+            "Username for 'https://other.test': ",
+        ))
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&stderr),
+        "Git signed in as x-access-token through a test connection.\n"
+    );
+}
+
+#[test]
+fn a_local_refusal_git_prints_on_its_output_leaves_the_command_as_it_was() {
+    let helper = Helper::for_team_api();
+    helper.fill("forge.test", Some(Path::new("team/api.git")));
+    let conflicts = b"Automatic merge failed; fix conflicts and then commit the result.\n";
+
+    let mut after_a_prompt = Vec::new();
+    assert_eq!(
+        helper
+            .provided
+            .finish(AuthOutcome::Supplied, conflicts, &mut after_a_prompt, false),
+        AuthOutcome::Supplied
+    );
+    assert_eq!(after_a_prompt, b"");
+
+    let mut without_a_prompt = Vec::new();
+    helper
+        .provided
+        .note_failure(conflicts, &mut without_a_prompt, false);
+    assert_eq!(without_a_prompt, b"");
+}
+
+#[test]
+fn a_command_that_cannot_prompt_names_every_credential_git_asked_for() {
+    let helper = Helper::answering(GitCredentialAnswer {
+        credentials: vec![
+            credential_as(TEAM_API, "x-access-token", "test-token"),
+            credential_as(
+                "https://forge.test/team/web.git",
+                "oauth2",
+                "other-test-token",
+            ),
+            credential_as(
+                "https://unused.test/team/api.git",
+                "unused",
+                "unused-test-token",
+            ),
+        ],
+        unavailable: vec!["The other connection needs reconnecting.".into()],
+    });
+    rejected(&helper, "forge.test", "team/api.git");
+    helper.fill("forge.test", Some(Path::new("team/web.git")));
+    let mut stderr = b"error: external filter 'git-lfs filter-process' failed".to_vec();
+
+    helper.provided.note_failure(b"", &mut stderr, false);
+
+    assert_eq!(
+        String::from_utf8_lossy(&stderr),
+        "error: external filter 'git-lfs filter-process' failed\n\
+         Git signed in as x-access-token through a test connection.\n\
+         Git signed in as oauth2 through a test connection.\n\
+         The other connection needs reconnecting.\n"
+    );
+
+    let mut succeeded = Vec::new();
+    helper.provided.note_failure(b"", &mut succeeded, true);
+    assert_eq!(succeeded, b"");
+    let refusal =
+        b"error: Your local changes to the following files would be overwritten by checkout:";
+    let mut stopped = refusal.to_vec();
+    helper.provided.note_failure(b"", &mut stopped, false);
+    assert_eq!(stopped, refusal);
+}
+
+fn git(arguments: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command.args(arguments);
+    command
+}
+
+#[test]
+fn network_commands_ask_the_provider_and_working_tree_writers_only_with_lfs() {
+    let installed = crate::test_support::git_credentials::install(None);
+    assert!(
+        git_credential_source(&git(&["fetch"]), || true).is_none(),
+        "no provider, nothing to ask"
+    );
+    drop(installed);
+    let _installed = crate::test_support::git_credentials::install(Some(Arc::new(|_| {
+        GitCredentialAnswer::default()
+    })));
+
+    for subcommand in [
+        "clone",
+        "fetch",
+        "pull",
+        "push",
+        "ls-remote",
+        "submodule",
+        "lfs",
+        "annex",
+    ] {
+        let command = git(&["-C", "/work/api", subcommand]);
+        assert!(
+            git_credential_source(&command, || panic!("{subcommand} needs no LFS check")).is_some(),
+            "{subcommand}"
+        );
+    }
+    for subcommand in [
+        "checkout",
+        "switch",
+        "restore",
+        "reset",
+        "merge",
+        "rebase",
+        "cherry-pick",
+        "revert",
+        "stash",
+        "worktree",
+    ] {
+        let command = git(&["-C", "/work/api", subcommand]);
+        assert!(
+            git_credential_source(&command, || true).is_some(),
+            "{subcommand}"
+        );
+        assert!(
+            git_credential_source(&command, || false).is_none(),
+            "{subcommand}"
+        );
+    }
+    for subcommand in ["status", "commit", "log", "add"] {
+        let command = git(&["-C", "/work/api", subcommand]);
+        assert!(
+            git_credential_source(&command, || panic!("{subcommand} never asks")).is_none(),
+            "{subcommand}"
+        );
+    }
+}
+
+#[test]
+fn the_provider_is_told_what_runs_and_can_see_it_cancelled() {
+    static SEEN: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+    let source = GitCredentialSource(Arc::new(|request| {
+        let target = match request.target {
+            GitCredentialTarget::Repository(workdir) => format!("repository {}", workdir.display()),
+            GitCredentialTarget::Clone(url) => format!("clone {url}"),
+        };
+        SEEN.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((target, request.is_cancelled()));
+        GitCredentialAnswer::default()
+    }));
+    let mut command = fetch();
+
+    for (target, cancelled) in [
+        (
+            GitCredentialTarget::Repository(Path::new("/work/api")),
+            false,
+        ),
+        (GitCredentialTarget::Clone(TEAM_API), true),
+    ] {
+        source
+            .provide(
+                &mut command,
+                &GitCredentialRequest {
+                    target,
+                    cancelled: &|| cancelled,
+                },
+                None,
+            )
+            .expect("nothing to configure");
+    }
+
+    assert_eq!(
+        *SEEN.lock().unwrap_or_else(|e| e.into_inner()),
+        [
+            ("repository /work/api".to_owned(), false),
+            (format!("clone {TEAM_API}"), true)
+        ]
+    );
 }
