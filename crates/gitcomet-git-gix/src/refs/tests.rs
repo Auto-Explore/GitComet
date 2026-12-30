@@ -1,0 +1,136 @@
+//! Listing the files backend while Git changes it.
+use super::*;
+use crate::test_support::{git_success, init_test_repo, open_gix};
+
+fn repo_with_branches(names: &[&str]) -> (tempfile::TempDir, gix::Repository) {
+    let dir = tempfile::tempdir().expect("create repository directory");
+    init_test_repo(dir.path());
+    git_success(dir.path(), &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    git_success(dir.path(), &["commit", "-q", "--allow-empty", "-m", "root"]);
+    for name in names {
+        git_success(dir.path(), &["branch", name]);
+    }
+    let repo = open_gix(dir.path());
+    (dir, repo)
+}
+
+fn local_branches(view: &RefsView<'_>) -> Vec<String> {
+    view.local_branches()
+        .expect("list references")
+        .map(|reference| {
+            let reference = reference.expect("read a reference");
+            reference.name().shorten().to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn a_view_lists_branches_that_git_packed_since_its_last_listing() {
+    let (dir, repo) = repo_with_branches(&["a", "hotfix/fix"]);
+    let view = view(&repo).unwrap();
+    let branches = ["a", "hotfix/fix", "main"];
+    assert_eq!(local_branches(&view), branches);
+
+    git_success(dir.path(), &["pack-refs", "--all"]);
+
+    assert_eq!(local_branches(&view), branches);
+}
+
+/// Lists the local branches, in each way there is, while `git` changes them. It
+/// can wait until the listing at work is done.
+#[cfg(unix)]
+fn list_during(
+    repo: &gix::Repository,
+    git: impl FnOnce(&dyn Fn()) + Send,
+    mut check: impl FnMut(&dyn Fn() -> Vec<String>),
+) {
+    let from_view = || local_branches(&view(repo).unwrap());
+    let fast = || match files::try_collect_loose_local_branches_fast(repo).unwrap() {
+        Some(branches) => branches.into_iter().map(|branch| branch.name).collect(),
+        None => from_view(),
+    };
+    std::thread::scope(|scope| {
+        let (done, listed) = std::sync::mpsc::channel();
+        let git = scope.spawn(move || {
+            git(&|| {
+                listed.try_iter().for_each(drop);
+                listed.recv().ok();
+            })
+        });
+        while !git.is_finished() {
+            for list in [&from_view as &dyn Fn() -> Vec<String>, &fast] {
+                check(list);
+                done.send(()).ok();
+            }
+        }
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_branch_is_listed_while_git_packs_it() {
+    use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+    use std::time::{Duration, SystemTime};
+
+    let (_dir, repo) = repo_with_branches(&[]);
+    let id = head_oid(&repo).unwrap().unwrap();
+    let heads = repo.common_dir().join("refs/heads");
+    let packed_refs = repo.common_dir().join("packed-refs");
+    let new = repo.common_dir().join("packed-refs.new");
+    // The number of the last branch that is made, and of the last to go.
+    let (made, going) = (AtomicU64::new(0), AtomicU64::new(0));
+    let git = |wait_for_listing: &dyn Fn()| {
+        for n in 1..=300 {
+            let loose = heads.join(format!("fix-{n}"));
+            std::fs::hard_link(heads.join("main"), &loose).unwrap();
+            made.store(n, SeqCst);
+            std::fs::write(&new, format!("{id} refs/heads/fix-{n}\n")).unwrap();
+            // gix reads the file again when its time is newer.
+            std::fs::File::options()
+                .write(true)
+                .open(&new)
+                .and_then(|file| file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(n)))
+                .unwrap();
+            std::fs::rename(&new, &packed_refs).unwrap();
+            std::fs::remove_file(&loose).unwrap();
+            wait_for_listing();
+            going.store(n, SeqCst);
+            std::fs::remove_file(&packed_refs).unwrap();
+        }
+    };
+    let (mut listings, mut missed) = (0, 0);
+    list_during(&repo, git, |list| {
+        let last = made.load(SeqCst);
+        let branches = list();
+        if going.load(SeqCst) < last {
+            listings += 1;
+            missed += usize::from(!branches.contains(&format!("fix-{last}")));
+        }
+    });
+    assert_eq!(missed, 0, "of {listings} listings");
+}
+
+#[cfg(unix)]
+#[test]
+fn folders_that_come_and_go_do_not_fail_a_listing() {
+    let (_dir, repo) = repo_with_branches(&["a", "z"]);
+    let heads = repo.common_dir().join("refs/heads");
+    let folders: Vec<_> = (0..8).map(|n| heads.join(format!("fix-{n}"))).collect();
+    let git = |_: &dyn Fn()| {
+        for _ in 0..300 {
+            for folder in &folders {
+                std::fs::create_dir(folder).unwrap();
+                std::fs::hard_link(heads.join("a"), folder.join("fix")).unwrap();
+            }
+            for folder in &folders {
+                std::fs::remove_file(folder.join("fix")).unwrap();
+                std::fs::remove_dir(folder).unwrap();
+            }
+        }
+    };
+    list_during(&repo, git, |list| {
+        let mut branches = list();
+        branches.retain(|name| !name.starts_with("fix-"));
+        assert_eq!(branches, ["a", "main", "z"]);
+    });
+}

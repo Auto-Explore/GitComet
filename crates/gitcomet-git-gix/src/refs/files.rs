@@ -1,11 +1,132 @@
+use super::failure;
 use crate::repo::oid_to_arc_str;
 use gitcomet_core::domain::{Branch, BranchPublication, CommitId};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::Result;
+use gix::bstr::ByteSlice as _;
+use gix::prelude::ReferenceExt as _;
+use gix::refs::file::packed::SharedBufferSnapshot;
+use itertools::Itertools as _;
 use rustc_hash::FxHashMap;
+use std::cell::OnceCell;
+use std::cmp::Ordering;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// The packed-refs files that the listings of one view borrow from.
+#[derive(Default)]
+pub(super) struct PackedRefs(OnceCell<(SharedBufferSnapshot, Box<PackedRefs>)>);
+
+impl PackedRefs {
+    /// Keeps `snapshot` for as long as the view, or finds it from an earlier
+    /// listing.
+    fn keep(&self, snapshot: SharedBufferSnapshot) -> &SharedBufferSnapshot {
+        let (kept, newer) = self
+            .0
+            .get_or_init(|| (Arc::clone(&snapshot), Box::default()));
+        if Arc::ptr_eq(kept, &snapshot) {
+            kept
+        } else {
+            newer.keep(snapshot)
+        }
+    }
+}
+
+pub(super) type Refs<'v, 'r> = Box<dyn Iterator<Item = gix::Result<gix::Reference<'r>>> + 'v>;
+
+/// The refs below `prefix`, by name, and the packed-refs file they go with.
+///
+/// Like Git, this reads the loose refs before the packed-refs file, while gix
+/// reads the file first. Git writes a ref to the file before it deletes the
+/// loose one, so a ref that is gone from its folder is in the file, unless it
+/// was deleted.
+pub(super) fn list<'v, 'r: 'v>(
+    repo: &'r gix::Repository,
+    prefix: &[u8],
+    kept: &'v PackedRefs,
+) -> Result<(Refs<'v, 'r>, Option<&'v SharedBufferSnapshot>)> {
+    let loose = loose_refs(repo, prefix)?;
+    let snapshot = repo.refs.cached_packed_buffer().map_err(failure)?;
+    let snapshot = snapshot.map(|snapshot| kept.keep(snapshot));
+
+    let namespace = repo.refs.namespace.as_ref();
+    let prefix = match namespace {
+        Some(namespace) => namespace
+            .clone()
+            .into_namespaced_prefix(prefix.as_bstr().try_into().map_err(failure)?),
+        None => prefix.into(),
+    };
+    let packed = snapshot
+        .map(|snapshot| snapshot.iter_prefixed(prefix))
+        .transpose()
+        .map_err(failure)?;
+    let packed = packed.into_iter().flatten().map(move |packed| {
+        let mut reference = gix::refs::Reference::from(packed?);
+        if let Some(namespace) = namespace {
+            reference.strip_namespace(namespace);
+        }
+        Ok(reference)
+    });
+    let refs = loose
+        .into_iter()
+        .merge_join_by(packed, |loose, packed| match (loose, packed) {
+            (Ok(loose), Ok(packed)) => loose.name.cmp(&packed.name),
+            (Err(_), _) => Ordering::Less,
+            (_, Err(_)) => Ordering::Greater,
+        })
+        // A loose ref takes the place of the packed one.
+        .map(move |refs| Ok(refs.reduce(|loose, _| loose)?.attach(repo)));
+    Ok((Box::new(refs), snapshot))
+}
+
+/// Reads the loose refs below `prefix` at once, without those that Git deletes
+/// meanwhile.
+fn loose_refs(
+    repo: &gix::Repository,
+    prefix: &[u8],
+) -> Result<Vec<gix::Result<gix::refs::Reference>>> {
+    let prefix = prefix.as_bstr().try_into().map_err(failure)?;
+    let mut pauses = [1, 2, 4, 8].map(Duration::from_millis).into_iter();
+    loop {
+        let mut refs = Vec::new();
+        let mut again = false;
+        for reference in repo.refs.loose_iter_prefixed(prefix).map_err(failure)? {
+            let change = reference.as_ref().err().and_then(|error| {
+                error
+                    .iter_errors()
+                    .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
+                    .find(|error| changed_since_listed(error))
+            });
+            match change.map(std::io::Error::kind) {
+                Some(std::io::ErrorKind::NotFound) => continue,
+                Some(_) => again = true,
+                None => {}
+            }
+            refs.push(reference);
+        }
+        match pauses.next() {
+            Some(pause) if again => std::thread::sleep(pause),
+            _ => return Ok(refs),
+        }
+    }
+}
+
+/// Whether a loose ref, or a folder of them, changed after its name was read:
+/// Git deleted it, or a folder and a ref took each other's name. Windows denies
+/// access to what is being deleted, until the last program that had it open
+/// closes it.
+fn changed_since_listed(error: &std::io::Error) -> bool {
+    match error.kind() {
+        std::io::ErrorKind::NotFound
+        | std::io::ErrorKind::NotADirectory
+        | std::io::ErrorKind::IsADirectory => true,
+        std::io::ErrorKind::PermissionDenied => cfg!(windows),
+        _ => false,
+    }
+}
 
 pub(crate) fn reflog_lines_rev(
     platform: &mut gix::refs::file::log::iter::Platform<'_, '_>,
@@ -46,7 +167,7 @@ pub(crate) fn reflog_lines_rev(
 /// the file.
 pub(super) fn packed_refs_record_peeled(
     repo: &gix::Repository,
-    snapshot: Option<&gix::refs::file::packed::SharedBufferSnapshot>,
+    snapshot: Option<&SharedBufferSnapshot>,
     prefix: &[u8],
 ) -> bool {
     let Some(snapshot) = snapshot else {
@@ -73,7 +194,7 @@ pub(super) fn packed_refs_record_peeled(
         .cached_packed_buffer()
         .ok()
         .flatten()
-        .is_some_and(|current| std::sync::Arc::ptr_eq(&current, snapshot))
+        .is_some_and(|current| Arc::ptr_eq(&current, snapshot))
 }
 
 #[cfg(test)]
@@ -108,7 +229,8 @@ pub(crate) fn try_collect_loose_local_branches_fast(
         return Ok(None);
     }
 
-    if repo.common_dir().join("packed-refs").exists() {
+    let packed_refs = repo.common_dir().join("packed-refs");
+    if packed_refs.exists() {
         return Ok(None);
     }
 
@@ -121,15 +243,26 @@ pub(crate) fn try_collect_loose_local_branches_fast(
     let mut scratch = Vec::new();
     let mut target_ids = FxHashMap::default();
     let mut last_target = None;
-    if !collect_loose_local_branches_fast(
+    match collect_loose_local_branches_fast(
         &root,
         &root,
         &mut scratch,
         &mut target_ids,
         &mut last_target,
         &mut branches,
-    )? {
-        return Ok(None);
+    ) {
+        // Git may have packed a ref before its folder was read.
+        Ok(true) if !packed_refs.exists() => {}
+        Ok(_) => return Ok(None),
+        // The listing the caller falls back to copes with a change by Git.
+        Err(error)
+            if std::error::Error::source(&error)
+                .and_then(|source| source.downcast_ref())
+                .is_some_and(changed_since_listed) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
     }
     branches.sort_unstable_by(|left, right| left.name.cmp(&right.name));
     Ok(Some(branches))
