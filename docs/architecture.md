@@ -108,6 +108,21 @@ An extension with work running on a repository registers `Registrar::abort_hook(
 
 The confirmation stays open with its button busy while the host waits for those tasks, at most `ABORT_HOOK_WAIT`, and the abort runs when it closes itself. Closing or replacing the confirmation first cancels the abort; the host says so in a toast when one of its own prompts displaced it. A hook's task runs to its end either way, also after the host has stopped waiting for it. [Abort confirmation](../crates/gitcomet-ui-gpui/src/view/panels/popover/abort_wait.rs)
 
+### Signing Git in from an extension
+
+An extension that holds credentials for a Git host registers `Registrar::git_credential_provider(local, provider)`. At most one extension may. The host asks it before Git runs, on the thread that runs Git, so a command signs in on its first attempt. [Provided credentials](../crates/gitcomet-core/src/auth/provided.rs)
+
+- **When it is asked:** before `clone`, `fetch`, `pull`, `push`, `ls-remote`, `submodule`, `lfs` and `annex`, background fetch included. In a repository that uses Git LFS it is also asked before a command that writes the working tree, such as `checkout` or `merge`, since that can download objects.
+- **What it is told:** the repository's working directory, or the address a clone is about to read, and whether the operation was cancelled.
+- **What it answers:** a `GitCredentialAnswer`. Each `ProvidedGitCredential` names the `http` or `https` address it is for, a user name, a secret and one sentence saying whose it is. An `unavailable` entry is one sentence about a credential the extension should have had and why it has none.
+
+A credential is passed in the environment of one Git command, so every program that command starts inherits it, hooks and filters included. Git offers it only for its own address and what lies under it, such as the repository's LFS endpoint. It is never written to a file, a remote URL or Git's configuration. For that address Git asks none of the user's own credential helpers, and they are not told to store it.
+
+- **Rejected:** when the server refuses a provided credential in a command the user started, such as a fetch or a push, the command fails and the host opens its user name and password prompt for that host. The typed login replaces the provided credentials of that host for the retry.
+- **Background fetch:** it opens no prompt, and its error does not include the refused credential's sentence. **Fetch all** asks for the login, as [Automatic fetch](automatic-fetch.md) describes.
+- **Commands that cannot prompt:** a command that only writes the working tree, such as `checkout`, has no prompt and takes no typed login. When its credential is refused it fails with that credential's sentence.
+- **Failure text:** a failed command ends with each `unavailable` sentence, and with the sentence of each provided credential it used. The credential the prompt asks to replace is not named again. Nothing is added when Git refused for a local reason, such as a merge stopped by local changes.
+
 ### Testing with FakeWindowHost
 
 The extension API's `test-support` feature provides `FakeWindowHost`. Register the descriptor with `register_repository_view` and use a GPUI test window's ID to exercise preparation. After running pending GPUI tasks, `requests()` reports actual selections, declines and cancellations. Register canvas overlays with `register_canvas_overlay` to receive visibility callbacks, including `Dropped` when an overlay is forgotten or its repository closes. [Fake host](../crates/gitcomet-extension-api/src/fake_host.rs)

@@ -131,6 +131,66 @@ fn commit_messages_are_unsupported_without_a_commit_box(cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
+fn an_extensions_git_credential_provider_answers_git_once_the_registry_is_installed(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::auth::provided::{
+        GitCredentialAnswer, GitCredentialRequest, GitCredentialTarget, git_credential_source,
+    };
+    use gitcomet_extension_api::{Extension, ExtensionId, Registrar};
+
+    struct SignsGitIn;
+    impl Extension for SignsGitIn {
+        fn id(&self) -> ExtensionId {
+            ExtensionId::new("com.example.git").expect("a valid extension id")
+        }
+
+        fn register(&self, registrar: &mut Registrar) {
+            registrar.git_credential_provider(
+                "sign-in",
+                Arc::new(|_| GitCredentialAnswer {
+                    credentials: Vec::new(),
+                    unavailable: vec!["The example connection is signed out.".into()],
+                }),
+            );
+        }
+    }
+    let mut fetch = std::process::Command::new("git");
+    fetch.args(["-C", "/work/api", "fetch"]);
+    let _installed = gitcomet_core::test_support::git_credentials::install(None);
+    assert!(git_credential_source(&fetch, || false).is_none());
+
+    cx.update(|app| {
+        let registry = Registry::build(vec![Box::new(SignsGitIn)]).expect("valid registration");
+        extension_host::install_registry(registry, app);
+    });
+
+    let provided = git_credential_source(&fetch, || false)
+        .expect("the extension's provider answers network commands")
+        .provide(
+            &mut fetch,
+            &GitCredentialRequest {
+                target: GitCredentialTarget::Repository(Path::new("/work/api")),
+                cancelled: &|| false,
+            },
+            None,
+        )
+        .expect("nothing to configure")
+        .expect("the provider's reason is kept");
+    let mut stderr = Vec::new();
+    provided.finish(
+        gitcomet_core::auth::AuthOutcome::NotRequested,
+        b"",
+        &mut stderr,
+        false,
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&stderr),
+        "The example connection is signed out.\n"
+    );
+}
+
+#[gpui::test]
 fn without_extensions_the_host_adds_nothing(cx: &mut gpui::TestAppContext) {
     for mode in [
         GitCometViewMode::Normal,

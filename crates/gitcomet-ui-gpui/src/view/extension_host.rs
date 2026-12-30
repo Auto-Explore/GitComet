@@ -56,6 +56,9 @@ pub(crate) fn install_registry(registry: Registry, cx: &mut App) {
     if registry.is_empty() {
         return;
     }
+    if let Some(provider) = registry.git_credential_provider() {
+        gitcomet_core::auth::provided::install_git_credential_provider(Some(provider.clone()));
+    }
     gitcomet_ui_kit::globals::set(
         cx,
         ExtensionHost {

@@ -580,6 +580,35 @@ fn update_check_has_one_owner() {
     }));
 }
 
+#[test]
+fn git_credential_provider_has_one_owner() {
+    use gitcomet_core::auth::provided::GitCredentialAnswer;
+    use std::sync::Arc;
+
+    let provider = |id| Fixture {
+        id,
+        register: |r| {
+            r.git_credential_provider("git", Arc::new(|_| GitCredentialAnswer::default()));
+        },
+    };
+    assert!(
+        build(vec![provider("com.example.a")])
+            .ok()
+            .unwrap()
+            .git_credential_provider()
+            .is_some()
+    );
+    assert!(Registry::default().git_credential_provider().is_none());
+    let errors = build(vec![provider("com.example.a"), provider("com.example.b")])
+        .err()
+        .expect("competing credential providers must be refused");
+    assert!(errors.iter().any(|error| {
+        error
+            .message
+            .contains("git_credential_provider has more than one provider")
+    }));
+}
+
 fn ref_menu_item(label: &'static str) -> crate::RefMenuItemDescriptor {
     crate::RefMenuItemDescriptor::new(label, |_, _, _| {})
 }

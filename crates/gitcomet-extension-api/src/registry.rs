@@ -10,6 +10,7 @@ use crate::contributions::{
 use crate::id::{ContributionId, ExtensionId};
 use crate::navigation::HistoryVisitHandler;
 use crate::{BarItemLocation, BuiltinBarItem, Extension, HistoryAnnotator};
+use gitcomet_core::auth::provided::GitCredentialProvider;
 use gitcomet_ui_kit::gpui::{KeyBindingContextPredicate, Keystroke, SharedString};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -98,6 +99,7 @@ pub struct Registrar {
     startup_workflows: Vec<(ContributionId, crate::StartupWorkflow)>,
     crash_report_actions: Vec<(ContributionId, CrashReportActions)>,
     update_check_actions: Vec<(ContributionId, UpdateCheckAction)>,
+    git_credential_providers: Vec<(ContributionId, GitCredentialProvider)>,
     names_history_places: bool,
     errors: Vec<String>,
 }
@@ -134,6 +136,7 @@ impl Registrar {
             startup_workflows: Vec::new(),
             crash_report_actions: Vec::new(),
             update_check_actions: Vec::new(),
+            git_credential_providers: Vec::new(),
             names_history_places: false,
             errors: Vec::new(),
         }
@@ -523,6 +526,17 @@ impl Registrar {
         self
     }
 
+    pub fn git_credential_provider(
+        &mut self,
+        local: impl Into<Cow<'static, str>>,
+        provider: GitCredentialProvider,
+    ) -> &mut Self {
+        if let Some(id) = self.id(local) {
+            self.git_credential_providers.push((id, provider));
+        }
+        self
+    }
+
     pub fn close_guard(
         &mut self,
         local: impl Into<Cow<'static, str>>,
@@ -580,6 +594,7 @@ pub struct Registry {
     startup_workflows: Vec<(ContributionId, crate::StartupWorkflow)>,
     crash_report_actions: Vec<(ContributionId, CrashReportActions)>,
     update_check_actions: Vec<(ContributionId, UpdateCheckAction)>,
+    git_credential_providers: Vec<(ContributionId, GitCredentialProvider)>,
     names_history_places: bool,
 }
 
@@ -644,6 +659,10 @@ impl Registry {
                 provider_ids(&registry.crash_report_actions),
             ),
             ("update_check", provider_ids(&registry.update_check_actions)),
+            (
+                "git_credential_provider",
+                provider_ids(&registry.git_credential_providers),
+            ),
             ("edition_strip", provider_ids(&registry.edition_strip)),
             ("title_bar_brand", provider_ids(&registry.title_bar_brand)),
         ] {
@@ -807,6 +826,8 @@ impl Registry {
             .extend(registrar.crash_report_actions);
         self.update_check_actions
             .extend(registrar.update_check_actions);
+        self.git_credential_providers
+            .extend(registrar.git_credential_providers);
         self.title_bar_brand.extend(registrar.title_bar_brand);
         self.status_items.extend(registrar.status_items);
         self.commit_box_items.extend(registrar.commit_box_items);
@@ -917,6 +938,12 @@ impl Registry {
     /// The product's own update check, when provided.
     pub fn update_check_action(&self) -> Option<&UpdateCheckAction> {
         self.update_check_actions.first().map(|(_, action)| action)
+    }
+
+    pub fn git_credential_provider(&self) -> Option<&GitCredentialProvider> {
+        self.git_credential_providers
+            .first()
+            .map(|(_, provider)| provider)
     }
 
     pub fn edition_strip(&self) -> Option<&ChromeDescriptor> {

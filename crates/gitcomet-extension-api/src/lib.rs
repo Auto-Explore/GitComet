@@ -112,5 +112,9 @@ pub trait Extension: 'static {
 }
 
 mod startup;
+pub use gitcomet_core::auth::provided::{
+    GitCredentialAnswer, GitCredentialProvider, GitCredentialRequest, GitCredentialTarget,
+    InvalidGitCredential, ProvidedGitCredential,
+};
 pub use gitcomet_core::commit_identity::{CommitIdentity, CommitIdentityResolver};
 pub use startup::{StartupContinuation, StartupWorkflow};
