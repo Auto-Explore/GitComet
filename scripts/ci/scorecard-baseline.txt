@@ -140,7 +140,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panes/file_history.rs::render 155 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/history/cache_build.rs::build_history_decoration_cache 151 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/history/history_panel.rs::history_column_headers 532 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/history/history_panel.rs::history_view_inner 260 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/history/indexed.rs::apply_indexed_history 239 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panes/history/indexed.rs::apply_indexed_history 169 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/history/indexed.rs::ensure_indexed_history 156 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/history/indexed.rs::prepare_window_for 340 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/history/indexed_graph.rs::build_styled_reusing 159 -

@@ -16,6 +16,12 @@ pub(super) struct PresentedHistory {
     height: Pixels,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ViewportAnchor<'a> {
+    pub visible_ix: usize,
+    pub worktree_path: Option<&'a std::path::Path>,
+}
+
 /// An append preserves the drawn edge, even if its projection is still building.
 pub(super) fn extends_history_page(shown: &LogPage, live: &LogPage) -> bool {
     let len = shown.commits.len();
@@ -28,6 +34,44 @@ pub(super) fn extends_history_page(shown: &LogPage, live: &LogPage) -> bool {
 }
 
 impl HistoryView {
+    /// At the very top, follow new rows. Otherwise, interpret the offset using
+    /// the last drawn rows, even if a status update arrived with the index.
+    pub(super) fn viewport_anchor(&self, top: usize, within: f64) -> Option<ViewportAnchor<'_>> {
+        if top == 0 && within == 0.0 {
+            return None;
+        }
+        let page = if self.indexed.presentation.is_some() {
+            None
+        } else {
+            let shown = self.presented_history.as_ref()?;
+            if shown.request != self.history_cache.as_ref()?.base.request {
+                return None;
+            }
+            Some(shown)
+        };
+        let plan = page.map_or(&self.indexed.plan, |shown| &shown.plan);
+        match plan.row_at(top)? {
+            HistoryListRow::WorkingTreeSummary => None,
+            HistoryListRow::Commit { visible_ix } => Some(ViewportAnchor {
+                visible_ix,
+                worktree_path: None,
+            }),
+            HistoryListRow::WorktreeUncommitted {
+                visible_ix,
+                worktree_ix,
+            } => {
+                let path = match page {
+                    Some(shown) => shown.worktree_paths.get(worktree_ix)?,
+                    None => &self.indexed.worktrees.get(worktree_ix)?.path,
+                };
+                Some(ViewportAnchor {
+                    visible_ix,
+                    worktree_path: Some(path),
+                })
+            }
+        }
+    }
+
     pub(super) fn opening_tip_pending(&self) -> bool {
         self.pending_history_reveal
             .as_ref()

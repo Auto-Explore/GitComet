@@ -2,7 +2,7 @@ use super::*;
 
 mod window;
 use crate::view::lane_colors::LaneFocus;
-use gitcomet_core::domain::{LogPage, WorktreeDirtySummary};
+use gitcomet_core::domain::{LogPage, RepoStatus, WorktreeDirtySummary};
 use gitcomet_core::services::{CancellationToken, HistoryReadRequest, HistoryReadResult};
 
 pub(in super::super) fn mount(
@@ -26,7 +26,6 @@ pub(in super::super) fn mount(
     repo.open = Loadable::Ready(());
     repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
     repo.history_state.history_scope = LogScope::AllBranches;
-    repo.history_state.log = Loadable::Ready(Arc::clone(&page));
     repo.history_state.log = Loadable::Ready(page);
     repo.history_state.log_rev = 1;
     let state = AppState {
@@ -756,7 +755,7 @@ fn a_new_worktree_waits_for_status_and_manual_scrolling_cancels_the_jump(
     for manual in [false, true] {
         let mut other = linked_tab(&mut state, "c180");
         let id = other.id;
-        let dirty = other_tab(&state).status;
+        let dirty = modified_status();
         other.status = Loadable::Loading;
         other.open = Loadable::Loading;
         state.repos.push(other);
@@ -812,7 +811,7 @@ fn revealing_the_current_worktrees_changes_cancels_an_older_branch_jump(
     cx: &mut gpui::TestAppContext,
 ) {
     let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits(100), Some("c99"))));
-    state.repos[0].status = other_tab(&state).status;
+    state.repos[0].status = modified_status();
     state.repos[0].status_rev += 1;
     let id = state.repos[0].id;
     let path = state.repos[0].spec.workdir.clone();
@@ -1516,11 +1515,17 @@ fn draw_first_frame_of_tab(
 /// A second tab on the three-commit `page`, with changes so the log draws
 /// its uncommitted row even before the commits are built.
 fn other_tab(state: &AppState) -> RepoState {
-    use gitcomet_core::domain::{FileStatus, FileStatusKind, RepoStatus};
     let mut other = state.repos[0].clone();
     other.id = RepoId(2);
     other.spec.workdir = std::env::temp_dir().join("history-lane-other-tab");
-    other.status = Loadable::Ready(Arc::new(RepoStatus {
+    other.status = modified_status();
+    other.status_rev += 1;
+    other
+}
+
+fn modified_status() -> Loadable<Arc<RepoStatus>> {
+    use gitcomet_core::domain::{FileStatus, FileStatusKind};
+    Loadable::Ready(Arc::new(RepoStatus {
         unstaged: Arc::new(vec![FileStatus {
             path: PathBuf::from("changed.txt"),
             kind: FileStatusKind::Modified,
@@ -1528,9 +1533,7 @@ fn other_tab(state: &AppState) -> RepoState {
             submodule: None,
         }]),
         ..Default::default()
-    }));
-    other.status_rev += 1;
-    other
+    }))
 }
 
 fn three_commit_page() -> Arc<LogPage> {
@@ -1974,7 +1977,6 @@ fn a_first_opened_tab_off_head_washes_every_badge_until_its_log_says(
 /// A first-opened, clean tab on `main` whose HEAD the branch list does not
 /// name yet, so its lane is `Unknown` until the log settles it.
 fn clean_unguessable_tab(state: &AppState, log: Loadable<Arc<LogPage>>) -> RepoState {
-    use gitcomet_core::domain::RepoStatus;
     let mut other = other_tab(state);
     other.status = Loadable::Ready(Arc::new(RepoStatus::default()));
     other.status_rev += 1;
@@ -2391,6 +2393,58 @@ fn indexed_stash_label_preserves_listed_message_and_summary_fallback(
 }
 
 #[gpui::test]
+fn indexed_history_stays_at_the_top_only_when_the_first_row_is_aligned(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (index, commits) = indexed_fixture(100);
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits, None)));
+    let refresh = |cx: &mut gpui::VisualTestContext, state: &AppState, total| {
+        let snapshot = Arc::new(state.clone());
+        store.replace_snapshot_for_test(snapshot.clone());
+        set_history_view_state_for_tests(cx, &view, snapshot);
+        wait_until(cx, "refreshed indexed rows", |cx| {
+            cx.debug_bounds("indexed_history_viewport").is_some()
+                && logical_top(cx, &view).2 == total
+        });
+        logical_top(cx, &view)
+    };
+    install_index(&mut state, index);
+    refresh(cx, &state, 100);
+
+    install_index(&mut state, indexed_fixture(103).0);
+    assert_eq!(refresh(cx, &state, 103), (0, 0.0, 103));
+
+    let check_changes = |cx: &mut gpui::VisualTestContext, state: &mut AppState, row, within| {
+        state.repos[0].status = modified_status();
+        state.repos[0].status_rev += 1;
+        assert_eq!(refresh(cx, state, 104), (row, within, 104));
+        if row == 0 {
+            assert!(
+                cx.debug_bounds("history_working_tree_summary_row")
+                    .is_some()
+            );
+        }
+        state.repos[0].status = Loadable::Ready(Arc::default());
+        state.repos[0].status_rev += 1;
+        assert_eq!(refresh(cx, state, 103), (0, within, 103));
+    };
+    check_changes(cx, &mut state, 0, 0.0);
+
+    let bounds = cx.debug_bounds("indexed_history_viewport").unwrap();
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: bounds.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-0.25))),
+        ..Default::default()
+    });
+    assert_eq!(logical_top(cx, &view), (0, 0.25, 103));
+    check_changes(cx, &mut state, 1, 0.25);
+    let before = top(cx, &view);
+    install_index(&mut state, indexed_fixture(106).0);
+    refresh(cx, &state, 106);
+    assert_eq!(top(cx, &view), before);
+}
+
+#[gpui::test]
 fn indexed_history_real_wheel_and_thumb_keep_position_during_refresh(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -2560,6 +2614,43 @@ fn indexed_history_real_wheel_and_thumb_keep_position_during_refresh(
         let center = logical.position() + logical.viewport / 2.0;
         assert!((center - 4001.5 * logical.height).abs() < 0.01);
     });
+}
+
+#[gpui::test]
+fn uncommitted_changes_at_index_publication_preserve_the_scrolled_page(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (index, commits) = indexed_fixture(100);
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits, None)));
+    scroll(cx, &view, Some(40));
+    let before = top(cx, &view);
+    let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
+
+    // Finish both background builds without drawing another frame. The first
+    // indexed frame will also be the first to include uncommitted changes.
+    cx.skip_drawing();
+    install_index(&mut state, index);
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    cx.update(|_, app| {
+        history.update(app, |history, cx| {
+            history.state = Arc::new(state.clone());
+            history.ensure_indexed_history(cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| history.update(app, |history, cx| history.apply_indexed_history(cx)));
+    cx.run_until_parked();
+
+    state.repos[0].status = modified_status();
+    state.repos[0].status_rev += 1;
+    cx.update(|_, app| {
+        history.update(app, |history, cx| {
+            history.state = Arc::new(state);
+            history.apply_indexed_history(cx);
+        });
+    });
+    assert_eq!(logical_top(cx, &view), (41, 7.0, 101));
+    assert_eq!(top(cx, &view), before);
 }
 
 #[gpui::test]
