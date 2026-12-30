@@ -1510,6 +1510,16 @@ fn run_job(coordinator: &AutoFetchCoordinator, now: SystemTime) -> Option<PathBu
         now,
     )?;
     let completion = execute(&job, &coordinator.inner);
+    if let Completion::Finished {
+        result,
+        refs_changed,
+        ..
+    } = &completion
+    {
+        // A test only sees what a failed fetch leads to, such as a next one
+        // that is not due yet. Its log shows the failure itself.
+        eprintln!("refs changed: {refs_changed}, {result:?}");
+    }
     finish(
         &mut coordinator.inner.state.lock().unwrap(),
         &job,
