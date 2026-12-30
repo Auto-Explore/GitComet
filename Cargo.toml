@@ -289,7 +289,7 @@ tree-sitter-clojure-orchard = "0.2.9"
 tree-sitter-caddyfile = { path = "vendor/tree-sitter-caddyfile" }
 # Written here rather than vendored: no CIL or crontab grammar exists upstream.
 tree-sitter-cil = { path = "vendor/tree-sitter-cil" }
-tree-sitter-cmake = "0.7.6"
+tree-sitter-cmake = "0.7.7"
 tree-sitter-commonlisp = "0.4.1"
 # Dockerfile / Containerfile. The crate is named for the OCI-neutral spelling but
 # the grammar is the Docker one.
@@ -417,7 +417,7 @@ unicode-normalization = "0.1.26"
 unicode-segmentation = "1.14.0"
 # Default features on purpose: system proxy settings, the OS trust store and
 # IPv4/IPv6 fallback are what users' networks need. `gitcomet-http` owns it.
-reqwest = { version = "0.13.5", features = ["gzip", "socks"] }
+reqwest = { version = "0.13.6", features = ["gzip", "socks"] }
 tokio = { version = "1.55.1", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
 url = "2.5.9"
 wayland-client = "0.31.15"
