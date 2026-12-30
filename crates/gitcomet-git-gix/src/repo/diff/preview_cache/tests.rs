@@ -165,3 +165,28 @@ fn a_preview_reused_while_it_is_pruned_stays_readable() {
         assert!(written > 1, "the prune never removed the preview");
     });
 }
+
+/// Windows refuses to open a file until whoever removes it is done.
+#[cfg(windows)]
+#[test]
+fn saving_waits_for_the_same_preview_to_become_accessible() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let previews = PreviewDirectory::new();
+    let path = previews.0.path().join("preview-shared");
+    std::fs::write(&path, b"shared").unwrap();
+    let mut file = tempfile::NamedTempFile::new_in(previews.0.path()).unwrap();
+    file.write_all(b"shared").unwrap();
+    let alone = OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    std::thread::scope(|scope| {
+        let save = scope.spawn(|| persist_worktree_git_cache_file(file, &path));
+        std::thread::sleep(Duration::from_millis(20));
+        drop(alone);
+        let saved = save.join().unwrap().unwrap();
+        assert!(!saved.created, "the preview that was there is kept");
+        assert_eq!(std::fs::read(&path).unwrap(), b"shared");
+    });
+}

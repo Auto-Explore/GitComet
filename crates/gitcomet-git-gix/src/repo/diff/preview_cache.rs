@@ -28,8 +28,6 @@ const PRUNE_AFTER_BYTES: u64 = 32 * 1024 * 1024;
 /// small files there are.
 const MIN_FILE_BYTES: u64 = 16 * 1024;
 
-/// Times a saved preview may be pruned while it is being reused.
-const SAVE_ATTEMPTS: usize = 8;
 /// Milliseconds to wait for a prune to finish removing one file.
 const PRUNE_WAITS: usize = 200;
 
@@ -93,7 +91,10 @@ pub(in crate::repo) fn persist_worktree_git_cache_file(
     }
     // Locked before it has its name, so that a prune never finds it unused.
     lock_shown(tmp_file.as_file());
-    for _ in 0..SAVE_ATTEMPTS {
+    for attempt in 0..PRUNE_WAITS {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         match tmp_file.persist_noclobber(cache_path) {
             Ok(file) => {
                 prune_after_saving(&file, cache_path);
@@ -125,10 +126,11 @@ pub(in crate::repo) fn persist_worktree_git_cache_file(
                     });
                 }
             }
-            // Pruned just now. The name may already be taken again, by a
-            // preview that is in use, so it is not removed below.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            _ => {}
+            // Pruned just now, or still being pruned: until that is done,
+            // Windows denies access to the file. The name may already be taken
+            // again, by a preview that is in use, so it is not removed below.
+            Err(_) => continue,
+            Ok(_) => {}
         }
 
         // A corrupt file or the exceptionally unlikely hash collision must
