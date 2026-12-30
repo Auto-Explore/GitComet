@@ -343,6 +343,21 @@ fn window_commit_range(
     (first, last)
 }
 
+/// Commit text already in memory, for rows whose blocks have yet to load.
+fn text_in_memory(
+    window: Option<&WindowCache>,
+    pages: &[Option<Arc<LogPage>>],
+) -> FxHashMap<CommitId, Commit> {
+    window
+        .into_iter()
+        .flat_map(|window| window.cache.page.commits.iter().zip(&window.loaded))
+        .filter(|(_, loaded)| **loaded)
+        .map(|(commit, _)| commit)
+        .chain(pages.iter().flatten().flat_map(|page| &page.commits))
+        .map(|commit| (commit.id.clone(), commit.clone()))
+        .collect()
+}
+
 impl HistoryView {
     /// Observe the published index and the visible text window without starting
     /// loads. A scrollbar moving over placeholder rows is not a completed jump.
@@ -591,18 +606,10 @@ impl HistoryView {
                 )
             };
         let anchor = self.viewport_anchor(old_top, within);
-        let anchor_id = anchor.and_then(|row| {
-            if let Some(shown) = &self.indexed.presentation {
-                return shown.graph.projection.commit_id(row.visible_ix);
-            }
-            let cache = self.history_cache.as_ref()?;
-            let raw = cache.base.visible_indices.get(row.visible_ix)?;
-            Some(cache.page.commits.get(raw)?.id.clone())
-        });
-        let anchor_position = anchor_id
+        let anchor_position = anchor
             .as_ref()
-            .and_then(|id| next.graph.projection.position(id.as_ref()));
-        if anchor_id.is_some()
+            .and_then(|row| next.graph.projection.position(row.commit.as_ref()));
+        if anchor.is_some()
             && anchor_position.is_none()
             && pending.nearest_survivors.is_none()
             && let Some(old) = self.indexed.presentation.clone()
@@ -645,7 +652,7 @@ impl HistoryView {
             if pending.old_presentation != Some(Arc::as_ptr(old) as usize) {
                 return None;
             }
-            let row = *rows.get(anchor?.visible_ix)?;
+            let row = *rows.get(anchor.as_ref()?.visible_ix)?;
             (row != gitcomet_core::history_index::MISSING_PARENT).then_some(row as usize)
         });
         let show_summary = repo.shows_uncommitted_changes_row();
@@ -744,9 +751,10 @@ impl HistoryView {
         if let Some(logical) = &mut self.scroll_interaction.borrow_mut().logical {
             let next_top = self
                 .viewport_anchor(logical.top, logical.within)
-                .and_then(|row| match row.worktree_path {
-                    Some(path) => worktree_row_list_ix(&plan, Some(repo), path),
-                    None => Some(plan.list_ix_for_visible(row.visible_ix)),
+                .map(|row| {
+                    row.worktree_path
+                        .and_then(|path| worktree_row_list_ix(&plan, Some(repo), path))
+                        .unwrap_or_else(|| plan.list_ix_for_visible(row.visible_ix))
                 });
             logical.total = plan.list_len(shown.graph.projection.len());
             logical.set_position(
@@ -915,7 +923,12 @@ impl HistoryView {
             .window
             .as_ref()
             .map(|window| window.as_ref().clone());
-        let bootstrap = self.history_cache.as_ref().map(|cache| cache.page.clone());
+        let pages = [
+            self.history_cache.as_ref().map(|cache| cache.page.clone()),
+            // A refresh reloads this page before it builds the index, so the
+            // page has the text of commits the index adds at the top.
+            repo.history_state.log.ready().filter(|_| handoff).cloned(),
+        ];
         let ranges = repo.history_state.indexed.ranges.clone();
         let range_snapshot = repo
             .history_state
@@ -970,14 +983,7 @@ impl HistoryView {
                         cached.key = task_key;
                         return Ok(cached);
                     }
-                    let seed: FxHashMap<_, _> = old_window
-                        .iter()
-                        .flat_map(|window| window.cache.page.commits.iter().zip(&window.loaded))
-                        .filter(|(_, loaded)| **loaded)
-                        .map(|(commit, _)| commit)
-                        .chain(bootstrap.iter().flat_map(|page| &page.commits))
-                        .map(|commit| (commit.id.clone(), commit.clone()))
-                        .collect();
+                    let seed = text_in_memory(old_window.as_ref(), &pages);
                     let graph = shown.graph.window_with_context(
                         start..end,
                         context.clone(),

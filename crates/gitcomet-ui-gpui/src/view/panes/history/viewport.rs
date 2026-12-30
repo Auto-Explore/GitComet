@@ -16,9 +16,11 @@ pub(super) struct PresentedHistory {
     height: Pixels,
 }
 
-#[derive(Clone, Copy)]
+/// The commit a scroll offset rests on, and the worktree row above it when
+/// that row is the one at the offset.
 pub(super) struct ViewportAnchor<'a> {
     pub visible_ix: usize,
+    pub commit: CommitId,
     pub worktree_path: Option<&'a std::path::Path>,
 }
 
@@ -34,42 +36,50 @@ pub(super) fn extends_history_page(shown: &LogPage, live: &LogPage) -> bool {
 }
 
 impl HistoryView {
-    /// At the very top, follow new rows. Otherwise, interpret the offset using
-    /// the last drawn rows, even if a status update arrived with the index.
+    /// At the very top, follow new rows. Otherwise, resolve the offset against
+    /// the rows it was drawn with, whatever has loaded since. Rows drawn for
+    /// another scope still name the right commit, or one not listed.
     pub(super) fn viewport_anchor(&self, top: usize, within: f64) -> Option<ViewportAnchor<'_>> {
         if top == 0 && within == 0.0 {
             return None;
         }
-        let page = if self.indexed.presentation.is_some() {
-            None
-        } else {
-            let shown = self.presented_history.as_ref()?;
-            if shown.request != self.history_cache.as_ref()?.base.request {
-                return None;
-            }
-            Some(shown)
-        };
-        let plan = page.map_or(&self.indexed.plan, |shown| &shown.plan);
-        match plan.row_at(top)? {
+        let row_in = |plan: &HistoryListPlan| match plan.row_at(top)? {
             HistoryListRow::WorkingTreeSummary => None,
-            HistoryListRow::Commit { visible_ix } => Some(ViewportAnchor {
-                visible_ix,
-                worktree_path: None,
-            }),
+            HistoryListRow::Commit { visible_ix } => Some((visible_ix, None)),
             HistoryListRow::WorktreeUncommitted {
                 visible_ix,
                 worktree_ix,
-            } => {
-                let path = match page {
-                    Some(shown) => shown.worktree_paths.get(worktree_ix)?,
-                    None => &self.indexed.worktrees.get(worktree_ix)?.path,
-                };
-                Some(ViewportAnchor {
-                    visible_ix,
-                    worktree_path: Some(path),
-                })
-            }
+            } => Some((visible_ix, Some(worktree_ix))),
+        };
+        if let Some(shown) = &self.indexed.presentation {
+            let (visible_ix, worktree_ix) = row_in(&self.indexed.plan)?;
+            return Some(ViewportAnchor {
+                visible_ix,
+                commit: shown.graph.projection.commit_id(visible_ix)?,
+                worktree_path: worktree_ix
+                    .and_then(|ix| self.indexed.worktrees.get(ix))
+                    .map(|worktree| worktree.path.as_path()),
+            });
         }
+        let shown = self.presented_history.as_ref()?;
+        let (visible_ix, worktree_ix) = row_in(&shown.plan)?;
+        let raw = shown.visible_indices.get(visible_ix)?;
+        Some(ViewportAnchor {
+            visible_ix,
+            commit: shown.page.commits.get(raw)?.id.clone(),
+            worktree_path: worktree_ix
+                .and_then(|ix| shown.worktree_paths.get(ix))
+                .map(PathBuf::as_path),
+        })
+    }
+
+    /// Every tab scrolls the same paged list. Take it to the top as a tab
+    /// opens, since a diff can keep the list from being drawn.
+    pub(in crate::view) fn reset_paged_list(&mut self) {
+        self.presented_history = None;
+        let mut scroll = self.history_scroll.0.borrow_mut();
+        scroll.deferred_scroll_to_item = None;
+        scroll.base_handle.set_offset(point(px(0.0), px(0.0)));
     }
 
     pub(super) fn opening_tip_pending(&self) -> bool {
