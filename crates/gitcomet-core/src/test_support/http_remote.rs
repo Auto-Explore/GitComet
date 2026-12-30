@@ -1,9 +1,11 @@
 use super::git_fixture;
-use std::io::{BufRead as _, BufReader, Write as _};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+
+const LFS_BATCH: &str = "info/lfs/objects/batch";
 
 pub struct HttpRemote {
     address: SocketAddr,
@@ -14,6 +16,7 @@ pub struct HttpRemote {
 
 struct Served {
     git_dir: PathBuf,
+    address: SocketAddr,
     authorization: String,
     authorized: Arc<Mutex<Vec<String>>>,
 }
@@ -36,6 +39,7 @@ impl HttpRemote {
         let authorized = Arc::new(Mutex::new(Vec::new()));
         let served = Served {
             git_dir: repository.join(".git"),
+            address,
             authorization: format!("Basic {}", base64(&format!("{username}:{password}"))),
             authorized: Arc::clone(&authorized),
         };
@@ -88,6 +92,7 @@ impl Served {
             .read_line(&mut request)
             .expect("read fixture request");
         let mut authorized = false;
+        let mut length = 0;
         loop {
             let mut header = String::new();
             reader.read_line(&mut header).expect("read fixture header");
@@ -97,8 +102,13 @@ impl Served {
             if name.eq_ignore_ascii_case("authorization") {
                 authorized = value.trim() == self.authorization;
             }
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().expect("fixture body length");
+            }
         }
-        let (status, response) = if authorized {
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).expect("read fixture body");
+        let (status, kind, response) = if authorized {
             let mut words = request.split_whitespace();
             let method = words.next().expect("fixture request method");
             let target = words.next().expect("fixture request target");
@@ -110,28 +120,59 @@ impl Served {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push(format!("{method} {relative}"));
-            self.serve(relative)
+            self.serve(relative, &body)
         } else {
-            ("401 Unauthorized", Vec::new())
+            ("401 Unauthorized", "text/plain", Vec::new())
         };
         write!(
             stream,
-            "HTTP/1.1 {status}\r\nWWW-Authenticate: Basic realm=\"fixture\"\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 {status}\r\nWWW-Authenticate: Basic realm=\"fixture\"\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             response.len(),
         )
         .expect("write fixture response headers");
         stream.write_all(&response).expect("write fixture response");
     }
 
-    fn serve(&self, relative: &str) -> (&'static str, Vec<u8>) {
+    fn serve(&self, relative: &str, body: &[u8]) -> (&'static str, &'static str, Vec<u8>) {
+        if relative == LFS_BATCH {
+            return (
+                "200 OK",
+                "application/vnd.git-lfs+json",
+                self.lfs_downloads(body),
+            );
+        }
         assert!(relative.split('/').all(|part| part != ".."));
         match std::fs::read(self.git_dir.join(relative)) {
-            Ok(file) => ("200 OK", file),
+            Ok(file) => ("200 OK", "text/plain", file),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                ("404 Not Found", Vec::new())
+                ("404 Not Found", "text/plain", Vec::new())
             }
             Err(error) => panic!("read fixture response: {error}"),
         }
+    }
+
+    fn lfs_downloads(&self, body: &[u8]) -> Vec<u8> {
+        let batch: serde_json::Value = serde_json::from_slice(body).expect("an LFS batch request");
+        let objects: Vec<serde_json::Value> = batch["objects"]
+            .as_array()
+            .expect("the objects an LFS batch asks for")
+            .iter()
+            .map(|object| {
+                let oid = object["oid"].as_str().expect("an LFS object id");
+                serde_json::json!({
+                    "oid": oid,
+                    "size": object["size"],
+                    "actions": {"download": {"href": format!(
+                        "http://{}/repo.git/lfs/objects/{}/{}/{oid}",
+                        self.address,
+                        &oid[..2],
+                        &oid[2..4],
+                    )}},
+                })
+            })
+            .collect();
+        serde_json::to_vec(&serde_json::json!({"transfer": "basic", "objects": objects}))
+            .expect("an LFS batch response")
     }
 }
 

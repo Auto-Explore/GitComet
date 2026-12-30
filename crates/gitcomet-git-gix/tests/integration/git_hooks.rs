@@ -1,7 +1,7 @@
 //! Skipping Git hooks (`--no-verify`) for a commit and the push after it.
 //! Every hook here fails, so an operation that ran one fails too.
 
-use crate::git_cli::{git_cmd, git_command, run_checked, stdout_text};
+use crate::git_cli::{git_cmd, git_command, git_lfs_available, run_checked, stdout_text};
 use gitcomet_core::services::{
     GitBackend, GitHooks, GitRepository, SafePushAfterCommitContext, SafePushAfterCommitDecision,
     SafePushAfterCommitTarget,
@@ -662,21 +662,6 @@ fn push_after_commit_without_hooks_ignores_a_dangling_remote_head() {
         remote_branch(&fixture.remote, "main").as_deref(),
         Some(committed.as_str())
     );
-}
-
-fn git_lfs_available() -> bool {
-    let available = git_command()
-        .args(["lfs", "version"])
-        .output()
-        .is_ok_and(|output| output.status.success());
-    if !available {
-        assert!(
-            std::env::var("GITCOMET_REQUIRE_GIT_LFS").as_deref() != Ok("1"),
-            "git-lfs is required for this test run",
-        );
-        eprintln!("skipping: git-lfs is not installed");
-    }
-    available
 }
 
 fn file_url(path: &Path) -> String {

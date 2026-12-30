@@ -15,17 +15,6 @@ const USERNAME_ENV_PREFIX: &str = "GITCOMET_PROVIDED_USERNAME_";
 const SECRET_ENV_PREFIX: &str = "GITCOMET_PROVIDED_SECRET_";
 const SETTINGS_PER_CREDENTIAL: usize = 3;
 
-const NETWORK_SUBCOMMANDS: [&str; 8] = [
-    "clone",
-    "fetch",
-    "pull",
-    "push",
-    "ls-remote",
-    "submodule",
-    "lfs",
-    "annex",
-];
-
 const WORKING_TREE_WRITERS: [&str; 10] = [
     "checkout",
     "switch",
@@ -83,7 +72,7 @@ pub fn git_credential_source(
 ) -> Option<GitCredentialSource> {
     let provider = PROVIDER.read().unwrap_or_else(|e| e.into_inner()).clone()?;
     let (subcommand, _) = crate::process::git_subcommand(cmd, false)?;
-    (NETWORK_SUBCOMMANDS.contains(&subcommand)
+    (crate::process::subcommand_reaches_a_server(subcommand)
         || (writes_the_working_tree(subcommand) && uses_lfs()))
     .then_some(GitCredentialSource(provider))
 }

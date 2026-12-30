@@ -98,6 +98,12 @@ pub(crate) fn lfs_filter_configured(config: &gix::config::File) -> bool {
     })
 }
 
+pub fn repository_uses_lfs(workdir: &Path) -> bool {
+    crate::open::open_worktree_repo(workdir).is_ok_and(|repo| {
+        lfs_filter_configured(&repo.config_snapshot()) && lfs_storage_dir(&repo).is_dir()
+    })
+}
+
 fn lfs_storage_dir(repo: &gix::Repository) -> PathBuf {
     let config = repo.config_snapshot();
     let storage = config

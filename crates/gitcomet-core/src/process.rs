@@ -366,11 +366,23 @@ pub fn git_subcommand(
     cmd: &Command,
     strict: bool,
 ) -> Option<(&str, std::process::CommandArgs<'_>)> {
-    let mut args = cmd.get_args();
-    while let Some(arg) = args.next() {
-        match arg.to_str()? {
-            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" => {
-                args.next()?;
+    git_invocation(cmd, strict).map(|invocation| (invocation.subcommand, invocation.arguments))
+}
+
+pub struct GitInvocation<'a> {
+    pub directory: Option<&'a Path>,
+    pub subcommand: &'a str,
+    pub arguments: std::process::CommandArgs<'a>,
+}
+
+pub fn git_invocation(cmd: &Command, strict: bool) -> Option<GitInvocation<'_>> {
+    let mut arguments = cmd.get_args();
+    let mut directory = None;
+    while let Some(argument) = arguments.next() {
+        match argument.to_str()? {
+            "-C" => directory = Some(Path::new(arguments.next()?)),
+            "-c" | "--git-dir" | "--work-tree" | "--namespace" => {
+                arguments.next()?;
             }
             "--no-optional-locks" | "--no-pager" => {}
             value if value.starts_with('-') => {
@@ -378,10 +390,23 @@ pub fn git_subcommand(
                     return None;
                 }
             }
-            subcommand => return Some((subcommand, args)),
+            subcommand => {
+                return Some(GitInvocation {
+                    directory,
+                    subcommand,
+                    arguments,
+                });
+            }
         }
     }
     None
+}
+
+pub fn subcommand_reaches_a_server(subcommand: &str) -> bool {
+    matches!(
+        subcommand,
+        "clone" | "fetch" | "pull" | "push" | "ls-remote" | "submodule" | "lfs" | "annex"
+    )
 }
 
 pub fn current_git_runtime() -> GitRuntimeState {

@@ -627,3 +627,47 @@ fn supported_git_version_starts_at_2_53() {
     assert!(!version(1, 99).is_supported());
     assert_eq!(GitVersion::MINIMUM.to_string(), "2.53");
 }
+
+#[test]
+fn a_commands_directory_is_read_from_gits_own_options_only() {
+    let invoked = |arguments: &[&str]| {
+        let mut command = Command::new("git");
+        command.args(arguments);
+        command
+    };
+    let directory = |command: &Command| {
+        git_invocation(command, false)
+            .and_then(|invocation| invocation.directory.map(Path::to_path_buf))
+    };
+
+    assert_eq!(
+        directory(&invoked(&["-C", "/work/api", "switch", "-C", "topic"])),
+        Some(PathBuf::from("/work/api"))
+    );
+    assert_eq!(
+        directory(&invoked(&[
+            "--git-dir",
+            "/elsewhere",
+            "-C",
+            "/work/api",
+            "fetch"
+        ])),
+        Some(PathBuf::from("/work/api"))
+    );
+    assert_eq!(directory(&invoked(&["switch", "-C", "topic"])), None);
+    assert_eq!(directory(&invoked(&["fetch", "--all"])), None);
+}
+
+#[test]
+fn a_commands_subcommand_and_what_follows_it_are_read_past_gits_own_options() {
+    let mut command = Command::new("git");
+    command.args(["-C", "/work/api", "-c", "color.ui=false", "fetch", "--all"]);
+
+    let invocation = git_invocation(&command, true).expect("a subcommand");
+
+    assert_eq!(invocation.subcommand, "fetch");
+    assert_eq!(
+        invocation.arguments.collect::<Vec<_>>(),
+        [std::ffi::OsStr::new("--all")]
+    );
+}

@@ -4,12 +4,18 @@ use gitcomet_core::auth::askpass::{
     append_passphrase_prompt_to_stderr, configure_git_auth_prompt, create_askpass_script,
     resolve_auth_outcome, take_pending_git_auth,
 };
+use gitcomet_core::auth::provided::{
+    GitCredentialRequest, GitCredentialTarget, ProvidedGitCredentials, git_credential_source,
+};
 use gitcomet_core::domain::{Commit, CommitId, CommitParentIds, LogPage};
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId, WorktreeRemovalBlocker};
 use gitcomet_core::git_operation::{
     self, GitOperationContext, GitOperationEvent, GitOutputChunk, GitOutputStream, HookExecutionId,
 };
-use gitcomet_core::process::{configure_background_command, git_command, git_subcommand};
+use gitcomet_core::process::{
+    configure_background_command, git_command, git_invocation, git_subcommand,
+    subcommand_reaches_a_server,
+};
 use gitcomet_core::services::{CancellationToken, CommandOutput, Result};
 use std::io::{self, BufRead as _, Read};
 use std::path::{Path, PathBuf};

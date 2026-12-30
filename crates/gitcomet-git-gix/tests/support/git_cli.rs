@@ -105,3 +105,18 @@ pub(crate) fn unusual_file_names() -> Vec<&'static str> {
     }
     names
 }
+
+pub(crate) fn git_lfs_available() -> bool {
+    let available = git_command()
+        .args(["lfs", "version"])
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !available {
+        assert!(
+            std::env::var("GITCOMET_REQUIRE_GIT_LFS").as_deref() != Ok("1"),
+            "git-lfs is required for this test run",
+        );
+        eprintln!("skipping: git-lfs is not installed");
+    }
+    available
+}

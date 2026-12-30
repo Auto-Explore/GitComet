@@ -13,6 +13,7 @@ mod test_support;
 mod util;
 
 pub use backend::GixBackend;
+pub use repo::large_files::repository_uses_lfs;
 
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
