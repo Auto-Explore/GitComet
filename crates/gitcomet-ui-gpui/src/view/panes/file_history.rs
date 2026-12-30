@@ -546,7 +546,7 @@ impl FileHistoryPaneView {
             }
             self.row_prefs.hash(hasher);
             if self.row_prefs.relative_dates {
-                rows_cache::date_bucket(std::time::SystemTime::now()).hash(hasher);
+                rows_cache::current_date_bucket().hash(hasher);
             }
         });
         let key = rows_cache::RowsCacheKey::new(
