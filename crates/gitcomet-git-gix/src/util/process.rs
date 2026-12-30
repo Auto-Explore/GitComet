@@ -481,29 +481,56 @@ pub(super) fn process_group_has_live_member(pgid: rustix::process::Pid) -> bool 
 /// trusting the signal probe rather than declaring a group finished that an
 /// unreadable, filtered, or racing `/proc` merely failed to show.
 #[cfg(target_os = "linux")]
-pub(super) fn proc_process_group_has_live_member(pgid: i32) -> Option<bool> {
-    let mut saw_member = false;
-    for entry in std::fs::read_dir("/proc").ok()?.flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse::<i32>().ok())
-        else {
-            continue;
-        };
-        let Some((state, group)) = proc_process_state_and_group(pid) else {
-            // The process exited mid-scan, or its stat line is unreadable.
-            continue;
-        };
-        if group != pgid {
-            continue;
+fn proc_process_group_has_live_member(pgid: i32) -> Option<bool> {
+    process_group_has_live_member_in(pgid, proc_process_ids, proc_process_state_and_group)
+}
+
+/// [`proc_process_group_has_live_member`] over any process table.
+///
+/// A listing does not show what a member starts after it. Bash holds back TERM
+/// while it forks, so it can start a program after the listing and be gone
+/// when its own state is read, and that program never got the signal. What an
+/// exited member started is in the next listing, so the group is finished only
+/// when a listing names no member that was not seen exited before.
+#[cfg(target_os = "linux")]
+pub(super) fn process_group_has_live_member_in(
+    pgid: i32,
+    mut process_ids: impl FnMut() -> Option<Vec<i32>>,
+    state_and_group: impl Fn(i32) -> Option<(char, i32)>,
+) -> Option<bool> {
+    let mut exited = Vec::new();
+    loop {
+        let mut members = Vec::new();
+        for pid in process_ids()? {
+            let Some((state, group)) = state_and_group(pid) else {
+                // The process exited mid-scan, or its stat line is unreadable.
+                continue;
+            };
+            if group != pgid {
+                continue;
+            }
+            if state != 'Z' && state != 'X' {
+                return Some(true);
+            }
+            members.push(pid);
         }
-        if state != 'Z' && state != 'X' {
-            return Some(true);
+        if members.iter().all(|pid| exited.contains(pid)) {
+            return (!exited.is_empty()).then_some(false);
         }
-        saw_member = true;
+        exited = members;
     }
-    saw_member.then_some(false)
+}
+
+/// The ids of the processes that `/proc` shows now.
+#[cfg(target_os = "linux")]
+fn proc_process_ids() -> Option<Vec<i32>> {
+    Some(
+        std::fs::read_dir("/proc")
+            .ok()?
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+            .collect(),
+    )
 }
 
 /// Read the process state and process-group id out of `/proc/<pid>/stat`.

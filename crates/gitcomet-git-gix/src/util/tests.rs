@@ -1807,6 +1807,33 @@ fn process_group_liveness_ignores_unreaped_zombies() {
     );
 }
 
+/// Bash holds back TERM while it forks: the shell exits, and the program that
+/// it started after the listing was taken runs on without the signal.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_started_during_the_liveness_scan_keeps_the_group_alive() {
+    const GIT: i32 = 10;
+    let state_and_group = |pid| match pid {
+        1 => Some(('S', 1)),
+        10 | 11 => Some(('Z', GIT)),
+        12 => Some(('S', GIT)),
+        _ => None,
+    };
+    let listings = [vec![1, 10, 11], vec![1, 10, 11, 12]];
+
+    let mut taken = listings.iter().cloned();
+    assert_eq!(
+        process_group_has_live_member_in(GIT, || taken.next(), state_and_group),
+        Some(true),
+        "the program that the exited shell started is still running"
+    );
+    assert_eq!(
+        process_group_has_live_member_in(GIT, || Some(listings[0].clone()), state_and_group),
+        Some(false),
+        "a second listing without anything new ends the scan"
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn process_tree_termination_returns_promptly_past_unreaped_zombies() {
