@@ -986,14 +986,14 @@ yazi	0.2.2	Apache-2.0 OR MIT
 yeslogic-fontconfig-sys	6.0.2	MIT
 yoke	0.8.4	Unicode-3.0
 yoke-derive	0.8.4	Unicode-3.0
-zbus	5.19.1	MIT
-zbus	6.9.0	MIT
+zbus	5.19.2	MIT
+zbus	6.10.0	MIT
 zbus-lockstep	0.5.2	MIT
 zbus-lockstep-macros	0.5.2	MIT
-zbus_macros	5.19.1	MIT
-zbus_macros	6.9.0	MIT
+zbus_macros	5.19.2	MIT
+zbus_macros	6.10.0	MIT
 zbus_names	4.3.5	MIT
-zbus_utils	6.2.0	MIT
+zbus_utils	6.2.1	MIT
 zbus_xml	5.2.1	MIT
 zcheapstr	1.4.0	MIT
 zeno	0.3.3	Apache-2.0 OR MIT
@@ -1012,10 +1012,10 @@ zlib-rs	0.6.10	Zlib
 zmij	1.0.23	MIT
 zocket	0.2.2	MIT
 zoter	0.3.0	MIT
-zruntime	0.2.5	MIT
+zruntime	0.3.0	MIT
 zune-core	0.5.6	MIT OR Apache-2.0 OR Zlib
 zune-inflate	0.2.56	MIT OR Apache-2.0 OR Zlib
 zune-jpeg	0.5.19	MIT OR Apache-2.0 OR Zlib
-zvariant	5.15.1	MIT
+zvariant	5.15.2	MIT
 zvariant_derive	5.15.1	MIT
-zvariant_utils	4.2.0	MIT
+zvariant_utils	4.2.1	MIT
