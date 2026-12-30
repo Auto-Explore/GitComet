@@ -2,8 +2,7 @@ use super::*;
 
 /// Every row pass builds this lookup, three per frame, so it borrows the
 /// selection's paths: a copy cost one allocation per selected file. Checked
-/// by identity, since allocation counts are process-wide and parallel tests
-/// inflate them.
+/// by identity.
 #[gpui::test]
 fn the_multi_selection_lookup_borrows_the_selected_paths(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));

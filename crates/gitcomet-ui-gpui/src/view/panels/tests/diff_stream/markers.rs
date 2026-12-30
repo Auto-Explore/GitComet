@@ -285,54 +285,41 @@ fn a_list_change_cancels_a_minimap_press(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn warmed_stream_minimap_is_allocation_free(cx: &mut TestAppContext) {
-    crate::perf_alloc::in_allocation_test_process(
-        concat!(module_path!(), "::warmed_stream_minimap_is_allocation_free"),
-        || {
-            let (view, cx) = sparse(cx);
-            cx.update(|_, app| {
-                let stream = view.read(app).main_pane.read(app).diff_stream.clone();
-                stream.read(app).assert_minimap_allocations(app);
-                stream.update(app, |s, cx| s.assert_source_index_allocations(cx));
-                view.update(app, |root, cx| {
-                    root.set_diff_content_mode(DiffContentMode::Collapsed, cx)
-                });
-            });
-            wait_until(cx, "collapsed ticks", |cx| painted_markers(cx).len() == 4);
-            cx.update(|_, app| {
-                let stream = view.read(app).main_pane.read(app).diff_stream.clone();
-                stream.update(app, |s, cx| s.assert_source_index_allocations(cx));
-            });
-        },
-    );
+    let (view, cx) = sparse(cx);
+    cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.clone();
+        stream.read(app).assert_minimap_allocations(app);
+        stream.update(app, |s, cx| s.assert_source_index_allocations(cx));
+        view.update(app, |root, cx| {
+            root.set_diff_content_mode(DiffContentMode::Collapsed, cx)
+        });
+    });
+    wait_until(cx, "collapsed ticks", |cx| painted_markers(cx).len() == 4);
+    cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.clone();
+        stream.update(app, |s, cx| s.assert_source_index_allocations(cx));
+    });
 }
 
 #[gpui::test]
 fn measuring_markdown_blocks_updates_edit_positions_without_allocating(cx: &mut TestAppContext) {
-    crate::perf_alloc::in_allocation_test_process(
-        concat!(
-            module_path!(),
-            "::measuring_markdown_blocks_updates_edit_positions_without_allocating"
-        ),
-        || {
-            gitcomet_ui_kit::test_support::use_real_text_backend(cx);
-            let dir = tempfile::tempdir().unwrap();
-            let paths = ["notes.md".into()];
-            let old = (0..400)
-                .map(|i| format!("Paragraph {i}.\n\n"))
-                .collect::<String>();
-            let (view, cx) = changed_files(cx, dir.path(), &paths, &old, |_| {
-                old.replace("Paragraph 0.", "New first.")
-                    .replace("Paragraph 350.", "Late edit.")
-            });
-            wait_for_stream(cx, &view, "a rendered Markdown comparison", |cx| {
-                stream_scroll(cx, &view).1[1] > px(8_000.) && painted_markers(cx).len() >= 2
-            });
-            cx.update(|_, app| {
-                let stream = view.read(app).main_pane.read(app).diff_stream.clone();
-                stream.update(app, |s, cx| s.assert_markdown_minimap_allocations(cx));
-            });
-        },
-    );
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["notes.md".into()];
+    let old = (0..400)
+        .map(|i| format!("Paragraph {i}.\n\n"))
+        .collect::<String>();
+    let (view, cx) = changed_files(cx, dir.path(), &paths, &old, |_| {
+        old.replace("Paragraph 0.", "New first.")
+            .replace("Paragraph 350.", "Late edit.")
+    });
+    wait_for_stream(cx, &view, "a rendered Markdown comparison", |cx| {
+        stream_scroll(cx, &view).1[1] > px(8_000.) && painted_markers(cx).len() >= 2
+    });
+    cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.clone();
+        stream.update(app, |s, cx| s.assert_markdown_minimap_allocations(cx));
+    });
 }
 
 #[gpui::test]

@@ -1,5 +1,5 @@
 use super::*;
-use crate::perf_alloc::{PerfAllocMetrics, in_allocation_test_process, measure_allocations};
+use crate::perf_alloc::{PerfAllocMetrics, measure_allocations};
 use gitcomet_core::conflict_session::ConflictPayload;
 
 #[test]
@@ -3126,55 +3126,39 @@ fn file_fuzzy_find_ordered_pair_prefilter_matches_naive_hashes() {
 
 #[test]
 fn file_fuzzy_find_metrics_allocate_only_the_query_needle() {
-    in_allocation_test_process(
-        concat!(
-            module_path!(),
-            "::file_fuzzy_find_metrics_allocate_only_the_query_needle"
-        ),
-        || {
-            let fixture = FileFuzzyFindFixture::new(100_000);
-            let ((hash, metrics), alloc_metrics) =
-                measure_allocations(|| fixture.run_find_with_metrics("dcrs"));
-            assert_ne!(hash, 0);
-            assert_eq!(metrics.files_scanned, 100_000);
-            assert_eq!(
-                alloc_metrics,
-                PerfAllocMetrics {
-                    alloc_ops: 1,
-                    dealloc_ops: 1,
-                    alloc_bytes: 4,
-                    dealloc_bytes: 4,
-                    ..PerfAllocMetrics::default()
-                }
-            );
-        },
+    let fixture = FileFuzzyFindFixture::new(100_000);
+    let ((hash, metrics), alloc_metrics) =
+        measure_allocations(|| fixture.run_find_with_metrics("dcrs"));
+    assert_ne!(hash, 0);
+    assert_eq!(metrics.files_scanned, 100_000);
+    assert_eq!(
+        alloc_metrics,
+        PerfAllocMetrics {
+            alloc_ops: 1,
+            dealloc_ops: 1,
+            alloc_bytes: 4,
+            dealloc_bytes: 4,
+            ..PerfAllocMetrics::default()
+        }
     );
 }
 
 #[test]
 fn file_fuzzy_find_incremental_metrics_allocate_only_the_two_query_needles() {
-    in_allocation_test_process(
-        concat!(
-            module_path!(),
-            "::file_fuzzy_find_incremental_metrics_allocate_only_the_two_query_needles"
-        ),
-        || {
-            let fixture = FileFuzzyFindFixture::new(100_000);
-            let ((hash, metrics), alloc_metrics) =
-                measure_allocations(|| fixture.run_incremental_with_metrics("dc", "dcrs"));
-            assert_ne!(hash, 0);
-            assert_eq!(metrics.files_scanned, 100_000 + metrics.prior_matches);
-            assert_eq!(
-                alloc_metrics,
-                PerfAllocMetrics {
-                    alloc_ops: 2,
-                    dealloc_ops: 2,
-                    alloc_bytes: 6,
-                    dealloc_bytes: 6,
-                    ..PerfAllocMetrics::default()
-                }
-            );
-        },
+    let fixture = FileFuzzyFindFixture::new(100_000);
+    let ((hash, metrics), alloc_metrics) =
+        measure_allocations(|| fixture.run_incremental_with_metrics("dc", "dcrs"));
+    assert_ne!(hash, 0);
+    assert_eq!(metrics.files_scanned, 100_000 + metrics.prior_matches);
+    assert_eq!(
+        alloc_metrics,
+        PerfAllocMetrics {
+            alloc_ops: 2,
+            dealloc_ops: 2,
+            alloc_bytes: 6,
+            dealloc_bytes: 6,
+            ..PerfAllocMetrics::default()
+        }
     );
 }
 
@@ -3560,35 +3544,26 @@ fn clipboard_copy_is_deterministic() {
 
 #[test]
 fn clipboard_copy_from_diff_accounts_for_growing_output() {
-    in_allocation_test_process(
-        concat!(
-            module_path!(),
-            "::clipboard_copy_from_diff_accounts_for_growing_output"
-        ),
-        || {
-            let fixture = ClipboardFixture::copy_from_diff(10_000);
-            let ((hash, metrics), alloc_metrics) =
-                measure_allocations(|| fixture.run_with_metrics());
+    let fixture = ClipboardFixture::copy_from_diff(10_000);
+    let ((hash, metrics), alloc_metrics) = measure_allocations(|| fixture.run_with_metrics());
 
-            assert_ne!(hash, 0);
-            assert_eq!(metrics.total_bytes, 614_012);
-            assert_eq!(metrics.line_iterations, 10_000);
-            assert_eq!(metrics.allocations_approx, 9_798);
-            assert_eq!(
-                alloc_metrics,
-                PerfAllocMetrics {
-                    alloc_ops: 1,
-                    dealloc_ops: 1,
-                    realloc_ops: 14,
-                    alloc_bytes: 868_352,
-                    dealloc_bytes: 868_352,
-                    realloc_bytes_delta: 868_299,
-                    net_alloc_bytes: 0,
-                }
-            );
-            assert!(alloc_metrics.alloc_bytes >= metrics.total_bytes);
-        },
+    assert_ne!(hash, 0);
+    assert_eq!(metrics.total_bytes, 614_012);
+    assert_eq!(metrics.line_iterations, 10_000);
+    assert_eq!(metrics.allocations_approx, 9_798);
+    assert_eq!(
+        alloc_metrics,
+        PerfAllocMetrics {
+            alloc_ops: 1,
+            dealloc_ops: 1,
+            realloc_ops: 14,
+            alloc_bytes: 868_352,
+            dealloc_bytes: 868_352,
+            realloc_bytes_delta: 868_299,
+            net_alloc_bytes: 0,
+        }
     );
+    assert!(alloc_metrics.alloc_bytes >= metrics.total_bytes);
 }
 
 #[test]
@@ -3599,35 +3574,26 @@ fn clipboard_paste_is_deterministic() {
 
 #[test]
 fn clipboard_select_range_accounts_for_growing_output() {
-    in_allocation_test_process(
-        concat!(
-            module_path!(),
-            "::clipboard_select_range_accounts_for_growing_output"
-        ),
-        || {
-            let fixture = ClipboardFixture::select_range_in_diff(10_000, 5_000);
-            let ((hash, metrics), alloc_metrics) =
-                measure_allocations(|| fixture.run_with_metrics());
+    let fixture = ClipboardFixture::select_range_in_diff(10_000, 5_000);
+    let ((hash, metrics), alloc_metrics) = measure_allocations(|| fixture.run_with_metrics());
 
-            assert_ne!(hash, 0);
-            assert_eq!(metrics.total_bytes, 305_312);
-            assert_eq!(metrics.line_iterations, 5_000);
-            assert_eq!(metrics.allocations_approx, 4_898);
-            assert_eq!(
-                alloc_metrics,
-                PerfAllocMetrics {
-                    alloc_ops: 1,
-                    dealloc_ops: 1,
-                    realloc_ops: 13,
-                    alloc_bytes: 434_176,
-                    dealloc_bytes: 434_176,
-                    realloc_bytes_delta: 434_123,
-                    net_alloc_bytes: 0,
-                }
-            );
-            assert!(alloc_metrics.alloc_bytes >= metrics.total_bytes);
-        },
+    assert_ne!(hash, 0);
+    assert_eq!(metrics.total_bytes, 305_312);
+    assert_eq!(metrics.line_iterations, 5_000);
+    assert_eq!(metrics.allocations_approx, 4_898);
+    assert_eq!(
+        alloc_metrics,
+        PerfAllocMetrics {
+            alloc_ops: 1,
+            dealloc_ops: 1,
+            realloc_ops: 13,
+            alloc_bytes: 434_176,
+            dealloc_bytes: 434_176,
+            realloc_bytes_delta: 434_123,
+            net_alloc_bytes: 0,
+        }
     );
+    assert!(alloc_metrics.alloc_bytes >= metrics.total_bytes);
 }
 
 // ---------------------------------------------------------------------------

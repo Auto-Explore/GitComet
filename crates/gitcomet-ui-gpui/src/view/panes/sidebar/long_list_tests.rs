@@ -346,20 +346,13 @@ fn an_open_popover_reuses_its_rows_without_copying_the_persisted_sets(
 
     let (rows, allocations) = cx.update(|_window, app| {
         pane.update(app, |pane, _cx| {
-            let mut rows = None;
-            let mut fewest = u64::MAX;
-            // `measure_allocations` watches a process-global allocator, so a
-            // parallel test can only ever inflate a sample: take the smallest.
-            for _ in 0..3 {
-                let (presentation, metrics) = crate::perf_alloc::measure_allocations(|| {
-                    pane.build_collapsed_popover_presentation(CollapsedSidebarSection::Builtin(
-                        SidebarSection::Local,
-                    ))
-                });
-                fewest = fewest.min(metrics.alloc_ops);
-                rows = presentation.map(|presentation| presentation.rows);
-            }
-            (rows.expect("a popover presentation"), fewest)
+            let (presentation, metrics) = crate::perf_alloc::measure_allocations(|| {
+                pane.build_collapsed_popover_presentation(CollapsedSidebarSection::Builtin(
+                    SidebarSection::Local,
+                ))
+            });
+            let rows = presentation.expect("a popover presentation").rows;
+            (rows, metrics.alloc_ops)
         })
     });
 

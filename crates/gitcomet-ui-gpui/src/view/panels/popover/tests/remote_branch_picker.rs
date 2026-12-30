@@ -616,14 +616,12 @@ fn navigating_a_cached_branch_picker_does_not_copy_every_ref(cx: &mut gpui::Test
             ));
         };
         navigate();
-        // Allocation tracking is process-wide. Concurrent tests can
-        // inflate a sample, so use the quietest of several warm passes.
-        let mut fewest = u64::MAX;
-        for _ in 0..5 {
-            let (_, metrics) = crate::perf_alloc::measure_allocations(navigate);
-            fewest = fewest.min(metrics.alloc_ops);
-        }
-        assert!(fewest < 200, "{fewest} allocations to navigate one row");
+        let (_, metrics) = crate::perf_alloc::measure_allocations(navigate);
+        let allocations = metrics.alloc_ops;
+        assert!(
+            allocations < 200,
+            "{allocations} allocations to navigate one row"
+        );
     });
 }
 
