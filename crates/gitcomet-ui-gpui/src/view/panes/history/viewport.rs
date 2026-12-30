@@ -16,12 +16,31 @@ pub(super) struct PresentedHistory {
     height: Pixels,
 }
 
-/// The commit a scroll offset rests on, and the worktree row above it when
-/// that row is the one at the offset.
+/// What a scroll offset rests on: a commit, or a worktree row some rows above
+/// its commit.
 pub(super) struct ViewportAnchor<'a> {
     pub visible_ix: usize,
     pub commit: CommitId,
-    pub worktree_path: Option<&'a std::path::Path>,
+    worktree_path: Option<&'a std::path::Path>,
+    rows_to_commit: usize,
+}
+
+impl ViewportAnchor<'_> {
+    /// The top row that keeps this anchor in place in `plan`. If its worktree
+    /// row is gone, the commit, now at `commit_ix`, stays where it was.
+    pub(super) fn list_ix(
+        &self,
+        plan: &HistoryListPlan,
+        repo: &RepoState,
+        commit_ix: Option<usize>,
+    ) -> Option<usize> {
+        self.worktree_path
+            .and_then(|path| worktree_row_list_ix(plan, Some(repo), path))
+            .or_else(|| {
+                let commit = plan.list_ix_for_visible(commit_ix?);
+                Some(commit.saturating_sub(self.rows_to_commit))
+            })
+    }
 }
 
 /// An append preserves the drawn edge, even if its projection is still building.
@@ -43,26 +62,31 @@ impl HistoryView {
         if top == 0 && within == 0.0 {
             return None;
         }
-        let row_in = |plan: &HistoryListPlan| match plan.row_at(top)? {
-            HistoryListRow::WorkingTreeSummary => None,
-            HistoryListRow::Commit { visible_ix } => Some((visible_ix, None)),
-            HistoryListRow::WorktreeUncommitted {
-                visible_ix,
-                worktree_ix,
-            } => Some((visible_ix, Some(worktree_ix))),
+        let row_in = |plan: &HistoryListPlan| {
+            let (visible_ix, worktree_ix) = match plan.row_at(top)? {
+                HistoryListRow::WorkingTreeSummary => return None,
+                HistoryListRow::Commit { visible_ix } => (visible_ix, None),
+                HistoryListRow::WorktreeUncommitted {
+                    visible_ix,
+                    worktree_ix,
+                } => (visible_ix, Some(worktree_ix)),
+            };
+            let rows_to_commit = plan.list_ix_for_visible(visible_ix) - top;
+            Some((visible_ix, worktree_ix, rows_to_commit))
         };
         if let Some(shown) = &self.indexed.presentation {
-            let (visible_ix, worktree_ix) = row_in(&self.indexed.plan)?;
+            let (visible_ix, worktree_ix, rows_to_commit) = row_in(&self.indexed.plan)?;
             return Some(ViewportAnchor {
                 visible_ix,
                 commit: shown.graph.projection.commit_id(visible_ix)?,
                 worktree_path: worktree_ix
                     .and_then(|ix| self.indexed.worktrees.get(ix))
                     .map(|worktree| worktree.path.as_path()),
+                rows_to_commit,
             });
         }
         let shown = self.presented_history.as_ref()?;
-        let (visible_ix, worktree_ix) = row_in(&shown.plan)?;
+        let (visible_ix, worktree_ix, rows_to_commit) = row_in(&shown.plan)?;
         let raw = shown.visible_indices.get(visible_ix)?;
         Some(ViewportAnchor {
             visible_ix,
@@ -70,6 +94,7 @@ impl HistoryView {
             worktree_path: worktree_ix
                 .and_then(|ix| shown.worktree_paths.get(ix))
                 .map(PathBuf::as_path),
+            rows_to_commit,
         })
     }
 

@@ -668,9 +668,7 @@ impl HistoryView {
             viewport,
         );
         let top = anchor
-            .and_then(|row| row.worktree_path)
-            .and_then(|path| worktree_row_list_ix(&plan, Some(repo), path))
-            .or_else(|| survivor.map(|visible| plan.list_ix_for_visible(visible)))
+            .and_then(|row| row.list_ix(&plan, repo, survivor))
             .unwrap_or(old_top);
         logical.set_position(top as f64 * height + within);
         let (first, last) = window_commit_range(&next, &plan, &logical);
@@ -751,11 +749,7 @@ impl HistoryView {
         if let Some(logical) = &mut self.scroll_interaction.borrow_mut().logical {
             let next_top = self
                 .viewport_anchor(logical.top, logical.within)
-                .map(|row| {
-                    row.worktree_path
-                        .and_then(|path| worktree_row_list_ix(&plan, Some(repo), path))
-                        .unwrap_or_else(|| plan.list_ix_for_visible(row.visible_ix))
-                });
+                .and_then(|row| row.list_ix(&plan, repo, Some(row.visible_ix)));
             logical.total = plan.list_len(shown.graph.projection.len());
             logical.set_position(
                 next_top.unwrap_or(logical.top) as f64 * logical.height + logical.within,
