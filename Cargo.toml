@@ -19,6 +19,7 @@ members = [
   "crates/gitcomet-state",
   "crates/gitcomet-fs-watch",
   "crates/gitcomet-syntax",
+  "crates/gitcomet-test-startup",
   "crates/gitcomet-text",
   "crates/gitcomet-tree-sitter-alloc",
   "crates/gitcomet-ui-gpui",
@@ -132,6 +133,7 @@ gitcomet-markdown = { path = "crates/gitcomet-markdown" }
 gitcomet-perf = { path = "crates/gitcomet-perf" }
 gitcomet-state = { path = "crates/gitcomet-state" }
 gitcomet-syntax = { path = "crates/gitcomet-syntax" }
+gitcomet-test-startup = { path = "crates/gitcomet-test-startup" }
 gitcomet-text = { path = "crates/gitcomet-text" }
 gitcomet-tree-sitter-alloc = { path = "crates/gitcomet-tree-sitter-alloc" }
 gitcomet-ui-gpui = { path = "crates/gitcomet-ui-gpui", default-features = false }

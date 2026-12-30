@@ -11,6 +11,9 @@
 //! the unsupported fallbacks, so only the required operations have to be
 //! spelled out.
 
+// Links the setup that runs before `main` in every test binary using this module.
+use gitcomet_test_startup as _;
+
 use crate::domain::{
     Branch, CommitDetails, CommitId, DiffTarget, LogCursor, LogPage, ReflogEntry, Remote,
     RemoteBranch, RepoSpec, RepoStatus, StashEntry,
@@ -204,6 +207,29 @@ mod tests {
     use crate::error::ErrorKind;
     use crate::services::GitRepository;
     use std::path::PathBuf;
+
+    #[cfg(unix)]
+    #[test]
+    fn test_binaries_start_with_a_raised_descriptor_limit() {
+        use rustix::process::{Resource, getrlimit};
+
+        const CHILD: &str = "GITCOMET_TEST_STARTUP_LIMIT_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let limit = getrlimit(Resource::Nofile);
+            assert!(limit.current.is_none_or(|soft| soft > 256), "{limit:?}");
+            return;
+        }
+        let mut command = std::process::Command::new("sh");
+        command
+            .env(CHILD, "1")
+            .args(["-c", r#"ulimit -Sn 256 && exec "$0" "$@""#])
+            .arg(std::env::current_exe().unwrap());
+        super::child_test::run(
+            &mut command,
+            module_path!(),
+            "test_binaries_start_with_a_raised_descriptor_limit",
+        );
+    }
 
     #[test]
     fn unconfigured_repository_reports_its_spec_and_refuses_everything_else() {
