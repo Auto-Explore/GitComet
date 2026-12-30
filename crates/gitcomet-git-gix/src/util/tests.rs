@@ -828,10 +828,12 @@ fn git_command_wait_poll_is_short_for_fast_commands_and_capped_for_slow_ones() {
 #[cfg(unix)]
 #[test]
 fn chatty_command_outlives_a_silence_deadline_shorter_than_its_runtime() {
+    // 2 s of ticks outlast the 1.5 s deadline only because each one resets it;
+    // the slack absorbs the start and exit of `sleep` on loaded runners.
     let output = run_command_with_timeout(
-        shell_command("for i in 1 2 3 4 5 6; do echo tick; sleep 0.25; done"),
+        shell_command("for i in 1 2 3 4 5 6 7 8 9 10; do echo tick; sleep 0.2; done"),
         "git synthetic",
-        Duration::from_millis(600),
+        Duration::from_millis(1500),
         None,
     )
     .expect("regular output keeps the command alive");
@@ -840,7 +842,7 @@ fn chatty_command_outlives_a_silence_deadline_shorter_than_its_runtime() {
         String::from_utf8_lossy(&output.stdout)
             .matches("tick")
             .count(),
-        6
+        10
     );
 }
 
