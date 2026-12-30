@@ -184,6 +184,24 @@ mod tests {
     }
 
     #[test]
+    fn a_measurement_never_counts_another_threads_measurement() {
+        std::thread::scope(|scope| {
+            for thread in 0..8 {
+                scope.spawn(move || {
+                    for _ in 0..200 {
+                        if thread % 2 == 0 {
+                            measure_allocations(|| std::hint::black_box(vec![0u8; 64]));
+                        } else {
+                            let (_, metrics) = measure_allocations(|| {});
+                            assert!(metrics.is_zero(), "{metrics:?}");
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    #[test]
     fn stats_conversion_tracks_net_alloc_bytes() {
         let metrics = PerfAllocMetrics::from(Stats {
             allocations: 3,

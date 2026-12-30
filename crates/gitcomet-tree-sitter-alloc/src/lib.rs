@@ -27,11 +27,22 @@ static MEASUREMENT_LOCK: Mutex<()> = Mutex::new(());
 static MEASUREMENT_ENABLED: AtomicBool = AtomicBool::new(false);
 static COUNTERS: AllocCounters = AllocCounters::new();
 
+/// One thread's measurement through a [`MeasuredAllocator`].
+struct ThreadMeasurement {
+    /// Whether this thread is inside [`measure_allocations`].
+    active: Cell<bool>,
+    counters: AllocCounters,
+}
+
 thread_local! {
-    /// Whether this thread is inside [`measure_allocations`]. An allocator reads
-    /// it, so it must stay `const` and without a destructor: then it never
-    /// allocates.
-    static MEASURING: Cell<bool> = const { Cell::new(false) };
+    /// An allocator reads and writes this, so it must stay `const` and without
+    /// a destructor: then it never allocates.
+    static THREAD: ThreadMeasurement = const {
+        ThreadMeasurement {
+            active: Cell::new(false),
+            counters: AllocCounters::new(),
+        }
+    };
 }
 
 #[cfg(test)]
@@ -170,56 +181,55 @@ pub fn measure_allocations<T>(f: impl FnOnce() -> T) -> (T, AllocMetrics) {
     (value, after.delta_since(before))
 }
 
-/// A global allocator for test binaries that counts only what the thread inside
-/// [`measure_allocations`] allocates. libtest runs other tests at the same time,
-/// and their allocations are not part of the measurement.
+/// A global allocator for test binaries that counts, for each thread, what it
+/// allocates inside [`measure_allocations`]. libtest runs other tests at the
+/// same time, and neither their allocations nor their measurements reach this
+/// thread's counts.
 #[derive(Debug)]
 pub struct MeasuredAllocator<A> {
     inner: A,
-    counters: AllocCounters,
 }
 
 impl<A> MeasuredAllocator<A> {
     pub const fn new(inner: A) -> Self {
-        Self {
-            inner,
-            counters: AllocCounters::new(),
-        }
+        Self { inner }
     }
 
+    /// What the calling thread has allocated in its measurements so far.
     pub fn stats(&self) -> AllocMetrics {
-        self.counters.snapshot()
+        THREAD.with(|thread| thread.counters.snapshot())
     }
+}
+
+/// Count on the calling thread, if it is measuring.
+fn record(count: impl FnOnce(&AllocCounters)) {
+    THREAD.with(|thread| {
+        if thread.active.get() {
+            count(&thread.counters);
+        }
+    });
 }
 
 // SAFETY: every call goes to `inner` unchanged. Counting neither allocates nor
 // touches the block.
 unsafe impl<A: GlobalAlloc> GlobalAlloc for &MeasuredAllocator<A> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if MEASURING.get() {
-            self.counters.record_alloc(layout.size());
-        }
+        record(|counters| counters.record_alloc(layout.size()));
         unsafe { self.inner.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        if MEASURING.get() {
-            self.counters.record_alloc(layout.size());
-        }
+        record(|counters| counters.record_alloc(layout.size()));
         unsafe { self.inner.alloc_zeroed(layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if MEASURING.get() {
-            self.counters.record_realloc(layout.size(), new_size);
-        }
+        record(|counters| counters.record_realloc(layout.size(), new_size));
         unsafe { self.inner.realloc(ptr, layout, new_size) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if MEASURING.get() {
-            self.counters.record_dealloc(layout.size());
-        }
+        record(|counters| counters.record_dealloc(layout.size()));
         unsafe { self.inner.dealloc(ptr, layout) }
     }
 }
@@ -319,14 +329,14 @@ impl<'a> MeasurementGuard<'a> {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         MEASUREMENT_ENABLED.store(true, Ordering::SeqCst);
-        MEASURING.set(true);
+        THREAD.with(|thread| thread.active.set(true));
         Self { _lock: lock }
     }
 }
 
 impl Drop for MeasurementGuard<'_> {
     fn drop(&mut self) {
-        MEASURING.set(false);
+        THREAD.with(|thread| thread.active.set(false));
         MEASUREMENT_ENABLED.store(false, Ordering::SeqCst);
     }
 }
@@ -485,12 +495,13 @@ mod tests {
             }
         };
 
+        let before = allocator.stats();
         use_allocator();
-        assert!(allocator.stats().is_zero());
+        assert!(allocator.stats().delta_since(before).is_zero());
 
         measure_allocations(use_allocator);
         assert_eq!(
-            allocator.stats(),
+            allocator.stats().delta_since(before),
             AllocMetrics {
                 alloc_ops: 2,
                 dealloc_ops: 2,
@@ -514,14 +525,33 @@ mod tests {
             }
         };
 
+        let before = allocator.stats();
         measure_allocations(|| {
             use_allocator();
             std::thread::scope(|scope| {
                 scope.spawn(use_allocator);
             });
         });
-        let stats = allocator.stats();
+        let stats = allocator.stats().delta_since(before);
         assert_eq!((stats.alloc_ops, stats.dealloc_ops), (1, 1));
+    }
+
+    #[test]
+    fn a_measurement_on_another_thread_leaves_this_threads_counts_alone() {
+        let allocator = MeasuredAllocator::new(std::alloc::System);
+        let before = allocator.stats();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                measure_allocations(|| {
+                    let layout = Layout::from_size_align(64, 8).unwrap();
+                    unsafe {
+                        let block = (&allocator).alloc(layout);
+                        (&allocator).dealloc(block, layout);
+                    }
+                })
+            });
+        });
+        assert!(allocator.stats().delta_since(before).is_zero());
     }
 
     /// `measure_allocations` should see tree-sitter's C allocations, which it can
