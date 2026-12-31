@@ -491,7 +491,8 @@ fn proc_process_group_has_live_member(pgid: i32) -> Option<bool> {
 /// while it forks, so it can start a program after the listing and be gone
 /// when its own state is read, and that program never got the signal. What an
 /// exited member started is in the next listing, so the group is finished only
-/// when a listing names no member that was not seen exited before.
+/// when a second listing names no member that the first did not show exited.
+/// A member that exited in between ran until then, and the caller asks again.
 #[cfg(target_os = "linux")]
 pub(super) fn process_group_has_live_member_in(
     pgid: i32,
@@ -499,7 +500,7 @@ pub(super) fn process_group_has_live_member_in(
     state_and_group: impl Fn(i32) -> Option<(char, i32)>,
 ) -> Option<bool> {
     let mut exited = Vec::new();
-    loop {
+    for _ in 0..2 {
         let mut members = Vec::new();
         for pid in process_ids()? {
             let Some((state, group)) = state_and_group(pid) else {
@@ -519,6 +520,7 @@ pub(super) fn process_group_has_live_member_in(
         }
         exited = members;
     }
+    Some(true)
 }
 
 /// The ids of the processes that `/proc` shows now.
@@ -552,38 +554,7 @@ pub(super) fn terminate_process_tree_and_wait(
 ) -> io::Result<std::process::ExitStatus> {
     #[cfg(unix)]
     {
-        use rustix::process::{Pid, Signal, kill_process_group};
-
-        if let Some(pid) = Pid::from_raw(child.id() as i32) {
-            let _ = kill_process_group(pid, Signal::TERM);
-            let deadline = Instant::now() + GIT_PROCESS_TERMINATE_GRACE;
-            let mut leader_status = None;
-            loop {
-                if leader_status.is_none() {
-                    leader_status = child.try_wait()?;
-                }
-                // The process-group leader can exit before a TERM-resistant
-                // hook descendant. Keep managing the group until nothing in it
-                // can run instead of using the leader's status as a proxy.
-                if !process_group_has_live_member(pid) {
-                    return match leader_status {
-                        Some(status) => Ok(status),
-                        None => child.wait(),
-                    };
-                }
-                if Instant::now() >= deadline {
-                    let _ = kill_process_group(pid, Signal::KILL);
-                    break;
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
-            if let Some(status) = leader_status {
-                return Ok(status);
-            }
-        } else {
-            let _ = child.kill();
-        }
-        child.wait()
+        terminate_process_group_and_wait(child, process_group_has_live_member)
     }
 
     #[cfg(windows)]
@@ -599,6 +570,42 @@ pub(super) fn terminate_process_tree_and_wait(
     {
         let _ = child.kill();
         child.wait()
+    }
+}
+
+/// Ends the process group that `child` leads: with TERM, and with KILL once
+/// `has_live_member` finds none or the grace period is over. KILL reaches
+/// every member at once, also one that `has_live_member` could not see: a
+/// program that was started during the search by a parent that is gone since.
+#[cfg(unix)]
+pub(super) fn terminate_process_group_and_wait(
+    child: &mut std::process::Child,
+    has_live_member: impl Fn(rustix::process::Pid) -> bool,
+) -> io::Result<std::process::ExitStatus> {
+    use rustix::process::{Pid, Signal, kill_process_group};
+
+    let Some(group) = Pid::from_raw(child.id() as i32) else {
+        let _ = child.kill();
+        return child.wait();
+    };
+    let _ = kill_process_group(group, Signal::TERM);
+    let deadline = Instant::now() + GIT_PROCESS_TERMINATE_GRACE;
+    let mut leader_status = None;
+    loop {
+        if leader_status.is_none() {
+            leader_status = child.try_wait()?;
+        }
+        // The leader can exit before a TERM-resistant hook descendant, so wait
+        // for the group and not for its leader.
+        if !has_live_member(group) || Instant::now() >= deadline {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let _ = kill_process_group(group, Signal::KILL);
+    match leader_status {
+        Some(status) => Ok(status),
+        None => child.wait(),
     }
 }
 
