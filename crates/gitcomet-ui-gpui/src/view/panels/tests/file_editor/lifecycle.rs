@@ -463,12 +463,17 @@ async fn saving_before_a_move_only_writes_the_moved_repository(cx: &mut gpui::Te
 
 #[gpui::test]
 fn close_requested_during_move_drain_is_retried(cx: &mut gpui::TestAppContext) {
-    check_shutdown_requested_during_move_drain(cx, false);
+    check_shutdown_requested_during_move_drain(cx, false, false);
+}
+
+#[gpui::test]
+fn close_put_off_by_a_busy_store_supersedes_a_move(cx: &mut gpui::TestAppContext) {
+    check_shutdown_requested_during_move_drain(cx, false, true);
 }
 
 #[gpui::test]
 fn quit_requested_during_move_drain_is_retried(cx: &mut gpui::TestAppContext) {
-    check_shutdown_requested_during_move_drain(cx, true);
+    check_shutdown_requested_during_move_drain(cx, true, false);
 }
 
 #[gpui::test]
@@ -840,11 +845,15 @@ fn advance_file_edit_drain(
     }
 }
 
-fn check_shutdown_requested_during_move_drain(cx: &mut gpui::TestAppContext, quit: bool) {
+fn check_shutdown_requested_during_move_drain(
+    cx: &mut gpui::TestAppContext,
+    quit: bool,
+    busy: bool,
+) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
-    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store.clone(), events);
     cx.update(|_, app| crate::app::install_app_shortcuts_for_test(app, backend));
     let directory = tempfile::tempdir().unwrap();
     let workdir = directory.path().canonicalize().unwrap();
@@ -862,6 +871,8 @@ fn check_shutdown_requested_during_move_drain(cx: &mut gpui::TestAppContext, qui
             target_workspace: None,
         },
     );
+    // A close cannot ask a store that is publishing, so it tries again later.
+    let publishing = busy.then(|| store.hold_state_for_test());
     cx.update(|window, app| {
         view.update(app, |view, cx| {
             if quit {
@@ -871,6 +882,7 @@ fn check_shutdown_requested_during_move_drain(cx: &mut gpui::TestAppContext, qui
             }
         })
     });
+    drop(publishing);
     let at_quit = std::rc::Rc::new(std::cell::RefCell::new(None));
     let seen = at_quit.clone();
     let open_view = view.clone();

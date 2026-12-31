@@ -368,6 +368,12 @@ fn current_action(cx: &App) -> Option<CloseDeletesAction> {
         .or_else(|| slot.retry.as_ref().map(|(action, _)| action.clone()))
 }
 
+/// Whether `window` is about to close, alone or with the app: the close waits
+/// for a store that is publishing, or for an answer.
+pub(super) fn is_closing(window: gpui::WindowId, cx: &App) -> bool {
+    current_action(cx).is_some_and(|action| action.window().is_none_or(|id| id == window))
+}
+
 /// Git continues a removal after its window closes. Keep that store alive
 /// until it receives the last result, so a later quit still sees the work.
 #[derive(Default)]
