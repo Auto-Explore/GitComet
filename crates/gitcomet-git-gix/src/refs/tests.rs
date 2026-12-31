@@ -36,6 +36,19 @@ fn a_view_lists_branches_that_git_packed_since_its_last_listing() {
     assert_eq!(local_branches(&view), branches);
 }
 
+#[test]
+fn a_cancelled_view_reads_no_loose_refs() {
+    let (_dir, repo) = repo_with_branches(&["a"]);
+    let cancellation = CancellationToken::new();
+    let view = view_cancellable(&repo, &cancellation).unwrap();
+    assert_eq!(local_branches(&view), ["a", "main"]);
+
+    cancellation.cancel();
+
+    let error = view.local_branches().err().expect("the listing stops");
+    assert!(matches!(error.kind(), ErrorKind::Cancelled), "{error:?}");
+}
+
 /// Lists the local branches, in each way there is, while `git` changes them. It
 /// can wait until the listing at work is done.
 #[cfg(unix)]

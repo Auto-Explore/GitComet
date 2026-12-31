@@ -1019,9 +1019,7 @@ impl GixRepo {
 
         let uncancelled = CancellationToken::new();
         let cancellation_token = cancellation.unwrap_or(&uncancelled);
-        let refs = crate::refs::view_cancellable(repo, cancellation_token).map_err(|e| {
-            Error::new(ErrorKind::Backend(format!("gix references: {e}"))).with_source(e)
-        })?;
+        let refs = crate::refs::view_cancellable(repo, cancellation_token)?;
         let hidden_remote_refs = crate::repo::remotes::hidden_remote_tracking_refs(
             repo,
             &refs,
@@ -1057,10 +1055,7 @@ impl GixRepo {
             head_id.hash(&mut hasher);
             fixed.hash(&mut hasher);
             hidden_refs.hash(&mut hasher);
-            let iter = refs
-                .all()
-                .map_err(|e| crate::repo::object_store::gix_error("gix references(all)", e))?;
-            for reference in iter {
+            for reference in refs.all()? {
                 if let Some(cancellation) = cancellation {
                     cancellation.check_cancelled()?;
                 }

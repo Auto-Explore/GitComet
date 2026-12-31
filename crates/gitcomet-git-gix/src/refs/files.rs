@@ -2,7 +2,7 @@ use super::failure;
 use crate::repo::oid_to_arc_str;
 use gitcomet_core::domain::{Branch, BranchPublication, CommitId};
 use gitcomet_core::error::{Error, ErrorKind};
-use gitcomet_core::services::Result;
+use gitcomet_core::services::{CancellationToken, Result};
 use gix::bstr::ByteSlice as _;
 use gix::prelude::ReferenceExt as _;
 use gix::refs::file::packed::SharedBufferSnapshot;
@@ -47,8 +47,9 @@ pub(super) fn list<'v, 'r: 'v>(
     repo: &'r gix::Repository,
     prefix: &[u8],
     kept: &'v PackedRefs,
+    cancellation: &CancellationToken,
 ) -> Result<(Refs<'v, 'r>, Option<&'v SharedBufferSnapshot>)> {
-    let loose = loose_refs(repo, prefix)?;
+    let loose = loose_refs(repo, prefix, cancellation)?;
     let snapshot = repo.refs.cached_packed_buffer().map_err(failure)?;
     let snapshot = snapshot.map(|snapshot| kept.keep(snapshot));
 
@@ -87,6 +88,7 @@ pub(super) fn list<'v, 'r: 'v>(
 fn loose_refs(
     repo: &gix::Repository,
     prefix: &[u8],
+    cancellation: &CancellationToken,
 ) -> Result<Vec<gix::Result<gix::refs::Reference>>> {
     let prefix = prefix.as_bstr().try_into().map_err(failure)?;
     let mut pauses = [1, 2, 4, 8].map(Duration::from_millis).into_iter();
@@ -94,6 +96,7 @@ fn loose_refs(
         let mut refs = Vec::new();
         let mut again = false;
         for reference in repo.refs.loose_iter_prefixed(prefix).map_err(failure)? {
+            cancellation.check_cancelled()?;
             let change = reference.as_ref().err().and_then(|error| {
                 error
                     .iter_errors()

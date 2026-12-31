@@ -438,7 +438,7 @@ impl<'r> RefsView<'r> {
 
     fn iter<'v>(&'v self, prefix: &'v [u8]) -> Result<RefIter<'v, 'r>> {
         if self.common.is_none() {
-            let (iter, packed) = files::list(self.repo, prefix, &self.packed)?;
+            let (iter, packed) = files::list(self.repo, prefix, &self.packed, &self.cancellation)?;
             return Ok(RefIter::Files {
                 iter,
                 records_peeled: files::packed_refs_record_peeled(self.repo, packed, prefix),
