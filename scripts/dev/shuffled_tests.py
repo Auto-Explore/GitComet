@@ -34,12 +34,26 @@ def run_harness(seed, executable, *args):
     return status
 
 
-def cargo_command(seed):
+def run_seeds(runs, first):
+    if first is not None:
+        for offset in range(runs):
+            yield (first + offset) % SEED_LIMIT
+        return
+
+    used = set()
+    while len(used) < runs:
+        seed = secrets.randbits(64)
+        if seed not in used:
+            used.add(seed)
+            yield seed
+
+
+def cargo_command(seed, *, workspace=False):
     runner = [sys.executable, str(Path(__file__).resolve()), "--harness", str(seed)]
-    return [
-        "cargo", "test", "--locked", "--color", "never",
-        "--config", f"target.'cfg(all())'.runner = {json.dumps(runner)}",
-    ]
+    command = ["cargo", "test", "--locked", "--color", "never"]
+    if workspace:
+        command.append("--workspace")
+    return [*command, "--config", f"target.'cfg(all())'.runner = {json.dumps(runner)}"]
 
 
 def results(output, seed):
@@ -65,12 +79,12 @@ def results(output, seed):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=1, help="stop on the first failure (default 1 run)")
-    parser.add_argument("--seed", type=int, default=None, help="first u64 seed, incremented after each pass")
+    parser.add_argument("--workspace", action="store_true", help="include all workspace members")
+    parser.add_argument("--seed", type=int, help="start at this u64 seed and increment, otherwise draw fresh seeds")
     args = parser.parse_args()
     if not 1 <= args.runs <= SEED_LIMIT:
         parser.error("--runs must be positive and cannot exceed the number of unique seeds")
-    seed = secrets.randbits(64) if args.seed is None else args.seed
-    if not 0 <= seed < SEED_LIMIT:
+    if args.seed is not None and not 0 <= args.seed < SEED_LIMIT:
         parser.error("--seed must be an unsigned 64-bit integer")
 
     parent = ROOT / "target" / "shuffled-tests"
@@ -78,12 +92,13 @@ def main():
     logs = Path(tempfile.mkdtemp(dir=parent, prefix=time.strftime("%Y%m%d-%H%M%S-")))
     print(f"Logs in {logs}", flush=True)
     baseline = None
-    for number in range(1, args.runs + 1):
+    for number, seed in enumerate(run_seeds(args.runs, args.seed), start=1):
         log = logs / f"{number:02d}-{seed}.log"
         print(f"Run {number}/{args.runs} with seed {seed} -> {log.name}", flush=True)
         start = time.monotonic()
         with log.open("xb") as stream:
-            status = subprocess.call(cargo_command(seed), cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
+            command = cargo_command(seed, workspace=args.workspace)
+            status = subprocess.call(command, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
         output = log.read_text(encoding="utf-8", errors="replace")
         if status:
             # A noisy worker can leave hundreds of warnings after the panic.
@@ -104,7 +119,6 @@ def main():
         print(f"Pass {number}/{args.runs} in {time.monotonic() - start:.1f}s, "
               f"{binaries} shuffled binaries, {docs} doc targets, {passed} passed, {ignored} ignored",
               flush=True)
-        seed = (seed + 1) % SEED_LIMIT
     return 0
 
 

@@ -104,17 +104,14 @@ fn unborn_repository_watches_subfolders_without_creating_index() {
         !rules.failed,
         "a missing first index is a valid empty snapshot"
     );
-    let (_watcher, outcome, rx) = rules.start_watcher(&root);
+    let (watcher, outcome) = rules.start_watcher(&root);
     assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
-    ready(&root, &rx);
+    watcher.events.ready(&root);
     fs::write(root.join("source/file.txt"), "after").unwrap();
     fs::write(root.join("node_modules/pkg/ignored"), "churn").unwrap();
-    let events = drain_monitor(&rx, Duration::from_secs(3));
-    assert!(
-        events
-            .iter()
-            .any(|event| event.paths.contains(&root.join("source/file.txt")))
-    );
+    let events = watcher
+        .events
+        .collect(vec![root.join("source/file.txt")], QUIET_WINDOW);
     assert!(
         events
             .iter()
@@ -248,7 +245,7 @@ fn root_replacement_during_failed_discovery_retries_with_the_new_repository() {
         "the first discovery must fail in the rename gap"
     );
 
-    let (_watcher, outcome, _rx) = rules.start_watcher(&root);
+    let (_watcher, outcome) = rules.start_watcher(&root);
     assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
     assert!(!rules.failed);
     assert!(!rules.is_ignored_rel(Path::new("generated"), Some(true)));
@@ -267,8 +264,8 @@ fn changed_snapshot_during_replacement(index: bool) {
     fs::write(root.join("vendor/pkg/real.txt"), "before").unwrap();
     fs::write(root.join(".gitignore"), "vendor/\n").unwrap();
     let mut rules = load_gitignore_rules(&root);
-    let (old, _, rx) = rules.start_watcher(&root);
-    ready(&root, &rx);
+    let (old, _) = rules.start_watcher(&root);
+    old.events.ready(&root);
     drop(old);
     rules.reload(&root);
     let hook_root = root.clone();
@@ -286,17 +283,13 @@ fn changed_snapshot_during_replacement(index: bool) {
         })),
         ..Default::default()
     };
-    let (_watcher, outcome, rx) = rules.start_watcher(&root);
+    let (watcher, outcome) = rules.start_watcher(&root);
     assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
-    ready(&root, &rx);
+    watcher.events.ready(&root);
     fs::write(root.join("vendor/pkg/real.txt"), "after").unwrap();
-    let events = drain_monitor(&rx, Duration::from_secs(3));
-    assert!(
-        events
-            .iter()
-            .any(|event| event.paths.contains(&root.join("vendor/pkg/real.txt"))),
-        "replacement validated a stale ignore/index snapshot: {events:?}"
-    );
+    watcher
+        .events
+        .collect(vec![root.join("vendor/pkg/real.txt")], Duration::ZERO);
 }
 
 #[test]

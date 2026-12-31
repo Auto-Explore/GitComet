@@ -117,7 +117,7 @@ fn newly_ignored_directory_removal_prunes_watches() {
         fs::write(root.join(relative), "tracked exception").unwrap();
         run_git(&root, &["add", "-f", relative]);
         let mut rules = load_gitignore_rules(&root);
-        let (mut watcher, _, _rx) = rules.start_watcher(&root);
+        let (mut watcher, _) = rules.start_watcher(&root);
         assert!(rules.state.plan.dirs.contains(&directory.join("nested")));
         run_git(&root, &["rm", "--cached", "-f", relative]);
         rules.reload(&root);
@@ -140,7 +140,7 @@ fn newly_ignored_directory_removal_prunes_watches() {
         }
         rules
             .state
-            .apply_directories(&effect, &mut watcher, &rules.config);
+            .apply_directories(&effect, &mut watcher.native, &rules.config);
         assert!(
             rules
                 .state
@@ -153,6 +153,7 @@ fn newly_ignored_directory_removal_prunes_watches() {
         #[cfg(target_os = "linux")]
         assert!(
             watcher
+                .native
                 .watched
                 .iter()
                 .all(|path| !path.starts_with(&directory))
@@ -165,13 +166,13 @@ fn directory_batch_deduplicates_ignored_boundaries() {
     let (_temp, root) = repository();
     fs::write(root.join(".gitignore"), "generated/\n").unwrap();
     let mut rules = load_gitignore_rules(&root);
-    let (mut watcher, _, _rx) = rules.start_watcher(&root);
+    let (mut watcher, _) = rules.start_watcher(&root);
     let parent = root.join("source");
     let ignored = parent.join("generated");
     fs::create_dir_all(&ignored).unwrap();
     apply_directory_event(
         &mut rules,
-        &mut watcher,
+        &mut watcher.native,
         notify::Event::new(EventKind::Create(CreateKind::Folder))
             .add_path(parent)
             .add_path(ignored.clone()),
@@ -182,7 +183,7 @@ fn directory_batch_deduplicates_ignored_boundaries() {
     let before = rules.state.snapshot();
     apply_directory_event(
         &mut rules,
-        &mut watcher,
+        &mut watcher.native,
         notify::Event::new(EventKind::Remove(RemoveKind::File))
             .add_path(root.join("source/removed.txt")),
     );
@@ -194,20 +195,20 @@ fn ignored_directory_churn_prunes_obsolete_boundaries() {
     let (_temp, root) = repository();
     fs::write(root.join(".gitignore"), "generated-*/\n").unwrap();
     let mut rules = load_gitignore_rules(&root);
-    let (mut watcher, outcome, _rx) = rules.start_watcher(&root);
+    let (mut watcher, outcome) = rules.start_watcher(&root);
     assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
     for index in 0..2_000 {
         let path = root.join(format!("generated-{index}"));
         fs::create_dir(&path).unwrap();
         apply_directory_event(
             &mut rules,
-            &mut watcher,
+            &mut watcher.native,
             notify::Event::new(EventKind::Create(CreateKind::Folder)).add_path(path.clone()),
         );
         fs::remove_dir(&path).unwrap();
         apply_directory_event(
             &mut rules,
-            &mut watcher,
+            &mut watcher.native,
             notify::Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(path),
         );
     }
@@ -230,11 +231,11 @@ fn parent_rename_and_removal_prune_nested_ignored_boundaries() {
     fs::write(root.join(".gitignore"), "generated/\n").unwrap();
     fs::create_dir_all(root.join("source/generated")).unwrap();
     let mut rules = load_gitignore_rules(&root);
-    let (mut watcher, _, _rx) = rules.start_watcher(&root);
+    let (mut watcher, _) = rules.start_watcher(&root);
     fs::rename(root.join("source"), root.join("moved")).unwrap();
     apply_directory_event(
         &mut rules,
-        &mut watcher,
+        &mut watcher.native,
         notify::Event::new(EventKind::Modify(ModifyKind::Name(
             notify::event::RenameMode::Both,
         )))
@@ -257,7 +258,7 @@ fn parent_rename_and_removal_prune_nested_ignored_boundaries() {
     fs::remove_dir_all(root.join("moved")).unwrap();
     apply_directory_event(
         &mut rules,
-        &mut watcher,
+        &mut watcher.native,
         notify::Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(root.join("moved")),
     );
     assert!(rules.state.plan.boundaries.is_empty());
@@ -271,12 +272,12 @@ fn late_removal_event_keeps_a_recreated_ignored_boundary() {
     let path = root.join("generated");
     fs::create_dir(&path).unwrap();
     let mut rules = load_gitignore_rules(&root);
-    let (mut watcher, _, _rx) = rules.start_watcher(&root);
+    let (mut watcher, _) = rules.start_watcher(&root);
     fs::remove_dir(&path).unwrap();
     fs::create_dir(&path).unwrap();
     apply_directory_event(
         &mut rules,
-        &mut watcher,
+        &mut watcher.native,
         notify::Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(path.clone()),
     );
     assert_eq!(rules.state.plan.boundaries, vec![path.clone()]);
@@ -299,7 +300,7 @@ fn delayed_file_removal_refreshes_before_excluding_its_replacement_directory() {
         let path = root.join("build");
         fs::write(&path, "visible file").unwrap();
         let mut rules = load_gitignore_rules(&root);
-        let (mut watcher, _, _rx) = rules.start_watcher(&root);
+        let (mut watcher, _) = rules.start_watcher(&root);
         let snapshot = rules.state.snapshot();
         let edit = notify::Event::new(EventKind::Modify(ModifyKind::Any)).add_path(path.clone());
         assert!(
@@ -318,7 +319,7 @@ fn delayed_file_removal_refreshes_before_excluding_its_replacement_directory() {
         );
         rules
             .state
-            .apply_directories(&effect, &mut watcher, &rules.config);
+            .apply_directories(&effect, &mut watcher.native, &rules.config);
         assert!(
             rules.state.snapshot().excluded_roots.contains(&path),
             "{kind:?}"
@@ -333,7 +334,7 @@ fn index_reload_keeps_visible_nested_ignore_inputs() {
     let ignore = root.join("source/nested/.gitignore");
     fs::write(&ignore, "*.log\n").unwrap();
     let mut rules = load_gitignore_rules(&root);
-    let (_watcher, _, _rx) = rules.start_watcher(&root);
+    let (_watcher, _) = rules.start_watcher(&root);
     assert!(rules.state.inputs.inputs.contains(&ignore));
     assert!(
         rules

@@ -79,7 +79,7 @@ fn deinitialized_submodule_keeps_parent_coverage() {
             .ignore_inputs
             .contains(&child.join(".git"))
     );
-    let (watcher, outcome, rx) = rules.start_watcher(&root);
+    let (watcher, outcome) = rules.start_watcher(&root);
     assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
     assert!(rules.state.plan.worktree_dirs.contains(&root.join("src")));
     assert!(
@@ -97,20 +97,13 @@ fn deinitialized_submodule_keeps_parent_coverage() {
             .unwrap()
             .is_cache(&retained_git_dir.join("lfs/tmp/clean"))
     );
-    ready(&root, &rx);
+    watcher.events.ready(&root);
     fs::write(root.join("src/real.txt"), "after").unwrap();
     let retained_head = retained_git_dir.join("HEAD");
     fs::write(&retained_head, fs::read(&retained_head).unwrap()).unwrap();
-    let events = drain_monitor(&rx, QUIET_WINDOW);
-    assert!(
-        events
-            .iter()
-            .any(|event| event.paths.contains(&root.join("src/real.txt")))
-    );
-    assert!(
-        events
-            .iter()
-            .any(|event| event.paths.contains(&retained_head))
+    watcher.events.collect(
+        vec![root.join("src/real.txt"), retained_head],
+        Duration::ZERO,
     );
     drop(watcher);
 
@@ -151,8 +144,8 @@ fn directory_created_during_scan_keeps_live_coverage(replacing: bool) {
     fs::write(root.join(".gitignore"), ignore).unwrap();
     let mut rules = load_gitignore_rules(&root);
     if replacing {
-        let (watcher, _, rx) = rules.start_watcher(&root);
-        ready(&root, &rx);
+        let (watcher, _) = rules.start_watcher(&root);
+        watcher.events.ready(&root);
         drop(watcher); // Production releases registrations before replacement.
         rules.reload(&root);
     }
@@ -171,22 +164,18 @@ fn directory_created_during_scan_keeps_live_coverage(replacing: bool) {
         })),
         ..Default::default()
     };
-    let (_watcher, outcome, rx) = rules.start_watcher(&root);
+    let (watcher, outcome) = rules.start_watcher(&root);
     assert!(
         created.load(Ordering::Relaxed),
         "race injection did not run"
     );
     assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
-    ready(&root, &rx);
+    watcher.events.ready(&root);
     fs::write(root.join("late/nested/real.txt"), "after").unwrap();
     fs::write(root.join("late/node_modules/pkg/ignored"), "churn").unwrap();
-    let events = drain_monitor(&rx, QUIET_WINDOW);
-    assert!(
-        events
-            .iter()
-            .any(|event| event.paths.contains(&root.join("late/nested/real.txt"))),
-        "directory created during the scan has no live native coverage: {events:?}"
-    );
+    let events = watcher
+        .events
+        .collect(vec![root.join("late/nested/real.txt")], QUIET_WINDOW);
     assert!(
         rules
             .state
@@ -528,17 +517,13 @@ fn linked_worktree_without_exclusions_keeps_native_coverage() {
     // Every cache lives in the main Git directory, and nothing is ignored, so
     // a recursive checkout stream has no native exclusions at all.
     let mut rules = load_gitignore_rules(&linked);
-    let (_watcher, outcome, rx) = rules.start_watcher(&linked);
+    let (watcher, outcome) = rules.start_watcher(&linked);
     assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
-    ready(&root, &rx);
+    watcher.events.ready(&root);
     fs::write(linked.join("source.txt"), "edit").unwrap();
-    let events = drain_monitor(&rx, QUIET_WINDOW);
-    assert!(
-        events
-            .iter()
-            .any(|event| event.paths.contains(&linked.join("source.txt"))),
-        "{events:?}"
-    );
+    watcher
+        .events
+        .collect(vec![linked.join("source.txt")], Duration::ZERO);
 }
 
 #[test]
@@ -1091,41 +1076,6 @@ fn native_monitor_excludes_ignored_directory_created_after_startup() {
     );
 }
 
-fn drain_monitor(rx: &mpsc::Receiver<MonitorMsg>, quiet: Duration) -> Vec<notify::Event> {
-    let mut events = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        assert!(
-            Instant::now() < deadline,
-            "watcher did not become quiet: {events:?}"
-        );
-        match rx.recv_timeout(quiet) {
-            Ok(MonitorMsg::Event(Ok(event))) => events.push(event),
-            Ok(MonitorMsg::Event(Err(error))) => panic!("native watcher error: {error}"),
-            Ok(_) => {}
-            Err(mpsc::RecvTimeoutError::Timeout) => return events,
-            Err(error) => panic!("watcher disconnected: {error}"),
-        }
-    }
-}
-
-fn ready(root: &Path, rx: &mpsc::Receiver<MonitorMsg>) {
-    // A real native round trip, then a quiet interval, rather than assuming
-    // that an arbitrary startup sleep makes the watcher ready.
-    let head = root.join(".git/HEAD");
-    fs::write(&head, fs::read(&head).unwrap()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        assert!(Instant::now() < deadline, "no native readiness event");
-        if let Ok(MonitorMsg::Event(Ok(event))) = rx.recv_timeout(Duration::from_millis(100))
-            && event.paths.contains(&head)
-        {
-            break;
-        }
-    }
-    drain_monitor(rx, Duration::from_millis(300));
-}
-
 #[test]
 fn native_ignored_tree_flood_does_not_hide_real_edits() {
     let (_temp, root) = repository();
@@ -1141,34 +1091,25 @@ fn native_ignored_tree_flood_does_not_hide_real_edits() {
     fs::write(root.join(".gitignore"), ignore).unwrap();
     fs::write(root.join("root.txt"), "before").unwrap();
     let mut rules = load_gitignore_rules(&root);
-    let (_watcher, outcome, rx) = rules.start_watcher(&root);
+    let (watcher, outcome) = rules.start_watcher(&root);
     assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
-    ready(&root, &rx);
+    watcher.events.ready(&root);
     for index in 0..100 {
         fs::write(root.join(format!("node_modules/pkg/deep/{index}")), "churn").unwrap();
     }
     fs::write(root.join("node_modules/pkg/.gitignore"), "*").unwrap();
     fs::write(root.join("root.txt"), "after").unwrap();
     fs::write(root.join("src/real.txt"), "edit").unwrap();
-    let events = drain_monitor(&rx, QUIET_WINDOW);
+    let events = watcher.events.collect(
+        vec![root.join("root.txt"), root.join("src/real.txt")],
+        QUIET_WINDOW,
+    );
     assert!(events.iter().all(|event| {
         event
             .paths
             .iter()
             .all(|path| !path.starts_with(root.join("node_modules")))
     }));
-    assert!(
-        events
-            .iter()
-            .any(|event| event.paths.contains(&root.join("root.txt"))),
-        "{events:?}"
-    );
-    assert!(
-        events
-            .iter()
-            .any(|event| event.paths.contains(&root.join("src/real.txt"))),
-        "{events:?}"
-    );
 }
 
 fn lfs_payload(root: &Path) {
@@ -1232,9 +1173,9 @@ fn native_real_lfs_status_does_not_requeue_refreshes() {
         assert_eq!(content, fs::read(&payload).unwrap());
     }
     let mut rules = load_gitignore_rules(&root);
-    let (_watcher, outcome, rx) = rules.start_watcher(&root);
+    let (watcher, outcome) = rules.start_watcher(&root);
     assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
-    ready(&root, &rx);
+    watcher.events.ready(&root);
     // Independently observe the real temporary-file traffic so a status shortcut
     // or disabled filter cannot make this regression pass vacuously.
     let (raw_tx, raw_rx) = mpsc::channel();
@@ -1283,7 +1224,7 @@ fn native_real_lfs_status_does_not_requeue_refreshes() {
             "--ignore-submodules=none",
         ],
     );
-    let events = drain_monitor(&rx, QUIET_WINDOW);
+    let events = watcher.events.collect(vec![], QUIET_WINDOW);
     let raw_events: Vec<_> = raw_rx.try_iter().collect();
     for cache in &caches {
         assert!(
@@ -1312,12 +1253,9 @@ fn native_real_lfs_status_does_not_requeue_refreshes() {
     }
     // Real modified content must still be reported, and subsequent reads settle.
     fs::write(root.join("asset.lfsbin"), vec![b'y'; 1024 * 1024]).unwrap();
-    let events = drain_monitor(&rx, QUIET_WINDOW);
-    assert!(
-        events
-            .iter()
-            .any(|event| event.paths.contains(&root.join("asset.lfsbin")))
-    );
+    watcher
+        .events
+        .collect(vec![root.join("asset.lfsbin")], QUIET_WINDOW);
     let status = repo
         .status(&gitcomet_core::services::CancellationToken::new())
         .unwrap();
@@ -1335,7 +1273,7 @@ fn native_real_lfs_status_does_not_requeue_refreshes() {
         supplied_counts,
         repo.uncommitted_line_stats(&token).unwrap()
     );
-    let events = drain_monitor(&rx, QUIET_WINDOW);
+    let events = watcher.events.collect(vec![], QUIET_WINDOW);
     assert!(
         events.iter().all(|event| classify_change(
             &root,

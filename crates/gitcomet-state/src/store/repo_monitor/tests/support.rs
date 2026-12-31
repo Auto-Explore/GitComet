@@ -61,6 +61,71 @@ impl GitBackend for FaultyBackend {
     }
 }
 
+/// The native watcher must drop first. Its shutdown can be asynchronous,
+/// so keep the receiver alive until the last callback releases its sender.
+pub(super) struct TestWatcher {
+    pub native: MonitorWatcher,
+    pub events: WatchEvents,
+}
+
+pub(super) struct WatchEvents {
+    rx: mpsc::Receiver<MonitorMsg>,
+}
+
+impl Drop for WatchEvents {
+    fn drop(&mut self) {
+        // Avoid a second panic during unwinding if the watcher itself failed.
+        if std::thread::panicking() {
+            return;
+        }
+        let deadline = Instant::now() + test_sync::SYNC_TIMEOUT;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match self.rx.recv_timeout(remaining) {
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Timeout) => panic!("native watcher did not stop"),
+            }
+        }
+    }
+}
+
+impl WatchEvents {
+    pub fn ready(&self, root: &Path) {
+        // A real native round trip, then a quiet interval for startup events.
+        let head = root.join(".git/HEAD");
+        fs::write(&head, fs::read(&head).unwrap()).unwrap();
+        self.collect(vec![head], Duration::from_millis(300));
+    }
+
+    /// Wait for every requested path, in any order. Keep observing after delivery
+    /// only when a test also needs to rule out unwanted or delayed events.
+    #[track_caller]
+    pub fn collect(&self, mut missing: Vec<PathBuf>, quiet: Duration) -> Vec<notify::Event> {
+        let mut events = Vec::new();
+        let deadline = Instant::now() + test_sync::SYNC_TIMEOUT;
+        while !missing.is_empty() || !quiet.is_zero() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !remaining.is_zero(),
+                "watcher did not settle, missing {missing:?}: {events:?}"
+            );
+            let wait = if missing.is_empty() { quiet } else { remaining };
+            match self.rx.recv_timeout(wait) {
+                Ok(MonitorMsg::Event(Ok(event))) => {
+                    missing.retain(|path| !event.paths.contains(path));
+                    events.push(event);
+                }
+                Ok(MonitorMsg::Event(Err(error))) => panic!("native watcher error: {error}"),
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) if missing.is_empty() => break,
+                Err(error) => panic!("watcher {error}, missing {missing:?}: {events:?}"),
+            }
+        }
+        events
+    }
+}
+
 pub(super) struct TestRules {
     pub state: MonitorState,
     backend: Arc<dyn GitBackend>,
@@ -102,14 +167,7 @@ impl TestRules {
         }
     }
 
-    pub fn start_watcher(
-        &mut self,
-        root: &Path,
-    ) -> (
-        MonitorWatcher,
-        WatchSetupOutcome,
-        mpsc::Receiver<MonitorMsg>,
-    ) {
+    pub fn start_watcher(&mut self, root: &Path) -> (TestWatcher, WatchSetupOutcome) {
         let (tx, rx) = mpsc::channel();
         let setup = self.state.setup(
             root,
@@ -123,7 +181,13 @@ impl TestRules {
         let WatchSetup::Ready(watcher, outcome) = setup else {
             panic!("watcher setup must succeed");
         };
-        (watcher, outcome, rx)
+        (
+            TestWatcher {
+                native: watcher,
+                events: WatchEvents { rx },
+            },
+            outcome,
+        )
     }
 }
 

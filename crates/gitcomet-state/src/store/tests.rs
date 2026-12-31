@@ -11,7 +11,7 @@ use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::{
     CancellationToken, CommandOutput, MergeFastForward, PullMode, Result,
 };
-use gitcomet_core::test_support::UnconfiguredRepository;
+use gitcomet_core::test_support::{UnconfiguredRepository, git_tool::run_git};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -100,16 +100,6 @@ impl GitBackend for FailingBackend {
             "store test backend open failure",
         )))
     }
-}
-
-fn run_git(repo: &Path, args: &[&str]) {
-    let status = gitcomet_core::test_support::git_fixture::git_command()
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .status()
-        .expect("git command to run");
-    assert!(status.success(), "git {:?} failed", args);
 }
 
 fn wait_for_state_changed(event_rx: &smol::channel::Receiver<StoreEvent>) {

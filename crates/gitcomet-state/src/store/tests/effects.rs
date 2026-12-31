@@ -121,6 +121,37 @@ fn recv_effect_message(
     }
 }
 
+/// The worker sends progress, then completion, then OpenRepo on success only.
+/// Check the channel through disconnection so a late OpenRepo cannot go unnoticed.
+#[track_caller]
+fn recv_clone_result(rx: &std::sync::mpsc::Receiver<Msg>, dest: &Path) -> Result<CommandOutput> {
+    use crate::msg::InternalMsg::{CloneRepoFinished, CloneRepoProgress};
+    use std::sync::mpsc::RecvTimeoutError;
+
+    let deadline = Instant::now() + gitcomet_core::test_support::IO_TIMEOUT;
+    let next = || rx.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    let result = loop {
+        match next() {
+            Ok(Msg::Internal(CloneRepoProgress { .. })) => {}
+            Ok(Msg::Internal(CloneRepoFinished {
+                dest: path, result, ..
+            })) => {
+                assert_eq!(path, dest);
+                break result;
+            }
+            other => panic!("expected clone completion, got {other:?}"),
+        }
+    };
+    if result.is_ok() {
+        let open = next().expect("expected OpenRepo after a successful clone");
+        assert!(matches!(open, Msg::OpenRepo(path) if path == dest));
+    }
+    match next() {
+        Err(RecvTimeoutError::Disconnected) => result,
+        other => panic!("unexpected message after clone completion: {other:?}"),
+    }
+}
+
 fn unique_temp_path(prefix: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
         "{prefix}-{}-{}",
