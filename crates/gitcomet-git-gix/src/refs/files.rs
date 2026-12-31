@@ -4,9 +4,11 @@ use gitcomet_core::domain::{Branch, BranchPublication, CommitId};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CancellationToken, Result};
 use gix::bstr::ByteSlice as _;
+use gix::error::MetadataValue;
 use gix::prelude::ReferenceExt as _;
+use gix::refs::file::find::ReferenceDecode;
 use gix::refs::file::packed::SharedBufferSnapshot;
-use itertools::Itertools as _;
+use itertools::{EitherOrBoth, Itertools as _};
 use rustc_hash::FxHashMap;
 use std::cell::OnceCell;
 use std::cmp::Ordering;
@@ -36,6 +38,9 @@ impl PackedRefs {
 }
 
 pub(super) type Refs<'v, 'r> = Box<dyn Iterator<Item = gix::Result<gix::Reference<'r>>> + 'v>;
+
+/// A loose ref, or why gix could not read it and the name that it has.
+type Loose = std::result::Result<gix::refs::Reference, (Option<gix::refs::FullName>, gix::Error)>;
 
 /// The refs below `prefix`, by name, and the packed-refs file they go with.
 ///
@@ -69,17 +74,31 @@ pub(super) fn list<'v, 'r: 'v>(
         if let Some(namespace) = namespace {
             reference.strip_namespace(namespace);
         }
-        Ok(reference)
+        gix::Result::Ok(reference)
     });
     let refs = loose
         .into_iter()
-        .merge_join_by(packed, |loose, packed| match (loose, packed) {
-            (Ok(loose), Ok(packed)) => loose.name.cmp(&packed.name),
-            (Err(_), _) => Ordering::Less,
-            (_, Err(_)) => Ordering::Greater,
+        .merge_join_by(packed, |loose, packed| {
+            let loose = match loose {
+                Ok(loose) => Some(&loose.name),
+                Err((name, _)) => name.as_ref(),
+            };
+            match (loose, packed) {
+                (Some(loose), Ok(packed)) => loose.cmp(&packed.name),
+                (None, _) => Ordering::Less,
+                (_, Err(_)) => Ordering::Greater,
+            }
         })
-        // A loose ref takes the place of the packed one.
-        .map(move |refs| Ok(refs.reduce(|loose, _| loose)?.attach(repo)));
+        // A loose ref takes the place of the packed one, also a broken one.
+        .map(move |refs| {
+            let reference = match refs {
+                EitherOrBoth::Left(loose) | EitherOrBoth::Both(loose, _) => {
+                    loose.map_err(|(_, error)| error)?
+                }
+                EitherOrBoth::Right(packed) => packed?,
+            };
+            Ok(reference.attach(repo))
+        });
     Ok((Box::new(refs), snapshot))
 }
 
@@ -89,7 +108,7 @@ fn loose_refs(
     repo: &gix::Repository,
     prefix: &[u8],
     cancellation: &CancellationToken,
-) -> Result<Vec<gix::Result<gix::refs::Reference>>> {
+) -> Result<Vec<Loose>> {
     let prefix = prefix.as_bstr().try_into().map_err(failure)?;
     let mut pauses = [1, 2, 4, 8].map(Duration::from_millis).into_iter();
     loop {
@@ -108,13 +127,38 @@ fn loose_refs(
                 Some(_) => again = true,
                 None => {}
             }
-            refs.push(reference);
+            refs.push(reference.map_err(|error| (unread_loose_ref(repo, &error), error)));
         }
         match pauses.next() {
             Some(pause) if again => std::thread::sleep(pause),
             _ => return Ok(refs),
         }
     }
+}
+
+/// The name of the loose ref that gix could not read or decode, from the file
+/// that `error` is about. An error from listing a folder is about no ref.
+fn unread_loose_ref(repo: &gix::Repository, error: &gix::Error) -> Option<gix::refs::FullName> {
+    let refs = &repo.refs;
+    let path = match error.downcast_any_ref::<ReferenceDecode>() {
+        Some(undecoded) => undecoded.relative_path.as_path(),
+        None => {
+            let path = error
+                .metadata()
+                .find_map(|values| match values.get("path")? {
+                    MetadataValue::Path(path) => Some(path.as_path()),
+                    _ => None,
+                })?;
+            let in_folder = |folder| path.strip_prefix(folder).ok();
+            in_folder(refs.git_dir()).or_else(|| in_folder(refs.common_dir()?))?
+        }
+    };
+    let name = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path).ok()?);
+    let mut name = gix::refs::FullName::try_from(name.as_ref()).ok()?;
+    if let Some(namespace) = &refs.namespace {
+        name.strip_namespace(namespace);
+    }
+    Some(name)
 }
 
 /// Whether a loose ref, or a folder of them, changed after its name was read:

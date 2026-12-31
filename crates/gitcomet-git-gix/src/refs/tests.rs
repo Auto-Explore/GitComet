@@ -36,6 +36,47 @@ fn a_view_lists_branches_that_git_packed_since_its_last_listing() {
     assert_eq!(local_branches(&view), branches);
 }
 
+/// The local branches that a caller sees which skips those it cannot read.
+fn readable_branches(repo: &gix::Repository) -> Vec<String> {
+    view(repo)
+        .unwrap()
+        .local_branches()
+        .expect("list references")
+        .flatten()
+        .map(|reference| reference.name().shorten().to_string())
+        .collect()
+}
+
+/// A power cut can leave a loose ref empty. Git then ignores the ref, and does
+/// not fall back on what the packed-refs file says about it.
+#[test]
+fn a_broken_loose_ref_hides_the_packed_one() {
+    let (dir, repo) = repo_with_branches(&["broken", "hotfix/broken", "z"]);
+    git_success(dir.path(), &["pack-refs", "--all"]);
+    let heads = repo.common_dir().join("refs/heads");
+    std::fs::write(heads.join("broken"), "").unwrap();
+    std::fs::create_dir_all(heads.join("hotfix")).unwrap();
+    std::fs::write(heads.join("hotfix/broken"), "not an object id\n").unwrap();
+
+    assert_eq!(readable_branches(&repo), ["main", "z"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_loose_ref_that_cannot_be_read_hides_the_packed_one() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (dir, repo) = repo_with_branches(&["locked", "z"]);
+    git_success(dir.path(), &["pack-refs", "--all"]);
+    let locked = repo.common_dir().join("refs/heads/locked");
+    std::fs::write(&locked, "").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    // Permissions do not bind a privileged user; nothing can be shown then.
+    if std::fs::read(&locked).is_err() {
+        assert_eq!(readable_branches(&repo), ["main", "z"]);
+    }
+}
+
 #[test]
 fn a_cancelled_view_reads_no_loose_refs() {
     let (_dir, repo) = repo_with_branches(&["a"]);
