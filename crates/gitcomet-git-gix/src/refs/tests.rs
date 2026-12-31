@@ -188,3 +188,47 @@ fn folders_that_come_and_go_do_not_fail_a_listing() {
         assert_eq!(branches, ["a", "main", "z"]);
     });
 }
+
+/// Git puts a folder where a ref was when `fix` is renamed to `fix/a`. A
+/// listing that read the names before cannot read it as a ref, and lists again.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_ref_and_a_folder_that_take_each_others_name_do_not_fail_a_listing() {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use rustix::io::Errno;
+
+    let (_dir, repo) = repo_with_branches(&["a", "z"]);
+    let heads = repo.common_dir().join("refs/heads");
+    let spare = repo.common_dir().join("spare");
+    let names: Vec<_> = (0..8).map(|n| format!("fix-{n}")).collect();
+    // A ref under each name, and a folder with a ref in it to take its place.
+    for name in &names {
+        std::fs::hard_link(heads.join("a"), heads.join(name)).unwrap();
+        std::fs::create_dir_all(spare.join(name)).unwrap();
+        std::fs::hard_link(heads.join("a"), spare.join(name).join("fix")).unwrap();
+    }
+    // In one step, so that a listing which lists again finds nothing half done.
+    let exchange = |name: &String| {
+        let (listed, spare) = (heads.join(name), spare.join(name));
+        renameat_with(CWD, listed, CWD, spare, RenameFlags::EXCHANGE)
+    };
+    match exchange(&names[0]) {
+        // Not every file system can exchange two paths; nothing can be shown then.
+        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => return,
+        exchanged => exchanged.unwrap(),
+    }
+    let git = |wait_for_listing: &dyn Fn()| {
+        for _ in 0..40 {
+            for name in &names {
+                exchange(name).unwrap();
+                // A listing meets one exchange at most, and none when it lists again.
+                wait_for_listing();
+            }
+        }
+    };
+    list_during(&repo, git, |list| {
+        let mut branches = list();
+        branches.retain(|name| !name.starts_with("fix-"));
+        assert_eq!(branches, ["a", "main", "z"]);
+    });
+}
