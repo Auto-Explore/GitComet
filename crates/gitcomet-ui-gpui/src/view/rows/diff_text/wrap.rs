@@ -213,7 +213,7 @@ impl DiffTextWrapper {
             0
         };
         if fixed_prefix == text.len() {
-            return self.measured_prefix(text);
+            return fixed_ascii_prefix(text.as_bytes(), self.columns);
         }
         let suffix = &text[fixed_prefix..];
         let key = BreakKey {
@@ -254,6 +254,9 @@ impl DiffTextWrapper {
         self.measure_from_boundaries(text)
     }
 
+    // Estimate a fit from the editor pitch, then narrow the search between
+    // the longest fitting prefix and the shortest overflowing one. Only
+    // grapheme boundaries are candidates, even when one cluster is too wide.
     fn measure_from_boundaries(&mut self, text: &str) -> usize {
         let start = self.ends.last().copied().unwrap_or(0);
         let mut clusters = text[start..].grapheme_indices(true);
