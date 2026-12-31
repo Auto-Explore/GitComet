@@ -144,6 +144,7 @@ pub enum HostRequest {
     Notify(SharedString),
     OpenUrl(String),
     OpenCloneDialog(String),
+    OpenWorkspace(Vec<PathBuf>),
     OpenPath(PathBuf),
     Restart(PathBuf),
     OpenTerminal {
@@ -938,6 +939,15 @@ impl WindowHostImpl for FakeWindowHost {
         Ok(())
     }
 
+    /// Records the paths and answers this fake's own window, since it opens
+    /// no other.
+    fn open_workspace(&self, paths: Vec<PathBuf>, _cx: &mut App) -> Result<WindowHost, HostError> {
+        self.record(HostRequest::OpenWorkspace(paths));
+        Ok(WindowHost::new(
+            self.weak.upgrade().expect("live fake host"),
+        ))
+    }
+
     fn open_path(&self, path: &Path, _cx: &mut App) -> Result<(), HostError> {
         self.record(HostRequest::OpenPath(path.to_path_buf()));
         Ok(())
@@ -985,6 +995,18 @@ impl WindowHostImpl for FakeWindowHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn opening_a_workspace_is_recorded_with_its_paths(cx: &mut gpui::TestAppContext) {
+        let fake = FakeWindowHost::new(WindowId::from(3));
+        let host = fake.host();
+        let paths = vec![PathBuf::from("/work/api"), PathBuf::from("/work/web")];
+
+        let opened = cx.update(|cx| host.open_workspace(paths.clone(), cx));
+
+        assert_eq!(opened.map(|window| window.id()), Ok(host.id()));
+        assert_eq!(fake.requests(), [HostRequest::OpenWorkspace(paths)]);
+    }
 
     #[gpui::test]
     fn history_visit_data_is_kept_for_registered_handlers_until_the_repository_closes(
