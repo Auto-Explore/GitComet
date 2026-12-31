@@ -11,9 +11,9 @@ use super::util::{
     refresh_primary_effect_capacity, selected_conflict_target, selected_diff_load_plan,
 };
 use crate::model::{
-    AppNotificationKind, AppState, CloneOpState, CloneOpStatus, CloneOptions, CloneProgressMeter,
-    CloneProgressStage, DiagnosticKind, GitLogSettings, LoadKind, Loadable, NavigationTarget,
-    RepoId, RepoState, SidebarMode,
+    AppNotificationKind, AppState, CloneOpState, CloneOpStatus, CloneProgressMeter,
+    CloneProgressStage, CloneRequest, DiagnosticKind, GitLogSettings, LoadKind, Loadable,
+    NavigationTarget, RepoId, RepoState, SidebarMode,
 };
 use crate::msg::Effect;
 use crate::msg::{ControlEffect, PersistenceEffect, ReferenceEffect};
@@ -1507,24 +1507,17 @@ fn fill_set_active_repo_inline_impl(
     }
 }
 
-pub(super) fn clone_repo(
-    state: &mut AppState,
-    url: String,
-    dest: PathBuf,
-    options: CloneOptions,
-) -> Vec<Effect> {
+pub(super) fn clone_repo(state: &mut AppState, request: CloneRequest) -> Vec<Effect> {
     state.clone = Some(CloneOpState {
-        url: Arc::<str>::from(url.as_str()),
-        dest: Arc::new(dest.clone()),
+        url: Arc::<str>::from(request.url.as_str()),
+        dest: Arc::new(request.dest.clone()),
         status: CloneOpStatus::Running,
         progress: CloneProgressMeter::default(),
         seq: 0,
         output_tail: VecDeque::new(),
     });
     vec![Effect::CloneRepo {
-        url,
-        dest,
-        options,
+        request,
         remote_url_policy: state.remote_url_policy,
         auth: None,
     }]
@@ -1651,6 +1644,33 @@ pub(super) fn clone_repo_finished(
     Vec::new()
 }
 
+/// What a repository was asked to do once it has opened.
+#[derive(Default)]
+struct AwaitedOpen {
+    git_flow_finish: Option<Box<crate::msg::GitFlowCommandKind>>,
+    update_submodules: bool,
+}
+
+impl AwaitedOpen {
+    fn take(pending: &mut crate::model::RepoPendingState) -> Self {
+        Self {
+            git_flow_finish: pending.git_flow_finish.take(),
+            update_submodules: std::mem::take(&mut pending.update_submodules),
+        }
+    }
+
+    fn effects(self, state: &mut AppState, repo_id: RepoId) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        if let Some(command) = self.git_flow_finish {
+            effects.extend(super::git_flow::command_effects(state, repo_id, *command));
+        }
+        if self.update_submodules {
+            effects.extend(super::submodule_trust::update_submodules(state, repo_id));
+        }
+        effects
+    }
+}
+
 pub(super) fn repo_opened_ok(
     inputs: &ReducerInputs,
     repos: &mut RepositoryRuntimes,
@@ -1677,8 +1697,7 @@ pub(super) fn repo_opened_ok(
     let maintenance_settings = state.maintenance_settings;
 
     let mut committed_external_drop = None;
-    let mut pending_finish = None;
-    let mut update_submodules = false;
+    let mut awaited = AwaitedOpen::default();
     let should_refresh_worktrees = state.active_repo == Some(repo_id) || resuming;
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         repo_state.set_spec(spec);
@@ -1714,8 +1733,7 @@ pub(super) fn repo_opened_ok(
             ));
         }
         repo_state.set_open(Loadable::Ready(()));
-        pending_finish = repo_state.pending.git_flow_finish.take();
-        update_submodules = std::mem::take(&mut repo_state.pending.update_submodules);
+        awaited = AwaitedOpen::take(&mut repo_state.pending);
         repo_state.backend_parked = false;
         repo_state.feedback_mut().missing_on_disk = false;
         if !should_refresh_worktrees || resuming {
@@ -1741,12 +1759,7 @@ pub(super) fn repo_opened_ok(
     }
 
     let mut effects = Vec::new();
-    if let Some(command) = pending_finish {
-        effects.extend(super::git_flow::command_effects(state, repo_id, *command));
-    }
-    if update_submodules {
-        effects.extend(super::submodule_trust::update_submodules(state, repo_id));
-    }
+    effects.extend(awaited.effects(state, repo_id));
     if let Some((workdir, history_mode)) = committed_external_drop {
         effects.push(persist_session_effect(
             vec![RecentRepoChange::Promote(workdir.clone())],

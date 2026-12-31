@@ -155,9 +155,11 @@ fn closing_preserves_surviving_and_clone_prompts() {
             command: RepoCommandKind::Push,
         },
         AuthRetryOperation::Clone {
-            url: "https://example.com/repo".into(),
-            dest: "/new".into(),
-            options: Default::default(),
+            request: crate::model::CloneRequest {
+                url: "https://example.com/repo".into(),
+                dest: "/new".into(),
+                options: Default::default(),
+            },
         },
     ] {
         for close in close_actions() {

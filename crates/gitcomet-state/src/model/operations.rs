@@ -27,6 +27,16 @@ pub struct CloneOptions {
     pub update_submodules: bool,
 }
 
+/// One clone: where from, where to and how. It travels whole from the
+/// dialog to the Git command and back, so a retry after a login prompt is
+/// the same clone.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CloneRequest {
+    pub url: String,
+    pub dest: PathBuf,
+    pub options: CloneOptions,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CloneOpState {
     pub url: Arc<str>,

@@ -103,6 +103,8 @@ impl PopoverHost {
         let margin_x = scaled_px(16.0);
         let is_centered = matches!(anchor_source, PopoverAnchor::Centered);
         let top_offset = scaled_px(80.0);
+        let top = if is_centered { top_offset } else { px(0.0) };
+        let height_limit = (surface.size.height - top - scaled_px(28.0)).max(px(0.0));
 
         let is_context_menu = popover_is_context_menu(&kind);
         if is_context_menu {
@@ -190,11 +192,7 @@ impl PopoverHost {
             PopoverKind::StashDropConfirm { repo_id, stash } => {
                 stash_drop_confirm::panel(self, repo_id, stash, cx)
             }
-            PopoverKind::CloneRepo => {
-                let top = if is_centered { top_offset } else { px(0.0) };
-                clone_repo::panel(self, window, cx)
-                    .max_h((surface.size.height - top - scaled_px(28.0)).max(px(0.0)))
-            }
+            PopoverKind::CloneRepo => clone_repo::panel(self, window, cx).max_h(height_limit),
             PopoverKind::ResetPrompt {
                 repo_id,
                 target,
@@ -248,10 +246,8 @@ impl PopoverHost {
                 RepoPopoverKind::GitFlow(kind) => {
                     let limit_height = matches!(kind, GitFlowPopoverKind::Finish { .. })
                         || self.git_flow.reviewing();
-                    git_flow::panel(self, repo_id, kind, cx).when(limit_height, |panel| {
-                        let top = if is_centered { top_offset } else { px(0.0) };
-                        panel.max_h((surface.size.height - top - scaled_px(28.0)).max(px(0.0)))
-                    })
+                    git_flow::panel(self, repo_id, kind, cx)
+                        .when(limit_height, |panel| panel.max_h(height_limit))
                 }
             },
             PopoverKind::PushSetUpstreamPrompt {

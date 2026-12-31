@@ -1,4 +1,4 @@
-use crate::model::CloneOptions;
+use crate::model::{CloneOptions, CloneRequest};
 use crate::msg::Msg;
 use gitcomet_core::auth::askpass::{
     AskPassScript, GIT_COMMAND_TIMEOUT_ENV, PromptAuth, append_host_prompt_to_stderr,
@@ -315,36 +315,81 @@ impl std::error::Error for CloneCleanupError {
     }
 }
 
+struct CloneCredentials {
+    askpass: AskPassScript,
+    prompt: Option<PromptAuth>,
+    provided: Option<ProvidedGitCredentials>,
+}
+
+impl CloneCredentials {
+    fn configure(
+        cmd: &mut Command,
+        auth: Option<StagedGitAuth>,
+        url: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self, Error> {
+        let prompt = resolve_git_auth(auth);
+        let askpass = create_askpass_script().map_err(|e| {
+            Error::from(e).with_context("create Git authentication prompt script", None)
+        })?;
+        configure_git_auth_prompt(cmd, prompt.as_ref(), &askpass);
+        let provided = match git_credential_source(cmd, || false) {
+            Some(credentials) => credentials
+                .provide(
+                    cmd,
+                    &GitCredentialRequest {
+                        target: GitCredentialTarget::Clone(url),
+                        cancelled,
+                    },
+                    prompt.as_ref(),
+                )
+                .map_err(|e| Error::from(e).with_context("provide Git credentials", None))?,
+            None => None,
+        };
+        Ok(Self {
+            askpass,
+            prompt,
+            provided,
+        })
+    }
+
+    fn outcome(&self, stdout: &[u8], stderr: &mut Vec<u8>, success: bool) -> AuthOutcome {
+        let outcome = resolve_auth_outcome(self.prompt.as_ref(), &self.askpass, stderr, success);
+        match &self.provided {
+            Some(provided) => provided.finish(outcome, stdout, stderr, success),
+            None => outcome,
+        }
+    }
+}
+
 pub(super) fn schedule_clone_repo(
     executor: &TaskExecutor,
     msg_tx: StoreWorkerSender,
-    url: String,
-    dest: PathBuf,
-    options: CloneOptions,
+    request: CloneRequest,
     remote_url_policy: RemoteUrlPolicy,
     auth: Option<StagedGitAuth>,
 ) {
     let active_clone = Arc::new(ActiveCloneHandle::new());
-    let registration = ActiveCloneRegistration::new(dest.clone(), Arc::clone(&active_clone));
-    let dest_preexisted = dest.exists();
+    let registration =
+        ActiveCloneRegistration::new(request.dest.clone(), Arc::clone(&active_clone));
+    let dest_preexisted = request.dest.exists();
 
     executor.spawn(move || {
         let _registration = registration;
+        let (url, dest, options) = (&request.url, &request.dest, &request.options);
+        let finished = |result| {
+            Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
+                request: request.clone(),
+                result,
+            })
+        };
 
-        if let Err(err) = validate_remote_url_with_policy(&url, remote_url_policy) {
-            send_or_log(
-                &msg_tx,
-                Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-                    url,
-                    dest,
-                    options,
-                    result: Err(err),
-                }),
-            );
+        if let Err(err) = validate_remote_url_with_policy(url, remote_url_policy) {
+            send_or_log(&msg_tx, finished(Err(err)));
             return;
         }
 
-        let mut cmd = build_clone_command(&url, &dest, &options);
+        let mut cmd = build_clone_command(url, dest, options);
         // git-lfs is silent on a non-terminal stderr; its progress file is the
         // only sign of life while a large checkout downloads.
         let lfs_progress = tempfile::Builder::new()
@@ -360,65 +405,24 @@ pub(super) fn schedule_clone_repo(
             .stdin(Stdio::null())
             .env("GIT_TERMINAL_PROMPT", "0");
 
-        let (askpass_script, prompt_auth, provided) = match (|| {
-            let auth = resolve_git_auth(auth);
-            let script = create_askpass_script().map_err(|e| {
-                Error::from(e).with_context("create Git authentication prompt script", None)
-            })?;
-            configure_git_auth_prompt(&mut cmd, auth.as_ref(), &script);
-            let provided = match git_credential_source(&cmd, || false) {
-                Some(credentials) => credentials
-                    .provide(
-                        &mut cmd,
-                        &GitCredentialRequest {
-                            target: GitCredentialTarget::Clone(&url),
-                            cancelled: &|| active_clone.cancel_requested(),
-                        },
-                        auth.as_ref(),
-                    )
-                    .map_err(|e| Error::from(e).with_context("provide Git credentials", None))?,
-                None => None,
-            };
-            Ok::<
-                (
-                    AskPassScript,
-                    Option<PromptAuth>,
-                    Option<ProvidedGitCredentials>,
-                ),
-                Error,
-            >((script, auth, provided))
-        })() {
-            Ok(context) => context,
+        let credentials = match CloneCredentials::configure(&mut cmd, auth, url, &|| {
+            active_clone.cancel_requested()
+        }) {
+            Ok(credentials) => credentials,
             Err(err) => {
-                send_or_log(
-                    &msg_tx,
-                    Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-                        url: url.clone(),
-                        dest: dest.clone(),
-                        options: options.clone(),
-                        result: Err(err),
-                    }),
-                );
+                send_or_log(&msg_tx, finished(Err(err)));
                 return;
             }
         };
 
-        let command_str = clone_command_label(&url, &dest, &options);
+        let command_str = clone_command_label(url, dest, options);
 
         let child = match cmd.spawn() {
             Ok(child) => child,
             Err(e) => {
                 let err = Error::from(e)
                     .with_context("start git clone", Some(Path::new(cmd.get_program())));
-                send_or_log(
-                    &msg_tx,
-                    Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-                        url,
-                        dest,
-                        options,
-                        result: Err(err),
-                    }),
-                );
+                send_or_log(&msg_tx, finished(Err(err)));
                 return;
             }
         };
@@ -517,20 +521,9 @@ pub(super) fn schedule_clone_repo(
             AuthOutcome::Unknown
         } else {
             let success = status.as_ref().is_ok_and(|status| status.success());
-            let outcome = resolve_auth_outcome(
-                prompt_auth.as_ref(),
-                &askpass_script,
-                &stderr_bytes,
-                success,
-            );
-            match &provided {
-                Some(provided) => {
-                    provided.finish(outcome, stdout_str.as_bytes(), &mut stderr_bytes, success)
-                }
-                None => outcome,
-            }
+            credentials.outcome(stdout_str.as_bytes(), &mut stderr_bytes, success)
         };
-        append_host_prompt_to_stderr(&mut stderr_bytes, &askpass_script);
+        append_host_prompt_to_stderr(&mut stderr_bytes, &credentials.askpass);
         let stderr_acc = bytes_to_text_preserving_utf8(&stderr_bytes);
 
         let mut result = match status {
@@ -567,32 +560,23 @@ pub(super) fn schedule_clone_repo(
                     }
                 }
             }
-            Err(e) => Err(Error::from(e).with_context("wait for git clone", Some(&dest))),
+            Err(e) => Err(Error::from(e).with_context("wait for git clone", Some(dest))),
         };
 
         if active_clone.cancel_requested() {
-            result = clean_up_aborted_clone(result, &dest, dest_preexisted);
+            result = clean_up_aborted_clone(result, dest, dest_preexisted);
         }
 
         let ok = result.is_ok();
-        let update_submodules = options.update_submodules;
-        send_or_log(
-            &msg_tx,
-            Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-                url: url.clone(),
-                dest: dest.clone(),
-                options,
-                result,
-            }),
-        );
+        send_or_log(&msg_tx, finished(result));
 
         if ok {
             send_or_log(
                 &msg_tx,
-                if update_submodules {
-                    Msg::OpenRepoThenUpdateSubmodules(dest)
+                if request.options.update_submodules {
+                    Msg::OpenRepoThenUpdateSubmodules(request.dest)
                 } else {
-                    Msg::OpenRepo(dest)
+                    Msg::OpenRepo(request.dest)
                 },
             );
         }
@@ -1047,20 +1031,21 @@ mod tests {
             schedule_clone_repo(
                 &executor,
                 StoreWorkerSender::for_test_msg_sender(sender),
-                url.to_owned(),
-                dest.to_path_buf(),
-                CloneOptions::default(),
+                CloneRequest {
+                    url: url.to_owned(),
+                    dest: dest.to_path_buf(),
+                    options: CloneOptions::default(),
+                },
                 RemoteUrlPolicy::default().with_allowed(RemoteProtocol::Http, true),
                 None,
             );
-            loop {
-                let message = messages
-                    .recv_timeout(Duration::from_secs(60))
-                    .expect("the clone finishes");
-                if let Msg::Internal(InternalMsg::CloneRepoFinished { result, .. }) = message {
-                    return result;
-                }
-            }
+            messages
+                .into_iter()
+                .find_map(|message| match message {
+                    Msg::Internal(InternalMsg::CloneRepoFinished { result, .. }) => Some(result),
+                    _ => None,
+                })
+                .expect("the clone reports how it finished")
         }
 
         #[test]

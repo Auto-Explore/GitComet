@@ -691,6 +691,30 @@ fn capture_message(
     }
 }
 
+fn capture_activation_after_closing(
+    state: &AppState,
+    repos: &RepositoryRuntimes,
+    inputs: &mut InputQueries,
+    repo_ids: &[RepoId],
+    activate_after: Option<RepoId>,
+) {
+    let close_ids = repo_ids
+        .iter()
+        .copied()
+        .filter(|id| state.repos.iter().any(|repo| repo.id == *id))
+        .collect::<rustc_hash::FxHashSet<_>>();
+    if !close_ids.is_empty()
+        && let Some(next) = super::repo_management::active_after_closing(
+            &state.repo_tab_order(),
+            state.active_repo,
+            &close_ids,
+            activate_after,
+        )
+    {
+        inputs.activation(state, repos, next);
+    }
+}
+
 fn capture_queries(
     message: &Msg,
     state: &AppState,
@@ -731,23 +755,7 @@ fn capture_queries(
         Msg::CloseRepos {
             repo_ids,
             activate_after,
-        } => {
-            let close_ids = repo_ids
-                .iter()
-                .copied()
-                .filter(|id| state.repos.iter().any(|repo| repo.id == *id))
-                .collect::<rustc_hash::FxHashSet<_>>();
-            if !close_ids.is_empty()
-                && let Some(next) = super::repo_management::active_after_closing(
-                    &state.repo_tab_order(),
-                    state.active_repo,
-                    &close_ids,
-                    *activate_after,
-                )
-            {
-                inputs.activation(state, repos, next);
-            }
-        }
+        } => capture_activation_after_closing(state, repos, inputs, repo_ids, *activate_after),
         Msg::SelectDiff { repo_id, target }
         | Msg::DiffSession(DiffSessionMsg::Stream(DiffStreamMsg::Viewed {
             repo_id, target, ..

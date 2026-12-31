@@ -7,7 +7,7 @@ use super::{
     util, worktree_removal,
 };
 use crate::model::{
-    AppState, AuthPromptState, AuthRetryOperation, CloneOptions, CommitRequest, RepoId,
+    AppState, AuthPromptState, AuthRetryOperation, CloneRequest, CommitRequest, RepoId,
 };
 use crate::model::{AuthPromptKind, AuthPromptStatus};
 use crate::msg::{Effect, FetchMsg, Msg, RepoCommandKind};
@@ -23,7 +23,6 @@ use gitcomet_core::error::{Error, ErrorKind, GitFailure};
 use gitcomet_core::services::{
     CommandOutput, CommitOperationOutcome, SafePushAfterCommitContext, SafePushAfterCommitDecision,
 };
-use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 
 fn auth_prompt_for_repo_command(
@@ -67,17 +66,13 @@ fn auth_prompt_for_commit(
 }
 
 fn auth_prompt_for_clone(
-    url: &str,
-    dest: &std::path::Path,
-    options: &CloneOptions,
+    request: &CloneRequest,
     error: &gitcomet_core::error::Error,
 ) -> Option<AuthPromptState> {
     auth_prompt_for_error(
         error,
         AuthRetryOperation::Clone {
-            url: url.to_string(),
-            dest: dest.to_path_buf(),
-            options: options.clone(),
+            request: request.clone(),
         },
     )
 }
@@ -215,9 +210,7 @@ fn retry_msg_for_auth_operation(operation: AuthRetryOperation) -> Option<Msg> {
             request,
             shelve,
         }),
-        AuthRetryOperation::Clone { url, dest, options } => {
-            Some(Msg::CloneRepo { url, dest, options })
-        }
+        AuthRetryOperation::Clone { request } => Some(Msg::CloneRepo { request }),
     }
 }
 
@@ -797,7 +790,10 @@ pub(super) fn cancel_auth_prompt(state: &mut AppState) -> Vec<Effect> {
     {
         return super::git_flow::cancel_fetch_auth(repo, command);
     }
-    if let AuthRetryOperation::Clone { dest, .. } = prompt.operation
+    if let AuthRetryOperation::Clone {
+        request: crate::model::CloneRequest { dest, .. },
+        ..
+    } = prompt.operation
         && state.clone.as_ref().is_some_and(|operation| {
             operation.dest.as_ref() == &dest
                 && matches!(
@@ -815,15 +811,14 @@ pub(super) fn cancel_auth_prompt(state: &mut AppState) -> Vec<Effect> {
 
 pub(super) fn clone_repo_finished(
     state: &mut AppState,
-    url: String,
-    dest: PathBuf,
-    options: CloneOptions,
+    request: CloneRequest,
     result: Result<CommandOutput, Error>,
 ) -> Vec<Effect> {
     let requested_auth = result
         .as_ref()
         .err()
-        .and_then(|error| auth_prompt_for_clone(&url, &dest, &options, error));
+        .and_then(|error| auth_prompt_for_clone(&request, error));
+    let CloneRequest { url, dest, .. } = request;
     // An abort that races the clone exiting for credentials ends the clone
     // quietly rather than asking for credentials the user no longer wants,
     // even when another operation's prompt would have refused this one.

@@ -184,11 +184,13 @@ fn clone_repo_effect_abort_removes_partially_created_destination() {
         &mut repos,
         msg_tx.clone(),
         Effect::CloneRepo {
-            url: local_file_url(&src),
-            dest: dest.clone(),
+            request: crate::model::CloneRequest {
+                url: local_file_url(&src),
+                dest: dest.clone(),
+                options: Default::default(),
+            },
             remote_url_policy: Default::default(),
             auth: None,
-            options: Default::default(),
         },
     );
 
@@ -218,7 +220,11 @@ fn clone_repo_effect_abort_removes_partially_created_destination() {
 
         match msg {
             Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-                dest: finished_dest,
+                request:
+                    crate::model::CloneRequest {
+                        dest: finished_dest,
+                        ..
+                    },
                 result,
                 ..
             }) if finished_dest == dest => {

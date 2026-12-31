@@ -1,4 +1,4 @@
-use crate::model::{CloneOptions, ConflictFileLoadMode, RepoId};
+use crate::model::{CloneRequest, ConflictFileLoadMode, RepoId};
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::domain::*;
 use gitcomet_core::remote_url::RemoteUrlPolicy;
@@ -318,9 +318,7 @@ pub enum Effect {
         force: bool,
     },
     CloneRepo {
-        url: String,
-        dest: PathBuf,
-        options: CloneOptions,
+        request: CloneRequest,
         remote_url_policy: RemoteUrlPolicy,
         auth: Option<StagedGitAuth>,
     },

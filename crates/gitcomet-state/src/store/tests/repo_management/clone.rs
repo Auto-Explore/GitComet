@@ -14,9 +14,11 @@ fn clone_repo_sets_running_state_and_emits_effect() {
         &id_alloc,
         &mut state,
         Msg::CloneRepo {
-            url: "file:///tmp/example.git".to_string(),
-            dest: PathBuf::from("/tmp/example"),
-            options: Default::default(),
+            request: crate::model::CloneRequest {
+                url: "file:///tmp/example.git".to_string(),
+                dest: PathBuf::from("/tmp/example"),
+                options: Default::default(),
+            },
         },
     );
 
@@ -44,15 +46,17 @@ fn a_clones_options_go_to_its_effect() {
         &id_alloc,
         &mut state,
         Msg::CloneRepo {
-            url: "file:///tmp/example.git".to_string(),
-            dest: PathBuf::from("/tmp/example"),
-            options: options.clone(),
+            request: crate::model::CloneRequest {
+                url: "file:///tmp/example.git".to_string(),
+                dest: PathBuf::from("/tmp/example"),
+                options: options.clone(),
+            },
         },
     );
 
     assert!(matches!(
         effects.as_slice(),
-        [Effect::CloneRepo { options: carried, .. }] if *carried == options
+        [Effect::CloneRepo { request: crate::model::CloneRequest { options: carried, .. }, .. }] if *carried == options
     ));
 }
 
@@ -328,9 +332,11 @@ fn configured_remote_url_policy_is_carried_to_clone_effects() {
         &id_alloc,
         &mut state,
         Msg::CloneRepo {
-            url: "http://git.internal/example.git".to_string(),
-            dest: PathBuf::from("/tmp/example"),
-            options: Default::default(),
+            request: crate::model::CloneRequest {
+                url: "http://git.internal/example.git".to_string(),
+                dest: PathBuf::from("/tmp/example"),
+                options: Default::default(),
+            },
         },
     );
 
@@ -356,9 +362,11 @@ fn clone_repo_progress_trims_tail_and_skips_blank_lines() {
         &id_alloc,
         &mut state,
         Msg::CloneRepo {
-            url: "file:///tmp/example.git".to_string(),
-            dest: dest.clone(),
-            options: Default::default(),
+            request: crate::model::CloneRequest {
+                url: "file:///tmp/example.git".to_string(),
+                dest: dest.clone(),
+                options: Default::default(),
+            },
         },
     );
 
@@ -404,9 +412,11 @@ fn clone_repo_progress_tracks_loading_and_remote_object_phases() {
         &id_alloc,
         &mut state,
         Msg::CloneRepo {
-            url: "file:///tmp/example.git".to_string(),
-            dest: dest.clone(),
-            options: Default::default(),
+            request: crate::model::CloneRequest {
+                url: "file:///tmp/example.git".to_string(),
+                dest: dest.clone(),
+                options: Default::default(),
+            },
         },
     );
 
@@ -452,9 +462,11 @@ fn clone_repo_progress_ignores_mismatched_or_non_running_operation() {
         &id_alloc,
         &mut state,
         Msg::CloneRepo {
-            url: "file:///tmp/example.git".to_string(),
-            dest: dest.clone(),
-            options: Default::default(),
+            request: crate::model::CloneRequest {
+                url: "file:///tmp/example.git".to_string(),
+                dest: dest.clone(),
+                options: Default::default(),
+            },
         },
     );
 
@@ -516,9 +528,11 @@ fn abort_clone_repo_marks_operation_cancelling_and_emits_effect() {
         &id_alloc,
         &mut state,
         Msg::CloneRepo {
-            url: "file:///tmp/example.git".to_string(),
-            dest: dest.clone(),
-            options: Default::default(),
+            request: crate::model::CloneRequest {
+                url: "file:///tmp/example.git".to_string(),
+                dest: dest.clone(),
+                options: Default::default(),
+            },
         },
     );
 
@@ -549,9 +563,11 @@ fn clone_repo_finished_updates_existing_operation_for_success_and_error() {
         &id_alloc,
         &mut state,
         Msg::CloneRepo {
-            url: "file:///tmp/example.git".to_string(),
-            dest: dest.clone(),
-            options: Default::default(),
+            request: crate::model::CloneRequest {
+                url: "file:///tmp/example.git".to_string(),
+                dest: dest.clone(),
+                options: Default::default(),
+            },
         },
     );
 
@@ -560,10 +576,12 @@ fn clone_repo_finished_updates_existing_operation_for_success_and_error() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-            url: "file:///tmp/success.git".to_string(),
-            dest: dest.clone(),
+            request: crate::model::CloneRequest {
+                url: "file:///tmp/success.git".to_string(),
+                dest: dest.clone(),
+                options: Default::default(),
+            },
             result: Ok(CommandOutput::empty_success("git clone")),
-            options: Default::default(),
         }),
     );
     {
@@ -579,10 +597,12 @@ fn clone_repo_finished_updates_existing_operation_for_success_and_error() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-            url: "file:///tmp/failure.git".to_string(),
-            dest: PathBuf::from("/tmp/example"),
+            request: crate::model::CloneRequest {
+                url: "file:///tmp/failure.git".to_string(),
+                dest: PathBuf::from("/tmp/example"),
+                options: Default::default(),
+            },
             result: Err(Error::new(ErrorKind::Backend("boom".to_string()))),
-            options: Default::default(),
         }),
     );
     let op = state.clone.as_ref().expect("clone op set");
@@ -609,9 +629,11 @@ fn clone_repo_finished_maps_cancelling_error_to_cancelled() {
         &id_alloc,
         &mut state,
         Msg::CloneRepo {
-            url: "file:///tmp/example.git".to_string(),
-            dest: dest.clone(),
-            options: Default::default(),
+            request: crate::model::CloneRequest {
+                url: "file:///tmp/example.git".to_string(),
+                dest: dest.clone(),
+                options: Default::default(),
+            },
         },
     );
     reduce(
@@ -626,10 +648,12 @@ fn clone_repo_finished_maps_cancelling_error_to_cancelled() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-            url: "file:///tmp/example.git".to_string(),
-            dest,
+            request: crate::model::CloneRequest {
+                url: "file:///tmp/example.git".to_string(),
+                dest,
+                options: Default::default(),
+            },
             result: Err(Error::new(ErrorKind::Cancelled)),
-            options: Default::default(),
         }),
     );
 
@@ -650,9 +674,11 @@ fn clone_repo_finished_preserves_cleanup_failure_when_cancelling() {
         &id_alloc,
         &mut state,
         Msg::CloneRepo {
-            url: "file:///tmp/example.git".to_string(),
-            dest: dest.clone(),
-            options: Default::default(),
+            request: crate::model::CloneRequest {
+                url: "file:///tmp/example.git".to_string(),
+                dest: dest.clone(),
+                options: Default::default(),
+            },
         },
     );
     reduce(
@@ -666,14 +692,10 @@ fn clone_repo_finished_preserves_cleanup_failure_when_cancelling() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-            url: "file:///tmp/example.git".to_string(),
-            dest,
-            result: Err(Error::new(ErrorKind::Backend(
+        Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished { request: crate::model::CloneRequest { url: "file:///tmp/example.git".to_string(), dest, options: Default::default() }, result: Err(Error::new(ErrorKind::Backend(
                 "clone aborted, but failed to remove partially created destination `/tmp/example`: permission denied"
                     .to_string(),
-            ))), options: Default::default(),
-        }),
+            ))) }),
     );
 
     let op = state.clone.as_ref().expect("clone op set");
@@ -698,9 +720,11 @@ fn clone_repo_finished_replaces_state_when_destination_differs() {
         &id_alloc,
         &mut state,
         Msg::CloneRepo {
-            url: "file:///tmp/original.git".to_string(),
-            dest: PathBuf::from("/tmp/original"),
-            options: Default::default(),
+            request: crate::model::CloneRequest {
+                url: "file:///tmp/original.git".to_string(),
+                dest: PathBuf::from("/tmp/original"),
+                options: Default::default(),
+            },
         },
     );
 
@@ -709,10 +733,12 @@ fn clone_repo_finished_replaces_state_when_destination_differs() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-            url: "file:///tmp/replacement.git".to_string(),
-            dest: PathBuf::from("/tmp/replacement"),
+            request: crate::model::CloneRequest {
+                url: "file:///tmp/replacement.git".to_string(),
+                dest: PathBuf::from("/tmp/replacement"),
+                options: Default::default(),
+            },
             result: Ok(CommandOutput::empty_success("git clone")),
-            options: Default::default(),
         }),
     );
 

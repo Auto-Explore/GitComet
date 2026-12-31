@@ -144,9 +144,11 @@ impl Driver {
                     }
                     destination = Some(dest.to_path_buf());
                     Msg::CloneRepo {
-                        url: url.into(),
-                        dest: dest.to_path_buf(),
-                        options: Default::default(),
+                        request: gitcomet_state::model::CloneRequest {
+                            url: url.into(),
+                            dest: dest.to_path_buf(),
+                            options: Default::default(),
+                        },
                     }
                 }
                 _ => return Err(format!("unknown scenario operation: {name}")),

@@ -720,11 +720,13 @@ fn clone_repo_effect_clones_local_repo_and_emits_finished_and_open_repo() {
         &mut repos,
         msg_tx,
         Effect::CloneRepo {
-            url: src.display().to_string(),
-            dest: dest.clone(),
+            request: crate::model::CloneRequest {
+                url: src.display().to_string(),
+                dest: dest.clone(),
+                options: Default::default(),
+            },
             remote_url_policy: Default::default(),
             auth: None,
-            options: Default::default(),
         },
     );
 
@@ -740,7 +742,11 @@ fn clone_repo_effect_clones_local_repo_and_emits_finished_and_open_repo() {
 
         match msg {
             Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
-                dest: finished_dest,
+                request:
+                    crate::model::CloneRequest {
+                        dest: finished_dest,
+                        ..
+                    },
                 result,
                 ..
             }) if finished_dest == dest => {
@@ -809,20 +815,25 @@ fn a_clone_with_options_is_the_clone_git_makes_of_them() {
         &mut repos,
         msg_tx,
         Effect::CloneRepo {
-            url: src.display().to_string(),
-            dest: dest.clone(),
-            options: options.clone(),
+            request: crate::model::CloneRequest {
+                url: src.display().to_string(),
+                dest: dest.clone(),
+                options: options.clone(),
+            },
             remote_url_policy: Default::default(),
             auth: None,
         },
     );
     loop {
-        let message = msg_rx
-            .recv_timeout(Duration::from_secs(15))
-            .expect("the clone finishes");
+        let message =
+            recv_effect_message(&msg_rx, Duration::from_secs(15)).expect("the clone finishes");
         if let Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
+            request:
+                crate::model::CloneRequest {
+                    options: finished_with,
+                    ..
+                },
             result,
-            options: finished_with,
             ..
         }) = message
         {
@@ -832,9 +843,8 @@ fn a_clone_with_options_is_the_clone_git_makes_of_them() {
         }
     }
     let opened = loop {
-        let message = msg_rx
-            .recv_timeout(Duration::from_secs(15))
-            .expect("the clone is opened");
+        let message =
+            recv_effect_message(&msg_rx, Duration::from_secs(15)).expect("the clone is opened");
         if matches!(
             message,
             Msg::OpenRepo(_) | Msg::OpenRepoThenUpdateSubmodules(_)

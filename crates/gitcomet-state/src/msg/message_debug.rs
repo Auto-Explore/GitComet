@@ -114,16 +114,9 @@ impl std::fmt::Debug for InternalMsg {
                 .field("dest", dest)
                 .field("line", line)
                 .finish(),
-            InternalMsg::CloneRepoFinished {
-                url,
-                dest,
-                options,
-                result,
-            } => f
+            InternalMsg::CloneRepoFinished { request, result } => f
                 .debug_struct("CloneRepoFinished")
-                .field("url", url)
-                .field("dest", dest)
-                .field("options", options)
+                .field("request", request)
                 .field("ok", &result.is_ok())
                 .finish(),
             InternalMsg::RepoLoadFinished {

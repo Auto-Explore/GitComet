@@ -1,4 +1,4 @@
-use crate::model::CloneOptions;
+use crate::model::CloneRequest;
 use crate::model::GitLogTagFetchMode;
 use crate::model::{
     BranchExistsPromptState, CommitRequest, ConflictFileLoadMode, DefaultTagType,
@@ -974,9 +974,7 @@ pub enum Msg {
         force: bool,
     },
     CloneRepo {
-        url: String,
-        dest: PathBuf,
-        options: CloneOptions,
+        request: CloneRequest,
     },
     AbortCloneRepo {
         dest: PathBuf,
@@ -1606,9 +1604,7 @@ pub enum InternalMsg {
         line: String,
     },
     CloneRepoFinished {
-        url: String,
-        dest: PathBuf,
-        options: CloneOptions,
+        request: CloneRequest,
         result: Result<CommandOutput, Error>,
     },
     RepoLoadFinished {

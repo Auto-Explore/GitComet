@@ -1155,21 +1155,15 @@ impl GitCometView {
             input
         });
 
-        let home = cx.new(|cx| {
-            let mut home = HomeView::new(
-                window.window_handle(),
-                weak_view.clone(),
-                tooltip_host.downgrade(),
-                extension_window
-                    .as_ref()
-                    .map(super::extension_host::ExtensionWindow::host),
-                ui_session.pinned_repos.clone(),
-                ui_session.recent_repos.clone(),
-                cx,
-            );
-            home.set_workspace_id(workspace_id);
-            home
-        });
+        let home = Self::new_home(
+            window,
+            &tooltip_host,
+            extension_window.as_ref(),
+            ui_session.pinned_repos.clone(),
+            ui_session.recent_repos.clone(),
+            workspace_id,
+            cx,
+        );
         let home_subscription = cx.subscribe(&home, Self::handle_home_event);
 
         let open_repo_input_subscription = cx.observe(&open_repo_input, |this, input, cx| {

@@ -825,13 +825,15 @@ fn a_store_reports_its_sign_in_dialog_to_automatic_fetching() {
     };
     assert!(!signing_in(&store));
     store.dispatch(Msg::Internal(InternalMsg::CloneRepoFinished {
-        url: "https://example.com/private/repo.git".into(),
-        dest: temp.path().join("clone"),
+        request: crate::model::CloneRequest {
+            url: "https://example.com/private/repo.git".into(),
+            dest: temp.path().join("clone"),
+            options: Default::default(),
+        },
         result: Err(Error::new(ErrorKind::Backend(
             "fatal: could not read Username for 'https://example.com': terminal prompts disabled"
                 .into(),
         ))),
-        options: Default::default(),
     }));
     assert!(signing_in(&store), "the dialog holds automatic fetching");
     store.dispatch(Msg::CancelAuthPrompt);

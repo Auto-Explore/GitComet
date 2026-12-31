@@ -1510,6 +1510,52 @@ impl Render for HomeView {
 }
 
 impl GitCometView {
+    /// The window's Home view over what the session remembers.
+    pub(super) fn new_home(
+        window: &Window,
+        tooltip_host: &Entity<TooltipHost>,
+        extension_window: Option<&super::extension_host::ExtensionWindow>,
+        pinned_repos: Vec<PathBuf>,
+        recent_repos: Vec<PathBuf>,
+        workspace_id: Option<WorkspaceId>,
+        cx: &mut gpui::Context<Self>,
+    ) -> Entity<HomeView> {
+        let window_handle = window.window_handle();
+        let root_view = cx.weak_entity();
+        cx.new(|cx| {
+            let mut home = HomeView::new(
+                window_handle,
+                root_view,
+                tooltip_host.downgrade(),
+                extension_window.map(super::extension_host::ExtensionWindow::host),
+                pinned_repos,
+                recent_repos,
+                cx,
+            );
+            home.set_workspace_id(workspace_id);
+            home
+        })
+    }
+
+    fn home_title(&self) -> gpui::Stateful<gpui::Div> {
+        let theme = self.theme;
+        let scaled_px = crate::ui_scale::scaler(self.ui_scale_percent);
+        div()
+            .id("home_title")
+            .debug_selector(|| "home_title".to_string())
+            .flex()
+            .items_center()
+            .gap(scaled_px(10.0))
+            .child(Self::interstitial_logo(theme, scaled_px(28.0)))
+            .child(
+                div()
+                    .text_size(theme.ui_text(22.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.colors.interstitial.text)
+                    .child(crate::view::product_name()),
+            )
+    }
+
     pub(super) fn handle_home_event(
         &mut self,
         _: Entity<HomeView>,
@@ -1689,22 +1735,7 @@ impl GitCometView {
                             .flex()
                             .flex_col()
                             .gap(scaled_px(12.0))
-                            .child(
-                                div()
-                                    .id("home_title")
-                                    .debug_selector(|| "home_title".to_string())
-                                    .flex()
-                                    .items_center()
-                                    .gap(scaled_px(10.0))
-                                    .child(Self::interstitial_logo(theme, scaled_px(28.0)))
-                                    .child(
-                                        div()
-                                            .text_size(theme.ui_text(22.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(colors.text)
-                                            .child(crate::view::product_name()),
-                                    ),
-                            )
+                            .child(self.home_title())
                             .when_some(
                                 gitcomet_core::identity::current().branding().tagline,
                                 |home, tagline| {

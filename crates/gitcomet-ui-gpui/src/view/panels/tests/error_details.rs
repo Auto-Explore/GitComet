@@ -274,9 +274,11 @@ fn unrelated_error_toasts_remain_visible_during_authentication(cx: &mut gpui::Te
         kind: AuthPromptKind::UsernamePassword,
         output: Some("authentication failed".into()),
         operation: AuthRetryOperation::Clone {
-            url: "https://example.test/repo.git".into(),
-            dest: "/tmp/review-auth".into(),
-            options: Default::default(),
+            request: gitcomet_state::model::CloneRequest {
+                url: "https://example.test/repo.git".into(),
+                dest: "/tmp/review-auth".into(),
+                options: Default::default(),
+            },
         },
     });
     super::shortcuts::apply_state(cx, &view, Arc::new(state));

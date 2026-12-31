@@ -103,6 +103,51 @@ impl OptionsForm {
     }
 }
 
+/// Enter in any of the dialog's inputs submits it.
+pub(super) fn enter_subscriptions(
+    address: [&Entity<components::TextInput>; 2],
+    options: &OptionsForm,
+    window: &mut Window,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> Vec<gpui::Subscription> {
+    address
+        .into_iter()
+        .chain(options.inputs())
+        .map(|input| {
+            PopoverHost::prompt_enter_subscription(
+                input,
+                window,
+                cx,
+                |this| matches!(this.popover, Some(PopoverKind::CloneRepo)),
+                |this, _window, cx| this.submit_clone_repo(cx),
+            )
+        })
+        .collect()
+}
+
+/// The dialog as it opens: the address and the folder it last held, the
+/// options closed and empty, focus in the address.
+pub(super) fn opened(
+    this: &mut PopoverHost,
+    window: &mut Window,
+    cx: &mut gpui::Context<PopoverHost>,
+) {
+    for input in [
+        &this.clone_repo_url_input,
+        &this.clone_repo_parent_dir_input,
+    ] {
+        input.update(cx, |input, cx| {
+            let text = input.text().to_string();
+            input.clear_transient_key_presses();
+            input.set_text(text, cx);
+            cx.notify();
+        });
+    }
+    this.clone_repo_options.reset(cx);
+    let focus = this.clone_repo_url_input.read(cx).focus_handle();
+    window.focus(&focus, cx);
+}
+
 /// What a folded options section still does to the clone, one part an
 /// option, so options set and then folded away stay in sight.
 fn summary(options: &CloneOptions) -> Vec<String> {
@@ -207,94 +252,178 @@ fn folded_summary(theme: AppTheme, parts: Vec<String>, beside_a_dot: Pixels) -> 
         .into_any_element()
 }
 
-pub(super) fn panel(
-    this: &mut PopoverHost,
-    window: &Window,
-    cx: &mut gpui::Context<PopoverHost>,
-) -> gpui::Div {
-    let theme = AppTheme::current(cx);
-    let disabled_reason = this.clone_repo_disabled_reason(cx);
-    let scaled_px = super::popover_scaled_px_fn(cx);
-    let options = this.clone_repo_options.read(cx);
-    let expanded = this.clone_repo_options.expanded;
-    let focus_of = |input: &Entity<components::TextInput>| input.read(cx).focus_handle();
-    let url_focus = focus_of(&this.clone_repo_url_input);
-    let parent_focus = focus_of(&this.clone_repo_parent_dir_input);
-    let [branch_focus, depth_focus, remote_name_focus] =
-        this.clone_repo_options.inputs().map(focus_of);
+/// One row of the dialog's body with the focus handles inside it, so the
+/// body can scroll to the row focus moves into.
+type Row = (Vec<FocusHandle>, AnyElement);
 
-    let mut fields: Vec<(Vec<FocusHandle>, AnyElement)> = vec![
+fn destination_row(
+    this: &PopoverHost,
+    theme: AppTheme,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> Row {
+    let browse = components::Button::new("clone_repo_browse", "Browse")
+        .focus_handle(this.clone_repo_browse_focus_handle.clone())
+        .style(components::ButtonStyle::Outlined)
+        .on_click(theme, cx, |this, _e, window, cx| {
+            cx.stop_propagation();
+            let view = cx.weak_entity();
+            let directory = crate::view::path_prompt::existing_folder(
+                this.clone_repo_parent_dir_input.read(cx).text(),
+                None,
+            );
+            let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Clone into folder".into()),
+                directory,
+            });
+
+            window
+                .spawn(cx, async move |cx| {
+                    let Ok(Ok(Some(paths))) = rx.await else {
+                        return;
+                    };
+                    let Some(path) = paths.into_iter().next() else {
+                        return;
+                    };
+                    let _ = view.update(cx, |this, cx| {
+                        this.clone_repo_parent_dir_input.update(cx, |input, cx| {
+                            input.set_text(path.display().to_string(), cx);
+                        });
+                        cx.notify();
+                    });
+                })
+                .detach();
+        });
+    (
+        vec![
+            this.clone_repo_parent_dir_input.read(cx).focus_handle(),
+            this.clone_repo_browse_focus_handle.clone(),
+        ],
+        field(
+            "clone_repo_parent_field",
+            input_label(theme, "Destination parent folder"),
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(this.clone_repo_parent_dir_input.clone()),
+                )
+                .child(browse),
+        ),
+    )
+}
+
+fn option_checkbox(
+    id: &'static str,
+    label: &'static str,
+    checked: bool,
+    focus: &FocusHandle,
+    theme: AppTheme,
+    cx: &mut gpui::Context<PopoverHost>,
+    option: fn(&mut OptionsForm) -> &mut bool,
+) -> Row {
+    (
+        vec![focus.clone()],
+        super::checkbox_row(id, id, label, checked, focus, theme, cx)
+            .on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(move |this, _e: &ClickEvent, _w, cx| {
+                    let option = option(&mut this.clone_repo_options);
+                    *option = !*option;
+                    cx.notify();
+                }),
+            )
+            .into_any_element(),
+    )
+}
+
+fn option_rows(
+    form: &OptionsForm,
+    depth_is_wrong: bool,
+    theme: AppTheme,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> [Row; 6] {
+    let [branch_focus, depth_focus, remote_name_focus] =
+        form.inputs().map(|input| input.read(cx).focus_handle());
+    [
         (
-            vec![url_focus],
+            vec![branch_focus],
+            field(
+                "clone_repo_branch_field",
+                input_label(theme, "Branch (optional)"),
+                form.branch_input.clone(),
+            ),
+        ),
+        option_checkbox(
+            "clone_repo_single_branch",
+            "Fetch only this branch",
+            form.single_branch,
+            &form.single_branch_focus,
+            theme,
+            cx,
+            |form| &mut form.single_branch,
+        ),
+        (
+            vec![depth_focus],
+            field(
+                "clone_repo_depth_field",
+                depth_label(theme, depth_is_wrong),
+                form.depth_input.clone(),
+            ),
+        ),
+        option_checkbox(
+            "clone_repo_no_tags",
+            "Skip tags",
+            form.no_tags,
+            &form.no_tags_focus,
+            theme,
+            cx,
+            |form| &mut form.no_tags,
+        ),
+        (
+            vec![remote_name_focus],
+            field(
+                "clone_repo_remote_name_field",
+                input_label(theme, "Remote name (optional)"),
+                form.remote_name_input.clone(),
+            ),
+        ),
+        option_checkbox(
+            "clone_repo_update_submodules",
+            "Update submodules once cloned",
+            form.update_submodules,
+            &form.update_submodules_focus,
+            theme,
+            cx,
+            |form| &mut form.update_submodules,
+        ),
+    ]
+}
+
+fn rows(this: &PopoverHost, theme: AppTheme, cx: &mut gpui::Context<PopoverHost>) -> Vec<Row> {
+    let scaled_px = super::popover_scaled_px_fn(cx);
+    let form = &this.clone_repo_options;
+    let options = form.read(cx);
+    let mut rows = vec![
+        (
+            vec![this.clone_repo_url_input.read(cx).focus_handle()],
             field(
                 "clone_repo_url_field",
                 input_label(theme, "Repository URL / Path"),
                 this.clone_repo_url_input.clone(),
             ),
         ),
+        destination_row(this, theme, cx),
         (
-            vec![parent_focus, this.clone_repo_browse_focus_handle.clone()],
-            field(
-                "clone_repo_parent_field",
-                input_label(theme, "Destination parent folder"),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(this.clone_repo_parent_dir_input.clone()),
-                    )
-                    .child(
-                        components::Button::new("clone_repo_browse", "Browse")
-                            .focus_handle(this.clone_repo_browse_focus_handle.clone())
-                            .style(components::ButtonStyle::Outlined)
-                            .on_click(theme, cx, |this, _e, window, cx| {
-                                cx.stop_propagation();
-                                let view = cx.weak_entity();
-                                let directory = crate::view::path_prompt::existing_folder(
-                                    this.clone_repo_parent_dir_input.read(cx).text(),
-                                    None,
-                                );
-                                let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-                                    files: false,
-                                    directories: true,
-                                    multiple: false,
-                                    prompt: Some("Clone into folder".into()),
-                                    directory,
-                                });
-
-                                window
-                                    .spawn(cx, async move |cx| {
-                                        let result = rx.await;
-                                        let paths = match result {
-                                            Ok(Ok(Some(paths))) => paths,
-                                            Ok(Ok(None)) => return,
-                                            Ok(Err(_)) | Err(_) => return,
-                                        };
-                                        let Some(path) = paths.into_iter().next() else {
-                                            return;
-                                        };
-                                        let _ = view.update(cx, |this, cx| {
-                                            this.clone_repo_parent_dir_input.update(
-                                                cx,
-                                                |input, cx| {
-                                                    input.set_text(path.display().to_string(), cx);
-                                                },
-                                            );
-                                            cx.notify();
-                                        });
-                                    })
-                                    .detach();
-                            }),
-                    ),
-            ),
-        ),
-        (
-            vec![this.clone_repo_options.toggle_focus.clone()],
-            options_toggle(theme, expanded, &this.clone_repo_options.toggle_focus, cx)
+            vec![form.toggle_focus.clone()],
+            options_toggle(theme, form.expanded, &form.toggle_focus, cx)
                 .on_activate(
                     false,
                     controls::ControlActivation::Action,
@@ -306,114 +435,29 @@ pub(super) fn panel(
                 .into_any_element(),
         ),
     ];
-    if let Some(parts) = options
+    if form.expanded {
+        rows.extend(option_rows(form, options.is_err(), theme, cx));
+    } else if let Some(parts) = options
         .as_ref()
         .ok()
-        .filter(|_| !expanded)
         .map(summary)
         .filter(|parts| !parts.is_empty())
     {
-        fields.push((Vec::new(), folded_summary(theme, parts, scaled_px(4.0))));
+        rows.push((Vec::new(), folded_summary(theme, parts, scaled_px(4.0))));
     }
-    if expanded {
-        let form = &this.clone_repo_options;
-        fields.extend([
-            (
-                vec![branch_focus],
-                field(
-                    "clone_repo_branch_field",
-                    input_label(theme, "Branch (optional)"),
-                    form.branch_input.clone(),
-                ),
-            ),
-            (
-                vec![form.single_branch_focus.clone()],
-                super::checkbox_row(
-                    "clone_repo_single_branch",
-                    "clone_repo_single_branch",
-                    "Fetch only this branch",
-                    form.single_branch,
-                    &form.single_branch_focus,
-                    theme,
-                    cx,
-                )
-                .on_activate(
-                    false,
-                    controls::ControlActivation::Action,
-                    cx.listener(|this, _e: &ClickEvent, _w, cx| {
-                        this.clone_repo_options.single_branch =
-                            !this.clone_repo_options.single_branch;
-                        cx.notify();
-                    }),
-                )
-                .into_any_element(),
-            ),
-            (
-                vec![depth_focus],
-                field(
-                    "clone_repo_depth_field",
-                    depth_label(theme, options.is_err()),
-                    form.depth_input.clone(),
-                ),
-            ),
-            (
-                vec![form.no_tags_focus.clone()],
-                super::checkbox_row(
-                    "clone_repo_no_tags",
-                    "clone_repo_no_tags",
-                    "Skip tags",
-                    form.no_tags,
-                    &form.no_tags_focus,
-                    theme,
-                    cx,
-                )
-                .on_activate(
-                    false,
-                    controls::ControlActivation::Action,
-                    cx.listener(|this, _e: &ClickEvent, _w, cx| {
-                        this.clone_repo_options.no_tags = !this.clone_repo_options.no_tags;
-                        cx.notify();
-                    }),
-                )
-                .into_any_element(),
-            ),
-            (
-                vec![remote_name_focus],
-                field(
-                    "clone_repo_remote_name_field",
-                    input_label(theme, "Remote name (optional)"),
-                    form.remote_name_input.clone(),
-                ),
-            ),
-            (
-                vec![form.update_submodules_focus.clone()],
-                super::checkbox_row(
-                    "clone_repo_update_submodules",
-                    "clone_repo_update_submodules",
-                    "Update submodules once cloned",
-                    form.update_submodules,
-                    &form.update_submodules_focus,
-                    theme,
-                    cx,
-                )
-                .on_activate(
-                    false,
-                    controls::ControlActivation::Action,
-                    cx.listener(|this, _e: &ClickEvent, _w, cx| {
-                        this.clone_repo_options.update_submodules =
-                            !this.clone_repo_options.update_submodules;
-                        cx.notify();
-                    }),
-                )
-                .into_any_element(),
-            ),
-        ]);
-    }
+    rows
+}
 
-    let focused = fields
+/// The rows in a body that scrolls to the one focus moved into.
+fn scrolling_body(
+    form: &mut OptionsForm,
+    rows: Vec<Row>,
+    theme: AppTheme,
+    window: &Window,
+) -> gpui::Div {
+    let focused = rows
         .iter()
         .position(|(handles, _)| handles.iter().any(|handle| handle.is_focused(window)));
-    let form = &mut this.clone_repo_options;
     if focused != form.revealed {
         if let Some(ix) = focused {
             form.scroll.scroll_to_item(ix);
@@ -436,7 +480,24 @@ pub(super) fn panel(
             .overflow_y_scroll()
             .track_scroll(&scroll),
     )
-    .children(fields.into_iter().map(|(_, element)| element));
+    .children(rows.into_iter().map(|(_, element)| element));
+    div()
+        .relative()
+        .flex()
+        .min_h(px(0.0))
+        .child(body)
+        .child(components::Scrollbar::new("clone_repo_scrollbar", scroll).render(theme))
+}
+
+pub(super) fn panel(
+    this: &mut PopoverHost,
+    window: &Window,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> gpui::Div {
+    let theme = AppTheme::current(cx);
+    let disabled_reason = this.clone_repo_disabled_reason(cx);
+    let scaled_px = super::popover_scaled_px_fn(cx);
+    let rows = rows(this, theme, cx);
 
     div()
         .flex()
@@ -444,14 +505,12 @@ pub(super) fn panel(
         .w(scaled_px(420.0))
         .child(popover_title(theme, "Clone repository"))
         .child(super::popover_rule(theme))
-        .child(
-            div()
-                .relative()
-                .flex()
-                .min_h(px(0.0))
-                .child(body)
-                .child(components::Scrollbar::new("clone_repo_scrollbar", scroll).render(theme)),
-        )
+        .child(scrolling_body(
+            &mut this.clone_repo_options,
+            rows,
+            theme,
+            window,
+        ))
         .child(super::popover_rule(theme))
         .child(
             super::prompt_footer_row()
