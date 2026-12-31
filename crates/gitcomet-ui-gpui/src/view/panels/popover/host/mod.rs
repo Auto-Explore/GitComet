@@ -386,6 +386,7 @@ impl PopoverHost {
 
         let clone_repo_parent_dir_input =
             components::TextInput::single_line("/path/to/parent/folder", cx);
+        let clone_repo_options = clone_repo::OptionsForm::new(cx);
 
         let create_tag_input = components::TextInput::single_line("v1.0.0", cx);
 
@@ -507,7 +508,10 @@ impl PopoverHost {
                     }
                 }),
             ];
-        for input in [&clone_repo_url_input, &clone_repo_parent_dir_input] {
+        for input in [&clone_repo_url_input, &clone_repo_parent_dir_input]
+            .into_iter()
+            .chain(clone_repo_options.inputs())
+        {
             prompt_input_subscriptions.push(Self::prompt_enter_subscription(
                 input,
                 window,
@@ -840,6 +844,7 @@ impl PopoverHost {
             picker_prompt_scroll: ScrollHandle::new(),
             clone_repo_url_input,
             clone_repo_parent_dir_input,
+            clone_repo_options,
             create_tag_input,
             create_tag_message_input,
             create_tag_message_scroll,
@@ -2184,6 +2189,7 @@ impl PopoverHost {
                         input.set_text(parent_text, cx);
                         cx.notify();
                     });
+                    self.clone_repo_options.reset(cx);
                     let focus = self
                         .clone_repo_url_input
                         .read_with(cx, |i, _| i.focus_handle());

@@ -126,12 +126,16 @@ impl PopoverHost {
         {
             return Some("Enter a repository URL or path.");
         }
-        self.clone_repo_parent_dir_input
+        if self
+            .clone_repo_parent_dir_input
             .read(cx)
             .text()
             .trim()
             .is_empty()
-            .then_some("Choose a destination parent folder.")
+        {
+            return Some("Choose a destination parent folder.");
+        }
+        self.clone_repo_options.read(cx).err()
     }
 
     pub(in crate::view::panels::popover) fn can_submit_submodule_change_pointer(
@@ -201,14 +205,13 @@ impl PopoverHost {
         if url.is_empty() || parent.is_empty() {
             return;
         }
+        let Ok(options) = self.clone_repo_options.read(cx) else {
+            return;
+        };
 
         let repo_name = clone_repo_name_from_url(&url);
         let dest = std::path::PathBuf::from(parent).join(repo_name);
-        self.store.dispatch(Msg::CloneRepo {
-            url,
-            dest,
-            options: Default::default(),
-        });
+        self.store.dispatch(Msg::CloneRepo { url, dest, options });
         self.close_popover(cx);
     }
 

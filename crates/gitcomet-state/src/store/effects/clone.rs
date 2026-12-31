@@ -142,6 +142,10 @@ fn clone_option_arguments(options: &CloneOptions) -> Vec<String> {
     }
     if let Some(depth) = options.depth {
         arguments.push(format!("--depth={depth}"));
+        // A depth alone makes Git fetch one branch, which was not asked for.
+        if !options.single_branch {
+            arguments.push("--no-single-branch".to_owned());
+        }
     }
     if options.no_tags {
         arguments.push("--no-tags".to_owned());
@@ -709,6 +713,24 @@ mod tests {
         assert_eq!(
             clone_command_label("https://example.com/org/repo.git", dest, &options),
             "git clone --progress --branch=release --single-branch --depth=5 --no-tags --origin=upstream https://example.com/org/repo.git /tmp/gitcomet-clone-dest"
+        );
+    }
+
+    #[test]
+    fn a_depth_fetches_one_branch_only_where_that_was_asked_for() {
+        let arguments = |single_branch| {
+            clone_option_arguments(&CloneOptions {
+                single_branch,
+                depth: std::num::NonZeroU32::new(2),
+                ..CloneOptions::default()
+            })
+        };
+        assert_eq!(arguments(false), ["--depth=2", "--no-single-branch"]);
+        assert_eq!(arguments(true), ["--single-branch", "--depth=2"]);
+        assert_eq!(
+            clone_option_arguments(&CloneOptions::default()),
+            [] as [String; 0],
+            "a clone with no depth says nothing of its branches"
         );
     }
 

@@ -190,7 +190,11 @@ impl PopoverHost {
             PopoverKind::StashDropConfirm { repo_id, stash } => {
                 stash_drop_confirm::panel(self, repo_id, stash, cx)
             }
-            PopoverKind::CloneRepo => clone_repo::panel(self, cx),
+            PopoverKind::CloneRepo => {
+                let top = if is_centered { top_offset } else { px(0.0) };
+                clone_repo::panel(self, window, cx)
+                    .max_h((surface.size.height - top - scaled_px(28.0)).max(px(0.0)))
+            }
             PopoverKind::ResetPrompt {
                 repo_id,
                 target,
