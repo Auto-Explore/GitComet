@@ -80,9 +80,10 @@ Repeat the same packaging and notarization flow on Intel macOS for `--arch x86_6
 The packaging and notarization scripts already run the important checks for you:
 
 - [`scripts/package-macos.sh`](../scripts/package-macos.sh) signs with Hardened Runtime and runs `codesign --verify` on the app and standalone binary.
-- [`scripts/notarize-macos.sh`](../scripts/notarize-macos.sh) submits the DMG with `notarytool` and stops unless Apple's verdict is `Accepted`, printing the submission's log when Apple returns another verdict, such as `Invalid`. It then staples the `.app` and `.dmg`, validates stapling, then runs `codesign --verify` and `spctl --assess`. `stapler staple` downloads the ticket from Apple's servers and can lose that connection, so every `stapler` call is retried up to five times, waiting 10, 20, 40 and 80 seconds between attempts.
+- [`scripts/notarize-macos.sh`](../scripts/notarize-macos.sh) submits the DMG and stops unless Apple returns `Accepted`. When Apple returns another verdict with a submission ID, the script prints the submission log. For a timeout it queries the current status instead.
+- Once Apple accepts the DMG, the script staples and validates the app and DMG, then runs `codesign --verify` and `spctl --assess`. Each `stapler` call gets up to five attempts, with delays of 10, 20, 40 and 80 seconds.
 
-[`scripts/test-notarize-macos.sh`](../scripts/test-notarize-macos.sh) checks the notarization script's stop and retry paths against fakes of the macOS tools it calls, so it runs without macOS. Deployment CI runs it whenever the script changes.
+[`scripts/test-notarize-macos.sh`](../scripts/test-notarize-macos.sh) tests the stop and retry paths with stand-ins for Apple's tools on any platform with Bash. Deployment CI runs it whenever the script changes.
 
 After a successful local run, you can manually spot-check the finished artifacts:
 
@@ -103,7 +104,7 @@ xcrun stapler staple dist/stage/gitcomet-v0.2.0-macos-arm64/GitComet.app
 xcrun stapler staple dist/gitcomet-v0.2.0-macos-arm64.dmg
 ```
 
-In CI, the failed release run has already deleted its draft release and tag, so dispatch the release workflow again. That rebuilds and resubmits.
+For a failed release workflow, check that its cleanup job removed the draft release and tag before dispatching it again. A new run rebuilds and resubmits the DMG.
 
 ## GitHub Setup
 

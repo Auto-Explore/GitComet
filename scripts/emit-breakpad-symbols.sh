@@ -289,12 +289,11 @@ while IFS= read -r sym; do
   # STACK records are the unwind data. Without them a stackwalker falls back to
   # scanning, which is what produces the "Found by: stack scanning" frames that
   # make a crash report unreadable.
-  if [[ "$has_stack" -eq 1 ]]; then
-    echo "  CFI: present"
-  else
+  if [[ "$has_stack" -eq 0 ]]; then
     echo "Symbol file has no STACK records (no CFI): ${rel}" >&2
     exit 1
   fi
+  echo "  CFI: present"
 
   # If dump_syms ever stops deriving this from the file name, the store path
   # silently stops matching what a stackwalker asks for.

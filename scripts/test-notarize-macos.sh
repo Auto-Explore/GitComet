@@ -15,6 +15,10 @@ set -euo pipefail
 case "${1:-} ${2:-}" in
   "notarytool submit")
     printf 'notarytool submit\n' >> "$FAKE_CALL_LOG"
+    if [[ "${FAKE_NO_ID:-}" == 1 ]]; then
+      printf '  status: %s\n' "$FAKE_NOTARY_STATUS"
+      exit 0
+    fi
     submission_id="17f5cf05-712a-4d28-ae45-6317fdabc149"
     printf 'Conducting pre-submission checks for %s and initiating connection to the Apple notary service...\n' "$(basename "$3")"
     printf 'Submission ID received\n  id: %s\n' "$submission_id"
@@ -217,6 +221,10 @@ notarytool log 17f5cf05-712a-4d28-ae45-6317fdabc149"
 expect_output notary-invalid stderr \
   "::error title=Notarization not accepted::Apple's notary service reported status 'Invalid' for submission 17f5cf05-712a-4d28-ae45-6317fdabc149, so there is no ticket to staple. Its log follows."
 expect_output notary-invalid stdout '"message": "The signature of the binary is invalid."'
+
+FAKE_NO_ID=1 expect_exit notary-invalid-no-id 1 Invalid none 0
+expect_calls notary-invalid-no-id "notarytool submit"
+expect_output notary-invalid-no-id stderr "Apple returned 'Invalid' without a submission ID"
 
 expect_exit notary-wait-times-out 75 "In Progress" none 0
 expect_calls notary-wait-times-out "notarytool submit

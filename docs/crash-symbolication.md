@@ -151,8 +151,8 @@ than publishing symbols without CFI.
 checks this pairing and its refusals against a fake `dump_syms` on any OS; the
 macOS packaging smoke job in Deployment CI checks it against the real one.
 
-macOS symbols for v0.3.2 and earlier were published without STACK records, so
-crashes in those versions still unwind by scanning.
+Previously published macOS symbols that lack STACK records still require stack
+scanning. The new checks apply to newly generated symbols.
 
 `dump_syms` still logs `[ERROR] CFI: CfiError { kind: BadDebugInfo, … }` while
 reading the `.dSYM`'s own unwind sections. The STACK records it writes are the

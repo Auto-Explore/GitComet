@@ -62,7 +62,7 @@ write_sym() {
 }
 
 if [[ -n "$dwarf_name" && -n "$binary_name" && "$dwarf_build" == "$binary_build" ]]; then
-  write_sym "$binary_name" "$dwarf_build" 1 1
+  write_sym "$binary_name" "$dwarf_build" 1 "${FAKE_HAS_CFI:-1}"
   exit 0
 fi
 if [[ -n "$dwarf_name" ]]; then
@@ -173,6 +173,11 @@ expect_exit dsym-with-ds-store 0 build-1 \
   --input gitcomet.dSYM --module-name gitcomet --unwind-binary gitcomet
 expect_calls dsym-with-ds-store "input gitcomet-0123abcd -> dwarf
 input gitcomet -> binary"
+
+FAKE_HAS_CFI=0 expect_exit dsym-without-cfi 1 build-1 \
+  --input gitcomet.dSYM --module-name gitcomet --unwind-binary gitcomet
+expect_output dsym-without-cfi stderr "Symbol file has no STACK records"
+expect_store dsym-without-cfi ""
 
 expect_exit dsym-without-binary 2 build-1 \
   --input gitcomet.dSYM --module-name gitcomet

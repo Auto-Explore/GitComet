@@ -187,13 +187,13 @@ fi
 
 echo "Submitting $dmg_path for notarization"
 submit_log="$(mktemp -t gitcomet-notary-submit.XXXXXX)"
+trap 'rm -f "$submit_log"' EXIT
 set +e
 xcrun notarytool submit "$dmg_path" "${notary_args[@]}" --wait --timeout "$wait_timeout" 2>&1 | tee "$submit_log"
 submit_status=${PIPESTATUS[0]}
 set -e
 submission_id="$(sed -n 's/^  id: //p' "$submit_log" | tail -n1)"
 notary_status="$(sed -n 's/^  status: //p' "$submit_log" | tail -n1)"
-rm -f "$submit_log"
 
 if [[ $submit_status -ne 0 ]]; then
   if [[ -n "$submission_id" ]]; then
@@ -212,32 +212,26 @@ if [[ -z "$notary_status" ]]; then
 fi
 
 if [[ "$notary_status" != "Accepted" ]]; then
+  if [[ -z "$submission_id" ]]; then
+    echo "::error title=Notarization not accepted::Apple returned '${notary_status}' without a submission ID. Cannot fetch the notarization log." >&2
+    exit 1
+  fi
   echo "::error title=Notarization not accepted::Apple's notary service reported status '${notary_status}' for submission ${submission_id}, so there is no ticket to staple. Its log follows." >&2
   xcrun notarytool log "$submission_id" "${notary_args[@]}" || true
   exit 1
 fi
 
-stapler_attempts=5
-stapler_first_retry_delay_seconds=10
-
 run_stapler() {
-  local action="$1"
-  local target="$2"
-  local attempt=1
-  local delay="$stapler_first_retry_delay_seconds"
-  local status
+  local action="$1" target="$2"
+  local attempt=1 max_attempts=5 delay=10 status
 
-  while :; do
-    status=0
-    xcrun stapler "$action" -v "$target" || status=$?
-    if [[ $status -eq 0 ]]; then
-      return 0
-    fi
-    if [[ $attempt -ge $stapler_attempts ]]; then
+  until xcrun stapler "$action" -v "$target"; do
+    status=$?
+    if [[ $attempt -ge $max_attempts ]]; then
       echo "::error title=Stapler failed::xcrun stapler ${action} failed ${attempt} times for ${target} (last exit status ${status}) after Apple accepted the notarization; see docs/macos-release-signing.md." >&2
       return "$status"
     fi
-    echo "::warning title=Stapler retry::xcrun stapler ${action} failed for ${target} (exit ${status}); retrying in ${delay}s (attempt $((attempt + 1)) of ${stapler_attempts})."
+    echo "::warning title=Stapler retry::xcrun stapler ${action} failed for ${target} (exit ${status}); retrying in ${delay}s (attempt $((attempt + 1)) of ${max_attempts})."
     sleep "$delay"
     attempt=$((attempt + 1))
     delay=$((delay * 2))
