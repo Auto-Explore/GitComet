@@ -295,6 +295,7 @@ impl Msg {
             | Self::HistoryFind(..)
             | Self::OpenRepo(..)
             | Self::OpenRepoFromExternalDrop(..)
+            | Self::OpenRepoThenUpdateSubmodules(..)
             | Self::AcknowledgeRepoOpenFailures { .. }
             | Self::AcknowledgeNotifications { .. }
             | Self::RestoreSession { .. }

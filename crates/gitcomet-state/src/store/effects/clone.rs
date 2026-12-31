@@ -575,6 +575,7 @@ pub(super) fn schedule_clone_repo(
         }
 
         let ok = result.is_ok();
+        let update_submodules = options.update_submodules;
         send_or_log(
             &msg_tx,
             Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
@@ -586,7 +587,14 @@ pub(super) fn schedule_clone_repo(
         );
 
         if ok {
-            send_or_log(&msg_tx, Msg::OpenRepo(dest));
+            send_or_log(
+                &msg_tx,
+                if update_submodules {
+                    Msg::OpenRepoThenUpdateSubmodules(dest)
+                } else {
+                    Msg::OpenRepo(dest)
+                },
+            );
         }
     });
 }
@@ -689,6 +697,7 @@ mod tests {
             depth: std::num::NonZeroU32::new(5),
             no_tags: true,
             remote_name: Some("upstream".to_owned()),
+            update_submodules: true,
         };
         let cmd = build_clone_command("https://example.com/org/repo.git", dest, &options);
         let after_clone: Vec<_> = cmd

@@ -21,6 +21,10 @@ pub struct CloneOptions {
     pub no_tags: bool,
     /// The remote's name in place of `origin`.
     pub remote_name: Option<String>,
+    /// Not an argument of the clone. Once the cloned repository is open its
+    /// submodules are updated as a step of their own, through the trust
+    /// prompt and the remote URL policy every submodule update goes through.
+    pub update_submodules: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -282,6 +286,9 @@ pub struct RepoPendingState {
     /// Switching tabs cancelled a snapshot read. Resume it on activation.
     pub(crate) git_flow_reload: bool,
     pub(crate) git_flow_finish: Option<Box<crate::msg::GitFlowCommandKind>>,
+    /// The repository was cloned with its submodules asked for: update them
+    /// once it has opened.
+    pub(crate) update_submodules: bool,
     pub commit_retry: Option<CommitRequest>,
     pub force_push_lease: Option<ForcePushLease>,
     /// Annex operations waiting for a conflicting pull or push to finish.

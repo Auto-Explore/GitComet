@@ -522,6 +522,7 @@ fn capture_paths(message: &Msg, state: &AppState) -> PathRequests {
     match message {
         Msg::OpenRepo(path)
         | Msg::OpenRepoFromExternalDrop(path)
+        | Msg::OpenRepoThenUpdateSubmodules(path)
         | Msg::OpenDocumentRepository { path, .. } => paths.repository(path),
         Msg::RestoreSession {
             open_repos,
@@ -620,6 +621,7 @@ fn normalize_paths(message: &mut Msg, normalized: &[(PathBuf, PathBuf)]) {
     match message {
         Msg::OpenRepo(path)
         | Msg::OpenRepoFromExternalDrop(path)
+        | Msg::OpenRepoThenUpdateSubmodules(path)
         | Msg::OpenDocumentRepository { path, .. }
         | Msg::RemoveWorktree { path, .. }
         | Msg::ForceRemoveWorktree { path, .. } => replace_path(path, normalized),
@@ -712,6 +714,7 @@ fn capture_queries(
         }
         Msg::OpenRepo(path)
         | Msg::OpenRepoFromExternalDrop(path)
+        | Msg::OpenRepoThenUpdateSubmodules(path)
         | Msg::OpenDocumentRepository { path, .. } => {
             capture_opened_worktree(state, repos, inputs, path);
         }

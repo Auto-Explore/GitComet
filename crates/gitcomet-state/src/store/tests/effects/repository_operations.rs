@@ -795,6 +795,7 @@ fn a_clone_with_options_is_the_clone_git_makes_of_them() {
         single_branch: true,
         no_tags: true,
         remote_name: Some("upstream".to_owned()),
+        update_submodules: true,
         ..Default::default()
     };
     let executor = super::super::executor::TaskExecutor::new(1);
@@ -830,6 +831,21 @@ fn a_clone_with_options_is_the_clone_git_makes_of_them() {
             break;
         }
     }
+    let opened = loop {
+        let message = msg_rx
+            .recv_timeout(Duration::from_secs(15))
+            .expect("the clone is opened");
+        if matches!(
+            message,
+            Msg::OpenRepo(_) | Msg::OpenRepoThenUpdateSubmodules(_)
+        ) {
+            break message;
+        }
+    };
+    assert!(
+        matches!(&opened, Msg::OpenRepoThenUpdateSubmodules(path) if *path == dest),
+        "a clone that asked for its submodules is opened to update them: {opened:?}"
+    );
 
     let read = |args: &[&str]| -> String {
         let output = gitcomet_core::test_support::git_fixture::git_command()

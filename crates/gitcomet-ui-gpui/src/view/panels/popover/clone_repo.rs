@@ -14,9 +14,11 @@ pub(super) struct OptionsForm {
     remote_name_input: Entity<components::TextInput>,
     single_branch: bool,
     no_tags: bool,
+    update_submodules: bool,
     toggle_focus: FocusHandle,
     single_branch_focus: FocusHandle,
     no_tags_focus: FocusHandle,
+    update_submodules_focus: FocusHandle,
     scroll: ScrollHandle,
     /// The field the body last scrolled to, so it follows focus as it moves
     /// and leaves the wheel alone otherwise.
@@ -32,9 +34,11 @@ impl OptionsForm {
             remote_name_input: components::TextInput::single_line("origin", cx),
             single_branch: false,
             no_tags: false,
+            update_submodules: false,
             toggle_focus: focus_order::field(cx),
             single_branch_focus: focus_order::field(cx),
             no_tags_focus: focus_order::field(cx),
+            update_submodules_focus: focus_order::field(cx),
             scroll: ScrollHandle::new(),
             revealed: None,
         }
@@ -52,6 +56,7 @@ impl OptionsForm {
         self.expanded = false;
         self.single_branch = false;
         self.no_tags = false;
+        self.update_submodules = false;
         self.scroll = ScrollHandle::new();
         self.revealed = None;
         for input in self.inputs() {
@@ -68,6 +73,7 @@ impl OptionsForm {
         self.expanded = expanded;
         self.single_branch = checked;
         self.no_tags = checked;
+        self.update_submodules = checked;
     }
 
     /// The options as typed, or why they cannot be used.
@@ -86,6 +92,7 @@ impl OptionsForm {
             depth,
             no_tags: self.no_tags,
             remote_name: typed(&self.remote_name_input),
+            update_submodules: self.update_submodules,
         })
     }
 
@@ -111,6 +118,9 @@ fn summary(options: &CloneOptions) -> Vec<String> {
             .remote_name
             .as_ref()
             .map(|name| format!("Remote {name}")),
+        options
+            .update_submodules
+            .then(|| "With submodules".to_owned()),
     ]
     .into_iter()
     .flatten()
@@ -375,6 +385,28 @@ pub(super) fn panel(
                     form.remote_name_input.clone(),
                 ),
             ),
+            (
+                vec![form.update_submodules_focus.clone()],
+                super::checkbox_row(
+                    "clone_repo_update_submodules",
+                    "clone_repo_update_submodules",
+                    "Update submodules once cloned",
+                    form.update_submodules,
+                    &form.update_submodules_focus,
+                    theme,
+                    cx,
+                )
+                .on_activate(
+                    false,
+                    controls::ControlActivation::Action,
+                    cx.listener(|this, _e: &ClickEvent, _w, cx| {
+                        this.clone_repo_options.update_submodules =
+                            !this.clone_repo_options.update_submodules;
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+            ),
         ]);
     }
 
@@ -469,13 +501,15 @@ mod tests {
                 depth: std::num::NonZeroU32::new(3),
                 no_tags: true,
                 remote_name: Some("upstream".to_owned()),
+                update_submodules: true,
             }),
             [
                 "Branch release",
                 "One branch only",
                 "Depth 3",
                 "No tags",
-                "Remote upstream"
+                "Remote upstream",
+                "With submodules"
             ]
         );
     }

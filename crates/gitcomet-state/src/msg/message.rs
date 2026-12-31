@@ -420,6 +420,9 @@ pub enum Msg {
     /// The candidate is not persisted until the backend has opened it
     /// successfully, and any open failure discards its temporary tab.
     OpenRepoFromExternalDrop(PathBuf),
+    /// Opens a repository just cloned with its submodules asked for, and
+    /// updates them once it has opened.
+    OpenRepoThenUpdateSubmodules(PathBuf),
     /// Release failure receipts already observed by the window, retaining any
     /// newer failures that arrived while the acknowledgement was queued.
     AcknowledgeRepoOpenFailures {

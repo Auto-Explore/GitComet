@@ -600,6 +600,33 @@ pub(super) fn open_repo(
     open_repo_with_mode(inputs, id_alloc, state, path, OpenRepoMode::Standard)
 }
 
+/// A tab may already hold the path, such as a folder deleted and cloned
+/// again or one opened while the clone ran. Where that repository is open
+/// the update starts at once; otherwise it starts when the repository opens,
+/// which for a parked tab is the reopening `open_repo` has just asked for.
+pub(super) fn open_repo_then_update_submodules(
+    inputs: &ReducerInputs,
+    id_alloc: &AtomicU64,
+    state: &mut AppState,
+    path: PathBuf,
+) -> Vec<Effect> {
+    let mut effects = open_repo(inputs, id_alloc, state, path.clone());
+    let Some(repo) = state
+        .repos
+        .iter_mut()
+        .find(|repo| repo.spec.workdir == path)
+    else {
+        return effects;
+    };
+    if matches!(repo.open, Loadable::Ready(())) {
+        let repo_id = repo.id;
+        effects.extend(super::submodule_trust::update_submodules(state, repo_id));
+    } else {
+        repo.pending.update_submodules = true;
+    }
+    effects
+}
+
 pub(super) fn open_worktree_after_command(
     inputs: &ReducerInputs,
     id_alloc: &AtomicU64,
@@ -1651,6 +1678,7 @@ pub(super) fn repo_opened_ok(
 
     let mut committed_external_drop = None;
     let mut pending_finish = None;
+    let mut update_submodules = false;
     let should_refresh_worktrees = state.active_repo == Some(repo_id) || resuming;
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         repo_state.set_spec(spec);
@@ -1687,6 +1715,7 @@ pub(super) fn repo_opened_ok(
         }
         repo_state.set_open(Loadable::Ready(()));
         pending_finish = repo_state.pending.git_flow_finish.take();
+        update_submodules = std::mem::take(&mut repo_state.pending.update_submodules);
         repo_state.backend_parked = false;
         repo_state.feedback_mut().missing_on_disk = false;
         if !should_refresh_worktrees || resuming {
@@ -1714,6 +1743,9 @@ pub(super) fn repo_opened_ok(
     let mut effects = Vec::new();
     if let Some(command) = pending_finish {
         effects.extend(super::git_flow::command_effects(state, repo_id, *command));
+    }
+    if update_submodules {
+        effects.extend(super::submodule_trust::update_submodules(state, repo_id));
     }
     if let Some((workdir, history_mode)) = committed_external_drop {
         effects.push(persist_session_effect(

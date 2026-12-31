@@ -56,6 +56,255 @@ fn a_clones_options_go_to_its_effect() {
     ));
 }
 
+fn opened(repo_id: RepoId, path: &str) -> Msg {
+    Msg::Internal(crate::msg::InternalMsg::RepoOpenedOk {
+        repository_mode: gitcomet_core::domain::RepositoryMode::WorkingTree,
+        head_commit: None,
+        preferences: None,
+        repo_id,
+        spec: RepoSpec {
+            workdir: path.into(),
+        },
+        repo: Arc::new(DummyRepo::new(path)),
+    })
+}
+
+fn the_repository_opened_by(effects: &[Effect]) -> RepoId {
+    effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::OpenRepo { repo_id, .. } => Some(*repo_id),
+            _ => None,
+        })
+        .expect("a repository is opened")
+}
+
+fn submodule_trust_checks(effects: &[Effect]) -> Vec<RepoId> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::RepoCommand(crate::msg::RepoCommandEffect::CheckSubmoduleUpdateTrust {
+                repo_id,
+                ..
+            }) => Some(*repo_id),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_repository_cloned_with_its_submodules_asked_for_updates_them_once_it_opens() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::OpenRepoThenUpdateSubmodules(PathBuf::from("/tmp/cloned")),
+    );
+    let repo_id = the_repository_opened_by(&effects);
+    assert_eq!(
+        submodule_trust_checks(&effects),
+        [],
+        "nothing is asked of a repository that is not open yet"
+    );
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        opened(repo_id, "/tmp/cloned"),
+    );
+    assert_eq!(
+        submodule_trust_checks(&effects),
+        [repo_id],
+        "the update starts with the trust check every submodule update starts with"
+    );
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        opened(repo_id, "/tmp/cloned"),
+    );
+    assert_eq!(
+        submodule_trust_checks(&effects),
+        [],
+        "opening it again later updates nothing"
+    );
+}
+
+#[test]
+fn a_repository_opened_any_other_way_has_its_submodules_left_alone() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::OpenRepo(PathBuf::from("/tmp/plain")),
+    );
+    let repo_id = the_repository_opened_by(&effects);
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        opened(repo_id, "/tmp/plain"),
+    );
+    assert_eq!(submodule_trust_checks(&effects), []);
+}
+
+#[test]
+fn a_clone_into_a_path_a_tab_already_shows_updates_its_submodules_at_once() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::OpenRepo(PathBuf::from("/tmp/cloned-again")),
+    );
+    let repo_id = the_repository_opened_by(&effects);
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        opened(repo_id, "/tmp/cloned-again"),
+    );
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::OpenRepoThenUpdateSubmodules(PathBuf::from("/tmp/cloned-again")),
+    );
+
+    assert_eq!(state.active_repo, Some(repo_id), "the tab is shown");
+    assert_eq!(
+        submodule_trust_checks(&effects),
+        [repo_id],
+        "the repository is open, so the update that was asked for starts now"
+    );
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        opened(repo_id, "/tmp/cloned-again"),
+    );
+    assert_eq!(
+        submodule_trust_checks(&effects),
+        [],
+        "and is not started a second time when the repository opens again"
+    );
+}
+
+#[test]
+fn a_clone_into_a_path_whose_tab_is_parked_updates_its_submodules_once_it_is_back() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::OpenRepo(PathBuf::from("/tmp/parked")),
+    );
+    let repo_id = the_repository_opened_by(&effects);
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        opened(repo_id, "/tmp/parked"),
+    );
+    state
+        .repos
+        .iter_mut()
+        .find(|repo| repo.id == repo_id)
+        .expect("the tab")
+        .set_backend_parked_for_test(true);
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::OpenRepoThenUpdateSubmodules(PathBuf::from("/tmp/parked")),
+    );
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::OpenRepo { repo_id: reopened, .. } if *reopened == repo_id)),
+        "showing a parked tab reopens it"
+    );
+    assert_eq!(
+        submodule_trust_checks(&effects),
+        [],
+        "a parked repository has no backend to ask yet"
+    );
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        opened(repo_id, "/tmp/parked"),
+    );
+    assert_eq!(submodule_trust_checks(&effects), [repo_id]);
+}
+
+#[test]
+fn a_clone_into_a_path_whose_tab_failed_to_open_updates_its_submodules_once_it_opens() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::OpenRepo(PathBuf::from("/tmp/missing")),
+    );
+    let repo_id = the_repository_opened_by(&effects);
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::RepoOpenedErr {
+            repo_id,
+            spec: RepoSpec {
+                workdir: "/tmp/missing".into(),
+            },
+            error: Error::new(ErrorKind::Backend("nothing to open there".to_owned())),
+        }),
+    );
+    assert!(
+        state.repos.iter().any(|repo| repo.id == repo_id),
+        "the tab stays, saying it could not open"
+    );
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::OpenRepoThenUpdateSubmodules(PathBuf::from("/tmp/missing")),
+    );
+    assert_eq!(
+        submodule_trust_checks(&effects),
+        [],
+        "nothing is asked of a repository that is not open"
+    );
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        opened(repo_id, "/tmp/missing"),
+    );
+    assert_eq!(submodule_trust_checks(&effects), [repo_id]);
+}
+
 #[test]
 fn configured_remote_url_policy_is_carried_to_clone_effects() {
     use gitcomet_core::remote_url::{RemoteProtocol, RemoteUrlPolicy};

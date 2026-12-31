@@ -633,6 +633,7 @@ fn clone_options_are_closed_until_asked_for_and_reach_the_clone(cx: &mut gpui::T
     for hidden in [
         "clone_repo_single_branch",
         "clone_repo_no_tags",
+        "clone_repo_update_submodules",
         "clone_repo_options_summary",
     ] {
         assert!(cx.debug_bounds(hidden).is_none(), "{hidden}");
@@ -646,7 +647,11 @@ fn clone_options_are_closed_until_asked_for_and_reach_the_clone(cx: &mut gpui::T
     click_debug_selector(cx, "clone_repo_options_toggle");
     draw(cx);
     type_clone_options(&view, cx, ["release", "3", "upstream"]);
-    for checkbox in ["clone_repo_single_branch", "clone_repo_no_tags"] {
+    for checkbox in [
+        "clone_repo_single_branch",
+        "clone_repo_no_tags",
+        "clone_repo_update_submodules",
+    ] {
         click_debug_selector(cx, checkbox);
         draw(cx);
     }
@@ -658,6 +663,7 @@ fn clone_options_are_closed_until_asked_for_and_reach_the_clone(cx: &mut gpui::T
             depth: std::num::NonZeroU32::new(3),
             no_tags: true,
             remote_name: Some("upstream".to_owned()),
+            update_submodules: true,
         })
     );
 
@@ -918,7 +924,11 @@ fn opening_the_clone_dialog_again_starts_with_no_options(cx: &mut gpui::TestAppC
     click_debug_selector(cx, "clone_repo_options_toggle");
     draw(cx);
     type_clone_options(&view, cx, ["release", "3", "upstream"]);
-    for checkbox in ["clone_repo_single_branch", "clone_repo_no_tags"] {
+    for checkbox in [
+        "clone_repo_single_branch",
+        "clone_repo_no_tags",
+        "clone_repo_update_submodules",
+    ] {
         click_debug_selector(cx, checkbox);
         draw(cx);
     }
