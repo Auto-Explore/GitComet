@@ -19,6 +19,7 @@ members = [
   "crates/gitcomet-state",
   "crates/gitcomet-fs-watch",
   "crates/gitcomet-syntax",
+  "crates/gitcomet-test-startup",
   "crates/gitcomet-text",
   "crates/gitcomet-tree-sitter-alloc",
   "crates/gitcomet-ui-gpui",
@@ -132,6 +133,7 @@ gitcomet-markdown = { path = "crates/gitcomet-markdown" }
 gitcomet-perf = { path = "crates/gitcomet-perf" }
 gitcomet-state = { path = "crates/gitcomet-state" }
 gitcomet-syntax = { path = "crates/gitcomet-syntax" }
+gitcomet-test-startup = { path = "crates/gitcomet-test-startup" }
 gitcomet-text = { path = "crates/gitcomet-text" }
 gitcomet-tree-sitter-alloc = { path = "crates/gitcomet-tree-sitter-alloc" }
 gitcomet-ui-gpui = { path = "crates/gitcomet-ui-gpui", default-features = false }
@@ -151,10 +153,11 @@ crc32fast = "1.5"
 flate2 = { version = "1.2", default-features = false, features = ["zlib-rs"] }
 # Charset guess for files that are not UTF-8 (the detector Firefox uses).
 chardetng = { version = "1.0.0", default-features = false }
-# Runs the tree-sitter allocator install before `main` in every binary that
-# links gitcomet-tree-sitter-alloc, tests included, so no process ever switches
-# allocators while tree-sitter is already holding blocks. Already in the graph
-# via gpui, so this adds no new compilation.
+# Runs setup before `main`. The tree-sitter allocator install, in every binary
+# that links gitcomet-tree-sitter-alloc, tests included, so no process ever
+# switches allocators while tree-sitter is already holding blocks. And the
+# descriptor limit in test binaries (gitcomet-test-startup). GUI builds already
+# have it in the graph via gpui.
 ctor = "1.0.15"
 # Groovy grammar: the `tree-sitter-groovy` crate name is taken by amaanq's fork,
 # which ships no highlights query. This one does.

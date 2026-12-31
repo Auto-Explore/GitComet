@@ -130,3 +130,8 @@ Child processes inherit the raised soft limit, including:
 
 If the limit cannot be raised, launch continues after one message on stderr.
 Windows is unchanged.
+
+libtest runs one test per core in one process, so test binaries need the
+headroom too. Those that use `gitcomet-core`'s test support raise the limit
+toward the same target before `main`, through `gitcomet-test-startup`. They
+ignore a failure to raise it.
