@@ -7,6 +7,8 @@ use std::sync::{Arc, Weak};
 
 const BYTE_LIMIT: usize = super::super::OBJECT_CACHE_BYTES;
 const ATTRIBUTE_BYTE_LIMIT: usize = 64 * 1024;
+/// Some 24,000 revisions. A blame with longer lists is computed every time.
+const IGNORE_LIST_BYTE_LIMIT: u64 = 1024 * 1024;
 const ENTRY_LIMIT: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,6 +51,9 @@ pub(super) struct Key {
     options: WholeFileOptions,
     index: AttributeIndex,
     external_attributes: Vec<Vec<u8>>,
+    /// Each list of revisions to look behind, and what it holds: a size and
+    /// time can stay the same when a revision in it is replaced.
+    ignore_lists: Vec<(PathBuf, Option<gix::ObjectId>)>,
 }
 
 impl Key {
@@ -58,6 +63,7 @@ impl Key {
         suspect: gix::ObjectId,
         path: &Path,
         options: WholeFileOptions,
+        ignore_lists: &super::IgnoreLists,
     ) -> Option<Self> {
         if repo.is_shallow().ok()? {
             return None;
@@ -84,6 +90,33 @@ impl Key {
             }
             external_attributes.push(bytes);
         }
+        let mut lists = Vec::new();
+        let mut remaining = IGNORE_LIST_BYTE_LIMIT;
+        for (list, default) in ignore_lists.files() {
+            // Asked of the name before it is opened: opening a pipe waits for
+            // its other end, with no timeout such as Git's.
+            let metadata = match default {
+                true => std::fs::symlink_metadata(list),
+                false => std::fs::metadata(list),
+            };
+            let content = match metadata {
+                Ok(metadata) if metadata.is_file() => {
+                    let mut bytes = Vec::new();
+                    let file = std::fs::File::open(list).ok()?;
+                    file.take(remaining + 1).read_to_end(&mut bytes).ok()?;
+                    remaining = remaining.checked_sub(bytes.len() as u64)?;
+                    let mut hasher = gix::hash::hasher(gix::hash::Kind::Sha256);
+                    hasher.update(&bytes);
+                    Some(hasher.try_finalize().ok()?)
+                }
+                // Git passes over its own list where it is no regular file.
+                Ok(_) if default => None,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                // Git refuses a list it cannot read, and nothing is kept.
+                _ => return None,
+            };
+            lists.push((list.to_owned(), content));
+        }
         Some(Self {
             generation,
             suspect,
@@ -91,6 +124,7 @@ impl Key {
             options,
             index,
             external_attributes,
+            ignore_lists: lists,
         })
     }
 
@@ -101,6 +135,10 @@ impl Key {
                 .external_attributes
                 .iter()
                 .map(Vec::capacity)
+                .sum::<usize>()
+            + self.ignore_lists.capacity() * size_of::<(PathBuf, Option<gix::ObjectId>)>()
+            + (self.ignore_lists.iter())
+                .map(|(path, _)| path.capacity())
                 .sum::<usize>()
     }
 }
@@ -187,6 +225,7 @@ mod tests {
             },
             index: AttributeIndex::HeadTree(oid),
             external_attributes: Vec::new(),
+            ignore_lists: Vec::new(),
         }
     }
 

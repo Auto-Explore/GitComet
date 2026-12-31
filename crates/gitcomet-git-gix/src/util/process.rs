@@ -1027,6 +1027,24 @@ where
     )
 }
 
+/// Hands the command's output to `parse_stdout` as it comes, for output too
+/// large to hold. The usual silence deadline applies.
+pub(crate) fn run_git_parsed_stdout<T, F>(cmd: Command, label: &str, parse_stdout: F) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce(ActivityReader<ChildStdout>) -> Result<T> + Send + 'static,
+{
+    run_git_parsed_stdout_maybe_cancellable(
+        cmd,
+        label,
+        false,
+        None,
+        None,
+        git_command_timeout(),
+        parse_stdout,
+    )
+}
+
 pub(crate) fn run_git_parsed_stdout_cancellable<T, F>(
     cmd: Command,
     label: &str,

@@ -1,4 +1,6 @@
 use super::*;
+use gitcomet_core::domain::HeadTracking;
+use gitcomet_state::model::{RepoTrackingSnapshot, RepoTrackingState};
 
 pub(crate) fn empty_history_graph_heads<'a>() -> FxHashSet<&'a str> {
     FxHashSet::default()
@@ -360,6 +362,25 @@ pub(crate) fn build_repo_switch_repo_state(
     repo.rebase_in_progress = Loadable::Ready(false);
     repo.merge_commit_message = Loadable::Ready(None);
     repo.merge_message_rev = 1;
+    let divergence = Some(UpstreamDivergence {
+        ahead: 1,
+        behind: 2,
+    });
+    // Leaving a tab with unknown tracking queues it for a sweep of all tabs,
+    // which a loaded repository does not need.
+    repo.tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
+        tracking: HeadTracking::Tracking {
+            branch: "main".to_string(),
+            upstream: Upstream {
+                remote: "origin".to_string(),
+                branch: "main".to_string(),
+            },
+            divergence,
+        },
+        checked_at: SystemTime::UNIX_EPOCH,
+    });
+    repo.upstream_divergence = Loadable::Ready(divergence);
+    repo.upstream_divergence_rev = 1;
     repo.open_rev = 1;
 
     if let Some(selected_commit) = commits.first() {

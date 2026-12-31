@@ -1319,7 +1319,6 @@ pub struct RepoSwitchDuringScrollFixture {
     history_fixture: HistoryListScrollFixture,
     repo_switch_fixture: RepoSwitchFixture,
     repo_switch_fixture_reverse: RepoSwitchFixture,
-    repo_switch_state: RefCell<AppState>,
     frames: usize,
     window_rows: usize,
     scroll_step_rows: usize,
@@ -1360,13 +1359,11 @@ impl RepoSwitchDuringScrollFixture {
             4,
         );
         let repo_switch_fixture_reverse = repo_switch_fixture.flipped_direction();
-        let repo_switch_state = RefCell::new(repo_switch_fixture.fresh_state());
 
         Self {
             history_fixture,
             repo_switch_fixture,
             repo_switch_fixture_reverse,
-            repo_switch_state,
             frames: frames.max(1),
             window_rows: window_rows.max(1),
             scroll_step_rows: scroll_step_rows.max(1),
@@ -1403,9 +1400,7 @@ impl RepoSwitchDuringScrollFixture {
         let mut start = 0usize;
         let mut scroll_frames = 0u64;
         let mut switch_frames = 0u64;
-        let mut repo_state_ref = self.repo_switch_state.borrow_mut();
-        let repo_state: &mut AppState = &mut repo_state_ref;
-        reset_repo_switch_bench_state(repo_state, &self.repo_switch_fixture.baseline);
+        let repo_state = &mut self.repo_switch_fixture.fresh_state();
 
         for frame_ix in 0..self.frames {
             let is_switch_frame = frame_ix > 0 && frame_ix % self.switch_every_n_frames == 0;

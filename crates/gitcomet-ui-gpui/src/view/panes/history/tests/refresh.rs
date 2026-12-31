@@ -1,9 +1,9 @@
 use super::*;
-use gitcomet_ui_kit::test_support::VisualTestContext;
+use gitcomet_ui_kit::test_support::{TestWindows as _, VisualTestContext};
 
 mod window;
 use crate::view::lane_colors::LaneFocus;
-use gitcomet_core::domain::{LogPage, WorktreeDirtySummary};
+use gitcomet_core::domain::{LogPage, RepoStatus, WorktreeDirtySummary};
 use gitcomet_core::services::{CancellationToken, HistoryReadRequest, HistoryReadResult};
 
 pub(in super::super) fn mount(
@@ -27,7 +27,6 @@ pub(in super::super) fn mount(
     repo.open = Loadable::Ready(());
     repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
     repo.history_state.history_scope = LogScope::AllBranches;
-    repo.history_state.log = Loadable::Ready(Arc::clone(&page));
     repo.history_state.log = Loadable::Ready(page);
     repo.history_state.log_rev = 1;
     let state = AppState {
@@ -646,6 +645,82 @@ fn logical_top(cx: &mut VisualTestContext, view: &Entity<GitCometView>) -> (usiz
     })
 }
 
+/// Hands `state` to the store and the view, waits until the indexed list has
+/// `total` rows, and returns where it is scrolled to.
+fn refresh_indexed(
+    cx: &mut VisualTestContext,
+    view: &Entity<GitCometView>,
+    store: &AppStore,
+    state: &AppState,
+    total: usize,
+) -> (usize, f64, usize) {
+    let snapshot = Arc::new(state.clone());
+    store.replace_snapshot_for_test(snapshot.clone());
+    set_history_view_state_for_tests(cx, view, snapshot);
+    wait_until(cx, "refreshed indexed rows", |cx| {
+        cx.debug_bounds("indexed_history_viewport").is_some() && logical_top(cx, view).2 == total
+    });
+    logical_top(cx, view)
+}
+
+/// Hands `state` to the store and the view while its diff hides History.
+fn refresh_behind_a_diff(
+    cx: &mut VisualTestContext,
+    view: &Entity<GitCometView>,
+    store: &AppStore,
+    state: &AppState,
+) {
+    let snapshot = Arc::new(state.clone());
+    store.replace_snapshot_for_test(snapshot.clone());
+    set_history_view_state_for_tests(cx, view, snapshot);
+    cx.update(|_, app| {
+        let pane = view.read(app).main_pane.read(app);
+        assert!(pane.active_content(app) == crate::view::panes::main::MainPaneContent::Diff);
+    });
+}
+
+/// Publishes `index` in the same frame that first shows `change`.
+fn publish_index_with(
+    cx: &mut VisualTestContext,
+    view: &Entity<GitCometView>,
+    store: &AppStore,
+    mut state: AppState,
+    index: gitcomet_core::history_index::HistoryIndexHandle,
+    change: impl FnOnce(&mut RepoState),
+) {
+    let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
+    // Finish both background builds without drawing another frame.
+    cx.skip_drawing();
+    install_index(&mut state, index);
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    cx.update(|_, app| {
+        history.update(app, |history, cx| {
+            history.state = Arc::new(state.clone());
+            history.ensure_indexed_history(cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| history.update(app, |history, cx| history.apply_indexed_history(cx)));
+    cx.run_until_parked();
+
+    change(&mut state.repos[0]);
+    cx.update(|_, app| {
+        history.update(app, |history, cx| {
+            history.state = Arc::new(state);
+            history.apply_indexed_history(cx);
+        });
+    });
+}
+
+/// Gives `repo` linked worktrees with uncommitted changes, as (name, HEAD).
+fn set_dirty_worktrees(repo: &mut RepoState, worktrees: &[(&str, &str)]) {
+    let rows = worktrees
+        .iter()
+        .map(|(name, head)| dirty(&format!("/tmp/{name}-worktree"), head));
+    repo.worktree_dirty = Loadable::Ready(Arc::new(rows.collect()));
+    repo.worktree_dirty_rev += 1;
+}
+
 fn linked_tab(state: &mut AppState, head: &str) -> RepoState {
     state.repos[0].common_dir = Some(Arc::from(Path::new("/tmp/history-refresh-viewport/.git")));
     let mut other = state.repos[0].clone();
@@ -754,7 +829,7 @@ fn a_new_worktree_waits_for_status_and_manual_scrolling_cancels_the_jump(
     for manual in [false, true] {
         let mut other = linked_tab(&mut state, "c180");
         let id = other.id;
-        let dirty = other_tab(&state).status;
+        let dirty = modified_status();
         other.status = Loadable::Loading;
         other.open = Loadable::Loading;
         state.repos.push(other);
@@ -810,7 +885,7 @@ fn revealing_the_current_worktrees_changes_cancels_an_older_branch_jump(
     cx: &mut gpui::TestAppContext,
 ) {
     let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits(100), Some("c99"))));
-    state.repos[0].status = other_tab(&state).status;
+    state.repos[0].status = modified_status();
     state.repos[0].status_rev += 1;
     let id = state.repos[0].id;
     let path = state.repos[0].spec.workdir.clone();
@@ -1514,11 +1589,17 @@ fn draw_first_frame_of_tab(
 /// A second tab on the three-commit `page`, with changes so the log draws
 /// its uncommitted row even before the commits are built.
 fn other_tab(state: &AppState) -> RepoState {
-    use gitcomet_core::domain::{FileStatus, FileStatusKind, RepoStatus};
     let mut other = state.repos[0].clone();
     other.id = RepoId(2);
     other.spec.workdir = std::env::temp_dir().join("history-lane-other-tab");
-    other.status = Loadable::Ready(Arc::new(RepoStatus {
+    other.status = modified_status();
+    other.status_rev += 1;
+    other
+}
+
+fn modified_status() -> Loadable<Arc<RepoStatus>> {
+    use gitcomet_core::domain::{FileStatus, FileStatusKind};
+    Loadable::Ready(Arc::new(RepoStatus {
         unstaged: Arc::new(vec![FileStatus {
             path: PathBuf::from("changed.txt"),
             kind: FileStatusKind::Modified,
@@ -1526,9 +1607,7 @@ fn other_tab(state: &AppState) -> RepoState {
             submodule: None,
         }]),
         ..Default::default()
-    }));
-    other.status_rev += 1;
-    other
+    }))
 }
 
 fn three_commit_page() -> Arc<LogPage> {
@@ -1972,7 +2051,6 @@ fn a_first_opened_tab_off_head_washes_every_badge_until_its_log_says(
 /// A first-opened, clean tab on `main` whose HEAD the branch list does not
 /// name yet, so its lane is `Unknown` until the log settles it.
 fn clean_unguessable_tab(state: &AppState, log: Loadable<Arc<LogPage>>) -> RepoState {
-    use gitcomet_core::domain::RepoStatus;
     let mut other = other_tab(state);
     other.status = Loadable::Ready(Arc::new(RepoStatus::default()));
     other.status_rev += 1;
@@ -2389,6 +2467,84 @@ fn indexed_stash_label_preserves_listed_message_and_summary_fallback(
 }
 
 #[gpui::test]
+fn indexed_history_stays_at_the_top_only_when_the_first_row_is_aligned(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (index, commits) = indexed_fixture(100);
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits, None)));
+    install_index(&mut state, index);
+    refresh_indexed(cx, &view, &store, &state, 100);
+
+    install_index(&mut state, indexed_fixture(103).0);
+    assert_eq!(
+        refresh_indexed(cx, &view, &store, &state, 103),
+        (0, 0.0, 103)
+    );
+
+    let check_changes = |cx: &mut VisualTestContext, state: &mut AppState, row, within| {
+        state.repos[0].status = modified_status();
+        state.repos[0].status_rev += 1;
+        assert_eq!(
+            refresh_indexed(cx, &view, &store, state, 104),
+            (row, within, 104)
+        );
+        if row == 0 {
+            assert!(
+                cx.debug_bounds("history_working_tree_summary_row")
+                    .is_some()
+            );
+        }
+        state.repos[0].status = Loadable::Ready(Arc::default());
+        state.repos[0].status_rev += 1;
+        assert_eq!(
+            refresh_indexed(cx, &view, &store, state, 103),
+            (0, within, 103)
+        );
+    };
+    check_changes(cx, &mut state, 0, 0.0);
+
+    let bounds = cx.debug_bounds("indexed_history_viewport").unwrap();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: bounds.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-0.25))),
+        ..Default::default()
+    });
+    assert_eq!(logical_top(cx, &view), (0, 0.25, 103));
+    check_changes(cx, &mut state, 1, 0.25);
+    let before = top(cx, &view);
+    install_index(&mut state, indexed_fixture(106).0);
+    refresh_indexed(cx, &view, &store, &state, 106);
+    assert_eq!(top(cx, &view), before);
+}
+
+#[gpui::test]
+fn commits_arriving_at_the_top_are_drawn_when_their_index_publishes(cx: &mut gpui::TestAppContext) {
+    let (index, commits) = indexed_fixture(100);
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits, None)));
+    install_index(&mut state, index);
+    refresh_indexed(cx, &view, &store, &state, 100);
+
+    // The store reloads the first page before it builds that page's index.
+    // This backend never answers a range read, so only the page has the text.
+    let (index, commits) = indexed_fixture(103);
+    state.repos[0].history_state.log = Loadable::Ready(Arc::new(log_page(commits, None)));
+    state.repos[0].history_state.log_rev += 1;
+    install_index(&mut state, index);
+    assert_eq!(
+        refresh_indexed(cx, &view, &store, &state, 103),
+        (0, 0.0, 103)
+    );
+    let drawn = [
+        "history_row_0",
+        "history_row_1",
+        "history_row_2",
+        "history_row_3",
+    ]
+    .map(|row| cx.debug_bounds(row).is_some());
+    assert_eq!(drawn, [true; 4], "three new commits and the old tip");
+}
+
+#[gpui::test]
 fn indexed_history_real_wheel_and_thumb_keep_position_during_refresh(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -2561,6 +2717,115 @@ fn indexed_history_real_wheel_and_thumb_keep_position_during_refresh(
 }
 
 #[gpui::test]
+fn uncommitted_changes_at_index_publication_preserve_the_scrolled_page(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (index, commits) = indexed_fixture(100);
+    let (view, cx, state, store) = mount(cx, Arc::new(log_page(commits, None)));
+    scroll(cx, &view, Some(40));
+    let before = top(cx, &view);
+    publish_index_with(cx, &view, &store, state, index, |repo| {
+        repo.status = modified_status();
+        repo.status_rev += 1;
+    });
+    assert_eq!(logical_top(cx, &view), (41, 7.0, 101));
+    assert_eq!(top(cx, &view), before);
+}
+
+#[gpui::test]
+fn a_worktree_row_cleared_at_index_publication_leaves_the_rows_below_in_place(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (index, commits) = indexed_fixture(100);
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits.clone(), None)));
+    let head = commits[50].id.as_ref();
+    set_dirty_worktrees(&mut state.repos[0], &[("upper", head), ("lower", head)]);
+    let snapshot = Arc::new(state.clone());
+    store.replace_snapshot_for_test(snapshot.clone());
+    set_history_view_state_for_tests(cx, &view, snapshot);
+    scroll(cx, &view, Some(50));
+    publish_index_with(cx, &view, &store, state, index, |repo| {
+        set_dirty_worktrees(repo, &[("lower", head)]);
+    });
+    // Commit 49 fills the gap above the lower row.
+    assert_eq!(logical_top(cx, &view), (49, 7.0, 101));
+}
+
+#[gpui::test]
+fn an_index_published_behind_a_diff_keeps_the_last_drawn_commit_in_place(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_, commits) = indexed_fixture(100);
+    let target = DiffTarget::commit(commits[45].id.clone(), PathBuf::from("a.rs"));
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits, None)));
+    scroll(cx, &view, Some(40));
+    let before = top(cx, &view);
+    let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
+
+    state.repos[0].diff_state.diff_target = Some(target);
+    state.repos[0].diff_state.diff_state_rev += 1;
+    refresh_behind_a_diff(cx, &view, &store, &state);
+
+    // The new page reaches the hidden list first, and its index only later.
+    let (index, commits) = indexed_fixture(103);
+    let page = Arc::new(log_page(commits, None));
+    state.repos[0].history_state.log = Loadable::Ready(Arc::clone(&page));
+    state.repos[0].history_state.log_rev += 1;
+    refresh_behind_a_diff(cx, &view, &store, &state);
+    wait_until(cx, "the hidden list takes the new page", |cx| {
+        cx.update(|_, app| {
+            let cache = history.read(app).history_cache.as_ref();
+            cache.is_some_and(|cache| Arc::ptr_eq(&cache.page, &page))
+        })
+    });
+    install_index(&mut state, index);
+    refresh_behind_a_diff(cx, &view, &store, &state);
+    wait_until(cx, "the hidden list takes the index", |cx| {
+        cx.update(|_, app| history.read(app).indexed.presentation.is_some())
+    });
+
+    state.repos[0].diff_state.diff_target = None;
+    state.repos[0].diff_state.diff_state_rev += 1;
+    refresh_indexed(cx, &view, &store, &state, 103);
+    assert_eq!(top(cx, &view), before);
+}
+
+#[gpui::test]
+fn a_tab_indexed_behind_its_diff_opens_at_the_top(cx: &mut gpui::TestAppContext) {
+    let (_, commits) = indexed_fixture(100);
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits, None)));
+    scroll(cx, &view, Some(40));
+    let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
+
+    // The next tab shares the first one's commits, and its diff hides History.
+    let (index, commits) = indexed_fixture(103);
+    let mut next = state.repos[0].clone();
+    next.id = RepoId(2);
+    next.spec.workdir = PathBuf::from("/tmp/history-refresh-next-tab");
+    next.diff_state.diff_target = Some(DiffTarget::commit(
+        commits[45].id.clone(),
+        PathBuf::from("a.rs"),
+    ));
+    next.diff_state.diff_state_rev += 1;
+    next.history_state.log = Loadable::Ready(Arc::new(log_page(commits, None)));
+    next.history_state.log_rev += 1;
+    state.repos.insert(0, next);
+    state.active_repo = Some(RepoId(2));
+    install_index(&mut state, index);
+    refresh_behind_a_diff(cx, &view, &store, &state);
+    wait_until(cx, "the hidden tab takes its index", |cx| {
+        cx.update(|_, app| history.read(app).indexed.presentation.is_some())
+    });
+
+    state.repos[0].diff_state.diff_target = None;
+    state.repos[0].diff_state.diff_state_rev += 1;
+    assert_eq!(
+        refresh_indexed(cx, &view, &store, &state, 103),
+        (0, 0.0, 103)
+    );
+}
+
+#[gpui::test]
 fn indexed_history_bootstrap_preserves_worktree_row_anchor(cx: &mut gpui::TestAppContext) {
     let (index, commits) = indexed_fixture(5000);
     let (view, cx, mut state, store) = mount(
@@ -2585,6 +2850,61 @@ fn indexed_history_bootstrap_preserves_worktree_row_anchor(cx: &mut gpui::TestAp
         cx.debug_bounds("indexed_history_viewport").is_some()
     });
     assert_eq!(logical_top(cx, &view), (50, 7.0, 5001));
+}
+
+#[gpui::test]
+fn a_commit_stays_in_place_when_the_worktree_row_at_the_top_goes_away(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (index, commits) = indexed_fixture(200);
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits.clone(), None)));
+    install_index(&mut state, index);
+    let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
+    let mut scan = |cx: &mut VisualTestContext, found: &[(&str, usize)]| {
+        let found: Vec<_> = found
+            .iter()
+            .map(|&(name, head)| (name, commits[head].id.as_ref()))
+            .collect();
+        set_dirty_worktrees(&mut state.repos[0], &found);
+        refresh_indexed(cx, &view, &store, &state, 200 + found.len());
+        let dirty = state.repos[0].worktree_dirty.ready().unwrap();
+        cx.update(|_, app| assert!(Arc::ptr_eq(&history.read(app).indexed.worktrees, dirty)));
+    };
+    let commit_50 = |cx: &mut VisualTestContext| {
+        cx.update(|_, app| {
+            let history = history.read(app);
+            let scroll = history.scroll_interaction.borrow();
+            let logical = scroll.logical.as_ref().unwrap();
+            let row = history.indexed.plan.list_ix_for_visible(50);
+            row as f64 * logical.height - logical.position()
+        })
+    };
+
+    // The dirty worktrees with their commits, which of them is at the top, and
+    // what the next scan finds.
+    for (before, at_top, after) in [
+        (vec![("a", 50)], 0, vec![]),
+        (vec![("a", 50), ("b", 50)], 0, vec![("b", 50)]),
+        (vec![("a", 50), ("b", 50)], 1, vec![("a", 50)]),
+        (vec![("a", 50), ("b", 50)], 0, vec![("b", 10)]),
+        (vec![("a", 10), ("b", 50)], 1, vec![]),
+        (vec![("a", 50)], 0, vec![("renamed", 50)]),
+        (vec![("a", 50)], 0, vec![("b", 10)]),
+    ] {
+        scan(cx, &before);
+        cx.update(|_, app| {
+            history.update(app, |history, cx| {
+                let row = history.indexed.plan.list_ix_for_worktree(at_top).unwrap();
+                let mut scroll = history.scroll_interaction.borrow_mut();
+                let logical = scroll.logical.as_mut().unwrap();
+                logical.set_position(row as f64 * logical.height + 7.0);
+                cx.notify();
+            });
+        });
+        let place = commit_50(cx);
+        scan(cx, &after);
+        assert_eq!(commit_50(cx), place, "{before:?}, then {after:?}");
+    }
 }
 
 #[gpui::test]

@@ -312,18 +312,10 @@ fn merge_maps_follow_two_and_three_way_scrollbars_and_release_their_gutters(
 
 #[gpui::test]
 fn warmed_merge_maps_reuse_the_projection_without_allocations(cx: &mut TestAppContext) {
-    crate::perf_alloc::in_allocation_test_process(
-        concat!(
-            module_path!(),
-            "::warmed_merge_maps_reuse_the_projection_without_allocations"
-        ),
-        || {
-            let (_dir, view, cx) = sparse_merge(cx);
-            let pane = diff_renderer(cx, &view);
-            edge(cx, REMOTE, true);
-            cx.update(|_, app| pane.read(app).assert_merge_map_allocations());
-        },
-    );
+    let (_dir, view, cx) = sparse_merge(cx);
+    let pane = diff_renderer(cx, &view);
+    edge(cx, REMOTE, true);
+    cx.update(|_, app| pane.read(app).assert_merge_map_allocations());
 }
 
 #[gpui::test]

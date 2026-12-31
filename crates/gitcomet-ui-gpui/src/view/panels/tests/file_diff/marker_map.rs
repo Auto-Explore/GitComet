@@ -135,21 +135,16 @@ fn rewrapping_cancels_an_empty_map_press(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn warmed_source_maps_are_allocation_free(cx: &mut TestAppContext) {
-    crate::perf_alloc::in_allocation_test_process(
-        concat!(module_path!(), "::warmed_source_maps_are_allocation_free"),
-        || {
-            let (view, cx) = sparse(cx, "map_allocations");
-            let pane = diff_renderer(cx, &view);
-            cx.update(|_, app| {
-                pane.update(app, |pane, cx| {
-                    pane.scroll_diff_to_item_strict(3500, gpui::ScrollStrategy::Center);
-                    cx.notify();
-                })
-            });
-            draw_and_drain_test_window(cx);
-            cx.update(|_, app| pane.read(app).assert_source_map_allocations());
-        },
-    );
+    let (view, cx) = sparse(cx, "map_allocations");
+    let pane = diff_renderer(cx, &view);
+    cx.update(|_, app| {
+        pane.update(app, |pane, cx| {
+            pane.scroll_diff_to_item_strict(3500, gpui::ScrollStrategy::Center);
+            cx.notify();
+        })
+    });
+    draw_and_drain_test_window(cx);
+    cx.update(|_, app| pane.read(app).assert_source_map_allocations());
 }
 
 #[gpui::test]
