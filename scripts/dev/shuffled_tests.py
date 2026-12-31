@@ -36,8 +36,10 @@ def run_harness(seed, executable, *args):
 
 def cargo_command(seed):
     runner = [sys.executable, str(Path(__file__).resolve()), "--harness", str(seed)]
-    return ["cargo", "test", "--color", "never", "--config",
-            f"target.'cfg(all())'.runner = {json.dumps(runner)}"]
+    return [
+        "cargo", "test", "--locked", "--color", "never",
+        "--config", f"target.'cfg(all())'.runner = {json.dumps(runner)}",
+    ]
 
 
 def results(output, seed):

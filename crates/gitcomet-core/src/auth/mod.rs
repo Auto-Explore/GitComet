@@ -133,10 +133,13 @@ pub fn take_staged_git_auth() -> Option<StagedGitAuth> {
     WORKER_AUTH.with_borrow_mut(|worker| {
         // After the first answer, further prompts in this operation must
         // leave both outer scopes and cross-thread handoffs untouched.
-        if !worker.scopes.is_empty() || worker.pending.is_some() {
-            return worker.current().take();
+        if let Some((_, answer)) = worker.scopes.last_mut() {
+            return answer.take();
         }
-        lock_or_recover(&SHARED_AUTH).take()
+        worker
+            .pending
+            .take()
+            .or_else(|| lock_or_recover(&SHARED_AUTH).take())
     })
 }
 
@@ -180,6 +183,7 @@ pub fn load_session_passphrases() -> Vec<CachedPassphraseEntry> {
 /// are never left staged for another thread, whether the run succeeds, fails,
 /// or panics. The `Rc` gives each scope an identity and keeps cleanup on
 /// the staging thread.
+#[must_use = "dropping this guard discards the staged credentials"]
 pub struct ScopedStagedGitAuth(Rc<()>);
 
 impl ScopedStagedGitAuth {
@@ -290,8 +294,6 @@ mod tests {
         if !in_isolated_auth_test(module_path!(), "session_passphrase_round_trips_and_clears") {
             return;
         }
-        clear_session_passphrase();
-
         assert!(load_session_passphrases().is_empty());
 
         remember_session_passphrase("Enter passphrase for key '/tmp/key-a':", "ssh-passphrase-a");
@@ -325,14 +327,10 @@ mod tests {
         ) {
             return;
         }
-        clear_session_passphrase();
-
         remember_session_passphrase("Enter passphrase for key '/tmp/key-a':", "first");
         remember_session_passphrase("Enter passphrase for key '/tmp/key-a':", "second");
 
         assert_eq!(load_session_passphrases().len(), 1);
         assert_eq!(load_session_passphrases()[0].secret, "second");
-
-        clear_session_passphrase();
     }
 }
