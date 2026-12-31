@@ -431,9 +431,15 @@ fn a_repository_uses_lfs_once_its_filter_is_configured() {
         return;
     }
     let root = tempfile::tempdir().expect("fixture directory");
-    let plain = repository(root.path(), "plain");
-    commit(&plain, "file.txt", "first\n");
-    assert!(!repository_uses_lfs(&plain));
+    let turned_off = repository(root.path(), "turned-off");
+    for key in ["filter.lfs.process", "filter.lfs.clean"] {
+        run_git(&turned_off, &["config", key, ""]);
+    }
+    commit(&turned_off, "file.txt", "first\n");
+    assert!(
+        !repository_uses_lfs(&turned_off),
+        "its own configuration empties the filter, whatever the machine's says"
+    );
 
     let configured = repository(root.path(), "configured");
     use_lfs(&configured);
