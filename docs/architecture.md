@@ -153,7 +153,7 @@ The extension API's `test-support` feature provides `FakeWindowHost`. Register t
 
 A progress card records `Progress`, each `ProgressSet` and one `ProgressClosed`, under the card's number.
 
-`open_clone_dialog` records `OpenCloneDialog` with the address it was given. `open_workspace` records `OpenWorkspace` with its paths and answers the fake's own window. `main_window` answers the fake's own window and records nothing. `activate` records `Activate`.
+`open_clone_dialog` records `OpenCloneDialog` with the address it was given. `open_workspace` records `OpenWorkspace` with its paths and answers the fake's own window. `main_window` records nothing. It answers the fake's own window until `set_main_window` names another host, or none for `HostError::WindowClosed`. `activate` records `Activate`.
 
 Register History visit handlers with `register_history_visit_handler` before calling `update_history_visit`, which `requests()` then records. The fake keeps one History visit per repository. `history_visit_data` returns what a contribution last kept there, to hand to its handler's restore, until the repository closes.
 

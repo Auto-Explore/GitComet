@@ -190,6 +190,16 @@ pub struct FakeWindowHost {
     next_progress: Cell<u64>,
     /// What each menu still open runs once closed.
     menus_open: RefCell<Vec<crate::OnMenuClosed>>,
+    main_window: RefCell<FakeMainWindow>,
+}
+
+/// What a fake answers for its main window.
+#[derive(Default)]
+enum FakeMainWindow {
+    #[default]
+    Own,
+    Other(WindowHost),
+    Closed,
 }
 
 impl FakeWindowHost {
@@ -221,6 +231,7 @@ impl FakeWindowHost {
             next_repo: Cell::new(1),
             next_progress: Cell::new(0),
             menus_open: RefCell::default(),
+            main_window: RefCell::default(),
         })
     }
 
@@ -359,6 +370,15 @@ impl FakeWindowHost {
         for on_closed in menus {
             on_closed(cx);
         }
+    }
+
+    /// Makes `main_window` answer `main`, as a Settings window answers the
+    /// main window beside it, or [`HostError::WindowClosed`] for `None`.
+    pub fn set_main_window(&self, main: Option<WindowHost>) {
+        *self.main_window.borrow_mut() = match main {
+            Some(main) => FakeMainWindow::Other(main),
+            None => FakeMainWindow::Closed,
+        };
     }
 
     /// Recorded operations and navigation outcomes, oldest first.
@@ -940,11 +960,15 @@ impl WindowHostImpl for FakeWindowHost {
         Ok(())
     }
 
-    /// Answers this fake's own window, since it knows no other.
+    /// Answers this fake's own window until `set_main_window` says otherwise.
     fn main_window(&self, _cx: &mut App) -> Result<WindowHost, HostError> {
-        Ok(WindowHost::new(
-            self.weak.upgrade().expect("live fake host"),
-        ))
+        match &*self.main_window.borrow() {
+            FakeMainWindow::Own => Ok(WindowHost::new(
+                self.weak.upgrade().expect("live fake host"),
+            )),
+            FakeMainWindow::Other(main) => Ok(main.clone()),
+            FakeMainWindow::Closed => Err(HostError::WindowClosed),
+        }
     }
 
     fn activate(&self, _cx: &mut App) -> Result<(), HostError> {
@@ -1033,6 +1057,24 @@ mod tests {
 
         assert_eq!(main.id(), host.id());
         assert_eq!(fake.requests(), [HostRequest::Activate]);
+    }
+
+    #[gpui::test]
+    fn a_fake_answers_the_main_window_a_test_names_or_none(cx: &mut gpui::TestAppContext) {
+        let settings = FakeWindowHost::new(WindowId::from(3));
+        let main = FakeWindowHost::new(WindowId::from(4));
+        let host = settings.host();
+
+        settings.set_main_window(Some(main.host()));
+        let named = cx.update(|cx| host.main_window(cx));
+        settings.set_main_window(None);
+        let closed = cx.update(|cx| host.main_window(cx));
+
+        assert_eq!(named.map(|window| window.id()), Ok(main.host().id()));
+        assert_eq!(
+            closed.map(|window| window.id()),
+            Err(HostError::WindowClosed)
+        );
     }
 
     #[gpui::test]
