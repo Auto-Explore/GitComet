@@ -2551,6 +2551,7 @@ dependencies = [
  "gitcomet-base",
  "gitcomet-core",
  "gitcomet-filesystem-native",
+ "gitcomet-test-startup",
  "gix-quote",
  "gix-validate",
  "jiff",
@@ -2852,6 +2853,14 @@ dependencies = [
  "tree-sitter-xml",
  "tree-sitter-yaml",
  "tree-sitter-zig",
+]
+
+[[package]]
+name = "gitcomet-test-startup"
+version = "0.4.0"
+dependencies = [
+ "ctor",
+ "gitcomet-base",
 ]
 
 [[package]]
