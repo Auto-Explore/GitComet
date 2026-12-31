@@ -367,6 +367,7 @@ mod extension_views;
 mod extensions;
 mod focused_diff_host;
 mod grouped_repo_tabs;
+mod home_listed_repositories;
 mod hosted_file_lists;
 mod hosted_panes;
 mod hosted_progress;

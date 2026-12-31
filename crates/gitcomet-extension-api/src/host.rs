@@ -457,6 +457,9 @@ pub trait WindowHostImpl {
     fn open_workspace(&self, _paths: Vec<PathBuf>, _cx: &mut App) -> Result<WindowHost, HostError> {
         Err(HostError::Unsupported)
     }
+    fn open_clone_dialog(&self, _address: &str, _cx: &mut App) -> Result<(), HostError> {
+        Err(HostError::Unsupported)
+    }
     fn terminals(&self, _cx: &App) -> Vec<TerminalTab> {
         Vec::new()
     }
@@ -997,6 +1000,13 @@ impl WindowHost {
         cx: &mut App,
     ) -> Result<WindowHost, HostError> {
         self.0.open_workspace(paths, cx)
+    }
+
+    /// Open the Clone dialog with `address` filled in, once the current
+    /// update ends. The user still chooses where the clone goes. A Settings
+    /// window has no Clone dialog and answers [`HostError::Unsupported`].
+    pub fn open_clone_dialog(&self, address: &str, cx: &mut App) -> Result<(), HostError> {
+        self.0.open_clone_dialog(address, cx)
     }
 
     pub fn dispatch(&self, msg: Msg, cx: &mut App) -> Result<(), HostError> {

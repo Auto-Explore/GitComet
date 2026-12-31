@@ -52,6 +52,11 @@ pub use progress::{ProgressCard, ProgressCardSpec, ProgressDetail, ProgressUpdat
 #[cfg(feature = "test-support")]
 pub mod fake_host;
 pub mod registry;
+pub mod repository_source;
+pub use repository_source::{
+    AskRepositoryListing, ListedRepository, RepositoryListing, RepositoryListingBody,
+    RepositoryListingMenu, RepositoryListingShown, RepositoryMenu, RepositorySource, SetupStep,
+};
 pub mod services;
 pub mod storage;
 pub use services::{RepositoryReader, StoreView, SyntaxService};

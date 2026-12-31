@@ -143,6 +143,7 @@ pub enum HostRequest {
     },
     Notify(SharedString),
     OpenUrl(String),
+    OpenCloneDialog(String),
     OpenPath(PathBuf),
     Restart(PathBuf),
     OpenTerminal {
@@ -929,6 +930,11 @@ impl WindowHostImpl for FakeWindowHost {
 
     fn open_url(&self, url: &str, _cx: &mut App) -> Result<(), HostError> {
         self.record(HostRequest::OpenUrl(url.to_string()));
+        Ok(())
+    }
+
+    fn open_clone_dialog(&self, address: &str, _cx: &mut App) -> Result<(), HostError> {
+        self.record(HostRequest::OpenCloneDialog(address.to_string()));
         Ok(())
     }
 

@@ -1251,6 +1251,18 @@ impl WindowHostImpl for HostWindow {
         self.live()?;
         crate::app::open_extension_workspace(paths, cx)
     }
+    fn open_clone_dialog(&self, address: &str, cx: &mut App) -> Result<(), HostError> {
+        self.live()?;
+        let weak = self.view.clone();
+        let window = self.window_handle;
+        let address = address.to_owned();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                let _ = weak.update(cx, |root, cx| root.open_clone_dialog(address, window, cx));
+            });
+        });
+        Ok(())
+    }
     fn set_branch_search(
         &self,
         query: String,

@@ -1158,7 +1158,11 @@ impl GitCometView {
         let home = cx.new(|cx| {
             let mut home = HomeView::new(
                 window.window_handle(),
+                weak_view.clone(),
                 tooltip_host.downgrade(),
+                extension_window
+                    .as_ref()
+                    .map(super::extension_host::ExtensionWindow::host),
                 ui_session.pinned_repos.clone(),
                 ui_session.recent_repos.clone(),
                 cx,

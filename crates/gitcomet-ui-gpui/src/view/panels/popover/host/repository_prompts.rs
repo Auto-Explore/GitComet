@@ -117,6 +117,21 @@ impl PopoverHost {
         (!is_submittable_branch_name(name)).then_some("Complete the tag name after the slash.")
     }
 
+    /// Puts `address` in the Clone dialog's URL field, for it to open with.
+    pub(in crate::view) fn set_clone_address(
+        &mut self,
+        address: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.clone_repo_url_input
+            .update(cx, |input, cx| input.set_text(address, cx));
+    }
+
+    #[cfg(test)]
+    pub(in crate::view) fn clone_address_for_test(&self, cx: &gpui::App) -> String {
+        self.clone_repo_url_input.read(cx).text().to_string()
+    }
+
     pub(in crate::view::panels::popover) fn clone_repo_disabled_reason(
         &self,
         cx: &gpui::App,

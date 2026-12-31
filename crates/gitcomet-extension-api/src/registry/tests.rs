@@ -609,6 +609,37 @@ fn git_credential_provider_has_one_owner() {
     }));
 }
 
+#[test]
+fn repository_source_has_one_owner() {
+    let source = |id| Fixture {
+        id,
+        register: |r| {
+            r.repository_source(
+                "repositories",
+                crate::RepositorySource::new(crate::SlotSignal::default(), |_, _| {
+                    crate::RepositoryListing::new("Remote", crate::RepositoryListingBody::Loading)
+                }),
+            );
+        },
+    };
+    assert!(
+        build(vec![source("com.example.a")])
+            .ok()
+            .unwrap()
+            .repository_source()
+            .is_some()
+    );
+    assert!(Registry::default().repository_source().is_none());
+    let errors = build(vec![source("com.example.a"), source("com.example.b")])
+        .err()
+        .expect("competing repository sources must be refused");
+    assert!(errors.iter().any(|error| {
+        error
+            .message
+            .contains("repository_source has more than one provider")
+    }));
+}
+
 fn ref_menu_item(label: &'static str) -> crate::RefMenuItemDescriptor {
     crate::RefMenuItemDescriptor::new(label, |_, _, _| {})
 }

@@ -123,11 +123,28 @@ A credential is passed in the environment of one Git command, so every program t
 - **Commands that cannot prompt:** a command that only writes the working tree, such as `checkout`, has no prompt and takes no typed login. When its credential is refused it fails with that credential's sentence.
 - **Failure text:** a failed command ends with each `unavailable` sentence, and with the sentence of each provided credential it used. The credential the prompt asks to replace is not named again. Nothing is added when Git refused for a local reason, such as a merge stopped by local changes.
 
+### Listing repositories from an extension
+
+An extension that knows of repositories elsewhere, such as an account's on a Git host, lists them on Home beside the user's own. [Repository source API](../crates/gitcomet-extension-api/src/repository_source.rs)
+
+- **Register:** `Registrar::repository_source(local, RepositorySource::new(signal, listing))`. One extension may register a source, and a second one fails the registry's build.
+- **Listing:** `listing` answers a `RepositoryListing`: a title, an optional header menu whose label names what is chosen now, and a body. The body is `Setup` with a message and steps, `Loading`, or `Repositories` with rows and an optional caption.
+- **Row:** a `ListedRepository` has a name, an id that stays the same between listings and the address a clone is made from. It may add a note, a picture or icon, the path of its local clone and a menu.
+- **Draw:** Home draws the listing as a third column. The search box filters its rows and setup steps by name and note, and the arrow keys walk all three columns as one run. Where three columns do not fit, the listed one goes under the other two.
+- **Activate:** Enter or a click opens a row that has a path, and opens the Clone dialog with the row's address for one that has none. A setup step runs its action.
+- **Menu:** a row's menu opens on right click, from the row's button and with Shift+F10. An entry that clones from another address calls `WindowHost::open_clone_dialog(address)`.
+- **Update:** the host asks `listing` while it draws, and again only after the source's `SlotSignal` has moved. After the list changes, bump the signal and invalidate `Slot::Home` in each window.
+- **Reading:** `listing` must not start work. The host calls `RepositorySource::on_shown` when Home comes into view and when its window becomes active again, once that update has ended. Start reading there.
+
+A Settings window has no Clone dialog, so `open_clone_dialog` answers `HostError::Unsupported` there.
+
 ### Testing with FakeWindowHost
 
 The extension API's `test-support` feature provides `FakeWindowHost`. Register the descriptor with `register_repository_view` and use a GPUI test window's ID to exercise preparation. After running pending GPUI tasks, `requests()` reports actual selections, declines and cancellations. Register canvas overlays with `register_canvas_overlay` to receive visibility callbacks, including `Dropped` when an overlay is forgotten or its repository closes. [Fake host](../crates/gitcomet-extension-api/src/fake_host.rs)
 
 A progress card records `Progress`, each `ProgressSet` and one `ProgressClosed`, under the card's number.
+
+`open_clone_dialog` records `OpenCloneDialog` with the address it was given.
 
 Register History visit handlers with `register_history_visit_handler` before calling `update_history_visit`, which `requests()` then records. The fake keeps one History visit per repository. `history_visit_data` returns what a contribution last kept there, to hand to its handler's restore, until the repository closes.
 
