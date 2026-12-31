@@ -159,6 +159,30 @@ fn yaml_keep_chomping_includes_blank_lines_before_the_next_key() {
 }
 
 #[test]
+fn yaml_block_scalar_lines_end_before_a_carriage_return() {
+    assert_eq!(
+        compare_texts(
+            "workflow.yml",
+            "run: |\r\n  first\r\n  last\r\n",
+            "run: |\r\n  first\r\n\r\n  mid\r\n  last\r\n",
+        ),
+        "YAML | 0:0 1:1 -:2 -:3 2:4 | R2[0-0]; R3[0-5]"
+    );
+}
+
+#[test]
+fn yaml_block_scalar_marks_a_line_that_only_gained_trailing_spaces() {
+    assert_eq!(
+        compare_texts(
+            "workflow.yml",
+            "run: |\n  first\n  last\n",
+            "run: |\n  first  \n  last\n",
+        ),
+        "YAML | 0:0 1:1 2:2 | L1[0-7] R1[0-9]"
+    );
+}
+
+#[test]
 fn missing_final_newline_still_parses_line_oriented_grammars() {
     assert_eq!(
         compare_texts("Makefile", "all:\n\techo a", "all:\n\techo b"),
