@@ -871,8 +871,12 @@ fn check_shutdown_requested_during_move_drain(
             target_workspace: None,
         },
     );
-    // A close cannot ask a store that is publishing, so it tries again later.
-    let publishing = busy.then(|| store.hold_state_for_test());
+    // A close cannot ask a store that is publishing, so it tries again later:
+    // here after the move has looked for its save.
+    let publishing = busy.then(|| {
+        cx.advance_clock(std::time::Duration::from_millis(10));
+        store.hold_state_for_test()
+    });
     cx.update(|window, app| {
         view.update(app, |view, cx| {
             if quit {
