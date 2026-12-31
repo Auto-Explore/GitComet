@@ -15,21 +15,47 @@ const USERNAME_ENV_PREFIX: &str = "GITCOMET_PROVIDED_USERNAME_";
 const SECRET_ENV_PREFIX: &str = "GITCOMET_PROVIDED_SECRET_";
 const SETTINGS_PER_CREDENTIAL: usize = 3;
 
-const WORKING_TREE_WRITERS: [&str; 10] = [
+const WORKING_TREE_WRITERS: [&str; 8] = [
     "checkout",
     "switch",
-    "restore",
-    "reset",
     "merge",
     "rebase",
     "cherry-pick",
     "revert",
-    "stash",
-    "worktree",
+    "am",
+    "checkout-index",
 ];
+const STASH_WRITERS: [&str; 4] = ["push", "pop", "apply", "branch"];
+const RESET_MODES_WRITING_FILES: [&str; 3] = ["--hard", "--merge", "--keep"];
+const RESTORE_STAGED: [&str; 2] = ["--staged", "-S"];
+const RESTORE_WORKTREE: [&str; 2] = ["--worktree", "-W"];
 
-pub fn writes_the_working_tree(subcommand: &str) -> bool {
-    WORKING_TREE_WRITERS.contains(&subcommand)
+/// Whether this invocation can write files into the working tree, and so
+/// can make a smudge filter download them. Decided from the options too,
+/// which end at `--`: `git worktree list` and `git stash store` only read or
+/// write refs, and `git reset HEAD -- file` changes the index alone.
+pub fn writes_the_working_tree(subcommand: &str, arguments: std::process::CommandArgs<'_>) -> bool {
+    if WORKING_TREE_WRITERS.contains(&subcommand) {
+        return true;
+    }
+    let options: Vec<&str> = arguments
+        .filter_map(OsStr::to_str)
+        .take_while(|argument| *argument != "--")
+        .collect();
+    let has = |wanted: &[&str]| options.iter().any(|option| wanted.contains(option));
+    let verb = options
+        .iter()
+        .copied()
+        .find(|option| !option.starts_with('-'));
+    match subcommand {
+        "reset" => has(&RESET_MODES_WRITING_FILES),
+        "restore" => !has(&RESTORE_STAGED) || has(&RESTORE_WORKTREE),
+        "stash" => verb.is_none_or(|verb| STASH_WRITERS.contains(&verb)),
+        "worktree" => verb == Some("add"),
+        "apply" => !has(&["--cached"]),
+        "read-tree" => has(&["-u"]),
+        _ => false,
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -71,9 +97,9 @@ pub fn git_credential_source(
     uses_lfs: impl FnOnce() -> bool,
 ) -> Option<GitCredentialSource> {
     let provider = PROVIDER.read().unwrap_or_else(|e| e.into_inner()).clone()?;
-    let (subcommand, _) = crate::process::git_subcommand(cmd, false)?;
+    let (subcommand, arguments) = crate::process::git_subcommand(cmd, false)?;
     (crate::process::subcommand_reaches_a_server(subcommand)
-        || (writes_the_working_tree(subcommand) && uses_lfs()))
+        || (writes_the_working_tree(subcommand, arguments) && uses_lfs()))
     .then_some(GitCredentialSource(provider))
 }
 

@@ -98,11 +98,11 @@ pub(super) struct LfsProgressMonitor {
 
 /// Subcommands that can upload, download or check out LFS content.
 pub(super) fn may_transfer_lfs_content(cmd: &Command) -> bool {
-    git_subcommand(cmd, false).is_some_and(|(subcommand, _)| {
+    git_subcommand(cmd, false).is_some_and(|(subcommand, arguments)| {
         matches!(
             subcommand,
             "lfs" | "push" | "pull" | "fetch" | "clone" | "submodule"
-        ) || gitcomet_core::auth::provided::writes_the_working_tree(subcommand)
+        ) || gitcomet_core::auth::provided::writes_the_working_tree(subcommand, arguments)
     })
 }
 

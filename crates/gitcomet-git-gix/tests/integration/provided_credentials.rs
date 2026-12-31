@@ -426,7 +426,7 @@ fn without_a_provider_the_same_checkout_cannot_download() {
 }
 
 #[test]
-fn a_repository_uses_lfs_once_its_filter_is_configured_and_its_store_exists() {
+fn a_repository_uses_lfs_once_its_filter_is_configured() {
     if !git_lfs_available() {
         return;
     }
@@ -439,12 +439,84 @@ fn a_repository_uses_lfs_once_its_filter_is_configured_and_its_store_exists() {
     use_lfs(&configured);
     commit(&configured, "file.txt", "first\n");
     assert!(
-        !repository_uses_lfs(&configured),
-        "a filter with no store has fetched nothing yet"
+        repository_uses_lfs(&configured),
+        "its first large file is still to be downloaded"
     );
-
-    commit(&configured, ".gitattributes", "*.bin filter=lfs -text\n");
-    commit(&configured, "a.bin", "a large file\n");
-    assert!(repository_uses_lfs(&configured));
     assert!(!repository_uses_lfs(&root.path().join("missing")));
+}
+
+#[test]
+fn the_first_large_file_of_a_clone_downloads_through_the_provided_credential() {
+    if !git_lfs_available() {
+        return;
+    }
+    let root = tempfile::tempdir().expect("fixture directory");
+    let remote = repository(root.path(), "remote");
+    use_lfs(&remote);
+    commit(&remote, "file.txt", "no large file yet\n");
+    run_git(&remote, &["switch", "-qc", "other"]);
+    commit(&remote, ".gitattributes", "*.bin filter=lfs -text\n");
+    commit(&remote, "b.bin", "the first large file\n");
+    run_git(&remote, &["switch", "-q", "main"]);
+    let server = HttpRemote::start(&remote, USERNAME, TOKEN);
+    let local = repository(root.path(), "local");
+    use_lfs(&local);
+    run_git(&local, &["remote", "add", "origin", &server.url()]);
+    let signed_in =
+        format!("credential.helper=!f() {{ echo username={USERNAME}; echo password={TOKEN}; }}; f");
+    run_git(&local, &["-c", &signed_in, "fetch", "-q", "origin"]);
+    run_git(
+        &local,
+        &["-c", &signed_in, "switch", "-qc", "main", "origin/main"],
+    );
+    run_git(&local, &["branch", "-q", "other", "origin/other"]);
+    assert!(
+        !local.join(".git/lfs/objects").exists(),
+        "nothing large was downloaded yet"
+    );
+    let _provided = Provided::signing_in(&server.url(), TOKEN);
+    let opened = GixBackend.open(&local).expect("open repository");
+
+    opened
+        .checkout_branch("other")
+        .expect("the checkout downloads the large file");
+
+    assert_eq!(
+        fs::read_to_string(local.join("b.bin")).expect("the large file"),
+        "the first large file\n"
+    );
+    assert_eq!(lfs_batches(&server), 1);
+}
+
+#[test]
+fn listing_worktrees_in_a_repository_that_uses_lfs_asks_for_no_credential() {
+    let root = tempfile::tempdir().expect("fixture directory");
+    let repo = repository(root.path(), "repo");
+    use_lfs(&repo);
+    commit(&repo, "file.txt", "first\n");
+    let linked = root.path().join("linked");
+    run_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--",
+            linked.to_str().expect("a path"),
+        ],
+    );
+    let provided = Provided::signing_in("https://forge.test/team/api.git", TOKEN);
+    let opened = GixBackend.open(&repo).expect("open repository");
+
+    let listed = opened
+        .list_worktrees(&gitcomet_core::services::CancellationToken::default())
+        .expect("the worktrees");
+
+    assert_eq!(listed.len(), 2);
+    let asked_here: Vec<PathBuf> = provided
+        .asked_about()
+        .into_iter()
+        .filter(|workdir| workdir.starts_with(root.path()))
+        .collect();
+    assert_eq!(asked_here, Vec::<PathBuf>::new());
 }

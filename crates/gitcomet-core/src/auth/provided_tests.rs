@@ -838,33 +838,78 @@ fn network_commands_ask_the_provider_and_working_tree_writers_only_with_lfs() {
             "{subcommand}"
         );
     }
-    for subcommand in [
-        "checkout",
-        "switch",
-        "restore",
-        "reset",
-        "merge",
-        "rebase",
-        "cherry-pick",
-        "revert",
-        "stash",
-        "worktree",
-    ] {
-        let command = git(&["-C", "/work/api", subcommand]);
+    let writers: [&[&str]; 25] = [
+        &["checkout"],
+        &["switch"],
+        &["restore", "file.txt"],
+        &[
+            "restore",
+            "--source=HEAD",
+            "--staged",
+            "--worktree",
+            "file.txt",
+        ],
+        &["restore", "-S", "-W", "file.txt"],
+        &["restore", "-SW", "file.txt"],
+        &["restore", "--", "--staged"],
+        &["reset", "--hard", "HEAD~1"],
+        &["reset", "--merge", "HEAD"],
+        &["reset", "--keep", "HEAD~1"],
+        &["merge"],
+        &["rebase"],
+        &["cherry-pick"],
+        &["revert"],
+        &["am", "--3way", "--", "change.patch"],
+        &["checkout-index"],
+        &["stash"],
+        &["stash", "push"],
+        &["stash", "pop", "-q", "--index"],
+        &["stash", "apply"],
+        &["stash", "branch", "topic"],
+        &["worktree", "add", "--", "../other"],
+        &["apply", "--3way", "--", "change.patch"],
+        &["read-tree", "-u", "-m", "HEAD"],
+        &["read-tree", "-m", "-u", "HEAD"],
+    ];
+    for invocation in writers {
+        let command = git(&[&["-C", "/work/api"], invocation].concat());
         assert!(
             git_credential_source(&command, || true).is_some(),
-            "{subcommand}"
+            "{invocation:?}"
         );
         assert!(
             git_credential_source(&command, || false).is_none(),
-            "{subcommand}"
+            "{invocation:?}"
         );
     }
-    for subcommand in ["status", "commit", "log", "add"] {
-        let command = git(&["-C", "/work/api", subcommand]);
+    let never_ask: [&[&str]; 21] = [
+        &["status"],
+        &["commit"],
+        &["log"],
+        &["add"],
+        &["reset"],
+        &["reset", "HEAD", "--", "file.txt"],
+        &["reset", "-q", "--"],
+        &["reset", "--soft", "HEAD~1"],
+        &["reset", "--mixed", "HEAD~1"],
+        &["reset", "HEAD", "--", "--hard"],
+        &["restore", "--staged", "file.txt"],
+        &["restore", "-S", "file.txt"],
+        &["worktree", "list", "--porcelain", "-z"],
+        &["worktree", "prune"],
+        &["worktree", "repair", "--"],
+        &["worktree", "remove", "../other"],
+        &["stash", "store", "-m", "kept", "0123abc"],
+        &["stash", "drop", "stash@{0}"],
+        &["stash", "list"],
+        &["apply", "--cached", "--", "change.patch"],
+        &["read-tree", "HEAD"],
+    ];
+    for invocation in never_ask {
+        let command = git(&[&["-C", "/work/api"], invocation].concat());
         assert!(
-            git_credential_source(&command, || panic!("{subcommand} never asks")).is_none(),
-            "{subcommand}"
+            git_credential_source(&command, || panic!("{invocation:?} never asks")).is_none(),
+            "{invocation:?}"
         );
     }
 }
