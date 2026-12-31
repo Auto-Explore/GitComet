@@ -136,7 +136,16 @@ An extension that knows of repositories elsewhere, such as an account's on a Git
 - **Update:** the host asks `listing` while it draws, and again only after the source's `SlotSignal` has moved. After the list changes, bump the signal and invalidate `Slot::Home` in each window.
 - **Reading:** `listing` must not start work. The host calls `RepositorySource::on_shown` when Home comes into view and when its window becomes active again, once that update has ended. Start reading there.
 
-A Settings window has no Clone dialog, so `open_clone_dialog` answers `HostError::Unsupported` there.
+A Settings window has no Clone dialog, so `open_clone_dialog` answers `HostError::Unsupported` there. Open it in the main window instead, as [Reaching a main window from Settings](#reaching-a-main-window-from-settings) says.
+
+### Reaching a main window from Settings
+
+A Settings window has no repository, no Clone dialog and no store. An extension's page there asks its host for the main window and works through that window's host. [Window host](../crates/gitcomet-extension-api/src/host.rs)
+
+- **Find:** `WindowHost::main_window(cx)` answers the host of the main window the app routes its own commands to. That is the main window in front, else the one last worked in, else any open one. A main window answers itself.
+- **Use:** the answered host does everything a main window's host does, such as `open_clone_dialog`, `dispatch` and `navigate`.
+- **Show:** `WindowHost::activate(cx)` brings a host's window to the front once the current update ends.
+- **None open:** `main_window` answers `HostError::WindowClosed`. `open_workspace` opens a main window from any host.
 
 ### Testing with FakeWindowHost
 
@@ -144,7 +153,7 @@ The extension API's `test-support` feature provides `FakeWindowHost`. Register t
 
 A progress card records `Progress`, each `ProgressSet` and one `ProgressClosed`, under the card's number.
 
-`open_clone_dialog` records `OpenCloneDialog` with the address it was given. `open_workspace` records `OpenWorkspace` with its paths and answers the fake's own window.
+`open_clone_dialog` records `OpenCloneDialog` with the address it was given. `open_workspace` records `OpenWorkspace` with its paths and answers the fake's own window. `main_window` answers the fake's own window and records nothing. `activate` records `Activate`.
 
 Register History visit handlers with `register_history_visit_handler` before calling `update_history_visit`, which `requests()` then records. The fake keeps one History visit per repository. `history_visit_data` returns what a contribution last kept there, to hand to its handler's restore, until the repository closes.
 

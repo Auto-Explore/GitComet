@@ -15,9 +15,23 @@ struct Forge {
     shown: Cell<usize>,
     connected: Cell<usize>,
     menus: Cell<usize>,
+    /// The host of the Settings window the extension last saw open.
+    settings: RefCell<Option<WindowHost>>,
 }
 
 impl Forge {
+    fn new() -> Rc<Self> {
+        Rc::new(Self {
+            signal: SlotSignal::default(),
+            body: RefCell::new(RepositoryListingBody::Loading),
+            listings: Cell::new(0),
+            shown: Cell::new(0),
+            connected: Cell::new(0),
+            menus: Cell::new(0),
+            settings: RefCell::new(None),
+        })
+    }
+
     fn lists(&self, body: RepositoryListingBody) {
         *self.body.borrow_mut() = body;
         self.signal.bump();
@@ -48,6 +62,18 @@ impl Extension for ForgeExtension {
             })
             .on_shown(move |_, _| seen.shown.set(seen.shown.get() + 1)),
         );
+    }
+
+    fn window_opened(
+        &self,
+        host: WindowHost,
+        _: &mut Window,
+        _: &mut App,
+    ) -> Option<Box<dyn WindowExtension>> {
+        if host.kind() == gitcomet_core::identity::WindowKind::Settings {
+            *self.0.settings.borrow_mut() = Some(host);
+        }
+        None
     }
 }
 
@@ -87,14 +113,7 @@ fn listed_home(
     gpui::Entity<GitCometView>,
     &mut gpui::VisualTestContext,
 ) {
-    let forge = Rc::new(Forge {
-        signal: SlotSignal::default(),
-        body: RefCell::new(RepositoryListingBody::Loading),
-        listings: Cell::new(0),
-        shown: Cell::new(0),
-        connected: Cell::new(0),
-        menus: Cell::new(0),
-    });
+    let forge = Forge::new();
     *forge.body.borrow_mut() = body(&forge);
     cx.update(|cx| {
         super::super::extension_host::install(
@@ -667,6 +686,121 @@ fn an_extension_opens_the_clone_dialog_with_an_address_of_its_choice(
     assert_eq!(clone_dialog_address(&view, cx).as_deref(), Some(API_SSH));
 }
 
+/// A Settings window beside what is already open, with the host the fixture
+/// extension was handed for it.
+fn settings_window(
+    forge: &Rc<Forge>,
+    cx: &mut gpui::TestAppContext,
+) -> (gpui::WindowId, WindowHost) {
+    let window = cx.update(|app| {
+        app.open_window(Default::default(), |window, cx| {
+            cx.new(|cx| SettingsWindowView::new(window, cx))
+        })
+        .expect("the Settings window opens")
+    });
+    cx.run_until_parked();
+    let host = forge.settings.borrow_mut().take();
+    (
+        window.window_id(),
+        host.expect("the extension saw Settings open"),
+    )
+}
+
+#[gpui::test]
+fn a_settings_window_opens_the_clone_dialog_in_the_main_window(cx: &mut gpui::TestAppContext) {
+    let (forge, view, cx) = listed_home(cx, |forge| repositories(vec![api(forge)]));
+    let (_, settings) = settings_window(&forge, cx);
+
+    let opened_in = cx.update(|_window, app| {
+        assert_eq!(
+            settings.open_clone_dialog(API_SSH, app),
+            Err(HostError::Unsupported)
+        );
+        let main = settings.main_window(app)?;
+        main.open_clone_dialog(API_SSH, app)?;
+        Ok::<_, HostError>(main.id())
+    });
+
+    let main = cx.update(|_window, app| {
+        view.read(app)
+            .extension_window
+            .as_ref()
+            .unwrap()
+            .host()
+            .id()
+    });
+    assert_eq!(opened_in, Ok(main));
+    assert_eq!(clone_dialog_address(&view, cx).as_deref(), Some(API_SSH));
+}
+
+#[gpui::test]
+fn the_main_window_of_a_main_window_is_itself_with_another_in_front(cx: &mut gpui::TestAppContext) {
+    let (_forge, view, cx) = listed_home(cx, |forge| repositories(vec![api(forge)]));
+    let host = cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (_other, in_front) = GitCometView::open_test_window(cx, store, events);
+    in_front.update(|window, _app| window.activate());
+    in_front.run_until_parked();
+
+    let main = in_front.update(|_window, app| host.main_window(app));
+
+    assert_eq!(main.map(|main| main.id()), Ok(host.id()));
+}
+
+#[gpui::test]
+fn a_settings_window_whose_main_window_closed_is_told_so(cx: &mut gpui::TestAppContext) {
+    let (forge, view, cx) = listed_home(cx, |forge| repositories(vec![api(forge)]));
+    let (_, settings) = settings_window(&forge, cx);
+    assert!(cx.update(|_window, app| settings.main_window(app)).is_ok());
+
+    cx.update(|window, _app| window.remove_window());
+    cx.run_until_parked();
+    drop(view);
+
+    let (main, hosts_kept) = cx.cx.update(|app| {
+        (
+            settings.main_window(app),
+            super::super::extension_host::open_host_count(app),
+        )
+    });
+    assert_eq!(main.map(|main| main.id()), Err(HostError::WindowClosed));
+    assert_eq!(hosts_kept, 0, "a closed window's host is forgotten");
+}
+
+#[gpui::test]
+fn a_settings_window_with_no_main_window_open_is_told_so(cx: &mut gpui::TestAppContext) {
+    let forge = Forge::new();
+    cx.update(|app| {
+        super::super::extension_host::install(
+            Registry::build(vec![Box::new(ForgeExtension(forge.clone()))]).unwrap(),
+            app,
+        )
+    });
+    let (_, settings) = settings_window(&forge, cx);
+
+    let main = cx.update(|app| settings.main_window(app));
+
+    assert_eq!(main.map(|main| main.id()), Err(HostError::WindowClosed));
+}
+
+#[gpui::test]
+fn a_window_asked_forward_becomes_the_active_one(cx: &mut gpui::TestAppContext) {
+    let (forge, view, cx) = listed_home(cx, |forge| repositories(vec![api(forge)]));
+    let main = cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());
+    let main_window = cx.window_handle().window_id();
+    let (settings_window, settings) = settings_window(&forge, cx);
+    let active = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|_window, app| app.active_window().map(|window| window.window_id()))
+    };
+
+    cx.update(|_window, app| settings.activate(app)).unwrap();
+    assert_eq!(active(cx), Some(settings_window));
+
+    cx.update(|_window, app| main.activate(app)).unwrap();
+    assert_eq!(active(cx), Some(main_window));
+}
+
 /// A square picture of one colour, as a forge serves an owner's avatar.
 #[cfg(target_os = "linux")]
 fn picture(rgb: [u8; 3]) -> gpui::ImageSource {
@@ -884,14 +1018,7 @@ fn home_listed_repositories_visual_capture() {
     drop(plain);
 
     let mut cx = context();
-    let forge = Rc::new(Forge {
-        signal: SlotSignal::default(),
-        body: RefCell::new(RepositoryListingBody::Loading),
-        listings: Cell::new(0),
-        shown: Cell::new(0),
-        connected: Cell::new(0),
-        menus: Cell::new(0),
-    });
+    let forge = Forge::new();
     cx.update(|app| {
         crate::workspaces::initialize_for_test(app, workspaces());
         super::super::extension_host::install(

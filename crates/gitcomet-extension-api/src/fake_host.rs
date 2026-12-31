@@ -145,6 +145,7 @@ pub enum HostRequest {
     OpenUrl(String),
     OpenCloneDialog(String),
     OpenWorkspace(Vec<PathBuf>),
+    Activate,
     OpenPath(PathBuf),
     Restart(PathBuf),
     OpenTerminal {
@@ -939,6 +940,18 @@ impl WindowHostImpl for FakeWindowHost {
         Ok(())
     }
 
+    /// Answers this fake's own window, since it knows no other.
+    fn main_window(&self, _cx: &mut App) -> Result<WindowHost, HostError> {
+        Ok(WindowHost::new(
+            self.weak.upgrade().expect("live fake host"),
+        ))
+    }
+
+    fn activate(&self, _cx: &mut App) -> Result<(), HostError> {
+        self.record(HostRequest::Activate);
+        Ok(())
+    }
+
     /// Records the paths and answers this fake's own window, since it opens
     /// no other.
     fn open_workspace(&self, paths: Vec<PathBuf>, _cx: &mut App) -> Result<WindowHost, HostError> {
@@ -1006,6 +1019,20 @@ mod tests {
 
         assert_eq!(opened.map(|window| window.id()), Ok(host.id()));
         assert_eq!(fake.requests(), [HostRequest::OpenWorkspace(paths)]);
+    }
+
+    #[gpui::test]
+    fn the_main_window_is_the_fakes_own_and_bringing_it_forward_is_recorded(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fake = FakeWindowHost::new(WindowId::from(3));
+        let host = fake.host();
+
+        let main = cx.update(|cx| host.main_window(cx)).unwrap();
+        cx.update(|cx| main.activate(cx)).unwrap();
+
+        assert_eq!(main.id(), host.id());
+        assert_eq!(fake.requests(), [HostRequest::Activate]);
     }
 
     #[gpui::test]
