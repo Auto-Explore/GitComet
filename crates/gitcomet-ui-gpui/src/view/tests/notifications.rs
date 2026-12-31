@@ -1749,6 +1749,7 @@ fn try_auth_prompt_submit_passphrase_without_secret_shows_inline_error(
         operation: AuthRetryOperation::Clone {
             url: "git@example.com:repo.git".to_string(),
             dest: PathBuf::from("/tmp/repo"),
+            options: Default::default(),
         },
     });
     let state = Arc::new(state);
@@ -1786,6 +1787,7 @@ fn try_auth_prompt_submit_passphrase_dispatches_submit(cx: &mut gpui::TestAppCon
         operation: AuthRetryOperation::Clone {
             url: "git@example.com:repo.git".to_string(),
             dest: PathBuf::from("/tmp/repo"),
+            options: Default::default(),
         },
     });
     let state = Arc::new(state);
@@ -1830,6 +1832,7 @@ fn try_auth_prompt_submit_username_password_empty_username_shows_inline_error(
         operation: AuthRetryOperation::Clone {
             url: "https://example.com/repo.git".to_string(),
             dest: PathBuf::from("/tmp/repo"),
+            options: Default::default(),
         },
     });
     let state = Arc::new(state);
@@ -1869,6 +1872,7 @@ fn try_auth_prompt_submit_username_password_dispatches_submit(cx: &mut gpui::Tes
         operation: AuthRetryOperation::Clone {
             url: "https://example.com/repo.git".to_string(),
             dest: PathBuf::from("/tmp/repo"),
+            options: Default::default(),
         },
     });
     let state = Arc::new(state);
@@ -2090,6 +2094,7 @@ fn auth_prompt_is_a_toast_that_stays_until_answered(cx: &mut gpui::TestAppContex
         operation: AuthRetryOperation::Clone {
             url: "git@example.com:repo.git".to_string(),
             dest: PathBuf::from("/tmp/repo"),
+            options: Default::default(),
         },
     });
     let state = Arc::new(state);

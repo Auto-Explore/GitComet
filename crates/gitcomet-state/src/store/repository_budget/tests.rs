@@ -275,6 +275,7 @@ fn clone_authentication_does_not_pin_existing_repository_tabs() {
         operation: AuthRetryOperation::Clone {
             url: "https://example.com/repo.git".into(),
             dest: "/clone".into(),
+            options: Default::default(),
         },
     });
     park_inactive(&mut state, &mut runtimes, SystemTime::now());
@@ -333,6 +334,7 @@ fn only_read_failures_with_typed_descriptor_errors_request_recovery() {
             url: "example".into(),
             dest: "/clone".into(),
             result: Err(exhausted()),
+            options: Default::default(),
         }),
         None
     );

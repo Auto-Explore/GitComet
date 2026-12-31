@@ -11,7 +11,7 @@ use super::util::{
     refresh_primary_effect_capacity, selected_conflict_target, selected_diff_load_plan,
 };
 use crate::model::{
-    AppNotificationKind, AppState, CloneOpState, CloneOpStatus, CloneProgressMeter,
+    AppNotificationKind, AppState, CloneOpState, CloneOpStatus, CloneOptions, CloneProgressMeter,
     CloneProgressStage, DiagnosticKind, GitLogSettings, LoadKind, Loadable, NavigationTarget,
     RepoId, RepoState, SidebarMode,
 };
@@ -1480,7 +1480,12 @@ fn fill_set_active_repo_inline_impl(
     }
 }
 
-pub(super) fn clone_repo(state: &mut AppState, url: String, dest: PathBuf) -> Vec<Effect> {
+pub(super) fn clone_repo(
+    state: &mut AppState,
+    url: String,
+    dest: PathBuf,
+    options: CloneOptions,
+) -> Vec<Effect> {
     state.clone = Some(CloneOpState {
         url: Arc::<str>::from(url.as_str()),
         dest: Arc::new(dest.clone()),
@@ -1492,6 +1497,7 @@ pub(super) fn clone_repo(state: &mut AppState, url: String, dest: PathBuf) -> Ve
     vec![Effect::CloneRepo {
         url,
         dest,
+        options,
         remote_url_policy: state.remote_url_policy,
         auth: None,
     }]

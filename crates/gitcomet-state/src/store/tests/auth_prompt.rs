@@ -624,6 +624,7 @@ fn clone_finished_auth_error_sets_clone_retry_prompt() {
             result: Err(auth_error(
                 "git clone failed: fatal: could not read Username for 'https://example.com': terminal prompts disabled",
             )),
+            options: Default::default(),
         }),
     );
 
@@ -638,6 +639,7 @@ fn clone_finished_auth_error_sets_clone_retry_prompt() {
         AuthRetryOperation::Clone {
             url,
             dest: dest.clone(),
+            options: Default::default(),
         }
     );
     assert!(
@@ -646,6 +648,73 @@ fn clone_finished_auth_error_sets_clone_retry_prompt() {
             .as_deref()
             .is_some_and(|output| output.contains("could not read Username"))
     );
+}
+
+#[test]
+fn a_clone_that_stops_for_a_login_is_tried_again_with_its_own_options() {
+    let _lock = super::staged_auth_test_lock();
+    clear_staged_git_auth();
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let url = "https://example.com/private/repo.git".to_string();
+    let dest = PathBuf::from("/tmp/private-repo");
+    let options = crate::model::CloneOptions {
+        branch: Some("release".to_owned()),
+        no_tags: true,
+        ..Default::default()
+    };
+
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::CloneRepo {
+            url: "https://example.com/another/repo.git".to_string(),
+            dest: PathBuf::from("/tmp/another-repo"),
+            options: Default::default(),
+        },
+    );
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
+            url: url.clone(),
+            dest: dest.clone(),
+            result: Err(auth_error(
+                "git clone failed: fatal: could not read Username for 'https://example.com': terminal prompts disabled",
+            )),
+            options: options.clone(),
+        }),
+    );
+    let prompt = state.auth_prompt.clone().expect("expected auth prompt");
+    assert_eq!(
+        prompt.operation,
+        AuthRetryOperation::Clone {
+            url: url.clone(),
+            dest: dest.clone(),
+            options: options.clone(),
+        },
+        "the options are the finished clone's, not those of the clone begun since"
+    );
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::SubmitAuthPrompt {
+            generation: prompt.generation,
+            username: Some("alice".to_string()),
+            secret: "password".to_string(),
+        },
+    );
+
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::CloneRepo { options: carried, .. }] if *carried == options
+    ));
+    clear_staged_git_auth();
 }
 
 #[test]
@@ -666,6 +735,7 @@ fn clone_finished_bare_ssh_publickey_error_is_terminal() {
             result: Err(auth_error(
                 "git clone failed: git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.",
             )),
+            options: Default::default(),
         }),
     );
 
@@ -962,6 +1032,7 @@ fn submit_auth_prompt_replays_clone_operation() {
         operation: AuthRetryOperation::Clone {
             url: url.clone(),
             dest: dest.clone(),
+            options: Default::default(),
         },
     });
 

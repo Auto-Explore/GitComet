@@ -146,6 +146,7 @@ impl Driver {
                     Msg::CloneRepo {
                         url: url.into(),
                         dest: dest.to_path_buf(),
+                        options: Default::default(),
                     }
                 }
                 _ => return Err(format!("unknown scenario operation: {name}")),

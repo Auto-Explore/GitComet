@@ -1013,9 +1013,18 @@ pub(super) fn schedule_effect(
         Effect::CloneRepo {
             url,
             dest,
+            options,
             remote_url_policy,
             auth,
-        } => clone::schedule_clone_repo(executor, msg_tx, url, dest, remote_url_policy, auth),
+        } => clone::schedule_clone_repo(
+            executor,
+            msg_tx,
+            url,
+            dest,
+            options,
+            remote_url_policy,
+            auth,
+        ),
         Effect::Stage { repo_id, request } => {
             repo_actions::schedule_stage(executor, repos, msg_tx, repo_id, request)
         }

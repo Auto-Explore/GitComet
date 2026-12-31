@@ -204,7 +204,11 @@ impl PopoverHost {
 
         let repo_name = clone_repo_name_from_url(&url);
         let dest = std::path::PathBuf::from(parent).join(repo_name);
-        self.store.dispatch(Msg::CloneRepo { url, dest });
+        self.store.dispatch(Msg::CloneRepo {
+            url,
+            dest,
+            options: Default::default(),
+        });
         self.close_popover(cx);
     }
 

@@ -6,7 +6,9 @@ use super::{
     force_offers, maintenance, refresh_selected_head_gitlink, repo_management, submodule_push,
     util, worktree_removal,
 };
-use crate::model::{AppState, AuthPromptState, AuthRetryOperation, CommitRequest, RepoId};
+use crate::model::{
+    AppState, AuthPromptState, AuthRetryOperation, CloneOptions, CommitRequest, RepoId,
+};
 use crate::model::{AuthPromptKind, AuthPromptStatus};
 use crate::msg::{Effect, FetchMsg, Msg, RepoCommandKind};
 use crate::store::reducer::prepared::ReducerInputs;
@@ -67,6 +69,7 @@ fn auth_prompt_for_commit(
 fn auth_prompt_for_clone(
     url: &str,
     dest: &std::path::Path,
+    options: &CloneOptions,
     error: &gitcomet_core::error::Error,
 ) -> Option<AuthPromptState> {
     auth_prompt_for_error(
@@ -74,6 +77,7 @@ fn auth_prompt_for_clone(
         AuthRetryOperation::Clone {
             url: url.to_string(),
             dest: dest.to_path_buf(),
+            options: options.clone(),
         },
     )
 }
@@ -211,7 +215,9 @@ fn retry_msg_for_auth_operation(operation: AuthRetryOperation) -> Option<Msg> {
             request,
             shelve,
         }),
-        AuthRetryOperation::Clone { url, dest } => Some(Msg::CloneRepo { url, dest }),
+        AuthRetryOperation::Clone { url, dest, options } => {
+            Some(Msg::CloneRepo { url, dest, options })
+        }
     }
 }
 
@@ -811,12 +817,13 @@ pub(super) fn clone_repo_finished(
     state: &mut AppState,
     url: String,
     dest: PathBuf,
+    options: CloneOptions,
     result: Result<CommandOutput, Error>,
 ) -> Vec<Effect> {
     let requested_auth = result
         .as_ref()
         .err()
-        .and_then(|error| auth_prompt_for_clone(&url, &dest, error));
+        .and_then(|error| auth_prompt_for_clone(&url, &dest, &options, error));
     // An abort that races the clone exiting for credentials ends the clone
     // quietly rather than asking for credentials the user no longer wants,
     // even when another operation's prompt would have refused this one.

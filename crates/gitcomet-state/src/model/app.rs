@@ -1,7 +1,7 @@
 //! App-wide state: settings, prompts, and notifications.
 
 use super::{
-    CloneOpState, CommitRequest, DiffSelectionMode, NAV_HISTORY_CAP, NavRequestId,
+    CloneOpState, CloneOptions, CommitRequest, DiffSelectionMode, NAV_HISTORY_CAP, NavRequestId,
     NavigationResult, NavigationTarget, NavigationVisit, NavigationVisitKind, RepoId, RepoState,
 };
 use crate::msg::RepoCommandKind;
@@ -552,6 +552,7 @@ pub enum AuthRetryOperation {
     Clone {
         url: String,
         dest: PathBuf,
+        options: CloneOptions,
     },
 }
 

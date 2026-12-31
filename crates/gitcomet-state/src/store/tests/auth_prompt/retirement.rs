@@ -157,6 +157,7 @@ fn closing_preserves_surviving_and_clone_prompts() {
         AuthRetryOperation::Clone {
             url: "https://example.com/repo".into(),
             dest: "/new".into(),
+            options: Default::default(),
         },
     ] {
         for close in close_actions() {

@@ -1,3 +1,4 @@
+use crate::model::CloneOptions;
 use crate::msg::Msg;
 use gitcomet_core::auth::askpass::{
     AskPassScript, GIT_COMMAND_TIMEOUT_ENV, PromptAuth, append_host_prompt_to_stderr,
@@ -121,22 +122,45 @@ fn active_clones() -> &'static Mutex<FxHashMap<PathBuf, Arc<ActiveCloneHandle>>>
 
 /// The label shown in the command log and in failure messages; the URL is
 /// masked there because a pasted `https://user:token@host` must not be echoed.
-fn clone_command_label(url: &str, dest: &Path) -> String {
-    format!(
-        "git clone --progress {} {}",
-        redact_url_userinfo(url),
-        dest.display()
-    )
+fn clone_command_label(url: &str, dest: &Path, options: &CloneOptions) -> String {
+    let mut words = vec!["git clone --progress".to_owned()];
+    words.extend(clone_option_arguments(options));
+    words.push(redact_url_userinfo(url));
+    words.push(dest.display().to_string());
+    words.join(" ")
+}
+
+/// Each value rides in its option's own argument, so one that starts with
+/// `-` cannot be read as another option.
+fn clone_option_arguments(options: &CloneOptions) -> Vec<String> {
+    let mut arguments = Vec::new();
+    if let Some(branch) = &options.branch {
+        arguments.push(format!("--branch={branch}"));
+    }
+    if options.single_branch {
+        arguments.push("--single-branch".to_owned());
+    }
+    if let Some(depth) = options.depth {
+        arguments.push(format!("--depth={depth}"));
+    }
+    if options.no_tags {
+        arguments.push("--no-tags".to_owned());
+    }
+    if let Some(remote_name) = &options.remote_name {
+        arguments.push(format!("--origin={remote_name}"));
+    }
+    arguments
 }
 
 /// `--` keeps a URL or destination that starts with `-` from being parsed as
 /// a `git clone` option (`--upload-pack=<cmd>` would run `<cmd>` locally).
-fn build_clone_command(url: &str, dest: &Path) -> Command {
+fn build_clone_command(url: &str, dest: &Path, options: &CloneOptions) -> Command {
     let mut cmd = git_command();
     cmd.arg("-c")
         .arg("color.ui=false")
         .arg("clone")
         .arg("--progress")
+        .args(clone_option_arguments(options))
         .arg("--")
         .arg(url)
         .arg(dest);
@@ -292,6 +316,7 @@ pub(super) fn schedule_clone_repo(
     msg_tx: StoreWorkerSender,
     url: String,
     dest: PathBuf,
+    options: CloneOptions,
     remote_url_policy: RemoteUrlPolicy,
     auth: Option<StagedGitAuth>,
 ) {
@@ -308,13 +333,14 @@ pub(super) fn schedule_clone_repo(
                 Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
                     url,
                     dest,
+                    options,
                     result: Err(err),
                 }),
             );
             return;
         }
 
-        let mut cmd = build_clone_command(&url, &dest);
+        let mut cmd = build_clone_command(&url, &dest, &options);
         // git-lfs is silent on a non-terminal stderr; its progress file is the
         // only sign of life while a large checkout downloads.
         let lfs_progress = tempfile::Builder::new()
@@ -365,6 +391,7 @@ pub(super) fn schedule_clone_repo(
                     Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
                         url: url.clone(),
                         dest: dest.clone(),
+                        options: options.clone(),
                         result: Err(err),
                     }),
                 );
@@ -372,7 +399,7 @@ pub(super) fn schedule_clone_repo(
             }
         };
 
-        let command_str = clone_command_label(&url, &dest);
+        let command_str = clone_command_label(&url, &dest, &options);
 
         let child = match cmd.spawn() {
             Ok(child) => child,
@@ -384,6 +411,7 @@ pub(super) fn schedule_clone_repo(
                     Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
                         url,
                         dest,
+                        options,
                         result: Err(err),
                     }),
                 );
@@ -548,6 +576,7 @@ pub(super) fn schedule_clone_repo(
             Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
                 url: url.clone(),
                 dest: dest.clone(),
+                options,
                 result,
             }),
         );
@@ -634,11 +663,12 @@ mod tests {
     #[test]
     fn clone_command_label_masks_credentials_in_the_url() {
         let dest = Path::new("/tmp/gitcomet-clone-dest");
+        let plain = CloneOptions::default();
         assert_eq!(
-            clone_command_label("https://user:s3cret@example.com/org/repo.git", dest),
+            clone_command_label("https://user:s3cret@example.com/org/repo.git", dest, &plain),
             "git clone --progress https://user:***@example.com/org/repo.git /tmp/gitcomet-clone-dest"
         );
-        let cmd = build_clone_command("https://user:s3cret@example.com/org/repo.git", dest);
+        let cmd = build_clone_command("https://user:s3cret@example.com/org/repo.git", dest, &plain);
         assert!(
             cmd.get_args()
                 .any(|arg| arg == "https://user:s3cret@example.com/org/repo.git"),
@@ -647,9 +677,76 @@ mod tests {
     }
 
     #[test]
+    fn a_clones_options_go_before_the_separator_and_into_its_label() {
+        let dest = Path::new("/tmp/gitcomet-clone-dest");
+        let options = CloneOptions {
+            branch: Some("release".to_owned()),
+            single_branch: true,
+            depth: std::num::NonZeroU32::new(5),
+            no_tags: true,
+            remote_name: Some("upstream".to_owned()),
+        };
+        let cmd = build_clone_command("https://example.com/org/repo.git", dest, &options);
+        let after_clone: Vec<_> = cmd
+            .get_args()
+            .skip_while(|argument| *argument != "clone")
+            .collect();
+        assert_eq!(
+            after_clone,
+            [
+                std::ffi::OsStr::new("clone"),
+                std::ffi::OsStr::new("--progress"),
+                std::ffi::OsStr::new("--branch=release"),
+                std::ffi::OsStr::new("--single-branch"),
+                std::ffi::OsStr::new("--depth=5"),
+                std::ffi::OsStr::new("--no-tags"),
+                std::ffi::OsStr::new("--origin=upstream"),
+                std::ffi::OsStr::new("--"),
+                std::ffi::OsStr::new("https://example.com/org/repo.git"),
+                dest.as_os_str(),
+            ]
+        );
+        assert_eq!(
+            clone_command_label("https://example.com/org/repo.git", dest, &options),
+            "git clone --progress --branch=release --single-branch --depth=5 --no-tags --origin=upstream https://example.com/org/repo.git /tmp/gitcomet-clone-dest"
+        );
+    }
+
+    #[test]
+    fn an_option_value_that_starts_with_a_dash_stays_that_options_value() {
+        let options = CloneOptions {
+            branch: Some("--upload-pack=touch /tmp/owned".to_owned()),
+            remote_name: Some("--config=core.fsmonitor=evil".to_owned()),
+            ..CloneOptions::default()
+        };
+        let cmd = build_clone_command(
+            "https://example.com/org/repo.git",
+            Path::new("/tmp/gitcomet-clone-dest"),
+            &options,
+        );
+        let between: Vec<_> = cmd
+            .get_args()
+            .skip_while(|argument| *argument != "--progress")
+            .skip(1)
+            .take_while(|argument| *argument != "--")
+            .collect();
+        assert_eq!(
+            between,
+            [
+                std::ffi::OsStr::new("--branch=--upload-pack=touch /tmp/owned"),
+                std::ffi::OsStr::new("--origin=--config=core.fsmonitor=evil"),
+            ]
+        );
+    }
+
+    #[test]
     fn build_clone_command_separates_positionals_from_options() {
         let dest = Path::new("/tmp/gitcomet-clone-dest");
-        let cmd = build_clone_command("git@github.com:org/repo.git", dest);
+        let cmd = build_clone_command(
+            "git@github.com:org/repo.git",
+            dest,
+            &CloneOptions::default(),
+        );
         let args: Vec<_> = cmd.get_args().collect();
         assert_eq!(
             args,
@@ -921,6 +1018,7 @@ mod tests {
                 StoreWorkerSender::for_test_msg_sender(sender),
                 url.to_owned(),
                 dest.to_path_buf(),
+                CloneOptions::default(),
                 RemoteUrlPolicy::default().with_allowed(RemoteProtocol::Http, true),
                 None,
             );

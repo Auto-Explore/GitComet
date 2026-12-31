@@ -28,6 +28,7 @@ fn clone_repo_finished_debug_keeps_result_compact() {
         url: "https://example.invalid/repo.git".to_string(),
         dest: PathBuf::from("/tmp/repo"),
         result: Err(Error::new(ErrorKind::Backend("clone failed".to_string()))),
+        options: Default::default(),
     }
     .into();
     let debug = format!("{msg:?}");

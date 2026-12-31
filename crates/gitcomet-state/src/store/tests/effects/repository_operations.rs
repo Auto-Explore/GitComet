@@ -724,6 +724,7 @@ fn clone_repo_effect_clones_local_repo_and_emits_finished_and_open_repo() {
             dest: dest.clone(),
             remote_url_policy: Default::default(),
             auth: None,
+            options: Default::default(),
         },
     );
 
@@ -760,6 +761,93 @@ fn clone_repo_effect_clones_local_repo_and_emits_finished_and_open_repo() {
     assert!(saw_finished_ok, "did not observe CloneRepoFinished");
     assert!(saw_open_repo, "did not observe OpenRepo after clone");
     assert!(dest.join(".git").exists(), "expected .git at cloned dest");
+}
+
+#[test]
+fn a_clone_with_options_is_the_clone_git_makes_of_them() {
+    struct Backend;
+    impl GitBackend for Backend {
+        fn open(&self, _path: &Path) -> std::result::Result<Arc<dyn GitRepository>, Error> {
+            Err(Error::new(ErrorKind::Unsupported("test backend")))
+        }
+    }
+
+    let base = tempfile::tempdir().expect("create tempdir");
+    let src = base.path().join("src");
+    let dest = base.path().join("dest");
+    std::fs::create_dir_all(&src).expect("create the source repository's directory");
+    run_git(&src, &["init", "-b", "main"]);
+    run_git(&src, &["config", "user.email", "you@example.com"]);
+    run_git(&src, &["config", "user.name", "You"]);
+    run_git(&src, &["config", "commit.gpgsign", "false"]);
+    run_git(&src, &["config", "tag.gpgsign", "false"]);
+    std::fs::write(src.join("a.txt"), "one\n").unwrap();
+    run_git(&src, &["add", "a.txt"]);
+    run_git(&src, &["commit", "-m", "init"]);
+    run_git(&src, &["tag", "v1"]);
+    run_git(&src, &["switch", "-c", "release"]);
+    std::fs::write(src.join("a.txt"), "two\n").unwrap();
+    run_git(&src, &["commit", "-am", "release"]);
+    run_git(&src, &["switch", "main"]);
+
+    let options = crate::model::CloneOptions {
+        branch: Some("release".to_owned()),
+        single_branch: true,
+        no_tags: true,
+        remote_name: Some("upstream".to_owned()),
+        ..Default::default()
+    };
+    let executor = super::super::executor::TaskExecutor::new(1);
+    let backend: Arc<dyn GitBackend> = Arc::new(Backend);
+    let mut repos: RepositoryRuntimes = Default::default();
+    let (msg_tx, msg_rx) = std::sync::mpsc::channel::<Msg>();
+    schedule_effect_for_test(
+        &executor,
+        &executor,
+        &backend,
+        &mut repos,
+        msg_tx,
+        Effect::CloneRepo {
+            url: src.display().to_string(),
+            dest: dest.clone(),
+            options: options.clone(),
+            remote_url_policy: Default::default(),
+            auth: None,
+        },
+    );
+    loop {
+        let message = msg_rx
+            .recv_timeout(Duration::from_secs(15))
+            .expect("the clone finishes");
+        if let Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
+            result,
+            options: finished_with,
+            ..
+        }) = message
+        {
+            assert!(result.is_ok(), "clone failed: {result:?}");
+            assert_eq!(finished_with, options);
+            break;
+        }
+    }
+
+    let read = |args: &[&str]| -> String {
+        let output = gitcomet_core::test_support::git_fixture::git_command()
+            .arg("-C")
+            .arg(&dest)
+            .args(args)
+            .output()
+            .expect("git runs");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    assert_eq!(read(&["branch", "--show-current"]), "release");
+    assert_eq!(read(&["remote"]), "upstream");
+    assert_eq!(
+        read(&["for-each-ref", "--format=%(refname)", "refs/remotes"]),
+        "refs/remotes/upstream/release",
+        "only the one branch is fetched"
+    );
+    assert_eq!(read(&["tag"]), "");
 }
 
 #[test]

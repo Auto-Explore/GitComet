@@ -1534,7 +1534,9 @@ fn reduce_inner(
                 force,
             }]
         }
-        Msg::CloneRepo { url, dest } => repo_management::clone_repo(state, url, dest),
+        Msg::CloneRepo { url, dest, options } => {
+            repo_management::clone_repo(state, url, dest, options)
+        }
         Msg::AbortCloneRepo { dest } => repo_management::abort_clone_repo(state, dest),
         Msg::ExportPatch {
             repo_id,

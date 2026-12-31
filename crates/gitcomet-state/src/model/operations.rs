@@ -8,6 +8,21 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+/// What a clone takes beyond the address and the destination. The default is
+/// what plain `git clone` does.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CloneOptions {
+    /// The branch to check out in place of the remote's default.
+    pub branch: Option<String>,
+    /// Fetch the history of that one branch only.
+    pub single_branch: bool,
+    /// Truncate history to this many commits.
+    pub depth: Option<std::num::NonZeroU32>,
+    pub no_tags: bool,
+    /// The remote's name in place of `origin`.
+    pub remote_name: Option<String>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CloneOpState {
     pub url: Arc<str>,

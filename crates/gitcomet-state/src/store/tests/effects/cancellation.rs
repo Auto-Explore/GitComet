@@ -188,6 +188,7 @@ fn clone_repo_effect_abort_removes_partially_created_destination() {
             dest: dest.clone(),
             remote_url_policy: Default::default(),
             auth: None,
+            options: Default::default(),
         },
     );
 

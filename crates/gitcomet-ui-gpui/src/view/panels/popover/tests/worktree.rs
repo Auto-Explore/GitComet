@@ -1613,6 +1613,7 @@ fn six_force_removals_in_a_small_window_scroll_to_every_action(cx: &mut gpui::Te
         operation: gitcomet_state::model::AuthRetryOperation::Clone {
             url: "git@example.com:repo.git".to_string(),
             dest: PathBuf::from("/tmp/repo"),
+            options: Default::default(),
         },
     });
     cx.update(|_window, app| {

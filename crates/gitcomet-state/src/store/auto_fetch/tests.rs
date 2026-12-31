@@ -831,6 +831,7 @@ fn a_store_reports_its_sign_in_dialog_to_automatic_fetching() {
             "fatal: could not read Username for 'https://example.com': terminal prompts disabled"
                 .into(),
         ))),
+        options: Default::default(),
     }));
     assert!(signing_in(&store), "the dialog holds automatic fetching");
     store.dispatch(Msg::CancelAuthPrompt);
