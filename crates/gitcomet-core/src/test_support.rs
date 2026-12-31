@@ -213,16 +213,25 @@ mod tests {
     fn test_binaries_start_with_a_raised_descriptor_limit() {
         use rustix::process::{Resource, getrlimit};
 
-        const CHILD: &str = "GITCOMET_TEST_STARTUP_LIMIT_CHILD";
-        if std::env::var_os(CHILD).is_some() {
-            let limit = getrlimit(Resource::Nofile);
-            assert!(limit.current.is_none_or(|soft| soft > 256), "{limit:?}");
+        const INITIAL_LIMIT: &str = "GITCOMET_TEST_INITIAL_NOFILE";
+        let limit = getrlimit(Resource::Nofile);
+        if let Ok(initial) = std::env::var(INITIAL_LIMIT) {
+            let initial: u64 = initial.parse().unwrap();
+            assert!(
+                limit.current.is_none_or(|soft| soft > initial),
+                "started at {initial}, got {limit:?}"
+            );
             return;
         }
+
+        // Leave room for an increase even when the hard limit is 256 or less.
+        let hard = limit.maximum.unwrap_or(u64::MAX);
+        let initial = hard.saturating_sub(1).min(256);
         let mut command = std::process::Command::new("sh");
         command
-            .env(CHILD, "1")
-            .args(["-c", r#"ulimit -Sn 256 && exec "$0" "$@""#])
+            .env(INITIAL_LIMIT, initial.to_string())
+            .arg("-c")
+            .arg(format!(r#"ulimit -Sn {initial} && exec "$0" "$@""#))
             .arg(std::env::current_exe().unwrap());
         super::child_test::run(
             &mut command,
