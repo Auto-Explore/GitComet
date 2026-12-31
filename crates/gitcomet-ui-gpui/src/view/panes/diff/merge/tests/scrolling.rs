@@ -186,20 +186,12 @@ fn the_marker_map_forgets_a_decided_conflict(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn painting_the_marker_map_allocates_nothing(cx: &mut TestAppContext) {
-    crate::perf_alloc::in_allocation_test_process(
-        concat!(
-            module_path!(),
-            "::painting_the_marker_map_allocates_nothing"
-        ),
-        || {
-            let text = |name: &str| {
-                numbered(5_000, |at| {
-                    (at % 100 == 40).then(|| format!("{name} {at}\n"))
-                })
-            };
-            let mut merging = Merging::open(cx, &text("base"), &text("local"), &text("remote"));
-            merging.update(|view, cx| view.show_change(25, cx));
-            merging.read(|view, _| view.map.clone().assert_allocations(view, |_| ()));
-        },
-    );
+    let text = |name: &str| {
+        numbered(5_000, |at| {
+            (at % 100 == 40).then(|| format!("{name} {at}\n"))
+        })
+    };
+    let mut merging = Merging::open(cx, &text("base"), &text("local"), &text("remote"));
+    merging.update(|view, cx| view.show_change(25, cx));
+    merging.read(|view, _| view.map.clone().assert_allocations(view, |_| ()));
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::perf_alloc::{in_allocation_test_process, measure_allocations};
+use crate::perf_alloc::measure_allocations;
 
 fn prepare_rows(rows: &[(SharedString, CachedDiffStyledText)]) {
     for (source, styled) in rows {
@@ -18,38 +18,29 @@ fn prepare_rows(rows: &[(SharedString, CachedDiffStyledText)]) {
 
 #[test]
 fn warmed_display_rows_and_wrap_slices_allocate_nothing() {
-    in_allocation_test_process(
-        concat!(
-            module_path!(),
-            "::warmed_display_rows_and_wrap_slices_allocate_nothing"
-        ),
-        || {
-            let half = "x".repeat(20 * 1024);
-            let rows = [
-                format!("{half}{half}"),
-                format!("{half}{half}\r"),
-                format!("{half}\r{half}\r"),
-            ]
-            .into_iter()
-            .map(|text| {
-                let source: SharedString = text.into();
-                let styled =
-                    build_cached_diff_styled_text_from_relative_highlights(4, &source, &[]);
-                (source, styled)
-            })
-            .collect::<Vec<_>>();
+    let half = "x".repeat(20 * 1024);
+    let rows = [
+        format!("{half}{half}"),
+        format!("{half}{half}\r"),
+        format!("{half}\r{half}\r"),
+    ]
+    .into_iter()
+    .map(|text| {
+        let source: SharedString = text.into();
+        let styled = build_cached_diff_styled_text_from_relative_highlights(4, &source, &[]);
+        (source, styled)
+    })
+    .collect::<Vec<_>>();
 
+    prepare_rows(&rows);
+    // Initialize the allocation measurement's thread-local channels.
+    let _ = measure_allocations(|| {});
+    let (_, allocations) = measure_allocations(|| {
+        for _ in 0..100 {
             prepare_rows(&rows);
-            // Initialize the allocation measurement's thread-local channels.
-            let _ = measure_allocations(|| {});
-            let (_, allocations) = measure_allocations(|| {
-                for _ in 0..100 {
-                    prepare_rows(&rows);
-                }
-            });
-            assert_eq!(allocations.alloc_ops, 0, "{allocations:?}");
-            assert_eq!(allocations.realloc_ops, 0, "{allocations:?}");
-            assert_eq!(allocations.alloc_bytes, 0, "{allocations:?}");
-        },
-    );
+        }
+    });
+    assert_eq!(allocations.alloc_ops, 0, "{allocations:?}");
+    assert_eq!(allocations.realloc_ops, 0, "{allocations:?}");
+    assert_eq!(allocations.alloc_bytes, 0, "{allocations:?}");
 }

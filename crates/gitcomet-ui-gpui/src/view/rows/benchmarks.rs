@@ -87,7 +87,7 @@ pub(in crate::view) use repo_history::hash_branch_sidebar_rows;
 pub use repo_history::*;
 pub(crate) use repo_history::{
     CommitDetailsMessageRenderConfig, CommitDetailsMessageRenderState,
-    CommitDetailsVisibleMessageLine, reset_repo_switch_bench_state,
+    CommitDetailsVisibleMessageLine,
 };
 pub use runtime_fixtures::*;
 pub use scroll_fixtures::*;
