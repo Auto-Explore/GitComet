@@ -441,55 +441,48 @@ fn a_drag_after_a_multi_click_extends_by_word_or_line(cx: &mut gpui::TestAppCont
     );
 }
 
-/// A wide character fills two cells. A word drag that stops on the second one
-/// still selects the character, whether or not it is a word character, so
-/// Copy keeps it.
 #[gpui::test]
-fn a_word_drag_onto_a_wide_characters_second_cell_keeps_the_character(
-    cx: &mut gpui::TestAppContext,
-) {
-    let mut dragged_from_tail_onto_cell_1 = |line: &str| {
+fn dragging_a_word_selects_both_cells_of_a_wide_character(cx: &mut gpui::TestAppContext) {
+    for (line, start, end) in [
+        ("文 tail", 4, 1),
+        ("。 tail", 4, 1),
+        ("head 文", 1, 5),
+        ("head 。", 1, 5),
+    ] {
         let (view, cx) = test_viewport(test_term_with_text(line), cx);
-        with_viewport(&view, cx, |this, window, cx| {
+        let text = with_viewport(&view, cx, |this, window, cx| {
             this.handle_mouse_down(
-                &test_multi_click(test_cell_pos(0, 4), 2),
+                &test_multi_click(test_cell_pos(0, start), 2),
                 window,
                 cx,
                 MouseButton::Left,
             );
-            this.drag_selection_to(test_cell_pos(0, 1));
+            this.drag_selection_to(test_cell_pos(0, end));
             let text = this.selected_text();
             this.end_selection_drag(cx);
             text
-        })
-    };
-    assert_eq!(
-        dragged_from_tail_onto_cell_1("文 tail").as_deref(),
-        Some("文 tail")
-    );
-    assert_eq!(
-        dragged_from_tail_onto_cell_1("。 tail").as_deref(),
-        Some("。 tail"),
-        "a wide character that is no word character"
-    );
+        });
+        assert_eq!(text.as_deref(), Some(line));
+    }
 }
 
-/// The second cell of a wide character is part of that character's word.
 #[gpui::test]
-fn a_double_click_on_a_wide_characters_second_cell_selects_its_word(cx: &mut gpui::TestAppContext) {
+fn double_clicking_either_cell_of_a_wide_character_selects_its_word(cx: &mut gpui::TestAppContext) {
     let (view, cx) = test_viewport(test_term_with_text("文字 tail"), cx);
-    let text = with_viewport(&view, cx, |this, window, cx| {
-        this.handle_mouse_down(
-            &test_multi_click(test_cell_pos(0, 3), 2),
-            window,
-            cx,
-            MouseButton::Left,
-        );
-        let text = this.selected_text();
-        this.end_selection_drag(cx);
-        text
-    });
-    assert_eq!(text.as_deref(), Some("文字"));
+    for col in 0..4 {
+        let text = with_viewport(&view, cx, |this, window, cx| {
+            this.handle_mouse_down(
+                &test_multi_click(test_cell_pos(0, col), 2),
+                window,
+                cx,
+                MouseButton::Left,
+            );
+            let text = this.selected_text();
+            this.end_selection_drag(cx);
+            text
+        });
+        assert_eq!(text.as_deref(), Some("文字"), "column {col}");
+    }
 }
 
 #[gpui::test]
