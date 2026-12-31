@@ -619,10 +619,10 @@ fn navigating_a_cached_branch_picker_does_not_copy_every_ref(cx: &mut gpui::Test
         };
         navigate();
         let (_, metrics) = crate::perf_alloc::measure_allocations(navigate);
-        let allocations = metrics.alloc_ops;
         assert!(
-            allocations < 200,
-            "{allocations} allocations to navigate one row"
+            metrics.alloc_ops < 200,
+            "{} allocations to navigate one row",
+            metrics.alloc_ops
         );
     });
 }

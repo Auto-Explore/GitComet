@@ -86,11 +86,8 @@ impl MainPaneView {
             let changed = Self::fingerprint_with_repo(&this.state, this.active_repo())
                 != Self::fingerprint_with_repo(&next, this.active_repo_index.get(&next));
             if this.state.active_repo != next.active_repo {
-                this.history_view.update(cx, |history, _| {
-                    history
-                        .history_scroll
-                        .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
-                });
+                this.history_view
+                    .update(cx, |history, _| history.reset_paged_list());
             }
             let diff_changed = this.diff_renderer.update(cx, |pane, cx| {
                 pane.apply_input(

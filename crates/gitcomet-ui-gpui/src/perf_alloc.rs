@@ -16,8 +16,8 @@ use std::alloc::System as Allocator;
 #[cfg(not(test))]
 pub type PerfTrackingAllocator = stats_alloc::StatsAlloc<Allocator>;
 
-/// `StatsAlloc` counts every thread, so a test would also measure the tests
-/// that run beside it.
+/// `StatsAlloc` counts every thread, so tests running in parallel would add to
+/// each other's measurements and compete for its counters.
 #[cfg(test)]
 pub type PerfTrackingAllocator = gitcomet_tree_sitter_alloc::MeasuredAllocator<Allocator>;
 
@@ -179,8 +179,8 @@ mod tests {
     #[test]
     fn measure_allocations_tracks_requested_bytes() {
         let (_value, metrics) = measure_allocations(|| vec![0u8; 256]);
-        assert!(metrics.alloc_ops > 0);
-        assert!(metrics.alloc_bytes >= 256);
+        assert_eq!(metrics.alloc_ops, 1);
+        assert_eq!(metrics.alloc_bytes, 256);
     }
 
     #[test]

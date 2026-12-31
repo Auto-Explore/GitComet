@@ -56,6 +56,12 @@ jobs:
         run: |
           python3 scripts/ci/run.py command --name compile-benchmark-targets -- cargo build --locked --profile "$CI_BENCHMARK_PROFILE" --timings -p gitcomet-ui-gpui --features gitcomet-ui-gpui/benchmarks --bench performance --bin perf_idle_resource -p gitcomet-perf --bin perf_budget_report
           python3 scripts/ci/run.py command --name compile-app-launch-harness -- cargo build --locked --profile "$CI_BENCHMARK_PROFILE" --timings -p gitcomet --bin perf-app-launch
+      # Compiled only with the feature, so the workspace test lanes never run them.
+      - name: Test the benchmark fixtures
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python3 scripts/ci/run.py command --name test-benchmark-fixtures -- cargo test --locked --profile "$CI_BENCHMARK_PROFILE" -p gitcomet-ui-gpui --features gitcomet-ui-gpui/benchmarks --lib view::rows::benchmarks
       - uses: ./.github/actions/ci-finish
         if: always()
         with:

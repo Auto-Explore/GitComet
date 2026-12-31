@@ -351,8 +351,10 @@ fn an_open_popover_reuses_its_rows_without_copying_the_persisted_sets(
                     SidebarSection::Local,
                 ))
             });
-            let rows = presentation.expect("a popover presentation").rows;
-            (rows, metrics.alloc_ops)
+            (
+                presentation.expect("a popover presentation").rows,
+                metrics.alloc_ops,
+            )
         })
     });
 
