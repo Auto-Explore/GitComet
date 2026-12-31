@@ -173,6 +173,21 @@ fn lines_that_nobody_committed_say_so() {
     }
 }
 
+/// As the blame of every other file does.
+#[test]
+fn both_sides_look_behind_the_revisions_to_ignore() {
+    let repo = Conflicting::new();
+    let git = |args: &[&str]| git_stdout(repo.dir.path(), args);
+    let patch = git(&["format-patch", "-1", "--stdout", "feature"]);
+    repo.write(".git/a.patch", &format!("{patch}\n"));
+    repo.write(".git/ignored", &git(&["rev-parse", "main"]));
+    repo.git(&["config", "blame.ignoreRevsFile", ".git/ignored"]);
+    repo.conflicting(&["apply", "--3way", ".git/a.patch"]);
+    assert_eq!(repo.commits(ConflictSide::Ours), ["base"; 4]);
+    let uncommitted = ["base", "not committed", "base", "not committed"];
+    assert_eq!(repo.commits(ConflictSide::Theirs), uncommitted);
+}
+
 #[test]
 fn a_side_that_has_the_file_under_another_name_is_found() {
     const NEW_NAME: &str = "tale.txt";

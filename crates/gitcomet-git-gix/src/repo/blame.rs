@@ -7,16 +7,17 @@ use super::{
 };
 use crate::util::{
     bytes_to_text_preserving_utf8, git_command_timeout, path_buf_from_git_bytes,
-    push_literal_paths, run_git_capture_bytes, run_git_with_output, run_git_with_stdin_capture,
+    push_literal_paths, run_git_capture_bytes, run_git_parsed_stdout, run_git_with_output,
+    run_git_with_stdin_capture,
 };
 use gitcomet_core::domain::{DiffArea, is_uncommitted_commit_id};
 use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::process::GitVersion;
 use gitcomet_core::services::{BlameLine, CommandOutput, ConflictSide, Result};
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 pub(super) mod cache;
@@ -282,7 +283,8 @@ struct PorcelainOrigin {
     source_path: Option<PathBuf>,
 }
 
-/// Parse `git blame --porcelain` output into per-line blame entries.
+/// Reads `git blame --porcelain` output into per-line blame entries, one line
+/// of output at a time, so the output itself is never held.
 ///
 /// Git describes a commit the first time it appears and names only its id
 /// afterwards, so each `\t`-prefixed content line takes its attribution from
@@ -292,45 +294,71 @@ struct PorcelainOrigin {
 /// everything before every line, parses the same way. The all-zero object id
 /// marks a line that is not yet committed; those are surfaced as "Not Committed
 /// Yet".
-fn parse_blame_porcelain(output: &[u8], blamed_path: &Path) -> Vec<BlameLine> {
-    let not_committed: Arc<str> = Arc::from("Not Committed Yet");
-    let empty: Arc<str> = Arc::from("");
+struct PorcelainParser<'a> {
+    blamed_path: &'a Path,
+    not_committed: Arc<str>,
+    empty: Arc<str>,
+    lines: Vec<BlameLine>,
+    commits: Vec<PorcelainCommit>,
+    commit_by_id: FxHashMap<Arc<str>, usize>,
+    current: Option<usize>,
+    /// The first origin line after a header starts a new origin for its commit.
+    origin_started: bool,
+}
 
-    let mut lines: Vec<BlameLine> = Vec::new();
-    let mut commits: Vec<PorcelainCommit> = Vec::new();
-    let mut commit_by_id: FxHashMap<&str, usize> = FxHashMap::default();
-    let mut current: Option<usize> = None;
-    // The first origin line after a header starts a new origin for its commit.
-    let mut origin_started = false;
+impl<'a> PorcelainParser<'a> {
+    fn new(blamed_path: &'a Path) -> Self {
+        Self {
+            blamed_path,
+            not_committed: Arc::from("Not Committed Yet"),
+            empty: Arc::from(""),
+            lines: Vec::new(),
+            commits: Vec::new(),
+            commit_by_id: FxHashMap::default(),
+            current: None,
+            origin_started: false,
+        }
+    }
 
-    for raw_line in output.split(|b| *b == b'\n') {
+    /// Reads everything `output` has, a line at a time.
+    fn read(mut self, mut output: impl std::io::BufRead) -> std::io::Result<Vec<BlameLine>> {
+        let mut line = Vec::new();
+        while output.read_until(b'\n', &mut line)? != 0 {
+            self.line(line.strip_suffix(b"\n").unwrap_or(&line));
+            line.clear();
+        }
+        Ok(self.lines)
+    }
+
+    /// Takes one line of the output, without its newline.
+    fn line(&mut self, raw_line: &[u8]) {
         if raw_line.first() == Some(&b'\t') {
             let text = blame_line_text(&raw_line[1..]);
-            let Some(commit) = current.map(|ix| &commits[ix]) else {
-                lines.push(BlameLine {
-                    commit_id: empty.clone(),
-                    author: empty.clone(),
+            let Some(commit) = self.current.map(|ix| &self.commits[ix]) else {
+                self.lines.push(BlameLine {
+                    commit_id: self.empty.clone(),
+                    author: self.empty.clone(),
                     author_time_unix: None,
-                    summary: empty.clone(),
+                    summary: self.empty.clone(),
                     body: None,
                     line: text,
                     prior_exists: false,
                     source_path: None,
                     prior_commit: None,
                 });
-                continue;
+                return;
             };
             // An uncommitted line has no history: its `previous` is the base
             // revision to open for "view file at parent commit", and a
             // `filename` that differs says nothing about a rename. A committed
             // line resolves its parent from `commit_id`; a differing `filename`
             // is the name to navigate with at that commit.
-            lines.push(if is_uncommitted_commit_id(&commit.id) {
+            self.lines.push(if is_uncommitted_commit_id(&commit.id) {
                 BlameLine {
                     commit_id: commit.id.clone(),
-                    author: not_committed.clone(),
+                    author: self.not_committed.clone(),
                     author_time_unix: None,
-                    summary: not_committed.clone(),
+                    summary: self.not_committed.clone(),
                     body: None,
                     line: text,
                     prior_exists: false,
@@ -340,9 +368,9 @@ fn parse_blame_porcelain(output: &[u8], blamed_path: &Path) -> Vec<BlameLine> {
             } else {
                 BlameLine {
                     commit_id: commit.id.clone(),
-                    author: commit.author.clone().unwrap_or_else(|| empty.clone()),
+                    author: commit.author.clone().unwrap_or_else(|| self.empty.clone()),
                     author_time_unix: commit.author_time_unix,
-                    summary: commit.summary.clone().unwrap_or_else(|| empty.clone()),
+                    summary: commit.summary.clone().unwrap_or_else(|| self.empty.clone()),
                     body: None,
                     line: text,
                     prior_exists: commit.origin.prior_exists,
@@ -350,7 +378,7 @@ fn parse_blame_porcelain(output: &[u8], blamed_path: &Path) -> Vec<BlameLine> {
                     prior_commit: None,
                 }
             });
-            continue;
+            return;
         }
 
         // The two lines naming a path are read as bytes, before the UTF-8
@@ -364,12 +392,12 @@ fn parse_blame_porcelain(output: &[u8], blamed_path: &Path) -> Vec<BlameLine> {
                     .map(|rest| (false, rest))
             });
         if let Some((is_filename, rest)) = origin_line {
-            let Some(commit) = current.map(|ix| &mut commits[ix]) else {
-                continue;
+            let Some(commit) = self.current.map(|ix| &mut self.commits[ix]) else {
+                return;
             };
-            if !origin_started {
+            if !self.origin_started {
                 commit.origin = PorcelainOrigin::default();
-                origin_started = true;
+                self.origin_started = true;
             }
             if is_filename {
                 // `core.quotePath=false` leaves bytes outside ASCII as they are; a
@@ -381,7 +409,7 @@ fn parse_blame_porcelain(output: &[u8], blamed_path: &Path) -> Vec<BlameLine> {
                 };
                 commit.origin.source_path = path_buf_from_git_bytes(&name, "git blame filename")
                     .ok()
-                    .filter(|path| path.as_path() != blamed_path);
+                    .filter(|path| path.as_path() != self.blamed_path);
             } else {
                 commit.origin.prior_exists = true;
                 // `previous <sha> <path>`: keep the sha so an uncommitted line
@@ -393,30 +421,32 @@ fn parse_blame_porcelain(output: &[u8], blamed_path: &Path) -> Vec<BlameLine> {
                     .filter(|sha| is_hex_object_id(sha))
                     .map(Arc::from);
             }
-            continue;
+            return;
         }
 
         let Ok(line_str) = std::str::from_utf8(raw_line) else {
-            continue;
+            return;
         };
         let (key, rest) = match line_str.split_once(' ') {
             Some((key, rest)) => (key, rest),
             None => (line_str, ""),
         };
         if is_hex_object_id(key) {
-            let ix = *commit_by_id.entry(key).or_insert_with(|| {
-                commits.push(PorcelainCommit {
-                    id: Arc::from(key),
+            let ix = self.commit_by_id.get(key).copied().unwrap_or_else(|| {
+                let id: Arc<str> = Arc::from(key);
+                self.commits.push(PorcelainCommit {
+                    id: id.clone(),
                     ..PorcelainCommit::default()
                 });
-                commits.len() - 1
+                self.commit_by_id.insert(id, self.commits.len() - 1);
+                self.commits.len() - 1
             });
-            current = Some(ix);
-            origin_started = false;
-            continue;
+            self.current = Some(ix);
+            self.origin_started = false;
+            return;
         }
-        let Some(commit) = current.map(|ix| &mut commits[ix]) else {
-            continue;
+        let Some(commit) = self.current.map(|ix| &mut self.commits[ix]) else {
+            return;
         };
         match key {
             "author" => commit.author = Some(Arc::from(rest)),
@@ -425,16 +455,165 @@ fn parse_blame_porcelain(output: &[u8], blamed_path: &Path) -> Vec<BlameLine> {
             _ => {}
         }
     }
+}
 
-    lines
+fn parse_blame_porcelain(output: &[u8], blamed_path: &Path) -> Vec<BlameLine> {
+    PorcelainParser::new(blamed_path)
+        .read(output)
+        .expect("reading from memory")
+}
+
+/// Runs `git blame --porcelain`, reading its output as it comes: for a file
+/// of many short lines it is fifty times the file.
+fn run_blame_porcelain(cmd: std::process::Command, path: &Path) -> Result<Vec<BlameLine>> {
+    let path = path.to_path_buf();
+    run_git_parsed_stdout(cmd, "git blame --porcelain", move |stdout| {
+        let stdout = std::io::BufReader::with_capacity(64 * 1024, stdout);
+        Ok(PorcelainParser::new(&path).read(stdout)?)
+    })
+}
+
+/// Whether two blames are of the same lines, whoever they name for each.
+fn same_text(a: &[BlameLine], b: &[BlameLine]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.line == b.line)
+}
+
+/// The lists of revisions for `git blame` to look behind, as Git finds them
+/// when it runs in the working tree.
+pub(super) struct IgnoreLists {
+    /// `.git-blame-ignore-revs` in the working tree. Git reads it by itself
+    /// from 2.98, unless an empty `blame.ignoreRevsFile` drops it.
+    default: Option<PathBuf>,
+    /// What `blame.ignoreRevsFile` names, after its last empty value.
+    configured: Vec<ConfiguredIgnoreList>,
+}
+
+struct ConfiguredIgnoreList {
+    path: PathBuf,
+    /// Named with `:(optional)`: Git passes over it where it is missing.
+    optional: bool,
+}
+
+impl IgnoreLists {
+    const DEFAULT: &str = ".git-blame-ignore-revs";
+
+    fn read(repo: &gix::Repository, workdir: &Path) -> Self {
+        let mut lists = Self {
+            default: Some(workdir.join(Self::DEFAULT)),
+            configured: Vec::new(),
+        };
+        let config = repo.config_snapshot();
+        let values = config.plumbing().strings("blame.ignoreRevsFile");
+        let home = gix::path::env::home_dir();
+        for value in values.into_iter().flatten() {
+            if value.is_empty() {
+                lists.default = None;
+                lists.configured.clear();
+                continue;
+            }
+            let value: &[u8] = value.as_ref();
+            let (value, optional) = match value.strip_prefix(b":(optional)") {
+                Some(rest) => (rest, true),
+                None => (value, false),
+            };
+            let value = gix::config::Path::from(std::borrow::Cow::Borrowed(value.into()));
+            let context = gix::config::path::interpolate::Context {
+                home_dir: home.as_deref(),
+                git_install_dir: gix::path::env::installation_config_prefix(),
+                ..Default::default()
+            };
+            // A name Git cannot expand makes Git fail, and so the blame.
+            let Ok(path) = value.interpolate(context) else {
+                continue;
+            };
+            lists.configured.push(ConfiguredIgnoreList {
+                path: workdir.join(path),
+                optional,
+            });
+        }
+        lists
+    }
+
+    /// Every file whose content decides which revisions are looked behind,
+    /// and whether it is Git's own list, which it reads only where the name
+    /// itself is a regular file and no link to one.
+    pub(super) fn files(&self) -> impl Iterator<Item = (&Path, bool)> {
+        let configured = self.configured.iter().map(|list| (&*list.path, false));
+        let default = self.default.as_deref().map(|path| (path, true));
+        default.into_iter().chain(configured)
+    }
+
+    /// Whether Git has a list to read. gix reads none, so its blame may name
+    /// the very revisions that a list tells Git to look behind.
+    fn any_exists(&self) -> bool {
+        let version = gitcomet_core::process::current_git_runtime().version();
+        let git_reads_default =
+            version.is_none_or(|version| version >= GitVersion::BLAME_DEFAULT_IGNORE_REVS);
+        self.files().any(|(path, default)| match default {
+            true => git_reads_default && is_regular_file_itself(path),
+            false => fs::metadata(path).is_ok(),
+        })
+    }
+
+    /// How Git gets its lists. It stops at one that is missing, and a
+    /// `blame.ignoreRevsFile` set for all repositories names a file that most
+    /// of them lack. One that exists and cannot be read is still Git's to
+    /// refuse, as a list read in part gives a blame that looks right.
+    fn for_git(&self) -> ListsForGit<'_> {
+        fn is_missing(path: &Path) -> bool {
+            use std::io::ErrorKind::{NotADirectory, NotFound};
+            fs::metadata(path).is_err_and(|error| matches!(error.kind(), NotFound | NotADirectory))
+        }
+        if !(self.configured.iter()).any(|list| !list.optional && is_missing(&list.path)) {
+            return ListsForGit::Found;
+        }
+        let version = gitcomet_core::process::current_git_runtime().version();
+        if version.is_none_or(|version| version < GitVersion::BLAME_DEFAULT_IGNORE_REVS) {
+            return ListsForGit::Refused;
+        }
+        let default = (self.default.as_deref()).filter(|path| is_regular_file_itself(path));
+        let configured = self.configured.iter().map(|list| list.path.as_path());
+        let present = configured.filter(|path| !is_missing(path));
+        ListsForGit::Named(default.into_iter().chain(present).collect())
+    }
+}
+
+fn is_regular_file_itself(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|file| file.is_file())
+}
+
+enum ListsForGit<'a> {
+    /// Git finds them, and can read them as far as is known.
+    Found,
+    /// One is missing: Git is told to drop what it found, and is given these.
+    Named(Vec<&'a Path>),
+    /// One is missing, and a Git before 2.98 reads it before it drops it.
+    Refused,
+}
+
+/// Whether Git's blame may end where gix's would go on: at a commit that adds
+/// the file beside others, one of which it may be a copy of.
+fn may_come_from_a_copy(repo: &gix::Repository, lines: &[BlameLine]) -> bool {
+    let mut seen: Option<&Arc<str>> = None;
+    lines.iter().any(|line| {
+        if line.prior_exists || seen.is_some_and(|id| Arc::ptr_eq(id, &line.commit_id)) {
+            return false;
+        }
+        seen = Some(&line.commit_id);
+        gix::ObjectId::from_hex(line.commit_id.as_bytes())
+            .ok()
+            .and_then(|id| repo.find_commit(id).ok())
+            .is_some_and(|commit| commit.parent_ids().next().is_some())
+    })
 }
 
 impl GixRepo {
     pub(super) fn blame_file_impl(&self, path: &Path, rev: Option<&str>) -> Result<Vec<BlameLine>> {
-        let (repo, generation) = {
-            let store = self.store.read().expect("repo store");
-            (store.repo.to_thread_local(), store.generation)
-        };
+        // Git reads its configuration anew for every blame, so a snapshot from
+        // when the repository was opened would key the cache by settings that
+        // no longer hold.
+        let repo = self.repo_with_current_config()?;
+        let generation = self.store_generation();
         let spec = rev.unwrap_or("HEAD");
         let suspect = crate::refs::resolve_required(&repo, spec)
             .map_err(|e| {
@@ -450,7 +629,8 @@ impl GixRepo {
             })?,
             rewrites: configured_rewrites(&repo),
         };
-        let key = || cache::Key::read(&repo, generation, suspect, path, options);
+        let ignore_lists = IgnoreLists::read(&repo, &self.spec.workdir);
+        let key = || cache::Key::read(&repo, generation, suspect, path, options, &ignore_lists);
         let before = key();
         if let Some(key) = &before {
             let cached = self
@@ -462,8 +642,39 @@ impl GixRepo {
                 return Ok((*lines).clone());
             }
         }
-        let lines = Self::committed_blame_lines(&repo, path, suspect, options)?;
-        if let Some(before) = before
+        let by_git = || self.committed_blame_lines(&repo, path, suspect, options, &ignore_lists);
+        let by_gix = || Self::committed_blame_lines_by_gix(&repo, path, suspect, options);
+        let mut repeatable = true;
+        // gix reads no list, so it is asked only where Git has none either.
+        let gix_may_answer = !ignore_lists.any_exists();
+        let lines = if matches!(ignore_lists.for_git(), ListsForGit::Refused) {
+            // This Git cannot be made to pass over the missing list. Where
+            // gix's lines are not the whole file, or it fails, or another
+            // list exists, Git's refusal is the answer.
+            match gix_may_answer.then(by_gix) {
+                Some(Ok(Some(lines))) => lines,
+                _ => by_git()?,
+            }
+        } else {
+            // Any other failure of Git is the answer: gix would give lines
+            // for most, read without the lists and in far more memory.
+            let mut lines = by_git()?;
+            // Git's blame can follow copied lines, but not a copied file. gix
+            // can, so it is asked where that can change the answer.
+            let copies = options.rewrites.is_some_and(|r| r.copies.is_some());
+            if copies && gix_may_answer && may_come_from_a_copy(&repo, &lines) {
+                match by_gix() {
+                    Ok(Some(by_gix)) if same_text(&by_gix, &lines) => lines = by_gix,
+                    // gix lost or misplaced a line: every time, for these inputs.
+                    Ok(_) => {}
+                    // It may not fail the next time, so Git's answer is not kept.
+                    Err(_) => repeatable = false,
+                }
+            }
+            lines
+        };
+        if repeatable
+            && let Some(before) = before
             && key().as_ref() == Some(&before)
         {
             let lines = Arc::new(lines);
@@ -480,17 +691,88 @@ impl GixRepo {
         Ok(lines)
     }
 
+    /// Git says which commit each line comes from. What is shown of the commit is
+    /// read from its object, as the porcelain output has no message body.
     fn committed_blame_lines(
+        &self,
         repo: &gix::Repository,
         path: &Path,
         suspect: gix::ObjectId,
         options: cache::WholeFileOptions,
+        ignore_lists: &IgnoreLists,
     ) -> Result<Vec<BlameLine>> {
-        const BLOB_LINE_MISMATCH: &str = "gix blame blob line count did not match blame entries";
+        let mut cmd = self.blame_porcelain_cmd(ignore_lists);
+        if options.rewrites.is_none() {
+            // Git's own blame follows renames whatever `diff.renames` says.
+            cmd.arg("--no-follow");
+        }
+        cmd.arg(suspect.to_string()).arg("--").arg(path);
+        let mut lines = run_blame_porcelain(cmd, path)?;
+        let mut metadata_cache = FxHashMap::default();
+        for group in lines.chunk_by_mut(|line, next| {
+            line.commit_id == next.commit_id && line.source_path == next.source_path
+        }) {
+            let commit_id = gix::ObjectId::from_hex(group[0].commit_id.as_bytes())
+                .map_err(|e| Error::new(ErrorKind::Backend(format!("git blame: {e}"))))?;
+            let source_path = group[0].source_path.clone();
+            let metadata = blame_commit_metadata(
+                repo,
+                &mut metadata_cache,
+                commit_id,
+                source_path.as_deref(),
+                path,
+            )?;
+            for line in group {
+                line.commit_id = metadata.commit_id_text.clone();
+                line.author = metadata.author.clone();
+                line.author_time_unix = metadata.author_time_unix;
+                line.summary = metadata.summary.clone();
+                line.body = metadata.body.clone();
+                line.prior_exists = metadata.prior_exists;
+            }
+        }
+        Ok(lines)
+    }
+
+    fn blame_porcelain_cmd(&self, ignore_lists: &IgnoreLists) -> std::process::Command {
+        let mut cmd = self.git_workdir_cmd();
+        // `core.quotePath=false` leaves bytes outside ASCII raw in the porcelain
+        // paths; `PorcelainParser` undoes the quoting Git still applies.
+        cmd.args(["-c", "core.quotePath=false"]);
+        let lists = match ignore_lists.for_git() {
+            ListsForGit::Named(lists) => Some(lists),
+            ListsForGit::Found | ListsForGit::Refused => None,
+        };
+        if lists.is_some() {
+            // An empty name drops every list Git has found so far.
+            cmd.args(["-c", "blame.ignoreRevsFile="]);
+        }
+        cmd.args(["blame", "--no-textconv", "--porcelain"]);
+        for list in lists.into_iter().flatten() {
+            cmd.arg("--ignore-revs-file").arg(list);
+        }
+        cmd
+    }
+
+    /// Follows a copied file, which Git's blame cannot, and reads no list of
+    /// revisions. gix can lose a line where unrelated histories meet, so `None`
+    /// says that its entries do not cover the file line for line. It also
+    /// fails in shallow clones and needs gigabytes for some large files.
+    fn committed_blame_lines_by_gix(
+        repo: &gix::Repository,
+        path: &Path,
+        suspect: gix::ObjectId,
+        options: cache::WholeFileOptions,
+    ) -> Result<Option<Vec<BlameLine>>> {
         let git_path = gix::path::os_str_into_bstr(path.as_os_str())
             .map(gix::path::to_unix_separators_on_windows)
             .map_err(|_| Error::new(ErrorKind::Unsupported("path is not valid UTF-8")))?;
-        let outcome = match repo.blame_file(git_path.as_ref(), suspect, options.gix()) {
+        // Built with debug assertions, gix panics where it would lose a line.
+        let blame = || repo.blame_file(git_path.as_ref(), suspect, options.gix());
+        let Ok(outcome) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(blame)) else {
+            return Ok(None);
+        };
+        let outcome = match outcome {
             Ok(outcome) => outcome,
             Err(e) => {
                 let msg = format!("gix blame {}: {e}", path.display());
@@ -499,24 +781,12 @@ impl GixRepo {
         };
 
         let mut metadata_cache = FxHashMap::default();
-        let total_lines = outcome
-            .entries
-            .last()
-            .map(|entry| entry.start_in_blamed_file as usize + entry.len.get() as usize)
-            .unwrap_or_default();
-        let mut lines = Vec::with_capacity(total_lines);
+        let mut lines = Vec::new();
         let mut blob_lines = blame_blob_lines(&outcome.blob);
-        let mut blob_line_ix = 0usize;
         for entry in &outcome.entries {
-            let entry_start = entry.start_in_blamed_file as usize;
-            let entry_len = entry.len.get() as usize;
-            while blob_line_ix < entry_start {
-                if blob_lines.next().is_none() {
-                    return Err(Error::new(ErrorKind::Backend(
-                        BLOB_LINE_MISMATCH.to_string(),
-                    )));
-                }
-                blob_line_ix += 1;
+            // Each entry starts where the one before it ended.
+            if entry.start_in_blamed_file as usize != lines.len() {
+                return Ok(None);
             }
             // When rename tracking attributes a hunk to a commit where the file
             // had a different name, `source_file_name` is that historical path.
@@ -535,13 +805,10 @@ impl GixRepo {
                 source_path.as_deref(),
                 path,
             )?;
-            for _ in 0..entry_len {
+            for _ in 0..entry.len.get() {
                 let Some(line) = blob_lines.next() else {
-                    return Err(Error::new(ErrorKind::Backend(
-                        BLOB_LINE_MISMATCH.to_string(),
-                    )));
+                    return Ok(None);
                 };
-                blob_line_ix += 1;
                 lines.push(BlameLine {
                     commit_id: metadata.commit_id_text.clone(),
                     author: metadata.author.clone(),
@@ -556,29 +823,19 @@ impl GixRepo {
                 });
             }
         }
-        Ok(lines)
-    }
-
-    fn porcelain_blame_cmd(&self) -> Command {
-        let mut cmd = self.git_workdir_cmd();
-        // `core.quotePath=false` leaves bytes outside ASCII raw in the porcelain
-        // paths; `parse_blame_porcelain` undoes the quoting Git still applies.
-        cmd.arg("-c")
-            .arg("core.quotePath=false")
-            .arg("blame")
-            .arg("--no-textconv")
-            .arg("--porcelain");
-        cmd
+        // The last entry ends where the file does.
+        Ok(blob_lines.next().is_none().then_some(lines))
     }
 
     /// Blame `contents` as the text of `path`, which `HEAD` has as `at_head`.
     fn blame_contents(
         &self,
+        ignore_lists: &IgnoreLists,
         path: &Path,
         at_head: &Path,
         contents: Vec<u8>,
     ) -> Result<Vec<BlameLine>> {
-        let mut cmd = self.porcelain_blame_cmd();
+        let mut cmd = self.blame_porcelain_cmd(ignore_lists);
         cmd.args(["--contents", "-", "--"]).arg(at_head);
         let output = run_git_with_stdin_capture(
             cmd,
@@ -599,16 +856,14 @@ impl GixRepo {
         path: &Path,
         area: DiffArea,
     ) -> Result<Vec<BlameLine>> {
-        let repo = self.repo();
+        let repo = self.repo_with_current_config()?;
         let at_head = path_exists_at_head(&repo, path)?;
 
+        let ignore_lists = IgnoreLists::read(&repo, &self.spec.workdir);
         if area == DiffArea::Unstaged && at_head {
-            let mut cmd = self.porcelain_blame_cmd();
+            let mut cmd = self.blame_porcelain_cmd(&ignore_lists);
             cmd.arg("--").arg(path);
-            return Ok(parse_blame_porcelain(
-                &run_git_capture_bytes(cmd, "git blame --porcelain")?,
-                path,
-            ));
+            return run_blame_porcelain(cmd, path);
         }
         let contents = match area {
             DiffArea::Staged => staged_blob_for_blame(&repo, path)?,
@@ -630,7 +885,8 @@ impl GixRepo {
                 repo.object_hash().null(),
             ));
         }
-        let mut lines = self.blame_contents(path, source.as_deref().unwrap_or(path), contents)?;
+        let own = source.as_deref().unwrap_or(path);
+        let mut lines = self.blame_contents(&ignore_lists, path, own, contents)?;
         if let Some(source) = source {
             for line in &mut lines {
                 if line.prior_commit.is_some() {
@@ -1271,5 +1527,42 @@ mod tests {
             configured_rewrites(&repo).is_none(),
             "diff.renames=false must disable rewrites entirely"
         );
+    }
+
+    /// A setting that is absent must name no file: joined to the working tree,
+    /// an empty path is the directory, which changes with every file in it.
+    #[test]
+    fn ignore_lists_are_the_default_and_those_configured() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git_success(root, &["init", "-b", "main"]);
+        let files = |repo: &gix::Repository| {
+            let lists = IgnoreLists::read(repo, root);
+            let files = lists.files().map(|(path, _)| path.to_path_buf());
+            files.collect::<Vec<_>>()
+        };
+        let default = root.join(".git-blame-ignore-revs");
+        assert_eq!(files(&open_gix(root)), std::slice::from_ref(&default));
+
+        git_success(root, &["config", "blame.ignoreRevsFile", "a"]);
+        let add = ["config", "--add", "blame.ignoreRevsFile"];
+        git_success(root, &[&add[..], &[":(optional)b"]].concat());
+        let lists = IgnoreLists::read(&open_gix(root), root);
+        assert_eq!(
+            lists.files().map(|(path, _)| path).collect::<Vec<_>>(),
+            [default, root.join("a"), root.join("b")]
+        );
+        // `a` is missing. Which Git runs decides what can be done about it.
+        assert!(!matches!(lists.for_git(), ListsForGit::Found));
+        std::fs::write(root.join("a"), "").unwrap();
+        assert!(
+            matches!(lists.for_git(), ListsForGit::Found),
+            "`b` is optional"
+        );
+
+        // An empty value drops what came before it, Git's own list included.
+        git_success(root, &[&add[..], &[""]].concat());
+        git_success(root, &[&add[..], &["c"]].concat());
+        assert_eq!(files(&open_gix(root)), [root.join("c")]);
     }
 }

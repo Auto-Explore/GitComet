@@ -78,6 +78,13 @@ impl GitVersion {
         minor: 53,
     };
 
+    /// First git whose blame reads `.git-blame-ignore-revs` without being told,
+    /// and drops the lists before an empty `blame.ignoreRevsFile` unread.
+    pub const BLAME_DEFAULT_IGNORE_REVS: Self = Self {
+        major: 2,
+        minor: 98,
+    };
+
     /// The first version token of `git --version` output, e.g.
     /// `git version 2.45.1.windows.1`.
     pub fn parse(raw: &str) -> Option<Self> {

@@ -6,7 +6,7 @@ use super::super::conflict_stages::{
     gix_blob_bytes_from_object_id_optional, gix_index_stage_object_id_optional,
 };
 use super::super::log::stash_reflog_lines;
-use super::{path_exists_at_head, synthesize_uncommitted_blame};
+use super::{IgnoreLists, path_exists_at_head, synthesize_uncommitted_blame};
 use crate::refs::RootRef;
 use crate::util::path_buf_from_git_bytes;
 use gitcomet_core::error::{Error, ErrorKind};
@@ -110,7 +110,7 @@ impl GixRepo {
         path: &Path,
         side: ConflictSide,
     ) -> Result<Vec<BlameLine>> {
-        let repo = self.repo();
+        let repo = self.repo_with_current_config()?;
         let stage = match side {
             ConflictSide::Ours => 2,
             ConflictSide::Theirs => 3,
@@ -134,7 +134,8 @@ impl GixRepo {
         let contents = gix_blob_bytes_from_object_id_optional(&repo, path, stage, Some(blob))?;
         let contents = contents.unwrap_or_default();
         if path_exists_at_head(&repo, path)? {
-            self.blame_contents(path, path, contents)
+            let ignore_lists = IgnoreLists::read(&repo, &self.spec.workdir);
+            self.blame_contents(&ignore_lists, path, path, contents)
         } else {
             let null = repo.object_hash().null();
             Ok(synthesize_uncommitted_blame(&contents, null))
