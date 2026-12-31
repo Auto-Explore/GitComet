@@ -1637,6 +1637,36 @@ fn all_branches_tips_reuse_cached_tips_until_the_ref_namespace_changes() {
     );
 }
 
+/// The refs are listed for the fingerprint and again for the tips, and Git can
+/// change them in between.
+#[test]
+fn all_branches_tips_are_cached_for_the_refs_they_were_read_from() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    init_test_repo(tmp.path());
+    git_success(tmp.path(), &["checkout", "-q", "-b", "main"]);
+    commit_file(tmp.path(), "a.txt", "1\n", "c1");
+    git_success(tmp.path(), &["branch", "topic"]);
+    commit_file(tmp.path(), "a.txt", "2\n", "c2");
+    let topic = git_stdout(tmp.path(), &["rev-parse", "topic"]);
+
+    let repo = open_repo(tmp.path());
+    let handle = repo.repo();
+    let root = tmp.path().to_path_buf();
+    super::repo_impl::BEFORE_TIPS.set(Some(Box::new(move || {
+        git_success(&root, &["branch", "-D", "topic"]);
+    })));
+    let deleted = repo
+        .all_branches_tips(&handle, &HistoryMode::AllBranches.into(), None)
+        .expect("tips while topic is deleted");
+    assert_eq!(deleted.len(), 1, "topic went before its tip was read");
+
+    git_success(tmp.path(), &["branch", "topic", &topic]);
+    let restored = repo
+        .all_branches_tips(&handle, &HistoryMode::AllBranches.into(), None)
+        .expect("tips after topic is back");
+    assert_eq!(restored.len(), 2, "main and topic have a tip each");
+}
+
 #[test]
 fn all_branches_tips_follow_symbolic_refs_into_the_tag_namespace() {
     let tmp = tempfile::tempdir().expect("tempdir");
