@@ -8,16 +8,16 @@ use gitcomet_git_gix::GixBackend;
 use gitcomet_ui_kit::test_support::VisualTestContext;
 use std::fs;
 
-const REPO: RepoId = RepoId(1);
+pub(super) const REPO: RepoId = RepoId(1);
 
-struct Fixture {
-    dir: tempfile::TempDir,
-    view: Entity<GitCometView>,
-    ids: [CommitId; 3],
+pub(super) struct Fixture {
+    pub(super) dir: tempfile::TempDir,
+    pub(super) view: Entity<GitCometView>,
+    pub(super) ids: [CommitId; 3],
 }
 
 impl Fixture {
-    fn new(cx: &mut gpui::TestAppContext) -> (Self, &mut VisualTestContext) {
+    pub(super) fn new(cx: &mut gpui::TestAppContext) -> (Self, &mut VisualTestContext) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         git(root, &["init", "-q"]);
@@ -84,7 +84,7 @@ impl Fixture {
         cx.run_until_parked();
     }
 
-    fn queue(&self, cx: &mut VisualTestContext, index: usize, label: &str) {
+    pub(super) fn queue(&self, cx: &mut VisualTestContext, index: usize, label: &str) {
         let model = self.menu(cx, index, false);
         let action = context_menu_action_for(model.submenu("Export"), label);
         cx.update(|window, app| {
@@ -98,7 +98,10 @@ impl Fixture {
         });
     }
 
-    fn toasts(&self, cx: &mut VisualTestContext) -> Vec<(components::ToastKind, String)> {
+    pub(super) fn toasts(
+        &self,
+        cx: &mut VisualTestContext,
+    ) -> Vec<(components::ToastKind, String)> {
         cx.update(|_, app| {
             self.view
                 .read(app)
