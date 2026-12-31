@@ -579,8 +579,7 @@ pub type DiffFileDecorProvider = Rc<dyn Fn(&DiffFile, &mut App) -> DiffFileDecor
 
 /// An action on the file named in a stream heading. The action's label
 /// provides its tooltip and invoking it leaves the viewed file in place.
-/// A `label` shows beside the icon, as one click target, while the heading
-/// has room for its labels; a narrow heading shows the icon alone.
+/// Use [`Self::with_label`] to show text beside the icon when space permits.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct DiffHeaderButton {
@@ -598,8 +597,11 @@ impl DiffHeaderButton {
         }
     }
 
+    /// The icon and text form a single click target. A narrow heading or a
+    /// blank label leaves just the icon, with the original action tooltip.
     pub fn with_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.label = Some(label.into());
+        let label = label.into();
+        self.label = (!label.trim().is_empty()).then_some(label);
         self
     }
 }

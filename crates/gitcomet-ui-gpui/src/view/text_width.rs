@@ -1,11 +1,12 @@
-use gpui::{Font, Pixels, SharedString, TextRun, Window};
+use gpui::{AbsoluteLength, Font, Pixels, SharedString, TextRun, Window};
 
 pub(in crate::view) fn single_line_text_width(
     text: SharedString,
     font: Font,
-    size: Pixels,
+    size: impl Into<AbsoluteLength>,
     window: &Window,
 ) -> Pixels {
+    let size = size.into().to_pixels(window.rem_size());
     let run = TextRun {
         len: text.len(),
         font,

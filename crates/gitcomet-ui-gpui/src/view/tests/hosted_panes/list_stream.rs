@@ -401,37 +401,12 @@ fn a_hosted_stream_stacks_the_files_in_the_order_its_list_shows_them(
 
 #[gpui::test]
 fn a_stream_header_button_acts_on_its_file_without_scrolling(cx: &mut gpui::TestAppContext) {
-    use gitcomet_extension_api::{DiffHeaderButton, HostedAction};
     let clicked = Rc::new(RefCell::new(Vec::new()));
-    let record = clicked.clone();
-    let options = DiffPaneOptions {
-        stream_header_button: Some(Rc::new(move |target, _| {
-            let record = record.clone();
-            let target = target.clone();
-            Some(DiffHeaderButton::new(
-                "icons/check.svg",
-                HostedAction::new("Check file", move |_| {
-                    record.borrow_mut().push(target.clone())
-                }),
-            ))
-        })),
-        ..Default::default()
-    };
-    let mut followed = follow_with_options(cx, options);
-    followed.scroll_into(FILES[1]);
-    let stream = followed.stream();
-    let top = followed.top_of(FILES[2]) - px(180.);
-    followed
-        .cx
-        .update(|_, app| stream.update(app, |s, cx| s.scroll_to(top, cx)));
-    followed.draw();
+    let mut followed = follow_with_options(cx, header_buttons(&clicked, None));
+    let (regular, pinned) = stream_button_bounds(&mut followed);
     let top = followed.scroll_top();
     let viewed = followed.target();
-    for (selector, path) in [
-        ("diff_stream_section_action_2", FILES[2]),
-        ("diff_stream_pinned_action_1", FILES[1]),
-    ] {
-        let button = followed.cx.debug_bounds(selector).expect(selector);
+    for (button, path) in [(regular, FILES[2]), (pinned, FILES[1])] {
         followed
             .cx
             .simulate_click(button.center(), Default::default());
@@ -443,23 +418,17 @@ fn a_stream_header_button_acts_on_its_file_without_scrolling(cx: &mut gpui::Test
     }
 }
 
-const LABELLED: &str = FILES[2];
-const LABELLED_BUTTON: &str = "diff_stream_section_action_2";
-const UNLABELLED_BUTTON: &str = "diff_stream_pinned_action_1";
-
-/// A header button on every file, wearing `label` on [`LABELLED`] alone,
-/// that records the file it was invoked for.
-fn header_buttons_one_labelled(
+/// Every heading has a button. Only the regular heading gets the optional label.
+fn header_buttons(
     clicked: &Rc<RefCell<Vec<DiffTarget>>>,
-    label: impl Into<gpui::SharedString>,
+    label: Option<gpui::SharedString>,
 ) -> DiffPaneOptions {
     use gitcomet_extension_api::{DiffHeaderButton, HostedAction};
     let record = clicked.clone();
-    let label = label.into();
     DiffPaneOptions {
         stream_header_button: Some(Rc::new(move |target, _| {
             let record = record.clone();
-            let labelled = *target == unstaged(LABELLED);
+            let label = label.as_ref().filter(|_| *target == unstaged(FILES[2]));
             let target = target.clone();
             let button = DiffHeaderButton::new(
                 "icons/check.svg",
@@ -467,7 +436,7 @@ fn header_buttons_one_labelled(
                     record.borrow_mut().push(target.clone())
                 }),
             );
-            Some(if labelled {
+            Some(if let Some(label) = label {
                 button.with_label(label.clone())
             } else {
                 button
@@ -477,14 +446,14 @@ fn header_buttons_one_labelled(
     }
 }
 
-/// Scrolls so [`LABELLED`]'s heading shows under the pinned heading of the
-/// file before it, and gives both buttons' bounds, the labelled one's first.
-fn labelled_and_unlabelled_buttons(
+/// Show the third file below the pinned second file. Return the regular
+/// button's bounds first, followed by the pinned button's.
+fn stream_button_bounds(
     followed: &mut Followed,
 ) -> (gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>) {
     followed.scroll_into(FILES[1]);
     let stream = followed.stream();
-    let top = followed.top_of(LABELLED) - px(180.);
+    let top = followed.top_of(FILES[2]) - px(180.);
     followed
         .cx
         .update(|_, app| stream.update(app, |s, cx| s.scroll_to(top, cx)));
@@ -492,18 +461,16 @@ fn labelled_and_unlabelled_buttons(
     let bounds =
         |followed: &mut Followed, selector| followed.cx.debug_bounds(selector).expect(selector);
     (
-        bounds(followed, LABELLED_BUTTON),
-        bounds(followed, UNLABELLED_BUTTON),
+        bounds(followed, "diff_stream_section_action_2"),
+        bounds(followed, "diff_stream_pinned_action_1"),
     )
 }
 
 #[gpui::test]
-fn a_stream_header_buttons_label_shows_beside_its_icon_as_one_target(
-    cx: &mut gpui::TestAppContext,
-) {
+fn a_stream_header_button_and_its_label_are_one_target(cx: &mut gpui::TestAppContext) {
     let clicked = Rc::new(RefCell::new(Vec::new()));
-    let mut followed = follow_with_options(cx, header_buttons_one_labelled(&clicked, "Checked"));
-    let (labelled, unlabelled) = labelled_and_unlabelled_buttons(&mut followed);
+    let mut followed = follow_with_options(cx, header_buttons(&clicked, Some("Checked".into())));
+    let (labelled, unlabelled) = stream_button_bounds(&mut followed);
     let top = followed.scroll_top();
     let viewed = followed.target();
 
@@ -522,12 +489,21 @@ fn a_stream_header_buttons_label_shows_beside_its_icon_as_one_target(
         followed.draw();
         assert_eq!(
             clicked.borrow_mut().pop(),
-            Some(unstaged(LABELLED)),
+            Some(unstaged(FILES[2])),
             "{part}"
         );
         assert_eq!(followed.scroll_top(), top);
         assert_eq!(followed.target(), viewed);
+        assert_eq!(followed.picks.get(), 0);
     }
+}
+
+#[gpui::test]
+fn a_blank_stream_header_button_label_leaves_the_icon_alone(cx: &mut gpui::TestAppContext) {
+    let clicked = Rc::new(RefCell::new(Vec::new()));
+    let mut followed = follow_with_options(cx, header_buttons(&clicked, Some("   ".into())));
+    let (regular, pinned) = stream_button_bounds(&mut followed);
+    assert_eq!(regular.size, pinned.size);
 }
 
 #[gpui::test]
@@ -535,19 +511,19 @@ fn a_narrow_stream_heading_shows_a_labelled_header_button_as_its_icon_alone(
     cx: &mut gpui::TestAppContext,
 ) {
     let clicked = Rc::new(RefCell::new(Vec::new()));
-    let mut followed = follow_with_options(cx, header_buttons_one_labelled(&clicked, "Checked"));
+    let mut followed = follow_with_options(cx, header_buttons(&clicked, Some("Checked".into())));
     let height = followed
         .cx
         .update(|window, _| window.viewport_size().height);
     followed.cx.simulate_resize(gpui::size(px(300.), height));
-    let (labelled, unlabelled) = labelled_and_unlabelled_buttons(&mut followed);
+    let (labelled, unlabelled) = stream_button_bounds(&mut followed);
 
     assert_eq!(labelled.size, unlabelled.size);
     followed
         .cx
         .simulate_click(labelled.center(), Default::default());
     followed.draw();
-    assert_eq!(clicked.borrow_mut().pop(), Some(unstaged(LABELLED)));
+    assert_eq!(clicked.borrow_mut().pop(), Some(unstaged(FILES[2])));
 }
 
 #[gpui::test]
@@ -556,9 +532,9 @@ fn a_stream_header_button_label_wider_than_its_heading_leaves_the_icon_alone(
 ) {
     let clicked = Rc::new(RefCell::new(Vec::new()));
     let wider_than_the_window = "Checked ".repeat(400);
-    let options = header_buttons_one_labelled(&clicked, wider_than_the_window);
+    let options = header_buttons(&clicked, Some(wider_than_the_window.into()));
     let mut followed = follow_with_options(cx, options);
-    let (labelled, unlabelled) = labelled_and_unlabelled_buttons(&mut followed);
+    let (labelled, unlabelled) = stream_button_bounds(&mut followed);
 
     assert_eq!(labelled.size, unlabelled.size);
 }

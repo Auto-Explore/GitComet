@@ -430,12 +430,7 @@ impl DetailsPaneView {
         let name: SharedString = name.into();
         let font = crate::font_preferences::current_ui_font(cx);
         let text_size = theme.ui_text(REF_TEXT_PX);
-        let text_width = single_line_text_width(
-            name.clone(),
-            font.clone(),
-            text_size.to_pixels(window.rem_size()),
-            window,
-        );
+        let text_width = single_line_text_width(name.clone(), font.clone(), text_size, window);
         let label_width = REF_LABEL_PAD_X.to_pixels(window.rem_size()) * 2.0
             + ui_scale.px(REF_ICON_PX)
             + px(REF_LABEL_GAP_PX)
@@ -667,13 +662,7 @@ impl DetailsPaneView {
         let font = crate::font_preferences::current_ui_font(cx);
         let text_size = theme.ui_text(12.0);
         let icon_size = ui_scale.px(CHIP_CHEVRON_ICON_PX);
-        let width = single_line_text_width(
-            label.clone(),
-            font,
-            text_size.to_pixels(window.rem_size()),
-            window,
-        )
-        .ceil()
+        let width = single_line_text_width(label.clone(), font, text_size, window).ceil()
             + REF_TOGGLE_SPACING.to_pixels(window.rem_size()) * 3.0
             + icon_size;
         let toggle = div()

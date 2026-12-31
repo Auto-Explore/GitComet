@@ -399,11 +399,11 @@ impl DiffStreamView {
                     theme.colors.foreground.secondary,
                     scale.px(HEADING_TEXT_PX),
                 );
-                let labelled = components::Button::new(name.clone(), label)
+                let labelled = components::Button::new(name, label)
                     .start_slot(icon)
                     .borderless()
                     .render(theme, scale);
-                heading_button(labelled, scale).debug_selector(move || name)
+                heading_button(labelled, scale)
             }
             None => self.heading_icon(name, button.icon, scale),
         };
