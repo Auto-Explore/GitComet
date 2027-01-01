@@ -247,6 +247,13 @@ fn use_lfs(repo: &Path) {
     }
 }
 
+fn smudge_only(repo: &Path) {
+    for key in ["filter.lfs.process", "filter.lfs.clean"] {
+        run_git(repo, &["config", "--unset", key]);
+    }
+    run_git(repo, &["config", "filter.lfs.required", "false"]);
+}
+
 struct LargeFiles {
     _root: tempfile::TempDir,
     server: HttpRemote,
@@ -301,6 +308,28 @@ fn a_checkout_in_a_repository_that_uses_lfs_downloads_through_the_provided_crede
         "the first large file\n"
     );
     assert!(repository_uses_lfs(&large.local));
+    let batches_before = lfs_batches(&large.server);
+    let _provided = Provided::signing_in(&large.server.url(), TOKEN);
+    let opened = GixBackend.open(&large.local).expect("open repository");
+
+    opened
+        .checkout_branch("other")
+        .expect("the checkout downloads the second large file");
+
+    assert_eq!(
+        fs::read_to_string(large.local.join("b.bin")).expect("the second large file"),
+        "the second large file\n"
+    );
+    assert_eq!(lfs_batches(&large.server), batches_before + 1);
+}
+
+#[test]
+fn a_checkout_downloads_through_the_provided_credential_where_only_the_smudge_filter_is_set() {
+    if !git_lfs_available() {
+        return;
+    }
+    let large = served_large_files();
+    smudge_only(&large.local);
     let batches_before = lfs_batches(&large.server);
     let _provided = Provided::signing_in(&large.server.url(), TOKEN);
     let opened = GixBackend.open(&large.local).expect("open repository");
@@ -432,13 +461,12 @@ fn a_repository_uses_lfs_once_its_filter_is_configured() {
     }
     let root = tempfile::tempdir().expect("fixture directory");
     let turned_off = repository(root.path(), "turned-off");
-    for key in ["filter.lfs.process", "filter.lfs.clean"] {
-        run_git(&turned_off, &["config", key, ""]);
-    }
+    use_lfs(&turned_off);
+    run_git(&turned_off, &["config", "filter.lfs.process", ""]);
     commit(&turned_off, "file.txt", "first\n");
     assert!(
         !repository_uses_lfs(&turned_off),
-        "its own configuration empties the filter, whatever the machine's says"
+        "an emptied process turns the filter off, whatever else is set here or for the machine"
     );
 
     let configured = repository(root.path(), "configured");
@@ -447,6 +475,15 @@ fn a_repository_uses_lfs_once_its_filter_is_configured() {
     assert!(
         repository_uses_lfs(&configured),
         "its first large file is still to be downloaded"
+    );
+
+    let smudging = repository(root.path(), "smudging");
+    use_lfs(&smudging);
+    smudge_only(&smudging);
+    commit(&smudging, "file.txt", "first\n");
+    assert!(
+        repository_uses_lfs(&smudging),
+        "without a process, the smudge command downloads"
     );
     assert!(!repository_uses_lfs(&root.path().join("missing")));
 }

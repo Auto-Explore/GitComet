@@ -98,9 +98,18 @@ pub(crate) fn lfs_filter_configured(config: &gix::config::File) -> bool {
     })
 }
 
+/// Whether writing a file can make the LFS filter download it. Git runs
+/// `smudge` only where no `process` is set, not even an empty one.
+fn lfs_filter_downloads(config: &gix::config::File) -> bool {
+    let command = |key| config.string_by("filter", LFS_FILTER_DRIVER, key);
+    command("process")
+        .or_else(|| command("smudge"))
+        .is_some_and(|command| !command.is_empty())
+}
+
 pub fn repository_uses_lfs(workdir: &Path) -> bool {
     crate::open::open_worktree_repo(workdir)
-        .is_ok_and(|repo| lfs_filter_configured(&repo.config_snapshot()))
+        .is_ok_and(|repo| lfs_filter_downloads(&repo.config_snapshot()))
 }
 
 fn lfs_storage_dir(repo: &gix::Repository) -> PathBuf {
