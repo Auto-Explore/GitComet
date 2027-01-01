@@ -249,7 +249,14 @@ fn a_listening_proxy_is_reached_and_a_closed_port_is_reported() {
         Err(ProxyProbeError::Cancelled)
     );
     drop(listener);
-    let error = probe_proxy(&endpoint, deadline, &|| false).unwrap_err();
+    // A program that another test is starting can hold a copy of the listener
+    // until it runs, so the port may close a moment later.
+    let error = loop {
+        match probe_proxy(&endpoint, deadline, &|| false) {
+            Ok(_) => std::thread::sleep(Duration::from_millis(5)),
+            Err(error) => break error,
+        }
+    };
     assert!(
         matches!(
             error,
