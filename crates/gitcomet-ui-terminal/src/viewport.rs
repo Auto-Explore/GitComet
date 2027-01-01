@@ -1020,7 +1020,7 @@ impl TerminalViewportView {
             // click that lands on no word or line does the same.
             self.selection_drag_unit = anchor
                 .filter(|_| unit != SelectionUnit::Char)
-                .and_then(|point| self.selection_unit_at(unit, point))
+                .and_then(|point| self.selection_unit_at(unit, point, false))
                 .map(|(start, end)| UnitAnchor { unit, start, end });
             match self.selection_drag_unit {
                 Some(picked) => {
@@ -1169,7 +1169,7 @@ impl TerminalViewportView {
         };
         if let Some(picked) = self.selection_drag_unit {
             let under_pointer = self
-                .selection_unit_at(picked.unit, point)
+                .selection_unit_at(picked.unit, point, true)
                 .unwrap_or((point, point));
             let (start, end) = picked.extend(under_pointer);
             let span = (Some(start), Some(end));
@@ -1191,17 +1191,32 @@ impl TerminalViewportView {
         true
     }
 
-    /// The `unit` holding `point`, as its first and last cell: the word under
-    /// it, or its whole line. `None` where there is no such unit, as on
-    /// whitespace.
+    /// The inclusive cell span under the pointer for a click or drag.
     fn selection_unit_at(
         &self,
         unit: SelectionUnit,
         point: TerminalGridPoint,
+        dragging: bool,
     ) -> Option<(TerminalGridPoint, TerminalGridPoint)> {
         match unit {
             SelectionUnit::Char => Some((point, point)),
-            SelectionUnit::Word => self.word_range_at(point),
+            SelectionUnit::Word => {
+                let term = self.term_lock.as_ref()?.lock();
+                let grid = term.grid();
+                // Check the row under the same lock as the read. A resize or
+                // scrollback eviction can invalidate a previously hit cell.
+                if point.row
+                    != terminal_clamp_grid_row(point.row, grid.history_size(), grid.screen_lines())
+                {
+                    return None;
+                }
+                let row = &grid[Line(point.row)][..];
+                let (left, right) = terminal_word_bounds(row, point.col as usize, dragging)?;
+                Some((
+                    TerminalGridPoint::new(point.row, left as u16),
+                    TerminalGridPoint::new(point.row, right as u16),
+                ))
+            }
             SelectionUnit::Line => {
                 let last_col = self.grid_geometry()?.columns.checked_sub(1)?;
                 Some((
@@ -1296,47 +1311,6 @@ impl TerminalViewportView {
         let extended =
             self.selection_drag_moved && self.extend_selection_to(self.selection_last_mouse_pos);
         scrolled || extended
-    }
-
-    /// Word boundaries (inclusive) for the cell at `point`, or `None` when the
-    /// cell is whitespace. Operates in viewport/grid coordinates.
-    pub(super) fn word_range_at(
-        &self,
-        point: TerminalGridPoint,
-    ) -> Option<(TerminalGridPoint, TerminalGridPoint)> {
-        let term_lock = self.term_lock.as_ref()?;
-        // Dimensions from the live grid, so a row captured before a resize or a
-        // scrollback eviction cannot index out of range.
-        let geometry = self.grid_geometry()?;
-        let cols = geometry.columns;
-        if cols == 0 || point.col as usize >= cols {
-            return None;
-        }
-        if point.row
-            != terminal_clamp_grid_row(point.row, geometry.history_size, geometry.screen_lines)
-        {
-            return None;
-        }
-        let chars: Vec<char> = {
-            let term = term_lock.lock();
-            let grid = term.grid();
-            let line = Line(point.row);
-            (0..cols)
-                .map(|c| {
-                    let cell = &grid[line][Column(c)];
-                    if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                        ' '
-                    } else {
-                        cell.c
-                    }
-                })
-                .collect()
-        };
-        let (left, right) = terminal_word_bounds(&chars, point.col as usize)?;
-        Some((
-            TerminalGridPoint::new(point.row, left as u16),
-            TerminalGridPoint::new(point.row, right as u16),
-        ))
     }
 
     pub(super) fn queue_mouse_event(
