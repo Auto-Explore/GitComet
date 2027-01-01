@@ -876,11 +876,17 @@ impl DetailsPaneView {
         cx.notify();
     }
 
-    /// While a commit runs, HEAD's message would be read from before it.
     pub(in super::super) fn amend_toggle_disabled_reason(&self) -> Option<&'static str> {
         let repo = self.active_repo()?;
-        (self.pending_commits.contains_key(&repo.id) || repo.commit_in_flight > 0)
-            .then_some(COMMIT_IN_FLIGHT_REASON)
+        if self.pending_commits.contains_key(&repo.id) || repo.commit_in_flight > 0 {
+            return Some(COMMIT_IN_FLIGHT_REASON);
+        }
+        // A checkout or sequencer change can make an open amend invalid.
+        // Keep the way back to the original draft available.
+        if self.commit_amend_enabled {
+            return None;
+        }
+        amend_disabled_reason(repo)
     }
 
     pub(in super::super) fn toggle_commit_amend(&mut self, cx: &mut gpui::Context<Self>) {

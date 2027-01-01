@@ -560,8 +560,10 @@ fn amend_not_allowed_on_unborn_head_branch(cx: &mut gpui::TestAppContext) {
     }));
 
     with_commit_pane(cx, repo, |pane| {
+        assert!(pane.amend_toggle_disabled_reason().is_some());
         pane.commit_amend_enabled = true;
         assert!(!pane.can_submit_commit("message"));
+        assert!(pane.amend_toggle_disabled_reason().is_none());
     });
 }
 
