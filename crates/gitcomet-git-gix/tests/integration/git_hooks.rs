@@ -441,11 +441,20 @@ done
 exec git "$@"
 "#,
         || {
-            for case in [
-                "no hook",
-                "hook not executable",
-                "others only",
-                "configured hook",
+            let pre_push = ("hook.refuse.event", "pre-push");
+            let disabled = ("hook.refuse.enabled", "off");
+            let enabled = ("hook.refuse.enabled", "true");
+            let clear = ("hook.refuse.event", "");
+            let other = ("hook.refuse.event", "commit-msg");
+            for (case, settings, uploads) in [
+                ("no hook", &[][..], false),
+                ("hook not executable", &[], false),
+                ("others only", &[], false),
+                ("configured hook", &[pre_push], true),
+                ("disabled", &[pre_push, disabled], false),
+                ("cleared", &[pre_push, clear, other], false),
+                ("restored", &[pre_push, clear, other, pre_push], true),
+                ("re-enabled", &[pre_push, disabled, enabled], true),
             ] {
                 let fixture = fixture();
                 let hook = PathBuf::from(git(&fixture.work, &["config", "core.hooksPath"]))
@@ -463,9 +472,11 @@ exec git "$@"
                     }
                     _ => fs::remove_file(&hook).unwrap(),
                 }
-                if case == "configured hook" {
-                    git(&fixture.work, &["config", "hook.refuse.event", "pre-push"]);
+                if !settings.is_empty() {
                     git(&fixture.work, &["config", "hook.refuse.command", "false"]);
+                    for &(key, value) in settings {
+                        git(&fixture.work, &["config", "--add", key, value]);
+                    }
                 }
                 let repo = GixBackend.open(&fixture.work).unwrap();
                 let base = head(&fixture.work);
@@ -485,7 +496,7 @@ exec git "$@"
                 let result =
                     repo.push_after_commit_with_hooks(&target, set_upstream, GitHooks::Skip);
 
-                if case == "configured hook" {
+                if uploads {
                     result.expect_err("the skipped hook could have uploaded the pointer");
                     assert_eq!(
                         remote_branch(&fixture.remote, "main").as_deref(),
