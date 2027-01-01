@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui::test]
-fn pr530_focus_changes_persist_only_when_flushed(cx: &mut gpui::TestAppContext) {
+fn focus_changes_persist_only_when_flushed(cx: &mut gpui::TestAppContext) {
     let first = cx.add_window(|_, _| gpui::Empty);
     let second = cx.add_window(|_, _| gpui::Empty);
     cx.update(|cx| initialize_for_test(cx, Vec::new()));
@@ -20,14 +20,18 @@ fn pr530_focus_changes_persist_only_when_flushed(cx: &mut gpui::TestAppContext) 
     let recorded = Arc::clone(&writes);
     cx.update(|cx| {
         // Synchronous test sink makes every queued write observable.
-        cx.global::<WorkspaceManager>().state.borrow_mut().writer =
-            Some(Arc::new(WorkspaceWriter {
-                pending: Mutex::new(None),
-                wake: Condvar::new(),
-                writing: Mutex::new(()),
-                worker_running: AtomicBool::new(false),
-                sink: Box::new(move |workspaces| lock(&recorded).push(workspaces.to_vec())),
-            }));
+        let writer = Arc::new(WorkspaceWriter {
+            pending: Mutex::new(None),
+            wake: Condvar::new(),
+            writing: Mutex::new(()),
+            worker_running: AtomicBool::new(false),
+            sink: Box::new(move |workspaces| lock(&recorded).push(workspaces.to_vec())),
+        });
+        gitcomet_ui_kit::globals::update_if::<WorkspaceManager, _>(cx, |manager| {
+            manager.writer = Some(writer);
+            ((), false)
+        })
+        .expect("WorkspaceManager global");
         for window in [first, second, first, second] {
             mark_window_active(cx, window.window_id());
         }
@@ -48,6 +52,34 @@ fn pr530_focus_changes_persist_only_when_flushed(cx: &mut gpui::TestAppContext) 
 
 fn path(value: &str) -> PathBuf {
     PathBuf::from(value)
+}
+
+#[gpui::test]
+fn tab_group_names_belong_to_one_workspace_and_survive_closing_its_tabs(
+    cx: &mut gpui::TestAppContext,
+) {
+    let window = cx.add_window(|_, _| gpui::Empty);
+    let key = path("/work/app/.git");
+    let paths = vec![path("/work/app"), path("/work/app-feature")];
+    let other = Workspace::new(paths.clone());
+    let other_id = other.id;
+    cx.update(|cx| {
+        initialize_for_test(cx, vec![other]);
+        let id = sync_window(cx, window.window_id(), None, paths, None).unwrap();
+        assert!(set_tab_group_name(cx, id, &key, "  Client work  "));
+        assert!(!set_tab_group_name(cx, id, &key, "Client work"));
+        assert!(workspace(cx, other_id).unwrap().tab_group_names.is_empty());
+        assert_eq!(
+            sync_window(cx, window.window_id(), Some(id), Vec::new(), None),
+            Some(id)
+        );
+        let kept = workspace(cx, id).unwrap();
+        assert_eq!(kept.tab_group_names[&key], "Client work");
+        assert_eq!(kept.custom_name, None);
+        assert!(set_tab_group_name(cx, id, &key, "   "));
+        assert!(workspace(cx, id).is_none());
+        assert!(workspace(cx, other_id).is_some());
+    });
 }
 
 #[gpui::test]
@@ -122,7 +154,7 @@ fn focusing_a_window_stamps_its_workspace_open_time(cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
-fn reads_do_not_notify_global_observers(cx: &mut gpui::TestAppContext) {
+fn reads_do_not_tell_subscribers(cx: &mut gpui::TestAppContext) {
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -143,7 +175,7 @@ fn reads_do_not_notify_global_observers(cx: &mut gpui::TestAppContext) {
     let notifications = Rc::new(Cell::new(0usize));
     let counter = Rc::clone(&notifications);
     let _subscription = cx.update(|cx| {
-        cx.observe_global::<WorkspaceManager>(move |_cx| {
+        gitcomet_ui_kit::globals::on_change::<WorkspaceManager>(cx, move |_| {
             counter.set(counter.get() + 1);
         })
     });
@@ -156,7 +188,7 @@ fn reads_do_not_notify_global_observers(cx: &mut gpui::TestAppContext) {
         }
     });
     cx.run_until_parked();
-    assert_eq!(notifications.get(), 0, "reads must not lease the global");
+    assert_eq!(notifications.get(), 0, "reads must not emit");
 
     cx.update(|cx| {
         assert!(set_workspace_color(
@@ -237,6 +269,15 @@ fn close_hides_a_workspace_from_launch_but_keeps_it_recoverable(cx: &mut gpui::T
         }),
         ..Default::default()
     };
+    let diff_placement = PortableWindowPlacement {
+        normal_frame: Some(SavedWindowFrame {
+            x: 200,
+            y: 100,
+            width: 700,
+            height: 500,
+        }),
+        ..Default::default()
+    };
 
     cx.update(|cx| {
         let id = sync_window(
@@ -247,7 +288,18 @@ fn close_hides_a_workspace_from_launch_but_keeps_it_recoverable(cx: &mut gpui::T
             Some(path("/repos/a")),
         );
         assert_eq!(id, Some(saved_id));
-        record_window_placement(cx, window.window_id(), placement.clone());
+        record_window_placement(
+            cx,
+            window.window_id(),
+            WorkspaceWindow::Main,
+            placement.clone(),
+        );
+        record_window_placement(
+            cx,
+            window.window_id(),
+            WorkspaceWindow::ExternalDiff,
+            diff_placement.clone(),
+        );
         mark_window_closed(cx, window.window_id());
     });
 
@@ -257,6 +309,7 @@ fn close_hides_a_workspace_from_launch_but_keeps_it_recoverable(cx: &mut gpui::T
     assert!(!saved.restore_on_launch);
     assert_eq!(saved.repositories, vec![path("/repos/a")]);
     assert_eq!(saved.placement, placement);
+    assert_eq!(saved.layout.external_diff_window, Some(diff_placement));
 }
 
 #[gpui::test]
@@ -370,9 +423,7 @@ fn empty_ephemeral_window_is_not_saved_and_empty_durable_window_is_deleted(
 }
 
 #[gpui::test]
-fn review_regression_lifecycle_first_workspace_replays_the_empty_windows_focus(
-    cx: &mut gpui::TestAppContext,
-) {
+fn first_workspace_replays_the_empty_windows_focus(cx: &mut gpui::TestAppContext) {
     let first = cx.add_window(|_, _| gpui::Empty);
     let second = cx.add_window(|_, _| gpui::Empty);
     cx.update(|cx| initialize_for_test(cx, Vec::new()));
@@ -611,4 +662,22 @@ fn timing_workspace_persist_on_the_calling_thread() {
         median(sync),
         median(queued)
     );
+}
+
+#[gpui::test]
+fn a_manager_stored_by_a_subscriber_reads_as_none(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        // Settings subscribes before the saved workspaces load.
+        let _subscription = gitcomet_ui_kit::globals::on_change::<WorkspaceManager>(cx, |_| {});
+        assert_eq!(revision(cx), None, "a disabled manager is not a loaded one");
+        assert!(workspaces(cx).is_empty());
+
+        initialize_for_test(cx, snapshot("/repo"));
+        assert_eq!(
+            revision(cx),
+            Some(0),
+            "loading must change Home's cache key"
+        );
+        assert_eq!(workspaces(cx).len(), 1);
+    });
 }

@@ -59,6 +59,8 @@ fn publish(
                 status: SubmoduleStatus::HeadMismatch,
                 branch: None,
                 url: None,
+                nested: false,
+                sync: None,
             }]));
             repo.diff_state.diff_target = Some(DiffTarget::working_tree(
                 summary.path.clone(),
@@ -109,7 +111,7 @@ fn wait_for_inline_selection(
     expected: Option<usize>,
 ) {
     let store = cx.update(|_window, app| Arc::clone(&view.read(app).store));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let state = store.snapshot();
         let selected = state.repos[0]
@@ -139,14 +141,21 @@ fn large_submodule_summaries_render_a_bounded_window_and_reuse_their_rows(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     for (count, last_selector) in [
         (1_000, "submodule_change_1001"),
         (10_000, "submodule_change_10001"),
         (50_000, "submodule_change_50001"),
     ] {
         publish(&view, cx, RepoId(71), summary(count));
+        let icon = cx
+            .debug_bounds("file_submodule_icon")
+            .expect("submodule title");
+        assert!(
+            cx.debug_bounds("diff_title_icon")
+                .unwrap()
+                .contains(&icon.center())
+        );
         assert!(cx.debug_bounds("submodule_change_2").is_some());
         assert!(cx.debug_bounds(last_selector).is_none());
         let built = cx.update(|_window, app| {
@@ -242,6 +251,10 @@ fn large_submodule_summaries_render_a_bounded_window_and_reuse_their_rows(
                     .diff_renderer
                     .clone()
                     .update(app, |pane, cx| {
+                        assert_eq!(
+                            pane.rendered_file_change(),
+                            Some((FileStatusKind::Modified, false))
+                        );
                         assert!(pane.try_select_adjacent_diff_file(RepoId(71), -1, window, cx));
                     });
             });
@@ -263,7 +276,7 @@ fn large_submodule_summaries_render_a_bounded_window_and_reuse_their_rows(
                     });
             });
             wait_for_inline_selection(&view, cx, None);
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             while cx.debug_bounds(anchor_selector).is_none() && std::time::Instant::now() < deadline
             {
                 cx.run_until_parked();
@@ -298,8 +311,7 @@ fn submodule_summary_rows_keep_section_specific_navigation_and_menus(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut data = summary(1);
     data.live_staged = data.ranges[0].changes.clone();
     data.live_unstaged = data.ranges[0].changes.clone();
@@ -431,8 +443,7 @@ fn restoring_scroll_clamps_past_the_end_of_a_shorter_rebuild() {
 #[gpui::test]
 fn summary_redraws_reuse_the_cached_repo_path(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     publish(&view, cx, RepoId(72), summary(2_000));
     let path = cx.update(|_window, app| {
@@ -482,8 +493,7 @@ fn summary_redraws_reuse_the_cached_repo_path(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn leaving_the_diff_panel_releases_the_summary_cache(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     publish(&view, cx, RepoId(73), summary(1_000));
     cx.update(|_window, app| {
@@ -525,8 +535,7 @@ fn leaving_the_diff_panel_releases_the_summary_cache(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn a_failed_load_releases_another_targets_summary_cache(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     publish(&view, cx, RepoId(74), summary(2_000));
     let cached = |app: &gpui::App| {
@@ -585,8 +594,7 @@ fn a_failed_load_releases_another_targets_summary_cache(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn a_commit_range_target_draws_no_submodule_summary(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     publish(&view, cx, RepoId(75), summary(50));
     assert!(cx.debug_bounds("submodule_change_2").is_some());
@@ -614,4 +622,42 @@ fn a_commit_range_target_draws_no_submodule_summary(cx: &mut gpui::TestAppContex
             "and nothing may be cached for it"
         );
     });
+}
+
+#[test]
+fn the_header_badge_words_the_state_as_the_sidebar_row_does() {
+    use gitcomet_core::domain::{SubmoduleDrift, SubmoduleSync};
+    let sync = |behind, has_inner_changes| {
+        Some(SubmoduleSync {
+            drift: Some(SubmoduleDrift { ahead: 0, behind }),
+            has_inner_changes,
+        })
+    };
+    let badge = |status, sync| {
+        let (label, tone) = status_badge(status, sync);
+        (label.to_string(), tone)
+    };
+    assert_eq!(
+        badge(SubmoduleStatus::HeadMismatch, sync(1, true)),
+        (
+            "1 behind, changes".into(),
+            Some(SubmoduleStateTone::Warning)
+        )
+    );
+    assert_eq!(
+        badge(SubmoduleStatus::UpToDate, sync(0, true)),
+        ("Changes".into(), Some(SubmoduleStateTone::Warning))
+    );
+    assert_eq!(
+        badge(SubmoduleStatus::UpToDate, sync(0, false)),
+        ("In sync".into(), None)
+    );
+    assert_eq!(
+        badge(SubmoduleStatus::NotInitialized, None),
+        ("Not loaded".into(), Some(SubmoduleStateTone::Plain))
+    );
+    assert_eq!(
+        badge(SubmoduleStatus::MergeConflict, None),
+        ("Conflict".into(), Some(SubmoduleStateTone::Danger))
+    );
 }

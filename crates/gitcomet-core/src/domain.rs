@@ -31,11 +31,8 @@ pub enum RepositoryRequirement {
 }
 
 impl RepositoryRequirement {
-    pub fn is_satisfied_by(self, mode: RepositoryMode) -> bool {
-        match (self, mode) {
-            (Self::Repository, _) | (Self::WorkingTree, RepositoryMode::WorkingTree) => true,
-            (Self::WorkingTree, RepositoryMode::Bare) => false,
-        }
+    pub fn needs_working_tree(self) -> bool {
+        self == Self::WorkingTree
     }
 }
 
@@ -94,7 +91,7 @@ pub struct BareModeDisabled {
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct CommitId(pub Arc<str>);
 
-pub type CommitParentIds = SmallVec<[CommitId; 2]>;
+pub type CommitParentIds = SmallVec<CommitId, 2>;
 
 impl AsRef<str> for CommitId {
     fn as_ref(&self) -> &str {
@@ -105,6 +102,18 @@ impl AsRef<str> for CommitId {
 impl std::fmt::Display for CommitId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+impl serde::Serialize for CommitId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for CommitId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(|id| Self(id.into()))
     }
 }
 
@@ -180,10 +189,6 @@ impl HistoryMode {
 
     pub fn guarantees_head_visibility(self) -> bool {
         matches!(self, Self::FullReachable | Self::FirstParent)
-    }
-
-    pub fn uses_first_parent_pagination(self) -> bool {
-        matches!(self, Self::FirstParent)
     }
 }
 
@@ -688,15 +693,26 @@ pub struct Branch {
     pub committed_at: Option<i64>,
 }
 
+impl Branch {
+    /// Also includes a pruned tracking ref, for fetching or changing its configuration.
+    pub fn configured_upstream(&self) -> Option<&Upstream> {
+        self.upstream.as_ref().or(match &self.publication {
+            BranchPublication::UpstreamGone(upstream) => Some(upstream.as_ref()),
+            _ => None,
+        })
+    }
+}
+
 /// What a branch without a live upstream holds that no remote does.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash)]
 pub enum BranchPublication {
     /// Not measured: the branch tracks a live upstream, the repository has no
     /// remote branch, or the walk failed.
     #[default]
     NotMeasured,
-    /// The configured upstream's remote branch is gone, often after a merge.
-    UpstreamGone,
+    /// The tracking ref is missing. Keep its configured destination available
+    /// for a targeted fetch without exposing a live [`Branch::upstream`].
+    UpstreamGone(Arc<Upstream>),
     /// No upstream. `commits` are reachable from the branch and from no
     /// remote branch.
     Unpushed { commits: usize },
@@ -735,6 +751,8 @@ pub struct Upstream {
     pub remote: String,
     pub branch: String,
 }
+
+pub const DIVERGENCE_COUNT_CAP: usize = 100_000;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub struct UpstreamDivergence {
@@ -900,6 +918,40 @@ pub struct Submodule {
     /// Where `.gitmodules` says it comes from, without credentials; `None`
     /// when unmapped or unreadable.
     pub url: Option<Arc<str>>,
+    /// Listed inside another submodule rather than directly in this
+    /// repository.
+    pub nested: bool,
+    /// How the checkout stands against the recorded commit. `None` for
+    /// nested or unloaded rows, or when the facts could not be read.
+    pub sync: Option<SubmoduleSync>,
+}
+
+/// What a loaded first-level submodule's checkout holds beyond its recorded
+/// commit.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct SubmoduleSync {
+    /// How far the checkout moved, zero when in sync; `None` when either
+    /// commit is missing locally.
+    pub drift: Option<SubmoduleDrift>,
+    /// Uncommitted changes to tracked files inside. The listing leaves it
+    /// false; the store sets it from the parent's status
+    /// ([`FileStatus::submodule`]), which already looked inside.
+    pub has_inner_changes: bool,
+}
+
+/// Commits the checked-out submodule commit has that the recorded one lacks
+/// (`ahead`), and the reverse (`behind`).
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct SubmoduleDrift {
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+/// A first-level submodule and a commit its parent records for it.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct SubmodulePointer {
+    pub path: PathBuf,
+    pub commit: CommitId,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -925,6 +977,20 @@ pub struct FileStatus {
     pub path: PathBuf,
     pub kind: FileStatusKind,
     pub conflict: Option<FileConflictKind>,
+    /// What changed inside, for a changed submodule whose status Git read;
+    /// `None` for files and for gitlinks Git did not look into.
+    pub submodule: Option<SubmoduleChanges>,
+}
+
+/// What `git status` found in a submodule, its `S<c><m><u>` field.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct SubmoduleChanges {
+    /// Another commit is checked out than the parent records.
+    pub commit_changed: bool,
+    /// Tracked files inside are modified, staged or conflicted.
+    pub tracked_changes: bool,
+    /// Untracked files inside.
+    pub untracked: bool,
 }
 
 /// `None` means unknown: binary, a submodule, over the size cap, in a change
@@ -1321,6 +1387,57 @@ impl DiffTarget {
             Self::CommitRange { path, .. } => path.as_deref(),
         }
     }
+
+    pub fn blame_target(&self, side: DiffPreviewTextSide) -> Option<(PathBuf, BlameSource)> {
+        use DiffPreviewTextSide::{New, Old};
+        let path = self.file_path()?;
+        let path = match side {
+            Old => self.old_file_path().unwrap_or(path),
+            New => path,
+        };
+        let source = match (self, side) {
+            (Self::WorkingTree { area, .. }, New) => BlameSource::WorkingTree(*area),
+            (
+                Self::WorkingTree {
+                    area: DiffArea::Unstaged,
+                    ..
+                },
+                Old,
+            ) => BlameSource::WorkingTree(DiffArea::Staged),
+            (
+                Self::WorkingTree {
+                    area: DiffArea::Staged,
+                    ..
+                },
+                Old,
+            ) => BlameSource::Revision(None),
+            (Self::Commit { commit_id, .. }, Old) => {
+                BlameSource::Revision(Some(format!("{}^1", commit_id.as_ref())))
+            }
+            (Self::Commit { commit_id, .. }, New)
+            | (
+                Self::CommitRange {
+                    from_commit_id: commit_id,
+                    ..
+                },
+                Old,
+            )
+            | (
+                Self::CommitRange {
+                    to_commit_id: Some(commit_id),
+                    ..
+                },
+                New,
+            ) => BlameSource::Revision(Some(commit_id.as_ref().to_string())),
+            (
+                Self::CommitRange {
+                    to_commit_id: None, ..
+                },
+                New,
+            ) => BlameSource::WorkingTree(DiffArea::Unstaged),
+        };
+        Some((path.to_path_buf(), source))
+    }
 }
 
 /// A worktree path as targets, sessions and watches compare it: lexical
@@ -1328,6 +1445,29 @@ impl DiffTarget {
 /// without touching the file system.
 pub fn normalize_worktree_path(path: &std::path::Path) -> PathBuf {
     path.components().collect()
+}
+
+/// The path with `.` dropped and each `..` folded into its parent, without
+/// reading the disk; `..` at the root stays at the root.
+pub fn fold_dot_components(path: &std::path::Path) -> PathBuf {
+    use std::path::Component;
+    let mut folded = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(folded.components().next_back(), Some(Component::Normal(_))) {
+                    folded.pop();
+                } else if !folded.has_root() {
+                    folded.push(component);
+                }
+            }
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
+                folded.push(component);
+            }
+        }
+    }
+    folded
 }
 
 /// Where the change "Apply change" applies comes from.
@@ -1401,6 +1541,12 @@ pub struct ApplyFileChangeIndexEntry {
     pub version: Option<(u16, CommitId)>,
 }
 
+#[derive(Debug)]
+pub struct ExternalDiffFiles {
+    pub old: PathBuf,
+    pub new: PathBuf,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DiffPreviewTextSide {
     Old,
@@ -1412,7 +1558,7 @@ pub struct DiffPreviewTextFile {
     pub path: PathBuf,
     pub side: DiffPreviewTextSide,
     pub large_file: Option<crate::large_files::LargeFileSide>,
-    backing: SmallVec<[SideLease; 1]>,
+    backing: SmallVec<SideLease, 1>,
 }
 
 impl DiffPreviewTextFile {
@@ -1736,7 +1882,7 @@ impl From<SharedLineText> for Arc<str> {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FileDiffTextSource {
-    backing: SmallVec<[SideLease; 1]>,
+    backing: SmallVec<SideLease, 1>,
     /// The original, content-addressed bytes before transcoding.
     pub raw_path: Option<PathBuf>,
     /// UTF-8 content, transcoded from the file's encoding when needed.
@@ -1748,7 +1894,7 @@ pub struct FileDiffTextSource {
 
 impl FileDiffTextSource {
     pub fn new(path: PathBuf) -> Self {
-        let identity = Self::filesystem_identity(&path);
+        let identity = Self::filesystem_identity(&path, std::fs::metadata(&path).ok().as_ref());
         Self::with_identity(path, identity)
     }
 
@@ -1807,10 +1953,27 @@ impl FileDiffTextSource {
         self
     }
 
-    fn filesystem_identity(path: &std::path::Path) -> Arc<str> {
+    /// A cheap stamp for display caches. Take metadata from the open handle
+    /// when indexing so a concurrent path replacement cannot label old bytes
+    /// with the replacement's identity. Saves verify a separate DiskVersion.
+    pub fn filesystem_identity(
+        path: &std::path::Path,
+        metadata: Option<&std::fs::Metadata>,
+    ) -> Arc<str> {
         let mut hasher = FxHasher::default();
         path.hash(&mut hasher);
-        if let Ok(metadata) = std::fs::metadata(path) {
+        if let Some(metadata) = metadata {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                metadata.dev().hash(&mut hasher);
+                metadata.ino().hash(&mut hasher);
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                metadata.creation_time().hash(&mut hasher);
+            }
             metadata.len().hash(&mut hasher);
             metadata.is_file().hash(&mut hasher);
             if let Ok(modified) = metadata.modified()
@@ -1838,6 +2001,16 @@ pub struct FileDiffText {
 }
 
 impl FileDiffText {
+    pub fn present_side(&self) -> Option<DiffPreviewTextSide> {
+        let old = self.old.is_some() || self.old_source.is_some() || self.old_large.is_some();
+        let new = self.new.is_some() || self.new_source.is_some() || self.new_large.is_some();
+        match (old, new) {
+            (true, false) => Some(DiffPreviewTextSide::Old),
+            (false, true) => Some(DiffPreviewTextSide::New),
+            _ => None,
+        }
+    }
+
     /// A side shows a large-file payload or converted text, not the lines
     /// Git stores.
     pub fn displays_converted_payload(&self) -> bool {
@@ -1969,61 +2142,6 @@ pub enum DiffLineKind {
     Context,
 }
 
-/// One side's range in a hunk header, `-l,s` or `+l,s`; an omitted count is 1.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct UnifiedHunkRange {
-    pub(crate) start: u32,
-    pub(crate) count: u32,
-}
-
-/// A `@@ -l,s +l,s @@` hunk header, or a combined `@@@ -l,s -l,s +l,s @@@`
-/// one with a range per parent.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct UnifiedHunkHeader {
-    pub(crate) parents: SmallVec<[UnifiedHunkRange; 2]>,
-    pub(crate) result: UnifiedHunkRange,
-}
-
-pub(crate) fn parse_unified_hunk_header(raw: &[u8]) -> Option<UnifiedHunkHeader> {
-    let marker_len = raw.iter().take_while(|byte| **byte == b'@').count();
-    if marker_len < 2 {
-        return None;
-    }
-    let rest = raw[marker_len..].strip_prefix(b" ")?;
-    // Ranges never contain `@`, so the next marker is the closing one.
-    let end = memchr::memmem::find(rest, &raw[..marker_len])?;
-    let ranges = std::str::from_utf8(rest[..end].strip_suffix(b" ")?).ok()?;
-    let parse_range = |range: &str| {
-        let (start, count) = match range.split_once(',') {
-            Some((start, count)) => (start, count.parse().ok()?),
-            None => (range, 1),
-        };
-        Some(UnifiedHunkRange {
-            start: start.parse().ok()?,
-            count,
-        })
-    };
-    let mut parents = SmallVec::new();
-    let mut result = None;
-    for token in ranges.split(' ') {
-        if let Some(range) = token.strip_prefix('-')
-            && result.is_none()
-        {
-            parents.push(parse_range(range)?);
-        } else if let Some(range) = token.strip_prefix('+')
-            && result.is_none()
-        {
-            result = Some(parse_range(range)?);
-        } else {
-            return None;
-        }
-    }
-    (parents.len() == marker_len - 1).then_some(UnifiedHunkHeader {
-        parents,
-        result: result?,
-    })
-}
-
 /// Classifies `git diff` lines in order. A hunk header counts the hunk's
 /// lines, and until they are used up every line is content: a removed
 /// `-- comment` reads `--- comment` and an added `++ x` reads `+++ x`, which
@@ -2032,7 +2150,7 @@ pub(crate) fn parse_unified_hunk_header(raw: &[u8]) -> Option<UnifiedHunkHeader>
 struct UnifiedLineClassifier {
     /// Lines still to come in the current hunk from each parent (one for a
     /// plain diff, one per parent for a combined one).
-    parents_remaining: SmallVec<[u32; 2]>,
+    parents_remaining: SmallVec<u32, 2>,
     /// Lines still to come in the current hunk from the result.
     result_remaining: u32,
 }
@@ -2048,7 +2166,7 @@ impl UnifiedLineClassifier {
         }
         let kind = Self::classify_outside_hunk(raw);
         if kind == DiffLineKind::Hunk
-            && let Some(header) = parse_unified_hunk_header(raw)
+            && let Some(header) = crate::diff::parse_unified_hunk_header(raw)
         {
             self.parents_remaining = header.parents.iter().map(|range| range.count).collect();
             self.result_remaining = header.result.count;
@@ -2101,7 +2219,11 @@ impl UnifiedLineClassifier {
     fn classify_outside_hunk(raw: &[u8]) -> DiffLineKind {
         match raw.first().copied() {
             Some(b'@') if raw.starts_with(b"@@") => DiffLineKind::Hunk,
-            Some(b'd') if raw.starts_with(b"diff ") || raw.starts_with(b"deleted file mode ") => {
+            Some(b'd')
+                if raw.starts_with(b"diff ")
+                    || raw.starts_with(b"deleted file mode ")
+                    || raw.starts_with(b"dissimilarity index ") =>
+            {
                 DiffLineKind::Header
             }
             Some(b'i') if raw.starts_with(b"index ") => DiffLineKind::Header,
@@ -2109,7 +2231,13 @@ impl UnifiedLineClassifier {
             Some(b'-') => DiffLineKind::Remove,
             Some(b'+') if raw.starts_with(b"+++ ") => DiffLineKind::Header,
             Some(b'+') => DiffLineKind::Add,
-            Some(b'n') if raw.starts_with(b"new file mode ") => DiffLineKind::Header,
+            Some(b'n') if raw.starts_with(b"new file mode ") || raw.starts_with(b"new mode ") => {
+                DiffLineKind::Header
+            }
+            Some(b'o') if raw.starts_with(b"old mode ") => DiffLineKind::Header,
+            Some(b'c') if raw.starts_with(b"copy from ") || raw.starts_with(b"copy to ") => {
+                DiffLineKind::Header
+            }
             Some(b's') if raw.starts_with(b"similarity index ") => DiffLineKind::Header,
             Some(b'r') if raw.starts_with(b"rename from ") || raw.starts_with(b"rename to ") => {
                 DiffLineKind::Header

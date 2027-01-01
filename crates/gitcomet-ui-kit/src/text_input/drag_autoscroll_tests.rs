@@ -39,7 +39,6 @@ impl DragHostView {
                     soft_wrap: matches!(host, Host::Wrapped),
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             if multiline {

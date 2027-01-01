@@ -67,6 +67,14 @@ pub struct SavedWindowFrame {
     pub height: u32,
 }
 
+/// Legacy coordinates of the Windows RemoteApp surface. WSLg X11 imports
+/// these once, then stores placement in the regular Linux window frame.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+pub struct WslgWindowPosition {
+    pub x: i32,
+    pub y: i32,
+}
+
 /// Window edges a tiling window manager had snapped to when last captured.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(default)]
@@ -83,6 +91,8 @@ pub struct SavedWindowTiling {
 pub struct PortableWindowPlacement {
     #[serde(deserialize_with = "lenient")]
     pub normal_frame: Option<SavedWindowFrame>,
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub wslg_position: Option<WslgWindowPosition>,
     #[serde(deserialize_with = "lenient")]
     pub captured_visible_frame: Option<SavedWindowFrame>,
     #[serde(deserialize_with = "lenient")]
@@ -95,6 +105,70 @@ pub struct PortableWindowPlacement {
     pub tiled: Option<SavedWindowTiling>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidePanelPlacement {
+    SplitLeft,
+    SplitRight,
+    LeftEdge,
+    RightEdge,
+}
+
+impl SidePanelPlacement {
+    pub const ALL: [Self; 4] = [
+        Self::SplitLeft,
+        Self::SplitRight,
+        Self::LeftEdge,
+        Self::RightEdge,
+    ];
+
+    pub const fn is_left(self) -> bool {
+        matches!(self, Self::SplitLeft | Self::LeftEdge)
+    }
+
+    pub const fn is_edge(self) -> bool {
+        matches!(self, Self::LeftEdge | Self::RightEdge)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SidePanelLayout {
+    #[serde(deserialize_with = "lenient")]
+    pub placement: Option<SidePanelPlacement>,
+    #[serde(deserialize_with = "lenient")]
+    split_left: Option<u32>,
+    #[serde(deserialize_with = "lenient")]
+    split_right: Option<u32>,
+    #[serde(deserialize_with = "lenient")]
+    left_edge: Option<u32>,
+    #[serde(deserialize_with = "lenient")]
+    right_edge: Option<u32>,
+}
+
+impl SidePanelLayout {
+    pub fn width(&self, placement: SidePanelPlacement) -> Option<u32> {
+        match placement {
+            SidePanelPlacement::SplitLeft => self.split_left,
+            SidePanelPlacement::SplitRight => self.split_right,
+            SidePanelPlacement::LeftEdge => self.left_edge,
+            SidePanelPlacement::RightEdge => self.right_edge,
+        }
+    }
+
+    pub fn set_width(&mut self, placement: SidePanelPlacement, width: u32) {
+        let slot = match placement {
+            SidePanelPlacement::SplitLeft => &mut self.split_left,
+            SidePanelPlacement::SplitRight => &mut self.split_right,
+            SidePanelPlacement::LeftEdge => &mut self.left_edge,
+            SidePanelPlacement::RightEdge => &mut self.right_edge,
+        };
+        *slot = Some(width);
+    }
+}
+
+pub type SidePanelLayouts = BTreeMap<String, SidePanelLayout>;
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(default)]
 pub struct WorkspaceLayout {
@@ -103,12 +177,31 @@ pub struct WorkspaceLayout {
     pub sidebar_collapsed: bool,
     pub change_tracking_height: Option<u32>,
     pub untracked_height: Option<u32>,
+    /// Where an open diff sits: the UI's placement key. `None` and
+    /// unknown keys mean full screen.
+    #[serde(deserialize_with = "lenient")]
+    pub diff_placement: Option<String>,
+    /// History's height in a split, in design units.
+    pub history_split_height: Option<u32>,
+    #[serde(
+        deserialize_with = "lenient_map",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub side_panels: SidePanelLayouts,
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub external_diff_window: Option<PortableWindowPlacement>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub struct Workspace {
     pub id: WorkspaceId,
     pub custom_name: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tab_group_names: BTreeMap<PathBuf, String>,
     pub color: Option<WorkspaceColor>,
     pub repositories: Vec<PathBuf>,
     pub active_repository: Option<PathBuf>,
@@ -133,22 +226,13 @@ pub fn unix_time_now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-fn is_customized_parts(
-    custom_name: Option<&str>,
-    color: Option<WorkspaceColor>,
-    theme_mode: Option<&str>,
-) -> bool {
-    custom_name.is_some_and(|name| !name.trim().is_empty())
-        || color.is_some()
-        || theme_mode.is_some_and(|mode| !mode.trim().is_empty())
-}
-
 impl Workspace {
     pub fn new(repositories: Vec<PathBuf>) -> Self {
         let active_repository = repositories.first().cloned();
         Self {
             id: WorkspaceId::new(),
             custom_name: None,
+            tab_group_names: BTreeMap::new(),
             color: None,
             repositories,
             active_repository,
@@ -166,11 +250,15 @@ impl Workspace {
     /// Personalized workspaces outlive their last repository; anonymous ones
     /// are deleted with it.
     pub fn is_customized(&self) -> bool {
-        is_customized_parts(
-            self.custom_name.as_deref(),
-            self.color,
-            self.theme_mode.as_deref(),
-        )
+        self.custom_name
+            .as_ref()
+            .is_some_and(|name| !name.trim().is_empty())
+            || self.color.is_some()
+            || self
+                .theme_mode
+                .as_ref()
+                .is_some_and(|mode| !mode.trim().is_empty())
+            || !self.tab_group_names.is_empty()
     }
 
     pub fn display_name(&self) -> String {
@@ -210,6 +298,12 @@ pub(super) struct WorkspaceFile {
     pub(super) id: WorkspaceId,
     #[serde(default)]
     pub(super) custom_name: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient_map",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub(super) tab_group_names: BTreeMap<String, String>,
     #[serde(default, deserialize_with = "lenient")]
     pub(super) color: Option<WorkspaceColor>,
     #[serde(default)]
@@ -254,16 +348,6 @@ where
             .filter_map(|entry| serde_json::from_value(entry).ok())
             .collect(),
     ))
-}
-
-impl WorkspaceFile {
-    fn is_customized(&self) -> bool {
-        is_customized_parts(
-            self.custom_name.as_deref(),
-            self.color,
-            self.theme_mode.as_deref(),
-        )
-    }
 }
 
 pub fn persist_workspaces(workspaces: &[Workspace]) -> io::Result<()> {
@@ -315,11 +399,7 @@ pub(super) fn parse_workspaces(workspaces: Vec<WorkspaceFile>) -> Vec<Workspace>
         if !seen_ids.insert(workspace.id) {
             continue;
         }
-        let customized = workspace.is_customized();
         let repositories = parse_path_list(workspace.repositories);
-        if repositories.is_empty() && !customized {
-            continue;
-        }
         let active_repository = workspace
             .active_repository
             .as_deref()
@@ -327,9 +407,17 @@ pub(super) fn parse_workspaces(workspaces: Vec<WorkspaceFile>) -> Vec<Workspace>
             .filter(|path| !path.is_empty())
             .map(path_from_storage_key)
             .filter(|path| repositories.contains(path));
-        parsed.push(Workspace {
+        let workspace = Workspace {
             id: workspace.id,
             custom_name: workspace.custom_name.and_then(non_empty_string),
+            tab_group_names: workspace
+                .tab_group_names
+                .into_iter()
+                .filter(|(key, _)| !key.trim().is_empty())
+                .filter_map(|(key, name)| {
+                    Some((path_from_storage_key(&key), non_empty_string(name)?))
+                })
+                .collect(),
             color: workspace.color,
             repositories,
             active_repository,
@@ -341,7 +429,10 @@ pub(super) fn parse_workspaces(workspaces: Vec<WorkspaceFile>) -> Vec<Workspace>
             created_at: workspace.created_at,
             last_opened_at: workspace.last_opened_at,
             extensions: workspace.extensions,
-        });
+        };
+        if !workspace.repositories.is_empty() || workspace.is_customized() {
+            parsed.push(workspace);
+        }
     }
     parsed
 }
@@ -371,6 +462,11 @@ pub(super) fn workspaces_to_file(workspaces: &[Workspace]) -> Vec<WorkspaceFile>
         stored.push(WorkspaceFile {
             id: workspace.id,
             custom_name: workspace.custom_name.clone().and_then(non_empty_string),
+            tab_group_names: workspace
+                .tab_group_names
+                .iter()
+                .map(|(key, name)| (path_storage_key(key), name.clone()))
+                .collect(),
             color: workspace.color,
             repositories: repositories
                 .iter()
@@ -400,6 +496,7 @@ pub(super) fn legacy_workspace_from_projection(file: &UiSessionFile) -> Option<W
     Some(WorkspaceFile {
         id: LEGACY_WORKSPACE_ID,
         custom_name: None,
+        tab_group_names: BTreeMap::new(),
         color: None,
         repositories: file.open_repos.clone(),
         active_repository: file.active_repo.clone(),
@@ -411,6 +508,10 @@ pub(super) fn legacy_workspace_from_projection(file: &UiSessionFile) -> Option<W
             sidebar_collapsed: file.sidebar_collapsed.unwrap_or(false),
             change_tracking_height: file.change_tracking_height,
             untracked_height: file.untracked_height,
+            diff_placement: None,
+            history_split_height: None,
+            side_panels: SidePanelLayouts::default(),
+            external_diff_window: None,
         },
         placement: PortableWindowPlacement::default(),
         theme_mode: None,

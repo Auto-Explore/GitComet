@@ -2,12 +2,25 @@
 
 use super::*;
 
+fn publish_to_poller(
+    source: &AppStore,
+    send: &smol::channel::Sender<StoreEvent>,
+    snapshot: Arc<AppState>,
+    cx: &mut gpui::VisualTestContext,
+) {
+    // If a reduction holds the write lock, the live poller reads on a
+    // background thread that GPUI's test scheduler cannot drive. Keep the
+    // snapshot readable until the poller has queued it on the test clock.
+    let _paused = source.pause_with_snapshot_for_test(snapshot);
+    send.try_send(StoreEvent::StateChanged).unwrap();
+    cx.run_until_parked();
+}
+
 #[gpui::test]
 fn store_publications_apply_the_latest_snapshot_once_per_frame(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let source = Arc::new(store.clone());
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let (send, receive) = smol::channel::bounded(1);
     let applications = std::rc::Rc::new(std::cell::Cell::new(0));
     let (_poller, _subscription) = cx.update(|window, app| {
@@ -34,9 +47,7 @@ fn store_publications_apply_the_latest_snapshot_once_per_frame(cx: &mut gpui::Te
                 message: format!("Warning {warning}"),
             });
         }
-        source.replace_snapshot_for_test(Arc::new(state));
-        let _ = send.try_send(StoreEvent::StateChanged);
-        cx.run_until_parked();
+        publish_to_poller(&source, &send, Arc::new(state), cx);
     };
     publish(1, cx);
     cx.executor().advance_clock(Duration::from_millis(1));
@@ -109,18 +120,15 @@ fn store_publications_apply_the_latest_snapshot_once_per_frame(cx: &mut gpui::Te
     cx.run_until_parked();
     assert_eq!(applications.get(), 6);
     publish(12, cx);
-    source.replace_snapshot_for_test(Arc::new(view_state_with_active_ready_repo(RepoId(42))));
-    let _ = send.try_send(StoreEvent::StateChanged);
-    cx.run_until_parked();
+    let tab = |id| Arc::new(view_state_with_active_ready_repo(RepoId(id)));
+    publish_to_poller(&source, &send, tab(42), cx);
     assert_eq!(
         applications.get(),
         7,
         "switching tabs preempts the idle batch"
     );
     cx.update(|_, app| assert_eq!(view.read(app).state.active_repo, Some(RepoId(42))));
-    source.replace_snapshot_for_test(Arc::new(view_state_with_active_ready_repo(RepoId(43))));
-    let _ = send.try_send(StoreEvent::StateChanged);
-    cx.run_until_parked();
+    publish_to_poller(&source, &send, tab(43), cx);
     cx.executor().advance_clock(Duration::from_millis(1));
     cx.run_until_parked();
     assert_eq!(applications.get(), 7, "the next switch waits for a frame");
@@ -157,11 +165,29 @@ fn active_repository_lookup_handles_reordered_and_lagging_panes(cx: &mut gpui::T
 }
 
 #[gpui::test]
+fn replacing_a_tab_between_snapshots_releases_its_lane_colors(cx: &mut gpui::TestAppContext) {
+    let first = Arc::new(view_state_with_active_ready_repo(RepoId(1)));
+    let model = cx.new(|cx| AppUiModel::new(first, Default::default(), cx));
+    model.update(cx, |model, cx| {
+        let palette = Arc::downgrade(&model.branch_lane_colors.get(&model.state.repos[0]));
+        model.selected_lanes.update(cx, |colors, _| {
+            colors.set(RepoId(1), Default::default());
+        });
+        assert!(palette.upgrade().is_some());
+
+        let replacement = view_state_with_active_ready_repo(RepoId(2));
+        model.set_state(Arc::new(replacement), cx);
+
+        assert!(palette.upgrade().is_none());
+        assert!(!model.selected_lanes.read(cx).is_settled(RepoId(1)));
+    });
+}
+
+#[gpui::test]
 fn matching_selected_commit_details_end_the_idle_batch(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let source = Arc::new(store.clone());
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let (send, receive) = smol::channel::bounded(1);
     let _poller = cx.update(|window, app| {
         let model = view.read(app).ui_model.downgrade();
@@ -173,9 +199,7 @@ fn matching_selected_commit_details_end_the_idle_batch(cx: &mut gpui::TestAppCon
     });
     let publish = |state: &AppState, cx: &mut gpui::VisualTestContext| {
         let snapshot = Arc::new(state.clone());
-        source.replace_snapshot_for_test(snapshot.clone());
-        let _ = send.try_send(StoreEvent::StateChanged);
-        cx.run_until_parked();
+        publish_to_poller(&source, &send, snapshot.clone(), cx);
         cx.update(|_, app| Arc::ptr_eq(&snapshot, &view.read(app).state))
     };
     let mut state = view_state_with_active_ready_repo(RepoId(1));
@@ -247,8 +271,7 @@ fn matching_selected_commit_details_end_the_idle_batch(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn sidebar_expand_after_collapse_does_not_reenter_root_update(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         let _ = window.draw(app);
         view.update(app, |this, cx| this.set_sidebar_collapsed(true, cx));
@@ -308,7 +331,10 @@ fn collapsed_rail_offers_git_annex_only_in_annex_repos(cx: &mut gpui::TestAppCon
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Annex, cx);
+            this.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Annex),
+                cx,
+            );
         });
     });
     finish_pane_transitions(cx, &view);
@@ -350,8 +376,7 @@ fn rail_has_annex_icon(cx: &mut gpui::VisualTestContext) -> bool {
 #[gpui::test]
 fn details_expand_after_collapse_does_not_reenter_root_update(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -419,13 +444,13 @@ fn full_chrome_layout_caches_the_pane_subviews() {
         .filter(|c| !c.is_whitespace())
         .collect();
     assert!(
-        normalized.contains("letmain_content=self.repository_main_content();")
-            && router_source.contains("stable_cached_fill_view(self.main_pane.clone())"),
-        "expected the full-chrome main pane to mount through the router, cached"
+        normalized.contains("letmain_content=self.repository_main_content(cx);")
+            && router_source.contains("MainPaneView::mount(&self.main_pane,cx)"),
+        "expected the full-chrome main pane to mount through the router's main pane mount"
     );
     assert!(
-        normalized.contains("stable_cached_fill_view(self.main_pane.clone())"),
-        "expected the focused-layout main pane mount to stay cached"
+        normalized.contains("MainPaneView::mount(&self.main_pane,cx)"),
+        "expected the focused-layout main pane to use the main pane mount"
     );
     let (_, main_render) = include_str!("../panes/main.rs")
         .split_once("impl Render for MainPaneView")
@@ -436,10 +461,15 @@ fn full_chrome_layout_caches_the_pane_subviews() {
             .contains("MainPaneContent::History=>self.history_view.clone().into_any_element()"),
         "expected the cached compositor to render its retained history view"
     );
+    let renderer: String = include_str!("../panes/diff.rs")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
     assert!(
-        normalized_main
-            .contains("MainPaneContent::Diff=>self.diff_renderer.clone().into_any_element()"),
-        "expected the cached compositor to render its retained diff renderer"
+        normalized_main.contains(
+            "MainPaneContent::Diff=>DiffRenderer::measured_view(self.diff_renderer.clone())"
+        ) && renderer.contains("stable_cached_fill_view(diff)"),
+        "expected the cached compositor to measure and reuse its retained diff renderer"
     );
     assert!(
         normalized.contains("content.child(stable_cached_fill_view(self.sidebar_pane.clone()"),
@@ -479,9 +509,7 @@ fn cached_sidebar_rerenders_when_the_mode_changes(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
-fn review_regression_repo_tab_move_to_new_window_does_not_reenter_popover_host(
-    cx: &mut gpui::TestAppContext,
-) {
+fn repo_tab_move_to_new_window_does_not_reenter_popover_host(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx
@@ -489,6 +517,8 @@ fn review_regression_repo_tab_move_to_new_window_does_not_reenter_popover_host(
 
     install_repo_tab_test_state_with_count(&store, &view, cx, RepoId(1), 1);
     open_repo_tab_context_menu(cx, "repo_tab_1");
+    click_debug_selector(cx, "context_menu_move");
+    test_support::redraw(cx);
 
     // The click is delivered while `PopoverHost` is being updated. The move
     // workflow must not synchronously read that same entity while GPUI still
@@ -531,16 +561,13 @@ fn unstaged_lane_sections_follow_their_line_stats() {
 /// Store ticks that change nothing must not lease the workspace manager:
 /// every lease notifies its observers, such as an open Settings window.
 #[gpui::test]
-fn review_regression_unchanged_snapshots_do_not_notify_workspace_observers(
-    cx: &mut gpui::TestAppContext,
-) {
+fn unchanged_snapshots_do_not_notify_workspace_observers(cx: &mut gpui::TestAppContext) {
     use std::cell::Cell;
     use std::rc::Rc;
 
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(51);
     let state = AppState {
         repos: vec![RepoState::new_opening(
@@ -566,8 +593,8 @@ fn review_regression_unchanged_snapshots_do_not_notify_workspace_observers(
     let notifications = Rc::new(Cell::new(0usize));
     let counter = Rc::clone(&notifications);
     let _subscription = cx.update(|_window, app| {
-        app.observe_global::<crate::workspaces::WorkspaceManager>(move |_cx| {
-            counter.set(counter.get() + 1);
+        gitcomet_ui_kit::globals::on_change::<crate::workspaces::WorkspaceManager>(app, move |_| {
+            counter.set(counter.get() + 1)
         })
     });
     for _ in 0..4 {
@@ -591,7 +618,7 @@ fn review_regression_unchanged_snapshots_do_not_notify_workspace_observers(
 }
 
 #[gpui::test]
-fn pr530_home_rows_reuse_data_until_an_input_changes(cx: &mut gpui::TestAppContext) {
+fn home_rows_reuse_data_until_an_input_changes(cx: &mut gpui::TestAppContext) {
     let workspace = named_saved_workspace("Saved", "/tmp/pr530-home");
     let id = workspace.id;
     let (view, cx) = home_view_with(cx, vec![workspace], Vec::new());
@@ -771,6 +798,258 @@ fn history_column_drags_leave_other_cached_views_alone(cx: &mut gpui::TestAppCon
     );
 }
 
+/// A shell with History split above an open commit diff, read with caching off
+/// and then drawn once with it on.
+fn split_test_shell(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    gpui::Entity<GitCometView>,
+    &mut gpui::VisualTestContext,
+    gpui::Bounds<Pixels>,
+    StableCachedViewsTestGuard,
+) {
+    let mut state = view_state_with_active_ready_repo(RepoId(1));
+    state.repos[0].history_state.log = Loadable::Ready(Arc::new(gitcomet_core::domain::LogPage {
+        commits: Vec::new(),
+        next_cursor: None,
+    }));
+    state.repos[0].history_state.log_rev = 1;
+    state.repos[0].diff_state.diff_target = Some(gitcomet_core::domain::DiffTarget::commit(
+        gitcomet_core::domain::CommitId("a".repeat(40).into()),
+        PathBuf::from("a.rs"),
+    ));
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_snapshot(cx, &view);
+    cx.update(|_window, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_placement(DiffPlacement::SplitBelow, cx)
+        })
+    });
+    cx.simulate_resize(gpui::size(px(1400.0), px(900.0)));
+    test_support::redraw(cx);
+    test_support::redraw(cx);
+    let divider = cx
+        .debug_bounds("main_split_divider")
+        .expect("split divider");
+    let guard = enable_stable_cached_views_for_test();
+    cx.update(|window, app| {
+        window.refresh();
+        let _ = window.draw(app);
+    });
+    (view, cx, divider, guard)
+}
+
+/// History and the diff sit side by side in the split, each behind its own
+/// cache boundary: repainting one leaves the other's frame alone.
+#[gpui::test]
+fn the_split_repaints_history_and_the_diff_separately(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _divider, _cache_guard) = split_test_shell(cx);
+    let diff = crate::view::test_support::diff_renderer(cx, &view);
+    let counts = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let main = view.read(app).main_pane.read(app);
+            (
+                main.history_view.read(app).render_count,
+                diff.read(app).render_count,
+            )
+        })
+    };
+    let draw = |cx: &mut gpui::VisualTestContext| cx.run_until_parked();
+
+    draw(cx);
+    let idle = counts(cx);
+    draw(cx);
+    assert_eq!(counts(cx), idle, "an idle frame repaints neither");
+
+    let before = counts(cx);
+    cx.update(|_window, app| {
+        diff.update(app, |_, cx| cx.notify());
+    });
+    draw(cx);
+    let after = counts(cx);
+    assert!(after.1 > before.1, "the diff repaints");
+    assert_eq!(after.0, before.0, "a diff repaint leaves History alone");
+
+    cx.update(|_window, app| {
+        let history = view.read(app).main_pane.read(app).history_view.clone();
+        history.update(app, |_, cx| cx.notify());
+    });
+    draw(cx);
+    let last = counts(cx);
+    assert!(last.0 > after.0, "History repaints");
+    assert_eq!(last.1, after.1, "a History repaint leaves the diff alone");
+}
+
+#[gpui::test]
+fn the_split_uses_its_new_height_on_the_first_frame(cx: &mut gpui::TestAppContext) {
+    let (_view, cx, divider, _cache_guard) = split_test_shell(cx);
+    cx.update(|window, app| {
+        let growth = px(300.0);
+        let mut size = window.viewport_size();
+        size.height += growth;
+        window.resize(size);
+        window.bounds_changed(app);
+        let _ = window.draw(app);
+
+        // Hit-test this frame before GPUI flushes any notifications from its paint.
+        let position = divider.center() + gpui::point(px(0.0), growth * 0.4);
+        window.dispatch_event(
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position,
+                pressed_button: None,
+                modifiers: Default::default(),
+            }),
+            app,
+        );
+        let hits = window.mouse_hit_test();
+        assert!(
+            hits.iter_hovered()
+                .filter_map(|id| hits.entry(id))
+                .any(|hit| hit.tags().iter().any(|tag| tag == "main_split_divider")),
+            "the first frame must put the divider at {position:?}"
+        );
+    });
+}
+
+#[gpui::test]
+fn global_settings_keeps_the_workspace_of_the_last_focused_detached_diff(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx, _divider, _cache_guard) = split_test_shell(cx);
+    let owner = cx.update(|window, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_placement(DiffPlacement::ExternalWindow, cx)
+        });
+        window.window_handle()
+    });
+    cx.run_until_parked();
+    let external = cx
+        .update(|_, app| view.read(app).main_pane.read(app).external_diff_window())
+        .unwrap();
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (_other, other) = cx
+        .cx
+        .add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let second = other.update(|window, _| {
+        window.activate();
+        window.window_handle()
+    });
+    other.run_until_parked();
+    let routed_window = |cx: &mut gpui::TestAppContext| {
+        cx.update(|app| {
+            crate::app::update_active_or_existing_normal_gitcomet_window(app, |view, _| {
+                view.window_handle
+            })
+        })
+    };
+    assert_eq!(routed_window(&mut cx.cx), Some(second));
+    external
+        .update(&mut cx.cx, |_, window, _| window.activate())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(routed_window(&mut cx.cx), Some(owner));
+    cx.cx.update(crate::view::open_settings_window);
+    cx.run_until_parked();
+    cx.cx.update(|app| {
+        let settings = app
+            .windows()
+            .into_iter()
+            .find_map(|window| {
+                window.downcast::<crate::view::settings_window::SettingsWindowView>()
+            })
+            .unwrap();
+        settings
+            .update(app, |_, window, _| window.activate())
+            .unwrap();
+    });
+    cx.run_until_parked();
+    assert_eq!(routed_window(&mut cx.cx), Some(owner));
+}
+
+/// A diff in its own window repaints there: History, in the main window,
+/// keeps its frame.
+#[gpui::test]
+fn an_external_diff_repaints_without_history(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _divider, _cache_guard) = split_test_shell(cx);
+    let diff = crate::view::test_support::diff_renderer(cx, &view);
+    cx.update(|_window, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_placement(DiffPlacement::ExternalWindow, cx)
+        })
+    });
+    cx.run_until_parked();
+    let external = cx
+        .update(|_window, app| view.read(app).main_pane.read(app).external_diff_window())
+        .expect("the diff's window");
+    let mut external = gpui::VisualTestContext::from_window(external, cx);
+    let mut draw = |cx: &mut gpui::VisualTestContext| {
+        external.update(|window, app| {
+            let _ = window.draw(app);
+        });
+        external.run_until_parked();
+        cx.run_until_parked();
+    };
+    let counts = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let main = view.read(app).main_pane.read(app);
+            (
+                main.history_view.read(app).render_count,
+                diff.read(app).render_count,
+            )
+        })
+    };
+    draw(cx);
+    draw(cx);
+
+    let before = counts(cx);
+    cx.update(|_window, app| {
+        diff.update(app, |_, cx| cx.notify());
+    });
+    draw(cx);
+    let after = counts(cx);
+    assert!(after.1 > before.1, "the diff repaints in its window");
+    assert_eq!(after.0, before.0, "History keeps its frame");
+}
+
+/// Dragging the split divider redraws the split only.
+#[gpui::test]
+fn split_divider_drags_leave_other_cached_views_alone(cx: &mut gpui::TestAppContext) {
+    let (view, cx, divider, _cache_guard) = split_test_shell(cx);
+    let probe = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let root = view.read(app);
+            (
+                root.bottom_status_bar.read(app).render_count,
+                root.sidebar_pane.read(app).render_count,
+                root.details_pane.read(app).render_count,
+                root.main_pane.read(app).history_split_height(),
+                root.ui_settings_persist_requests_for_test,
+            )
+        })
+    };
+    let (before, after) =
+        drag_by_and_probe(cx, divider.center(), gpui::point(px(0.0), px(6.0)), probe);
+    assert!(
+        after.3 > before.3,
+        "the drag must grow the history band: {before:?} -> {after:?}"
+    );
+    assert_eq!(after.4, before.4, "moves alone save nothing");
+    let released = probe(cx);
+    assert!(
+        released.4 > after.4,
+        "the drag's release saves the new height"
+    );
+    assert_eq!(
+        (after.0, after.1, after.2),
+        (before.0, before.1, before.2),
+        "split divider moves must not re-render the status bar, sidebar or details"
+    );
+}
+
 /// A status-section drag is the details pane's own: its moves redraw that
 /// pane and nothing else.
 #[gpui::test]
@@ -779,6 +1058,7 @@ fn status_section_drags_leave_other_cached_views_alone(cx: &mut gpui::TestAppCon
         path: PathBuf::from(path),
         kind: gitcomet_core::domain::FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     };
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.repos[0].status = Loadable::Ready(

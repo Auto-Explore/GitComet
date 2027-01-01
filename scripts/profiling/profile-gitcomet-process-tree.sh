@@ -176,8 +176,6 @@ append_trace2_summary() {
   trace2_rows="$(mktemp)"
   local trace_file=""
   local row=""
-  local cmd=""
-  local duration=""
 
   for trace_file in "${trace_files[@]}"; do
     [[ -f "$trace_file" ]] || continue
@@ -322,7 +320,7 @@ write_summary() {
   append_callgrind_summary
 }
 
-cleanup_on_exit() {
+cleanup_profile() {
   local trap_status=$?
   if [[ -n "${watchdog_pid:-}" ]]; then
     kill "$watchdog_pid" 2>/dev/null || true
@@ -495,7 +493,7 @@ run_status=0
 timed_out=0
 script_exit_status=0
 
-trap cleanup_on_exit EXIT
+trap cleanup_profile EXIT
 
 write_metadata
 
@@ -522,14 +520,10 @@ wait "$runner_pid"
 run_status=$?
 set -e
 
-if [[ -n "$watchdog_pid" ]]; then
-  kill "$watchdog_pid" 2>/dev/null || true
-  wait "$watchdog_pid" 2>/dev/null || true
-  watchdog_pid=""
-fi
-
 runner_pid=""
 runner_pgid=""
+cleanup_profile
+trap - EXIT
 
 if [[ -f "$timed_out_flag" ]]; then
   timed_out=1

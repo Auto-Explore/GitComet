@@ -73,6 +73,32 @@ pub(crate) fn stash_reflog_lines(
     crate::refs::view(repo)?.reflog("refs/stash", limit)
 }
 
+pub(super) fn stash_untracked_source<'repo>(
+    repo: &'repo gix::Repository,
+    commit: &gix::Commit<'_>,
+) -> Result<Option<(gix::ObjectId, gix::Tree<'repo>)>> {
+    let mut parents = commit.parent_ids();
+    let Some(untracked) = parents.nth(2) else {
+        return Ok(None);
+    };
+    if parents.next().is_some()
+        || !stash_reflog_lines(repo, None)?
+            .iter()
+            .any(|entry| entry.new_oid == commit.id)
+    {
+        return Ok(None);
+    }
+    let parent = repo.find_commit(untracked.detach()).map_err(|e| {
+        Error::new(ErrorKind::Backend(format!(
+            "gix stash untracked parent: {e}"
+        )))
+    })?;
+    let tree = parent
+        .tree()
+        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix stash untracked tree: {e}"))))?;
+    Ok(Some((parent.id, tree)))
+}
+
 pub(crate) fn stash_reflog_entries(repo: &gix::Repository) -> Result<Vec<StashEntry>> {
     stash_reflog_lines(repo, None)?
         .into_iter()

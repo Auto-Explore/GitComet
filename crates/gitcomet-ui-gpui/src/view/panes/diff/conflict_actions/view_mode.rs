@@ -106,7 +106,12 @@ impl DiffRenderer {
         // conflicted file (cog-menu setting).
         if self.mergetool_collapse_unchanged != self.conflict_resolver.collapse_context {
             self.mergetool_collapse_unchanged = self.conflict_resolver.collapse_context;
-            self.schedule_ui_settings_persist(cx);
+            self.save_merge_setting(
+                crate::view::preferences::patch::MergeSetting::CollapseUnchanged(
+                    self.mergetool_collapse_unchanged,
+                ),
+                cx,
+            );
         }
         self.conflict_resolver.context_fold_reveals.clear();
         self.conflict_resolver.output_context_fold_reveals.clear();

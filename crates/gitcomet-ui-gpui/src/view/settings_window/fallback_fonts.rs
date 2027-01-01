@@ -28,16 +28,7 @@ pub(super) struct FontPickers {
 
 impl FontPickers {
     pub(super) fn new(window: &mut Window, cx: &mut gpui::Context<SettingsWindowView>) -> Self {
-        let fallback_search = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Search fonts to add".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let fallback_search = components::TextInput::single_line("Search fonts to add", cx);
         let fallback_search_subscription = cx.subscribe(
             &fallback_search,
             |view, _, _: &crate::kit::TextInputChanged, cx| {
@@ -172,7 +163,7 @@ impl SettingsWindowView {
             })
             .child(
                 components::Button::new(format!("settings_fallback_font_{family}_up"), "Up")
-                    .disabled(index == 0)
+                    .disabled_when(index == 0, "This font is already first in the list.")
                     .on_click(theme, cx, move |this, _, _, cx| {
                         this.move_fallback_font(index, -1, cx)
                     })
@@ -180,7 +171,7 @@ impl SettingsWindowView {
             )
             .child(
                 components::Button::new(format!("settings_fallback_font_{family}_down"), "Down")
-                    .disabled(index + 1 == count)
+                    .disabled_when(index + 1 == count, "This font is already last in the list.")
                     .on_click(theme, cx, move |this, _, _, cx| {
                         this.move_fallback_font(index, 1, cx)
                     })
@@ -211,69 +202,58 @@ impl SettingsWindowView {
             .text()
             .trim()
             .to_lowercase();
-        let options = self
-            .font_pickers
-            .fallback_options
+        // Which of the installed fonts are offered, by position: the names
+        // stay in the shared list instead of being copied on every render.
+        let all_options = Arc::clone(&self.font_pickers.fallback_options);
+        let options = all_options
             .iter()
-            .filter(|name| {
+            .enumerate()
+            .filter(|(_, name)| {
                 !families
                     .iter()
                     .any(|family| family.eq_ignore_ascii_case(name))
             })
-            .filter(|name| query.is_empty() || name.to_lowercase().contains(&query))
-            .cloned()
+            .filter(|(_, name)| query.is_empty() || name.to_lowercase().contains(&query))
+            .map(|(position, _)| position)
             .collect::<Vec<_>>();
         let count = options.len();
-        let list = if options.is_empty() {
-            self.empty_dropdown_list("No matching fonts to add.", theme)
-        } else {
-            let rows = cx.processor(move |this, range: Range<usize>, _, cx| {
-                range
-                    .filter_map(|index| options.get(index).map(|name| (index, name.clone())))
-                    .map(|(index, name)| {
-                        this.font_option_row_for_family(
-                            "settings_fallback_font_option",
-                            index,
-                            &name,
-                            false,
-                            theme,
-                        )
-                        .on_activate(
-                            false,
-                            ControlActivation::Action,
-                            cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.add_fallback_font(name.clone(), cx);
-                            }),
-                        )
-                        .into_any_element()
-                    })
-                    .collect::<Vec<_>>()
-            });
-            super::restrict_scroll_to_vertical_axis(
-                uniform_list("settings_fallback_font_options", count, rows)
-                    .size_full()
-                    .track_scroll(&self.font_pickers.fallback_scroll)
-                    .on_scroll_wheel({
-                        let scroll = self.font_pickers.fallback_scroll.clone();
-                        move |event, window, cx| {
-                            if super::uniform_list_should_stop_scroll_propagation(
-                                &scroll, event, window,
-                            ) {
-                                cx.stop_propagation();
-                            }
-                        }
-                    }),
-            )
-            .into_any_element()
-        };
-        self.dropdown_list_container(
-            "settings_fallback_font_options_container",
+        let id = "settings_fallback_font_options_container";
+        if options.is_empty() {
+            return self
+                .empty_dropdown_list(id, "No matching fonts to add.", theme)
+                .into_any_element();
+        }
+        let rows = cx.processor(move |this, range: Range<usize>, _, cx| {
+            range
+                .filter_map(|index| {
+                    let name = all_options.get(*options.get(index)?)?;
+                    Some((index, name.clone()))
+                })
+                .map(|(index, name)| {
+                    this.font_option_row_for_family(
+                        "settings_fallback_font_option",
+                        index,
+                        &name,
+                        false,
+                        theme,
+                    )
+                    .on_activate(
+                        false,
+                        ControlActivation::Action,
+                        cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.add_fallback_font(name.clone(), cx);
+                        }),
+                    )
+                    .into_any_element()
+                })
+                .collect::<Vec<_>>()
+        });
+        self.dropdown_list(
+            id,
             "settings_fallback_font_options_scrollbar",
-            self.font_pickers.fallback_scroll.clone(),
-            count,
-            super::SETTINGS_DROPDOWN_COMPACT_ROW_HEIGHT_PX,
-            0.0,
-            list,
+            &self.font_pickers.fallback_scroll,
+            components::SettingsOptionLayout::SingleLine,
+            uniform_list("settings_fallback_font_options", count, rows),
             theme,
         )
         .into_any_element()

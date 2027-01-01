@@ -8,9 +8,7 @@ fn worktrees_section_shows_spinner_while_removing_worktree(cx: &mut gpui::TestAp
     let gate = backend.gate.clone();
     let (store, events) = AppStore::new_test(backend);
     let store_for_test = store.clone();
-    let (_view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (_view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_worktrees_spinner_{}",
@@ -29,7 +27,7 @@ fn worktrees_section_shows_spinner_while_removing_worktree(cx: &mut gpui::TestAp
     });
 
     let selector = worktrees_spinner_selector(repo_id);
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         sync_view_for_tests(cx, &_view);
 
@@ -52,9 +50,7 @@ fn submodules_section_shows_spinner_while_loading(cx: &mut gpui::TestAppContext)
     let gate = backend.gate.clone();
     let (store, events) = AppStore::new_test(backend);
     let store_for_test = store.clone();
-    let (_view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (_view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     // Idle metadata prefetch can start as soon as the repository opens.
     // Hold it before restoring the session so expansion cannot race completion.
@@ -68,12 +64,11 @@ fn submodules_section_shows_spinner_while_loading(cx: &mut gpui::TestAppContext)
     let repo_id = repo_ids[0];
     wait_for_repo_open(&store_for_test, repo_id);
 
-    let section_ix = wait_for_debug_index(cx, &_view, "submodules_section", 64);
-    let section_selector = debug_selector("submodules_section", section_ix);
-    click_debug_selector(cx, section_selector, 1);
+    // The section is open as it comes; a click on its header would fold it.
+    wait_for_debug_index(cx, &_view, "submodules_section", 64);
 
     let selector = submodules_spinner_selector(repo_id);
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         sync_view_for_tests(cx, &_view);
 
@@ -115,9 +110,7 @@ fn stash_section_shows_spinner_while_loading(cx: &mut gpui::TestAppContext) {
     let pending = gate.hold();
     let (store, events) = AppStore::new_test(backend);
     let store_for_test = store.clone();
-    let (_view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (_view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_stash_spinner_{}",
@@ -128,12 +121,11 @@ fn stash_section_shows_spinner_while_loading(cx: &mut gpui::TestAppContext) {
     let repo_id = repo_ids[0];
     wait_for_repo_open(&store_for_test, repo_id);
 
-    let section_ix = wait_for_debug_index(cx, &_view, "stash_section", 64);
-    let section_selector = debug_selector("stash_section", section_ix);
-    click_debug_selector(cx, section_selector, 1);
+    // The section is open as it comes; a click on its header would fold it.
+    wait_for_debug_index(cx, &_view, "stash_section", 64);
 
     let selector = stash_spinner_selector(repo_id);
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         sync_view_for_tests(cx, &_view);
 

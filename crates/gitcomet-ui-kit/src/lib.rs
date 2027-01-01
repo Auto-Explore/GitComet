@@ -28,8 +28,10 @@ pub mod clipboard;
 pub mod components;
 pub mod drag_autoscroll;
 pub mod file_icons;
+pub mod flow_uniform_list;
 pub mod focus_order;
 pub mod font_preferences;
+pub mod globals;
 pub mod hold;
 pub mod icons;
 pub mod interaction;
@@ -38,6 +40,7 @@ pub mod linux_gui_env;
 pub mod menu;
 pub mod menu_placement;
 mod minimap;
+pub mod paint_hook;
 pub mod press_gesture;
 mod scrollbar;
 pub mod search_keys;
@@ -65,8 +68,8 @@ pub mod test_support;
 
 pub use minimap::{MINIMAP_COLUMN_WIDTH_PX, MinimapBandColor, MinimapColumn};
 pub use scrollbar::{
-    SCROLLBAR_GUTTER_PX, Scrollbar, ScrollbarAxis, ScrollbarDriver, ScrollbarMarker,
-    ScrollbarMarkerKind,
+    MinimapEvent, SCROLLBAR_GUTTER_PX, Scrollbar, ScrollbarAxis, ScrollbarDriver, ScrollbarMarker,
+    ScrollbarMarkerKind, ScrollbarMinimap,
 };
 #[cfg(feature = "benchmarks")]
 pub use scrollbar::{ThumbMetrics, compute_click_offset, thumb_metrics};
@@ -77,7 +80,8 @@ pub use text_input::{
     HighlightProviderResult, Home, Left, PageDown, PageUp, Paste, Redo, Right, SelectAll,
     SelectDown, SelectEnd, SelectHome, SelectLeft, SelectPageDown, SelectPageUp, SelectRight,
     SelectUp, SelectWordLeft, SelectWordRight, ShiftEnter, TextInput, TextInputChanged,
-    TextInputOptions, TextInputTab, Undo, Up, WordLeft, WordRight,
+    TextInputChrome, TextInputFont, TextInputOptions, TextInputTab, Undo, Up, WordLeft, WordRight,
+    WrapProjection,
 };
 #[cfg(feature = "benchmarks")]
 pub use text_input::{

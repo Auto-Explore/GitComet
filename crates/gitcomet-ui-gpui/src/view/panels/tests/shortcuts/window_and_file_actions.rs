@@ -3,9 +3,7 @@ use super::*;
 #[gpui::test]
 fn bottom_status_bar_zoom_button_zooms_this_window(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(709);
     let commit_id = CommitId("9988776655443322".into());
@@ -83,9 +81,7 @@ fn bottom_status_bar_zoom_button_zooms_this_window(cx: &mut gpui::TestAppContext
 fn clearing_a_zoom_equal_to_the_default_rerenders_the_cached_footer(cx: &mut gpui::TestAppContext) {
     let _cache_guard = crate::view::enable_stable_cached_views_for_test();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(711);
     let commit_id = CommitId("1199228833774466".into());
     let workdir = std::env::temp_dir().join(format!(
@@ -133,9 +129,7 @@ fn clearing_a_zoom_equal_to_the_default_rerenders_the_cached_footer(cx: &mut gpu
 #[gpui::test]
 fn ui_scale_commands_zoom_the_window_that_runs_them(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::install_app_shortcuts_for_test(app, Arc::new(TestBackend));
         let _ = window.draw(app);
@@ -176,31 +170,44 @@ fn open_repo_for_bottom_status_bar_test(
 }
 
 #[gpui::test]
-fn bottom_status_bar_free_badge_opens_editions_page_and_updates_tooltip_on_hover(
+fn bottom_status_bar_free_label_shares_the_pro_link_and_opens_editions_on_click(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     open_repo_for_bottom_status_bar_test(cx, &view, RepoId(710), "bottom_status_free_badge");
 
     let badge_bounds = cx
         .debug_bounds("bottom_status_bar_free_badge")
         .expect("expected bottom status bar free badge bounds");
+    let link_bounds = cx.debug_bounds("bottom_status_bar_pro_link").unwrap();
     let badge_center = badge_bounds.center();
+    assert!(link_bounds.contains(&badge_center));
+    // The label is boxed like the wordmark, so both snap to one text row.
+    let wordmark = cx.debug_bounds("bottom_status_bar_brand").unwrap();
+    assert_eq!(
+        (badge_bounds.top(), badge_bounds.size.height),
+        (wordmark.top(), wordmark.size.height)
+    );
+    let discord = cx.debug_bounds("bottom_status_bar_discord").unwrap();
+    let logo = cx.debug_bounds("bottom_status_bar_brand_mark").unwrap();
+    assert!(discord.right() <= link_bounds.left() && link_bounds.right() <= logo.left());
 
     cx.simulate_mouse_move(badge_center, None, Modifiers::default());
+    draw_and_drain_test_window(cx);
+    assert!(cx.debug_bounds("tooltip_bubble").is_none());
     crate::view::test_support::wait_for_native_tooltip(cx);
-    assert_eq!(
-        crate::view::test_support::tooltip_text(cx, &view),
-        Some("See GitComet editions".into())
-    );
+    let bubble = cx.debug_bounds("tooltip_bubble").unwrap();
+    assert_eq!(bubble.right(), link_bounds.right());
+    assert!(bubble.bottom() < link_bounds.top());
+    assert_eq!(cx.opened_url(), None);
+    assert!(!popover_is_open(cx, &view));
 
     cx.simulate_click(badge_center, Modifiers::default());
     draw_and_drain_test_window(cx);
 
+    assert!(cx.debug_bounds("tooltip_bubble").is_none());
     assert_eq!(
         cx.opened_url(),
         Some(crate::view::editions_url().unwrap().to_string())
@@ -212,23 +219,59 @@ fn bottom_status_bar_free_badge_opens_editions_page_and_updates_tooltip_on_hover
 }
 
 #[gpui::test]
-fn bottom_status_bar_pro_link_renders_and_opens_editions_page(cx: &mut gpui::TestAppContext) {
+fn bottom_status_bar_pro_link_shows_benefits_and_thanks_on_hover(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
+    let minimum = crate::app::main_window_min_size_for_percent(100);
+    cx.simulate_resize(minimum);
     open_repo_for_bottom_status_bar_test(cx, &view, RepoId(710), "bottom_status_pro_link");
 
     let link_bounds = cx
         .debug_bounds("bottom_status_bar_pro_link")
         .expect("expected the Pro link to render without panicking");
-    cx.simulate_mouse_move(link_bounds.center(), None, Modifiers::default());
+    let near_edge = link_bounds.bottom_right() - point(px(1.0), px(1.0));
+    cx.simulate_mouse_move(near_edge, None, Modifiers::default());
     crate::view::test_support::wait_for_native_tooltip(cx);
+    let text = crate::view::test_support::tooltip_text(cx, &view).unwrap();
+    assert!(text.starts_with(
+        "GitComet Pro\n\
+         Review and merge pull requests\n\
+         Resume agent sessions in History\n\
+         Set a Git identity for each project\n"
+    ));
+    assert!(text.ends_with("Thanks for supporting GitComet!"));
+    let bubble = cx.debug_bounds("tooltip_bubble").unwrap();
+    let bar = cx.debug_bounds("bottom_status_bar").unwrap();
+    let heading = cx.debug_bounds("pro_tooltip_heading").unwrap();
+    let card_mark = cx.debug_bounds("pro_tooltip_mark").unwrap();
+    let bar_mark = cx.debug_bounds("bottom_status_bar_brand_mark").unwrap();
+    let thanks = cx.debug_bounds("pro_tooltip_thanks").unwrap();
+    let badge = cx.debug_bounds("pro_tooltip_badge").unwrap();
+    assert!(heading.contains(&card_mark.center()));
+    assert!(card_mark.right() < badge.left() && badge.right() < heading.right());
+    assert!(bar.contains(&bar_mark.center()));
+    assert!(bubble.top() < heading.top() && thanks.bottom() < bubble.bottom());
+    if let Some(offer) = cx.debug_bounds("pro_tooltip_offer") {
+        assert!(heading.bottom() < offer.top() && offer.bottom() < thanks.top());
+        assert!(text.contains("30% off"));
+        assert!(text.contains("HOLIDAYS_26"));
+        assert!(!text.contains("Jan 10, 2027"));
+    } else {
+        assert!(!text.contains("HOLIDAYS_26"));
+    }
+    assert!(bubble.left() >= px(0.0) && bubble.right() <= minimum.width);
+    assert!(bubble.top() >= px(0.0) && bubble.bottom() < bar.top());
+    assert_eq!(bubble.right(), link_bounds.right());
     assert_eq!(
-        crate::view::test_support::tooltip_text(cx, &view),
-        Some("See GitComet Pro".into())
+        cx.debug_bounds("bottom_status_bar_pro_link"),
+        Some(link_bounds)
     );
+    let empty_space = point(bar.left() + bar.size.width * 0.25, bar.center().y);
+    cx.simulate_mouse_move(empty_space, None, Modifiers::default());
+    crate::view::test_support::wait_for_native_tooltip(cx);
+    assert!(cx.debug_bounds("tooltip_bubble").is_none());
+    assert_eq!(cx.opened_url(), None);
 
     cx.simulate_click(link_bounds.center(), Modifiers::default());
     draw_and_drain_test_window(cx);
@@ -239,34 +282,76 @@ fn bottom_status_bar_pro_link_renders_and_opens_editions_page(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
-fn bottom_status_bar_free_badge_scales_with_ui_zoom(cx: &mut gpui::TestAppContext) {
+fn bottom_status_bar_pro_link_describes_the_benefits_and_accepts_enter(
+    cx: &mut gpui::TestAppContext,
+) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    cx.update(|window, _| window.set_a11y_forced(true));
+    open_repo_for_bottom_status_bar_test(cx, &view, RepoId(710), "bottom_status_pro_keyboard");
+
+    cx.update(|window, app| {
+        let (id, link) = window
+            .a11y_tree()
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some("GitComet Free, Explore Pro"))
+            .expect("an accessible Pro link");
+        assert_eq!(link.role(), gpui::Role::Link);
+        assert!(
+            link.description()
+                .unwrap()
+                .contains("Review and merge pull requests")
+        );
+        window.perform_a11y_action(*id, gpui::AccessibleAction::Focus, None, app);
     });
+    draw_and_drain_test_window(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        cx.opened_url(),
+        Some(crate::view::editions_url().unwrap().to_string())
+    );
+}
+
+#[gpui::test]
+fn bottom_status_bar_brand_mark_stays_square_and_aligned_as_the_edition_link_zooms(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     open_repo_for_bottom_status_bar_test(cx, &view, RepoId(711), "bottom_status_free_badge_zoom");
 
-    let default_width = debug_width(cx, "bottom_status_bar_free_badge");
+    let default_width = debug_width(cx, "bottom_status_bar_pro_link");
+    let scale = cx.update(|window, _| window.scale_factor());
+    for &zoom in crate::ui_scale::UI_SCALE_PRESETS {
+        set_ui_scale_percent_for_test(cx, &view, zoom);
+        draw_and_drain_test_window(cx);
 
-    set_ui_scale_percent_for_test(cx, &view, 200);
-    draw_and_drain_test_window(cx);
-
-    // Unlike the title bar it used to live in, the bottom bar is uncached and
-    // sized from design pixels, so the badge tracks UI zoom with its neighbours.
-    let zoomed_width = debug_width(cx, "bottom_status_bar_free_badge");
+        let mark = cx.debug_bounds("bottom_status_bar_brand_mark").unwrap();
+        let wordmark = cx.debug_bounds("bottom_status_bar_brand").unwrap();
+        let edge = (16. * zoom as f32 / 100. * scale).round();
+        assert_eq!(mark, cx.update(|window, _| window.pixel_snap_bounds(mark)));
+        assert_eq!(mark.size.width, mark.size.height, "{zoom}%");
+        assert_eq!(mark.size.width * scale, px(edge), "{zoom}%");
+        assert!((mark.center().y - wordmark.center().y).abs() * scale <= px(0.5));
+    }
+    let zoomed_width = debug_width(cx, "bottom_status_bar_pro_link");
     assert!(
         zoomed_width > default_width * 1.5,
-        "expected the FREE badge to grow with UI zoom (default={default_width}, zoomed={zoomed_width})"
+        "expected the edition link to grow with UI zoom (default={default_width}, zoomed={zoomed_width})"
     );
 }
 
 #[gpui::test]
 fn bottom_status_bar_branding_opens_discord_and_release_notes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     open_repo_for_bottom_status_bar_test(cx, &view, RepoId(712), "bottom_status_branding");
 
@@ -302,9 +387,7 @@ fn bottom_status_bar_branding_opens_discord_and_release_notes(cx: &mut gpui::Tes
 #[gpui::test]
 fn bottom_status_bar_brand_opens_the_website_and_shows_a_tooltip(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     open_repo_for_bottom_status_bar_test(cx, &view, RepoId(713), "bottom_status_brand_link");
 
@@ -336,9 +419,7 @@ fn bottom_status_bar_brand_opens_the_website_and_shows_a_tooltip(cx: &mut gpui::
 #[gpui::test]
 fn shared_context_menu_rows_fill_the_popover_width(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(710);
     let commit_id = CommitId("1234432112344321".into());
@@ -363,9 +444,7 @@ fn shared_context_menu_rows_fill_the_popover_width(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn context_menus_grow_wider_with_ui_zoom(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(711);
     let commit_id = CommitId("2233445566778899".into());
@@ -401,9 +480,7 @@ fn context_menus_grow_wider_with_ui_zoom(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn prompt_popovers_grow_wider_with_ui_zoom(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(712);
     let commit_id = CommitId("3344556677889900".into());
@@ -446,9 +523,7 @@ fn prompt_popovers_grow_wider_with_ui_zoom(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn history_horizontal_wheel_does_not_scroll_vertically(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(709);
     let commit_id = CommitId("8877665544332211".into());
@@ -553,9 +628,7 @@ fn history_horizontal_wheel_does_not_scroll_vertically(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn macos_ui_scale_uses_command_keys_instead_of_scroll(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(708);
     let commit_id = CommitId("8877665544332211".into());
     let workdir = std::env::temp_dir().join(format!(
@@ -624,9 +697,7 @@ fn macos_ui_scale_uses_command_keys_instead_of_scroll(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn ui_scale_ctrl_scroll_wheel_changes_zoom(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(708);
     let commit_id = CommitId("8877665544332211".into());
@@ -682,9 +753,7 @@ fn ui_scale_ctrl_scroll_wheel_changes_zoom(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn ui_scale_smooth_ctrl_scroll_steps_once_per_40_px(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     draw_and_drain_test_window(cx);
 
     let position = point(px(320.0), px(240.0));
@@ -718,9 +787,7 @@ fn ui_scale_smooth_ctrl_scroll_steps_once_per_40_px(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn ctrl_s_stages_current_file_and_advances_diff(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70600);
     let commit_id = CommitId("abcdef00112233bb".into());
@@ -757,9 +824,7 @@ fn ctrl_s_stages_current_file_and_advances_diff(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn ctrl_s_stages_last_file_and_clears_diff(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70601);
     let commit_id = CommitId("abcdef00112233cc".into());
@@ -810,9 +875,7 @@ fn ctrl_s_stages_last_file_and_clears_diff(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn ctrl_shift_c_copies_current_file_path(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70602);
     let commit_id = CommitId("abcdef00112233dd".into());
@@ -843,14 +906,22 @@ fn ctrl_shift_c_copies_current_file_path(cx: &mut gpui::TestAppContext) {
             .is_some_and(|text| text.contains("src/lib.rs")),
         "expected Ctrl+Shift+C to copy the current file path to clipboard, got: {clipboard_text:?}"
     );
+    cx.update(|_, app| {
+        let notices = view.read(app).toast_host.read(app).toasts_for_tests(app);
+        assert_eq!(
+            notices,
+            [(
+                components::ToastKind::Success,
+                "Relative path copied to clipboard".to_owned()
+            )]
+        );
+    });
 }
 
 #[gpui::test]
 fn ctrl_u_in_an_unstaged_diff_opens_discard_confirm_popover(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70603);
     let commit_id = CommitId("abcdef00112233ee".into());
@@ -869,6 +940,7 @@ fn ctrl_u_in_an_unstaged_diff_opens_discard_confirm_popover(cx: &mut gpui::TestA
 
     apply_state(cx, &view, app_state_with_active_repo(repo));
     bind_app_keys_and_global_diff_fallback_for_test(cx);
+    cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
     focus_diff_panel(cx, &view);
 
     let is_discard_confirm = |cx: &mut gpui::VisualTestContext| {
@@ -891,14 +963,20 @@ fn ctrl_u_in_an_unstaged_diff_opens_discard_confirm_popover(cx: &mut gpui::TestA
         is_discard_confirm(cx),
         "expected Ctrl+U to open the DiscardChangesConfirm popover"
     );
+
+    cx.simulate_keystrokes("escape");
+    draw_and_drain_test_window(cx);
+    assert!(!is_discard_confirm(cx));
+    assert!(
+        diff_panel_is_focused(cx, &view),
+        "cancelling returns the keyboard to the diff"
+    );
 }
 
 #[gpui::test]
 fn ctrl_h_opens_file_history_tab(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70604);
     let commit_id = CommitId("abcdef00112233ff".into());
@@ -951,9 +1029,7 @@ fn ctrl_h_opens_file_history_tab(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn ctrl_h_opens_file_history_for_a_file_at_a_commit(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70604);
     let commit_id = CommitId("abcdef00112233ff".into());
@@ -1004,9 +1080,7 @@ fn file_history_picker_view<'a>(
 ) {
     use gitcomet_core::domain::{FileEntry, FileEntryKind, FileStatus, FileStatusKind};
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(id);
     let commit_id = CommitId("abcdef00112233ff".into());
     let workdir = std::env::temp_dir().join(format!(
@@ -1042,6 +1116,7 @@ fn file_history_picker_view<'a>(
                 path: p("new.txt"),
                 kind: FileStatusKind::Untracked,
                 conflict: None,
+                submodule: None,
             }]),
         }
         .into(),
@@ -1222,9 +1297,7 @@ fn palette_file_history_picker_loads_files_when_needed(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn ctrl_shortcuts_do_not_crash_without_diff_target(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70605);
     let commit_id = CommitId("abcdef00112233gg".into());
@@ -1242,6 +1315,7 @@ fn ctrl_shortcuts_do_not_crash_without_diff_target(cx: &mut gpui::TestAppContext
                 path: path.clone(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
         }
         .into(),
@@ -1262,100 +1336,102 @@ fn ctrl_shortcuts_do_not_crash_without_diff_target(cx: &mut gpui::TestAppContext
     );
 }
 
+/// The Open in Code Editor command starts the configured editor on the active
+/// repository's folder.
+#[cfg(unix)]
 #[gpui::test]
-fn ctrl_e_opens_file_in_code_editor(cx: &mut gpui::TestAppContext) {
+fn open_in_code_editor_launches_the_configured_editor_on_the_repository(
+    cx: &mut gpui::TestAppContext,
+) {
     let _external_editor_guard = crate::external_editor::configured_setting_override_test_guard();
+    let dir = crate::test_support::canonical_tempdir();
+    let workdir = dir.path().join("repo");
+    std::fs::create_dir(&workdir).expect("should create the repository folder");
+    // The stand-in editor records the path it was started on. It is a shell
+    // one-liner rather than a script file, which a concurrent fork could keep
+    // open for writing while it is executed.
+    let opened = dir.path().join("opened");
     crate::external_editor::set_configured_setting_override(Some(
         gitcomet_state::session::ExternalCodeEditorSetting::Custom {
-            executable: std::path::PathBuf::from("/usr/bin/true"),
-            arguments: None,
+            executable: std::path::PathBuf::from("/bin/sh"),
+            arguments: Some(format!(
+                r#"-c 'printf %s "$1" > "$0.tmp" && mv "$0.tmp" "$0"' "{}""#,
+                opened.display()
+            )),
         },
     ));
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
-
-    let repo_id = RepoId(70620);
-    let commit_id = CommitId("abcdef00112233cc".into());
-    let workdir = std::env::temp_dir().join(format!(
-        "gitcomet_ui_test_{}_ctrl_e_code_editor",
-        std::process::id()
-    ));
-
-    // Create the actual workdir and file so that path.exists() passes
-    std::fs::create_dir_all(&workdir).expect("should create temp workdir");
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let path = std::path::PathBuf::from("src/lib.rs");
-    let full_path = workdir.join(&path);
-    if let Some(parent) = full_path.parent() {
-        std::fs::create_dir_all(parent).expect("should create parent dir");
-    }
-    std::fs::write(&full_path, "// test file").expect("should write test file");
-
     let repo = simple_worktree_repo(
-        repo_id,
+        RepoId(70620),
         &workdir,
-        &commit_id,
+        &CommitId("abcdef00112233cc".into()),
         std::slice::from_ref(&path),
         &path,
     );
-
     apply_state(cx, &view, app_state_with_active_repo(repo));
-    bind_app_keys_and_global_diff_fallback_for_test(cx);
-    focus_diff_panel(cx, &view);
 
-    // Should not panic; Ctrl+E opens the current file in the code editor
-    cx.simulate_keystrokes("ctrl-e");
-    draw_and_drain_test_window(cx);
+    cx.update(|_window, app| {
+        view.update(app, |view, cx| {
+            view.open_active_repo_in_external_code_editor(cx)
+        });
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !opened.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the editor was not started"
+        );
+        draw_and_drain_test_window(cx);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(
+        std::fs::read_to_string(&opened).unwrap(),
+        workdir.to_str().unwrap()
+    );
+    let toasts = cx.update(|_, app| view.read(app).toast_host.read(app).toasts_for_tests(app));
+    assert!(toasts.is_empty(), "{toasts:?}");
 }
 
+/// Without a configured editor the command says so instead of launching.
 #[gpui::test]
-fn ctrl_e_is_ignored_when_no_editor_configured(cx: &mut gpui::TestAppContext) {
+fn open_in_code_editor_without_a_configured_editor_reports_it(cx: &mut gpui::TestAppContext) {
     let _external_editor_guard = crate::external_editor::configured_setting_override_test_guard();
+    crate::external_editor::set_configured_setting_override(None);
+    let dir = crate::test_support::canonical_tempdir();
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
-
-    let repo_id = RepoId(70621);
-    let commit_id = CommitId("abcdef00112233dd".into());
-    let workdir = std::env::temp_dir().join(format!(
-        "gitcomet_ui_test_{}_ctrl_e_no_editor",
-        std::process::id()
-    ));
-
-    std::fs::create_dir_all(&workdir).expect("should create temp workdir");
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let path = std::path::PathBuf::from("src/lib.rs");
-    let full_path = workdir.join(&path);
-    if let Some(parent) = full_path.parent() {
-        std::fs::create_dir_all(parent).expect("should create parent dir");
-    }
-    std::fs::write(&full_path, "// test file").expect("should write test file");
-
     let repo = simple_worktree_repo(
-        repo_id,
-        &workdir,
-        &commit_id,
+        RepoId(70621),
+        dir.path(),
+        &CommitId("abcdef00112233dd".into()),
         std::slice::from_ref(&path),
         &path,
     );
-
     apply_state(cx, &view, app_state_with_active_repo(repo));
-    bind_app_keys_and_global_diff_fallback_for_test(cx);
-    focus_diff_panel(cx, &view);
 
-    cx.simulate_keystrokes("ctrl-e");
+    cx.update(|_window, app| {
+        view.update(app, |view, cx| {
+            view.open_active_repo_in_external_code_editor(cx)
+        });
+    });
     draw_and_drain_test_window(cx);
+    let toasts = cx.update(|_, app| view.read(app).toast_host.read(app).toasts_for_tests(app));
+    assert!(
+        toasts.iter().any(|(_, text)| text
+            == "Failed to open in code editor: External code editor is not configured"),
+        "{toasts:?}"
+    );
 }
 
 #[gpui::test]
 fn ctrl_u_unstages_current_file_and_advances_diff(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70606);
     let commit_id = CommitId("abcdef00112233hh".into());
@@ -1375,11 +1451,13 @@ fn ctrl_u_unstages_current_file_and_advances_diff(cx: &mut gpui::TestAppContext)
                     path: first.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Added,
                     conflict: None,
+                    submodule: None,
                 },
                 gitcomet_core::domain::FileStatus {
                     path: second.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Added,
                     conflict: None,
+                    submodule: None,
                 },
             ]),
         }
@@ -1410,9 +1488,7 @@ fn ctrl_u_unstages_current_file_and_advances_diff(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn file_history_context_menu_action_opens_the_tab(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70605);
     let commit_id = CommitId("abcdef00112233ff".into());
@@ -1485,4 +1561,68 @@ fn file_history_context_menu_action_opens_the_tab(cx: &mut gpui::TestAppContext)
         input.read(app).focus_handle()
     });
     cx.update(|window, _| assert!(focus.is_focused(window), "the filter keeps the keys"));
+}
+
+#[gpui::test]
+fn bottom_status_bar_edition_link_stays_whole_beside_filesystem_progress(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::appearance::{Appearance, UiDensity};
+    use gitcomet_core::filesystem::{Operation, Request};
+
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    open_repo_for_bottom_status_bar_test(cx, &view, RepoId(712), "bottom_status_crowded");
+    let link_at = |cx: &mut gpui::VisualTestContext, density, font, size| {
+        cx.simulate_resize(size);
+        cx.update(|_, app| {
+            gitcomet_ui_kit::globals::set(
+                app,
+                Appearance {
+                    density,
+                    ui_font_size_px: font,
+                    ..Default::default()
+                },
+            );
+            view.update(app, |view, cx| view.notify_font_preferences_changed(cx));
+        });
+        draw_and_drain_test_window(cx);
+        cx.debug_bounds("bottom_status_bar_pro_link").unwrap()
+    };
+    let cases = [(UiDensity::Spacious, 24), (UiDensity::Compact, 23)];
+    let roomy =
+        cases.map(|(density, font)| link_at(cx, density, font, size(px(2400.0), px(560.0))).size);
+
+    // A permanent delete waits for its dialog, so its progress stays up.
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            let request = Request::new(Operation::DeletePermanently {
+                sources: vec![std::env::temp_dir().join("gitcomet_crowded_status_bar")],
+                confirmed: false,
+            });
+            view.submit_filesystem_operation(request, None, window, cx);
+        })
+    });
+    let minimum = crate::app::main_window_min_size_for_percent(100);
+    for ((density, font), roomy) in cases.into_iter().zip(roomy) {
+        let link = link_at(cx, density, font, minimum);
+        let bar = cx.debug_bounds("bottom_status_bar").unwrap();
+        let zoom = cx.debug_bounds("bottom_status_bar_zoom").unwrap();
+        assert!(cx.debug_bounds("filesystem_progress").is_some());
+        assert_eq!(link.size, roomy, "{density:?} {font}px");
+        assert!(
+            zoom.right() <= link.left() && link.right() <= bar.right(),
+            "{density:?} {font}px: {link:?} in {bar:?}"
+        );
+        // A chip that gave way left the row whole, not cut at the bar's edge.
+        for chip in ["bottom_status_bar_brand_link", "bottom_status_bar_version"] {
+            let chip = cx.debug_bounds(chip).unwrap();
+            assert!(
+                chip.top() >= bar.bottom()
+                    || (link.right() <= chip.left() && chip.right() <= bar.right()),
+                "{density:?} {font}px: {chip:?}"
+            );
+        }
+    }
 }

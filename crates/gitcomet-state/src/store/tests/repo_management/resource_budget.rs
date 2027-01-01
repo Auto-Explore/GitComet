@@ -46,6 +46,7 @@ fn commit_to_checked_push_keeps_its_backend_through_both_handoffs() {
             &ids,
             &mut state,
             Msg::Internal(InternalMsg::CommitFinished {
+                shelve: None,
                 request: crate::model::CommitRequest {
                     amend: false,
                     message: "message".into(),
@@ -134,7 +135,6 @@ fn commit_to_checked_push_keeps_its_backend_through_both_handoffs() {
 #[test]
 fn safe_push_auth_retry_releases_preflight_on_all_terminal_outcomes() {
     use gitcomet_core::services::{SafePushAfterCommitContext, SafePushAfterCommitDecision};
-    let _lock = super::super::staged_auth_test_lock();
     for blocked in [false, true] {
         let mut repos = RepositoryRuntimes::default();
         let mut state = AppState::test_default();
@@ -234,7 +234,6 @@ fn safe_push_auth_retry_releases_preflight_on_all_terminal_outcomes() {
 #[test]
 fn background_authentication_continuation_survives_leaving_the_warm_set() {
     use crate::msg::{RepoCommandEffect, RepoCommandKind};
-    let _lock = super::super::staged_auth_test_lock();
     let mut repos = RepositoryRuntimes::default();
     let mut state = AppState::test_default();
     let ids = AtomicU64::new(1);
@@ -738,7 +737,6 @@ fn stale_exhaustion_does_not_reopen_or_evict_a_newer_runtime() {
 #[test]
 fn a_push_finishing_after_its_tab_goes_cold_parks_without_failing_its_refresh() {
     use super::super::worktree_redirect::{open_repo_and_wait, wait_until};
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let root = gitcomet_core::path_utils::canonicalize_or_original(dir.path().to_path_buf());
     let remote = root.join("remote.git");
@@ -772,15 +770,13 @@ fn a_push_finishing_after_its_tab_goes_cold_parks_without_failing_its_refresh() 
     std::fs::create_dir(&hooks).unwrap();
     let release = root.join("release");
     let hook = hooks.join("pre-push");
-    std::fs::write(
+    gitcomet_core::test_support::script::write_executable(
         &hook,
-        format!(
+        &format!(
             "#!/bin/sh\nwhile [ ! -e '{}' ]; do sleep 0.02; done\n",
             release.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     super::super::run_git(
         pushing,
         &["config", "core.hooksPath", hooks.to_str().unwrap()],
@@ -1092,7 +1088,7 @@ fn background_hosted_use_keeps_the_budget_warm_without_skipping_the_switch_refre
     repo.set_tags(Loadable::Ready(Vec::new()));
     repo.set_remotes(Loadable::Ready(Vec::new()));
     repo.set_remote_branches(Loadable::Ready(Vec::new()));
-    repo.set_stashes(Loadable::Ready(Vec::new()));
+    repo.set_stashes(Loadable::Ready(Default::default()));
     repo.set_rebase_in_progress(Loadable::Ready(false));
     repo.set_merge_commit_message(Loadable::Ready(None));
     let an_hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);

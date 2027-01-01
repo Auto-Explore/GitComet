@@ -39,11 +39,17 @@ pub(super) fn schedule(
                     cache
                 });
                 cache.search(
-                    &work.index,
-                    &work.query,
-                    &work.stashes,
+                    &work.request.projection,
+                    &work.request.query,
+                    &work.request.stashes,
                     &cancellation,
-                    |range| repo.read_history_range(&work.index, range, &cancellation),
+                    |range| {
+                        repo.read_history_range(
+                            &work.request.projection.index,
+                            range,
+                            &cancellation,
+                        )
+                    },
                     |chunk| send(Ok(chunk)),
                 )
             }));

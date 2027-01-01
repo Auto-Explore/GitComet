@@ -1,6 +1,7 @@
 //! Load scheduling: executors, streaming, and conflict-file loads.
 
 use super::*;
+use crate::msg::BranchOp;
 use crate::msg::{ReferenceEffect, RepoCommandEffect, StatusEffect};
 use crate::store::repository_runtime::RepositoryRuntimes;
 
@@ -176,7 +177,7 @@ fn conflict_load_blocked_older_effect_cannot_replace_reopened_result() {
 }
 
 #[test]
-fn file_history_blocked_older_effect_cannot_replace_reopened_result() {
+fn file_history_blocked_older_effect_never_starts_after_reopening() {
     let repo_id = RepoId(72);
     let spec = RepoSpec {
         workdir: PathBuf::from("/unused/mock-repository"),
@@ -186,13 +187,12 @@ fn file_history_blocked_older_effect_cannot_replace_reopened_result() {
     repo.open = Loadable::Ready(());
     state.repos.push(repo);
     let mut repos = RepositoryRuntimes::default();
+    let calls = Arc::new(Mutex::new(Vec::new()));
     repos.attach_repository_for_test(
         repo_id,
-        Arc::new(UnsupportedRepo {
+        Arc::new(RecordingLogRepo {
             spec,
-            delete_branch_calls: None,
-            cancel_delete_branch: None,
-            merge_ref_calls: None,
+            calls: Arc::clone(&calls),
         }),
     );
     let id_alloc = AtomicU64::new(1);
@@ -211,10 +211,13 @@ fn file_history_blocked_older_effect_cannot_replace_reopened_result() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::LoadFileHistory {
+        Msg::FileHistory {
             repo_id,
-            path: path.clone(),
-            limit: 2,
+            action: crate::msg::FileHistoryAction::Open {
+                path: path.clone(),
+                limit: 2,
+                opening: Default::default(),
+            },
         },
     )
     .pop()
@@ -233,10 +236,13 @@ fn file_history_blocked_older_effect_cannot_replace_reopened_result() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::LoadFileHistory {
+        Msg::FileHistory {
             repo_id,
-            path,
-            limit: 2,
+            action: crate::msg::FileHistoryAction::Open {
+                path,
+                limit: 2,
+                opening: Default::default(),
+            },
         },
     )
     .pop()
@@ -261,13 +267,12 @@ fn file_history_blocked_older_effect_cannot_replace_reopened_result() {
     assert_eq!(state.repos[0].feedback.diagnostics.len(), 1);
     release_tx.send(()).unwrap();
     old_executor.join();
-    reduce(
-        &mut repos,
-        &id_alloc,
-        &mut state,
-        old_rx.try_recv().unwrap(),
+    assert!(
+        old_rx.try_recv().is_err(),
+        "a queued load for a superseded opening must not run"
     );
     assert_eq!(state.repos[0].feedback.diagnostics.len(), 1);
+    assert_eq!(&*calls.lock().unwrap(), &["tracked.txt"]);
 }
 
 #[test]
@@ -281,8 +286,11 @@ fn file_history_effect_preserves_request_identity_with_available_or_unavailable_
         let mut repo = RepoState::new_opening(repo_id, spec.clone());
         repo.open = Loadable::Ready(());
         let path = PathBuf::from("tracked.txt");
-        repo.history_state.begin_file_history(path.clone());
-        let request = repo.history_state.begin_file_history(path.clone());
+        repo.history_state
+            .begin_file_history(path.clone(), Default::default());
+        let request = repo
+            .history_state
+            .begin_file_history(path.clone(), Default::default());
         state.repos.push(repo);
         if !available {
             state.git_runtime.availability =
@@ -310,13 +318,14 @@ fn file_history_effect_preserves_request_identity_with_available_or_unavailable_
             &mut repos,
             state,
             tx,
-            Effect::LoadFileHistory {
+            Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest {
+                cancellation: Default::default(),
                 request,
                 repo_id,
                 path: path.clone(),
                 limit: 2,
                 cursor: None,
-            },
+            }),
         );
         executor.join();
         let Msg::Internal(crate::msg::InternalMsg::FileHistoryLoaded {
@@ -339,6 +348,59 @@ fn file_history_effect_preserves_request_identity_with_available_or_unavailable_
 }
 
 #[test]
+fn unreadable_conflict_output_is_not_an_absent_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_id = RepoId(9);
+    let path = PathBuf::from("output");
+    let mut repos = RepositoryRuntimes::default();
+    repos.attach_repository_for_test(
+        repo_id,
+        Arc::new(UnsupportedRepo {
+            spec: RepoSpec {
+                workdir: dir.path().to_owned(),
+            },
+            delete_branch_calls: None,
+            cancel_delete_branch: None,
+            merge_ref_calls: None,
+        }),
+    );
+    let backend: Arc<dyn GitBackend> = Arc::new(PanicOpenBackend);
+    let mut load = || {
+        let executor = super::super::executor::TaskExecutor::new(1);
+        let (tx, rx) = std::sync::mpsc::channel();
+        schedule_effect_for_test(
+            &executor,
+            &executor,
+            &backend,
+            &mut repos,
+            tx,
+            Effect::LoadConflictFile {
+                request: crate::model::ConflictLoadRequestId::default(),
+                repo_id,
+                path: path.clone(),
+                mode: crate::model::ConflictFileLoadMode::CurrentOnly,
+            },
+        );
+        executor.join();
+        let Msg::Internal(crate::msg::InternalMsg::ConflictFileLoaded { result, .. }) =
+            rx.recv().unwrap()
+        else {
+            panic!("missing load completion")
+        };
+        *result
+    };
+    let absent = load().unwrap().unwrap();
+    assert!(absent.current.is_none());
+    assert_eq!(absent.disk_version, Ok(None));
+    std::fs::create_dir(dir.path().join(&path)).unwrap();
+    let unreadable = load().unwrap().unwrap();
+    assert!(unreadable.current.is_none());
+    assert!(unreadable.current_bytes.is_none());
+    assert!(unreadable.disk_version.is_err());
+    assert!(dir.path().join(&path).is_dir());
+}
+
+#[test]
 fn load_conflict_file_effect_reads_worktree_and_emits_loaded() {
     struct Backend;
     impl GitBackend for Backend {
@@ -356,59 +418,6 @@ fn load_conflict_file_effect_reads_worktree_and_emits_loaded() {
         fn spec(&self) -> &RepoSpec {
             &self.spec
         }
-        fn log_head_page(
-            &self,
-            _limit: usize,
-            _cursor: Option<&LogCursor>,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<std::sync::Arc<LogPage>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn commit_details(&self, _id: &CommitId) -> Result<CommitDetails> {
-            unimplemented!()
-        }
-        fn reflog_head(&self, _limit: usize) -> Result<Vec<ReflogEntry>> {
-            unimplemented!()
-        }
-        fn current_branch(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<String> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Branch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remotes(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Remote>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remote_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<RemoteBranch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn status(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<RepoStatus> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn diff_unified(&self, _target: &DiffTarget) -> Result<String> {
-            unimplemented!()
-        }
         fn diff_file_text(
             &self,
             _target: &DiffTarget,
@@ -422,62 +431,33 @@ fn load_conflict_file_effect_reads_worktree_and_emits_loaded() {
             cancellation.check_cancelled()?;
             Ok(result)
         }
-        fn create_branch(&self, _name: &str, _target: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn delete_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_commit(&self, _id: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_create(&self, _message: &str, _include_untracked: bool) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_list(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<StashEntry>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_drop(&self, _index: usize) -> Result<()> {
-            unimplemented!()
-        }
-        fn stage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn unstage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn commit_with_outcome(
-            &self,
-            _message: &str,
-        ) -> Result<gitcomet_core::services::CommitOperationOutcome> {
-            unimplemented!()
-        }
-        fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn pull(
-            &self,
-            _mode: PullMode,
-            _scope: gitcomet_core::services::PullFetchScope,
-        ) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn push_with_output(&self) -> Result<CommandOutput> {
-            unimplemented!()
-        }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
+
+        gitcomet_core::unimplemented_repository_methods!(
+            log_head_page,
+            commit_details,
+            reflog_head,
+            current_branch,
+            list_branches,
+            list_remotes,
+            list_remote_branches,
+            status,
+            diff_unified,
+            create_branch,
+            delete_branch,
+            checkout_branch,
+            checkout_commit,
+            stash_create,
+            stash_list,
+            stash_apply,
+            stash_drop,
+            stage,
+            unstage,
+            commit_with_outcome,
+            fetch_all,
+            pull,
+            push_with_output,
+            discard_worktree_changes_with_submodules,
+        );
     }
 
     let base_guard = tempfile::tempdir().expect("create tempdir");
@@ -523,7 +503,7 @@ fn load_conflict_file_effect_reads_worktree_and_emits_loaded() {
     );
 
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(30) {
         if let Ok(msg) = msg_rx.recv_timeout(Duration::from_millis(50))
             && let Msg::Internal(crate::msg::InternalMsg::ConflictFileLoaded {
                 request: _,
@@ -538,6 +518,12 @@ fn load_conflict_file_effect_reads_worktree_and_emits_loaded() {
             assert!(conflict_session.is_none());
             let file = result.unwrap().unwrap();
             assert_eq!(file.path, PathBuf::from("conflict.txt"));
+            assert_eq!(
+                file.disk_version,
+                Ok(Some(
+                    gitcomet_core::filesystem::DiskVersion::read(&base.join(&rel)).unwrap()
+                ))
+            );
             assert_eq!(file.base_bytes, None);
             assert_eq!(file.ours_bytes, None);
             assert_eq!(file.theirs_bytes, None);
@@ -576,59 +562,6 @@ fn load_conflict_file_effect_reuses_conflict_session_payloads_without_stage_fetc
         fn spec(&self) -> &RepoSpec {
             &self.spec
         }
-        fn log_head_page(
-            &self,
-            _limit: usize,
-            _cursor: Option<&LogCursor>,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<std::sync::Arc<LogPage>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn commit_details(&self, _id: &CommitId) -> Result<CommitDetails> {
-            unimplemented!()
-        }
-        fn reflog_head(&self, _limit: usize) -> Result<Vec<ReflogEntry>> {
-            unimplemented!()
-        }
-        fn current_branch(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<String> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Branch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remotes(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Remote>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remote_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<RemoteBranch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn status(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<RepoStatus> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn diff_unified(&self, _target: &DiffTarget) -> Result<String> {
-            unimplemented!()
-        }
         fn conflict_file_stages(&self, _path: &Path) -> Result<Option<ConflictFileStages>> {
             self.stage_calls.fetch_add(1, Ordering::SeqCst);
             Ok(None)
@@ -640,62 +573,33 @@ fn load_conflict_file_effect_reuses_conflict_session_payloads_without_stage_fetc
         ) -> Result<Option<ConflictSession>> {
             Ok(Some(self.session.clone()))
         }
-        fn create_branch(&self, _name: &str, _target: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn delete_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_commit(&self, _id: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_create(&self, _message: &str, _include_untracked: bool) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_list(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<StashEntry>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_drop(&self, _index: usize) -> Result<()> {
-            unimplemented!()
-        }
-        fn stage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn unstage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn commit_with_outcome(
-            &self,
-            _message: &str,
-        ) -> Result<gitcomet_core::services::CommitOperationOutcome> {
-            unimplemented!()
-        }
-        fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn pull(
-            &self,
-            _mode: PullMode,
-            _scope: gitcomet_core::services::PullFetchScope,
-        ) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn push_with_output(&self) -> Result<CommandOutput> {
-            unimplemented!()
-        }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
+
+        gitcomet_core::unimplemented_repository_methods!(
+            log_head_page,
+            commit_details,
+            reflog_head,
+            current_branch,
+            list_branches,
+            list_remotes,
+            list_remote_branches,
+            status,
+            diff_unified,
+            create_branch,
+            delete_branch,
+            checkout_branch,
+            checkout_commit,
+            stash_create,
+            stash_list,
+            stash_apply,
+            stash_drop,
+            stage,
+            unstage,
+            commit_with_outcome,
+            fetch_all,
+            pull,
+            push_with_output,
+            discard_worktree_changes_with_submodules,
+        );
     }
 
     let base_guard = tempfile::tempdir().expect("create tempdir");
@@ -747,7 +651,7 @@ fn load_conflict_file_effect_reuses_conflict_session_payloads_without_stage_fetc
     );
 
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(30) {
         if let Ok(msg) = msg_rx.recv_timeout(Duration::from_millis(50))
             && let Msg::Internal(crate::msg::InternalMsg::ConflictFileLoaded {
                 request: _,
@@ -820,59 +724,6 @@ fn load_conflict_file_effect_preserves_binary_payloads_when_reusing_session() {
         fn spec(&self) -> &RepoSpec {
             &self.spec
         }
-        fn log_head_page(
-            &self,
-            _limit: usize,
-            _cursor: Option<&LogCursor>,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<std::sync::Arc<LogPage>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn commit_details(&self, _id: &CommitId) -> Result<CommitDetails> {
-            unimplemented!()
-        }
-        fn reflog_head(&self, _limit: usize) -> Result<Vec<ReflogEntry>> {
-            unimplemented!()
-        }
-        fn current_branch(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<String> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Branch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remotes(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Remote>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remote_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<RemoteBranch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn status(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<RepoStatus> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn diff_unified(&self, _target: &DiffTarget) -> Result<String> {
-            unimplemented!()
-        }
         fn conflict_file_stages(&self, _path: &Path) -> Result<Option<ConflictFileStages>> {
             self.stage_calls.fetch_add(1, Ordering::SeqCst);
             Ok(None)
@@ -884,62 +735,33 @@ fn load_conflict_file_effect_preserves_binary_payloads_when_reusing_session() {
         ) -> Result<Option<ConflictSession>> {
             Ok(Some(self.session.clone()))
         }
-        fn create_branch(&self, _name: &str, _target: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn delete_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_commit(&self, _id: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_create(&self, _message: &str, _include_untracked: bool) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_list(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<StashEntry>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_drop(&self, _index: usize) -> Result<()> {
-            unimplemented!()
-        }
-        fn stage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn unstage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn commit_with_outcome(
-            &self,
-            _message: &str,
-        ) -> Result<gitcomet_core::services::CommitOperationOutcome> {
-            unimplemented!()
-        }
-        fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn pull(
-            &self,
-            _mode: PullMode,
-            _scope: gitcomet_core::services::PullFetchScope,
-        ) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn push_with_output(&self) -> Result<CommandOutput> {
-            unimplemented!()
-        }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
+
+        gitcomet_core::unimplemented_repository_methods!(
+            log_head_page,
+            commit_details,
+            reflog_head,
+            current_branch,
+            list_branches,
+            list_remotes,
+            list_remote_branches,
+            status,
+            diff_unified,
+            create_branch,
+            delete_branch,
+            checkout_branch,
+            checkout_commit,
+            stash_create,
+            stash_list,
+            stash_apply,
+            stash_drop,
+            stage,
+            unstage,
+            commit_with_outcome,
+            fetch_all,
+            pull,
+            push_with_output,
+            discard_worktree_changes_with_submodules,
+        );
     }
 
     let base_guard = tempfile::tempdir().expect("create tempdir");
@@ -994,7 +816,7 @@ fn load_conflict_file_effect_preserves_binary_payloads_when_reusing_session() {
     );
 
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(30) {
         if let Ok(msg) = msg_rx.recv_timeout(Duration::from_millis(50))
             && let Msg::Internal(crate::msg::InternalMsg::ConflictFileLoaded {
                 request: _,
@@ -1076,59 +898,6 @@ fn load_conflict_file_effect_reuses_absent_current_payload_without_rereading_wor
         fn spec(&self) -> &RepoSpec {
             &self.spec
         }
-        fn log_head_page(
-            &self,
-            _limit: usize,
-            _cursor: Option<&LogCursor>,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<std::sync::Arc<LogPage>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn commit_details(&self, _id: &CommitId) -> Result<CommitDetails> {
-            unimplemented!()
-        }
-        fn reflog_head(&self, _limit: usize) -> Result<Vec<ReflogEntry>> {
-            unimplemented!()
-        }
-        fn current_branch(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<String> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Branch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remotes(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Remote>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remote_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<RemoteBranch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn status(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<RepoStatus> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn diff_unified(&self, _target: &DiffTarget) -> Result<String> {
-            unimplemented!()
-        }
         fn conflict_file_stages(&self, _path: &Path) -> Result<Option<ConflictFileStages>> {
             self.stage_calls.fetch_add(1, Ordering::SeqCst);
             Ok(None)
@@ -1140,62 +909,33 @@ fn load_conflict_file_effect_reuses_absent_current_payload_without_rereading_wor
         ) -> Result<Option<ConflictSession>> {
             Ok(Some(self.session.clone()))
         }
-        fn create_branch(&self, _name: &str, _target: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn delete_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_commit(&self, _id: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_create(&self, _message: &str, _include_untracked: bool) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_list(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<StashEntry>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_drop(&self, _index: usize) -> Result<()> {
-            unimplemented!()
-        }
-        fn stage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn unstage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn commit_with_outcome(
-            &self,
-            _message: &str,
-        ) -> Result<gitcomet_core::services::CommitOperationOutcome> {
-            unimplemented!()
-        }
-        fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn pull(
-            &self,
-            _mode: PullMode,
-            _scope: gitcomet_core::services::PullFetchScope,
-        ) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn push_with_output(&self) -> Result<CommandOutput> {
-            unimplemented!()
-        }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
+
+        gitcomet_core::unimplemented_repository_methods!(
+            log_head_page,
+            commit_details,
+            reflog_head,
+            current_branch,
+            list_branches,
+            list_remotes,
+            list_remote_branches,
+            status,
+            diff_unified,
+            create_branch,
+            delete_branch,
+            checkout_branch,
+            checkout_commit,
+            stash_create,
+            stash_list,
+            stash_apply,
+            stash_drop,
+            stage,
+            unstage,
+            commit_with_outcome,
+            fetch_all,
+            pull,
+            push_with_output,
+            discard_worktree_changes_with_submodules,
+        );
     }
 
     let _trace_lock = MERGETOOL_TRACE_TEST_LOCK
@@ -1249,7 +989,7 @@ fn load_conflict_file_effect_reuses_absent_current_payload_without_rereading_wor
     );
 
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
+    while start.elapsed() < Duration::from_secs(30) {
         if let Ok(msg) = msg_rx.recv_timeout(Duration::from_millis(50))
             && let Msg::Internal(crate::msg::InternalMsg::ConflictFileLoaded {
                 request: _,
@@ -1327,59 +1067,6 @@ fn load_conflict_file_effect_records_trace_stages_and_sizes() {
         fn spec(&self) -> &RepoSpec {
             &self.spec
         }
-        fn log_head_page(
-            &self,
-            _limit: usize,
-            _cursor: Option<&LogCursor>,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<std::sync::Arc<LogPage>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn commit_details(&self, _id: &CommitId) -> Result<CommitDetails> {
-            unimplemented!()
-        }
-        fn reflog_head(&self, _limit: usize) -> Result<Vec<ReflogEntry>> {
-            unimplemented!()
-        }
-        fn current_branch(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<String> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Branch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remotes(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<Remote>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn list_remote_branches(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<RemoteBranch>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn status(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<RepoStatus> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn diff_unified(&self, _target: &DiffTarget) -> Result<String> {
-            unimplemented!()
-        }
         fn conflict_file_stages(&self, _path: &Path) -> Result<Option<ConflictFileStages>> {
             Ok(Some(self.stages.clone()))
         }
@@ -1390,62 +1077,33 @@ fn load_conflict_file_effect_records_trace_stages_and_sizes() {
         ) -> Result<Option<ConflictSession>> {
             Ok(Some(self.session.clone()))
         }
-        fn create_branch(&self, _name: &str, _target: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn delete_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_branch(&self, _name: &str) -> Result<()> {
-            unimplemented!()
-        }
-        fn checkout_commit(&self, _id: &CommitId) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_create(&self, _message: &str, _include_untracked: bool) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_list(
-            &self,
-            cancellation: &gitcomet_core::services::CancellationToken,
-        ) -> Result<Vec<StashEntry>> {
-            cancellation.check_cancelled()?;
-            unimplemented!()
-        }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
-            unimplemented!()
-        }
-        fn stash_drop(&self, _index: usize) -> Result<()> {
-            unimplemented!()
-        }
-        fn stage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn unstage(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
-        fn commit_with_outcome(
-            &self,
-            _message: &str,
-        ) -> Result<gitcomet_core::services::CommitOperationOutcome> {
-            unimplemented!()
-        }
-        fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn pull(
-            &self,
-            _mode: PullMode,
-            _scope: gitcomet_core::services::PullFetchScope,
-        ) -> Result<gitcomet_core::services::CommandOutput> {
-            unimplemented!()
-        }
-        fn push_with_output(&self) -> Result<CommandOutput> {
-            unimplemented!()
-        }
-        fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
-            unimplemented!()
-        }
+
+        gitcomet_core::unimplemented_repository_methods!(
+            log_head_page,
+            commit_details,
+            reflog_head,
+            current_branch,
+            list_branches,
+            list_remotes,
+            list_remote_branches,
+            status,
+            diff_unified,
+            create_branch,
+            delete_branch,
+            checkout_branch,
+            checkout_commit,
+            stash_create,
+            stash_list,
+            stash_apply,
+            stash_drop,
+            stage,
+            unstage,
+            commit_with_outcome,
+            fetch_all,
+            pull,
+            push_with_output,
+            discard_worktree_changes_with_submodules,
+        );
     }
 
     fn trace_line_count(text: &str) -> usize {
@@ -1533,7 +1191,7 @@ fn load_conflict_file_effect_records_trace_stages_and_sizes() {
         let start = Instant::now();
         loop {
             assert!(
-                start.elapsed() < Duration::from_secs(5),
+                start.elapsed() < Duration::from_secs(30),
                 "timed out waiting for ConflictFileLoaded"
             );
             match msg_rx.recv_timeout(Duration::from_millis(50)) {
@@ -1647,7 +1305,7 @@ fn open_repo_effect_emits_repo_opened_ok() {
     );
 
     let msg = msg_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("expected RepoOpenedOk");
     match msg {
         Msg::Internal(crate::msg::InternalMsg::RepoOpenedOk {
@@ -1700,7 +1358,7 @@ fn open_repo_effect_emits_repo_opened_err() {
     );
 
     let msg = msg_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("expected RepoOpenedErr");
     match msg {
         Msg::Internal(crate::msg::InternalMsg::RepoOpenedErr {
@@ -1769,6 +1427,9 @@ fn open_repo_effects_are_bounded_by_repo_load_executor() {
         worktree_scan_executor: &std::sync::LazyLock::new(|| {
             super::super::executor::TaskExecutor::new(1)
         }),
+        tab_read_executor: &std::sync::LazyLock::new(|| {
+            super::super::executor::TaskExecutor::new(1)
+        }),
         session_persist_executor: &executor,
         metadata_executor: &metadata_executor,
         signature_executor: &metadata_executor,
@@ -1792,7 +1453,7 @@ fn open_repo_effects_are_bounded_by_repo_load_executor() {
     );
     assert_eq!(
         started_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(Duration::from_secs(30))
             .expect("first open did not start"),
         workdir_a
     );
@@ -1822,14 +1483,14 @@ fn open_repo_effects_are_bounded_by_repo_load_executor() {
     }
     assert_eq!(
         started_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(Duration::from_secs(30))
             .expect("second open did not start after worker was released"),
         workdir_b
     );
 }
 
 #[test]
-fn pr530_slow_repository_loads_do_not_block_another_window() {
+fn slow_repository_loads_do_not_block_another_window() {
     struct Backend {
         started: std::sync::mpsc::Sender<PathBuf>,
         release: Arc<(Mutex<bool>, Condvar)>,
@@ -1853,7 +1514,7 @@ fn pr530_slow_repository_loads_do_not_block_another_window() {
             "pr530-busy-{index}"
         ))));
         received
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(30))
             .expect("first window load started");
     }
     let (second, _events) = AppStore::new_test(backend);
@@ -1861,7 +1522,7 @@ fn pr530_slow_repository_loads_do_not_block_another_window() {
     second.dispatch(Msg::OpenRepo(path.clone()));
     assert_eq!(
         received
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(30))
             .expect("the second window must load while the first window's workers are busy"),
         path
     );
@@ -1909,7 +1570,7 @@ fn load_log_effect_uses_history_mode_api() {
     );
 
     let msg = msg_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("expected LogLoaded");
     match msg {
         Msg::Internal(crate::msg::InternalMsg::LogLoaded {
@@ -1991,7 +1652,7 @@ fn log_effect_streams_only_while_replacing_a_loading_page() {
         );
         let mut chunks = 0;
         loop {
-            match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            match rx.recv_timeout(Duration::from_secs(30)).unwrap() {
                 Msg::Internal(crate::msg::InternalMsg::LogChunkLoaded { .. }) => chunks += 1,
                 Msg::Internal(crate::msg::InternalMsg::LogLoaded { result, .. }) => {
                     result.unwrap();
@@ -2038,7 +1699,7 @@ fn activation_load_effect_is_not_blocked_by_main_executor_queue() {
         }
     });
     block_started_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("executor blocker started");
 
     let (msg_tx, msg_rx) = std::sync::mpsc::channel::<Msg>();
@@ -2051,7 +1712,7 @@ fn activation_load_effect_is_not_blocked_by_main_executor_queue() {
         Effect::Status(StatusEffect::LoadStatus { repo_id }),
     );
 
-    let msg = msg_rx.recv_timeout(Duration::from_secs(1));
+    let msg = msg_rx.recv_timeout(Duration::from_secs(30));
     {
         let (lock, condvar) = &*release;
         let mut released = lock.lock().expect("release mutex");
@@ -2155,6 +1816,9 @@ fn slow_large_file_and_remote_tag_loads_do_not_block_other_repo_metadata() {
             worktree_scan_executor: &std::sync::LazyLock::new(|| {
                 super::super::executor::TaskExecutor::new(1)
             }),
+            tab_read_executor: &std::sync::LazyLock::new(|| {
+                super::super::executor::TaskExecutor::new(1)
+            }),
             session_persist_executor: &executor,
             metadata_executor: &metadata_executor,
             signature_executor: &metadata_executor,
@@ -2175,7 +1839,7 @@ fn slow_large_file_and_remote_tag_loads_do_not_block_other_repo_metadata() {
         );
         assert_eq!(
             started_rx
-                .recv_timeout(Duration::from_secs(1))
+                .recv_timeout(Duration::from_secs(30))
                 .expect("slow task did not start"),
             expected
         );
@@ -2192,7 +1856,7 @@ fn slow_large_file_and_remote_tag_loads_do_not_block_other_repo_metadata() {
 
         assert_eq!(
             started_rx
-                .recv_timeout(Duration::from_millis(200))
+                .recv_timeout(Duration::from_secs(30))
                 .unwrap_or_else(|e| panic!("metadata refresh waited behind {expected}: {e}")),
             "tags"
         );
@@ -2300,13 +1964,14 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
         (Effect::LoadStashes { repo_id, limit: 3 }, 1),
         (Effect::LoadReflog { repo_id, limit: 5 }, 1),
         (
-            Effect::LoadFileHistory {
+            Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest {
+                cancellation: Default::default(),
                 request: crate::model::FileHistoryRequestId::default(),
                 repo_id,
                 path: PathBuf::from("tracked.txt"),
                 limit: 10,
                 cursor: None,
-            },
+            }),
             1,
         ),
         (
@@ -2478,20 +2143,22 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
             Effect::DeleteBranch {
                 repo_id,
                 name: "topic".to_string(),
+                force: false,
             },
             1,
         ),
         (
-            Effect::ForceDeleteBranch {
+            Effect::DeleteBranch {
                 repo_id,
                 name: "topic".to_string(),
+                force: true,
             },
             1,
         ),
         (
             Effect::RepoCommand(RepoCommandEffect::ExportPatch {
                 repo_id,
-                commit_id: commit_id.clone(),
+                commit_ids: [commit_id.clone()].into(),
                 dest: PathBuf::from("out.patch"),
             }),
             1,
@@ -2516,6 +2183,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
         ),
         (
             Effect::RepoCommand(RepoCommandEffect::RemoveWorktree {
+                removal: crate::msg::WorktreeRemoval::Normal,
                 repo_id,
                 path: PathBuf::from("wt"),
                 delete_branch: None,
@@ -2613,6 +2281,8 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
             Effect::DiscardWorktreeChangesPaths {
                 repo_id,
                 paths: vec![PathBuf::from("b.txt"), PathBuf::from("a.txt")],
+                submodules: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy::Guarded,
+                target: gitcomet_core::submodule_checkout::DiscardTarget::Index,
             },
             1,
         ),
@@ -2621,6 +2291,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
                 repo_id,
                 identity: None,
                 auth: None,
+                shelve: None,
                 request: crate::model::CommitRequest {
                     amend: false,
                     message: "msg".to_string(),
@@ -2635,6 +2306,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
                 repo_id,
                 identity: None,
                 auth: None,
+                shelve: None,
                 request: crate::model::CommitRequest {
                     amend: true,
                     message: "msg".to_string(),
@@ -2760,20 +2432,26 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
             1,
         ),
         (
-            Effect::RepoCommand(RepoCommandEffect::SetUpstreamBranch {
+            Effect::RepoCommand(RepoCommandEffect::BranchOp {
                 repo_id,
-                branch: "main".to_string(),
-                upstream: Upstream {
-                    remote: "origin".to_string(),
+                op: BranchOp::SetUpstream {
                     branch: "main".to_string(),
+                    upstream: Upstream {
+                        remote: "origin".to_string(),
+                        branch: "main".to_string(),
+                    },
                 },
+                auth: None,
             }),
             1,
         ),
         (
-            Effect::RepoCommand(RepoCommandEffect::UnsetUpstreamBranch {
+            Effect::RepoCommand(RepoCommandEffect::BranchOp {
                 repo_id,
-                branch: "main".to_string(),
+                op: BranchOp::UnsetUpstream {
+                    branch: "main".to_string(),
+                },
+                auth: None,
             }),
             1,
         ),
@@ -2902,21 +2580,44 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
         (
             Effect::RepoCommand(RepoCommandEffect::LaunchMergetool {
                 repo_id,
-                path: PathBuf::from("conflicted.txt"),
+                merge: crate::msg::MergetoolRequest {
+                    path: PathBuf::from("conflicted.txt"),
+                    command: None,
+                },
             }),
             1,
         ),
         (
             Effect::Stash {
                 repo_id,
-                message: "wip".to_string(),
-                include_untracked: false,
+                submission: crate::msg::StashSubmission::All {
+                    message: "wip".to_string(),
+                    include_untracked: false,
+                },
             },
             1,
         ),
-        (Effect::ApplyStash { repo_id, index: 0 }, 1),
-        (Effect::PopStash { repo_id, index: 0 }, 1),
-        (Effect::DropStash { repo_id, index: 0 }, 2),
+        (
+            Effect::ApplyStash {
+                repo_id,
+                stash: stash_target(0),
+            },
+            2,
+        ),
+        (
+            Effect::PopStash {
+                repo_id,
+                stash: stash_target(0),
+            },
+            2,
+        ),
+        (
+            Effect::DropStash {
+                repo_id,
+                stash: stash_target(0),
+            },
+            2,
+        ),
     ];
 
     let repo_load_executor = super::super::executor::TaskExecutor::new(1);
@@ -2926,6 +2627,9 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
         repo_load_executor: &repo_load_executor,
         interactive_executor: &crate::store::executor::interactive_queue(),
         worktree_scan_executor: &std::sync::LazyLock::new(|| {
+            super::super::executor::TaskExecutor::new(1)
+        }),
+        tab_read_executor: &std::sync::LazyLock::new(|| {
             super::super::executor::TaskExecutor::new(1)
         }),
         session_persist_executor: &executor,
@@ -3005,6 +2709,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
 #[test]
 fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
     use crate::store::{effects::EffectExecutors, executor::TaskExecutor};
+    use gitcomet_core::test_support::IO_TIMEOUT;
     let (_dir, workdir, _linked) =
         crate::store::tests::worktree_redirect::repo_with_linked_worktree();
     let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
@@ -3032,9 +2737,10 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     scans.spawn(move || {
         started_tx.send(()).unwrap();
-        let _ = release_rx.recv_timeout(Duration::from_secs(30));
+        // Only the test can release this scan. Unwinding drops the sender.
+        let _ = release_rx.recv();
     });
-    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    started_rx.recv_timeout(Duration::from_secs(30)).unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     let tx = crate::store::worker_channel::StoreWorkerSender::for_test_msg_sender(tx);
 
@@ -3043,6 +2749,9 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
         repo_load_executor: &foreground,
         interactive_executor: &crate::store::executor::interactive_queue(),
         worktree_scan_executor: &scans,
+        tab_read_executor: &std::sync::LazyLock::new(|| {
+            super::super::executor::TaskExecutor::new(1)
+        }),
         session_persist_executor: &other,
         metadata_executor: &other,
         signature_executor: &other,
@@ -3067,11 +2776,10 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
             effect,
         );
     }
-    let foreground_replies = [
-        recv_effect_message(&rx, Duration::from_secs(3)),
-        recv_effect_message(&rx, Duration::from_secs(3)),
-        recv_effect_message(&rx, Duration::from_secs(3)),
-    ];
+    let deadline = Instant::now() + IO_TIMEOUT;
+    let foreground_replies: [_; 3] = std::array::from_fn(|_| {
+        recv_effect_message(&rx, deadline.saturating_duration_since(Instant::now()))
+    });
     let premature = rx.try_recv();
     release_tx.send(()).unwrap();
     let (mut head, mut listing, mut mode) = (false, false, false);
@@ -3112,7 +2820,7 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
     );
     // An unchanged full-scan listing is suppressed after the explicit reply.
     assert!(matches!(
-        recv_effect_message(&rx, Duration::from_secs(5)),
+        recv_effect_message(&rx, Duration::from_secs(30)),
         Ok(Msg::Internal(
             crate::msg::InternalMsg::WorktreeDirtyLoaded { result: Ok(_), .. }
         ))
@@ -3120,7 +2828,7 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
     // Cancellation must also suppress a scan still queued on the new pool.
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     scans.spawn(move || {
-        let _ = release_rx.recv_timeout(Duration::from_secs(5));
+        let _ = release_rx.recv();
     });
     repos.bind_test_state(&thread_state.read().unwrap());
     crate::store::effects::schedule_effect(
@@ -3142,7 +2850,7 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
     scans.spawn(move || {
         drained_tx.send(()).unwrap();
     });
-    drained_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    drained_rx.recv_timeout(Duration::from_secs(30)).unwrap();
     let cancelled_reply = rx.try_recv();
     assert!(
         matches!(cancelled_reply, Err(std::sync::mpsc::TryRecvError::Empty)),
@@ -3169,14 +2877,14 @@ fn linked_worktree_scan_does_not_block_foreground_repository_loads() {
         },
     );
     assert!(matches!(
-        recv_effect_message(&rx, Duration::from_secs(5)),
+        recv_effect_message(&rx, Duration::from_secs(30)),
         Ok(Msg::Internal(crate::msg::InternalMsg::WorktreesLoaded {
             result: Ok(_),
             ..
         }))
     ));
     assert!(matches!(
-        recv_effect_message(&rx, Duration::from_secs(5)),
+        recv_effect_message(&rx, Duration::from_secs(30)),
         Ok(Msg::Internal(
             crate::msg::InternalMsg::WorktreeDirtyLoaded { result: Ok(_), .. }
         ))

@@ -15,7 +15,7 @@ fn branch_sidebar_branch_label(name: &str) -> SharedString {
 
 fn branch_sidebar_expanded_default_items() -> BTreeSet<String> {
     [
-        branch_sidebar::worktrees_section_storage_key(),
+        branch_sidebar::SidebarSection::Worktrees.storage_key(),
         branch_sidebar::submodules_section_storage_key(),
         branch_sidebar::stash_section_storage_key(),
         branch_sidebar::tags_section_storage_key(),
@@ -460,20 +460,18 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
             BranchSidebarRow::ContributionHeader {
                 title,
                 collapse_key,
+                count,
+                collapsed,
                 ..
             } => {
                 title.hash(&mut h);
                 collapse_key.hash(&mut h);
+                count.hash(&mut h);
+                collapsed.hash(&mut h);
             }
-            BranchSidebarRow::ContributionItem {
-                label,
-                key,
-                two_line,
-                ..
-            } => {
+            BranchSidebarRow::ContributionItem { label, key, .. } => {
                 label.hash(&mut h);
                 key.hash(&mut h);
-                two_line.hash(&mut h);
             }
             BranchSidebarRow::ContributionGroup {
                 label,
@@ -486,9 +484,10 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
                 collapse_key.hash(&mut h);
             }
             BranchSidebarRow::ContributionCaption { text, .. } => text.hash(&mut h),
+            BranchSidebarRow::ItemDetails { lines } => lines.len().hash(&mut h),
             BranchSidebarRow::SectionHeader {
                 section,
-                top_border,
+                count,
                 collapsed,
                 ..
             } => {
@@ -497,7 +496,7 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
                     BranchSection::Remote => 1u8,
                 }
                 .hash(&mut h);
-                top_border.hash(&mut h);
+                count.hash(&mut h);
                 collapsed.hash(&mut h);
             }
             BranchSidebarRow::Placeholder { section, message } => {
@@ -579,6 +578,8 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
                 recorded_head,
                 checked_out_head,
                 branch,
+                nested,
+                sync,
             } => {
                 let path_len = path
                     .to_str()
@@ -586,25 +587,23 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
                 let path_label = path_display::path_display_shared_fast(path.as_path());
                 path_len.hash(&mut h);
                 path_label.len().hash(&mut h);
-                // The badge, tooltip and icon colour are built from these.
                 status.hash(&mut h);
                 recorded_head.hash(&mut h);
                 checked_out_head.hash(&mut h);
                 branch.hash(&mut h);
+                nested.hash(&mut h);
+                sync.hash(&mut h);
             }
             BranchSidebarRow::StashItem {
-                index,
-                message,
+                stash,
                 title,
                 branch,
-                created_at,
-                ..
             } => {
-                index.hash(&mut h);
-                message.len().hash(&mut h);
+                stash.index.hash(&mut h);
+                stash.key.message.len().hash(&mut h);
                 title.hash(&mut h);
                 branch.hash(&mut h);
-                created_at.hash(&mut h);
+                stash.key.created_at.hash(&mut h);
             }
             BranchSidebarRow::TagItem {
                 name,
@@ -615,18 +614,31 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
                 target.hash(&mut h);
                 created.hash(&mut h);
             }
+            BranchSidebarRow::WorktreesHeader {
+                count, collapsed, ..
+            }
+            | BranchSidebarRow::SubmodulesHeader {
+                count, collapsed, ..
+            }
+            | BranchSidebarRow::AnnexHeader {
+                count, collapsed, ..
+            }
+            | BranchSidebarRow::StashHeader {
+                count, collapsed, ..
+            }
+            | BranchSidebarRow::TagsHeader {
+                count, collapsed, ..
+            } => {
+                count.hash(&mut h);
+                collapsed.hash(&mut h);
+            }
             BranchSidebarRow::SectionSpacer
-            | BranchSidebarRow::EmptyCard { .. }
-            | BranchSidebarRow::WorktreesHeader { .. }
+            | BranchSidebarRow::AllSectionsHidden
             | BranchSidebarRow::WorktreePlaceholder { .. }
-            | BranchSidebarRow::SubmodulesHeader { .. }
             | BranchSidebarRow::SubmodulePlaceholder { .. }
-            | BranchSidebarRow::AnnexHeader { .. }
             | BranchSidebarRow::AnnexPlaceholder { .. }
             | BranchSidebarRow::AnnexRepositoryItem { .. }
-            | BranchSidebarRow::StashHeader { .. }
             | BranchSidebarRow::StashPlaceholder { .. }
-            | BranchSidebarRow::TagsHeader { .. }
             | BranchSidebarRow::TagPlaceholder { .. } => {}
         }
     }
@@ -1165,16 +1177,6 @@ fn hash_repo_switch_outcome(state: &AppState, effects: &[Effect]) -> u64 {
     }
 
     h.finish()
-}
-
-pub(crate) fn reset_repo_switch_bench_state(state: &mut AppState, baseline: &AppState) {
-    debug_assert_eq!(state.repos.len(), baseline.repos.len());
-    state.active_repo = baseline.active_repo;
-
-    for (repo_state, baseline_repo) in state.repos.iter_mut().zip(baseline.repos.iter()) {
-        repo_state.loads_in_flight = baseline_repo.loads_in_flight.clone();
-        repo_state.history_state.log_loading_more = baseline_repo.history_state.log_loading_more;
-    }
 }
 
 pub struct RepoSwitchFixture {

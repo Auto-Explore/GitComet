@@ -19,9 +19,7 @@ fn worktree_add_list_remove_round_trip() {
     fs::create_dir_all(&repo).expect("create repo directory");
 
     run_git(&repo, &["init"]);
-    run_git(&repo, &["config", "user.email", "you@example.com"]);
-    run_git(&repo, &["config", "user.name", "You"]);
-    run_git(&repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&repo);
     run_git(&repo, &["config", "core.autocrlf", "false"]);
     run_git(&repo, &["config", "core.eol", "lf"]);
 
@@ -248,8 +246,10 @@ fn cloned_repo(root: &Path) -> std::path::PathBuf {
     let origin = root.join("origin");
     fs::create_dir_all(&origin).expect("create origin directory");
     run_git(&origin, &["init", "-b", "main"]);
-    run_git(&origin, &["config", "user.email", "you@example.com"]);
-    run_git(&origin, &["config", "user.name", "You"]);
+    gitcomet_core::test_support::git_fixture::append_config(
+        &origin,
+        &[("user.email", "you@example.com"), ("user.name", "You")],
+    );
     fs::write(origin.join("seed.txt"), "seed\n").expect("write seed file");
     run_git(&origin, &["add", "seed.txt"]);
     run_git(
@@ -442,8 +442,10 @@ fn a_worktree_whose_directory_was_deleted_is_listed_as_missing() {
     let repo = root.join("repo");
     fs::create_dir_all(&repo).expect("create repo directory");
     run_git(&repo, &["init"]);
-    run_git(&repo, &["config", "user.email", "you@example.com"]);
-    run_git(&repo, &["config", "user.name", "You"]);
+    gitcomet_core::test_support::git_fixture::append_config(
+        &repo,
+        &[("user.email", "you@example.com"), ("user.name", "You")],
+    );
     fs::write(repo.join("seed.txt"), "seed\n").expect("write seed file");
     run_git(&repo, &["add", "seed.txt"]);
     run_git(
@@ -491,8 +493,10 @@ fn repo_with_stale_worktrees(dir: &tempfile::TempDir) -> std::path::PathBuf {
     let repo = root.join("repo");
     fs::create_dir_all(&repo).expect("create repo directory");
     run_git(&repo, &["init"]);
-    run_git(&repo, &["config", "user.email", "you@example.com"]);
-    run_git(&repo, &["config", "user.name", "You"]);
+    gitcomet_core::test_support::git_fixture::append_config(
+        &repo,
+        &[("user.email", "you@example.com"), ("user.name", "You")],
+    );
     fs::write(repo.join("seed.txt"), "seed\n").expect("write seed file");
     run_git(&repo, &["add", "seed.txt"]);
     run_git(

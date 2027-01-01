@@ -228,8 +228,6 @@ impl DiagramState {
             )
             .on_scroll_wheel(cx.listener(
                 move |this, event: &gpui::ScrollWheelEvent, window, cx| {
-                    // A pane has nothing else to scroll; a markdown block leaves
-                    // vertical wheels to its document.
                     let mut viewport = this.viewport.borrow_mut();
                     let before = viewport.pan;
                     let taken = viewport.wheel_pan(event, height.is_none(), window.line_height());
@@ -240,7 +238,7 @@ impl DiagramState {
                     if moved {
                         cx.notify();
                     }
-                    if taken {
+                    if taken && (moved || height.is_some()) {
                         cx.stop_propagation();
                     }
                 },

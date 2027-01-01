@@ -5,6 +5,7 @@ use gitcomet_core::services::InteractiveRebaseAction;
 use gitcomet_ui_kit::focus_order::{self, TabScope};
 use std::rc::Rc;
 
+mod abort_wait;
 mod add_repo_menu;
 mod add_to_gitignore_prompt;
 mod annex_prompt;
@@ -17,7 +18,9 @@ mod branch_picker;
 mod checkout_remote_branch_prompt;
 mod cherry_pick_commit_confirm;
 mod clone_repo;
+mod close_deletes_confirm;
 mod close_guard_confirm;
+mod close_repo_group;
 mod commit_mainline;
 mod commit_prompt;
 pub(in super::super) mod context_menu;
@@ -38,12 +41,12 @@ mod file_history_file_picker;
 mod filesystem_conflict_prompt;
 mod filesystem_unsaved_edits_confirm;
 mod fingerprint;
-mod force_delete_branch_confirm;
 mod force_push_confirm;
-mod force_remove_worktree_confirm;
+pub(in crate::view) mod git_flow;
 mod hook_activity;
 mod interactive_cherry_pick_confirm;
 mod keyboard_shortcuts;
+mod linked_push_confirm;
 mod menu_layer;
 mod merge_abort_confirm;
 mod merge_commit_confirm;
@@ -53,6 +56,7 @@ mod pull_reconcile_prompt;
 mod push_set_upstream_prompt;
 mod rebase_onto_confirm;
 mod remote_add_prompt;
+mod remote_branch_picker;
 mod remote_edit_url_prompt;
 mod remote_remove_confirm;
 mod rename_branch_prompt;
@@ -64,19 +68,24 @@ pub(in crate::view) mod rows_cache;
 mod search_inputs;
 mod squash_prompt;
 mod stage_conflict_markers_confirm;
+mod stash_actions;
 mod stash_branch_prompt;
 mod stash_drop_confirm;
 mod stash_picker_prompt;
 mod stash_prompt;
+mod submenus;
 mod submodule_add_prompt;
 mod submodule_change_pointer_prompt;
+mod submodule_checkout_confirm;
+mod submodule_leave_behind_confirm;
 mod submodule_picker;
 mod submodule_remove_confirm;
 mod submodule_trust_confirm;
 mod tag_push;
 mod terminal_shutdown_confirm;
+mod trash_files_confirm;
+mod unpushed_submodules_confirm;
 mod unsaved_file_edits_confirm;
-mod upstream_picker;
 mod worktree_add_prompt;
 mod worktree_badge_picker;
 mod worktree_picker;
@@ -183,6 +192,7 @@ impl DialogFocus {
 }
 
 pub(in super::super) struct PopoverHost {
+    window_id: gpui::WindowId,
     store: crate::view::pane_store::PaneStore,
     history_store: crate::view::pane_store::PaneStore,
     primary_diff_renderer: Entity<DiffRenderer>,
@@ -190,25 +200,18 @@ pub(in super::super) struct PopoverHost {
     extension_dialog: Option<extension_dialog::ExtensionDialog>,
     state: Arc<AppState>,
     active_repo_index: ActiveRepoIndex,
-    theme_mode: ThemeMode,
     date_time_format: DateTimeFormat,
     timezone: Timezone,
     show_timezone: bool,
     history_relative_dates: bool,
     git_activity_auto_open: gitcomet_state::model::GitActivityAutoOpen,
     change_tracking_view: ChangeTrackingView,
-    diff_content_mode: DiffContentMode,
-    diff_whitespace_mode: DiffWhitespaceMode,
-    diff_case_mode: DiffCaseMode,
-    diff_layout_mode: DiffLayoutMode,
-    diff_reveal_whitespace_chars: bool,
-    diff_word_wrap: bool,
-    diff_show_line_numbers: bool,
-    diff_lens: bool,
+    menu_generation: u64,
+    diff_settings_subscription: Option<gpui::Subscription>,
     _ui_model_subscription: gpui::Subscription,
     _repo_picker_search_input_subscription: Option<gpui::Subscription>,
     _branch_picker_search_input_subscription: Option<gpui::Subscription>,
-    _upstream_picker_search_input_subscription: Option<gpui::Subscription>,
+    _remote_branch_picker_search_input_subscription: Option<gpui::Subscription>,
     _worktree_picker_search_input_subscription: Option<gpui::Subscription>,
     _worktree_badge_picker_search_input_subscription: Option<gpui::Subscription>,
     _submodule_picker_search_input_subscription: Option<gpui::Subscription>,
@@ -222,6 +225,8 @@ pub(in super::super) struct PopoverHost {
     /// Held here because menu models are built while the root view's update
     /// borrow is active, so its entity can't be read at that point.
     root_view_mode: GitCometViewMode,
+    /// The window shows a gate instead of its repository.
+    window_gated: bool,
     pub(in crate::view) extension_editor_available: bool,
     tooltip_host: WeakEntity<TooltipHost>,
     diff_renderer: Entity<DiffRenderer>,
@@ -234,19 +239,16 @@ pub(in super::super) struct PopoverHost {
     /// be read at that point.
     pinned_branches_by_repo:
         std::collections::BTreeMap<std::path::PathBuf, std::collections::BTreeSet<String>>,
-    /// Mirror of the sidebar's collapse set, kept here for the same reason as
-    /// [`Self::pinned_branches_by_repo`]: the branch group menu is built while
-    /// the sidebar pane's update borrow is already held.
-    collapsed_items_by_repo:
-        std::collections::BTreeMap<std::path::PathBuf, std::collections::BTreeSet<String>>,
     /// Mirror of the sidebar's branch filter, for the same reason.
     branch_filter_query: String,
     branch_search: crate::view::sidebar_search::SidebarSearch,
 
     tag_push_preview_key: Option<u64>,
     tag_push_cancellations: Vec<gitcomet_core::services::CancellationToken>,
-    push_upstream_tag_mode: Option<gitcomet_core::tag_push::TagPushMode>,
+    pending_tag_push: Option<tag_push::PendingTagPush>,
     popover: Option<PopoverKind>,
+    /// The confirmed abort the open confirmation waits to run.
+    abort_wait: Option<abort_wait::AbortWait>,
     popover_anchor: Option<PopoverAnchor>,
     hook_activity_selected: Option<GitOperationId>,
     hook_activity_text: hook_activity::TextState,
@@ -270,8 +272,7 @@ pub(in super::super) struct PopoverHost {
     menu_invoker_focus: Option<FocusHandle>,
     focus_return: Option<FocusHandle>,
     markdown_image_approval: Option<crate::view::markdown_interaction::MarkdownInteraction>,
-    /// An extension's entries for the open menu.
-    extension_menu_items: Vec<gitcomet_extension_api::HostedMenuItem>,
+    menu: crate::view::MenuContext,
     active_invoker: Option<SharedString>,
     /// Whether the open popover was invoked from inside the diff panel.
     ///
@@ -284,7 +285,8 @@ pub(in super::super) struct PopoverHost {
     /// Every picker search field made so far.
     picker_search_inputs: Vec<Entity<components::TextInput>>,
     context_menu_selected_ix: Option<usize>,
-    worktree_menu_location: Option<(std::path::PathBuf, bool)>,
+    submenus: submenus::Submenus,
+    worktree_menu_location: Option<(std::path::PathBuf, Option<bool>)>,
     worktree_menu_location_task: Option<gpui::Task<()>>,
     context_menu_scroll: ScrollHandle,
     /// Where the open context menu sits, measured and resolved each frame by
@@ -306,6 +308,7 @@ pub(in super::super) struct PopoverHost {
     /// Session recent repositories snapshotted when a repository picker opens,
     /// so the list can't shift under the user mid-interaction.
     cached_recent_repos: Vec<std::path::PathBuf>,
+    repository_names: crate::view::repository_names::RepositoryNames,
     /// Session pins snapshotted alongside `cached_recent_repos`. Held apart from
     /// the recents so a pin outlives the recents cap.
     cached_pinned_repos: Vec<std::path::PathBuf>,
@@ -337,7 +340,7 @@ pub(in super::super) struct PopoverHost {
     picker_row_menu_rows: context_menu::RowExtents,
     picker_row_menu_revealed: std::cell::Cell<Option<usize>>,
     branch_picker_selected_index: Option<usize>,
-    upstream_picker_selected_index: Option<usize>,
+    remote_branch_picker_selected_index: Option<usize>,
     worktree_picker_selected_index: Option<usize>,
     worktree_badge_picker_selected_index: Option<usize>,
     /// What another surface hands the Add-worktree dialog. Consumed when that
@@ -352,11 +355,12 @@ pub(in super::super) struct PopoverHost {
     /// every frame. See [`rows_cache`] — a hover moving between rows re-renders
     /// this whole view.
     branch_picker_rows_cache: rows_cache::RowsCache<branch_picker::BranchPickerNavTarget>,
-    upstream_picker_rows_cache: rows_cache::RowsCache<upstream_picker::UpstreamTarget>,
+    remote_branch_picker_rows_cache:
+        rows_cache::RowsCache<remote_branch_picker::RemoteBranchTarget>,
     worktree_badge_picker_rows_cache:
         rows_cache::RowsCache<worktree_badge_picker::WorktreeBadgeRow>,
     repo_picker_rows_cache: rows_cache::RowsCache<repo_picker::RepoPickerEntry>,
-    stash_picker_rows_cache: rows_cache::RowsCache<stash_picker_prompt::StashRow>,
+    stash_picker_rows_cache: rows_cache::RowsCache<StashTarget>,
     file_history_file_picker_rows_cache: rows_cache::RowsCache<std::path::PathBuf>,
     submodule_picker_rows_cache: rows_cache::RowsCache<std::path::PathBuf>,
     worktree_picker_rows_cache: rows_cache::RowsCache<std::path::PathBuf>,
@@ -408,7 +412,7 @@ pub(in super::super) struct PopoverHost {
     create_branch_input: Entity<components::TextInput>,
     create_branch_checkout_enabled: bool,
     create_branch_source_target: String,
-    worktree_ref_source_target: String,
+    worktree_ref_source_target: WorktreeSource,
     suppress_worktree_submit_after_ref_enter: bool,
     /// Set while a row menu floating over a picker runs one of its entries. The
     /// menu has already closed itself by then, and the popover underneath is the
@@ -426,6 +430,7 @@ pub(in super::super) struct PopoverHost {
     worktree_remove_delete_branch_focus_handle: FocusHandle,
     checkout_remote_branch_focus: DialogFocus,
     stash_message_input: Entity<components::TextInput>,
+    stash_prompt: Option<Box<stash_prompt::StashPromptState>>,
     stash_focus: DialogFocus,
     stash_picker_prompt_selected_index: Option<usize>,
     file_history_file_picker_selected_index: Option<usize>,
@@ -460,6 +465,7 @@ pub(in super::super) struct PopoverHost {
     submodule_focus: DialogFocus,
     push_upstream_branch_input: Entity<components::TextInput>,
     worktree_path_input: Entity<components::TextInput>,
+    worktree_suggested_path: Option<crate::kit::text_model::TextModelSnapshot>,
     worktree_ref_input: Entity<components::TextInput>,
     worktree_new_branch_input: Entity<components::TextInput>,
     worktree_add_create_branch: bool,
@@ -475,6 +481,7 @@ pub(in super::super) struct PopoverHost {
     rebase_reword_input: Entity<components::TextInput>,
     rebase_reword_description_input: Entity<components::TextInput>,
     rebase_reword_description_scroll: ScrollHandle,
+    git_flow: git_flow::GitFlowForms,
 }
 
 type PinMenuEntries = std::rc::Rc<[(SharedString, SharedString)]>;
@@ -489,8 +496,6 @@ pub(in crate::view) struct PopoverHostInit {
     pub(in crate::view) reflog_pane: Entity<ReflogPaneView>,
     pub(in crate::view) sidebar_pane: Entity<SidebarPaneView>,
     pub(in crate::view) pinned_branches_by_repo:
-        std::collections::BTreeMap<std::path::PathBuf, std::collections::BTreeSet<String>>,
-    pub(in crate::view) collapsed_items_by_repo:
         std::collections::BTreeMap<std::path::PathBuf, std::collections::BTreeSet<String>>,
 }
 
@@ -547,8 +552,8 @@ pub(super) fn popover_scaled_px_fn(
 }
 
 pub(in super::super) fn focusable_toggle_row<V: 'static>(
-    id: &'static str,
-    debug_selector: &'static str,
+    id: impl Into<ElementId>,
+    debug_selector: impl Into<SharedString>,
     theme: AppTheme,
     focus_handle: &FocusHandle,
     cx: &mut gpui::Context<V>,
@@ -556,6 +561,7 @@ pub(in super::super) fn focusable_toggle_row<V: 'static>(
     // Callers pass a `focus_order::field`, so Tab reaches the row like any
     // other control of the popover.
     let focus_handle = focus_handle.clone();
+    let debug_selector = debug_selector.into();
     div()
         .id(id)
         .debug_selector(move || debug_selector.to_string())
@@ -581,21 +587,22 @@ pub(in super::super) fn focusable_toggle_row<V: 'static>(
         )
 }
 
-/// A check box with its label. The caller toggles it from `on_activate`.
-pub(super) fn checkbox_row(
-    id: &'static str,
-    debug_selector: &'static str,
-    label: impl Into<SharedString>,
-    checked: bool,
-    focus_handle: &FocusHandle,
-    theme: AppTheme,
-    cx: &mut gpui::Context<PopoverHost>,
-) -> gpui::Stateful<gpui::Div> {
-    let scaled_px = popover_scaled_px_fn(cx);
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CheckState {
+    Clear,
+    Mixed,
+    Checked,
+}
+
+fn checkbox_mark(state: CheckState, theme: AppTheme, cx: &mut App) -> gpui::Div {
+    let scaled_px = crate::ui_scale::scaler(crate::ui_scale::UiScale::current(cx));
+    let checked = state != CheckState::Clear;
     let border = if checked {
         theme.colors.status.success.foreground
+    } else if theme.is_dark {
+        with_alpha(theme.colors.foreground.secondary, 0.55)
     } else {
-        theme.colors.stroke.default
+        theme.colors.stroke.control
     };
     let background = if checked {
         with_alpha(
@@ -606,10 +613,47 @@ pub(super) fn checkbox_row(
         gpui::rgba(0x00000000)
     };
 
+    div()
+        .size(scaled_px(16.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .border_1()
+        .border_color(border)
+        .rounded(scaled_px(theme.radii.control * 0.5))
+        .bg(background)
+        .when(checked, |this| {
+            this.child(crate::view::icons::svg_icon(
+                if state == CheckState::Mixed {
+                    "icons/minus.svg"
+                } else {
+                    "icons/check.svg"
+                },
+                theme.colors.status.success.foreground,
+                scaled_px(10.0),
+            ))
+        })
+}
+
+pub(super) fn checkbox_row(
+    id: impl Into<ElementId>,
+    debug_selector: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    checked: bool,
+    focus_handle: &FocusHandle,
+    theme: AppTheme,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> gpui::Stateful<gpui::Div> {
+    let scaled_px = popover_scaled_px_fn(cx);
+
     // The label's line box: GPUI's default for 14 px text (φ × 14 px), set
     // explicitly so the box's slot can match it and a one-line row keeps its
     // height.
     let line_height = theme.ui_text(14.0 * 1.618);
+    let debug_selector: SharedString = debug_selector.into();
+    let box_selector = format!("{debug_selector}_box");
+    let label_selector = format!("{debug_selector}_label");
 
     // A long label (the branch name in "Also delete local branch '…'") is
     // wider than the dialog. The box must not shrink to make room, or it
@@ -628,29 +672,21 @@ pub(super) fn checkbox_row(
                 .flex()
                 .items_center()
                 .child(
-                    div()
-                        .debug_selector(move || format!("{debug_selector}_box"))
-                        .size(scaled_px(16.0))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .border_1()
-                        .border_color(border)
-                        .rounded(scaled_px(theme.radii.control * 0.5))
-                        .bg(background)
-                        .when(checked, |this| {
-                            this.child(crate::view::icons::svg_icon(
-                                "icons/check.svg",
-                                theme.colors.status.success.foreground,
-                                scaled_px(10.0),
-                            ))
-                        }),
+                    checkbox_mark(
+                        if checked {
+                            CheckState::Checked
+                        } else {
+                            CheckState::Clear
+                        },
+                        theme,
+                        cx,
+                    )
+                    .debug_selector(move || box_selector),
                 ),
         )
         .child(
             div()
-                .debug_selector(move || format!("{debug_selector}_label"))
+                .debug_selector(move || label_selector)
                 .flex_1()
                 .min_w(px(0.0))
                 .text_size(theme.ui_text(14.0))
@@ -664,7 +700,8 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
         kind,
         PopoverKind::Hosted { menu: true, .. }
             | PopoverKind::Repo {
-                kind: RepoPopoverKind::RepositoryModeMenu,
+                kind: RepoPopoverKind::RepositoryModeMenu
+                    | RepoPopoverKind::GitFlow(GitFlowPopoverKind::NextActionMenu),
                 ..
             }
             | PopoverKind::AppMenu
@@ -673,15 +710,15 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::PushPicker
             | PopoverKind::PreviousCommitMessagesMenu { .. }
             | PopoverKind::RepoTabMenu { .. }
+            | PopoverKind::RepoTabGroupMenu(_)
             | PopoverKind::WebLinkMenu { .. }
             | PopoverKind::LocalFileLinkMenu { .. }
             | PopoverKind::CommitShaLinkMenu { .. }
-            | PopoverKind::DiffActionMenu
+            | PopoverKind::DiffMenu
             | PopoverKind::InteractiveRebaseActionMenu { .. }
             | PopoverKind::InteractiveRebaseAutosquashMenu
             | PopoverKind::MergetoolSettingsMenu
             | PopoverKind::HistoryBranchFilter { .. }
-            | PopoverKind::DiffContentModeSettings
             | PopoverKind::TextFormatMenu { .. }
             | PopoverKind::CommitFileSortMenu { .. }
             | PopoverKind::FileListLayoutMenu { .. }
@@ -689,6 +726,7 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::UiScalePicker
             | PopoverKind::TerminalMenu { .. }
             | PopoverKind::DiffHunkMenu { .. }
+            | PopoverKind::DiffStructuralMenu { .. }
             | PopoverKind::DiffEditorMenu { .. }
             | PopoverKind::ConflictResolverInputRowMenu { .. }
             | PopoverKind::ConflictResolverChunkMenu { .. }
@@ -731,9 +769,8 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
                 ),
                 ..
             }
-            | PopoverKind::CommitFileMenu { .. }
+            | PopoverKind::ChangeFileMenu { .. }
             | PopoverKind::WorktreeFileMenu { .. }
-            | PopoverKind::CommitRangeFileMenu { .. }
             | PopoverKind::FileBrowserFileMenu { .. }
             | PopoverKind::FileBrowserFolderMenu { .. }
             | PopoverKind::ExplorerSettingsMenu { .. }
@@ -741,6 +778,7 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::BranchGroupMenu { .. }
             | PopoverKind::SidebarPinnedOverflow { .. }
             | PopoverKind::SidebarAncestorMenu { .. }
+            | PopoverKind::SidebarSectionMenu { .. }
             | PopoverKind::BrowseHistoryMenu { .. }
             | PopoverKind::NavigationMenu { .. }
     )
@@ -766,21 +804,33 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             | PopoverKind::RebaseOntoConfirm { .. }
             | PopoverKind::RebaseReword { .. }
             | PopoverKind::BranchExistsPrompt { .. }
-            | PopoverKind::ForceDeleteBranchConfirm(_)
             | PopoverKind::DeleteBranchesConfirm { .. }
-            | PopoverKind::ForceRemoveWorktreeConfirm(_)
+            | PopoverKind::UnpushedSubmodulesConfirm(_)
+            | PopoverKind::LinkedPushConfirm(_)
+            | PopoverKind::SubmoduleCheckoutConfirm(_)
+            | PopoverKind::SubmoduleLeaveBehindConfirm(_)
             | PopoverKind::DiscardChangesConfirm { .. }
             | PopoverKind::DiscardFolderChangesConfirm { .. }
             | PopoverKind::AddToGitignorePrompt { .. }
             | PopoverKind::StageConflictMarkersConfirm { .. }
             | PopoverKind::ResetPrompt { .. }
             | PopoverKind::PullReconcilePrompt { .. }
-            | PopoverKind::TerminalShutdownConfirm(_)
-            | PopoverKind::UnsavedFileEditsConfirm(_)
             | PopoverKind::FilesystemConflict(_)
+            | PopoverKind::TrashFilesConfirm { .. }
             | PopoverKind::DeletePermanentlyConfirm(_)
             | PopoverKind::FilesystemUnsavedEditsConfirm(_)
-            | PopoverKind::CloseGuardConfirm(_)
+            | PopoverKind::CloseRepoGroupConfirm(_)
+            | PopoverKind::Repo {
+                kind: RepoPopoverKind::GitFlow(
+                    GitFlowPopoverKind::Start { .. }
+                        | GitFlowPopoverKind::Finish { .. }
+                        | GitFlowPopoverKind::Update { .. }
+                        | GitFlowPopoverKind::Integrate { .. }
+                        | GitFlowPopoverKind::AbortConfirm
+                        | GitFlowPopoverKind::UndoConfirm
+                ),
+                ..
+            }
             | PopoverKind::Repo {
                 kind: RepoPopoverKind::Remote(RemotePopoverKind::RemoveConfirm { .. }),
                 ..
@@ -797,6 +847,19 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
                 kind: RepoPopoverKind::Submodule(SubmodulePopoverKind::RemoveConfirm { .. }),
                 ..
             }
+    ) || popover_is_close_confirmation(kind)
+}
+
+/// The dialogs the close paths raise (window, workspace, app, repository tab,
+/// terminal). They are modal: dimmed scrim, above the toasts, and only
+/// another one replaces one (`PopoverHost::refuses_popover`).
+pub(in crate::view) fn popover_is_close_confirmation(kind: &PopoverKind) -> bool {
+    matches!(
+        kind,
+        PopoverKind::UnsavedFileEditsConfirm(_)
+            | PopoverKind::TerminalShutdownConfirm(_)
+            | PopoverKind::CloseGuardConfirm(_)
+            | PopoverKind::CloseDeletesConfirm
     )
 }
 
@@ -815,15 +878,11 @@ pub(super) fn hotkey_hint(
     debug_selector: &'static str,
     label: impl Into<SharedString>,
 ) -> components::ButtonSlot {
-    let label = label.into();
-    components::ButtonSlot::custom(move |disabled| {
-        div()
-            .debug_selector(move || debug_selector.to_string())
-            .font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
-            .text_size(theme.ui_text(12.0))
-            .text_color(theme.disabled_color_if(disabled, theme.colors.foreground.secondary))
-            .child(label)
-    })
+    components::ButtonSlot::keys(
+        label,
+        theme.colors.foreground.secondary,
+        Some(debug_selector),
+    )
 }
 
 /// Shared Cancel button for confirm dialogs and prompt popovers: consistent
@@ -881,16 +940,40 @@ impl ConfirmDialog {
 
     /// Muted body paragraph.
     pub(super) fn text(mut self, theme: AppTheme, text: impl Into<SharedString>) -> Self {
+        self.sections
+            .push(Self::body(theme).child(text.into()).into_any_element());
+        self
+    }
+
+    /// A body paragraph at least `lines` tall, so a text that changes length
+    /// while the dialog is open does not move what is below it.
+    pub(super) fn text_of_lines(
+        mut self,
+        theme: AppTheme,
+        text: impl Into<SharedString>,
+        lines: usize,
+    ) -> Self {
+        let strut = div()
+            .flex_none()
+            .w_0()
+            .children((0..lines).map(|_| div().child("\u{a0}")));
         self.sections.push(
-            div()
-                .px_2()
-                .py_1()
-                .text_size(theme.ui_text(14.0))
-                .text_color(theme.colors.foreground.secondary)
-                .child(text.into())
+            Self::body(theme)
+                .debug_selector(|| "confirm_dialog_body".into())
+                .flex()
+                .child(strut)
+                .child(div().flex_1().min_w_0().child(text.into()))
                 .into_any_element(),
         );
         self
+    }
+
+    fn body(theme: AppTheme) -> gpui::Div {
+        div()
+            .px_2()
+            .py_1()
+            .text_size(theme.ui_text(14.0))
+            .text_color(theme.colors.foreground.secondary)
     }
 
     /// Smaller muted footnote.
@@ -978,6 +1061,35 @@ impl ConfirmDialog {
     pub(super) fn section(mut self, section: impl IntoElement) -> Self {
         self.sections.push(section.into_any_element());
         self
+    }
+
+    /// Keep the title and actions visible when the panel has a height limit.
+    pub(super) fn scrollable_body(mut self, theme: AppTheme, scroll: ScrollHandle) -> Self {
+        let body = div()
+            .flex()
+            .flex_col()
+            .children(std::mem::take(&mut self.sections));
+        let surface = restrict_scroll_to_vertical_axis(
+            div()
+                .id("confirm_dialog_scroll")
+                .w_full()
+                .min_h(px(0.0))
+                .pr(components::Scrollbar::visible_gutter(
+                    &scroll,
+                    components::ScrollbarAxis::Vertical,
+                ))
+                .overflow_y_scroll()
+                .track_scroll(&scroll),
+        );
+        let scrollbar = components::Scrollbar::new("confirm_dialog_scrollbar", scroll);
+        self.section(
+            div()
+                .relative()
+                .flex()
+                .min_h(px(0.0))
+                .child(surface.child(body))
+                .child(scrollbar.render(theme)),
+        )
     }
 
     pub(super) fn render(
@@ -1068,7 +1180,7 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::PushPicker
         | PopoverKind::CreateBranchFromRefPrompt { .. }
         | PopoverKind::RenameBranchPrompt { .. }
-        | PopoverKind::StashPrompt
+        | PopoverKind::StashPrompt(_)
         | PopoverKind::StashDropConfirm { .. }
         | PopoverKind::CloneRepo
         | PopoverKind::ResetPrompt { .. }
@@ -1114,21 +1226,24 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::MergeAbortConfirm { .. }
         | PopoverKind::BranchExistsPrompt { .. }
         | PopoverKind::FilesystemConflict(_)
+        | PopoverKind::TrashFilesConfirm { .. }
         | PopoverKind::DeletePermanentlyConfirm(_)
         | PopoverKind::FilesystemUnsavedEditsConfirm(_)
-        | PopoverKind::ForceDeleteBranchConfirm(_)
-        | PopoverKind::ForceRemoveWorktreeConfirm(_)
+        | PopoverKind::UnpushedSubmodulesConfirm(_)
+        | PopoverKind::LinkedPushConfirm(_)
+        | PopoverKind::SubmoduleCheckoutConfirm(_)
+        | PopoverKind::SubmoduleLeaveBehindConfirm(_)
         | PopoverKind::PullReconcilePrompt { .. }
         | PopoverKind::RebaseOntoConfirm { .. }
         | PopoverKind::RebaseReword { .. }
         | PopoverKind::PreviousCommitMessagesMenu { .. }
         | PopoverKind::RepoTabMenu { .. }
-        | PopoverKind::DiffActionMenu
+        | PopoverKind::RepoTabGroupMenu(_)
+        | PopoverKind::DiffMenu
         | PopoverKind::ExplorerSettingsMenu { .. }
         | PopoverKind::MergetoolSettingsMenu
         | PopoverKind::HistoryBranchFilter { .. }
         | PopoverKind::HistoryAuthorFilter { .. }
-        | PopoverKind::DiffContentModeSettings
         | PopoverKind::CommitFileSortMenu { .. }
         | PopoverKind::FileListLayoutMenu { .. }
         | PopoverKind::ChangeTrackingSettings
@@ -1139,58 +1254,90 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
     }
 }
 
+fn repo_popover_width(kind: &RepoPopoverKind) -> PopoverWidthSpec {
+    match kind {
+        RepoPopoverKind::RepositoryModeMenu
+        | RepoPopoverKind::GitFlow(GitFlowPopoverKind::NextActionMenu)
+        | RepoPopoverKind::Remote(RemotePopoverKind::Menu { .. })
+        | RepoPopoverKind::Worktree(
+            WorktreePopoverKind::SectionMenu
+            | WorktreePopoverKind::Menu { .. }
+            | WorktreePopoverKind::CommitMenu { .. },
+        )
+        | RepoPopoverKind::Submodule(
+            SubmodulePopoverKind::SectionMenu | SubmodulePopoverKind::Menu { .. },
+        )
+        | RepoPopoverKind::Annex(
+            AnnexPopoverKind::SectionMenu | AnnexPopoverKind::RepositoryMenu { .. },
+        ) => DEFAULT_CONTEXT_MENU_WIDTH,
+        RepoPopoverKind::DisableBareModeConfirm
+        | RepoPopoverKind::GitFlow(
+            GitFlowPopoverKind::Start { .. }
+            | GitFlowPopoverKind::Update { .. }
+            | GitFlowPopoverKind::Integrate { .. },
+        ) => DIALOG_540_WIDTH,
+        RepoPopoverKind::Remote(RemotePopoverKind::OpenInBrowserMenu) => REMOTE_WEB_PICKER_WIDTH,
+        RepoPopoverKind::Remote(
+            RemotePopoverKind::RemoveConfirm { .. } | RemotePopoverKind::DeleteBranchConfirm { .. },
+        )
+        | RepoPopoverKind::GitFlow(
+            GitFlowPopoverKind::AbortConfirm | GitFlowPopoverKind::UndoConfirm,
+        )
+        | RepoPopoverKind::Worktree(WorktreePopoverKind::RemoveConfirm { .. })
+        | RepoPopoverKind::Submodule(
+            SubmodulePopoverKind::RemoveConfirm { .. }
+            | SubmodulePopoverKind::ChangePointerPrompt { .. },
+        ) => DIALOG_420_WIDTH,
+        RepoPopoverKind::Remote(
+            RemotePopoverKind::AddPrompt | RemotePopoverKind::EditUrlPrompt { .. },
+        )
+        | RepoPopoverKind::GitFlow(GitFlowPopoverKind::Finish { .. })
+        | RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt)
+        | RepoPopoverKind::Submodule(SubmodulePopoverKind::AddPrompt) => DIALOG_640_WIDTH,
+        RepoPopoverKind::Submodule(SubmodulePopoverKind::TrustConfirm)
+        | RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(_)) => DIALOG_460_WIDTH,
+        RepoPopoverKind::Worktree(
+            WorktreePopoverKind::OpenPicker
+            | WorktreePopoverKind::RemovePicker
+            | WorktreePopoverKind::BadgePicker,
+        )
+        | RepoPopoverKind::Submodule(
+            SubmodulePopoverKind::OpenPicker | SubmodulePopoverKind::RemovePicker,
+        ) => LARGE_PICKER_WIDTH,
+    }
+}
+
 pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<PopoverWidthSpec> {
     match kind {
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::RepositoryModeMenu,
-            ..
-        } => Some(DEFAULT_CONTEXT_MENU_WIDTH),
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::DisableBareModeConfirm,
-            ..
-        } => Some(DIALOG_540_WIDTH),
+        PopoverKind::Repo { kind, .. } => Some(repo_popover_width(kind)),
         PopoverKind::RepoPicker { .. }
         | PopoverKind::BranchPicker {
-            purpose: BranchPickerPurpose::Delete | BranchPickerPurpose::RebaseOnto,
+            purpose:
+                BranchPickerPurpose::Delete
+                | BranchPickerPurpose::RebaseOnto
+                | BranchPickerPurpose::FastForward
+                | BranchPickerPurpose::Push,
         } => Some(PICKER_WIDTH),
         PopoverKind::BranchPicker {
             purpose: BranchPickerPurpose::Checkout,
         }
-        | PopoverKind::UpstreamPicker { .. } => Some(LARGE_PICKER_WIDTH),
-        PopoverKind::StashPrompt
-        | PopoverKind::CommitPrompt { .. }
+        | PopoverKind::RemoteBranchPicker(_) => Some(LARGE_PICKER_WIDTH),
+        PopoverKind::CommitPrompt { .. }
         | PopoverKind::StashPickerPrompt { .. }
         | PopoverKind::FileHistoryFilePicker { .. }
         | PopoverKind::CloneRepo
         | PopoverKind::CreateTagPrompt { .. }
         | PopoverKind::SquashPrompt { .. } => Some(DIALOG_420_WIDTH),
-        PopoverKind::HookActivity { .. } | PopoverKind::ErrorDetails { .. } => {
-            Some(DIALOG_900_WIDTH)
-        }
+        PopoverKind::HookActivity { .. }
+        | PopoverKind::ErrorDetails { .. }
+        | PopoverKind::StashPrompt(_) => Some(DIALOG_900_WIDTH),
         PopoverKind::KeyboardShortcuts => Some(keyboard_shortcuts::WIDTH),
         PopoverKind::CreateBranchFromRefPrompt { .. }
         | PopoverKind::RenameBranchPrompt { .. }
         | PopoverKind::StashBranchPrompt { .. }
         | PopoverKind::CheckoutRemoteBranchPrompt { .. } => Some(DIALOG_540_WIDTH),
         PopoverKind::StashDropConfirm { .. }
-        | PopoverKind::Repo {
-            kind:
-                RepoPopoverKind::Remote(
-                    RemotePopoverKind::RemoveConfirm { .. }
-                    | RemotePopoverKind::DeleteBranchConfirm { .. },
-                ),
-            ..
-        }
-        | PopoverKind::Repo {
-            kind: RepoPopoverKind::Worktree(WorktreePopoverKind::RemoveConfirm { .. }),
-            ..
-        }
-        | PopoverKind::Repo {
-            kind: RepoPopoverKind::Submodule(SubmodulePopoverKind::RemoveConfirm { .. }),
-            ..
-        }
         | PopoverKind::ForcePushConfirm { .. }
-        | PopoverKind::ForceDeleteBranchConfirm(_)
         | PopoverKind::DeleteBranchesConfirm { .. }
         | PopoverKind::DiscardChangesConfirm { .. }
         | PopoverKind::DiscardFolderChangesConfirm { .. }
@@ -1207,64 +1354,27 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
             Some(DIALOG_540_WIDTH)
         }
         PopoverKind::MergeAbortConfirm { .. } => Some(DIALOG_360_WIDTH),
-        PopoverKind::ForceRemoveWorktreeConfirm(_) => Some(DIALOG_460_WIDTH),
-        PopoverKind::PullReconcilePrompt { .. } | PopoverKind::AddToGitignorePrompt { .. } => {
-            Some(DIALOG_440_WIDTH)
+        PopoverKind::SubmoduleCheckoutConfirm(_) | PopoverKind::SubmoduleLeaveBehindConfirm(_) => {
+            Some(DIALOG_540_WIDTH)
         }
-        PopoverKind::Repo {
-            kind:
-                RepoPopoverKind::Remote(
-                    RemotePopoverKind::AddPrompt | RemotePopoverKind::EditUrlPrompt { .. },
-                ),
-            ..
-        }
-        | PopoverKind::Repo {
-            kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
-            ..
-        }
-        | PopoverKind::Repo {
-            kind: RepoPopoverKind::Submodule(SubmodulePopoverKind::AddPrompt),
-            ..
-        } => Some(DIALOG_640_WIDTH),
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::Submodule(SubmodulePopoverKind::TrustConfirm),
-            ..
-        } => Some(DIALOG_460_WIDTH),
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::Submodule(SubmodulePopoverKind::ChangePointerPrompt { .. }),
-            ..
-        } => Some(DIALOG_420_WIDTH),
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(_)),
-            ..
-        } => Some(DIALOG_460_WIDTH),
-        PopoverKind::Repo {
-            kind:
-                RepoPopoverKind::Worktree(
-                    WorktreePopoverKind::OpenPicker
-                    | WorktreePopoverKind::RemovePicker
-                    | WorktreePopoverKind::BadgePicker,
-                ),
-            ..
-        }
-        | PopoverKind::Repo {
-            kind:
-                RepoPopoverKind::Submodule(
-                    SubmodulePopoverKind::OpenPicker | SubmodulePopoverKind::RemovePicker,
-                ),
-            ..
-        } => Some(LARGE_PICKER_WIDTH),
+        PopoverKind::PullReconcilePrompt { .. }
+        | PopoverKind::AddToGitignorePrompt { .. }
+        | PopoverKind::UnpushedSubmodulesConfirm(_)
+        | PopoverKind::LinkedPushConfirm(_) => Some(DIALOG_440_WIDTH),
         PopoverKind::AppMenu => Some(APP_MENU_WIDTH),
         PopoverKind::AddRepoMenu => Some(DEFAULT_CONTEXT_MENU_WIDTH),
         PopoverKind::TerminalShutdownConfirm(_)
         | PopoverKind::UnsavedFileEditsConfirm(_)
         | PopoverKind::CloseGuardConfirm(_)
+        | PopoverKind::CloseDeletesConfirm
+        | PopoverKind::CloseRepoGroupConfirm(_)
+        | PopoverKind::TrashFilesConfirm { .. }
         | PopoverKind::DeletePermanentlyConfirm(_)
         | PopoverKind::FilesystemUnsavedEditsConfirm(_) => Some(DIALOG_440_WIDTH),
         PopoverKind::TerminalMenu { .. } => Some(DEFAULT_CONTEXT_MENU_WIDTH),
         PopoverKind::WebLinkMenu { .. }
         | PopoverKind::LocalFileLinkMenu { .. }
-        | PopoverKind::DiffActionMenu
+        | PopoverKind::DiffMenu
         | PopoverKind::ExplorerSettingsMenu { .. } => Some(DIFF_ACTION_MENU_WIDTH),
         // Both menus need room for the longer commit actions.
         PopoverKind::CommitShaLinkMenu { .. } | PopoverKind::CommitMenu { .. } => {
@@ -1285,61 +1395,32 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::BranchMenu { .. }
         | PopoverKind::BranchSectionMenu { .. }
         | PopoverKind::SubmoduleInnerDiffMenu { .. }
-        | PopoverKind::Repo {
-            kind: RepoPopoverKind::Remote(RemotePopoverKind::Menu { .. }),
-            ..
-        }
-        | PopoverKind::Repo {
-            kind:
-                RepoPopoverKind::Worktree(
-                    WorktreePopoverKind::SectionMenu
-                    | WorktreePopoverKind::Menu { .. }
-                    | WorktreePopoverKind::CommitMenu { .. },
-                ),
-            ..
-        }
-        | PopoverKind::Repo {
-            kind:
-                RepoPopoverKind::Submodule(
-                    SubmodulePopoverKind::SectionMenu | SubmodulePopoverKind::Menu { .. },
-                ),
-            ..
-        }
-        | PopoverKind::Repo {
-            kind:
-                RepoPopoverKind::Annex(
-                    AnnexPopoverKind::SectionMenu | AnnexPopoverKind::RepositoryMenu { .. },
-                ),
-            ..
-        }
-        | PopoverKind::CommitFileMenu { .. }
+        | PopoverKind::ChangeFileMenu { .. }
         | PopoverKind::WorktreeFileMenu { .. }
-        | PopoverKind::CommitRangeFileMenu { .. }
         | PopoverKind::FileBrowserFileMenu { .. }
         | PopoverKind::FileBrowserFolderMenu { .. }
         | PopoverKind::BranchGroupMenu { .. }
         | PopoverKind::SidebarPinnedOverflow { .. }
         | PopoverKind::SidebarAncestorMenu { .. }
+        | PopoverKind::SidebarSectionMenu { .. }
         | PopoverKind::ReflogEntryMenu { .. }
         | PopoverKind::FileHistoryCommitMenu { .. }
         | PopoverKind::FileListFolderMenu { .. }
         | PopoverKind::BrowseHistoryMenu { .. }
         | PopoverKind::NavigationMenu { .. } => Some(DEFAULT_CONTEXT_MENU_WIDTH),
         PopoverKind::RepoTabMenu { .. } => Some(REPO_TAB_MENU_WIDTH),
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::Remote(RemotePopoverKind::OpenInBrowserMenu),
-            ..
-        } => Some(REMOTE_WEB_PICKER_WIDTH),
+        PopoverKind::RepoTabGroupMenu(_) => Some(NARROW_CONTEXT_MENU_WIDTH),
         PopoverKind::CommitFileSortMenu { .. } => Some(SORT_CONTEXT_MENU_WIDTH),
         PopoverKind::FileListLayoutMenu { .. } => Some(NARROW_CONTEXT_MENU_WIDTH),
         PopoverKind::HistoryBranchFilter { .. }
-        | PopoverKind::DiffContentModeSettings
         | PopoverKind::UiScalePicker
         | PopoverKind::DiffHunkMenu { .. } => Some(NARROW_CONTEXT_MENU_WIDTH),
         PopoverKind::TextFormatMenu { .. } => Some(TEXT_FORMAT_MENU_WIDTH),
         PopoverKind::HistoryAuthorFilter { .. } => Some(HISTORY_AUTHOR_FILTER_WIDTH),
         PopoverKind::ChangeTrackingSettings => Some(CHANGE_TRACKING_MENU_WIDTH),
-        PopoverKind::DiffEditorMenu { .. } => Some(DIFF_EDITOR_MENU_WIDTH),
+        PopoverKind::DiffStructuralMenu { .. } | PopoverKind::DiffEditorMenu { .. } => {
+            Some(DIFF_EDITOR_MENU_WIDTH)
+        }
         PopoverKind::ConflictResolverInputRowMenu { .. } => Some(CONFLICT_INPUT_MENU_WIDTH),
         PopoverKind::ConflictResolverChunkMenu { .. } => Some(CONFLICT_CHUNK_MENU_WIDTH),
         PopoverKind::ConflictResolverOutputMenu { .. } => Some(CONFLICT_OUTPUT_MENU_WIDTH),

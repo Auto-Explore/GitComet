@@ -126,7 +126,16 @@ pub(super) fn load_submodule_approved(
     actions_emit_effects::load_submodule(repo_id, path, approved_sources, state.remote_url_policy)
 }
 
-pub(super) fn confirm_prompt(state: &mut AppState) -> Vec<Effect> {
+pub(super) fn answer(state: &mut AppState, confirmed: bool) -> Vec<Effect> {
+    if confirmed {
+        confirm_prompt(state)
+    } else {
+        state.submodule_trust_prompt = None;
+        Vec::new()
+    }
+}
+
+fn confirm_prompt(state: &mut AppState) -> Vec<Effect> {
     let Some(prompt) = state.submodule_trust_prompt.take() else {
         return Vec::new();
     };
@@ -171,12 +180,33 @@ pub(super) fn confirm_prompt(state: &mut AppState) -> Vec<Effect> {
     }
 }
 
-pub(super) fn cancel_prompt(state: &mut AppState) -> Vec<Effect> {
-    state.submodule_trust_prompt = None;
-    Vec::new()
+pub(super) fn trust_checked(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    operation: SubmoduleTrustPromptOperation,
+    result: Result<SubmoduleTrustDecision, Error>,
+) -> Vec<Effect> {
+    match operation {
+        SubmoduleTrustPromptOperation::Add {
+            url,
+            path,
+            branch,
+            name,
+            force,
+        } => add_trust_checked(
+            inputs, state, repo_id, url, path, branch, name, force, result,
+        ),
+        SubmoduleTrustPromptOperation::Update => {
+            update_trust_checked(inputs, state, repo_id, result)
+        }
+        SubmoduleTrustPromptOperation::Load { path } => {
+            load_trust_checked(inputs, state, repo_id, path, result)
+        }
+    }
 }
 
-pub(super) fn add_trust_checked(
+fn add_trust_checked(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
@@ -229,7 +259,7 @@ pub(super) fn add_trust_checked(
     }
 }
 
-pub(super) fn update_trust_checked(
+fn update_trust_checked(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
@@ -261,7 +291,7 @@ pub(super) fn update_trust_checked(
     }
 }
 
-pub(super) fn load_trust_checked(
+fn load_trust_checked(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,

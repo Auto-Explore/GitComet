@@ -5,12 +5,14 @@ pub(crate) mod files;
 mod reftable;
 mod revision;
 mod state;
+#[cfg(test)]
+mod tests;
 mod write;
 pub(crate) use config::reload_conditional_includes;
 pub(crate) use revision::{local_branch_rev_arg, resolve, resolve_required};
 pub(crate) use state::{
     RootRef, diff_tree_to_tree, head_tree_id_or_empty, index_or_load_from_head_or_empty,
-    operation_state, root_ref, submodule_state, submodules,
+    operation_state, root_ref, single_merge_head, submodule_state, submodules,
 };
 pub(crate) use write::{create, delete, delete_batch, delete_named};
 
@@ -18,7 +20,7 @@ use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CancellationToken, Result};
 use gix::bstr::ByteSlice as _;
 use itertools::Itertools as _;
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,7 +120,7 @@ pub(crate) struct RefsView<'r> {
     common: Option<Arc<reftable::Stack>>,
     private: Option<Arc<reftable::Stack>>,
     other_worktrees: RefCell<std::collections::BTreeMap<std::path::PathBuf, Arc<reftable::Stack>>>,
-    files: OnceCell<gix::reference::iter::Platform<'r>>,
+    packed: files::PackedRefs,
     cancellation: CancellationToken,
 }
 
@@ -157,7 +159,7 @@ pub(crate) fn view_cancellable<'r>(
         common,
         private,
         other_worktrees: RefCell::default(),
-        files: OnceCell::new(),
+        packed: files::PackedRefs::default(),
         cancellation: cancellation.clone(),
     })
 }
@@ -295,7 +297,7 @@ impl<'r> RefsView<'r> {
     }
 
     fn resolve_exact(&self, name: &[u8]) -> Result<Option<(gix::ObjectId, Option<gix::ObjectId>)>> {
-        let mut seen = smallvec::SmallVec::<[gix::refs::FullName; 5]>::new();
+        let mut seen = smallvec::SmallVec::<gix::refs::FullName, 5>::new();
         for _ in 0..5 {
             let current = seen.last().map_or(name, |target| target.as_bstr().as_ref());
             match self.find_exact(current)? {
@@ -434,32 +436,13 @@ impl<'r> RefsView<'r> {
         }
     }
 
-    fn files(&self) -> Result<&gix::reference::iter::Platform<'r>> {
-        if self.files.get().is_none() {
-            let _ = self.files.set(self.repo.references().map_err(failure)?);
-        }
-        self.files
-            .get()
-            .ok_or_else(|| failure("reference iterator unavailable"))
-    }
     fn iter<'v>(&'v self, prefix: &'v [u8]) -> Result<RefIter<'v, 'r>> {
         if self.common.is_none() {
-            let iter = if prefix == b"refs/" {
-                self.files()?.all()
-            } else {
-                self.files()?.prefixed(prefix.as_bstr())
-            }
-            .map_err(failure)?;
-            // One snapshot per walk, as gix's own peeling iterator keeps.
-            let packed = self.repo.refs.cached_packed_buffer().map_err(failure)?;
+            let (iter, packed) = files::list(self.repo, prefix, &self.packed, &self.cancellation)?;
             return Ok(RefIter::Files {
-                iter: Box::new(iter),
-                records_peeled: files::packed_refs_record_peeled(
-                    self.repo,
-                    packed.as_ref(),
-                    prefix,
-                ),
-                packed,
+                iter,
+                records_peeled: files::packed_refs_record_peeled(self.repo, packed, prefix),
+                packed: packed.cloned(),
                 peel: false,
             });
         }
@@ -520,7 +503,7 @@ type ReftableRecords<'v> = Box<dyn Iterator<Item = (&'v Vec<u8>, &'v reftable::R
 
 pub(crate) enum RefIter<'v, 'r> {
     Files {
-        iter: Box<gix::reference::iter::Iter<'v, 'r>>,
+        iter: files::Refs<'v, 'r>,
         packed: Option<gix::refs::file::packed::SharedBufferSnapshot>,
         /// The packed-refs file records the peeled object of each annotated
         /// tag among these refs, so an entry without one is none.
@@ -631,6 +614,48 @@ pub(crate) fn head_oid(repo: &gix::Repository) -> Result<Option<gix::ObjectId>> 
 pub(crate) fn head_name(repo: &gix::Repository) -> Result<Option<gix::refs::FullName>> {
     view(repo)?.head_name()
 }
+
+pub(crate) fn resolve_replacement(
+    repo: &gix::Repository,
+    mut id: gix::ObjectId,
+    cancellation: &CancellationToken,
+) -> Result<gix::ObjectId> {
+    const GIT_MAX_REPLACE_DEPTH: usize = 5;
+    let config = repo.config_snapshot();
+    if config.boolean("core.useReplaceRefs") == Some(false) {
+        return Ok(id);
+    }
+    let refs = view_cancellable(repo, cancellation)?;
+    // Git only honors GIT_REPLACE_REF_BASE, which gix maps to this key.
+    let mut name = config
+        .plumbing()
+        .string_filter("gitoxide.objects.replaceRefBase", |meta| {
+            meta.source == gix::config::Source::EnvOverride
+        })
+        .map(|base| base.to_vec())
+        .unwrap_or_else(|| b"refs/replace/".to_vec());
+    let prefix_len = name.len();
+    for _ in 0..GIT_MAX_REPLACE_DEPTH {
+        name.truncate(prefix_len);
+        id.write_hex_to(&mut name).map_err(Error::from)?;
+        let Some((replacement, _)) = refs.resolve_exact(&name)? else {
+            return Ok(id);
+        };
+        id = replacement;
+    }
+    Err(failure("replacement chain exceeds Git's limit"))
+}
+
+pub(crate) fn find_exact<'r>(
+    repo: &'r gix::Repository,
+    name: impl AsRef<[u8]>,
+) -> Result<Option<Reference<'r>>> {
+    let name = name.as_ref();
+    Ok(view(repo)?
+        .attached_exact(name)?
+        .filter(|r| r.name().as_bstr() == name))
+}
+
 pub(crate) fn find<'r>(
     repo: &'r gix::Repository,
     name: impl AsRef<[u8]>,

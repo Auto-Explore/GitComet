@@ -3,7 +3,8 @@
 //! It registers most kinds of contribution, through the public API only:
 //! repository views (one of them hosting diff panes and a file list, see
 //! [`crate::changes`]), a bottom panel, a canvas overlay, a details tab, a
-//! sidebar section and sidebar rows, a history annotator, a status item, the
+//! sidebar section and sidebar rows, a repository tab status, a history
+//! annotator, a status item, the
 //! edition strip and title-bar brand, a settings page, commands with a key
 //! binding and menu entries, a branch and commit menu entry, an asset, a window gate, a repository-entry
 //! gate, a close guard, and a hosted dialog. Review counts are per window and saved in that
@@ -19,17 +20,17 @@ use gitcomet_extension_api::{
     DetailsTabDescriptor, DialogHandle, EntryOrigin, Extension, ExtensionId, GateDecision,
     HistoryAnnotator, HistoryRowAnnotation, HostedAction, HostedMenuItem, MenuLocation,
     NotificationKind, RefMenuContext, RefMenuItemDescriptor, RefMenuTarget, Registrar,
-    RepositoryEntryRequest, RepositoryHandle, RepositoryViewContext, RepositoryViewDescriptor,
-    RowGlyph, RowMark, SettingsPageContext, SettingsPageDescriptor, ShellEvent, SidebarDecorator,
-    SidebarGroup, SidebarLine, SidebarOverrides, SidebarPlacement, SidebarProvider, SidebarRow,
-    SidebarRowOverride, SidebarRowPatch, SidebarSectionRows, SidebarSpan, SidebarTone, SlotSignal,
+    RepositoryEntryRequest, RepositoryHandle, RepositoryTabDecorator, RepositoryTabStatus,
+    RepositoryViewContext, RepositoryViewDescriptor, RowGlyph, RowMark, SettingsPageContext,
+    SettingsPageDescriptor, ShellEvent, SidebarDecorator, SidebarGroup, SidebarLine,
+    SidebarOverrides, SidebarPlacement, SidebarProvider, SidebarRow, SidebarRowOverride,
+    SidebarRowPatch, SidebarSectionRows, SidebarSpan, SidebarTone, Slot, SlotSignal,
     StatusItemDescriptor, WindowExtension, WindowGateDescriptor, WindowHost,
 };
 use gitcomet_ui_kit::components::{Button, ButtonStyle};
 use gitcomet_ui_kit::gpui::prelude::*;
-use gitcomet_ui_kit::gpui::{
-    AnyView, App, Context, Entity, Global, Window, WindowId, div, rgb_to_hsla, svg,
-};
+use gitcomet_ui_kit::gpui::{AnyView, App, Context, Entity, Window, WindowId, div, rgb_to_hsla};
+use gitcomet_ui_kit::icons::svg_icon;
 use gitcomet_ui_kit::theme::AppTheme;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -67,17 +68,17 @@ pub const GATE_ENV: &str = "COMET_EXAMPLE_GATE";
 
 /// The gate's revision. One per process is enough: the flag itself is per App.
 static GATE_SIGNAL: LazyLock<SlotSignal> = LazyLock::new(SlotSignal::default);
-/// Bumped by every review, so the sidebar's rows and marks follow it.
+/// Bumped whenever the reviews change, so the sidebar's rows and marks and
+/// the tabs' statuses follow them.
 static REVIEW_SIGNAL: LazyLock<SlotSignal> = LazyLock::new(SlotSignal::default);
 
 struct Gate(bool);
-
-impl Global for Gate {}
+gitcomet_ui_kit::global_state!(Gate);
 
 /// Whether windows show the gate: [`GATE_ENV`] until [`set_gated`] says
 /// otherwise (tests cannot set environment variables).
 pub fn is_gated(cx: &App) -> bool {
-    cx.try_global::<Gate>().map_or_else(
+    cx.try_read_global::<Gate>().map_or_else(
         || std::env::var_os(GATE_ENV).is_some_and(|value| value == "1"),
         |gate| gate.0,
     )
@@ -85,7 +86,7 @@ pub fn is_gated(cx: &App) -> bool {
 
 /// Raises or lifts the gate in every window.
 pub fn set_gated(gated: bool, cx: &mut App) {
-    cx.set_global(Gate(gated));
+    gitcomet_ui_kit::globals::set(cx, Gate(gated));
     GATE_SIGNAL.bump();
     cx.refresh_windows();
 }
@@ -143,18 +144,24 @@ impl Reviews {
     }
 }
 
-struct ReviewsGlobal(Entity<Reviews>);
-
-impl Global for ReviewsGlobal {}
+/// Holds the shared model for the App. The holder is never written again,
+/// so views watch the model itself.
+struct Shared(Entity<Reviews>);
+gitcomet_ui_kit::global_state!(Shared);
 
 /// The shared model, created on first use.
 pub fn reviews(cx: &mut App) -> Entity<Reviews> {
-    if let Some(global) = cx.try_global::<ReviewsGlobal>() {
-        return global.0.clone();
+    if let Some(shared) = cx.try_read_global::<Shared>() {
+        return shared.0.clone();
     }
-    let entity = cx.new(|_| Reviews::default());
-    cx.set_global(ReviewsGlobal(entity.clone()));
-    entity
+    let model = cx.new(|_| Reviews::default());
+    gitcomet_ui_kit::globals::set(cx, Shared(model.clone()));
+    model
+}
+
+/// The shared model's state, once anything has used it.
+fn recorded(cx: &App) -> Option<&Reviews> {
+    Some(cx.try_read_global::<Shared>()?.0.read(cx))
 }
 
 fn saved_counts(window: &WindowHost, cx: &App) -> BTreeMap<PathBuf, u64> {
@@ -177,7 +184,6 @@ pub fn mark_reviewed(window: &WindowHost, workdir: &Path, cx: &mut App) {
         cx.notify();
         counts.clone()
     });
-    REVIEW_SIGNAL.bump();
     let value = serde_json::json!({ "reviews": counts });
     let _ = window.set_workspace_state(&extension_id(), value, cx);
     let name = workdir
@@ -201,7 +207,6 @@ fn mark_ref_reviewed(context: RefMenuContext, _window: &mut Window, cx: &mut App
             .latest = Some(context.target.clone());
         cx.notify();
     });
-    REVIEW_SIGNAL.bump();
     let _ = context
         .window
         .places_changed(&context.repository, &places::view_id(), cx);
@@ -321,7 +326,7 @@ pub struct ReviewLog {
 }
 
 impl ReviewLog {
-    fn new(context: RepositoryViewContext, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(context: RepositoryViewContext, cx: &mut Context<Self>) -> Self {
         let reviews = reviews(cx);
         let observe = cx.observe(&reviews, |_, _, cx| cx.notify());
         Self {
@@ -528,7 +533,7 @@ impl Render for ReviewSettings {
                 ),
             )
             .child(
-                Button::new("example_review_reset", "Reset review counts…").on_click(
+                Button::new("example_review_reset", "Reset review counts").on_click(
                     theme,
                     cx,
                     |this, _, _, cx| confirm_reset(&this.context.host, this.context.theme, cx),
@@ -621,10 +626,9 @@ fn gate(request: &RepositoryEntryRequest, _cx: &App) -> GateDecision {
 }
 
 fn close_guard(request: &CloseRequest, cx: &App) -> CloseDecision {
-    let Some(global) = cx.try_global::<ReviewsGlobal>() else {
+    let Some(reviews) = recorded(cx) else {
         return CloseDecision::Allow;
     };
-    let reviews = global.0.read(cx);
     if request.scope != CloseScope::Repository || !reviews.confirm_close_unreviewed {
         return CloseDecision::Allow;
     }
@@ -708,12 +712,11 @@ impl Render for TitleBrand {
             .gap_1()
             .text_size(theme.ui_text(12.0))
             .text_color(theme.colors.foreground.secondary)
-            .child(
-                svg()
-                    .path(ICON_PATH)
-                    .size(theme.ui_text(12.0))
-                    .text_color(theme.colors.accent.solid),
-            )
+            .child(svg_icon(
+                ICON_PATH,
+                theme.colors.accent.solid,
+                theme.ui_text(12.0),
+            ))
             .child("Example")
     }
 }
@@ -737,10 +740,8 @@ fn review_mark(commit: &Commit, color: gitcomet_ui_kit::gpui::Hsla) -> Option<Ro
 
 /// How often this window marked this repository reviewed.
 fn review_count(context: &RepositoryViewContext, cx: &App) -> u64 {
-    cx.try_global::<ReviewsGlobal>().map_or(0, |global| {
-        global
-            .0
-            .read(cx)
+    recorded(cx).map_or(0, |reviews| {
+        reviews
             .counts
             .get(&context.window.id())
             .and_then(|counts| counts.get(context.repository.workdir()))
@@ -768,21 +769,23 @@ fn sidebar_rows(context: &RepositoryViewContext, cx: &App) -> Vec<SidebarSection
     };
     let copy_path = {
         let path = workdir.to_string_lossy().into_owned();
+        let window_id = window.id();
         move || {
             let path = path.clone();
             HostedAction::new("Copy path", move |cx| {
-                cx.write_to_clipboard(gitcomet_ui_kit::gpui::ClipboardItem::new_string(
+                gitcomet_ui_kit::clipboard::copy_text(
+                    window_id,
                     path.clone(),
-                ))
+                    gitcomet_ui_kit::clipboard::CopySource::Extension,
+                    "Repository path",
+                    cx,
+                )
             })
         }
     };
-    let reviewed_branches: Vec<SidebarRow> = cx
-        .try_global::<ReviewsGlobal>()
-        .map(|global| {
-            global
-                .0
-                .read(cx)
+    let reviewed_branches: Vec<SidebarRow> = recorded(cx)
+        .map(|reviews| {
+            reviews
                 .reviewed_refs
                 .iter()
                 .filter(|(path, _)| *path == workdir)
@@ -867,6 +870,14 @@ fn worktree_menu(
     ]
 }
 
+/// A repository marked reviewed in this window flies the flag on its tab.
+fn tab_status(context: &RepositoryViewContext, cx: &App) -> Option<RepositoryTabStatus> {
+    (review_count(context, cx) > 0).then(|| {
+        RepositoryTabStatus::new(FLAG_ICON_PATH, SidebarTone::Success)
+            .with_tooltip("Marked reviewed in this window")
+    })
+}
+
 /// Marks what has been reviewed on the built-in rows: the repository's own
 /// worktree, and each branch reviewed from its menu.
 fn sidebar_marks(context: &RepositoryViewContext, cx: &App) -> SidebarOverrides {
@@ -883,10 +894,10 @@ fn sidebar_marks(context: &RepositoryViewContext, cx: &App) -> SidebarOverrides 
             ),
         );
     }
-    let Some(global) = cx.try_global::<ReviewsGlobal>() else {
+    let Some(reviews) = recorded(cx) else {
         return overrides;
     };
-    for (path, target) in &global.0.read(cx).reviewed_refs {
+    for (path, target) in &reviews.reviewed_refs {
         let key = match target {
             RefMenuTarget::LocalBranch { name } if path == workdir => {
                 BranchRowKey::Local(name.clone())
@@ -927,6 +938,7 @@ fn show_summary(context: CommandContext, _window: &mut Window, cx: &mut App) {
 /// One main window's share of the model: its counts leave with the window.
 struct ReviewWindow {
     reviews: Entity<Reviews>,
+    _follow: gitcomet_ui_kit::gpui::Subscription,
 }
 
 impl WindowExtension for ReviewWindow {
@@ -1081,6 +1093,10 @@ impl Extension for ReviewExtension {
                 "review-marks",
                 SidebarDecorator::new(REVIEW_SIGNAL.clone(), sidebar_marks)
                     .with_row_menu(worktree_menu),
+            )
+            .repository_tab_decorator(
+                "reviewed",
+                RepositoryTabDecorator::new(REVIEW_SIGNAL.clone(), tab_status),
             );
     }
 
@@ -1097,6 +1113,14 @@ impl Extension for ReviewExtension {
         let counts = saved_counts(&host, cx);
         let window_id = host.id();
         let model = reviews(cx);
+        // The sidebar and the tabs follow the reviews themselves, whoever
+        // changes them: a mark in this window, or a reset from any. Following
+        // starts before the saved counts come back, so those are followed too.
+        let follow = cx.observe(&model, move |_, cx| {
+            REVIEW_SIGNAL.bump();
+            host.invalidate(Slot::Sidebar, cx);
+            host.invalidate(Slot::RepositoryTabs, cx);
+        });
         model.update(cx, |reviews, cx| {
             reviews.counts.insert(window_id, counts);
             cx.notify();
@@ -1108,7 +1132,10 @@ impl Extension for ReviewExtension {
         {
             model.update(cx, |reviews, _| reviews.confirm_close_unreviewed = enabled);
         }
-        Some(Box::new(ReviewWindow { reviews: model }))
+        Some(Box::new(ReviewWindow {
+            reviews: model,
+            _follow: follow,
+        }))
     }
 }
 
@@ -1142,6 +1169,7 @@ mod tests {
         assert_eq!(registry.history_annotators().len(), 1);
         assert_eq!(registry.sidebar_providers().len(), 1);
         assert_eq!(registry.sidebar_decorators().len(), 1);
+        assert_eq!(registry.repository_tab_decorators().len(), 1);
     }
 
     #[test]

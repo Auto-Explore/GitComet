@@ -6,7 +6,7 @@ use crate::model::{
     AppState, AuthRetryOperation, AutoFetchStatus, BareModeConversionState, Loadable, RepoId,
     RepoState,
 };
-use crate::msg::InternalMsg;
+use crate::msg::{GitFlowInternalMsg, InternalMsg};
 use std::time::{Duration, SystemTime};
 
 pub(super) const WARM_INACTIVE_REPOSITORIES: usize = 2;
@@ -42,17 +42,29 @@ fn has_pending_continuation(state: &AppState, repo_id: RepoId) -> bool {
             .as_ref()
             .is_some_and(|prompt| prompt.repo_id == repo_id)
         || state
-            .force_delete_branch_prompt
+            .force_delete_branch_prompts
+            .iter()
+            .any(|prompt| prompt.repo_id == repo_id)
+        || state
+            .force_remove_worktree_prompts
+            .iter()
+            .any(|prompt| prompt.repo_id == repo_id)
+        || state
+            .unpushed_submodules_prompt
             .as_ref()
             .is_some_and(|prompt| prompt.repo_id == repo_id)
         || state
-            .force_remove_worktree_prompt
+            .submodule_checkout_prompt
             .as_ref()
             .is_some_and(|prompt| prompt.repo_id == repo_id)
         || state
             .submodule_trust_prompt
             .as_ref()
             .is_some_and(|prompt| prompt.repo_id == repo_id)
+        || state
+            .linked_commit
+            .as_ref()
+            .is_some_and(|plan| plan.child == repo_id || plan.parent == repo_id)
         || state
             .submodule_trust_check_pending
             .as_ref()
@@ -202,10 +214,18 @@ pub(super) fn descriptor_read_failure(message: &InternalMsg) -> Option<RepoId> {
             repo_id,
             result: Err(error),
         }
+        | InternalMsg::CommitAuthorsLoaded {
+            repo_id,
+            result: Err(error),
+        }
         | InternalMsg::LargeFileSupportLoaded {
             repo_id,
             result: Err(error),
         }
+        | InternalMsg::GitFlow(GitFlowInternalMsg::Loaded {
+            repo_id,
+            result: Err(error),
+        })
         | InternalMsg::DiffLoaded {
             repo_id,
             result: Err(error),

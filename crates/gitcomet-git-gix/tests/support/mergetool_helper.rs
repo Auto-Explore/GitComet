@@ -19,10 +19,43 @@ fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     name.into()
 }
 
+fn run_override(action: &str) -> io::Result<u8> {
+    let paths = env::args_os()
+        .skip(2)
+        .map(PathBuf::from)
+        .collect::<Vec<_>>();
+    let [base, local, remote, merged] = paths.as_slice() else {
+        return Err(io::Error::other("expected four file arguments"));
+    };
+    match action {
+        "merge" => {
+            let mut result = fs::read(base)?;
+            result.extend(fs::read(local)?);
+            result.extend(fs::read(remote)?);
+            fs::write(merged, result)?;
+            let inputs = [base, local, remote]
+                .map(|path| path.to_string_lossy())
+                .join("\n");
+            fs::write(sidecar(merged, ".inputs"), inputs)?;
+        }
+        "fail" => {
+            fs::write(merged, b"partial\n")?;
+            return Ok(1);
+        }
+        "markers" => fs::write(merged, b"<<<<<<< left\none\n=======\ntwo\n>>>>>>> right\n")?,
+        "noop" => {}
+        _ => return Err(io::Error::other("unknown override action")),
+    }
+    Ok(0)
+}
+
 fn run() -> io::Result<u8> {
     let action = env::args()
         .nth(1)
         .ok_or_else(|| io::Error::other("missing action"))?;
+    if let Some(action) = action.strip_prefix("override-") {
+        return run_override(action);
+    }
     let merged = stage("MERGED")?;
     match action.as_str() {
         "rewrite-fail" => {

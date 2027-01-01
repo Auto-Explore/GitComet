@@ -46,18 +46,34 @@ fn command_git_auth() -> Option<PromptAuth> {
         .unwrap_or_else(take_pending_git_auth)
 }
 
-/// Consume staged credentials once for a multi-command operation. Keep them
-/// on this worker only, and restore the previous scope even on panic.
-pub(crate) fn with_shared_git_auth<T>(run: impl FnOnce() -> T) -> T {
-    struct RestoreAuth(Option<Option<PromptAuth>>);
-    impl Drop for RestoreAuth {
-        fn drop(&mut self) {
-            SHARED_GIT_AUTH.with(|slot| slot.replace(self.0.take()));
-        }
+/// Staged credentials taken once for an operation that runs several
+/// commands. Kept on this worker only.
+#[derive(Clone)]
+pub(crate) struct SharedGitAuth(Option<PromptAuth>);
+
+impl SharedGitAuth {
+    pub(crate) fn take() -> Self {
+        Self(command_git_auth())
     }
-    let auth = command_git_auth();
-    let _restore = RestoreAuth(SHARED_GIT_AUTH.with(|slot| slot.replace(Some(auth))));
-    run()
+
+    /// Gives every command `run` starts these credentials, and restores the
+    /// previous scope even on panic. A prepared update that finishes in a
+    /// later call scopes each part.
+    pub(crate) fn scope<T>(&self, run: impl FnOnce() -> T) -> T {
+        struct RestoreAuth(Option<Option<PromptAuth>>);
+        impl Drop for RestoreAuth {
+            fn drop(&mut self) {
+                SHARED_GIT_AUTH.with(|slot| slot.replace(self.0.take()));
+            }
+        }
+        let _restore = RestoreAuth(SHARED_GIT_AUTH.with(|slot| slot.replace(Some(self.0.clone()))));
+        run()
+    }
+}
+
+/// Consume staged credentials once for a multi-command operation.
+pub(crate) fn with_shared_git_auth<T>(run: impl FnOnce() -> T) -> T {
+    SharedGitAuth::take().scope(run)
 }
 
 // Used by test-only helpers below.

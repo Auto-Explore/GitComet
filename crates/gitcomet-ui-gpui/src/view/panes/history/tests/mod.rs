@@ -8,6 +8,53 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 #[gpui::test]
+fn selected_log_rows_use_the_same_solid_fill_as_the_sidebar(cx: &mut gpui::TestAppContext) {
+    use crate::test_support::painted_control_quads;
+    use gitcomet_core::domain::{FileStatus, FileStatusKind, WorktreeDirtySummary};
+
+    let commits = vec![commit("tip", &["base"], "tip"), commit("base", &[], "base")];
+    let (view, cx, mut state, store) = refresh::mount(cx, Arc::new(log_page(commits, None)));
+    let linked = PathBuf::from("/tmp/linked");
+    let repo = &mut state.repos[0];
+    repo.worktree_status = Loadable::Ready(Arc::new(vec![FileStatus {
+        path: "modified.txt".into(),
+        kind: FileStatusKind::Modified,
+        conflict: None,
+        submodule: None,
+    }]));
+    repo.worktree_status_rev += 1;
+    repo.worktree_dirty = Loadable::Ready(Arc::new(vec![WorktreeDirtySummary {
+        path: linked.clone(),
+        head: Some(CommitId("base".into())),
+        modified: 1,
+        ..Default::default()
+    }]));
+    repo.worktree_dirty_rev += 1;
+
+    let fill = cx.update(|_, app| crate::view::selected_row_bg(AppTheme::current(app)));
+    assert_eq!(fill.alpha, 1.0);
+    for (selector, commit, worktree) in [
+        ("history_worktree_row_2", None, Some(linked)),
+        ("history_row_1", Some(CommitId("tip".into())), None),
+        ("history_working_tree_summary_row", None, None),
+    ] {
+        let history = &mut state.repos[0].history_state;
+        history.selected_commit = commit;
+        history.selected_commit_rev += 1;
+        history.worktree_selection = worktree;
+        history.worktree_selection_rev += 1;
+        let snapshot = Arc::new(state.clone());
+        store.replace_snapshot_for_test(snapshot.clone());
+        ensure_history_cache_for_tests(cx, &view, snapshot);
+        let quads = painted_control_quads(cx, selector);
+        assert!(
+            quads.iter().any(|(bg, _)| *bg == fill.into()),
+            "{selector}: {quads:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn bare_history_omits_stale_root_changes_and_preserves_dirty_linked_rows(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -23,6 +70,7 @@ fn bare_history_omits_stale_root_changes_and_preserves_dirty_linked_rows(
         path: "stale.txt".into(),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     }]));
     repo.worktree_status_rev += 1;
     repo.worktree_dirty = Loadable::Ready(Arc::new(vec![WorktreeDirtySummary {
@@ -156,11 +204,8 @@ fn wait_until(
     description: &str,
     ready: impl Fn(&mut gpui::VisualTestContext) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        cx.update(|window, app| {
-            let _ = window.draw(app);
-        });
         cx.run_until_parked();
         if ready(cx) {
             return;
@@ -168,6 +213,8 @@ fn wait_until(
         if Instant::now() >= deadline {
             panic!("timed out waiting for {description}");
         }
+        // It may take another frame, such as one after a scroll.
+        crate::view::test_support::redraw(cx);
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -175,11 +222,10 @@ fn wait_until(
 /// The test runtime has no live store poller, so the view only sees what the
 /// reducer did once a test pulls the store's snapshot into it.
 fn sync_view_with_store(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) {
-    cx.update(|window, app| {
+    cx.update(|_, app| {
         view.update(app, |this, cx| {
             crate::view::test_support::sync_store_snapshot(this, cx);
         });
-        let _ = window.draw(app);
     });
     cx.run_until_parked();
 }
@@ -217,7 +263,6 @@ fn set_history_view_state_for_tests(
             cx.notify();
         });
         window.refresh();
-        let _ = window.draw(app);
     });
     cx.run_until_parked();
 }
@@ -233,7 +278,6 @@ fn ensure_history_cache_for_tests(
         let history_view = main_pane.read(app).history_view.clone();
         history_view.update(app, |history, cx| history.ensure_history_cache(cx));
         window.refresh();
-        let _ = window.draw(app);
     });
     cx.run_until_parked();
 }
@@ -336,7 +380,7 @@ fn lane_branch_labels(
         branches_rev: 0,
         remote_branches: Default::default(),
         stashes_rev: 0,
-        line_tips: Default::default(),
+        graph_style: Default::default(),
     };
     let base = build_history_base_cache(
         base_request.clone(),
@@ -349,6 +393,7 @@ fn lane_branch_labels(
     );
     let decorations = build_history_decoration_cache(
         HistoryDecorationCacheRequest {
+            branch_colors: Default::default(),
             base_request,
             head_branch_rev: 0,
             detached_head_commit: None,

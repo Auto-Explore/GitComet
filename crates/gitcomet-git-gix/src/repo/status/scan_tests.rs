@@ -33,14 +33,14 @@ fn scattered_tree(root: &Path, seed: u64) {
     init_test_repo(root);
     write_file(root, ".gitignore", "*.log\n/a/build/\nscratch/\n");
     let names = ["a", "b", "c", "build", "scratch"];
-    let mut untracked = Vec::new();
+    let mut tracked = Vec::new();
     for file in 0..240 {
         let depth = 1 + choices.below(4);
         let directory: Vec<&str> = (0..depth)
             .map(|_| names[choices.below(names.len() as u64) as usize])
             .collect();
         let directory = directory.join("/");
-        let (name, tracked) = match choices.below(8) {
+        let (name, is_tracked) = match choices.below(8) {
             0..=3 => (format!("tracked{file}.txt"), true),
             4 | 5 => (format!("new{file}.txt"), false),
             6 => (format!("noise{file}.log"), false),
@@ -48,11 +48,8 @@ fn scattered_tree(root: &Path, seed: u64) {
         };
         let path = format!("{directory}/{name}");
         write_file(root, &path, "content\n");
-        if tracked {
-            // Under an ignored directory too: a tracked file stays tracked.
-            git_success(root, &["add", "-f", "--", &path]);
-        } else {
-            untracked.push(path);
+        if is_tracked {
+            tracked.push(path);
         }
         if choices.below(12) == 0 {
             let rules = match choices.below(3) {
@@ -63,6 +60,10 @@ fn scattered_tree(root: &Path, seed: u64) {
             write_file(root, &format!("{directory}/.gitignore"), rules);
         }
     }
+    // Files under ignored directories too: a tracked file stays tracked.
+    let mut add = vec!["add", "-f", "--"];
+    add.extend(tracked.iter().map(String::as_str));
+    git_success(root, &add);
     git_success(root, &["commit", "-qm", "seed"]);
     // What a scan must leave whole: a repository nobody tracks, an empty
     // directory, and tracked files changed and gone.

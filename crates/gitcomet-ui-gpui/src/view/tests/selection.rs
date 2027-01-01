@@ -14,6 +14,7 @@ fn reconcile_status_multi_selection_prunes_missing_paths_and_anchors() {
             path: a.clone(),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]),
     };
 
@@ -46,8 +47,7 @@ fn home_search_filters_workspaces_and_repositories(cx: &mut gpui::TestAppContext
     let alpha_row: &'static str = format!("home_workspace_{}", alpha.id).leak();
     let beta_row: &'static str = format!("home_workspace_{}", beta.id).leak();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::workspaces::initialize_for_test(app, vec![alpha, beta]);
         let home = view.read(app).home.clone();
@@ -84,6 +84,52 @@ fn home_search_filters_workspaces_and_repositories(cx: &mut gpui::TestAppContext
     );
     assert!(cx.debug_bounds(beta_row).is_none());
     assert!(cx.debug_bounds(gamma_row).is_none());
+}
+
+#[gpui::test]
+fn home_search_finds_aliases_and_paths_and_keeps_keyboard_selection(cx: &mut gpui::TestAppContext) {
+    let path = PathBuf::from("/work/original");
+    let existing = PathBuf::from("/work/phoenix");
+    let (view, cx) = home_view_with(
+        cx,
+        vec![named_saved_workspace("Projects", "/work/original")],
+        vec![path.clone(), existing.clone()],
+    );
+    let home = cx.update(|_, app| view.read(app).home.clone());
+    let search = |cx: &mut gpui::VisualTestContext, query: &str| {
+        cx.update(|_, app| {
+            home.read(app)
+                .search_input
+                .clone()
+                .update(app, |input, cx| input.set_text(query, cx))
+        });
+        cx.run_until_parked();
+    };
+    search(cx, "phoenix");
+    cx.update(|_, app| {
+        assert_eq!(
+            home.read(app).rows.repositories,
+            std::slice::from_ref(&existing)
+        );
+        let target = gitcomet_state::store::repository_settings::RepositorySettingsTarget {
+            key: gitcomet_state::model::RepositoryKey::Worktree(path.clone()),
+            workdir: path.clone(),
+            custom_name: Some("Phoenix".into()),
+            linked: true,
+        };
+        crate::view::repository_names::saved(&target, app);
+    });
+    cx.run_until_parked();
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        let rows = &home.read(app).rows;
+        assert_eq!(rows.repositories, [path.clone(), existing]);
+        assert_eq!(rows.workspaces.len(), 1);
+        assert_eq!(rows.workspaces[0].display_name(), "Projects");
+        assert_eq!(home.read(app).selected, Some(2));
+    });
+    search(cx, "/work/original");
+    cx.update(|_, app| assert_eq!(home.read(app).rows.repositories, [path]));
 }
 
 fn home_selected(
@@ -258,6 +304,47 @@ fn home_lists_are_virtualized_and_capped(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn home_reveals_the_first_match_when_a_renamed_row_leaves_the_search(
+    cx: &mut gpui::TestAppContext,
+) {
+    let path = PathBuf::from("/work/last");
+    let mut target = gitcomet_state::store::repository_settings::RepositorySettingsTarget {
+        key: gitcomet_state::model::RepositoryKey::Worktree(path.clone()),
+        workdir: path.clone(),
+        custom_name: Some("Phoenix".into()),
+        linked: false,
+    };
+    cx.update(|app| crate::view::repository_names::saved(&target, app));
+    let mut recents = (0..50)
+        .map(|ix| PathBuf::from(format!("/work/phoenix-{ix}")))
+        .collect::<Vec<_>>();
+    let first: &'static str = format!(
+        "home_recent_{}",
+        gitcomet_state::session::path_storage_key(&recents[0])
+    )
+    .leak();
+    recents.push(path);
+    let (view, cx) = home_view_with(cx, Vec::new(), recents);
+    cx.update(|_, app| {
+        let search = view.read(app).home.read(app).search_input.clone();
+        search.update(app, |input, cx| input.set_text("phoenix", cx));
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| assert_eq!(view.read(app).home.read(app).search_query, "phoenix"));
+    press(cx, "up");
+    assert_eq!(home_selected(&view, cx), Some(50));
+    assert!(cx.debug_bounds(first).is_none());
+    target.custom_name = None;
+    cx.update(|_, app| crate::view::repository_names::saved(&target, app));
+    cx.run_until_parked();
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+    });
+    assert_eq!(home_selected(&view, cx), Some(0));
+    assert!(cx.debug_bounds(first).is_some());
+}
+
+#[gpui::test]
 fn home_selected_row_shows_the_enter_hint(cx: &mut gpui::TestAppContext) {
     let alpha = named_saved_workspace("Alpha", "/work/a");
     let alpha_row: &'static str = format!("home_workspace_{}", alpha.id).leak();
@@ -271,6 +358,7 @@ fn home_selected_row_shows_the_enter_hint(cx: &mut gpui::TestAppContext) {
     let hint = cx
         .debug_bounds("home_enter_hint")
         .expect("Enter hint on the selection");
+    assert_eq!(hint.size.height, gpui::px(16.));
     let row = cx.debug_bounds(alpha_row).expect("first row");
     assert!(
         row.contains(&hint.center()),

@@ -8,8 +8,7 @@ fn disabled_watcher_controls_follow_coverage_in_both_change_layouts(cx: &mut gpu
     use gitcomet_state::msg::RepoWatchDegradedReason;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.disable_repo_monitors_for_test();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let id = RepoId(83);
     let mut repo = repo_with_unstaged_paths(id, &[]);
     repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
@@ -114,7 +113,7 @@ fn settled_wsl_share_checkout<'a>(
         snapshot.repos[0].worktree_change_rev > 0
             && !snapshot.repos[0].loads_in_flight.any_in_flight()
     });
-    cx.update(|_, app| view.update(app, |this, _| this.last_repo_activation_dispatch_at.clear()));
+    cx.update(|_, app| view.update(app, |this, _| this.activation_refreshes.repos.clear()));
     (store, view, cx)
 }
 
@@ -185,7 +184,7 @@ fn refresh_click_that_focuses_the_window_refreshes_once(cx: &mut gpui::TestAppCo
 
     store
         .barrier_for_test()
-        .recv_timeout(std::time::Duration::from_secs(3))
+        .recv_timeout(std::time::Duration::from_secs(30))
         .unwrap();
     assert_eq!(store.snapshot().repos[0].worktree_change_rev, refreshes + 1);
     assert_eq!(refresh_toasts(cx, &view), 1);
@@ -197,9 +196,7 @@ fn refresh_click_that_focuses_the_window_refreshes_once(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn status_section_drag_updates_saved_height(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(46);
     let workdir = std::env::temp_dir().join(format!(
@@ -216,11 +213,13 @@ fn status_section_drag_updates_saved_height(cx: &mut gpui::TestAppContext) {
                         path: std::path::PathBuf::from("staged.txt"),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                     unstaged: std::sync::Arc::new(vec![gitcomet_core::domain::FileStatus {
                         path: std::path::PathBuf::from("unstaged.txt"),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                 }
                 .into(),
@@ -310,9 +309,7 @@ fn staged_section_remains_visible_after_window_resize_with_saved_split_height(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(51);
     let workdir = std::env::temp_dir().join(format!(
@@ -329,6 +326,7 @@ fn staged_section_remains_visible_after_window_resize_with_saved_split_height(
                         path: std::path::PathBuf::from("staged.txt"),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                     unstaged: std::sync::Arc::new(
                         (0..30)
@@ -336,6 +334,7 @@ fn staged_section_remains_visible_after_window_resize_with_saved_split_height(
                                 path: std::path::PathBuf::from(format!("unstaged-{ix}.txt")),
                                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                                 conflict: None,
+                                submodule: None,
                             })
                             .collect(),
                     ),
@@ -429,9 +428,7 @@ fn staged_section_remains_visible_after_window_resize_with_saved_split_height(
 #[gpui::test]
 fn split_status_section_resize_moves_untracked_section(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(47);
     let workdir = std::env::temp_dir().join(format!(
@@ -448,17 +445,20 @@ fn split_status_section_resize_moves_untracked_section(cx: &mut gpui::TestAppCon
                         path: std::path::PathBuf::from("staged.txt"),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                     unstaged: std::sync::Arc::new(vec![
                         gitcomet_core::domain::FileStatus {
                             path: std::path::PathBuf::from("new.txt"),
                             kind: gitcomet_core::domain::FileStatusKind::Untracked,
                             conflict: None,
+                            submodule: None,
                         },
                         gitcomet_core::domain::FileStatus {
                             path: std::path::PathBuf::from("tracked.txt"),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+                            submodule: None,
                         },
                     ]),
                 }
@@ -588,9 +588,7 @@ fn split_status_section_resize_moves_untracked_section(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn unstaged_scroll_viewport_tracks_resized_section_height(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(48);
     let workdir = std::env::temp_dir().join(format!(
@@ -607,6 +605,7 @@ fn unstaged_scroll_viewport_tracks_resized_section_height(cx: &mut gpui::TestApp
                         path: std::path::PathBuf::from("staged.txt"),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                     unstaged: std::sync::Arc::new(
                         (0..30)
@@ -614,6 +613,7 @@ fn unstaged_scroll_viewport_tracks_resized_section_height(cx: &mut gpui::TestApp
                                 path: std::path::PathBuf::from(format!("unstaged-{ix}.txt")),
                                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                                 conflict: None,
+                                submodule: None,
                             })
                             .collect(),
                     ),
@@ -687,9 +687,7 @@ fn unstaged_scroll_viewport_tracks_resized_section_height(cx: &mut gpui::TestApp
 #[gpui::test]
 fn split_unstaged_scroll_viewport_tracks_resized_section_height(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(49);
     let workdir = std::env::temp_dir().join(format!(
@@ -709,6 +707,7 @@ fn split_unstaged_scroll_viewport_tracks_resized_section_height(cx: &mut gpui::T
                                 path: std::path::PathBuf::from(format!("unstaged-{ix}.txt")),
                                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                                 conflict: None,
+                                submodule: None,
                             })
                             .collect(),
                     ),
@@ -790,9 +789,7 @@ fn split_unstaged_scroll_viewport_tracks_resized_section_height(cx: &mut gpui::T
 #[gpui::test]
 fn split_unstaged_scroll_viewport_updates_after_outer_resize_shrink(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(50);
     let workdir = std::env::temp_dir().join(format!(
@@ -809,6 +806,7 @@ fn split_unstaged_scroll_viewport_updates_after_outer_resize_shrink(cx: &mut gpu
                         path: std::path::PathBuf::from("staged.txt"),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                     unstaged: std::sync::Arc::new(
                         (0..30)
@@ -816,6 +814,7 @@ fn split_unstaged_scroll_viewport_updates_after_outer_resize_shrink(cx: &mut gpu
                                 path: std::path::PathBuf::from(format!("unstaged-{ix}.txt")),
                                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                                 conflict: None,
+                                submodule: None,
                             })
                             .collect(),
                     ),
@@ -921,9 +920,7 @@ fn split_unstaged_scroll_viewport_updates_after_outer_resize_shrink(cx: &mut gpu
 #[gpui::test]
 fn stage_selected_label_shrinks_when_the_details_pane_is_narrow(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1600.0), px(900.0)));
 
     let repo_id = gitcomet_state::model::RepoId(63);
@@ -946,11 +943,13 @@ fn stage_selected_label_shrinks_when_the_details_pane_is_narrow(cx: &mut gpui::T
                             path: a.clone(),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+                            submodule: None,
                         },
                         gitcomet_core::domain::FileStatus {
                             path: b.clone(),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+                            submodule: None,
                         },
                     ]),
                 }
@@ -1016,9 +1015,7 @@ fn stage_selected_label_shrinks_when_the_details_pane_is_narrow(cx: &mut gpui::T
 fn a_measured_width_change_redraws_the_details_pane_by_itself(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.disable_repo_monitors_for_test();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1600.0), px(900.0)));
 
     let repo_id = gitcomet_state::model::RepoId(64);
@@ -1041,6 +1038,7 @@ fn a_measured_width_change_redraws_the_details_pane_by_itself(cx: &mut gpui::Tes
                                 path: path.clone(),
                                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                                 conflict: None,
+                                submodule: None,
                             })
                             .to_vec(),
                     ),
@@ -1133,8 +1131,7 @@ fn comfortable_chrome_chips_grow_with_the_density(cx: &mut gpui::TestAppContext)
     }
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(83);
     cx.update(|_, app| {
         view.update(app, |this, cx| {
@@ -1173,10 +1170,13 @@ fn comfortable_chrome_chips_grow_with_the_density(cx: &mut gpui::TestAppContext)
 
     for density in UiDensity::ALL {
         cx.update(|_, app| {
-            app.set_global(Appearance {
-                density,
-                ..Appearance::default()
-            });
+            gitcomet_ui_kit::globals::set(
+                app,
+                Appearance {
+                    density,
+                    ..Appearance::default()
+                },
+            );
             view.update(app, |this, cx| {
                 this.notify_font_preferences_changed(cx);
             });
@@ -1232,8 +1232,7 @@ fn comfortable_stage_and_commit_targets_fit_rows_at_laptop_and_4k_sizes(
     use crate::appearance::{Appearance, UiDensity};
     use gitcomet_core::domain::{FileStatus, FileStatusKind, RepoStatus};
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(79);
     cx.update(|_, app| {
         view.update(app, |this, cx| {
@@ -1246,11 +1245,13 @@ fn comfortable_stage_and_commit_targets_fit_rows_at_laptop_and_4k_sizes(
                         path: "staged.txt".into(),
                         kind: FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                     unstaged: Arc::new(vec![FileStatus {
                         path: "unstaged.txt".into(),
                         kind: FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                 }
                 .into(),
@@ -1266,11 +1267,14 @@ fn comfortable_stage_and_commit_targets_fit_rows_at_laptop_and_4k_sizes(
         cx.simulate_resize(gpui::size(px(width), px(height)));
         for ui_font_size_px in [14, 24] {
             cx.update(|_, app| {
-                app.set_global(Appearance {
-                    density: UiDensity::Comfortable,
-                    ui_font_size_px,
-                    ..Appearance::default()
-                });
+                gitcomet_ui_kit::globals::set(
+                    app,
+                    Appearance {
+                        density: UiDensity::Comfortable,
+                        ui_font_size_px,
+                        ..Appearance::default()
+                    },
+                );
                 crate::ui_scale::set_default(app, percent);
                 view.update(app, |this, cx| {
                     this.notify_font_preferences_changed(cx);

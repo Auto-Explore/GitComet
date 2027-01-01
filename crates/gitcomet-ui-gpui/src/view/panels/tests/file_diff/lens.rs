@@ -462,7 +462,8 @@ index 1111111..2222222 100644
         &view,
         "ignore-case drops the case-only block",
         |pane| {
-            pane.file_diff_cache_inflight.is_none() && pane.diff_nav_entries() == vec![mixed_row]
+            pane.file_diff_cache_inflight.is_none()
+                && pane.diff_nav_entries().as_ref() == [mixed_row]
         },
         |pane| (pane.diff_comparison.case, pane.diff_nav_entries()),
     );

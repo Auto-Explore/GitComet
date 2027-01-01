@@ -46,6 +46,23 @@ impl ConfigStamp {
     }
 }
 
+/// Reads `repo`'s packed-refs file again when its stamp is not `seen` any
+/// more, and says whether `repo` holds the file then. gix alone reads the file
+/// again only when its time is newer.
+pub(super) fn reload_changed_packed_refs(
+    repo: &gix::Repository,
+    seen: &mut Option<ConfigStamp>,
+) -> bool {
+    let stamp = ConfigStamp::read(&repo.refs.packed_refs_path()).ok();
+    if stamp != *seen {
+        if stamp.is_some() && repo.refs.force_refresh_packed_buffer().is_err() {
+            return false;
+        }
+        *seen = stamp;
+    }
+    true
+}
+
 fn symbolic_head(repo: &gix::Repository) -> Result<Option<Vec<u8>>> {
     Ok(crate::refs::head_name(repo)?.map(|name| name.as_bstr().to_vec()))
 }
@@ -176,7 +193,7 @@ impl GixRepo {
             })?;
             *cached = ConfigRepo::new(repo);
         }
-        Ok(cached.repo.to_thread_local())
+        Ok(self.with_current_packed_refs(cached.repo.to_thread_local()))
     }
 }
 

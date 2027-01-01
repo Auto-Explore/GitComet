@@ -1,11 +1,12 @@
 use super::super::conflict_load::{conflict_file_loaded, load_conflict_file};
-use super::super::file_history::{file_history_loaded, load_file_history};
+use super::super::file_history::{self, file_history_loaded};
 use super::*;
 use crate::model::LoadKind;
 use crate::model::{
     ConflictFile, PendingFileBrowserReopen, RepoState, SidebarDataRequest, SidebarMode,
 };
 use crate::msg::{ReferenceEffect, StatusEffect};
+use crate::store::reducer::test_inputs::clock;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
 use gitcomet_core::domain::{
@@ -17,7 +18,7 @@ use gitcomet_core::error::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-mod incoming;
+mod tracking;
 mod worktrees;
 
 fn file_browser_loaded(
@@ -134,6 +135,7 @@ fn conflicted_status(path: &Path, conflict: FileConflictKind) -> RepoStatus {
             path: path.to_path_buf(),
             kind: FileStatusKind::Conflicted,
             conflict: Some(conflict),
+            submodule: None,
         }]),
     }
 }
@@ -232,7 +234,7 @@ fn unknown_repo_handlers_are_noops() {
         )
         .is_empty()
     );
-    assert!(select_commit(&mut state, repo_id, commit_id.clone()).is_empty());
+    assert!(select_commit(&clock(), &mut state, repo_id, commit_id.clone()).is_empty());
     assert!(clear_commit_selection(&mut state, repo_id, false).is_empty());
     assert!(load_stashes(&mut state, repo_id).is_empty());
     assert!(refresh_branches(&mut state, repo_id).is_empty());
@@ -273,6 +275,7 @@ fn unknown_repo_handlers_are_noops() {
             &mut state,
             repo_id,
             Ok(crate::msg::LoadedRemotes {
+                push_destinations: Default::default(),
                 remotes: Vec::new(),
                 ssh_config: Default::default(),
             })
@@ -338,7 +341,7 @@ fn unknown_repo_handlers_are_noops() {
             &crate::store::reducer::test_inputs::clock(),
             &mut state,
             repo_id,
-            Ok(Vec::new())
+            Ok(Default::default())
         )
         .is_empty()
     );
@@ -452,8 +455,26 @@ fn file_history_ids(state: &mut AppState, repo_id: RepoId) -> Vec<String> {
     page.commits.iter().map(|c| c.id.to_string()).collect()
 }
 
+fn load_file_history(
+    state: &mut AppState,
+    repo_id: RepoId,
+    path: PathBuf,
+    limit: usize,
+) -> Vec<Effect> {
+    file_history::reduce(
+        state,
+        repo_id,
+        crate::msg::FileHistoryAction::Open {
+            path,
+            limit,
+            opening: Default::default(),
+        },
+    )
+}
+
 fn file_history_request(effects: &[Effect]) -> crate::model::FileHistoryRequestId {
-    let [Effect::LoadFileHistory { request, .. }] = effects else {
+    let [Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest { request, .. })] = effects
+    else {
         panic!("expected one file history request");
     };
     *request
@@ -627,10 +648,61 @@ fn file_history_reopened_path_rejects_older_equal_cursor_error() {
     );
 }
 
-/// The first page is bounded so the picker opens at once. When it reports
-/// more, the reducer asks for the rest right away — unbounded, since the
-/// backend serves it from one cached follow walk — rather than leaving the
-/// list truncated at the page size.
+#[test]
+fn file_history_close_releases_only_the_matching_opening_and_ignores_late_results() {
+    use crate::msg::FileHistoryAction;
+    let repo_id = RepoId(1);
+    let mut state = new_state_with_repo(repo_id);
+    let path = PathBuf::from("tracked.txt");
+    load_file_history(&mut state, repo_id, path.clone(), 2);
+    let old = state.repos[0]
+        .history_state
+        .file_history_cancellation
+        .clone();
+    let fresh = file_history_request(&load_file_history(&mut state, repo_id, path.clone(), 2));
+    let current = state.repos[0]
+        .history_state
+        .file_history_cancellation
+        .clone();
+    assert!(old.is_cancelled());
+    file_history::reduce(
+        &mut state,
+        repo_id,
+        FileHistoryAction::Close { opening: old },
+    );
+    assert!(!current.is_cancelled());
+    assert!(state.repos[0].history_state.file_history.is_loading());
+    file_history::reduce(
+        &mut state,
+        repo_id,
+        FileHistoryAction::Close {
+            opening: current.clone(),
+        },
+    );
+    assert!(current.is_cancelled());
+    let result = file_history_loaded(
+        &clock(),
+        &mut state,
+        repo_id,
+        fresh,
+        path,
+        None,
+        Ok(Arc::new(file_history_page(
+            &["a"],
+            Some(file_history_cursor("a")),
+        ))),
+    );
+    assert!(
+        result.is_empty(),
+        "a closed picker cannot queue a continuation"
+    );
+    let history = &state.repos[0].history_state;
+    assert!(history.file_history_path.is_none());
+    assert!(matches!(history.file_history, Loadable::NotLoaded));
+}
+
+/// The first page is bounded so the picker opens at once. The second page
+/// completes the list for search.
 #[test]
 fn file_history_first_page_with_more_requests_the_rest() {
     let repo_id = RepoId(1);
@@ -639,6 +711,10 @@ fn file_history_first_page_with_more_requests_the_rest() {
     let effects = load_file_history(&mut state, repo_id, tracked.clone(), 2);
     assert_eq!(effects.len(), 1);
     let request = file_history_request(&effects);
+    let first = state.repos[0]
+        .history_state
+        .file_history_cancellation
+        .clone();
 
     let cursor = file_history_cursor("b");
     let effects = file_history_loaded(
@@ -655,17 +731,20 @@ fn file_history_first_page_with_more_requests_the_rest() {
     );
     assert!(matches!(
         &effects[..],
-        [Effect::LoadFileHistory {
+        [Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest {
+            cancellation,
             request: continuation_request,
             repo_id: rid,
             path,
             limit: usize::MAX,
             cursor: Some(c),
-        }] if *rid == repo_id && path == &tracked && *c == cursor && *continuation_request == request
+        })] if cancellation.same_request(&first)
+              && *rid == repo_id && path == &tracked && *c == cursor && *continuation_request == request
     ));
     assert_eq!(file_history_ids(&mut state, repo_id), ["a", "b"]);
 
     let request = file_history_request(&load_file_history(&mut state, repo_id, tracked.clone(), 2));
+    assert!(first.is_cancelled());
     let effects = file_history_loaded(
         &crate::store::reducer::test_inputs::clock(),
         &mut state,
@@ -1065,13 +1144,14 @@ fn load_requests_set_loading_and_emit_effects() {
     assert_eq!(effects.len(), 1);
     assert!(matches!(
         effects[0],
-        Effect::LoadFileHistory {
+        Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest {
+            cancellation: _,
             request: _,
             repo_id: rid,
             ref path,
             limit,
             cursor: None,
-        } if rid == repo_id && path == &history_path && limit == 25
+        }) if rid == repo_id && path == &history_path && limit == 25
     ));
     {
         let repo = repo_mut(&mut state, repo_id);
@@ -1331,7 +1411,7 @@ fn select_and_clear_commit_selection_cover_all_branches() {
     let commit_b = CommitId("b".into());
 
     repo_mut(&mut state, repo_id).set_commit_details(Loadable::Error("old".to_string()));
-    let effects = select_commit(&mut state, repo_id, commit_a.clone());
+    let effects = select_commit(&clock(), &mut state, repo_id, commit_a.clone());
     assert_eq!(effects.len(), 1);
     assert!(matches!(
         effects[0],
@@ -1349,7 +1429,7 @@ fn select_and_clear_commit_selection_cover_all_branches() {
         ));
     }
 
-    assert!(select_commit(&mut state, repo_id, commit_a.clone()).is_empty());
+    assert!(select_commit(&clock(), &mut state, repo_id, commit_a.clone()).is_empty());
 
     {
         let repo = repo_mut(&mut state, repo_id);
@@ -1358,14 +1438,14 @@ fn select_and_clear_commit_selection_cover_all_branches() {
             commit_a.clone(),
         ))));
     }
-    assert!(select_commit(&mut state, repo_id, commit_a.clone()).is_empty());
+    assert!(select_commit(&clock(), &mut state, repo_id, commit_a.clone()).is_empty());
 
     {
         let repo = repo_mut(&mut state, repo_id);
         repo.set_selected_commit(Some(commit_a.clone()));
         repo.set_commit_details(Loadable::Loading);
     }
-    let effects = select_commit(&mut state, repo_id, commit_b.clone());
+    let effects = select_commit(&clock(), &mut state, repo_id, commit_b.clone());
     assert_eq!(effects.len(), 1);
     assert!(matches!(
         effects[0],
@@ -1402,8 +1482,9 @@ fn toggle_click_adds_and_removes_commits() {
     let a = CommitId("a".into());
     let b = CommitId("b".into());
 
-    select_commit(&mut state, repo_id, a.clone());
+    select_commit(&clock(), &mut state, repo_id, a.clone());
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         b.clone(),
@@ -1422,6 +1503,7 @@ fn toggle_click_adds_and_removes_commits() {
     // Toggling a selected commit removes it; focus falls back to the last
     // remaining commit.
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         b.clone(),
@@ -1438,6 +1520,7 @@ fn toggle_click_adds_and_removes_commits() {
 
     // Toggling the last commit away clears the whole selection.
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         a,
@@ -1458,8 +1541,9 @@ fn preserve_if_selected_moves_focus_without_collapsing() {
     let b = CommitId("b".into());
     let c = CommitId("c".into());
 
-    select_commit(&mut state, repo_id, a.clone());
+    select_commit(&clock(), &mut state, repo_id, a.clone());
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         b.clone(),
@@ -1475,6 +1559,7 @@ fn preserve_if_selected_moves_focus_without_collapsing() {
     // Right-click a commit already in the selection: the set is preserved,
     // only the focus moves.
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         a.clone(),
@@ -1491,6 +1576,7 @@ fn preserve_if_selected_moves_focus_without_collapsing() {
 
     // Right-click a commit outside the selection: collapse to it.
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         c.clone(),
@@ -1578,8 +1664,9 @@ fn shift_click_selects_range_from_anchor_in_both_directions() {
         .map(|s| CommitId((*s).into()))
         .collect();
 
-    select_commit(&mut state, repo_id, ids[1].clone());
+    select_commit(&clock(), &mut state, repo_id, ids[1].clone());
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         ids[3].clone(),
@@ -1593,6 +1680,7 @@ fn shift_click_selects_range_from_anchor_in_both_directions() {
 
     // Extending upward from the same anchor replaces the range.
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         ids[0].clone(),
@@ -1613,7 +1701,7 @@ fn shift_click_ignores_stale_anchor_index_hint() {
         .map(|s| CommitId((*s).into()))
         .collect();
 
-    select_commit(&mut state, repo_id, ids[0].clone());
+    select_commit(&clock(), &mut state, repo_id, ids[0].clone());
     {
         // Simulate a log reload shifting rows: the anchor hint index now
         // points elsewhere and the stored log rev no longer matches.
@@ -1624,6 +1712,7 @@ fn shift_click_ignores_stale_anchor_index_hint() {
         repo.set_commit_multi_selection(sel);
     }
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         ids[2].clone(),
@@ -1643,8 +1732,9 @@ fn plain_click_collapses_multi_selection() {
     let a = CommitId("a".into());
     let b = CommitId("b".into());
 
-    select_commit(&mut state, repo_id, a.clone());
+    select_commit(&clock(), &mut state, repo_id, a.clone());
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         b.clone(),
@@ -1654,7 +1744,7 @@ fn plain_click_collapses_multi_selection() {
     );
     assert_eq!(multi_selection(&mut state, repo_id).commits.len(), 2);
 
-    select_commit(&mut state, repo_id, a.clone());
+    select_commit(&clock(), &mut state, repo_id, a.clone());
     let sel = multi_selection(&mut state, repo_id);
     assert_eq!(*sel.commits, vec![a.clone()]);
     assert_eq!(sel.anchor.as_ref(), Some(&a));
@@ -1667,8 +1757,9 @@ fn range_click_without_entries_falls_back_to_single() {
     let a = CommitId("a".into());
     let b = CommitId("b".into());
 
-    select_commit(&mut state, repo_id, a);
+    select_commit(&clock(), &mut state, repo_id, a);
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         b.clone(),
@@ -1684,7 +1775,7 @@ fn test_commit(id: &str, parent: Option<&str>) -> gitcomet_core::domain::Commit 
     gitcomet_core::domain::Commit {
         id: CommitId(id.into()),
         parent_ids: parent
-            .map(|p| smallvec::smallvec![CommitId(p.into())])
+            .map(|p| smallvec::SmallVec::from([CommitId(p.into())]))
             .unwrap_or_default(),
         summary: "s".into(),
         author: "a".into(),
@@ -1709,8 +1800,9 @@ fn multi_selection_compares_merged_diff_from_oldest_parent_to_newest() {
 
     // Select c4 (newest) through c2 (oldest). The merged diff spans c2's
     // parent (c1) → c4, so every selected commit's own changes show.
-    select_commit(&mut state, repo_id, CommitId("c4".into()));
+    select_commit(&clock(), &mut state, repo_id, CommitId("c4".into()));
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         CommitId("c3".into()),
@@ -1719,6 +1811,7 @@ fn multi_selection_compares_merged_diff_from_oldest_parent_to_newest() {
         None,
     );
     let effects = select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         CommitId("c2".into()),
@@ -1757,11 +1850,13 @@ fn multi_selection_reaching_root_uses_the_empty_tree_as_base() {
     })));
 
     select_commit(
+        &clock(),
         &mut state,
         repo_id,
         CommitId("2222222222222222222222222222222222222222".into()),
     );
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         CommitId("1111111111111111111111111111111111111111".into()),
@@ -1796,14 +1891,57 @@ fn clearing_selection_dissolves_multi_selection() {
     let a = CommitId("a".into());
     let b = CommitId("b".into());
 
-    select_commit(&mut state, repo_id, a);
-    select_commit_multi(&mut state, repo_id, b, CommitSelectMode::Toggle, None, None);
+    select_commit(&clock(), &mut state, repo_id, a);
+    select_commit_multi(
+        &clock(),
+        &mut state,
+        repo_id,
+        b,
+        CommitSelectMode::Toggle,
+        None,
+        None,
+    );
     assert_eq!(multi_selection(&mut state, repo_id).commits.len(), 2);
 
     clear_commit_selection(&mut state, repo_id, false);
     let repo = repo_mut(&mut state, repo_id);
     assert!(repo.history_state.multi_selection.commits.is_empty());
     assert!(repo.history_state.multi_selection.anchor.is_none());
+}
+
+#[test]
+fn remotes_publish_push_only_changes_even_with_an_unchanged_fetch_url() {
+    use gitcomet_core::tag_push::PushDestinations;
+    let repo_id = RepoId(1);
+    let mut state = new_state_with_repo(repo_id);
+    let mut load = |destinations| {
+        remotes_loaded(
+            &crate::store::reducer::test_inputs::clock(),
+            &mut state,
+            repo_id,
+            Ok(crate::msg::LoadedRemotes {
+                remotes: vec![gitcomet_core::domain::Remote {
+                    name: "origin".into(),
+                    url: Some("/fetch".into()),
+                    default_branch: None,
+                }],
+                ssh_config: Default::default(),
+                push_destinations: [("origin".into(), destinations)].into(),
+            }),
+        );
+        let repo = repo_mut(&mut state, repo_id);
+        assert_eq!(repo.push_destinations.get("origin"), Some(&destinations));
+        repo.remotes_rev
+    };
+    let one = PushDestinations::from_urls(["/main"]);
+    let first = load(one);
+    assert_eq!(first, load(one));
+    assert_ne!(
+        first,
+        load(PushDestinations::from_urls(["/main", "/second"]))
+    );
+    repo_mut(&mut state, repo_id).set_remotes(Loadable::NotLoaded);
+    assert!(repo_mut(&mut state, repo_id).push_destinations.is_empty());
 }
 
 #[test]
@@ -1825,6 +1963,7 @@ fn remotes_keep_the_ssh_config_they_were_read_with() {
     };
     let loaded = |ssh_config: &Arc<SshConfig>| {
         Ok(crate::msg::LoadedRemotes {
+            push_destinations: Default::default(),
             remotes: Vec::new(),
             ssh_config: Arc::clone(ssh_config),
         })
@@ -1878,6 +2017,7 @@ fn loaded_handlers_reschedule_when_pending() {
         &mut state,
         repo_id,
         Ok(crate::msg::LoadedRemotes {
+            push_destinations: Default::default(),
             remotes: Vec::new(),
             ssh_config: Default::default(),
         }),
@@ -2012,7 +2152,7 @@ fn loaded_handlers_reschedule_when_pending() {
         &crate::store::reducer::test_inputs::clock(),
         &mut state,
         repo_id,
-        Ok(Vec::new()),
+        Ok(Default::default()),
     );
     assert_eq!(effects.len(), 1);
     assert!(matches!(
@@ -2200,7 +2340,7 @@ fn head_branch_loaded_does_not_backfill_detached_head_commit_from_filtered_logs(
             LogPage {
                 commits: vec![gitcomet_core::domain::Commit {
                     id: CommitId("visible-non-merge".into()),
-                    parent_ids: smallvec::smallvec![CommitId("hidden-head".into())],
+                    parent_ids: smallvec::SmallVec::from([CommitId("hidden-head".into())]),
                     summary: "visible".into(),
                     author: "a".into(),
                     time: std::time::SystemTime::UNIX_EPOCH,
@@ -2213,7 +2353,10 @@ fn head_branch_loaded_does_not_backfill_detached_head_commit_from_filtered_logs(
             LogPage {
                 commits: vec![gitcomet_core::domain::Commit {
                     id: CommitId("visible-merge".into()),
-                    parent_ids: smallvec::smallvec![CommitId("p0".into()), CommitId("p1".into())],
+                    parent_ids: smallvec::SmallVec::from([
+                        CommitId("p0".into()),
+                        CommitId("p1".into()),
+                    ]),
                     summary: "merge".into(),
                     author: "a".into(),
                     time: std::time::SystemTime::UNIX_EPOCH,

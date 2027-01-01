@@ -301,6 +301,12 @@ fn a_click_without_a_drag_leaves_no_selection(cx: &mut gpui::TestAppContext) {
 /// A `Term` holding one line of `len` characters, so anything past the
 /// column count soft-wraps onto the following row(s).
 fn test_term_with_long_line(len: usize) -> AlacrittyTermLock {
+    let line: String = (0..len).map(|i| (b'a' + (i % 26) as u8) as char).collect();
+    test_term_with_text(&line)
+}
+
+/// A `Term` with `text` typed at its top-left cell.
+fn test_term_with_text(text: &str) -> AlacrittyTermLock {
     let (events_tx, _events_rx) = smol::channel::unbounded();
     let term_lock = new_term(
         &terminal_config(TEST_SCROLLBACK),
@@ -313,8 +319,8 @@ fn test_term_with_long_line(len: usize) -> AlacrittyTermLock {
     );
     {
         let mut term = term_lock.lock();
-        for i in 0..len {
-            term.input((b'a' + (i % 26) as u8) as char);
+        for c in text.chars() {
+            term.input(c);
         }
     }
     term_lock
@@ -436,6 +442,50 @@ fn a_drag_after_a_multi_click_extends_by_word_or_line(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
+fn dragging_a_word_selects_both_cells_of_a_wide_character(cx: &mut gpui::TestAppContext) {
+    for (line, start, end) in [
+        ("文 tail", 4, 1),
+        ("。 tail", 4, 1),
+        ("head 文", 1, 5),
+        ("head 。", 1, 5),
+    ] {
+        let (view, cx) = test_viewport(test_term_with_text(line), cx);
+        let text = with_viewport(&view, cx, |this, window, cx| {
+            this.handle_mouse_down(
+                &test_multi_click(test_cell_pos(0, start), 2),
+                window,
+                cx,
+                MouseButton::Left,
+            );
+            this.drag_selection_to(test_cell_pos(0, end));
+            let text = this.selected_text();
+            this.end_selection_drag(cx);
+            text
+        });
+        assert_eq!(text.as_deref(), Some(line));
+    }
+}
+
+#[gpui::test]
+fn double_clicking_either_cell_of_a_wide_character_selects_its_word(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = test_viewport(test_term_with_text("文字 tail"), cx);
+    for col in 0..4 {
+        let text = with_viewport(&view, cx, |this, window, cx| {
+            this.handle_mouse_down(
+                &test_multi_click(test_cell_pos(0, col), 2),
+                window,
+                cx,
+                MouseButton::Left,
+            );
+            let text = this.selected_text();
+            this.end_selection_drag(cx);
+            text
+        });
+        assert_eq!(text.as_deref(), Some("文字"), "column {col}");
+    }
+}
+
+#[gpui::test]
 fn the_autoscroll_ticker_does_not_collapse_a_word_or_line_selection(cx: &mut gpui::TestAppContext) {
     let term_lock = test_term_with_lines(30);
     let (view, cx) = test_viewport(term_lock, cx);
@@ -503,7 +553,7 @@ fn the_grid_stops_short_of_the_scrollbar_gutter(cx: &mut gpui::TestAppContext) {
     let (window_size, viewport) =
         cx.update(|window, app| (window.viewport_size(), view.read(app).viewport_bounds));
     let viewport = viewport.expect("the canvas records its bounds during prepaint");
-    let gutter = Scrollbar::gutter(ScrollbarAxis::Vertical);
+    let gutter = Scrollbar::gutter();
     // The always-visible scrollbar blocks mouse events across its whole
     // gutter, so text must never be laid out underneath it: a press there
     // could not start a selection, and the thumb would cover the glyphs.
@@ -966,4 +1016,32 @@ fn tab_is_the_shells_while_the_terminal_has_focus(cx: &mut gpui::TestAppContext)
             );
         }
     });
+}
+
+/// The editor font is any installed family, and a symbol or emoji face has no
+/// Latin letters to measure a cell with.
+#[gpui::test]
+fn an_editor_font_without_the_letter_m_still_lays_out_the_grid(cx: &mut gpui::TestAppContext) {
+    // Bundled, and holds emoji alone.
+    const EMOJI_FAMILY: &str = "Noto Emoji";
+
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    cx.update(|app| {
+        gitcomet_ui_kit::bundled_fonts::register(app).expect("the bundled fonts");
+        gitcomet_ui_kit::font_preferences::set_current(
+            app,
+            EMOJI_FAMILY.to_string(),
+            EMOJI_FAMILY.to_string(),
+            false,
+        );
+    });
+    let (view, cx) = test_viewport(test_term_with_lines(3), cx);
+    let metrics = cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.layout_cache = None;
+            view.terminal_layout_snapshot(window, cx).metrics
+        })
+    });
+    assert!(metrics.cell_width >= px(1.0));
+    assert!(metrics.cell_width <= metrics.font_size);
 }

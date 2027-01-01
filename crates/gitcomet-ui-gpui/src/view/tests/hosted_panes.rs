@@ -4,6 +4,10 @@
 use super::*;
 
 mod annotations;
+mod file_decor;
+mod list_stream;
+mod side_panels;
+mod stream_search;
 mod worktrees;
 use gitcomet_extension_api::{
     ChangeSource, DiffLineSide, DiffPane, DiffPaneOptions, DiffPanePolicy, DiffRowDecor,
@@ -22,6 +26,102 @@ mod one_sided;
 mod prefetch;
 #[path = "hosted_views.rs"]
 mod views;
+
+/// A test's pane with the decoration its `file_decor` gives every file:
+/// each `set_` replaces a part of it and asks the pane to show it on its
+/// file, as an owner's change to a file's records does. The records go when
+/// the pane lets go of the file.
+#[derive(Clone)]
+struct TestPane {
+    pane: DiffPane,
+    decor: std::rc::Rc<std::cell::RefCell<gitcomet_extension_api::DiffFileDecor>>,
+    released: std::rc::Rc<std::cell::RefCell<Vec<gitcomet_extension_api::DiffFile>>>,
+}
+
+impl std::ops::Deref for TestPane {
+    type Target = DiffPane;
+
+    fn deref(&self) -> &DiffPane {
+        &self.pane
+    }
+}
+
+impl TestPane {
+    /// `options` with a `file_decor` giving `decor`, and the pane they make.
+    fn create(
+        options: DiffPaneOptions,
+        decor: gitcomet_extension_api::DiffFileDecor,
+        create: impl FnOnce(DiffPaneOptions) -> DiffPane,
+    ) -> Self {
+        let decor = std::rc::Rc::new(std::cell::RefCell::new(decor));
+        let released: std::rc::Rc<std::cell::RefCell<Vec<_>>> = std::rc::Rc::default();
+        let (given, forgotten, noted) =
+            (decor.clone(), decor.clone(), std::rc::Rc::clone(&released));
+        let owner = options.on_event.clone();
+        let pane = create(DiffPaneOptions {
+            file_decor: Some(std::rc::Rc::new(move |_, _| given.borrow().clone())),
+            on_event: Some(std::rc::Rc::new(move |event, app| {
+                if let gitcomet_extension_api::DiffPaneEvent::FileReleased(file) = &event {
+                    *forgotten.borrow_mut() = Default::default();
+                    noted.borrow_mut().push(file.clone());
+                }
+                if let Some(owner) = &owner {
+                    owner(event, app);
+                }
+            })),
+            ..options
+        });
+        Self {
+            pane,
+            decor,
+            released,
+        }
+    }
+
+    /// The files the pane let go of, in order.
+    fn released(&self) -> Vec<gitcomet_extension_api::DiffFile> {
+        self.released.borrow().clone()
+    }
+
+    fn decorate(
+        &self,
+        change: impl FnOnce(&mut gitcomet_extension_api::DiffFileDecor),
+        app: &mut App,
+    ) {
+        change(&mut self.decor.borrow_mut());
+        let file = self
+            .pane
+            .target(app)
+            .map_or(gitcomet_extension_api::DiffFile::Snapshot, |target| {
+                gitcomet_extension_api::DiffFile::Target(target)
+            });
+        self.pane.refresh_file(&file, app);
+    }
+
+    fn set_views(&self, views: Vec<gitcomet_extension_api::DiffHostedView>, app: &mut App) {
+        self.decorate(|decor| decor.views = views, app);
+    }
+
+    fn set_insets(&self, insets: Vec<gitcomet_extension_api::DiffInset>, app: &mut App) {
+        self.decorate(|decor| decor.insets = insets, app);
+    }
+
+    fn set_annotations(
+        &self,
+        annotations: impl Into<Arc<gitcomet_extension_api::DiffAnnotations>>,
+        app: &mut App,
+    ) {
+        self.decorate(|decor| decor.annotations = annotations.into(), app);
+    }
+
+    fn set_context_actions(
+        &self,
+        actions: Vec<gitcomet_extension_api::DiffSelectionAction>,
+        app: &mut App,
+    ) {
+        self.decorate(|decor| decor.context_actions = actions, app);
+    }
+}
 
 fn git(dir: &Path, args: &[&str]) {
     crate::test_support::git(dir, args);
@@ -106,7 +206,7 @@ fn open_repository_with(
 
 /// [`open_repository_with`] with `lines` lines in each file, `a.rs` edited
 /// at `edits[0]` and `b.rs` at `edits[1]`.
-fn open_repository_of(
+pub(super) fn open_repository_of(
     cx: &mut gpui::TestAppContext,
     backend: Arc<dyn gitcomet_core::services::GitBackend>,
     lines: usize,
@@ -188,23 +288,19 @@ fn publish(
                 .update(cx, |model, cx| model.set_state(state, cx))
         });
     });
-    for _ in 0..3 {
-        cx.update(|window, app| {
-            let _ = window.draw(app);
-        });
-        cx.run_until_parked();
-    }
+    cx.run_until_parked();
 }
 
 /// Hands the store's state to the window until `ready` holds for it.
-fn settle(
+#[track_caller]
+pub(super) fn settle(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<GitCometView>,
     store: &AppStore,
     what: &str,
     mut ready: impl FnMut(&mut gpui::VisualTestContext) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + gitcomet_core::test_support::IO_TIMEOUT;
     loop {
         publish(cx, view, store.snapshot());
         if ready(cx) {
@@ -283,17 +379,17 @@ fn two_panes_and_a_list_change_cancel_and_drop_independently(cx: &mut gpui::Test
         (side == DiffLineSide::New && line == 4).then(|| DiffRowDecor::gutter("●"))
     });
     let (left, right, list) = cx.update(|_window, app| {
-        let left = host
-            .create_diff_pane(
-                &repository,
-                target("a.rs"),
-                DiffPaneOptions {
-                    decor: Some(decor),
-                    ..DiffPaneOptions::default()
-                },
-                app,
-            )
-            .unwrap();
+        let left = TestPane::create(
+            DiffPaneOptions::default(),
+            gitcomet_extension_api::DiffFileDecor {
+                row_decor: Some(decor),
+                ..Default::default()
+            },
+            |options| {
+                host.create_diff_pane(&repository, target("a.rs"), options, app)
+                    .unwrap()
+            },
+        );
         let right = host
             .create_diff_pane(
                 &repository,
@@ -2035,13 +2131,19 @@ fn a_sideless_decor_tint_follows_the_side_a_row_draws(cx: &mut gpui::TestAppCont
     let (_dir, _store, _view, cx, renderer) = difftastic_file(cx, "b.rs", 3);
     let pair = row_with_lines(&renderer, (Some(1), Some(1)), cx);
     cx.update(|_window, app| {
-        renderer.update(app, |pane, _| {
-            pane.hosted_decor.as_mut().unwrap().options.decor =
-                Some(std::rc::Rc::new(|side: DiffLineSide, line: u32| {
-                    (side == DiffLineSide::Old && line == 1).then(|| {
-                        DiffRowDecor::gutter("●").with_tint(gpui::hsla(0.5, 0.5, 0.5, 1.0))
-                    })
-                }));
+        renderer.update(app, |pane, cx| {
+            pane.set_file_decor(
+                gitcomet_extension_api::DiffFileDecor {
+                    row_decor: Some(std::rc::Rc::new(|side: DiffLineSide, line: u32| {
+                        (side == DiffLineSide::Old && line == 1).then(|| {
+                            DiffRowDecor::gutter("●").with_tint(gpui::hsla(0.5, 0.5, 0.5, 1.0))
+                        })
+                    })),
+                    ..Default::default()
+                }
+                .into(),
+                cx,
+            );
         });
         // Only the old line is tinted, so a tint means the old side was read.
         assert!(renderer.read(app).hosted_row_tint(pair, None).is_some());
@@ -2354,9 +2456,7 @@ fn hosted_renderer(
 }
 
 #[gpui::test]
-fn image_preview_regression_hosted_panes_zoom_without_changing_window_scale(
-    cx: &mut gpui::TestAppContext,
-) {
+fn image_preview_hosted_panes_zoom_without_changing_window_scale(cx: &mut gpui::TestAppContext) {
     let (dir, store, view, cx) = open_repository(cx);
     let paths = ["first.png", "second.png"];
     for path in paths {
@@ -2524,8 +2624,7 @@ fn first_session(store: &AppStore) -> u64 {
 fn snapshot_panes_diff_texts_without_a_repository(cx: &mut gpui::TestAppContext) {
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     publish(cx, &view, Arc::new(AppState::test_default()));
     let host = cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());
     let pane = cx.update(|_window, app| {
@@ -2690,6 +2789,80 @@ fn hosted_raw_bytes_finish_across_metadata_updates_and_reject_replaced_content(
 }
 
 #[gpui::test]
+fn patch_snapshot_only_materializes_visible_pairs_and_split_pages(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::Diff;
+    use gitcomet_extension_api::DiffLayout;
+    use std::fmt::Write as _;
+
+    const LINES: usize = 4096;
+    let mut patch = format!("diff --git a/file b/file\n@@ -1,{LINES} +1,{LINES} @@\n");
+    for (prefix, word) in [('-', "old"), ('+', "new")] {
+        for line in 0..LINES {
+            writeln!(patch, "{prefix}line {line} = {word} value").unwrap();
+        }
+    }
+    let target = DiffTarget::working_tree("file".into(), DiffArea::Unstaged);
+    let snapshot = DiffSnapshot::from_patch("file", Diff::from_unified(target, &patch));
+    install_example(test_cx);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(test_cx, store, events);
+    let pane = cx.update(|_, app| {
+        view.read(app)
+            .extension_window
+            .as_ref()
+            .unwrap()
+            .host()
+            .create_snapshot_pane(
+                snapshot,
+                DiffPaneOptions {
+                    layout: DiffLayout::Inline,
+                    ..Default::default()
+                },
+                app,
+            )
+            .unwrap()
+    });
+    let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    crate::view::test_support::redraw(cx);
+    let renderer = hosted_renderer(cx, &pane);
+    cx.update(|_, app| {
+        renderer.update(app, |diff, _| {
+            let count = diff.diff_word_highlights.iter().flatten().count();
+            assert!(
+                count < LINES / 2,
+                "highlighted {count} of {} lines",
+                LINES * 2
+            );
+            // Jump into the added half before its removed counterpart is visible.
+            let old = 2 + LINES / 2;
+            let new = old + LINES;
+            assert!(diff.diff_word_highlights[old].is_none());
+            diff.ensure_patch_diff_word_highlight_for_src_ix(new);
+            for ix in [old, new] {
+                let highlights = diff.diff_word_highlights[ix].as_ref().unwrap();
+                assert_eq!(highlights.len(), 1);
+                assert_eq!(highlights[0], 12..15);
+            }
+        });
+        pane.set_layout(DiffLayout::Split, app);
+    });
+    crate::view::test_support::redraw(cx);
+    cx.update(|_, app| {
+        let diff = renderer.read(app);
+        let rows = diff.diff_split_row_provider.as_ref().unwrap();
+        assert!(rows.materialized_row_count() < LINES / 2);
+        assert!(diff.patch_diff_split_row(LINES - 1).is_some());
+        assert!(
+            rows.materialized_row_count() < LINES / 2,
+            "jumping to the end built {} split rows",
+            rows.materialized_row_count()
+        );
+    });
+}
+
+#[gpui::test]
 fn hosted_search_counts_raw_source_lines_without_changing_navigation(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -2697,8 +2870,7 @@ fn hosted_search_counts_raw_source_lines_without_changing_navigation(
     use gitcomet_extension_api::DiffLayout;
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let target = DiffTarget::working_tree("search.txt".into(), DiffArea::Unstaged);
     let snapshots = [
         DiffSnapshot::new(
@@ -2843,8 +3015,7 @@ fn hosted_search_keeps_raw_markdown_while_navigation_uses_rendered_text(
 ) {
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let pane = cx.update(|_, app| {
         view.read(app)
             .extension_window
@@ -2899,8 +3070,7 @@ fn snapshot_markdown_images_resolve_relative_and_absolute_document_paths(
     let document = docs.join("readme.md");
     install_example(test_cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        test_cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(test_cx, store, events);
     let host = cx.update(|_, app| view.read(app).extension_window.as_ref().unwrap().host());
     let panes = [document.strip_prefix(&cwd).unwrap().to_path_buf(), document].map(|path| {
         let pane = cx.update(|_, app| {
@@ -2986,17 +3156,22 @@ fn whole_commit_panes_do_not_bind_contributions_to_ambiguous_file_lines(
     let pane = cx.update(|_, app| {
         let host = view.read(app).extension_window.as_ref().unwrap().host();
         let repository = host.active_repository(app).unwrap().unwrap();
-        let pane = host
-            .create_diff_pane(
-                &repository,
-                DiffTarget::commit_range(CommitId(head(dir.path()).into()), None, None),
-                DiffPaneOptions {
-                    layout: DiffLayout::Inline,
-                    ..Default::default()
-                },
-                app,
-            )
-            .unwrap();
+        let pane = TestPane::create(
+            DiffPaneOptions {
+                layout: DiffLayout::Inline,
+                ..Default::default()
+            },
+            Default::default(),
+            |options| {
+                host.create_diff_pane(
+                    &repository,
+                    DiffTarget::commit_range(CommitId(head(dir.path()).into()), None, None),
+                    options,
+                    app,
+                )
+                .unwrap()
+            },
+        );
         pane.set_insets(
             vec![DiffInset::new(
                 DiffLineSide::New,
@@ -3047,8 +3222,7 @@ fn a_pane_at_the_default_layout_follows_the_diff_setting(cx: &mut gpui::TestAppC
     use gitcomet_extension_api::DiffLayout;
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, app_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, app_cx) = GitCometView::open_test_window(cx, store, events);
     publish(app_cx, &view, Arc::new(AppState::test_default()));
     // The setting's own default is Split; the user chose Inline.
     app_cx.update(|_window, app| {
@@ -3279,8 +3453,7 @@ fn diff_engine_override_is_local_and_survives_snapshot_navigation(cx: &mut gpui:
     use gitcomet_core::diff_engine::DiffEngine;
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, app_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, app_cx) = GitCometView::open_test_window(cx, store, events);
     let (pane, other) = app_cx.update(|_, app| {
         let host = root.read(app).extension_window.as_ref().unwrap().host();
         let snapshot = || DiffSnapshot::from_patch("file.rs", gitcomet_core::domain::Diff::from_unified(
@@ -3478,7 +3651,7 @@ fn hosted_settings_follow_the_invoker_and_restore_the_primary_pane(
             );
             renderer.update(app, |pane, cx| {
                 pane.open_popover_for_bounds(
-                    PopoverKind::DiffActionMenu,
+                    PopoverKind::DiffMenu,
                     gpui::Bounds::new(point(px(20.0), px(20.0)), gpui::size(px(20.0), px(20.0))),
                     window,
                     cx,
@@ -3630,6 +3803,32 @@ fn grouped_file_lists_pin_the_current_group_without_replanning(cx: &mut gpui::Te
     };
     draw(cx);
     let (id, scroll, builds) = cx.update(|_window, app| list_view.read(app).test_parts());
+    let bar = cx.debug_bounds("hosted_file_list_scrollbar").unwrap();
+    let header = cx
+        .debug_bounds(selector(format!("hosted_file_list_{id}_header")))
+        .unwrap();
+    assert_eq!(bar.top(), header.bottom());
+    assert!(bar.size.height > px(0.));
+    let changes = std::rc::Rc::new(std::cell::Cell::new(0));
+    let _observation = cx.update(|_, app| {
+        let changes = changes.clone();
+        list.observe(move |_| changes.set(changes.get() + 1), app)
+            .unwrap()
+    });
+    let start = gpui::point(bar.center().x, bar.top() + px(8.));
+    cx.simulate_mouse_down(start, gpui::MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(
+        bar.center(),
+        Some(gpui::MouseButton::Left),
+        Default::default(),
+    );
+    draw(cx);
+    cx.simulate_mouse_up(bar.center(), gpui::MouseButton::Left, Default::default());
+    draw(cx);
+    assert!(scroll.0.borrow().base_handle.offset().y < px(0.));
+    assert_eq!(changes.get(), 0, "dragging the bar only scrolls the rows");
+    scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+    draw(cx);
     assert!(
         cx.debug_bounds(selector(format!("hosted_file_list_{id}_group_Added")))
             .is_some()
@@ -3775,9 +3974,44 @@ fn the_example_pops_its_pane_out_and_back(cx: &mut gpui::TestAppContext) {
     }
     assert!(pop_cx.debug_bounds("extension_pop_out").is_some());
     assert!(
+        pop_cx.debug_bounds("titlebar_drag").is_some(),
+        "the window has a title bar to move it by"
+    );
+    assert!(
         pop_cx.debug_bounds(row).is_some(),
         "the pane draws in its window"
     );
+    pop_cx.update(|window, app| {
+        crate::clipboard::copy_text(
+            window.window_handle().window_id(),
+            "notes".to_owned(),
+            crate::clipboard::CopySource::Extension,
+            "Review notes",
+            app,
+        );
+    });
+    pop_cx.run_until_parked();
+    assert!(pop_cx.debug_bounds("toast_close_1").is_some());
+    pop_cx.simulate_resize(gpui::size(px(360.0), px(240.0)));
+    pop_cx.run_until_parked();
+    let close = pop_cx.debug_bounds("toast_close_1").unwrap();
+    assert!(
+        close.right() <= px(360.0) && close.top() >= px(0.0),
+        "{close:?}"
+    );
+    pop_cx.simulate_click(close.center(), gpui::Modifiers::default());
+    pop_cx.run_until_parked();
+    assert!(pop_cx.debug_bounds("toast_close_1").is_none());
+    cx.update(|_, app| {
+        assert!(
+            view.read(app)
+                .toast_host
+                .read(app)
+                .toasts_for_tests(app)
+                .iter()
+                .all(|(_, message)| message != "Review notes copied to clipboard")
+        );
+    });
 
     // Closing it from its handle returns the pane.
     cx.update(|_window, app| {
@@ -3826,8 +4060,7 @@ fn a_pane_draws_its_owners_bar(cx: &mut gpui::TestAppContext) {
     use gitcomet_extension_api::{DiffBar, DiffBarItem, DiffFileNavigation, DiffLineRange};
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, app_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, app_cx) = GitCometView::open_test_window(cx, store, events);
     publish(app_cx, &view, Arc::new(AppState::test_default()));
     let host =
         app_cx.update(|_window, app| view.read(app).extension_window.as_ref().unwrap().host());
@@ -3849,11 +4082,11 @@ fn a_pane_draws_its_owners_bar(cx: &mut gpui::TestAppContext) {
                     .with_position(0, 5)
                     .with_item(
                         item("note")
-                            .enabled_when(Option::is_some)
+                            .enabled_when(Option::is_some, "Select lines first.")
                             .with_shortcut("c"),
                     )
                     .with_item(item("done").primary())
-                    .with_item(item("disabled").enabled(false)),
+                    .with_item(item("disabled").disabled_reason(Some("Not available here."))),
                 layout: gitcomet_extension_api::DiffLayout::Inline,
                 ..DiffPaneOptions::default()
             },

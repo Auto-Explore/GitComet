@@ -50,13 +50,22 @@ pub(super) fn model(
     let pane = this.diff_renderer.read(cx);
     let diff_target = pane.rendered_diff_target();
     let (disabled, label, icon, shortcut) = diff_hunk_primary_metadata(diff_target);
-    let patch = this.build_unified_patch_for_hunk_src_ix(repo_id, src_ix, cx);
+    let policy = pane.store.policy;
+    let patch = if policy.allow_stage || policy.allow_edit {
+        this.build_unified_patch_for_hunk_src_ix(repo_id, src_ix, cx)
+    } else {
+        None
+    };
 
     items.push(ContextMenuItem::Entry {
         label: label.into(),
         icon: Some(icon.into()),
         shortcut: shortcut.map(Into::into),
-        disabled: disabled || patch.is_none(),
+        disabled_reason: if disabled {
+            Some("Only working tree changes can be staged or unstaged.".into())
+        } else {
+            pane.index_patch_disabled_reason(patch.is_some())
+        },
         action: Box::new(diff_hunk_primary_action(repo_id, src_ix, diff_target)),
     });
 
@@ -83,7 +92,14 @@ pub(super) fn model(
             label: "Discard hunk".into(),
             icon: Some("icons/refresh.svg".into()),
             shortcut: Some(secondary_shortcut("U").into()),
-            disabled: !is_unstaged || patch.is_none(),
+            disabled_reason: if !is_unstaged {
+                Some("Only unstaged changes can be discarded.".into())
+            } else {
+                pane.patch_disabled_reason(
+                    pane.store.worktree_patch_disabled_reason(),
+                    patch.is_some(),
+                )
+            },
             action: Box::new(ContextMenuAction::ApplyWorktreePatch {
                 repo_id,
                 patch: patch.unwrap_or_default(),
@@ -92,6 +108,7 @@ pub(super) fn model(
         });
     }
 
+    super::diff_editor::push_edit_entry(this, &mut items, cx);
     ContextMenuModel::new(items)
 }
 

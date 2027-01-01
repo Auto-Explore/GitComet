@@ -25,6 +25,32 @@ fn bare_mode_change_invalidates_the_open_diff_without_losing_its_target() {
 }
 
 #[test]
+fn notify_fingerprint_tracks_stream_mode_and_scope_without_a_selection() {
+    use gitcomet_state::model::{DiffSelectionMode, StreamScope};
+
+    let mut state = AppState::test_default();
+    state.active_repo = Some(RepoId(1));
+    state.repos.push(RepoState::new_opening(
+        RepoId(1),
+        gitcomet_core::domain::RepoSpec {
+            workdir: "/tmp/stream".into(),
+        },
+    ));
+    let fingerprint = |state: &AppState| {
+        DiffRenderer::notify_fingerprint_for(&DiffPaneInput::selected(Arc::new(state.clone())))
+    };
+    state.diff_selection_mode = DiffSelectionMode::Stream;
+    let empty = fingerprint(&state);
+    state.repos[0].diff_state.stream_scope = Some(StreamScope::Worktree {
+        area: DiffArea::Staged,
+    });
+    let stream = fingerprint(&state);
+    assert_ne!(empty, stream);
+    state.diff_selection_mode = DiffSelectionMode::Single;
+    assert_ne!(stream, fingerprint(&state));
+}
+
+#[test]
 fn notify_fingerprint_tracks_line_stats_for_the_open_diff_area() {
     let repo_id = RepoId(1);
     let mut state = AppState::test_default();
@@ -60,7 +86,7 @@ fn notify_fingerprint_tracks_line_stats_for_the_open_diff_area() {
 }
 
 #[test]
-fn notify_fingerprint_tracks_disk_revs_only_for_working_tree_targets() {
+fn notify_fingerprint_tracks_disk_and_submodule_revs_only_for_working_tree_targets() {
     let repo_id = RepoId(1);
     let mut state = AppState::test_default();
     state.active_repo = Some(repo_id);
@@ -73,34 +99,40 @@ fn notify_fingerprint_tracks_disk_revs_only_for_working_tree_targets() {
 
     state.repos[0].diff_state.diff_target =
         Some(DiffTarget::working_tree("a.rs".into(), DiffArea::Unstaged));
-    let before =
-        DiffRenderer::notify_fingerprint_for(&DiffPaneInput::selected(Arc::new(state.clone())));
+    let fingerprint = |state: &AppState| {
+        DiffRenderer::notify_fingerprint_for(&DiffPaneInput::selected(Arc::new(state.clone())))
+    };
+    let before = fingerprint(&state);
     state.repos[0].worktree_change_rev += 1;
-    let after_worktree =
-        DiffRenderer::notify_fingerprint_for(&DiffPaneInput::selected(Arc::new(state.clone())));
+    let after_worktree = fingerprint(&state);
     assert_ne!(
         before, after_worktree,
         "a worktree change must reach the pane"
     );
     state.repos[0].local_worktree_write_rev += 1;
-    let after_local =
-        DiffRenderer::notify_fingerprint_for(&DiffPaneInput::selected(Arc::new(state.clone())));
+    let after_local = fingerprint(&state);
     assert_ne!(
         after_worktree, after_local,
         "a finished git command must reach the pane"
+    );
+    state.repos[0].submodules_rev += 1;
+    assert_ne!(
+        after_local,
+        fingerprint(&state),
+        "a late submodule listing can change the icon"
     );
 
     state.repos[0].diff_state.diff_target = Some(DiffTarget::commit(
         gitcomet_core::domain::CommitId(std::sync::Arc::from("abc")),
         "a.rs".into(),
     ));
-    let commit_before =
-        DiffRenderer::notify_fingerprint_for(&DiffPaneInput::selected(Arc::new(state.clone())));
+    let commit_before = fingerprint(&state);
     state.repos[0].worktree_change_rev += 1;
     state.repos[0].local_worktree_write_rev += 1;
+    state.repos[0].submodules_rev += 1;
     assert_eq!(
         commit_before,
-        DiffRenderer::notify_fingerprint_for(&DiffPaneInput::selected(Arc::new(state.clone()))),
+        fingerprint(&state),
         "a commit's file does not live on disk; nothing to check"
     );
 }
@@ -246,16 +278,16 @@ fn explicit_wheel_master_at_top_pulls_stale_follower_to_top() {
 
 #[test]
 fn revealed_whitespace_wrap_ranges_follow_rendered_tab_markers() {
-    let tab_width = 4;
+    let mut wrapper = rows::DiffTextWrapper::monospace(4, 4);
 
     // The tab after "a" runs to the stop at column 4.
-    let hidden = diff_wrap_byte_ranges_for_text(tab_width, "a   b", Some("a\tb"), 4, false)
+    let hidden = diff_wrap_byte_ranges_for_text(&mut wrapper, "a   b", Some("a\tb"), false)
         .into_iter()
         .map(rows::DiffWrapByteRange::range)
         .collect::<Vec<_>>();
     assert_eq!(hidden, vec![0..4, 4..5]);
 
-    let revealed = diff_wrap_byte_ranges_for_text(tab_width, "a   b", Some("a\tb"), 4, true)
+    let revealed = diff_wrap_byte_ranges_for_text(&mut wrapper, "a   b", Some("a\tb"), true)
         .into_iter()
         .map(rows::DiffWrapByteRange::range)
         .collect::<Vec<_>>();

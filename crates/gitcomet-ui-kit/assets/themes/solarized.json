@@ -450,30 +450,30 @@
             "foreground": "#526300ff",
             "background": {
               "hex": "#526300ff",
-              "alpha": 0.12
+              "alpha": 0.08
             },
             "word_background": {
               "hex": "#526300ff",
-              "alpha": 0.2
+              "alpha": 0.18
             },
             "focused_background": {
               "hex": "#526300ff",
-              "alpha": 0.17
+              "alpha": 0.1
             }
           },
           "removed": {
             "foreground": "#b10000ff",
             "background": {
               "hex": "#b10000ff",
-              "alpha": 0.12
+              "alpha": 0.06
             },
             "word_background": {
               "hex": "#b10000ff",
-              "alpha": 0.2
+              "alpha": 0.15
             },
             "focused_background": {
               "hex": "#b10000ff",
-              "alpha": 0.17
+              "alpha": 0.075
             }
           },
           "modified": {

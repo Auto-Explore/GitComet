@@ -225,7 +225,7 @@ pub(crate) fn commit_file_change_from_diff(
         .filter(|_| !is_submodule)
         .zip(new_id.or(old_id))
         .and_then(|(pointers, id)| pointers.state(repo, id, link));
-    let hash = |id: gix::ObjectId| ObjectHash(id.to_string().into());
+    let hash = |id: gix::ObjectId| ObjectHash(oid_to_arc_str(&id));
     Ok(Some(
         CommitFileChange::new(
             path_buf_from_git_bytes(location.as_ref(), "gix commit details diff path")?,
@@ -311,7 +311,15 @@ pub(crate) fn commit_file_changes(
         }
     };
 
-    tree_diff_file_changes(owner, repo, parent_tree.as_ref(), &commit_tree)
+    let mut files = tree_diff_file_changes(owner, repo, parent_tree.as_ref(), &commit_tree)?;
+    if let Some((_, tree)) = stash_untracked_source(repo, commit)? {
+        let mut additions = tree_diff_file_changes(owner, repo, None, &tree)?;
+        additions.append(&mut files);
+        additions.sort_by(|a, b| a.path.cmp(&b.path));
+        additions.dedup_by(|a, b| a.path == b.path);
+        return Ok(additions);
+    }
+    Ok(files)
 }
 
 /// List the files that differ between two commits (`from` → `to`), for the

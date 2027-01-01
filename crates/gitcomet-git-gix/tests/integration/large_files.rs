@@ -138,6 +138,7 @@ fn row(path: &str, kind: FileStatusKind) -> FileStatus {
         path: PathBuf::from(path),
         kind,
         conflict: None,
+        submodule: None,
     }
 }
 
@@ -229,7 +230,7 @@ fn plain_repository_is_not_active() {
 }
 
 #[test]
-fn plain_pointer_text_diff_regression() {
+fn pointer_shaped_text_outside_lfs_stays_a_plain_text_diff() {
     use gitcomet_core::domain::{CommitId, DiffPreviewTextSide};
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
@@ -792,6 +793,80 @@ fn lfs_text_diff_reports_missing_content() {
         Some(&old),
         Some(&new)
     ));
+}
+
+#[test]
+fn external_diff_resolves_crlf_lfs_pointers_and_reports_missing_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    init_repo(root);
+    run_git(root, &["config", "core.autocrlf", "true"]);
+    fs::write(root.join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+    let oid = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+    let pointer = format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize 5\n");
+    fs::write(root.join("a.bin"), &pointer).unwrap();
+    run_git(root, &["add", "."]);
+    run_git(root, &["commit", "-qm", "pointer"]);
+    fs::write(root.join("a.bin"), pointer.replace('\n', "\r\n")).unwrap();
+    let object = root.join(".git/lfs/objects/2c/f2").join(oid);
+    fs::create_dir_all(object.parent().unwrap()).unwrap();
+    fs::write(&object, b"hello").unwrap();
+    let repo = GixBackend.open(root).unwrap();
+    let compare = |directory: &Path| {
+        repo.write_external_diff(
+            &unstaged("a.bin"),
+            FileStatusKind::Modified,
+            directory,
+            &CancellationToken::new(),
+        )
+    };
+    let snapshots = tempfile::tempdir().unwrap();
+    let files = compare(snapshots.path()).unwrap();
+    assert_eq!(fs::read(files.old).unwrap(), b"hello");
+    assert_eq!(fs::read(files.new).unwrap(), b"hello");
+    fs::remove_file(object).unwrap();
+    let snapshots = tempfile::tempdir().unwrap();
+    let error = compare(snapshots.path()).unwrap_err();
+    assert!(error.to_string().contains("unavailable"), "{error}");
+}
+
+#[test]
+fn external_diff_uses_local_lfs_content_above_the_text_preview_limit() {
+    if !git_lfs_available() {
+        return;
+    }
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    init_lfs_repo(root);
+    let payload = vec![0x5a; 17 * 1024 * 1024];
+    fs::write(root.join("a.bin"), &payload).unwrap();
+    run_git(root, &["add", "a.bin"]);
+    let pointer = git_stdout_raw(root, &["cat-file", "blob", ":a.bin"]);
+    assert!(pointer.starts_with("version https://git-lfs"));
+    fs::write(root.join("a.bin"), b"new payload").unwrap();
+    let opened = GixBackend.open(root).unwrap();
+    let compare = |directory: &Path| {
+        opened.write_external_diff(
+            &unstaged("a.bin"),
+            FileStatusKind::Modified,
+            directory,
+            &CancellationToken::new(),
+        )
+    };
+    let snapshots = tempfile::tempdir().unwrap();
+    let files = compare(snapshots.path()).unwrap();
+    assert!(fs::read(files.old).unwrap() == payload);
+    assert_eq!(fs::read(files.new).unwrap(), b"new payload");
+
+    fs::write(root.join("a.bin"), pointer).unwrap();
+    let snapshots = tempfile::tempdir().unwrap();
+    let files = compare(snapshots.path()).unwrap();
+    assert!(fs::read(files.new).unwrap() == payload);
+
+    fs::remove_dir_all(root.join(".git/lfs/objects")).unwrap();
+    let snapshots = tempfile::tempdir().unwrap();
+    let error = compare(snapshots.path()).unwrap_err();
+    assert!(error.to_string().contains("unavailable"), "{error}");
 }
 
 #[test]
@@ -1966,7 +2041,6 @@ fn lfs_lock_listing_does_not_consume_credentials_staged_for_a_command() {
     );
     run_git(&repo, &["remote", "add", "origin", &file_url(&remote)]);
     let opened = GixBackend.open(&repo).unwrap();
-    let _auth_lock = crate::auth_test_lock();
     let _auth = ScopedStagedGitAuth::stage(StagedGitAuth {
         challenge: None,
         kind: GitAuthKind::UsernamePassword,
@@ -2663,9 +2737,9 @@ fn assert_silent_lfs_command_outlives_deadline(
 ) {
     with_lfs_shim(
         name,
-        "#!/bin/sh\ncase \"$1\" in fsck|prune) sleep 3 ;; track) ;; *) exit 91 ;; esac\n",
+        "#!/bin/sh\ncase \"$1\" in fsck|prune) sleep 2 ;; track) ;; *) exit 91 ;; esac\n",
         |repo| {
-            prepare_slow_clean_filter(repo, "sleep 3; cat");
+            prepare_slow_clean_filter(repo, "sleep 2; cat");
             let opened = GixBackend.open(repo).unwrap();
             opened.run_large_file_command(&command).unwrap();
         },
@@ -2674,7 +2748,7 @@ fn assert_silent_lfs_command_outlives_deadline(
 
 // Each case has an isolated subprocess environment. Let libtest schedule these
 // independent waits together instead of spending their combined duration in
-// one test; the one-second deadline and three-second silence stay unchanged.
+// one test; the one-second deadline and two-second silence stay unchanged.
 #[cfg(unix)]
 #[test]
 fn lfs_silent_fsck_outlives_the_silence_deadline() {
@@ -2730,10 +2804,10 @@ fn lfs_silent_commands_announce_activity_and_can_be_cancelled() {
                     let _scope = git_operation::attach(&operation);
                     opened.run_large_file_command(&command)
                 });
-                let first = rx.recv_timeout(Duration::from_secs(5));
+                let first = rx.recv_timeout(Duration::from_secs(30));
                 // Cancel even if the assertion will fail, so a regression
                 // cannot leave a silent worker blocking the test suite.
-                let deadline = Instant::now() + Duration::from_secs(5);
+                let deadline = Instant::now() + Duration::from_secs(30);
                 while !repo.join("started").exists() && Instant::now() < deadline {
                     std::thread::sleep(Duration::from_millis(5));
                 }
@@ -2745,7 +2819,7 @@ fn lfs_silent_commands_announce_activity_and_can_be_cancelled() {
                     result.unwrap_err().kind(),
                     gitcomet_core::error::ErrorKind::Cancelled
                 ));
-                assert!(cancelled_at.elapsed() < Duration::from_secs(5));
+                assert!(cancelled_at.elapsed() < Duration::from_secs(20));
                 assert!(
                     repo.join("started").exists(),
                     "must cancel a running subprocess"

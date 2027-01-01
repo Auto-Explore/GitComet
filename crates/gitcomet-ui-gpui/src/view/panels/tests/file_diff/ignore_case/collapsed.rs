@@ -42,7 +42,7 @@ fn collapsed_mixed_hunk_omits_ignored_lines_and_keeps_real_line_numbers(
                         );
                     }
                 }
-                assert_eq!(pane.diff_nav_entries(), [0]);
+                assert_eq!(pane.diff_nav_entries().as_ref(), [0]);
                 pane.diff_search_active = true;
                 pane.diff_search_query = "where".into();
                 pane.diff_search_recompute_matches();
@@ -112,7 +112,7 @@ fn collapsed_case_only_notice_reveals_both_spellings_locally(cx: &mut gpui::Test
                     pane.effective_diff_content_mode(),
                     DiffContentMode::Collapsed
                 );
-                assert_eq!(pane.diff_nav_entries(), [1]);
+                assert_eq!(pane.diff_nav_entries().as_ref(), [1]);
                 match mode {
                     DiffViewMode::Inline => {
                         assert_eq!(
@@ -172,6 +172,58 @@ fn collapsed_case_only_notice_reveals_both_spellings_locally(cx: &mut gpui::Test
 fn spaced_query_edits(edits: &[(usize, &'static str, &'static str)]) -> (String, String, String) {
     let (patch, old, new) = build_collapsed_diff_multi_hunk_fixture_texts(edits);
     (patch.replace("src/lib.rs", "query.sql"), old, new)
+}
+
+#[gpui::test]
+fn collapsed_case_toggle_and_menu_follow_horizontal_scroll(cx: &mut gpui::TestAppContext) {
+    let (patch, old, new) = spaced_query_edits(&[
+        (5, "SELECT name", "select name"),
+        (16, "FROM users", "FROM accounts"),
+    ]);
+    let wide = "long line ".repeat(80);
+    let (view, renderer, cx) = open_diff(
+        cx,
+        "ignore_case_scroll",
+        DiffViewMode::Inline,
+        DiffArea::Unstaged,
+        (
+            patch.replace("line 15", &wide),
+            old.replace("line 15", &wide),
+            new.replace("line 15", &wide),
+        ),
+    );
+    set_diff_content_mode_for_test(cx, &view, DiffContentMode::Collapsed);
+    let toggle = "diff_case_show_4";
+    let before = cx.debug_bounds(toggle).unwrap();
+    let handle = cx.update(|_, app| {
+        renderer
+            .read(app)
+            .diff_scroll
+            .0
+            .borrow()
+            .base_handle
+            .clone()
+    });
+    handle.set_offset(gpui::point(gpui::px(-64.), gpui::px(0.)));
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        cx.debug_bounds(toggle).unwrap().left(),
+        before.left() - gpui::px(64.)
+    );
+    click_control(cx, toggle, gpui::MouseButton::Right);
+    cx.update(|_, app| {
+        assert!(matches!(
+            view.read(app)
+                .popover_host
+                .read(app)
+                .popover_kind_for_tests(),
+            Some(PopoverKind::DiffHunkMenu { src_ix: 4, .. })
+        ));
+    });
+    cx.simulate_keystrokes("escape");
+    draw_and_drain_test_window(cx);
+    click_control(cx, toggle, gpui::MouseButton::Left);
+    assert!(cx.debug_bounds("diff_case_hide_4").is_some());
 }
 
 #[gpui::test]
@@ -263,7 +315,7 @@ fn collapsed_case_hunk_menu_targets_the_exact_hunk_before_and_after_show(
                     assert!(matches!(menu, PopoverKind::DiffHunkMenu { src_ix:3, .. }));
                     let model = host.context_menu_model(&menu,cx).unwrap();
                     let enabled = |expected: &str| model.items.iter().any(|item| matches!(
-                        item, ContextMenuItem::Entry { label, disabled:false, .. } if label.as_ref()==expected
+                        item, ContextMenuItem::Entry { label, disabled_reason: None, .. } if label.as_ref()==expected
                     ));
                     assert!(enabled(if area == DiffArea::Unstaged {"Stage hunk"} else {"Unstage hunk"}));
                     assert_eq!(enabled("Discard hunk"), area == DiffArea::Unstaged);

@@ -3,22 +3,6 @@ use crate::model::{RepositoryKey, RepositoryPreferenceUpdate, SharedRepositoryPr
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::GitRepository;
 
-pub(super) fn lenient_preferences<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<BTreeMap<String, SharedRepositoryPreferences>, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(value
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(key, value)| {
-            serde_json::from_value(value.clone())
-                .ok()
-                .map(|prefs| (key.clone(), prefs))
-        })
-        .collect())
-}
-
 /// The listing includes the main worktree first, even when a linked one opens
 /// first. Keep unresolved legacy entries; only this new record is authoritative.
 /// Return the preferences independently of whether their migration was saved.
@@ -217,7 +201,7 @@ mod tests {
                 "open_repos": [],
                 "window_width": 1400,
                 "repository_preferences": {
-                    "common:/good": {"pinned_items": ["local:dev"]},
+                    "common:/good": {"pinned_items": ["local:dev"], "custom_name": 23},
                     "common:/bad": {"history_mode": "invalid"}
                 }
             }))
@@ -228,6 +212,7 @@ mod tests {
         assert_eq!(file.window_width, Some(1400));
         assert_eq!(file.repository_preferences.len(), 1);
         let good = &file.repository_preferences["common:/good"];
+        assert_eq!(good.custom_name, None);
         assert!(good.show_hidden_files);
         assert!(!good.show_ignored_files);
         assert!(good.pinned_items.contains("local:dev"));
@@ -290,6 +275,7 @@ mod tests {
         // Migration and several updates succeeded only in memory. The next
         // successful save must seed the missing disk record with all of them.
         let preferences = SharedRepositoryPreferences {
+            custom_name: Some("Comet".into()),
             history_mode: HistoryMode::FirstParent,
             pinned_items: BTreeSet::from(["local:main".into(), "local:dev".into()]),
             collapsed_items: BTreeSet::from(["group:local:existing".into()]),
@@ -300,6 +286,7 @@ mod tests {
             show_hidden_files: false,
             show_ignored_files: true,
             history_hidden_remotes: BTreeSet::from(["upstream".into()]),
+            flow_delete_remote: BTreeMap::from([("release".into(), true)]),
         };
         persist_repository_preference_updates(
             &path,

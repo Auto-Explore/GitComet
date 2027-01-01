@@ -5,7 +5,6 @@
 use super::{ControlActivation, ControlInteractionExt, InteractionState, InteractionStyle};
 use crate::icons::svg_icon;
 use crate::theme::AppTheme;
-use crate::tooltip::GitCometTooltipExt as _;
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{ClickEvent, Div, SharedString, Stateful, Window, div, px};
@@ -25,6 +24,7 @@ const MINIMUM_LABEL_EM: f32 = 2.0;
 enum SegmentSizing {
     Natural,
     SelectedPriority,
+    IconsForInactive,
 }
 
 type Activation = Rc<dyn Fn(&ClickEvent, &mut Window, &mut gpui::App)>;
@@ -35,7 +35,7 @@ pub struct Segment {
     label: SharedString,
     icon: Option<SharedString>,
     selected: bool,
-    disabled: bool,
+    disabled_reason: Option<SharedString>,
     tooltip: Option<(SharedString, Vec<SharedString>)>,
 }
 
@@ -47,7 +47,7 @@ impl Segment {
             label: label.into(),
             icon: None,
             selected: false,
-            disabled: false,
+            disabled_reason: None,
             tooltip: None,
         }
     }
@@ -63,8 +63,8 @@ impl Segment {
         self
     }
 
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+    pub fn disabled_reason(mut self, reason: Option<impl Into<SharedString>>) -> Self {
+        self.disabled_reason = reason.map(Into::into);
         self
     }
 
@@ -158,6 +158,7 @@ pub struct SegmentedControl {
     segments: Vec<Segment>,
     sizing: SegmentSizing,
     font: Option<gpui::Font>,
+    track_background: Option<gpui::Rgba>,
 }
 
 impl SegmentedControl {
@@ -168,6 +169,7 @@ impl SegmentedControl {
             segments: Vec::new(),
             sizing: SegmentSizing::Natural,
             font: None,
+            track_background: None,
         }
     }
 
@@ -178,6 +180,16 @@ impl SegmentedControl {
 
     pub fn adaptive(mut self) -> Self {
         self.sizing = SegmentSizing::SelectedPriority;
+        self
+    }
+
+    pub(super) fn fold_inactive_labels(mut self) -> Self {
+        self.sizing = SegmentSizing::IconsForInactive;
+        self
+    }
+
+    pub(super) fn track_background(mut self, color: gpui::Rgba) -> Self {
+        self.track_background = Some(color);
         self
     }
 
@@ -239,7 +251,9 @@ impl SegmentedControl {
             })
             .collect();
         match self.sizing {
-            SegmentSizing::Natural => self.render_track(theme, scale, callbacks, None),
+            SegmentSizing::Natural | SegmentSizing::IconsForInactive => {
+                self.render_track(theme, scale, callbacks, None)
+            }
             SegmentSizing::SelectedPriority => div()
                 .id(SharedString::from(format!("{}_container", self.id)))
                 .flex_1()
@@ -281,7 +295,9 @@ impl SegmentedControl {
             .p(scale.px(TRACK_INSET_PX))
             .gap(scale.px(SEGMENT_GAP_PX))
             .rounded(px(theme.radii.row))
-            .bg(theme.hover_overlay())
+            .bg(self
+                .track_background
+                .unwrap_or_else(|| theme.hover_overlay()))
             .when_some(self.font, |track, font| track.font(font));
         if let Some(layout) = &allocation {
             track = track.w(layout.iter().map(|s| s.width).sum::<gpui::Pixels>()
@@ -294,14 +310,16 @@ impl SegmentedControl {
                 label,
                 icon,
                 selected,
-                disabled,
+                disabled_reason,
                 tooltip,
             } = segment;
+            let disabled = disabled_reason.is_some();
             let text = if selected {
                 theme.colors.foreground.primary
             } else {
                 theme.colors.foreground.secondary
             };
+            let has_icon = icon.is_some();
             let selector = id.clone();
             let icon_selector = format!("{id}_icon");
             let label_selector = format!("{id}_label");
@@ -324,11 +342,12 @@ impl SegmentedControl {
                 })
                 .text_size(theme.ui_text(FONT_SIZE_PX))
                 .text_color(text)
-                .control_interaction(
+                .control_interaction_with_help(
+                    theme,
                     style,
-                    InteractionState::default()
-                        .selected(selected, raised)
-                        .disabled(disabled),
+                    InteractionState::default().selected(selected, raised),
+                    disabled_reason,
+                    tooltip,
                 )
                 .on_activate(
                     disabled,
@@ -340,11 +359,14 @@ impl SegmentedControl {
                         .flex_none()
                         .debug_selector(move || icon_selector)
                 }));
-            let show_label = allocation.as_ref().is_none_or(|layout| layout[index].label);
+            let show_label = match self.sizing {
+                SegmentSizing::IconsForInactive => selected || !has_icon,
+                _ => allocation.as_ref().is_none_or(|layout| layout[index].label),
+            };
             if let Some(layout) = &allocation {
                 button = button.w(layout[index].width).flex_none();
             }
-            if show_label {
+            if show_label && !label.is_empty() {
                 button = button.child(
                     div()
                         .min_w(px(0.0))
@@ -352,9 +374,6 @@ impl SegmentedControl {
                         .debug_selector(move || label_selector)
                         .child(label),
                 );
-            }
-            if let Some((label, shortcuts)) = tooltip {
-                button = button.gitcomet_tooltip_keyed(theme, label, shortcuts);
             }
             track = track.child(button);
         }
@@ -452,7 +471,10 @@ mod tests {
                     .segment(
                         Segment::new("picker_split", "Split")
                             .selected(selected == 1)
-                            .disabled(self.split_disabled),
+                            .disabled_reason(
+                                self.split_disabled
+                                    .then_some("Split view needs a wider window."),
+                            ),
                     )
                     .render(
                         self.theme,
@@ -502,6 +524,10 @@ mod tests {
             split_disabled: true,
         });
         crate::test_support::redraw(cx);
+        assert_eq!(
+            crate::test_support::hover_tooltip(cx, "picker_split").as_deref(),
+            Some("Split view needs a wider window.")
+        );
         let split = cx.debug_bounds("picker_split").unwrap();
         cx.simulate_click(split.center(), gpui::Modifiers::default());
         crate::test_support::redraw(cx);

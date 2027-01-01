@@ -226,8 +226,8 @@ impl GitRepository for ControlledRewordRepo {
     fn stash_create(&self, message: &str, untracked: bool) -> Result<()> {
         self.fallback.stash_create(message, untracked)
     }
-    fn stash_apply(&self, index: usize) -> Result<()> {
-        self.fallback.stash_apply(index)
+    fn stash_apply(&self, commit: &CommitId) -> Result<()> {
+        self.fallback.stash_apply(commit)
     }
     fn stash_drop(&self, index: usize) -> Result<()> {
         self.fallback.stash_drop(index)
@@ -257,8 +257,14 @@ impl GitRepository for ControlledRewordRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         self.fallback.push_with_output()
     }
-    fn discard_worktree_changes(&self, paths: &[&Path]) -> Result<()> {
-        self.fallback.discard_worktree_changes(paths)
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        paths: &[&Path],
+        policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+        self.fallback
+            .discard_worktree_changes_with_submodules(paths, policy, target)
     }
 }
 
@@ -282,9 +288,7 @@ fn fixture<'a>(
         paused: std::sync::atomic::AtomicBool::new(false),
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
     show_rewordable_commit(cx, &view, original);
     cx.update(|_, app| {
         view.read(app)
@@ -296,7 +300,7 @@ fn fixture<'a>(
     open_commit_reword_from_menu(cx);
     cx.update(|window, app| {
         view.read(app).details_pane.clone().update(app, |pane, cx| {
-            pane.commit_reword_input
+            pane.commit_reword_message_editor
                 .update(cx, |input, cx| input.set_text("Updated message", cx));
         });
         let _ = window.draw(app);
@@ -313,13 +317,16 @@ fn wait_for(
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let done = cx.update(|_, app| {
-            let state = view.read(app).store.snapshot();
+            let store = view.read(app).store.clone();
+            // Read the state to show after the check: a call that the check
+            // sees can be newer than a state read before it.
+            let done = ready(&store.snapshot());
             view.update(app, |this, cx| {
                 // The panels fixture helper also replaces the store snapshot;
                 // doing that here could erase a newer worker result.
-                crate::view::test_support::push_test_state(this, Arc::clone(&state), cx)
+                crate::view::test_support::push_test_state(this, store.snapshot(), cx)
             });
-            ready(&state)
+            done
         });
         cx.run_until_parked();
         crate::view::test_support::redraw(cx);
@@ -367,7 +374,9 @@ fn assert_read_only(
             .read(app)
             .details_pane
             .read(app)
-            .commit_reword_input
+            .commit_reword_message_editor
+            .read(app)
+            .input()
             .read(app)
             .is_read_only()),
         expected
@@ -393,7 +402,9 @@ fn reword_success_keeps_pending_text_read_only_and_selects_updated_details(
             .read(app)
             .details_pane
             .read(app)
-            .commit_reword_input
+            .commit_reword_message_editor
+            .read(app)
+            .input()
             .clone();
         input.update(app, |input, cx| input.select_all_text(window, cx));
         assert_eq!(
@@ -480,9 +491,9 @@ fn reword_failure_unlocks_and_can_be_submitted_again(cx: &mut gpui::TestAppConte
             .read(app)
             .details_pane
             .read(app)
-            .commit_reword_input
+            .commit_reword_message_editor
             .clone();
-        window.focus(&input.read(app).focus_handle(), app);
+        window.focus(&input.read(app).focus_handle(app), app);
     });
     cx.simulate_keystrokes("secondary-enter");
     assert_ne!(submission(&view, cx), Some(first));

@@ -30,8 +30,7 @@ fn assert_first_entry_has_no_enter_shortcut(model: &ContextMenuModel, expected_l
 #[gpui::test]
 fn context_menu_default_actions_do_not_render_enter_shortcuts(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(42);
     let commit_id = CommitId("0123456789abcdef".into());
@@ -140,10 +139,14 @@ fn context_menu_default_actions_do_not_render_enter_shortcuts(cx: &mut gpui::Tes
             view.update(app, |this, cx| {
                 this.popover_host.update(cx, |host, cx| {
                     host.context_menu_model(
-                        &PopoverKind::CommitFileMenu {
+                        &PopoverKind::ChangeFileMenu {
                             repo_id,
-                            commit_id: commit_id.clone(),
-                            path: path.clone(),
+                            target: gitcomet_core::domain::DiffTarget::commit(
+                                commit_id.clone(),
+                                path.clone(),
+                            ),
+                            kind: gitcomet_core::domain::FileStatusKind::Modified,
+                            is_submodule: false,
                         },
                         cx,
                     )

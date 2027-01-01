@@ -3,11 +3,12 @@
 
 use super::{
     actions_emit_effects, begin_commit_action, begin_local_action, external_and_history,
-    maintenance, refresh_selected_head_gitlink, repo_management, util, worktree_removal,
+    force_offers, maintenance, refresh_selected_head_gitlink, repo_management, submodule_push,
+    util, worktree_removal,
 };
 use crate::model::{AppState, AuthPromptState, AuthRetryOperation, CommitRequest, RepoId};
 use crate::model::{AuthPromptKind, AuthPromptStatus};
-use crate::msg::{Effect, Msg, RepoCommandKind};
+use crate::msg::{Effect, FetchMsg, Msg, RepoCommandKind};
 use crate::store::reducer::prepared::ReducerInputs;
 use crate::store::repository_runtime::RepositoryRuntimes;
 #[cfg(test)]
@@ -50,9 +51,17 @@ fn auth_prompt_for_safe_push_after_commit(
 fn auth_prompt_for_commit(
     repo_id: RepoId,
     request: CommitRequest,
+    shelve: Option<crate::model::SubmoduleShelve>,
     error: &gitcomet_core::error::Error,
 ) -> Option<AuthPromptState> {
-    auth_prompt_for_error(error, AuthRetryOperation::Commit { repo_id, request })
+    auth_prompt_for_error(
+        error,
+        AuthRetryOperation::Commit {
+            repo_id,
+            request,
+            shelve,
+        },
+    )
 }
 
 fn auth_prompt_for_clone(
@@ -122,10 +131,12 @@ fn cancel_auth_validation(state: &mut AppState) {
 /// it: that failure is reported as an ordinary error instead, and its
 /// operation can be retried once the pending prompt is answered.
 fn may_install_auth_prompt(state: &AppState, prompt: &AuthPromptState) -> bool {
-    state
-        .auth_prompt
-        .as_ref()
-        .is_none_or(|pending| pending.operation == prompt.operation)
+    auth_operation_repo_id(&prompt.operation)
+        .is_none_or(|id| state.repos.iter().any(|repo| repo.id == id))
+        && state
+            .auth_prompt
+            .as_ref()
+            .is_none_or(|pending| pending.operation == prompt.operation)
 }
 
 fn auth_operation_repo_id(operation: &AuthRetryOperation) -> Option<RepoId> {
@@ -186,7 +197,20 @@ fn retry_msg_for_auth_operation(operation: AuthRetryOperation) -> Option<Msg> {
         AuthRetryOperation::SafePushAfterCommit { repo_id, context } => {
             Some(Msg::SafePushAfterCommit { repo_id, context })
         }
-        AuthRetryOperation::Commit { repo_id, request } => Some(Msg::Commit { repo_id, request }),
+        AuthRetryOperation::Commit {
+            repo_id,
+            request,
+            shelve: None,
+        } => Some(Msg::Commit { repo_id, request }),
+        AuthRetryOperation::Commit {
+            repo_id,
+            request,
+            shelve: Some(shelve),
+        } => Some(Msg::CommitShelvingSubmodules {
+            repo_id,
+            request,
+            shelve,
+        }),
         AuthRetryOperation::Clone { url, dest } => Some(Msg::CloneRepo { url, dest }),
     }
 }
@@ -241,14 +265,33 @@ pub(super) fn annex_adjusted_refusal(
     if !repo.annex_takes_over_pull_push(&settings) {
         return None;
     }
-    annex_refusal(
-        inputs,
-        state,
-        repo_id,
-        action,
-        "is not available here: adjusted content must not be merged or published through plain Git",
-    )
+    annex_refusal(inputs, state, repo_id, action, ADJUSTED_CONTENT)
 }
+
+/// A push or fast-forward of a named adjusted branch is as unsafe as the
+/// current branch's, whichever branch HEAD is on.
+pub(super) fn annex_adjusted_branch_op_refusal(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    op: &crate::msg::BranchOp,
+) -> Option<Vec<Effect>> {
+    use crate::msg::BranchOp;
+    let (branch, action) = match op {
+        BranchOp::Push(request) => (&request.local_branch, "Push"),
+        BranchOp::FastForward(request) => (&request.branch, "Fast-forward"),
+        BranchOp::SetUpstream { .. } | BranchOp::UnsetUpstream { .. } => return None,
+    };
+    if !state.large_file_settings.annex_pull_push {
+        return None;
+    }
+    let repo = state.repos.iter().find(|repo| repo.id == repo_id)?;
+    let (base, _) = repo.annex_adjusted(branch)?;
+    refuse_on_adjusted_branch(inputs, state, repo_id, action, ADJUSTED_CONTENT, base)
+}
+
+const ADJUSTED_CONTENT: &str =
+    "is not available here: adjusted content must not be merged or published through plain Git";
 
 pub(super) fn annex_refusal(
     inputs: &ReducerInputs,
@@ -257,10 +300,22 @@ pub(super) fn annex_refusal(
     action: &str,
     reason: &str,
 ) -> Option<Vec<Effect>> {
-    let repo = state.repos.iter_mut().find(|repo| repo.id == repo_id)?;
+    let repo = state.repos.iter().find(|repo| repo.id == repo_id)?;
     let base = repo
         .annex_adjusted_branch()
         .map_or_else(String::new, |(base, _)| base.to_string());
+    refuse_on_adjusted_branch(inputs, state, repo_id, action, reason, &base)
+}
+
+fn refuse_on_adjusted_branch(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    action: &str,
+    reason: &str,
+    base: &str,
+) -> Option<Vec<Effect>> {
+    let repo = state.repos.iter_mut().find(|repo| repo.id == repo_id)?;
     let summary = format!(
         "{action} on a git-annex adjusted branch {reason}. Check out {base} to use plain Git."
     );
@@ -285,19 +340,15 @@ pub(crate) fn repo_command_replay_msg_for_test(
     retry_msg_for_repo_command(repo_id, command)
 }
 
-fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Option<Msg> {
+pub(super) fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Option<Msg> {
     Some(match command {
-        RepoCommandKind::FetchAll => Msg::Fetch(crate::msg::FetchMsg::All { repo_id }),
-        RepoCommandKind::FetchRemote { remote } => {
-            Msg::Fetch(crate::msg::FetchMsg::Remote { repo_id, remote })
-        }
-        RepoCommandKind::FetchRefspecs { remote, refspecs } => {
-            Msg::Fetch(crate::msg::FetchMsg::Refspecs {
-                repo_id,
-                remote,
-                refspecs,
-            })
-        }
+        RepoCommandKind::FetchAll => Msg::Fetch(FetchMsg::All { repo_id }),
+        RepoCommandKind::FetchRemote { remote } => Msg::Fetch(FetchMsg::Remote { repo_id, remote }),
+        RepoCommandKind::FetchRefspecs { remote, refspecs } => Msg::Fetch(FetchMsg::Refspecs {
+            repo_id,
+            remote,
+            refspecs,
+        }),
         RepoCommandKind::PruneMergedBranches => Msg::PruneMergedBranches { repo_id },
         RepoCommandKind::PruneLocalTags => Msg::PruneLocalTags { repo_id },
         RepoCommandKind::RunMaintenance => Msg::StartRepoMaintenance { repo_id },
@@ -317,7 +368,7 @@ fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Opti
         },
         RepoCommandKind::SquashRef { reference } => Msg::SquashRef { repo_id, reference },
         RepoCommandKind::Push => Msg::Push { repo_id },
-        RepoCommandKind::PushWithTags { request } => Msg::PushWithTags { repo_id, request },
+        RepoCommandKind::PushWithTags { push } => Msg::PushWithTags { repo_id, push },
         RepoCommandKind::PushAfterCommit {
             target,
             set_upstream,
@@ -335,14 +386,11 @@ fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Opti
             remote,
             branch,
         },
-        RepoCommandKind::SetUpstreamBranch { branch, upstream } => Msg::SetUpstreamBranch {
+        RepoCommandKind::PushSubmodules { pointers, then } => Msg::PushSubmodules {
             repo_id,
-            branch,
-            upstream,
+            pointers,
+            then,
         },
-        RepoCommandKind::UnsetUpstreamBranch { branch } => {
-            Msg::UnsetUpstreamBranch { repo_id, branch }
-        }
         RepoCommandKind::DeleteRemoteBranch { remote, branch } => Msg::DeleteRemoteBranch {
             repo_id,
             remote,
@@ -468,6 +516,7 @@ fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Opti
             annotated,
         },
         RepoCommandKind::DeleteTag { name } => Msg::DeleteTag { repo_id, name },
+        RepoCommandKind::BranchOp(op) => Msg::BranchOp { repo_id, op },
         RepoCommandKind::PushTag { remote, name } => Msg::PushTag {
             repo_id,
             remote,
@@ -497,10 +546,10 @@ fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Opti
         RepoCommandKind::CheckoutConflictBase { path } => {
             Msg::CheckoutConflictBase { repo_id, path }
         }
-        RepoCommandKind::LaunchMergetool { path } => Msg::LaunchMergetool { repo_id, path },
-        RepoCommandKind::ExportPatch { commit_id, dest } => Msg::ExportPatch {
+        RepoCommandKind::LaunchMergetool { merge } => Msg::LaunchMergetool { repo_id, merge },
+        RepoCommandKind::ExportPatch { commit_ids, dest } => Msg::ExportPatch {
             repo_id,
-            commit_id,
+            commit_ids,
             dest,
         },
         RepoCommandKind::ApplyPatch { patch } => Msg::ApplyPatch { repo_id, patch },
@@ -576,6 +625,7 @@ fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Opti
         // possible; there is just nothing here that an auth prompt could fix.
         RepoCommandKind::AppendGitignorePatterns { .. }
         | RepoCommandKind::AppendGitattributesRule { .. } => return None,
+        RepoCommandKind::GitFlow(command) => return command.retry_msg(repo_id),
         // Network LFS/annex commands fail for want of credentials like fetch.
         RepoCommandKind::LargeFile { command } => Msg::RunLargeFileCommand { repo_id, command },
         // Not replayable because command metadata does not retain original content.
@@ -729,13 +779,19 @@ fn replay_auth_prompt(
 
 pub(super) fn cancel_auth_prompt(state: &mut AppState) -> Vec<Effect> {
     cancel_auth_validation(state);
-    if let Some(prompt) = state.auth_prompt.as_ref() {
-        super::reword::cancel_auth(state, &prompt.operation.clone());
+    clear_staged_git_auth_env();
+    let Some(prompt) = state.auth_prompt.take() else {
+        return Vec::new();
+    };
+    super::reword::cancel_auth(state, &prompt.operation);
+    super::submodule_push::auth_cancelled(state, &prompt.operation);
+    super::linked_commit::auth_cancelled(state, &prompt.operation);
+    if let AuthRetryOperation::RepoCommand { repo_id, command } = &prompt.operation
+        && let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == *repo_id)
+    {
+        return super::git_flow::cancel_fetch_auth(repo, command);
     }
-    if let Some(AuthPromptState {
-        operation: AuthRetryOperation::Clone { dest, .. },
-        ..
-    }) = state.auth_prompt.take()
+    if let AuthRetryOperation::Clone { dest, .. } = prompt.operation
         && state.clone.as_ref().is_some_and(|operation| {
             operation.dest.as_ref() == &dest
                 && matches!(
@@ -748,7 +804,6 @@ pub(super) fn cancel_auth_prompt(state: &mut AppState) -> Vec<Effect> {
         // that request is quiet and requires no process-abort effect.
         state.clone = None;
     }
-    clear_staged_git_auth_env();
     Vec::new()
 }
 
@@ -787,7 +842,12 @@ pub(super) fn clone_repo_finished(
     effects
 }
 
-pub(super) fn commit(state: &mut AppState, repo_id: RepoId, request: CommitRequest) -> Vec<Effect> {
+pub(super) fn commit(
+    state: &mut AppState,
+    repo_id: RepoId,
+    request: CommitRequest,
+    shelve: Option<crate::model::SubmoduleShelve>,
+) -> Vec<Effect> {
     begin_commit_action(state, repo_id);
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         repo_state.pending.commit_retry = Some(request.clone());
@@ -797,6 +857,7 @@ pub(super) fn commit(state: &mut AppState, repo_id: RepoId, request: CommitReque
         request,
         identity: None,
         auth: None,
+        shelve,
     }]
 }
 
@@ -806,6 +867,7 @@ pub(super) fn commit_finished(
     state: &mut AppState,
     repo_id: RepoId,
     request: CommitRequest,
+    shelve: Option<crate::model::SubmoduleShelve>,
     result: Result<CommitOperationOutcome, Error>,
 ) -> Vec<Effect> {
     let outcome = result.as_ref().ok().cloned();
@@ -813,7 +875,7 @@ pub(super) fn commit_finished(
     let auth_prompt = result
         .as_ref()
         .err()
-        .and_then(|error| auth_prompt_for_commit(repo_id, request.clone(), error))
+        .and_then(|error| auth_prompt_for_commit(repo_id, request.clone(), shelve, error))
         .filter(|prompt| may_install_auth_prompt(state, prompt));
     let mut effects = actions_emit_effects::commit_finished(
         inputs,
@@ -833,10 +895,10 @@ pub(super) fn commit_finished(
         clear_staged_git_auth_env();
         install_auth_prompt(state, prompt);
     }
-    if push_after_commit && let Some(push) = annex_takeover(inputs, repos, state, repo_id, false) {
-        effects.extend(push);
-    } else if push_after_commit && let Some(outcome) = outcome {
-        effects.extend(actions_emit_effects::safe_push_after_commit(
+    if push_after_commit && let Some(outcome) = outcome {
+        effects.extend(push_after_commit_of(
+            inputs,
+            repos,
             state,
             repo_id,
             SafePushAfterCommitContext {
@@ -849,6 +911,19 @@ pub(super) fn commit_finished(
         ));
     }
     effects
+}
+
+/// Commit & Push's push of the commit `context` describes: git-annex's own
+/// push where annex takes over, otherwise the safe push preflight.
+pub(super) fn push_after_commit_of(
+    inputs: &ReducerInputs,
+    repos: &RepositoryRuntimes,
+    state: &mut AppState,
+    repo_id: RepoId,
+    context: SafePushAfterCommitContext,
+) -> Vec<Effect> {
+    annex_takeover(inputs, repos, state, repo_id, false)
+        .unwrap_or_else(|| actions_emit_effects::safe_push_after_commit(state, repo_id, context))
 }
 
 pub(super) fn safe_push_after_commit_finished(
@@ -891,6 +966,8 @@ pub(super) fn repo_command_finished(
     command: RepoCommandKind,
     result: Result<CommandOutput, Error>,
 ) -> Vec<Effect> {
+    worktree_removal::settle(state, repo_id, &command, result.is_ok());
+    worktree_removal::report_without_repository(inputs, state, repo_id, &command, &result);
     let auth_prompt = result
         .as_ref()
         .err()
@@ -929,11 +1006,7 @@ pub(super) fn repo_command_finished(
             )
         });
     }
-    let removed_worktree_path = match (&command, &result) {
-        (RepoCommandKind::RemoveWorktree { path, .. }, Ok(_)) => Some(path.clone()),
-        (RepoCommandKind::ForceRemoveWorktree { path, .. }, Ok(_)) => Some(path.clone()),
-        _ => None,
-    };
+    let cleanup = command.worktree_cleanup(result.is_ok());
     let force_remove_prompt = worktree_removal::force_prompt(
         state
             .force_remove_worktree_prompt_generation
@@ -943,6 +1016,14 @@ pub(super) fn repo_command_finished(
         &result,
     )
     .filter(|_| state.repos.iter().any(|repo| repo.id == repo_id));
+    let unpushed_submodules_prompt = submodule_push::prompt(
+        state.unpushed_submodules_prompt_generation.wrapping_add(1),
+        repo_id,
+        &command,
+        &result,
+    );
+    let replay_after_submodules = submodule_push::replay_after(&command, result.is_ok());
+    submodule_push::push_finished(state, repo_id, &command, auth_prompt.as_ref());
     let branch_to_delete = worktree_removal::branch_to_delete(&command, &result);
     // Only the origin tab's workdir resolves the path git was given.
     let opened_worktree_path = result
@@ -973,7 +1054,9 @@ pub(super) fn repo_command_finished(
         repo_id,
         command,
         result,
-        auth_prompt.is_some() || force_remove_prompt.is_some(),
+        auth_prompt.is_some()
+            || force_remove_prompt.is_some()
+            || unpushed_submodules_prompt.is_some(),
     ));
     if maintenance_ended {
         for (deferred_repo, change) in maintenance::finished(state, repo_id) {
@@ -990,16 +1073,8 @@ pub(super) fn repo_command_finished(
         inputs, repos, state, repo_id,
     ));
 
-    if let Some(path) = removed_worktree_path {
-        let repo_ids_to_close = state
-            .repos
-            .iter()
-            .filter(|repo| repo.spec.workdir == path)
-            .map(|repo| repo.id)
-            .collect::<Vec<_>>();
-        for repo_id in repo_ids_to_close {
-            let _ = repo_management::close_repo(inputs, repos, state, repo_id);
-        }
+    if let Some(cleanup) = cleanup {
+        repo_management::apply_worktree_cleanup(inputs, repos, state, cleanup, &mut effects);
     }
 
     if let Some(prompt) = auth_prompt {
@@ -1007,14 +1082,22 @@ pub(super) fn repo_command_finished(
         install_auth_prompt(state, prompt);
     }
     if let Some(prompt) = force_remove_prompt {
-        state.force_remove_worktree_prompt_generation = prompt.generation;
-        state.force_remove_worktree_prompt = Some(prompt);
+        force_offers::offer_worktree_removal(state, prompt);
+    }
+    if let Some(prompt) = unpushed_submodules_prompt {
+        submodule_push::install(state, prompt);
+    }
+    if let Some(push) = replay_after_submodules {
+        effects.extend(submodule_push::replay(
+            inputs, repos, id_alloc, state, repo_id, push,
+        ));
     }
     if let Some(branch) = branch_to_delete
         && state.repos.iter().any(|repo| repo.id == repo_id)
     {
+        force_offers::clear_branch(state, repo_id, &branch);
         begin_local_action(state, repo_id);
-        effects.extend(actions_emit_effects::delete_branch(repo_id, branch));
+        effects.extend(actions_emit_effects::delete_branch(repo_id, branch, false));
     }
 
     effects

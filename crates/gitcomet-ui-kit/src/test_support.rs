@@ -217,6 +217,37 @@ pub mod source_guards {
         uses
     }
 
+    /// Production files naming any of `identifiers` as a whole word, with
+    /// their counts.
+    pub fn identifier_uses(src_dir: &Path, identifiers: &[&str]) -> Vec<(String, usize)> {
+        let mut uses: Vec<(String, usize)> = production_sources(src_dir)
+            .into_iter()
+            .filter_map(|(path, source)| {
+                let count = identifiers
+                    .iter()
+                    .map(|identifier| whole_word_count(&source, identifier))
+                    .sum::<usize>();
+                (count > 0).then_some((path, count))
+            })
+            .collect();
+        uses.sort();
+        uses
+    }
+
+    fn whole_word_count(source: &str, word: &str) -> usize {
+        let is_identifier = |c: char| c.is_alphanumeric() || c == '_';
+        source
+            .match_indices(word)
+            .filter(|(at, _)| {
+                !source[..*at].chars().next_back().is_some_and(is_identifier)
+                    && !source[at + word.len()..]
+                        .chars()
+                        .next()
+                        .is_some_and(is_identifier)
+            })
+            .count()
+    }
+
     fn element_opacity_count(source: &str) -> usize {
         source
             .match_indices("opacity")
@@ -569,4 +600,19 @@ pub mod source_guards {
             assert_eq!(clipboard, expected);
         }
     }
+}
+
+pub fn hover_tooltip(
+    cx: &mut gpui::VisualTestContext,
+    selector: &'static str,
+) -> Option<gpui::SharedString> {
+    let bounds = cx.debug_bounds(selector).unwrap();
+    cx.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::default());
+    crate::tooltip::clear_visible_tooltip_text_for_test();
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    redraw(cx);
+    crate::tooltip::tooltip_text_for_test()
 }

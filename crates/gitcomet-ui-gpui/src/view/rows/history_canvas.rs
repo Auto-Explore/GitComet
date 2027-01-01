@@ -1,6 +1,8 @@
 use super::*;
 use crate::kit::interaction_paint::InteractionPaint;
+use crate::theme::readable_chip_foreground;
 use crate::view::caches::{HistoryBranchSync, HistoryNodeWorktree};
+use crate::view::lane_colors::{BranchLaneColors, ChipColors, LaneChipColors, LaneTone, lane_rgba};
 use crate::view::panes::HistoryRowHoverArea;
 use gitcomet_extension_api::{MarkEdge, MarkTarget, RowGlyph, RowMark};
 use gitcomet_state::msg::CommitSelectMode;
@@ -37,20 +39,20 @@ const COMPARISON_MARK_CHIP_MAX_CELL_FRACTION: f32 = 0.5;
 const HISTORY_TEXT_LAYOUT_CACHE_MAX_ENTRIES: usize = 8_192;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct HistoryCanvasColumnWidths {
-    branch: Pixels,
-    graph: Pixels,
-    author: Pixels,
-    date: Pixels,
-    sha: Pixels,
+pub(super) struct HistoryCanvasColumnWidths {
+    pub(super) branch: Pixels,
+    pub(super) graph: Pixels,
+    pub(super) author: Pixels,
+    pub(super) date: Pixels,
+    pub(super) sha: Pixels,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct HistoryCanvasColumnVisibility {
-    graph: bool,
-    author: bool,
-    date: bool,
-    sha: bool,
+pub(super) struct HistoryCanvasColumnVisibility {
+    pub(super) graph: bool,
+    pub(super) author: bool,
+    pub(super) date: bool,
+    pub(super) sha: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -454,54 +456,6 @@ struct HistoryChipVisual {
     unpushed: gpui::Rgba,
 }
 
-fn relative_luminance(color: gpui::Rgba) -> f32 {
-    let linear_channel = |channel: f32| {
-        if channel <= 0.04045 {
-            channel / 12.92
-        } else {
-            ((channel + 0.055) / 1.055).powf(2.4)
-        }
-    };
-
-    0.2126 * linear_channel(color.red)
-        + 0.7152 * linear_channel(color.green)
-        + 0.0722 * linear_channel(color.blue)
-}
-
-fn contrast_ratio(a: gpui::Rgba, b: gpui::Rgba) -> f32 {
-    let a = relative_luminance(a);
-    let b = relative_luminance(b);
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
-
-/// Keeps the semantic foreground when it is readable on the actual chip fill.
-/// A custom theme can provide valid solid/selection pairs that stop being valid
-/// after the accent is reduced to a wash, so fall back to its strongest body
-/// foreground instead of assuming either semantic token still fits.
-fn readable_chip_foreground(
-    theme: AppTheme,
-    rendered_bg: gpui::Rgba,
-    preferred: gpui::Rgba,
-) -> gpui::Rgba {
-    const MIN_TEXT_CONTRAST: f32 = 4.5;
-
-    if contrast_ratio(preferred, rendered_bg) >= MIN_TEXT_CONTRAST {
-        return preferred;
-    }
-
-    [
-        theme.colors.foreground.primary,
-        theme.colors.foreground.emphasis,
-        theme.colors.accent.foreground,
-        theme.colors.accent.on_solid,
-        gpui::rgba(0x000000ff),
-        gpui::rgba(0xffffffff),
-    ]
-    .into_iter()
-    .max_by(|a, b| contrast_ratio(*a, rendered_bg).total_cmp(&contrast_ratio(*b, rendered_bg)))
-    .unwrap_or(preferred)
-}
-
 /// Shared by chip fills, graph nodes, and their decorative connectors. The
 /// selected lane is resolved once by the history view, including its lifetime;
 /// a recycled palette colour on an unrelated row must not activate that row.
@@ -510,6 +464,7 @@ pub(super) struct HistoryRowVisual {
     pub(super) lane: gpui::Rgba,
     pub(super) background: gpui::Rgba,
     related_to_selection: Option<bool>,
+    selected_on_row: Option<history_graph::LaneColorIx>,
 }
 
 impl HistoryRowVisual {
@@ -517,19 +472,56 @@ impl HistoryRowVisual {
         theme: AppTheme,
         row: &history_graph::GraphRow,
         row_ix: usize,
-        selected_lane: Option<super::history_graph_paint::SelectedLane>,
+        selected_lane: Option<&super::history_graph_paint::SelectedLane>,
         background: gpui::Rgba,
     ) -> Self {
+        let (lane, related_to_selection) = super::history_graph_paint::node_lane(
+            theme,
+            usize::from(row.node_col),
+            row.node_color_ix,
+            row_ix,
+            selected_lane,
+        );
         Self {
-            lane: super::history_graph_paint::lane_wash_color(
-                theme,
-                row.node_color_ix,
-                row_ix,
-                selected_lane,
-            ),
+            lane,
             background,
-            related_to_selection: selected_lane
-                .map(|lane| lane.covers(theme, row_ix, row.node_color_ix)),
+            related_to_selection,
+            selected_on_row: selected_lane.and_then(|selected| {
+                selected.chip_color_at(
+                    row_ix,
+                    row.node_col,
+                    (related_to_selection == Some(true)).then_some(row.node_color_ix),
+                )
+            }),
+        }
+    }
+
+    fn for_chip(
+        self,
+        theme: AppTheme,
+        chip: &HistoryBranchChipVm,
+        commit_id: &CommitId,
+        colors: &BranchLaneColors,
+    ) -> Self {
+        let color = match &chip.kind {
+            HistoryBranchChipKind::DetachedHead => colors.detached(commit_id),
+            HistoryBranchChipKind::Branch { targets, .. } => match targets.first() {
+                Some(target) => colors.branch(target.branch_name()),
+                None => return self,
+            },
+        };
+        let related_to_selection = self
+            .related_to_selection
+            .map(|_| self.selected_on_row == Some(color));
+        let tone = if related_to_selection == Some(false) {
+            LaneTone::Washed
+        } else {
+            LaneTone::Full
+        };
+        Self {
+            lane: lane_rgba(theme, color, tone),
+            related_to_selection,
+            ..self
         }
     }
 }
@@ -545,22 +537,27 @@ fn history_chip_visual(
         HistoryChipStyleKind::Head { selected: true }
             | HistoryChipStyleKind::Branch { selected: true }
     );
-    // The worktree chip's look on one solid theme surface, never lane-filled;
-    // selection and an open menu take a stronger lane border.
-    let bg = crate::view::rows::sidebar::chip_surface(theme);
-    // The label fades with the commit message beside it.
-    let text = history_summary_color(theme, selected, row.related_to_selection);
-    let lane_chip = crate::view::lane_colors::LaneChipColors::new(row.lane);
+    let lane_chip = LaneChipColors::new(theme, row.lane);
+    let colors = if context_menu_open {
+        ChipColors::menu_open(theme)
+    } else {
+        ChipColors {
+            bg: lane_chip.bg,
+            border: if selected {
+                lane_chip.strong_border
+            } else {
+                crate::theme::composite_over(row.background, lane_chip.border)
+            },
+        }
+    };
     HistoryChipVisual {
-        border: if context_menu_open {
-            crate::theme::mix_colors(text, row.lane, 0.35)
-        } else if selected {
-            lane_chip.strong_border
+        border: colors.border,
+        bg: colors.bg,
+        text: if context_menu_open {
+            readable_chip_foreground(theme, colors.bg, theme.colors.foreground.emphasis)
         } else {
-            crate::theme::composite_over(row.background, lane_chip.border)
+            history_summary_color(theme, selected, row.related_to_selection)
         },
-        bg,
-        text,
         icon: lane_chip.icon,
         ahead: theme.colors.status.success.foreground,
         behind: theme.colors.status.warning.foreground,
@@ -666,24 +663,10 @@ fn history_row_is_selected_branch_tip(
         .any(|item| history_ref_is_selected_branch(&item.kind, selected_branch))
 }
 
-/// The commit summary carries the history's own selection.
+/// Match each summary to its graph node. A selected merge also emphasizes
+/// its direct parents, even when they are on other lanes.
 ///
-/// `related_to_selection` is `None` when no single commit is selected, and only
-/// then does the row render as ordinary body text. While a commit *is* selected
-/// the column splits in two: every row the selected commit's own graph lane runs
-/// through goes to the theme's emphasis foreground, and everything else drops to
-/// muted -- so that lane reads as a continuous run down the list.
-///
-/// A lane, not an ancestry walk: a merge's second parent lives on a lane of its
-/// own and washes out with the rest, even though the commit is genuinely an
-/// ancestor. That is what the graph draws, so it is what the highlight follows.
-///
-/// A row background tint was tried first and was far too intrusive: it washed
-/// most of the list and fought with the table's own shading for selection, HEAD
-/// and hover. Moving only the message text leaves all of that legible underneath.
-///
-/// The revealed branch tip keeps its branch colour when nothing is selected, so
-/// it still reads while the relation cache has not caught up.
+/// Without a graph highlight, only the revealed branch tip gets emphasis.
 fn history_summary_color(
     theme: AppTheme,
     is_selected_branch_tip: bool,
@@ -760,7 +743,7 @@ const HISTORY_BRANCH_CHIP_COUNT_MAX: usize = 99;
 /// How faint the upstream-gone icon sits against the pill's text colour.
 const HISTORY_BRANCH_CHIP_MUTED_ALPHA: f32 = 0.55;
 
-type HistoryBranchChipIcons = SmallVec<[HistoryBranchChipIcon; 3]>;
+type HistoryBranchChipIcons = SmallVec<HistoryBranchChipIcon, 3>;
 
 impl HistoryBranchChipIcon {
     fn path(self) -> &'static str {
@@ -1093,8 +1076,6 @@ pub(in crate::view) fn history_mark_menu_invoker(
     .into()
 }
 
-/// Whether the menu `invoker` opened is `repo_id`'s `commit_id` row's: the
-/// commit's own, or one its marks opened.
 pub(in crate::view) fn history_row_menu_is_open(
     invoker: &str,
     repo_id: RepoId,
@@ -1106,6 +1087,7 @@ pub(in crate::view) fn history_row_menu_is_open(
         .strip_prefix("history_commit_menu_")
         .and_then(|rest| rest.split_once('_'))
         .is_some_and(|(repo, commit)| repo.parse::<u64>() == Ok(repo_id.0) && commit == commit_id)
+        || history_menu_chip(invoker, repo_id, commit_id).is_some()
         || history_mark_menu_chip(invoker, repo_id, commit_id).is_some()
 }
 
@@ -1248,41 +1230,58 @@ fn fx_hash_str(text: &str) -> u64 {
     hasher.finish()
 }
 
-fn history_tag_chip_menu_invoker(
-    repo_id: RepoId,
-    commit_id: &CommitId,
-    tag_name: &str,
-) -> SharedString {
-    format!(
-        "history_tag_chip_menu_{}_{}_{}",
-        repo_id.0,
-        commit_id.as_ref(),
-        tag_name
-    )
-    .into()
+pub(super) enum HistoryMenuChip {
+    Tag(SharedString),
+    Branch(SharedString),
+    MoreRefs,
+    MoreWorktrees,
 }
 
-fn history_branch_chip_menu_invoker(
+impl HistoryMenuChip {
+    fn key(&self) -> (&'static str, &str) {
+        match self {
+            Self::Tag(name) => ("tag", name),
+            Self::Branch(name) => ("branch", name),
+            Self::MoreRefs => ("refs", ""),
+            Self::MoreWorktrees => ("worktrees", ""),
+        }
+    }
+
+    pub(super) fn menu_invoker(&self, repo_id: RepoId, commit_id: &CommitId) -> SharedString {
+        let (kind, name) = self.key();
+        format!(
+            "history_chip_menu_{}_{}_{kind}_{name}",
+            repo_id.0,
+            commit_id.as_ref()
+        )
+        .into()
+    }
+}
+
+fn history_menu_chip<'a>(
+    invoker: &'a str,
     repo_id: RepoId,
-    commit_id: &CommitId,
-    chip: &HistoryBranchChipVm,
-) -> SharedString {
-    format!(
-        "history_branch_chip_menu_{}_{}_{}",
-        repo_id.0,
-        commit_id.as_ref(),
-        chip.text.as_ref()
-    )
-    .into()
+    commit_id: &str,
+) -> Option<(&'a str, &'a str)> {
+    let (repo, rest) = invoker
+        .strip_prefix("history_chip_menu_")?
+        .split_once('_')?;
+    if repo.parse::<u64>() != Ok(repo_id.0) {
+        return None;
+    }
+    rest.strip_prefix(commit_id)?
+        .strip_prefix('_')?
+        .split_once('_')
 }
 
 struct HistoryRefChipPaint {
+    target: HistoryMenuChip,
     bounds: Bounds<Pixels>,
     visual: HistoryChipVisual,
     shaped: gpui::ShapedLine,
     icons: HistoryBranchChipIcons,
     /// One count per arrow in `icons`, in order.
-    counts: SmallVec<[gpui::ShapedLine; 2]>,
+    counts: SmallVec<gpui::ShapedLine, 2>,
 }
 
 #[derive(Default)]
@@ -1301,12 +1300,49 @@ struct HistoryChipMetrics {
 struct HistoryRefsPaintLayout {
     bounds: Bounds<Pixels>,
     content_bounds: Bounds<Pixels>,
-    chips: SmallVec<[HistoryRefChipPaint; 4]>,
+    chips: SmallVec<HistoryRefChipPaint, 4>,
     metrics: HistoryChipMetrics,
     #[cfg(test)]
     shown: usize,
     #[cfg(test)]
     hidden: usize,
+}
+
+#[derive(Default)]
+pub(super) struct HistoryWorktreeChipBounds {
+    pub(super) left: std::cell::Cell<Option<Pixels>>,
+    pub(super) more: std::cell::Cell<Option<Bounds<Pixels>>>,
+}
+
+struct HistoryMenuChips(SmallVec<(Bounds<Pixels>, HistoryMenuChip), 4>);
+
+impl HistoryMenuChips {
+    fn new(refs: HistoryRefsPaintLayout, worktrees: Option<&HistoryWorktreeChipBounds>) -> Self {
+        let mut chips: SmallVec<_, 4> = refs
+            .chips
+            .into_iter()
+            .map(|chip| (chip.bounds.intersect(&refs.content_bounds), chip.target))
+            .collect();
+        if let Some(bounds) = worktrees.and_then(|chips| chips.more.get()) {
+            chips.push((bounds, HistoryMenuChip::MoreWorktrees));
+        }
+        Self(chips)
+    }
+
+    fn invoker_at(
+        &self,
+        pressed: Point<Pixels>,
+        repo_id: RepoId,
+        commit_id: &CommitId,
+    ) -> SharedString {
+        self.0
+            .iter()
+            .find(|(bounds, _)| bounds.contains(&pressed))
+            .map(|(_, chip)| chip.menu_invoker(repo_id, commit_id))
+            .unwrap_or_else(|| {
+                format!("history_commit_menu_{}_{}", repo_id.0, commit_id.as_ref()).into()
+            })
+    }
 }
 
 // Includes every chip and overflow badge; the caller reserves the final gap.
@@ -1342,6 +1378,7 @@ fn layout_history_ref_chips(
     commit_id: &CommitId,
     tag_names: &[HistoryTextVm],
     branch_chips: &[HistoryBranchChipVm],
+    branch_colors: &BranchLaneColors,
     selected_branch: Option<&SelectedHistoryBranch>,
     active_context_menu_invoker: Option<&SharedString>,
     base_style: &gpui::TextStyle,
@@ -1422,6 +1459,8 @@ fn layout_history_ref_chips(
     let mut count_style = None;
     let mut x = content_bounds.left();
     let mut shown = 0usize;
+    let open_chip = active_context_menu_invoker
+        .and_then(|active| history_menu_chip(active, repo_id, commit_id.as_ref()));
 
     enum ChipEntry<'a> {
         Tag(&'a HistoryTextVm),
@@ -1460,25 +1499,26 @@ fn layout_history_ref_chips(
         } else {
             px(0.0)
         };
-        let icons = match &entry {
-            ChipEntry::Tag(_) => smallvec::smallvec![HistoryBranchChipIcon::Tag],
-            ChipEntry::Branch(chip) => history_branch_chip_icons(chip),
+        let (name, icons, style_kind, target, chip_row) = match entry {
+            ChipEntry::Tag(name) => (
+                name,
+                SmallVec::from([HistoryBranchChipIcon::Tag]),
+                HistoryChipStyleKind::Tag,
+                HistoryMenuChip::Tag(name.shared().clone()),
+                row_visual,
+            ),
+            ChipEntry::Branch(chip) => (
+                &chip.text,
+                history_branch_chip_icons(chip),
+                history_branch_chip_style_kind(chip, selected_branch),
+                HistoryMenuChip::Branch(chip.text.shared().clone()),
+                row_visual.for_chip(theme, chip, commit_id, branch_colors),
+            ),
         };
-        let style_kind = match &entry {
-            ChipEntry::Tag(_) => HistoryChipStyleKind::Tag,
-            ChipEntry::Branch(chip) => history_branch_chip_style_kind(chip, selected_branch),
-        };
-        let context_menu_open = active_context_menu_invoker.is_some_and(|active| match &entry {
-            ChipEntry::Tag(name) => {
-                active == &history_tag_chip_menu_invoker(repo_id, commit_id, name.as_ref())
-            }
-            ChipEntry::Branch(chip) => {
-                active == &history_branch_chip_menu_invoker(repo_id, commit_id, chip)
-            }
-        });
-        let visual = history_chip_visual(theme, row_visual, style_kind, context_menu_open);
+        let visual =
+            history_chip_visual(theme, chip_row, style_kind, open_chip == Some(target.key()));
         // Counts take their room before the name truncates.
-        let counts: SmallVec<[gpui::ShapedLine; 2]> = icons
+        let counts: SmallVec<gpui::ShapedLine, 2> = icons
             .iter()
             .filter_map(|icon| Some((icon.count_label()?, icon.color(&visual))))
             .map(|(label, color)| {
@@ -1521,32 +1561,21 @@ fn layout_history_ref_chips(
             break;
         }
 
-        let shaped = match &entry {
-            ChipEntry::Tag(name) => shape_chip_label_cached(
-                window,
-                base_style,
-                xxs_font,
-                name.shared(),
-                name.text_hash(),
-                max_text_w,
-                visual.text,
-                None,
-            ),
-            ChipEntry::Branch(chip) => shape_chip_label_cached(
-                window,
-                base_style,
-                xxs_font,
-                chip.text.shared(),
-                chip.text.text_hash(),
-                max_text_w,
-                visual.text,
-                None,
-            ),
-        };
+        let shaped = shape_chip_label_cached(
+            window,
+            base_style,
+            xxs_font,
+            name.shared(),
+            name.text_hash(),
+            max_text_w,
+            visual.text,
+            None,
+        );
 
         let chip_w = shaped.width + icons_width + chip_pad_x * 2.0;
         let chip_bounds = Bounds::new(point(x, chip_y), size(chip_w, chip_height));
         chips.push(HistoryRefChipPaint {
+            target,
             bounds: chip_bounds,
             visual,
             shaped,
@@ -1566,7 +1595,7 @@ fn layout_history_ref_chips(
             theme,
             row_visual,
             HistoryChipStyleKind::Branch { selected: false },
-            false,
+            open_chip == Some(HistoryMenuChip::MoreRefs.key()),
         );
         let label: SharedString = format!("+{hidden}").into();
         let shaped = shape_truncated_line_cached(
@@ -1586,6 +1615,7 @@ fn layout_history_ref_chips(
         occupied_right = chip_bounds.right();
 
         chips.push(HistoryRefChipPaint {
+            target: HistoryMenuChip::MoreRefs,
             bounds: chip_bounds,
             visual,
             shaped,
@@ -1732,25 +1762,20 @@ pub(super) fn history_commit_row_canvas(
     row_id: usize,
     repo_id: RepoId,
     commit_id: CommitId,
-    col_branch: Pixels,
-    col_graph: Pixels,
-    col_author: Pixels,
-    col_date: Pixels,
-    col_sha: Pixels,
-    show_graph: bool,
-    show_author: bool,
-    show_date: bool,
-    show_sha: bool,
+    widths: HistoryCanvasColumnWidths,
+    visible: HistoryCanvasColumnVisibility,
     show_graph_color_marker: bool,
     graph_fade_opacity: f32,
     is_stash_node: bool,
     selected: bool,
-    connect_from_top_col: Option<usize>,
+    connector: Option<super::history_graph_paint::WorktreeConnector>,
     draw_reserved: bool,
     graph_rows: Arc<[history_graph::GraphRow]>,
     graph_row_ix: usize,
+    graph_layout: history_graph::RowLayout,
     tag_names: Arc<[HistoryTextVm]>,
     branch_chips: Arc<[HistoryBranchChipVm]>,
+    branch_colors: Arc<BranchLaneColors>,
     ref_items: Arc<[HistoryRefListItem]>,
     selected_branch: Option<SelectedHistoryBranch>,
     selected_lane: Option<super::history_graph_paint::SelectedLane>,
@@ -1770,9 +1795,9 @@ pub(super) fn history_commit_row_canvas(
     annotation: gitcomet_extension_api::HistoryRowAnnotation,
     // The comparison mark's label, on the marked commit's row.
     comparison_mark: Option<SharedString>,
-    node_worktrees: SmallVec<[HistoryNodeWorktree; 1]>,
+    node_worktrees: SmallVec<HistoryNodeWorktree, 1>,
     // Left edge of the worktree chips laid over the end of the message cell.
-    worktree_chips_left: Option<std::rc::Rc<std::cell::Cell<Option<Pixels>>>>,
+    worktree_chip_bounds: Option<std::rc::Rc<HistoryWorktreeChipBounds>>,
     // For each mark (leading, trailing), the annotator whose menu it opens.
     mark_menus: [Option<usize>; 2],
     // The commit, on a row with a mark that opens a menu.
@@ -1877,19 +1902,8 @@ pub(super) fn history_commit_row_canvas(
             let column_layout = history_canvas_column_layout(
                 bounds,
                 window.rem_size() * 0.5,
-                HistoryCanvasColumnWidths {
-                    branch: col_branch,
-                    graph: col_graph,
-                    author: col_author,
-                    date: col_date,
-                    sha: col_sha,
-                },
-                HistoryCanvasColumnVisibility {
-                    graph: show_graph,
-                    author: show_author,
-                    date: show_date,
-                    sha: show_sha,
-                },
+                widths,
+                visible,
                 |value| window.pixel_snap(value),
             );
             let branch_bounds = column_layout.branch;
@@ -1898,22 +1912,24 @@ pub(super) fn history_commit_row_canvas(
             let author_bounds = column_layout.author;
             let date_bounds = column_layout.date;
             let sha_bounds = column_layout.sha;
-            let selection = if show_graph {
-                super::history_node::selection_progress(element_id, selected, window, cx)
+            let selection = if visible.graph {
+                super::selection_progress(element_id, selected, window, cx)
             } else {
                 0.0
             };
+            let graph_grid = visible.graph.then(|| {
+                super::history_graph_paint::GraphGrid::new(window, scale)
+                    .at_row(row_id, graph_bounds)
+            });
             let initials_reveal = if author_run_interior
                 && branch_chips.is_empty()
                 && tag_names.is_empty()
-                && connect_from_top_col.is_none()
+                && connector.is_none()
             {
                 selection
             } else {
                 1.0
             };
-            let graph_grid =
-                show_graph.then(|| super::history_graph_paint::GraphGrid::new(window, scale));
             let graph_node = graph_grid.map(|grid| {
                 super::history_graph_paint::graph_node_bounds(
                     graph_row,
@@ -1936,7 +1952,10 @@ pub(super) fn history_commit_row_canvas(
                 )
             });
 
-            if let Some(chips_left) = worktree_chips_left.as_ref().and_then(|left| left.get()) {
+            if let Some(chips_left) = worktree_chip_bounds
+                .as_ref()
+                .and_then(|chips| chips.left.get())
+            {
                 summary_bounds.size.width = (chips_left - summary_bounds.left())
                     .max(px(0.0))
                     .min(summary_bounds.size.width);
@@ -1961,8 +1980,7 @@ pub(super) fn history_commit_row_canvas(
             let open_chip = active_context_menu_invoker
                 .as_deref()
                 .and_then(|invoker| history_mark_menu_chip(invoker, repo_id, commit_id.as_ref()));
-            let mut mark_chips: SmallVec<[(MarkTarget, usize, Bounds<Pixels>); 4]> =
-                SmallVec::new();
+            let mut mark_chips: SmallVec<(MarkTarget, usize, Bounds<Pixels>), 4> = SmallVec::new();
             // The hosted file list's glyph size, so a review's state icon
             // reads the same on History as in its changed files.
             let icon_size = scaled_px(ROW_MARK_ICON_PX).min(bounds.size.height);
@@ -2174,7 +2192,7 @@ pub(super) fn history_commit_row_canvas(
                 theme,
                 graph_row,
                 graph_row_ix,
-                selected_lane,
+                selected_lane.as_ref(),
                 row_background,
             );
             let related_to_selection = row_visual.related_to_selection;
@@ -2187,7 +2205,7 @@ pub(super) fn history_commit_row_canvas(
             //
             // `graph_bounds.right()` is exactly `message_left`, so the
             // gradient ends where the border begins.
-            if show_graph && show_graph_color_marker {
+            if visible.graph && show_graph_color_marker {
                 super::history_graph_paint::paint_graph_fade(
                     node_color,
                     graph_bounds,
@@ -2197,8 +2215,8 @@ pub(super) fn history_commit_row_canvas(
                 );
             }
 
-            let mut summary_text_left =
-                summary_bounds.left() + scaled_px(history_message_text_left_px(false));
+            let summary_text_left = summary_bounds.left()
+                + scaled_px(history_message_text_left_px(show_graph_color_marker));
             if show_graph_color_marker {
                 // A lane-coloured border down the left edge of the message cell,
                 // where the graph column's fade lands. Full row height, so it
@@ -2211,8 +2229,6 @@ pub(super) fn history_commit_row_canvas(
                     ))
                     .background(node_color),
                 );
-                summary_text_left =
-                    summary_bounds.left() + scaled_px(history_message_text_left_px(true));
             }
 
             let summary_content_bounds = Bounds::new(
@@ -2238,7 +2254,9 @@ pub(super) fn history_commit_row_canvas(
                     size(
                         (branch_bounds.size.width
                             - cell_pad_x * 2.0
-                            - if show_graph && (!branch_chips.is_empty() || !tag_names.is_empty()) {
+                            - if visible.graph
+                                && (!branch_chips.is_empty() || !tag_names.is_empty())
+                            {
                                 scaled_px(12.0)
                             } else {
                                 px(0.0)
@@ -2302,6 +2320,7 @@ pub(super) fn history_commit_row_canvas(
                 &commit_id,
                 &tag_names,
                 &branch_chips,
+                &branch_colors,
                 selected_branch.as_ref(),
                 active_context_menu_invoker.as_ref(),
                 &base_style,
@@ -2347,11 +2366,11 @@ pub(super) fn history_commit_row_canvas(
                             super::history_graph_paint::paint_history_graph(
                                 theme,
                                 graph_row,
-                                graph_row_ix,
-                                connect_from_top_col,
+                                &graph_layout,
+                                connector,
                                 draw_reserved,
                                 is_stash_node,
-                                selected_lane,
+                                selected_lane.as_ref(),
                                 row_visual,
                                 &author,
                                 initials_reveal,
@@ -2435,14 +2454,14 @@ pub(super) fn history_commit_row_canvas(
             )> = None;
             let mut date_hover_bounds: Option<Bounds<Pixels>> = None;
 
-            if show_author && !author.is_empty() {
+            if visible.author && !author.is_empty() {
                 let avatar_d = scale.ui_text(components::AVATAR_DIAMETER_PX);
                 let avatar_gap = scaled_px(6.0);
                 // Matches the header's extra left inset that clears the
                 // column resize handle.
                 let avatar_left = author_bounds.left() + cell_pad_x * 2.0;
                 let identity_color = components::author_color(theme, author.as_ref());
-                if !show_graph && author_bounds.size.width >= avatar_d + cell_pad_x * 2.0 {
+                if !visible.graph && author_bounds.size.width >= avatar_d + cell_pad_x * 2.0 {
                     let avatar_top = author_bounds.top()
                         + (author_bounds.size.height - avatar_d).max(px(0.0)) * 0.5;
                     let avatar = super::history_shapes::paint_disc(
@@ -2484,7 +2503,7 @@ pub(super) fn history_commit_row_canvas(
                     })
                     .unwrap_or((None, false));
                 let signature_glyph = scaled_px(12.0);
-                let text_left = if show_graph {
+                let text_left = if visible.graph {
                     avatar_left
                 } else {
                     avatar_left + avatar_d + avatar_gap
@@ -2553,7 +2572,7 @@ pub(super) fn history_commit_row_canvas(
                 );
             }
 
-            if show_date && !when.is_empty() {
+            if visible.date && !when.is_empty() {
                 date_hover_bounds = Some(date_bounds);
                 let date_text_bounds = Bounds::new(
                     point(date_bounds.left() + cell_pad_x, date_bounds.top()),
@@ -2592,7 +2611,7 @@ pub(super) fn history_commit_row_canvas(
                 );
             }
 
-            if show_sha && !short_sha.is_empty() {
+            if visible.sha && !short_sha.is_empty() {
                 let sha_text_bounds = Bounds::new(
                     point(sha_bounds.left() + cell_pad_x, sha_bounds.top()),
                     size(
@@ -2641,7 +2660,7 @@ pub(super) fn history_commit_row_canvas(
                 let node_worktrees = node_worktrees.clone();
                 let hover_when = when.shared().clone();
                 let ref_items = Arc::clone(&ref_items);
-                let hitbox = hitbox.clone();
+                let hitbox = hitbox.id;
                 let signature_hover = signature_hover.clone();
                 let comparison_mark_hover = comparison_mark_hover.clone();
                 move |event: &gpui::MouseMoveEvent, phase, window, cx| {
@@ -2808,6 +2827,7 @@ pub(super) fn history_commit_row_canvas(
                 "history-menu",
                 (view.entity_id(), repo_id.0, commit_id.as_ref()),
             );
+            let menu_chips = HistoryMenuChips::new(refs, worktree_chip_bounds.as_deref());
             let view = view.clone();
             let commit_id = commit_id.clone();
             crate::kit::click::on_canvas_click(
@@ -2858,12 +2878,6 @@ pub(super) fn history_commit_row_canvas(
                             CommitSelectMode::PreserveIfSelected,
                             None,
                         );
-                        let context_menu_invoker: SharedString =
-                            format!("history_commit_menu_{}_{}", repo_id.0, commit_id.as_ref())
-                                .into();
-
-                        // The row shows its menu open either way, and a
-                        // chip its own.
                         if let Some((target, mark_menu)) = mark_menu {
                             this.open_hosted_menu_at(
                                 mark_menu,
@@ -2879,7 +2893,9 @@ pub(super) fn history_commit_row_canvas(
                                 refs: CommitMenuRefs::All,
                             };
                             this.open_popover_at(
-                                kind.invoked_by(context_menu_invoker),
+                                kind.invoked_by(
+                                    menu_chips.invoker_at(pressed, repo_id, &commit_id),
+                                ),
                                 event.position(),
                                 window,
                                 cx,

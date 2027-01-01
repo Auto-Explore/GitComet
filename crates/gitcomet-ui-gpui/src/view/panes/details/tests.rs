@@ -26,6 +26,7 @@ fn notify_fingerprint_ignores_inactive_repo_revisions() {
 
     state.repos[1].worktree_status_rev = 1;
     state.repos[1].staged_status_rev = 1;
+    state.repos[1].submodules_rev = 1;
     state.repos[1].ops_rev = 1;
     state.repos[1].history_state.selected_commit_rev = 1;
     state.repos[1].history_state.commit_details_rev = 1;
@@ -35,7 +36,19 @@ fn notify_fingerprint_ignores_inactive_repo_revisions() {
 }
 
 #[test]
-fn indexed_regression_details_fingerprint_tracks_comparison_metadata() {
+fn submodule_status_updates_refresh_the_file_icons() {
+    let mut state = AppState {
+        repos: vec![repo_state(RepoId(1), "/tmp/active")],
+        active_repo: Some(RepoId(1)),
+        ..AppState::test_default()
+    };
+    let initial = DetailsPaneView::notify_fingerprint(&state);
+    state.repos[0].submodules_rev += 1;
+    assert_ne!(DetailsPaneView::notify_fingerprint(&state), initial);
+}
+
+#[test]
+fn indexed_details_fingerprint_tracks_comparison_metadata() {
     let mut state = AppState {
         active_repo: Some(RepoId(1)),
         repos: vec![repo_state(RepoId(1), "/tmp/indexed-comparison")],
@@ -159,6 +172,34 @@ fn notify_fingerprint_tracks_active_repo_relevant_revisions() {
 
     state.repos[0].suggested_commit_message_rev = 1;
     assert_ne!(DetailsPaneView::notify_fingerprint(&state), after_merge);
+}
+
+/// A fetch or push that only moves remote branches, a remote's default
+/// branch or a tag still changes the shown commit card's badges.
+#[test]
+fn notify_fingerprint_tracks_the_cards_refs_while_a_commit_is_shown() {
+    let mut state = AppState {
+        repos: vec![repo_state(RepoId(1), "/tmp/repo")],
+        active_repo: Some(RepoId(1)),
+        ..AppState::test_default()
+    };
+    state.repos[0].history_state.selected_commit = Some(CommitId("c".repeat(40).into()));
+    let before = DetailsPaneView::notify_fingerprint(&state);
+
+    state.repos[0].remote_branches_rev += 1;
+    let after_remote_branches = DetailsPaneView::notify_fingerprint(&state);
+    assert_ne!(after_remote_branches, before);
+
+    state.repos[0].remotes_rev += 1;
+    let after_remotes = DetailsPaneView::notify_fingerprint(&state);
+    assert_ne!(after_remotes, after_remote_branches);
+
+    state.repos[0].tags_rev += 1;
+    assert_ne!(
+        DetailsPaneView::notify_fingerprint(&state),
+        after_remotes,
+        "a tag added to the shown commit redraws its card"
+    );
 }
 
 #[test]

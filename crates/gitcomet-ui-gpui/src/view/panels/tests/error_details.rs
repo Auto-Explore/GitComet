@@ -10,8 +10,7 @@ fn open_view(
     cx: &mut gpui::TestAppContext,
 ) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         app.clear_key_bindings();
         crate::app::install_app_shortcuts_for_test(app, Arc::new(TestBackend));
@@ -98,6 +97,20 @@ fn an_error_stays_merges_repeats_and_shows_its_details(cx: &mut gpui::TestAppCon
             .map(|input| input.read(app).text().to_string())
     });
     assert_eq!(command.as_deref(), Some("git push origin main"));
+    click(cx, "error_details_copy");
+    assert!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap()
+            .contains("git push origin main")
+    );
+    cx.update(|_, app| {
+        let toasts = view.read(app).toast_host.read(app).toasts_for_tests(app);
+        assert!(toasts.contains(&(
+            components::ToastKind::Success,
+            "Error details copied to clipboard".into()
+        )));
+    });
     assert!(
         cx.debug_bounds("error_details_rail").is_none(),
         "one error needs no list"

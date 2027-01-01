@@ -6,6 +6,7 @@ use gitcomet_core::conflict_session::{
     ConflictPayload, ConflictSession, ConflictStageParts, canonicalize_stage_parts,
 };
 use gitcomet_core::domain::*;
+use gitcomet_core::filesystem::{DiskVersion, OperationId};
 use gitcomet_core::services::BlameLine;
 use gitcomet_core::text_format::{TextAttributes, TextEncoding, TextOverride};
 use std::path::PathBuf;
@@ -20,6 +21,15 @@ pub struct DiffState {
     /// the annotation column does not blank out on every refresh.
     pub retained_blame_while_loading: Option<Shared<Vec<BlameLine>>>,
     pub diff_target: Option<DiffTarget>,
+    /// The stream showing the selection, set when a selection is admitted in
+    /// stream mode. While set, the stream loads the content and the selection
+    /// loads none. Staging or discarding the viewed file clears the selection
+    /// and keeps it; everything else that closes the diff drops it.
+    pub stream_scope: Option<super::StreamScope>,
+    pub stream_text_overrides: Option<Arc<rustc_hash::FxHashMap<PathBuf, TextOverride>>>,
+    /// Bumped by each selection the user asked for, never by the stream
+    /// reporting its viewed file, so the stream scrolls only on a request.
+    pub selection_request_rev: u64,
     /// When true, the selected `diff_target` is rendered as a full-content file
     /// preview (the same renderer used for added/removed files — syntax
     /// highlighted, no green/red) rather than a diff. Set by `OpenFileContent`.
@@ -80,6 +90,44 @@ pub struct OpenFileTextOverride {
 }
 
 impl DiffState {
+    pub(crate) fn set_stream_scope(&mut self, scope: Option<super::StreamScope>) {
+        if self.stream_scope != scope {
+            self.stream_scope = scope;
+            self.diff_state_rev = self.diff_state_rev.wrapping_add(1);
+            self.stream_text_overrides = None;
+            if let Some(open) = self.text_override.clone() {
+                self.remember_stream_override(&open.path, open.value);
+            }
+        }
+    }
+
+    pub(crate) fn remember_stream_override(&mut self, path: &std::path::Path, value: TextOverride) {
+        if self.stream_scope.is_none() {
+            return;
+        }
+        if value.is_empty() {
+            if let Some(overrides) = &mut self.stream_text_overrides {
+                Arc::make_mut(overrides).remove(path);
+            }
+        } else {
+            let overrides = self
+                .stream_text_overrides
+                .get_or_insert_with(Default::default);
+            Arc::make_mut(overrides).insert(path.to_path_buf(), value);
+        }
+    }
+
+    pub(crate) fn stream_override_for(
+        &self,
+        path: &std::path::Path,
+    ) -> Option<OpenFileTextOverride> {
+        let value = self.stream_text_overrides.as_ref()?.get(path)?;
+        Some(OpenFileTextOverride {
+            path: path.to_path_buf(),
+            value: *value,
+        })
+    }
+
     /// The override for `path` when it is the open file.
     pub fn text_override_for(&self, path: &std::path::Path) -> Option<TextOverride> {
         self.text_override
@@ -100,6 +148,22 @@ impl DiffState {
         self.diff_target.is_some() && self.content_image_target == self.diff_target
     }
 
+    /// The side with content when a loaded text or image diff has only one.
+    pub fn loaded_file_side(&self) -> Option<DiffPreviewTextSide> {
+        if let Some(file) = self.diff_file.ready().and_then(Option::as_ref) {
+            return file.present_side();
+        }
+        let image = self.diff_file_image.ready()?.as_ref()?;
+        match (
+            image.old.is_some() || image.old_large.is_some(),
+            image.new.is_some() || image.new_large.is_some(),
+        ) {
+            (true, false) => Some(DiffPreviewTextSide::Old),
+            (false, true) => Some(DiffPreviewTextSide::New),
+            _ => None,
+        }
+    }
+
     /// Drops everything loaded for the selected diff, and what its plan
     /// recorded about it.
     pub(crate) fn clear_loads(&mut self) {
@@ -109,6 +173,23 @@ impl DiffState {
         self.one_sided_side = None;
         self.submodule_summary = Loadable::NotLoaded;
         self.diff_file_image = Loadable::NotLoaded;
+    }
+
+    /// Whether a read of `target` is the selection's to keep: it is the
+    /// selected target and no stream owns it. A read started before a stream
+    /// took the selection over completes into nothing.
+    pub(crate) fn loads_selected(&self, target: &DiffTarget) -> bool {
+        self.stream_scope.is_none() && self.diff_target.as_ref() == Some(target)
+    }
+
+    /// Drops the selection's content and what was loading for it: a stream
+    /// owns the selection and its sections load their own.
+    pub(crate) fn release_selected_content(&mut self) {
+        self.clear_loads();
+        self.diff_reload_in_flight = false;
+        if matches!(self.text_attributes, Loadable::Loading) {
+            self.text_attributes = Loadable::NotLoaded;
+        }
     }
 }
 
@@ -120,6 +201,9 @@ impl Default for DiffState {
             blame: Loadable::NotLoaded,
             retained_blame_while_loading: None,
             diff_target: None,
+            stream_scope: None,
+            stream_text_overrides: None,
+            selection_request_rev: 0,
             content_preview: false,
             edit_mode: false,
             edit_return_view: None,
@@ -346,12 +430,25 @@ pub struct InlineSubmoduleDiffState {
     pub diff_file_image: Loadable<Option<Shared<FileDiffImage>>>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+/// Conflict reads are numbered in start order within one repository lifetime.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ConflictLoadRequestId(pub(crate) u64);
+
+/// An automatic refresh can supersede an explicit read, or arrive before
+/// the editor observes that read. Only a matching disk version can carry its
+/// successful receipt across a later refresh.
+#[derive(Clone, Debug)]
+pub(crate) enum ResolutionReload {
+    Pending(OperationId),
+    Loaded(OperationId, Option<DiskVersion>),
+    Resolved(OperationId),
+    Failed(OperationId),
+}
 
 #[derive(Clone, Debug)]
 pub struct ConflictState {
     load_request: ConflictLoadRequestId,
+    pub(crate) resolution_reload: Option<ResolutionReload>,
     pub conflict_file_path: Option<PathBuf>,
     pub conflict_file_load_mode: ConflictFileLoadMode,
     pub conflict_file: Loadable<Option<ConflictFile>>,
@@ -365,7 +462,43 @@ pub struct ConflictState {
 }
 
 impl ConflictState {
-    pub(crate) fn load_request(&self) -> ConflictLoadRequestId {
+    /// Completed reload of the displayed content. A failed read can release
+    /// the editor's pending request, but cannot authorize a later discard.
+    pub fn confirmed_reload(&self) -> Option<OperationId> {
+        match (&self.resolution_reload, &self.conflict_file) {
+            (Some(ResolutionReload::Loaded(id, version)), Loadable::Ready(Some(file)))
+                if file.disk_version.as_ref().ok() == Some(version) =>
+            {
+                Some(*id)
+            }
+            (Some(ResolutionReload::Resolved(id)), Loadable::NotLoaded) => Some(*id),
+            (Some(ResolutionReload::Failed(id)), Loadable::Error(_) | Loadable::Ready(None)) => {
+                Some(*id)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn finish_resolution_reload(&mut self, file: Option<&ConflictFile>) {
+        let version = file.and_then(|file| file.disk_version.as_ref().ok());
+        match &self.resolution_reload {
+            Some(ResolutionReload::Pending(id)) => {
+                self.resolution_reload = Some(match version {
+                    Some(version) => ResolutionReload::Loaded(*id, version.clone()),
+                    None => ResolutionReload::Failed(*id),
+                });
+            }
+            Some(ResolutionReload::Loaded(_, previous)) if Some(previous) != version => {
+                self.resolution_reload = None;
+            }
+            Some(ResolutionReload::Failed(_)) if version.is_some() => {
+                self.resolution_reload = None;
+            }
+            _ => {}
+        }
+    }
+
+    pub fn load_request(&self) -> ConflictLoadRequestId {
         self.load_request
     }
 
@@ -382,6 +515,7 @@ impl Default for ConflictState {
     fn default() -> Self {
         Self {
             load_request: ConflictLoadRequestId::default(),
+            resolution_reload: None,
             conflict_file_path: None,
             conflict_file_load_mode: ConflictFileLoadMode::CurrentOnly,
             conflict_file: Loadable::NotLoaded,
@@ -396,6 +530,7 @@ impl Default for ConflictState {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConflictFile {
     pub path: RepoPath,
+    pub disk_version: Result<Option<gitcomet_core::filesystem::DiskVersion>, Arc<str>>,
     pub base_bytes: Option<Arc<[u8]>>,
     pub ours_bytes: Option<Arc<[u8]>>,
     pub theirs_bytes: Option<Arc<[u8]>>,
@@ -412,6 +547,7 @@ impl ConflictFile {
     pub fn empty(path: impl Into<RepoPath>) -> Self {
         Self {
             path: path.into(),
+            disk_version: Ok(None),
             base_bytes: None,
             ours_bytes: None,
             theirs_bytes: None,
@@ -439,6 +575,7 @@ impl ConflictFile {
 
         Self {
             path: path.into(),
+            disk_version: Err("The worktree file has not been checked.".into()),
             base_bytes,
             ours_bytes,
             theirs_bytes,
@@ -467,6 +604,7 @@ impl ConflictFile {
 
         Self {
             path: path.into(),
+            disk_version: Err("The worktree file has not been checked.".into()),
             base_bytes,
             ours_bytes,
             theirs_bytes,
@@ -476,6 +614,26 @@ impl ConflictFile {
             theirs,
             current,
         }
+    }
+
+    pub fn current_is_unreadable(&self) -> bool {
+        self.disk_version.is_err() && self.current.is_none() && self.current_bytes.is_none()
+    }
+
+    pub fn capture_disk_version(&mut self, workdir: &std::path::Path) {
+        let contents = self
+            .current_bytes
+            .as_deref()
+            .or_else(|| self.current.as_deref().map(str::as_bytes));
+        self.disk_version = contents
+            .map(|bytes| {
+                let relative = gitcomet_core::path_utils::validated_repo_relative_path(&self.path)?;
+                let path =
+                    gitcomet_core::path_utils::symlink_free_write_target(workdir, &relative)?;
+                gitcomet_core::filesystem::DiskVersion::from_loaded_bytes(&path, bytes)
+            })
+            .transpose()
+            .map_err(|error| error.to_string().into());
     }
 }
 
@@ -490,6 +648,12 @@ pub enum ConflictFileLoadMode {
     #[default]
     CurrentOnly,
     Full,
+    /// Request a full reload without restoring previous choices. The reducer
+    /// validates the open repository and converts this request to Full.
+    ReloadFromDisk {
+        lifetime: u64,
+        id: gitcomet_core::filesystem::OperationId,
+    },
 }
 
 impl RepoState {
@@ -526,6 +690,9 @@ impl RepoState {
     ) -> ConflictLoadRequestId {
         self.conflict_state.load_request =
             ConflictLoadRequestId(self.conflict_state.load_request.0.wrapping_add(1));
+        if !same_path || mode != ConflictFileLoadMode::Full {
+            self.conflict_state.resolution_reload = None;
+        }
         self.set_conflict_file_load_mode(mode);
         self.set_conflict_file(Loadable::Loading);
         if !same_path {
@@ -632,16 +799,17 @@ impl RepoState {
             DiffTarget::Commit { .. } | DiffTarget::CommitRange { .. } => self
                 .history_state
                 .committed_file_change(target)
-                .filter(|file| !file.is_submodule)
+                .filter(|file| !file.is_submodule && file.old_path.is_none())
                 .and_then(|file| side(file.kind)),
         }
     }
 
     pub(crate) fn set_diff_target(&mut self, target: Option<DiffTarget>) {
+        self.navigation.restoring_stream = None;
         if self.diff_state.diff_target != target {
             self.diff_state.diff_target_rev = self.diff_state.diff_target_rev.wrapping_add(1);
-            // Another target's side until its own plan is applied.
             self.diff_state.one_sided_side = None;
+            self.diff_state.submodule_summary = Loadable::NotLoaded;
         }
         // The override lasts while its file stays open, across views of it.
         let keeps_override = self.diff_state.text_override.as_ref().is_none_or(|open| {
@@ -665,14 +833,44 @@ impl RepoState {
             self.diff_state.text_attributes_rev =
                 self.diff_state.text_attributes_rev.wrapping_add(1);
         }
+        // No selection, no stream: a commit, a reset or a reopen ends it.
+        // Only `close_diff_keeping_stream` empties the pane under one.
+        if target.is_none() {
+            self.diff_state.set_stream_scope(None);
+        }
         self.diff_state.diff_target = target;
+    }
+
+    pub(crate) fn record_file_text_override(
+        &mut self,
+        path: &std::path::Path,
+        value: TextOverride,
+    ) {
+        self.diff_state.remember_stream_override(path, value);
+        if self
+            .diff_state
+            .diff_target
+            .as_ref()
+            .and_then(DiffTarget::file_path)
+            != Some(path)
+            || self.diff_state.text_override_for(path).unwrap_or_default() == value
+        {
+            return;
+        }
+        self.diff_state.text_override = (!value.is_empty()).then(|| OpenFileTextOverride {
+            path: path.to_owned(),
+            value,
+        });
+        self.bump_text_override_rev();
+        self.bump_diff_state_rev();
     }
 
     pub(crate) fn bump_text_override_rev(&mut self) {
         self.diff_state.text_override_rev = self.diff_state.text_override_rev.wrapping_add(1);
     }
 
-    /// Empty the diff pane: no target, no loads, no inline submodule or editor.
+    /// Empty the diff pane: no target, no loads, no inline submodule or
+    /// editor, and no stream.
     pub(crate) fn close_diff(&mut self) {
         self.diff_state.inline_submodule_diff = None;
         self.diff_state.content_preview = false;
@@ -681,6 +879,14 @@ impl RepoState {
         self.set_diff_target(None);
         self.diff_state.clear_loads();
         self.bump_diff_state_rev();
+    }
+
+    /// Empties the pane for a file that left the stream's list, or that the
+    /// stream shows as a card: the stream stays and has no selected file.
+    pub(crate) fn close_diff_keeping_stream(&mut self) {
+        let scope = self.diff_state.stream_scope.take();
+        self.close_diff();
+        self.diff_state.stream_scope = scope;
     }
 
     pub(crate) fn bump_diff_state_rev(&mut self) {

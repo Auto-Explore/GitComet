@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::branch_ops::NamedUpstream;
 
 pub(super) fn remote_names(repo: &RepoState) -> Vec<String> {
     let mut names: Vec<String> = repo
@@ -21,6 +22,15 @@ pub(super) fn selected_remote(repo: &RepoState, preferred: &str) -> Option<Strin
         .cloned()
 }
 
+fn missing_remote_label(repo: Option<&RepoState>) -> &'static str {
+    match repo.map(|r| &r.remotes) {
+        None => OPEN_REPO_REASON,
+        Some(Loadable::NotLoaded | Loadable::Loading) => "Loading remotes…",
+        Some(Loadable::Error(_)) => "Remotes could not be loaded",
+        Some(Loadable::Ready(_)) => "No remotes configured",
+    }
+}
+
 fn prompt_remote_names(this: &PopoverHost) -> Vec<String> {
     let Some(PopoverKind::PushSetUpstreamPrompt { repo_id, .. }) = this.popover.as_ref() else {
         return Vec::new();
@@ -35,7 +45,7 @@ fn prompt_remote_names(this: &PopoverHost) -> Vec<String> {
 
 fn open_remote_menu(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>) {
     let names = prompt_remote_names(this);
-    if names.len() <= 1 {
+    if names.is_empty() || (names.len() == 1 && this.selected_push_upstream_remote().is_some()) {
         return;
     }
     let selected = this.selected_push_upstream_remote();
@@ -63,7 +73,7 @@ fn move_remote_selection(
     cx: &mut gpui::Context<PopoverHost>,
 ) {
     let names = prompt_remote_names(this);
-    if names.len() <= 1 {
+    if names.is_empty() || (names.len() == 1 && this.selected_push_upstream_remote().is_some()) {
         return;
     }
     if !this.push_upstream_remote_menu_open {
@@ -104,32 +114,29 @@ fn commit_or_open_remote_selection(this: &mut PopoverHost, cx: &mut gpui::Contex
 pub(super) fn panel(
     this: &mut PopoverHost,
     repo_id: RepoId,
-    remote: String,
-    configure_only_for: Option<String>,
+    target: Option<NamedUpstream>,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
-    let can_submit = this.can_submit_push_set_upstream(cx);
-    let configure_only = configure_only_for.is_some();
-    let remotes = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .map(remote_names)
-        .unwrap_or_default();
-    let selected_remote = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(|repo| selected_remote(repo, &remote));
+    let disabled_reason = this.push_set_upstream_disabled_reason(cx);
+    let configure_only = matches!(target, Some(NamedUpstream::Configure(_)));
+    let title = match &target {
+        Some(NamedUpstream::Push(request)) => {
+            format!("Push “{}” and set upstream", request.local_branch)
+        }
+        Some(NamedUpstream::Configure(_)) => "Set new upstream".to_string(),
+        None => "Set upstream and push".to_string(),
+    };
+    let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
+    let remotes = repo.map(remote_names).unwrap_or_default();
+    let selected_remote = this.selected_push_upstream_remote();
     let scaled_px = super::popover_scaled_px_fn(cx);
 
-    let remote_control = if remotes.len() > 1 {
+    let remote_control = if remotes.len() > 1 || (!remotes.is_empty() && selected_remote.is_none())
+    {
         let selected_label: SharedString = selected_remote
             .clone()
-            .unwrap_or_else(|| "No remotes".to_string())
+            .unwrap_or_else(|| "Select remote".to_string())
             .into();
         let picker_open = this.push_upstream_remote_menu_open;
         let mut selector = div().flex().flex_col().gap_1().child(
@@ -152,7 +159,6 @@ pub(super) fn panel(
                     window.focus(&focus, cx);
                     toggle_remote_menu(this, cx);
                 })
-                .debug_selector(|| "push_upstream_remote_selector".to_string())
                 .key_context("PushUpstreamRemoteSelector")
                 .on_action(
                     cx.listener(|this, _: &PushUpstreamRemoteOpenOrSelect, _window, cx| {
@@ -232,7 +238,7 @@ pub(super) fn panel(
         }
         div().px_2().pb_1().w_full().min_w(px(0.0)).child(selector)
     } else {
-        let label = selected_remote.unwrap_or_else(|| "No remotes configured".to_string());
+        let label = selected_remote.unwrap_or_else(|| missing_remote_label(repo).to_owned());
         div()
             .debug_selector(|| "push_upstream_remote_static".to_string())
             .px_2()
@@ -254,14 +260,7 @@ pub(super) fn panel(
         .flex()
         .flex_col()
         .w(scaled_px(320.0))
-        .child(popover_title(
-            theme,
-            if configure_only {
-                "Set new upstream"
-            } else {
-                "Set upstream and push"
-            },
-        ))
+        .child(popover_title(theme, title))
         .child(super::popover_rule(theme))
         .child(input_label(theme, "Remote"))
         .child(remote_control)
@@ -294,13 +293,12 @@ pub(super) fn panel(
                         },
                     )
                     .focus_handle(this.push_upstream_focus.submit.clone())
-                    .disabled(!can_submit)
+                    .disabled_reason(disabled_reason)
                     .separated_end_slot(super::hotkey_hint(theme, "push_upstream_go_hint", "Enter"))
                     .style(components::ButtonStyle::Filled)
                     .on_click(theme, cx, |this, _e, _w, cx| {
                         this.submit_push_set_upstream(cx);
-                    })
-                    .debug_selector(|| "push_upstream_go".to_string()),
+                    }),
                 ),
         )
 }

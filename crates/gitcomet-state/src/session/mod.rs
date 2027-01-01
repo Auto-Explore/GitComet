@@ -12,113 +12,155 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::{fs, io};
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct UiSession {
-    pub workspaces: Vec<Workspace>,
-    pub open_repos: Vec<PathBuf>,
-    pub active_repo: Option<PathBuf>,
-    pub recent_repos: Vec<PathBuf>,
-    pub recent_documents: Vec<PathBuf>,
-    /// Repositories the user pinned in the repository picker, in the order they
-    /// were pinned. Independent of `recent_repos`, so a pin outlives the
-    /// recents cap.
-    pub pinned_repos: Vec<PathBuf>,
-    pub repo_picker_sort: Option<String>,
-    /// Storage keys of the repository picker sections the user folded away.
-    /// Every section defaults to expanded, so this only ever holds deviations.
-    pub repo_picker_collapsed_sections: BTreeSet<String>,
-    pub repo_sidebar_collapsed_items: BTreeMap<PathBuf, BTreeSet<String>>,
-    pub repo_sidebar_pinned_branches: BTreeMap<PathBuf, BTreeSet<String>>,
-    pub window_width: Option<u32>,
-    pub window_height: Option<u32>,
-    /// The focused mergetool's own size; normal windows use workspace frames.
-    pub mergetool_window_width: Option<u32>,
-    pub mergetool_window_height: Option<u32>,
-    pub sidebar_width: Option<u32>,
-    pub details_width: Option<u32>,
-    pub sidebar_collapsed: Option<bool>,
-    pub theme_mode: Option<String>,
-    pub ui_scale_percent: Option<u32>,
-    pub image_sampling_mode: Option<String>,
-    pub image_smooth_filter: Option<String>,
-    pub window_controls_mode: Option<String>,
-    pub windows_renderer: Option<String>,
-    pub browser_open_target: Option<String>,
-    pub ui_density: Option<String>,
-    pub ui_font_size_px: Option<u32>,
-    pub editor_font_size_px: Option<u32>,
-    pub markdown_preview_font_size_px: Option<u32>,
-    pub ui_font_family: Option<String>,
-    pub editor_font_family: Option<String>,
-    pub font_fallback_families: Vec<String>,
-    pub use_font_ligatures: Option<bool>,
-    pub italic_comments: Option<bool>,
-    pub date_time_format: Option<String>,
-    pub timezone: Option<String>,
-    pub show_timezone: Option<bool>,
-    pub show_repo_tab_close_button: Option<bool>,
-    pub change_tracking_view: Option<String>,
-    pub file_list_layout: Option<String>,
-    pub file_list_sort: Option<String>,
-    pub diff_scroll_sync: Option<String>,
-    pub diff_content_mode: Option<String>,
-    pub diff_whitespace_mode: Option<String>,
-    pub diff_case_mode: Option<String>,
-    pub diff_layout_mode: Option<String>,
-    pub diff_engine: Option<String>,
-    pub diff_view_mode: Option<String>,
-    pub annotate_enabled: Option<bool>,
-    pub diff_reveal_whitespace_chars: Option<bool>,
-    pub diff_word_wrap: Option<bool>,
-    /// The strip under the split diff that stacks the active row's old and new line.
-    pub diff_lens: Option<bool>,
-    /// Columns a tab advances to in the text views.
-    pub diff_tab_size: Option<u8>,
-    pub diff_show_line_numbers: Option<bool>,
-    pub remote_markdown_image_policy: Option<String>,
-    pub allowed_remote_protocols: Option<BTreeSet<String>>,
-    pub check_for_updates_on_startup: Option<bool>,
-    pub auto_save_file_edits: Option<bool>,
-    pub open_next_file_after_last_change: Option<bool>,
-    pub mergetool_auto_advance: Option<bool>,
-    pub mergetool_collapse_unchanged: Option<bool>,
-    pub mergetool_output_scroll_sync: Option<bool>,
-    pub mergetool_show_line_numbers: Option<bool>,
-    pub mergetool_view_three_way: Option<bool>,
-    pub change_tracking_height: Option<u32>,
-    pub untracked_height: Option<u32>,
-    pub history_branch_names: Option<String>,
-    pub history_show_graph: Option<bool>,
-    pub history_show_graph_gradient: Option<bool>,
-    pub history_show_author: Option<bool>,
-    pub history_show_date: Option<bool>,
-    pub history_show_sha: Option<bool>,
-    pub terminal_external_mode: Option<String>,
-    pub terminal_external_program: Option<String>,
-    pub terminal_external_args: Option<Vec<String>>,
-    pub terminal_action_bar_target: Option<String>,
-    pub history_show_tags: Option<bool>,
-    pub history_verify_commit_signatures: Option<bool>,
-    pub history_relative_dates: Option<bool>,
-    pub history_highlight_commit_chain: Option<bool>,
-    pub file_browser_follow_selected_commit: Option<bool>,
-    pub annex_hide_bookkeeping_refs: Option<bool>,
-    pub annex_pull_push_on_adjusted: Option<bool>,
-    pub annex_sync_content: Option<bool>,
-    pub history_tag_fetch_mode: Option<GitLogTagFetchMode>,
-    pub history_hidden_refs_enabled: Option<bool>,
-    pub history_hidden_ref_presets: Option<BTreeMap<String, bool>>,
-    pub history_hidden_ref_prefixes: Option<Vec<String>>,
-    pub default_history_mode: Option<HistoryMode>,
-    pub default_tag_type: Option<DefaultTagType>,
-    pub git_activity_auto_open: Option<GitActivityAutoOpen>,
-    pub fetch_prune_deleted_remote_branches: Option<bool>,
-    pub pull_fetch_all_branches: Option<bool>,
-    pub auto_fetch_enabled: Option<bool>,
-    pub auto_fetch_interval_minutes: Option<AutoFetchInterval>,
-    pub recommend_repo_maintenance: Option<bool>,
-    pub git_executable_path: Option<PathBuf>,
-    pub external_code_editor: Option<ExternalCodeEditorSetting>,
+/// Declares a settings struct: the fields written in the invocation, then the
+/// ones a saved session and a settings update hold in the same form. A setting
+/// stored as `Option<T>` in both is added here once.
+macro_rules! settings_struct {
+    (
+        $(#[$meta:meta])*
+        pub struct $name:ident {
+            $($(#[$field_meta:meta])* pub $field:ident: $ty:ty,)*
+        }
+    ) => {
+        $(#[$meta])*
+        pub struct $name {
+            $($(#[$field_meta])* pub $field: $ty,)*
+            pub repo_picker_sort: Option<String>,
+            pub sidebar_worktree_sort: Option<String>,
+            pub window_width: Option<u32>,
+            pub window_height: Option<u32>,
+            pub sidebar_width: Option<u32>,
+            pub details_width: Option<u32>,
+            pub sidebar_collapsed: Option<bool>,
+            pub theme_mode: Option<String>,
+            pub ui_scale_percent: Option<u32>,
+            pub image_sampling_mode: Option<String>,
+            pub image_smooth_filter: Option<String>,
+            pub image_compare_mode: Option<String>,
+            pub image_transparency_grid: Option<bool>,
+            pub window_controls_mode: Option<String>,
+            pub windows_renderer: Option<String>,
+            pub browser_open_target: Option<String>,
+            pub ui_density: Option<String>,
+            pub ui_font_size_px: Option<u32>,
+            pub editor_font_size_px: Option<u32>,
+            pub markdown_preview_font_size_px: Option<u32>,
+            pub ui_font_family: Option<String>,
+            pub editor_font_family: Option<String>,
+            pub use_font_ligatures: Option<bool>,
+            pub italic_comments: Option<bool>,
+            pub date_time_format: Option<String>,
+            pub timezone: Option<String>,
+            pub show_timezone: Option<bool>,
+            pub show_repo_tab_close_button: Option<bool>,
+            pub group_worktree_tabs: Option<bool>,
+            pub change_tracking_view: Option<String>,
+            pub file_list_layout: Option<String>,
+            pub file_list_sort: Option<String>,
+            pub diff_scroll_sync: Option<String>,
+            pub diff_content_mode: Option<String>,
+            /// Whether the diff shows every file of its list as one stream.
+            pub diff_stream: Option<bool>,
+            pub diff_whitespace_mode: Option<String>,
+            pub diff_case_mode: Option<String>,
+            pub diff_layout_mode: Option<String>,
+            pub diff_engine: Option<String>,
+            pub diff_view_mode: Option<String>,
+            pub annotate_enabled: Option<bool>,
+            pub diff_reveal_whitespace_chars: Option<bool>,
+            pub diff_word_wrap: Option<bool>,
+            /// The strip under the split diff that stacks the active row's old and new line.
+            pub diff_lens: Option<bool>,
+            /// Columns a tab advances to in the text views.
+            pub diff_tab_size: Option<u8>,
+            pub diff_show_line_numbers: Option<bool>,
+            pub show_marker_map: Option<bool>,
+            pub remote_markdown_image_policy: Option<String>,
+            pub allowed_remote_protocols: Option<BTreeSet<String>>,
+            pub check_for_updates_on_startup: Option<bool>,
+            pub auto_save_file_edits: Option<bool>,
+            pub open_next_file_after_last_change: Option<bool>,
+            pub commit_message_auto_wrap: Option<bool>,
+            pub commit_summary_warning: Option<usize>,
+            pub commit_line_limit: Option<usize>,
+            pub mergetool_auto_advance: Option<bool>,
+            pub mergetool_collapse_unchanged: Option<bool>,
+            pub mergetool_output_scroll_sync: Option<bool>,
+            pub mergetool_show_line_numbers: Option<bool>,
+            pub mergetool_view_three_way: Option<bool>,
+            pub change_tracking_height: Option<u32>,
+            pub untracked_height: Option<u32>,
+            pub history_branch_names: Option<String>,
+            pub history_show_graph: Option<bool>,
+            pub history_show_graph_gradient: Option<bool>,
+            pub history_show_author: Option<bool>,
+            pub history_show_date: Option<bool>,
+            pub history_show_sha: Option<bool>,
+            pub terminal_external_mode: Option<String>,
+            pub terminal_external_program: Option<String>,
+            pub terminal_external_args: Option<Vec<String>>,
+            pub terminal_action_bar_target: Option<String>,
+            pub history_show_tags: Option<bool>,
+            pub history_verify_commit_signatures: Option<bool>,
+            pub history_relative_dates: Option<bool>,
+            pub history_highlight_commit_chain: Option<bool>,
+            pub file_browser_follow_selected_commit: Option<bool>,
+            pub annex_hide_bookkeeping_refs: Option<bool>,
+            pub annex_pull_push_on_adjusted: Option<bool>,
+            pub annex_sync_content: Option<bool>,
+            pub history_tag_fetch_mode: Option<GitLogTagFetchMode>,
+            pub history_hidden_refs_enabled: Option<bool>,
+            pub history_hidden_ref_presets: Option<BTreeMap<String, bool>>,
+            pub history_hidden_ref_prefixes: Option<Vec<String>>,
+            pub default_history_mode: Option<HistoryMode>,
+            pub default_tag_type: Option<DefaultTagType>,
+            pub git_activity_auto_open: Option<GitActivityAutoOpen>,
+            pub fetch_prune_deleted_remote_branches: Option<bool>,
+            pub pull_fetch_all_branches: Option<bool>,
+            pub auto_fetch_enabled: Option<bool>,
+            pub auto_fetch_interval_minutes: Option<AutoFetchInterval>,
+            pub recommend_repo_maintenance: Option<bool>,
+            pub follow_submodule_pointers: Option<bool>,
+        }
+    };
+}
+
+settings_struct! {
+    #[derive(Clone, Debug, Default, Eq, PartialEq)]
+    pub struct UiSession {
+        pub workspaces: Vec<Workspace>,
+        pub open_repos: Vec<PathBuf>,
+        pub active_repo: Option<PathBuf>,
+        pub recent_repos: Vec<PathBuf>,
+        pub recent_documents: Vec<PathBuf>,
+        /// Repositories the user pinned in the repository picker, in the order they
+        /// were pinned. Independent of `recent_repos`, so a pin outlives the
+        /// recents cap.
+        pub pinned_repos: Vec<PathBuf>,
+        pub has_custom_repository_names: bool,
+        /// Storage keys of the repository picker sections the user folded away.
+        /// Every section defaults to expanded, so this only ever holds deviations.
+        pub repo_picker_collapsed_sections: BTreeSet<String>,
+        /// Keys of the sidebar sections hidden in every repository. A section is
+        /// shown unless its key is here, so one added later starts visible.
+        pub sidebar_hidden_sections: BTreeSet<String>,
+        pub sidebar_section_order: Vec<String>,
+        pub repo_sidebar_collapsed_items: BTreeMap<PathBuf, BTreeSet<String>>,
+        pub repo_sidebar_pinned_branches: BTreeMap<PathBuf, BTreeSet<String>>,
+        /// The focused mergetool's own size; normal windows use workspace frames.
+        pub mergetool_window_width: Option<u32>,
+        pub mergetool_window_height: Option<u32>,
+        /// The restored workspace's diff placement and split height.
+        pub diff_placement: Option<String>,
+        pub history_split_height: Option<u32>,
+        pub side_panels: SidePanelLayouts,
+        pub external_diff_window: Option<PortableWindowPlacement>,
+        pub font_fallback_families: Vec<String>,
+        pub git_executable_path: Option<PathBuf>,
+        pub external_code_editor: Option<ExternalCodeEditorSetting>,
+        pub external_diff_command: Option<String>,
+        pub external_merge_command: Option<String>,
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -150,6 +192,20 @@ where
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
+fn lenient_map<'de, D, T>(deserializer: D) -> Result<BTreeMap<String, T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let serde_json::Value::Object(entries) = serde_json::Value::deserialize(deserializer)? else {
+        return Ok(BTreeMap::new());
+    };
+    Ok(entries
+        .into_iter()
+        .filter_map(|(key, value)| serde_json::from_value(value).ok().map(|item| (key, item)))
+        .collect())
+}
+
 /// Every field but `version` loads leniently: a value this build cannot
 /// parse (a newer setting's variant, say) resets only that value, never the
 /// session.
@@ -178,6 +234,12 @@ pub(crate) struct UiSessionFile {
     #[serde(default, deserialize_with = "lenient")]
     repo_picker_collapsed_sections: Option<BTreeSet<String>>,
     #[serde(default, deserialize_with = "lenient")]
+    sidebar_hidden_sections: Option<BTreeSet<String>>,
+    #[serde(default, deserialize_with = "lenient")]
+    sidebar_section_order: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "lenient")]
+    sidebar_worktree_sort: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
     repo_sidebar_collapsed_items: Option<BTreeMap<String, BTreeSet<String>>>,
     #[serde(default, deserialize_with = "lenient")]
     repo_sidebar_pinned_branches: Option<BTreeMap<String, BTreeSet<String>>>,
@@ -203,6 +265,10 @@ pub(crate) struct UiSessionFile {
     image_sampling_mode: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     image_smooth_filter: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    image_compare_mode: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    image_transparency_grid: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     window_controls_mode: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -240,6 +306,8 @@ pub(crate) struct UiSessionFile {
     #[serde(default, deserialize_with = "lenient")]
     show_repo_tab_close_button: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
+    group_worktree_tabs: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
     change_tracking_view: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     file_list_layout: Option<String>,
@@ -249,6 +317,8 @@ pub(crate) struct UiSessionFile {
     diff_scroll_sync: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     diff_content_mode: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    diff_stream: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     diff_whitespace_mode: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -272,6 +342,8 @@ pub(crate) struct UiSessionFile {
     #[serde(default, deserialize_with = "lenient")]
     diff_show_line_numbers: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
+    show_marker_map: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
     remote_markdown_image_policy: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     allowed_remote_protocols: Option<BTreeSet<String>>,
@@ -281,6 +353,12 @@ pub(crate) struct UiSessionFile {
     auto_save_file_edits: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     open_next_file_after_last_change: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    commit_message_auto_wrap: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    commit_summary_warning: Option<usize>,
+    #[serde(default, deserialize_with = "lenient")]
+    commit_line_limit: Option<usize>,
     #[serde(default, deserialize_with = "lenient")]
     mergetool_auto_advance: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
@@ -358,13 +436,16 @@ pub(crate) struct UiSessionFile {
     #[serde(default, deserialize_with = "lenient")]
     recommend_repo_maintenance: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
+    follow_submodule_pointers: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
     git_executable_path: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     external_code_editor: Option<ExternalCodeEditorSettingFile>,
-    #[serde(
-        default,
-        deserialize_with = "repository_preferences::lenient_preferences"
-    )]
+    #[serde(default, deserialize_with = "lenient")]
+    external_diff_command: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    external_merge_command: Option<String>,
+    #[serde(default, deserialize_with = "lenient_map")]
     repository_preferences: BTreeMap<String, crate::model::SharedRepositoryPreferences>,
     #[serde(default, deserialize_with = "lenient")]
     repo_history_modes: Option<BTreeMap<String, HistoryModeSetting>>,
@@ -429,7 +510,7 @@ pub fn load() -> UiSession {
         return UiSession::default();
     };
 
-    load_from_path(&path)
+    load_with_settings(&path, std::iter::empty())
 }
 
 /// The session file's size and modification time.
@@ -456,59 +537,88 @@ fn load_from_path_if_changed(
     Some(load_from_path(path))
 }
 
-pub fn load_from_path(path: &Path) -> UiSession {
-    let Some(mut file) = load_file(path) else {
-        return UiSession::default();
-    };
+impl UiSessionFile {
+    fn has_custom_repository_names(&self) -> bool {
+        self.repository_preferences
+            .values()
+            .any(|prefs| prefs.custom_name.is_some())
+    }
 
-    let stored_workspaces = file
-        .workspaces
-        .take()
-        .or_else(|| legacy_workspace_from_projection(&file).map(|workspace| vec![workspace]));
-    let workspaces = parse_workspaces(stored_workspaces.unwrap_or_default());
-    let (legacy_open_repos, legacy_active_repo) = parse_repos(file.open_repos, file.active_repo);
+    fn take_workspaces(&mut self) -> Vec<Workspace> {
+        let stored = self
+            .workspaces
+            .take()
+            .or_else(|| legacy_workspace_from_projection(self).map(|workspace| vec![workspace]));
+        parse_workspaces(stored.unwrap_or_default())
+    }
+
+    fn mergetool_window_size(&self) -> Option<(u32, u32)> {
+        // Until the mergetool saves its own size it keeps the shared legacy one.
+        self.mergetool_window_width
+            .zip(self.mergetool_window_height)
+            .or(self.window_width.zip(self.window_height))
+    }
+}
+
+pub fn load_from_path(path: &Path) -> UiSession {
+    load_file(path)
+        .map(ui_session_from_file)
+        .unwrap_or_default()
+}
+
+pub(crate) fn load_with_settings(
+    path: &Path,
+    pending: impl Iterator<Item = UiSettings>,
+) -> UiSession {
+    let removals = repos::pending_recent_removals(path);
+    let mut file = load_file(path);
+    for patch in pending {
+        settings::apply_ui_settings(file.get_or_insert_with(UiSessionFile::default), patch);
+    }
+    let mut session = file.map(ui_session_from_file).unwrap_or_default();
+    if !removals.is_empty() {
+        session.recent_repos.retain(|path| !removals.contains(path));
+    }
+    session
+}
+
+fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
+    let has_custom_repository_names = file.has_custom_repository_names();
+    let mergetool_window_size = file.mergetool_window_size();
+    let workspaces = file.take_workspaces();
     let restored_workspace = latest_restorable_workspace_preferring_repositories(&workspaces);
-    let (open_repos, active_repo) = restored_workspace.map_or_else(
-        || {
-            if workspaces.is_empty() {
-                (legacy_open_repos, legacy_active_repo)
-            } else {
-                (Vec::new(), None)
-            }
-        },
-        |workspace| {
-            (
-                workspace.repositories.clone(),
-                workspace.active_repository.clone(),
-            )
-        },
-    );
-    let restored_layout = restored_workspace.map(|workspace| workspace.layout.clone());
+    let (open_repos, active_repo) = if let Some(workspace) = restored_workspace {
+        (
+            workspace.repositories.clone(),
+            workspace.active_repository.clone(),
+        )
+    } else if workspaces.is_empty() {
+        parse_repos(file.open_repos, file.active_repo)
+    } else {
+        (Vec::new(), None)
+    };
+    let saved_layout = restored_workspace.map(|workspace| &workspace.layout);
+    let sidebar_collapsed = saved_layout
+        .map(|layout| layout.sidebar_collapsed)
+        .or(file.sidebar_collapsed);
+    let layout = saved_layout.cloned().unwrap_or_default();
     let restored_frame = restored_workspace.and_then(|workspace| workspace.placement.normal_frame);
-    // Until the mergetool saves its own size it keeps the shared legacy one.
-    let mergetool_window_size = file
-        .mergetool_window_width
-        .zip(file.mergetool_window_height)
-        .or(file.window_width.zip(file.window_height));
-    let repo_sidebar_collapsed_items =
-        parse_path_keyed_string_sets(file.repo_sidebar_collapsed_items.unwrap_or_default());
-    let repo_sidebar_pinned_branches =
-        parse_path_keyed_string_sets(file.repo_sidebar_pinned_branches.unwrap_or_default());
+    let sidebar_items = |sets: Option<_>| parse_path_keyed_string_sets(sets.unwrap_or_default());
     UiSession {
         workspaces,
         open_repos,
         active_repo,
         recent_repos: parse_path_list(file.recent_repos.unwrap_or_default()),
-        recent_documents: parse_path_list(file.recent_documents.unwrap_or_default())
-            .into_iter()
-            .filter(|p| p.is_absolute())
-            .take(50)
-            .collect(),
+        recent_documents: parse_recent_documents(file.recent_documents.unwrap_or_default()),
         pinned_repos: parse_path_list(file.pinned_repos.unwrap_or_default()),
+        has_custom_repository_names,
         repo_picker_sort: file.repo_picker_sort,
         repo_picker_collapsed_sections: file.repo_picker_collapsed_sections.unwrap_or_default(),
-        repo_sidebar_collapsed_items,
-        repo_sidebar_pinned_branches,
+        sidebar_hidden_sections: file.sidebar_hidden_sections.unwrap_or_default(),
+        sidebar_section_order: file.sidebar_section_order.unwrap_or_default(),
+        sidebar_worktree_sort: file.sidebar_worktree_sort,
+        repo_sidebar_collapsed_items: sidebar_items(file.repo_sidebar_collapsed_items),
+        repo_sidebar_pinned_branches: sidebar_items(file.repo_sidebar_pinned_branches),
         window_width: restored_frame
             .map(|frame| frame.width)
             .or(file.window_width),
@@ -517,22 +627,19 @@ pub fn load_from_path(path: &Path) -> UiSession {
             .or(file.window_height),
         mergetool_window_width: mergetool_window_size.map(|(width, _)| width),
         mergetool_window_height: mergetool_window_size.map(|(_, height)| height),
-        sidebar_width: restored_layout
-            .as_ref()
-            .and_then(|layout| layout.sidebar_width)
-            .or(file.sidebar_width),
-        details_width: restored_layout
-            .as_ref()
-            .and_then(|layout| layout.details_width)
-            .or(file.details_width),
-        sidebar_collapsed: restored_layout
-            .as_ref()
-            .map(|layout| layout.sidebar_collapsed)
-            .or(file.sidebar_collapsed),
+        sidebar_width: layout.sidebar_width.or(file.sidebar_width),
+        details_width: layout.details_width.or(file.details_width),
+        sidebar_collapsed,
+        diff_placement: layout.diff_placement,
+        history_split_height: layout.history_split_height,
+        side_panels: layout.side_panels,
+        external_diff_window: layout.external_diff_window,
         theme_mode: file.theme_mode,
         ui_scale_percent: file.ui_scale_percent,
         image_sampling_mode: file.image_sampling_mode,
         image_smooth_filter: file.image_smooth_filter,
+        image_compare_mode: file.image_compare_mode,
+        image_transparency_grid: file.image_transparency_grid,
         window_controls_mode: file.window_controls_mode,
         windows_renderer: file.windows_renderer,
         browser_open_target: file.browser_open_target,
@@ -549,11 +656,13 @@ pub fn load_from_path(path: &Path) -> UiSession {
         timezone: file.timezone,
         show_timezone: file.show_timezone,
         show_repo_tab_close_button: file.show_repo_tab_close_button,
+        group_worktree_tabs: file.group_worktree_tabs,
         change_tracking_view: file.change_tracking_view,
         file_list_layout: file.file_list_layout,
         file_list_sort: file.file_list_sort,
         diff_scroll_sync: file.diff_scroll_sync,
         diff_content_mode: file.diff_content_mode,
+        diff_stream: file.diff_stream,
         diff_whitespace_mode: file.diff_whitespace_mode,
         diff_case_mode: file.diff_case_mode,
         diff_layout_mode: file.diff_layout_mode,
@@ -565,24 +674,24 @@ pub fn load_from_path(path: &Path) -> UiSession {
         diff_lens: file.diff_lens,
         diff_tab_size: file.diff_tab_size,
         diff_show_line_numbers: file.diff_show_line_numbers,
+        show_marker_map: file.show_marker_map,
         remote_markdown_image_policy: file.remote_markdown_image_policy,
         allowed_remote_protocols: file.allowed_remote_protocols,
         check_for_updates_on_startup: file.check_for_updates_on_startup,
         auto_save_file_edits: file.auto_save_file_edits,
         open_next_file_after_last_change: file.open_next_file_after_last_change,
+        commit_message_auto_wrap: file.commit_message_auto_wrap,
+        commit_summary_warning: file.commit_summary_warning,
+        commit_line_limit: file.commit_line_limit,
         mergetool_auto_advance: file.mergetool_auto_advance,
         mergetool_collapse_unchanged: file.mergetool_collapse_unchanged,
         mergetool_output_scroll_sync: file.mergetool_output_scroll_sync,
         mergetool_show_line_numbers: file.mergetool_show_line_numbers,
         mergetool_view_three_way: file.mergetool_view_three_way,
-        change_tracking_height: restored_layout
-            .as_ref()
-            .and_then(|layout| layout.change_tracking_height)
+        change_tracking_height: layout
+            .change_tracking_height
             .or(file.change_tracking_height),
-        untracked_height: restored_layout
-            .as_ref()
-            .and_then(|layout| layout.untracked_height)
-            .or(file.untracked_height),
+        untracked_height: layout.untracked_height.or(file.untracked_height),
         history_branch_names: file.history_branch_names,
         history_show_graph: file.history_show_graph,
         history_show_graph_gradient: file.history_show_graph_gradient,
@@ -613,11 +722,13 @@ pub fn load_from_path(path: &Path) -> UiSession {
         auto_fetch_enabled: file.auto_fetch_enabled,
         auto_fetch_interval_minutes: file.auto_fetch_interval_minutes,
         recommend_repo_maintenance: file.recommend_repo_maintenance,
+        follow_submodule_pointers: file.follow_submodule_pointers,
         git_executable_path: file
             .git_executable_path
-            .as_deref()
-            .map(path_from_storage_key),
+            .map(|key| path_from_storage_key(&key)),
         external_code_editor: external_code_editor_from_file(file.external_code_editor),
+        external_diff_command: file.external_diff_command,
+        external_merge_command: file.external_merge_command,
     }
 }
 
@@ -814,10 +925,26 @@ fn session_value_version(value: &serde_json::Value) -> u32 {
         .unwrap_or(SESSION_FILE_VERSION_V1 as u64) as u32
 }
 
+#[cfg(test)]
+thread_local! {
+    static SESSION_ENCODED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static SESSION_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn session_writes_on_this_thread() -> usize {
+    SESSION_WRITES.get()
+}
+
 fn persist_to_path(path: &Path, session: &impl Serialize) -> io::Result<()> {
     let contents = serde_json::to_vec(session).expect("serializing session file should succeed");
+    #[cfg(test)]
+    SESSION_ENCODED_BYTES.set(SESSION_ENCODED_BYTES.get() + contents.len());
     // Records every open repository path; keep it owner-only.
-    gitcomet_core::fs_utils::write_private_file(path, &contents)
+    gitcomet_core::fs_utils::write_private_file(path, &contents)?;
+    #[cfg(test)]
+    SESSION_WRITES.set(SESSION_WRITES.get() + 1);
+    Ok(())
 }
 
 pub use extensions::{
@@ -838,6 +965,7 @@ mod locations;
 mod maintenance;
 mod parse;
 mod paths;
+mod repo_update;
 mod repos;
 mod settings;
 mod survey;
@@ -855,11 +983,15 @@ pub use maintenance::{
     persist_repo_maintenance_snooze_to_path,
 };
 pub use paths::*;
+pub use repo_update::RecentRepoChange;
+pub(crate) use repo_update::RepoUpdate;
 pub use repos::*;
 pub use settings::*;
 pub use survey::*;
+#[cfg(all(test, unix))]
+pub(crate) use test_support::TestSessionFilePathGuard;
 #[cfg(test)]
-pub(crate) use test_support::{TestSessionFilePathGuard, push_test_session_file_path_override};
+pub(crate) use test_support::push_test_session_file_path_override;
 pub use workspaces::*;
 
 pub(crate) use history_mode::persist_repo_history_modes_batch_to_path;
@@ -871,6 +1003,16 @@ pub(crate) use repos::load_repo_session_preferences_from_path;
 mod tests;
 
 mod repository_preferences;
+pub(crate) fn repository_names(path: &Path) -> BTreeMap<String, String> {
+    load_file(path)
+        .map(|file| {
+            file.repository_preferences
+                .into_iter()
+                .filter_map(|(key, prefs)| prefs.custom_name.map(|name| (key, name)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
 pub(crate) use repository_preferences::{
     initialize_repository_preferences, persist_repository_preference_updates,
     rekey_repository_preferences,

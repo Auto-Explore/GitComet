@@ -4,7 +4,7 @@ Git activity shows the output of Git hooks, Git LFS transfers and git-annex comm
 
 ## Opening automatically
 
-**Settings → Git activity → Open Git activity automatically** chooses when the
+**Global Settings → Git activity → Open Git activity automatically** chooses when the
 window opens without being asked for:
 
 | Choice | Behavior |

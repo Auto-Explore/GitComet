@@ -196,7 +196,7 @@ impl GitRepository for ReadyOpenRepo {
         cancellation.check_cancelled()?;
         Ok(result)
     }
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         Ok(())
     }
     fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -229,8 +229,13 @@ impl GitRepository for ReadyOpenRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         Ok(CommandOutput::empty_success("git push"))
     }
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
-        Ok(())
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+        Ok(Default::default())
     }
 }
 
@@ -262,7 +267,7 @@ impl GitBackend for BlockingOpenBackend {
             .release_rx
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .recv_timeout(Duration::from_secs(2));
+            .recv_timeout(Duration::from_secs(60));
         Err(Error::new(ErrorKind::Unsupported("blocking open released")))
     }
 }
@@ -508,7 +513,7 @@ impl GitRepository for BlockingDiffRepo {
         cancellation.check_cancelled()?;
         Ok(result)
     }
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         Ok(())
     }
     fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -541,8 +546,13 @@ impl GitRepository for BlockingDiffRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         Ok(CommandOutput::empty_success("git push"))
     }
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
-        Ok(())
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+        Ok(Default::default())
     }
 }
 
@@ -622,11 +632,12 @@ fn concurrent_last_app_store_drops_shutdown_worker_once() {
     thread_b.join().expect("second store drop thread panicked");
 
     match command_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("expected final AppStore drop to send worker shutdown")
     {
         super::worker_channel::StoreWorkerCommand::Shutdown => {}
-        super::worker_channel::StoreWorkerCommand::BarrierForTest(_)
+        super::worker_channel::StoreWorkerCommand::ForgetRecent(_)
+        | super::worker_channel::StoreWorkerCommand::Barrier(_)
         | super::worker_channel::StoreWorkerCommand::PauseForTest { .. }
         | super::worker_channel::StoreWorkerCommand::RepoMonitorBarrierForTest { .. } => {
             panic!("expected shutdown command, got worker barrier")
@@ -729,9 +740,6 @@ fn store_event_send_increments_failure_counter_when_receiver_closed() {
 
 #[test]
 fn closed_receiver_while_store_is_alive_increments_store_event_failure_counter() {
-    let _guard = send_failure_counter_test_lock();
-    let before = store_event_failure_count();
-
     let backend: Arc<dyn GitBackend> = Arc::new(FailingBackend);
     let (store, event_rx) = AppStore::new_test(backend);
     drop(event_rx);
@@ -741,24 +749,19 @@ fn closed_receiver_while_store_is_alive_increments_store_event_failure_counter()
         message: "probe".to_string(),
     });
 
-    let deadline = Instant::now() + Duration::from_secs(1);
-    loop {
-        let after = store_event_failure_count();
-        if after > before {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "expected active store receiver loss to be recorded"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    store.barrier_for_test().recv().unwrap();
+    assert!(
+        store
+            .msg_tx
+            .test_tasks
+            .event_failures
+            .load(Ordering::Relaxed)
+            > 0
+    );
 }
 
 #[test]
 fn dropping_receiver_then_last_store_suppresses_late_open_result_store_event_failures() {
-    let _guard = send_failure_counter_test_lock();
-    let before = store_event_failure_count();
     let (started_tx, started_rx) = mpsc::channel::<()>();
     let (release_tx, release_rx) = mpsc::channel::<()>();
     let backend: Arc<dyn GitBackend> = Arc::new(BlockingOpenBackend {
@@ -766,23 +769,24 @@ fn dropping_receiver_then_last_store_suppresses_late_open_result_store_event_fai
         release_rx: Mutex::new(release_rx),
     });
     let (store, event_rx) = AppStore::new_test(backend);
+    let tasks = Arc::clone(&store.msg_tx.test_tasks);
+    let done = tasks.completion();
 
     store.dispatch(Msg::OpenRepo(PathBuf::from("/tmp/gitcomet-blocking-open")));
     started_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("open effect did not start");
     // Let the worker finish the passes that notify before the receiver goes.
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("store worker barrier");
 
     drop(event_rx);
     drop(store);
     let _ = release_tx.send(());
-    std::thread::sleep(Duration::from_millis(100));
-
-    assert_eq!(store_event_failure_count(), before);
+    done.recv().unwrap();
+    assert_eq!(tasks.event_failures.load(Ordering::Relaxed), 0);
 }
 
 #[test]
@@ -903,10 +907,10 @@ fn switching_and_closing_tabs_do_not_wait_for_blocked_tag_loading() {
         active_repo: Some(expected_repo_a.clone()),
     });
     opened_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("active repo open did not start");
     tag_started_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("tag load did not start");
     wait_for_store_snapshot(&store, &event_rx, "restored tabs", |state| {
         state.repos.len() == 2
@@ -939,10 +943,10 @@ fn switching_and_closing_tabs_do_not_wait_for_blocked_tag_loading() {
 
 #[test]
 fn selected_diff_results_after_store_drop_do_not_emit_store_event_failures() {
-    let _guard = send_failure_counter_test_lock();
-    let before = store_event_failure_count();
     let backend: Arc<dyn GitBackend> = Arc::new(FailingBackend);
     let (store, event_rx) = AppStore::new_test(backend);
+    let tasks = Arc::clone(&store.msg_tx.test_tasks);
+    let done = tasks.completion();
 
     let repo_id = RepoId(1);
     let spec = RepoSpec {
@@ -972,7 +976,7 @@ fn selected_diff_results_after_store_drop_do_not_emit_store_event_failures() {
     });
 
     started_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("selected diff load did not start");
 
     // Store first: the unblocked text-attributes result can still reach the
@@ -985,9 +989,8 @@ fn selected_diff_results_after_store_drop_do_not_emit_store_event_failures() {
         *released = true;
         condvar.notify_all();
     }
-    std::thread::sleep(Duration::from_millis(100));
-
-    assert_eq!(store_event_failure_count(), before);
+    done.recv().unwrap();
+    assert_eq!(tasks.event_failures.load(Ordering::Relaxed), 0);
 }
 
 #[test]

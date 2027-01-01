@@ -20,9 +20,124 @@ while recomputing attribution. Progress and unrelated block completions retain
 the text/graph window and comparison cards. Tag visibility is part of the
 decoration key, including when the tag revision is zero.
 
-Coincident paths are coalesced per incoming, outgoing, elbow and synthetic-band
-pass. The winner is the final stroke in the original pass order, including
-selected-lane precedence and node-color overrides. Nodes retain their own layer.
+A [graph window](../crates/gitcomet-ui-gpui/src/view/panes/history/indexed_graph.rs)
+paints the displayed rows. Extra rows needed to decide whether to repeat
+author initials keep only the lane information used for that decision.
+When commit text arrives later, the presentation reuses the same graph rows.
+Looking up a selected lane outside the displayed window can replay a single
+row without evicting the displayed geometry.
+
+Near the first and last blocks, a narrower viewport can already fit inside
+the current or pending window. The [view](../crates/gitcomet-ui-gpui/src/view/panes/history/indexed.rs)
+reuses that window while it depends on the same text blocks, presentation,
+selection and tags. A smaller set of source blocks releases the extra rows.
+Returning to displayed rows cancels a jump that could replace them.
+
+[Find](../crates/gitcomet-ui-gpui/src/view/panes/history/find.rs) highlights
+visible text as the user types. A paged history waits for typing to settle
+or for Enter before scanning all loaded rows. An indexed search uses the
+displayed projection and stash labels together, even if a refresh fails.
+The [search worker](../crates/gitcomet-state/src/history_find/cache.rs)
+publishes sorted chunks of 32-bit positions. When raw and visible positions
+agree, they share the same allocation. Otherwise the worker maps the hits
+and omits hidden helpers. The store and view share the visible chunks.
+Replaying a completed query can reuse the raw chunks and checks for
+cancellation between them.
+
+History lanes stay 28 design pixels apart at the default font size. The
+font and UI scale determine lane spacing and node size. Loading more history,
+scrolling and resizing the graph leave that spacing unchanged. Overflow
+lanes share one line at the right edge. When that line would touch a
+full-size author disc, it shares the last visible lane until there is
+room. Commit rows, worktrees, author hover targets and dotted ref leaders
+use the same device-pixel grid.
+
+Straight runs use quads. The painter combines matching runs above and
+below the row center before clipping and dashing them. A change of color
+or dash style keeps the two halves separate. At a junction, each half of
+a row orders the turns on each side by distance and draws a cubic curve
+per distinct destination.
+Consecutive turns of the same color reserve their vertex buffer together
+and share one path submission. Solid and dashed turns sample the same
+cubic. The painter takes more samples at higher display densities and
+near sharp bends. Tests check that the approximation stays within a
+quarter of a device pixel. The minimum vertical tangent grows with the
+square root of the span, up to the height of the half row. The other
+control point compensates to keep adjacent turns apart. At a crossing
+the painter cuts a six-pixel opening in the vertical line, widening it
+for steeper bends and thicker strokes. Both halves of the row share the
+cuts, so a crossing near the row center leaves the background visible
+on both sides of the curve. Joins keep their endpoints.
+
+Local lanes use eight logical pixels of ink and five of space. The
+pattern follows arc length around bends. At a row boundary its phase
+matches the straight lane, including across inserted worktree rows.
+The list position anchors the pattern so scrolling moves it with the graph.
+
+At integer display scales, a straight dashed run at least one period
+long uses one GPUI border quad. The quad spans complete dashes. A content
+mask clips it to the row and any crossing gaps. GPUI rounds the number
+of periods down and fits them to the quad. A small allowance in the
+requested gap keeps rounding from dropping a period. The fitted gap
+remains five pixels. At fractional scales the pitch can fall between
+device pixels, so the painter snaps each dash separately. Short runs
+also use individual rectangles.
+
+When a node shares the edge with an unrelated lane, the lane retains
+its color and stops four logical pixels short of the icon. The painter
+checks each half of the row independently. A real join above the icon
+or a merge into an existing lane below it still reaches the node.
+Worktree changes connect to their commit with a dashed line. When
+that connector also lands on the edge, it takes the lower half of the row.
+
+The painter offsets each sample along the normal and extends each edge
+by one device pixel. Each half of the stroke uses the signed inset `d`
+in device pixels, positive inside the stroke. GPUI's path shader evaluates
+`x² − y` divided by its gradient length. Sending `(d / 32, d)` keeps the
+x gradient above GPUI's solid-fill cutoff while placing the zero crossing
+at the stroke edge. This gives both edges a smooth one-pixel transition
+in the existing draw pass.
+
+When several branches share the edge, the selected branch takes precedence
+on both straight runs and curves.
+Nodes retain their own layer above the curves.
+
+Selection follows the logical column over its connected span of rows.
+Separate columns can share a palette entry or land on the same screen
+pixel. The painter checks the selected column directly before choosing
+the last eligible line at the edge. The sidebar matches the branch
+that owns the selected lane, even when its tip has scrolled out of view.
+
+For a cached commit, a binary search of the lane spans and a lookup in
+the shared branch decorations let the row and its lane change in the same
+frame. The worker resolves selections outside the cache. Returning to a
+cached row cancels an obsolete selection request for the same graph.
+
+The merge node keeps the receiving branch's color. Each line to a parent
+uses the color of that parent, even when it takes over a lane at a branch
+tip or sits outside the current window. The graph walk records the parent
+row, column and color of each merge path. When two branches use the same
+column on opposite sides of a merge, their highlights stop at the junction
+even if they share a color. When a line already leads to the parent in
+the same column, color and dash style, the first merge curves directly
+into it at the merge row. Additional paths and changes in color or dash
+style can use a spare gap between lanes. A separate line passes through
+any worktree rows and bends into the parent on the parent's row.
+
+The graph counts ordinary joins first. If two curves already enter the
+parent, further merges join the existing lane on their own rows. This
+also happens when no gap clears both neighboring author discs. The saved
+checkpoints, selection spans and branch labels keep the original lane
+identities.
+
+Selecting a merge highlights its own lane, its direct parents and the lines
+connecting them. On a side branch the highlight stops at the parent node.
+Selecting an ordinary commit highlights its own lane. Merge curves that
+join that lane stay dim, even when they end at the selected commit.
+For each direct parent the graph keeps the endpoint and route from the
+selected merge. When merges share a parent, only the selected connection
+lights up, including where it joins a shared line in a narrow graph.
+The sidebar still follows the selected commit's branch.
 
 Selections and squash plans share their ID arrays. Shift selection transfers its
 materialized range into the selection. Large comparison ordering runs on the
@@ -138,9 +253,27 @@ growth, rather than a measurement of the process RSS.
 --profile test --output OUTPUT` runs five alternating pairs of the ignored GPUI
 frame probe. It records binary hashes, the 20k-commit fixture, the 38-row viewport,
 100 frames per sample, draw and input/publication latency, and draw allocations.
-Use `--case 5261:28:100`, `5261:80:100`, `5261:240:100` and `5261:80:150` for
-minimum/default/wide graph cells and scaled UI; `--case` may be repeated. Compile
+At the standard font size, use `--case 5261:34:100`, `--case 5261:104:100`
+and `--case 5261:398:100` for the minimum, default and maximum graph widths.
+Use `--case 5261:104:150` to check the default at 150% UI scale. Compile
 both binaries before starting the samples.
+
+Set `GITCOMET_BENCH_GRAPH_MERGES=1` for both binaries to give every lane
+after the first a second parent in the first lane. Try `--case 8:239:100`
+for a busy graph with eight visible lanes or `--case 8:104:100` for the
+same history in a narrower column. Merge runs write sidecars under
+`indexed_history_merge_frames`. Leave the variable unset for parallel
+lanes. By default all tips are local and the graph draws dashed lines.
+Set `GITCOMET_BENCH_PUBLISHED=1` to put a remote ref on every tip and
+measure solid lines. Confirm both binaries support the requested fixture
+before comparing them. Older builds can silently ignore these variables.
+For solid lines, check that both sidecar paths prefix the column count
+with `published_`.
+
+Set `GITCOMET_BENCH_CACHED_VIEWS=1` to enable view reuse as in the application.
+Add `GITCOMET_BENCH_NO_REFRESH=1` to measure a wheel event without forcing
+an extra window refresh.
+
 For archived-source builds, use separate `CARGO_TARGET_DIR` directories; the
 pairing scripts reject identical binaries and record their hashes.
 These measurements exercise GPUI
@@ -778,3 +911,66 @@ general path over mixed histories.
 | --- | ---: | ---: |
 | `HEAD`, 1,792,921 rows | 178-190 ms | 50-51 ms |
 | All branches, 1,922,916 rows | 206-212 ms | 88-95 ms |
+
+## File history from the changed-path filters (2026-12-24)
+
+A file's history was `git log --follow`. It compares the trees of every commit,
+whatever the commit-graph holds, because the path it looks for may change on the
+way. Git 2.56 also looks for renames between each merge and its parents on every
+such walk; 2.98 made that `--follow=merges`.
+
+[The walk](../crates/gitcomet-git-gix/src/repo/log/follow.rs) runs in process
+and visits commits in Git's order, equal and odd committer times included. The
+path is fixed between two renames, so the commit-graph's
+[changed-path filters](../crates/gitcomet-git-gix/src/repo/log/changed_paths.rs)
+rule out most commits. The rest cost two lookups by name, split over the decode
+threads. Each lookup remembers what a tree held for every directory on the path,
+since most commits leave all but one of them alone.
+
+Where a commit adds the name, `git log --follow -n1` at that commit says what it
+was renamed or copied from. Git compares the file with every file of the parent
+for that: 5-25 ms in most repositories and seconds in Linux. The first page waits
+100 ms for the answer. After that it ends there with a cursor, and the store asks
+for the rest as it does for any long history.
+
+Git reads the whole history itself where commits are not as recorded (shallow
+clones, replacements, grafts), where trees are missing, for submodules and
+directories, and after any failure of the walk.
+
+Times for all rows, summed over files sampled from every path a repository ever
+had. Each pair is `git log --follow` before and the walk now, on two cores of a
+2.1 GHz Xeon with a warm disk cache, Git 2.98.0 and a release build with thin LTO.
+
+| Repository (files) | No commit-graph | Commit-graph | With filters |
+| --- | ---: | ---: | ---: |
+| ripgrep (120) | 5.7 → 4.5 s | 2.8 → 2.7 s | 2.8 → 1.6 s |
+| tmux (60) | 14.6 → 12.7 s | 10.1 → 9.2 s | 10.8 → 1.6 s |
+| cargo (60) | 24.0 → 18.0 s | 10.3 → 8.4 s | 11.1 → 2.5 s |
+| libgit2 (60) | 21.9 → 18.3 s | 13.0 → 11.6 s | 12.7 → 6.3 s |
+| git.git (24) | 78.2 → 53.5 s | 47.9 → 36.5 s | 49.6 → 3.6 s |
+
+Without filters part of the gain comes from the second core: the walk uses up to
+1.6 times the processor time of `git log`, and on a busy machine it can be slower.
+
+Single files, first 200 rows / all rows. Medians of three runs on git.git and
+means of two on Linux (1,529,207 commits):
+
+| File | Before | Commit-graph | With filters |
+| --- | ---: | ---: | ---: |
+| git.git `refs/reftable-backend.c` | 2.1 / 2.1 s | 0.35 / 1.4 s | 0.14 / 0.30 s |
+| git.git `t/t4013-diff-various.sh` | 3.1 / 3.1 s | 2.1 / 2.1 s | 0.24 / 0.24 s |
+| git.git `builtin/log.c` | 0.53 / 1.9 s | 0.40 / 1.1 s | 0.05 / 0.16 s |
+| git.git `Makefile` | 0.15 / 1.3 s | 0.16 / 1.0 s | 0.04 / 0.21 s |
+| Linux `include/linux/rsc_table.h` | 36 / 36 s | 1.2 / 24 s | 0.2 / 5.0 s |
+| Linux `kernel/sched/core.c` | 2.0 / 20 s | 1.0 / 9.3 s | 0.2 / 2.1 s |
+| Linux `mm/zswap.c` | 4.4 / 27 s | 2.3 / 10 s | 0.4 / 3.9 s |
+| Linux `MAINTAINERS` | 0.18 / 14 s | 0.13 / 7.2 s | 0.09 / 2.1 s |
+| Linux `drivers/gpu/drm/amd/display/dc/core/dc.c` | 3.5 / 31 s | 2.1 / 18 s | 0.2 / 3.8 s |
+
+What is left with filters is mostly Git's look for renames.
+
+The rows are the same in all of these, and for every path of ripgrep and jq and
+several hundred more elsewhere. Git 2.56.0 and 2.56.1 alone gave other rows for
+12 of 240 files, because they follow a name into each parent of a merge.
+[Tests](../crates/gitcomet-git-gix/tests/integration/log/file_history.rs) compare
+the walk with Git over a mixed history, with each kind of graph.

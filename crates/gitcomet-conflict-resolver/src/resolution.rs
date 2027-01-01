@@ -3,20 +3,26 @@ use super::*;
 pub fn content_matches_block_choice(block: &ConflictBlock, content: &str) -> bool {
     use gitcomet_core::conflict_output::ConflictOutputSource;
 
-    let mut selected = String::new();
+    // The chosen sources in order, compared where they are instead of joined
+    // into a string first.
+    let mut rest = content;
     for source in block.choice.iter() {
-        match source {
+        let piece: &str = match source {
             ConflictOutputSource::Base => {
                 let Some(base) = block.base.as_deref() else {
                     return false;
                 };
-                selected.push_str(base);
+                base
             }
-            ConflictOutputSource::Ours => selected.push_str(&block.ours),
-            ConflictOutputSource::Theirs => selected.push_str(&block.theirs),
-        }
+            ConflictOutputSource::Ours => &block.ours,
+            ConflictOutputSource::Theirs => &block.theirs,
+        };
+        let Some(tail) = rest.strip_prefix(piece) else {
+            return false;
+        };
+        rest = tail;
     }
-    selected == content
+    rest.is_empty()
 }
 
 pub fn resolution_for_choice(

@@ -6,9 +6,6 @@ use crate::kit::{HighlightProvider, HighlightProviderResult};
 use palette::IntoColor;
 use rustc_hash::FxHasher;
 
-const DIFF_FILE_HEADER_HEIGHT_PX: f32 = 28.0;
-const DIFF_HUNK_HEADER_HEIGHT_PX: f32 = 24.0;
-
 /// Frames a sideways search reveal waits for its row to paint before giving up.
 pub(in crate::view) const DIFF_SEARCH_HORIZONTAL_REVEAL_ATTEMPTS: u8 = 4;
 
@@ -82,28 +79,6 @@ pub(in crate::view) fn reveal_scroll_x(
 
     let target = -target_left.clamp(px(0.0), max_offset_x.max(px(0.0)));
     (target != current_x).then_some(target)
-}
-
-#[inline]
-pub(in crate::view) fn diff_file_header_height_for_ui_scale(
-    theme: AppTheme,
-    ui_scale_percent: u32,
-) -> Pixels {
-    crate::ui_scale::design_px_from_percent(
-        theme.metrics.row_height(DIFF_FILE_HEADER_HEIGHT_PX, 32.0),
-        ui_scale_percent,
-    )
-}
-
-#[inline]
-pub(in crate::view) fn diff_hunk_header_height_for_ui_scale(
-    theme: AppTheme,
-    ui_scale_percent: u32,
-) -> Pixels {
-    crate::ui_scale::design_px_from_percent(
-        DIFF_HUNK_HEADER_HEIGHT_PX.max(theme.metrics.editor_line_height() + 4.0),
-        ui_scale_percent,
-    )
 }
 
 /// Heuristic highlights for the rows overlapping `byte_range`.

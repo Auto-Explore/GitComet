@@ -1,73 +1,18 @@
 use super::*;
+use crate::view::rows::FileListId;
+use gitcomet_core::domain::{ApplyChangeTarget, FileStatusKind};
 use gitcomet_core::permalink;
 
 use crate::kit::components::secondary_shortcut;
-
-/// What a commit-diff file row belongs to: one commit's details, or the
-/// comparison view (`to: None` compares against the working tree).
-#[derive(Clone, Copy)]
-pub(super) enum FileMenuSource<'a> {
-    Commit(&'a CommitId),
-    Range {
-        from: &'a CommitId,
-        to: Option<&'a CommitId>,
-    },
-}
-
-impl<'a> FileMenuSource<'a> {
-    fn diff_target(self, path: &std::path::Path) -> DiffTarget {
-        let path = path.to_path_buf();
-        match self {
-            Self::Commit(commit_id) => DiffTarget::commit(commit_id.clone(), path),
-            Self::Range { from, to } => {
-                DiffTarget::commit_range(from.clone(), to.cloned(), Some(path))
-            }
-        }
-    }
-
-    /// The revision the file content is at, for a permalink. A comparison to
-    /// the working tree has none.
-    fn tip(self) -> Option<&'a CommitId> {
-        match self {
-            Self::Commit(commit_id) => Some(commit_id),
-            Self::Range { to, .. } => to,
-        }
-    }
-
-    fn list(self) -> crate::view::rows::FileListId {
-        match self {
-            Self::Commit(_) => crate::view::rows::FileListId::CommitFiles,
-            Self::Range { .. } => crate::view::rows::FileListId::RangeFiles,
-        }
-    }
-
-    /// Where "Apply change" takes this file's change from. A comparison to
-    /// the working tree has no change to apply: it is already in the checkout.
-    pub(super) fn apply_source(self) -> Option<gitcomet_core::domain::ApplyChangeSource> {
-        use gitcomet_core::domain::ApplyChangeSource;
-        match self {
-            Self::Commit(commit_id) => Some(ApplyChangeSource::Commit(commit_id.clone())),
-            Self::Range { from, to } => to.map(|to| ApplyChangeSource::Range {
-                from: from.clone(),
-                to: to.clone(),
-            }),
-        }
-    }
-}
 
 /// "Apply change" for files of a commit or comparison. Shares cherry-pick's
 /// icon and is disabled while history is being rewritten, like cherry-pick.
 pub(super) fn apply_change_entry(
     this: &PopoverHost,
     repo_id: RepoId,
-    target: gitcomet_core::domain::ApplyChangeTarget,
+    target: ApplyChangeTarget,
 ) -> ContextMenuItem {
-    let busy = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .is_none_or(|repo| repo.history_rewrite_busy());
+    let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
     let label = match target.paths.len() {
         1 => "Apply change".into(),
         count => format!("Apply changes ({count})").into(),
@@ -76,7 +21,8 @@ pub(super) fn apply_change_entry(
         label,
         icon: Some("icons/arrow_up.svg".into()),
         shortcut: Some("A".into()),
-        disabled: busy,
+        disabled_reason: super::super::merge_commit_confirm::history_action_disabled_reason(repo)
+            .map(Into::into),
         action: Box::new(ContextMenuAction::ApplyFileChange { repo_id, target }),
     }
 }
@@ -84,33 +30,28 @@ pub(super) fn apply_change_entry(
 pub(super) fn model(
     this: &PopoverHost,
     repo_id: RepoId,
-    source: FileMenuSource<'_>,
-    path: &std::path::Path,
+    target: &DiffTarget,
+    kind: FileStatusKind,
+    is_submodule: bool,
     cx: &gpui::Context<PopoverHost>,
-) -> ContextMenuModel {
-    let is_submodule = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(|repo| {
-            let files = match source {
-                FileMenuSource::Commit(commit_id) => match &repo.history_state.commit_details {
-                    Loadable::Ready(details) if details.id == *commit_id => &details.files,
-                    _ => return None,
-                },
-                FileMenuSource::Range { .. } => match &repo.history_state.range_files {
-                    Loadable::Ready(files) => files.as_ref(),
-                    _ => return None,
-                },
-            };
-            files
-                .iter()
-                .find(|file| file.path == path)
-                .map(|file| file.is_submodule)
-        })
-        .unwrap_or(false);
-
+) -> Option<ContextMenuModel> {
+    let path = target.file_path()?;
+    let (list, tip) = match target {
+        DiffTarget::Commit { commit_id, .. } => (FileListId::CommitFiles, Some(commit_id)),
+        DiffTarget::CommitRange { to_commit_id, .. } => {
+            (FileListId::RangeFiles, to_commit_id.as_ref())
+        }
+        DiffTarget::WorkingTree { area, .. } => {
+            return Some(status_file::model(
+                this,
+                repo_id,
+                *area,
+                path,
+                Some(kind),
+                cx,
+            ));
+        }
+    };
     let mut items = vec![ContextMenuItem::Header(
         path.file_name()
             .and_then(|p| p.to_str().map(ToOwned::to_owned))
@@ -122,25 +63,25 @@ pub(super) fn model(
     ));
     if is_submodule {
         let submodule_state = super::submodule::menu_state(this, repo_id, path);
-        if let Some(status_label) = super::submodule::status_label(submodule_state.status) {
+        if let Some(status_label) = super::submodule::status_label(&submodule_state) {
             items.push(ContextMenuItem::Label(status_label.into()));
         }
         items.push(ContextMenuItem::Separator);
         items.push(ContextMenuItem::Entry {
             label: "Open submodule summary".into(),
-            icon: Some("icons/box.svg".into()),
+            icon: Some(crate::view::icons::SUBMODULE_ICON_PATH.into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SelectDiff {
                 repo_id,
-                target: source.diff_target(path),
+                target: target.clone(),
             }),
         });
         items.push(ContextMenuItem::Entry {
             label: "Open submodule".into(),
-            icon: Some("icons/open_external.svg".into()),
+            icon: Some(crate::view::icons::SUBMODULE_ICON_PATH.into()),
             shortcut: None,
-            disabled: !submodule_state.can_open,
+            disabled_reason: submodule_state.disabled_reason(),
             action: Box::new(ContextMenuAction::OpenRepo {
                 path: submodule_state.open_path.clone().unwrap_or_default(),
             }),
@@ -150,7 +91,7 @@ pub(super) fn model(
                 label: "Open in code editor".into(),
                 icon: Some("icons/open_external.svg".into()),
                 shortcut: Some(secondary_shortcut("E").into()),
-                disabled: !submodule_state.can_open,
+                disabled_reason: submodule_state.disabled_reason(),
                 action: Box::new(ContextMenuAction::OpenInCodeEditor {
                     repo_id: Some(repo_id),
                     path: path.to_path_buf(),
@@ -162,7 +103,7 @@ pub(super) fn model(
                 label: "Load submodule".into(),
                 icon: Some("icons/plus.svg".into()),
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::LoadSubmodule {
                     repo_id,
                     path: path.to_path_buf(),
@@ -170,7 +111,7 @@ pub(super) fn model(
             });
         }
         push_copy_path_entries(&mut items, this, repo_id, path, Some("C".into()));
-        return ContextMenuModel::new(items);
+        return Some(ContextMenuModel::new(items));
     }
 
     items.push(ContextMenuItem::Separator);
@@ -178,72 +119,56 @@ pub(super) fn model(
         label: "Open file".into(),
         icon: Some("icons/file.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenFile {
             repo_id,
             path: path.to_path_buf(),
         }),
     });
-    items.push(ContextMenuItem::Entry {
-        label: "Edit file".into(),
-        icon: Some("icons/pencil.svg".into()),
-        shortcut: None,
-        disabled: crate::view::should_bypass_text_file_preview_for_path(path),
-        action: Box::new(ContextMenuAction::EditFile {
-            repo_id,
-            path: path.to_path_buf(),
-        }),
-    });
+    items.push(super::diff_editor::file_edit_entry(
+        this,
+        repo_id,
+        path,
+        super::edit_file_disabled_reason(path),
+        cx,
+    ));
     items.push(ContextMenuItem::Entry {
         label: "Open file location".into(),
         icon: Some("icons/folder.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenFileLocation {
             repo_id,
             path: path.to_path_buf(),
         }),
     });
     if this.external_editor_available() {
-        items.push(ContextMenuItem::Entry {
-            label: "Open in code editor".into(),
-            icon: Some("icons/open_external.svg".into()),
-            shortcut: Some(secondary_shortcut("E").into()),
-            disabled: false,
-            action: Box::new(ContextMenuAction::OpenInCodeEditor {
-                repo_id: Some(repo_id),
-                path: path.to_path_buf(),
-            }),
-        });
+        items.push(super::diff_editor::external_editor_entry(repo_id, path));
     }
+    items.push(external_diff_entry(repo_id, target.clone(), kind));
     items.push(ContextMenuItem::Entry {
         label: "File history".into(),
-        icon: Some("icons/refresh.svg".into()),
+        icon: Some("icons/history.svg".into()),
         shortcut: Some("H".into()),
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenFileHistory {
             repo_id,
             path: path.to_path_buf(),
         }),
     });
-    if let Some(apply_source) = source.apply_source() {
+    if let Some(mut apply) = ApplyChangeTarget::from_diff_target(target) {
         // A right-click inside a multi-selection applies the whole selection.
-        let paths =
-            this.details_pane
+        if this.menu.diff_file.is_none() {
+            apply.paths = this
+                .details_pane
                 .read(cx)
-                .commit_list_paths_for_action(repo_id, source.list(), path);
+                .commit_list_paths_for_action(repo_id, list, path);
+        }
         items.push(ContextMenuItem::Separator);
-        items.push(apply_change_entry(
-            this,
-            repo_id,
-            gitcomet_core::domain::ApplyChangeTarget {
-                source: apply_source,
-                paths,
-            },
-        ));
+        items.push(apply_change_entry(this, repo_id, apply));
         items.push(ContextMenuItem::Separator);
     }
-    if let Some(permalink) = source.tip().and_then(|tip| {
+    if let Some(permalink) = tip.and_then(|tip| {
         let repo = this.state.repos.iter().find(|repo| repo.id == repo_id)?;
         match &repo.remotes {
             Loadable::Ready(remotes) => permalink::file_permalink(
@@ -259,11 +184,11 @@ pub(super) fn model(
             label: "Copy file permalink".into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::CopyText { text: permalink }),
+            disabled_reason: None,
+            action: Box::new(ContextMenuAction::copy_text("File link", permalink)),
         });
     }
     push_copy_path_entries(&mut items, this, repo_id, path, Some("C".into()));
 
-    ContextMenuModel::new(items)
+    Some(ContextMenuModel::new(items))
 }

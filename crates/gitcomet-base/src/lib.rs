@@ -18,6 +18,14 @@ pub use loadable::Loadable;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// The toggles offered next to a quick search input.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct TextSearchOptions {
+    pub match_case: bool,
+    pub whole_word: bool,
+    pub regex: bool,
+}
+
 /// Writes one line to stderr, ignoring a closed stream.
 pub fn write_stderr_line(args: std::fmt::Arguments<'_>) {
     use std::io::Write as _;

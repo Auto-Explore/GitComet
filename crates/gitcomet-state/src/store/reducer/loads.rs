@@ -1,7 +1,7 @@
 //! Load orchestration: repository loads gated on their load epoch, and tag
 //! push previews superseded by generation and cancellation token.
 
-use super::reduce_prepared;
+use super::reduce_message;
 use crate::model::{AppState, Loadable, RepoId};
 use crate::msg::{Effect, InternalMsg, Msg};
 use crate::store::reducer::prepared::ReducerInputs;
@@ -15,12 +15,22 @@ use std::sync::atomic::AtomicU64;
 pub(super) fn preview_tag_push(
     state: &mut AppState,
     repo_id: RepoId,
+    opening: crate::model::RepoLifetime,
     request: TagPushRequest,
     cancellation: CancellationToken,
 ) -> Vec<Effect> {
     let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
         return vec![];
     };
+    // A debounce timer may outlive the repository or its remote configuration.
+    // Reject it before it can cancel the current preview.
+    if repo.lifetime_id() != opening
+        || !matches!(repo.open, Loadable::Ready(()))
+        || cancellation.is_cancelled()
+        || !repo.matches_tag_destination(&request)
+    {
+        return vec![];
+    }
     let slot = &mut repo.tag_push_previews[request.mode.index()];
     let generation = slot.as_ref().map_or(1, |previous| {
         previous.cancellation.cancel();
@@ -90,7 +100,7 @@ pub(super) fn repo_load_finished(
             load_epoch,
             repo_load_trace::internal_msg_name(&message)
         );
-        reduce_prepared(inputs, repos, id_alloc, state, Msg::Internal(*message))
+        reduce_message(inputs, repos, id_alloc, state, Msg::Internal(*message))
     } else {
         repo_load_trace::trace!(
             "drop_stale_repo_load_finished repo_id={:?} load_epoch={} current_load_epoch={:?} inner={}",

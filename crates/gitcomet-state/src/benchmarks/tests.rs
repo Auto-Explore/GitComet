@@ -111,6 +111,7 @@ fn reorder_repo_tabs_sync_uses_reducer_path() {
             [Effect::Persistence(PersistenceEffect::PersistSession {
                 repo_id: Some(RepoId(1)),
                 action: "reordering repository tabs",
+                ..
             })]
         ));
     });

@@ -4,6 +4,7 @@ use crate::interaction::{focus_outline, interaction_outline};
 use crate::theme::{AppTheme, composite_over, layer_over};
 use gpui::prelude::*;
 use gpui::{Div, Rgba, Stateful, StyleRefinement, px};
+use palette::IntoColor;
 
 pub type InteractiveRowState = InteractionState;
 
@@ -13,6 +14,7 @@ pub type InteractiveRowState = InteractionState;
 pub struct InteractiveRowStyle {
     surface: Rgba,
     theme: AppTheme,
+    sidebar: bool,
     hover_enabled: bool,
     radius: f32,
     tint: Option<Rgba>,
@@ -23,9 +25,18 @@ impl InteractiveRowStyle {
         Self {
             surface,
             theme,
+            sidebar: false,
             hover_enabled: true,
             radius: theme.radii.row,
             tint: None,
+        }
+    }
+
+    pub fn sidebar(theme: AppTheme, surface: Rgba) -> Self {
+        Self {
+            sidebar: true,
+            radius: 0.0,
+            ..Self::new(theme, surface)
         }
     }
 
@@ -58,7 +69,13 @@ impl InteractiveRowStyle {
     }
 
     fn interaction(&self) -> InteractionStyle {
-        let style = InteractionStyle::new(self.theme);
+        let mut style = InteractionStyle::new(self.theme).dim_when_disabled(true);
+        if self.sidebar {
+            let hover = self.theme.colors.interaction.hover_background;
+            style = style
+                .selection_outline(false)
+                .hover(StyleRefinement::default().bg(hover));
+        }
         let Some(tint) = self.tint else {
             return style;
         };
@@ -107,9 +124,17 @@ impl InteractiveRowStyle {
     }
 
     fn apply(self, row: Stateful<Div>, state: InteractiveRowState) -> Stateful<Div> {
-        self.interaction()
-            .hover_feedback(self.hover_enabled)
-            .apply(row.rounded(px(self.radius)), state)
+        let interaction = self.interaction().hover_feedback(self.hover_enabled);
+        let row = row
+            .rounded(px(self.radius))
+            .when(interaction.dims(state), |mut row| {
+                let color = row
+                    .text_style()
+                    .color
+                    .map_or(self.theme.colors.foreground.primary, IntoColor::into_color);
+                row.text_color(interaction.color(color, state))
+            });
+        interaction.apply(row, state)
     }
 }
 
@@ -144,6 +169,7 @@ impl InteractiveRowExt for Stateful<Div> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{assert_color_close, solid_background};
 
     fn dark_theme() -> AppTheme {
         AppTheme::from_key(crate::theme::DEFAULT_DARK_THEME_KEY)
@@ -194,6 +220,38 @@ mod tests {
         let style = InteractiveRowStyle::new(theme, theme.colors.surface.chrome).flat();
 
         assert_eq!(style.radius, 0.0);
+    }
+
+    #[test]
+    fn disabled_rows_dim_their_label_and_selection() {
+        for theme in [dark_theme(), AppTheme::gitcomet_light()] {
+            let style = InteractiveRowStyle::new(theme, theme.colors.surface.panel);
+            let disabled = InteractiveRowState::default().disabled(true);
+            let text = |row: &mut Stateful<Div>| row.style().text.color.map(|c| c.into_color());
+            let mut row = gpui::div().id("row").interactive_row(style, disabled);
+            assert_color_close(
+                text(&mut row),
+                Some(theme.disabled_color(theme.colors.foreground.primary)),
+            );
+            assert_eq!(row.style().opacity, None);
+
+            let selected = theme.colors.interaction.selected_background;
+            let accent = theme.colors.accent.foreground;
+            let mut row = gpui::div()
+                .id("selected")
+                .text_color(accent)
+                .interactive_row(style, disabled.selected(true, selected));
+            assert_color_close(text(&mut row), Some(theme.disabled_color(accent)));
+            assert_color_close(
+                solid_background(&mut row),
+                Some(theme.disabled_color(selected)),
+            );
+
+            let mut live = gpui::div()
+                .id("live")
+                .interactive_row(style.without_hover(), InteractiveRowState::default());
+            assert_eq!(text(&mut live), None);
+        }
     }
 
     #[test]

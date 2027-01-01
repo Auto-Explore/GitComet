@@ -1,5 +1,7 @@
 use super::branch::{create_tracking_store, wait_until};
 use super::*;
+use gitcomet_core::domain::Upstream;
+use gitcomet_state::msg::BranchOp;
 
 fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str) {
     let center = cx
@@ -15,8 +17,7 @@ fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str
 #[gpui::test]
 fn tag_menu_lists_delete_entries_for_commit_tags(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(2);
     let commit_id = CommitId("0123456789abcdef".into());
@@ -127,8 +128,7 @@ fn tag_menu_lists_delete_entries_for_commit_tags(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn tag_menu_with_name_is_scoped_to_that_tag(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(2);
     let commit_id = CommitId("0123456789abcdef".into());
@@ -220,8 +220,7 @@ fn tag_menu_with_name_is_scoped_to_that_tag(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn tag_menu_lists_remote_push_and_delete_entries(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(20);
     let commit_id = CommitId("fedcba9876543210".into());
@@ -349,8 +348,7 @@ fn tag_menu_lists_remote_push_and_delete_entries(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn combined_ref_menu_scopes_actions_to_expanded_tag(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(21);
     let commit_id = CommitId("0123456789abcdef".into());
@@ -795,7 +793,7 @@ fn create_tag_prompt_enter_creates_and_closes(cx: &mut gpui::TestAppContext) {
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
                 assert!(
-                    !host.can_submit_create_tag(cx),
+                    host.create_tag_disabled_reason(cx).is_some(),
                     "expected empty create-tag input to disable Create"
                 );
                 // The button's gate and the submit's gate have to be the same
@@ -805,13 +803,13 @@ fn create_tag_prompt_enter_creates_and_closes(cx: &mut gpui::TestAppContext) {
                 host.create_tag_input
                     .update(cx, |input, cx| input.set_text("v1.0/", cx));
                 assert!(
-                    !host.can_submit_create_tag(cx),
+                    host.create_tag_disabled_reason(cx).is_some(),
                     "expected a trailing-slash name to disable Create"
                 );
                 host.create_tag_input
                     .update(cx, |input, cx| input.set_text("v1.0.0", cx));
                 assert!(
-                    host.can_submit_create_tag(cx),
+                    host.create_tag_disabled_reason(cx).is_none(),
                     "expected non-empty create-tag input to enable Create"
                 );
             });
@@ -877,7 +875,7 @@ fn create_tag_prompt_enter_with_empty_input_does_not_close_or_create(
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
                 assert!(
-                    !host.can_submit_create_tag(cx),
+                    host.create_tag_disabled_reason(cx).is_some(),
                     "expected empty create-tag input to disable Create"
                 );
             });
@@ -906,8 +904,7 @@ fn create_tag_prompt_enter_with_empty_input_does_not_close_or_create(
 #[gpui::test]
 fn remote_menu_lists_fetch_and_prune_actions(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(21);
     let remote_name = "origin".to_string();
@@ -1013,8 +1010,7 @@ fn remote_menu_model_with(
     kind: RemotePopoverKind,
 ) -> ContextMenuModel {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(22);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -1071,22 +1067,24 @@ fn remote_menu_opens_that_remotes_web_page(cx: &mut gpui::TestAppContext) {
 
     let ix = entry_ix(&model, "Open in web browser");
     let ContextMenuItem::Entry {
-        disabled, action, ..
+        disabled_reason,
+        action,
+        ..
     } = &model.items[ix]
     else {
         unreachable!();
     };
-    assert!(!disabled);
+    assert!(disabled_reason.is_none());
     assert!(matches!(
         action.as_ref(),
         ContextMenuAction::OpenWebUrl { url } if url == "https://gitlab.com/upstream/repo"
     ));
     assert_eq!(
-        model.entry_tooltips.get(&ix).map(|tip| tip.as_ref()),
+        model.tooltip(ix).map(|tip| tip.as_ref()),
         Some("https://gitlab.com/upstream/repo")
     );
     assert_eq!(
-        entry_ix(&model, "Edit fetch URL…"),
+        entry_ix(&model, "Edit fetch URL"),
         ix + 1,
         "it leads the remote's URL group"
     );
@@ -1112,14 +1110,14 @@ fn remote_menu_disables_open_in_web_browser_without_a_web_page(cx: &mut gpui::Te
         assert!(
             matches!(
                 &model.items[ix],
-                ContextMenuItem::Entry { disabled: true, .. }
+                ContextMenuItem::Entry {
+                    disabled_reason: Some(_),
+                    ..
+                }
             ),
             "{name}"
         );
-        assert_eq!(
-            model.entry_tooltips.get(&ix).map(|tip| tip.as_ref()),
-            Some(reason)
-        );
+        assert_eq!(model.tooltip(ix).map(|tip| tip.as_ref()), Some(reason));
     }
 }
 
@@ -1190,7 +1188,7 @@ fn open_in_browser_picker_lists_web_remotes_origin_first(cx: &mut gpui::TestAppC
         Some(backup_ix)
     );
     assert_eq!(
-        model.entry_tooltips.get(&origin_ix).map(|tip| tip.as_ref()),
+        model.tooltip(origin_ix).map(|tip| tip.as_ref()),
         Some("https://github.com/org/repo")
     );
 }
@@ -1306,7 +1304,7 @@ fn remote_menu_never_puts_credentials_in_the_link(cx: &mut gpui::TestAppContext)
         ContextMenuAction::OpenWebUrl { url } if url == "https://github.com/org/repo"
     ));
     assert_eq!(
-        model.entry_tooltips.get(&ix).map(|tip| tip.as_ref()),
+        model.tooltip(ix).map(|tip| tip.as_ref()),
         Some("https://github.com/org/repo")
     );
 }
@@ -1328,11 +1326,11 @@ fn open_in_browser_picker_shows_an_empty_state(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(22);
-    let branch_name = "feature/awesome".to_string();
+    let branch_name = "refs/heads/feature".to_string();
+    let full = format!("refs/heads/{branch_name}");
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_local_branch_menu_merge",
         std::process::id()
@@ -1347,6 +1345,8 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                 },
             );
             repo.head_branch = Loadable::Ready("main".to_string());
+            repo.branches = Loadable::Ready(Arc::new(Vec::new()));
+            repo.remote_branches = Loadable::Ready(Arc::new(Vec::new()));
 
             let state = Arc::new(AppState {
                 repos: vec![repo],
@@ -1375,13 +1375,20 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
             })
             .expect("expected branch context menu model");
 
+        let updates = model.submenu(&format!("Update or push “{branch_name}”"));
+        assert_eq!(
+            updates.entry_labels(),
+            ["Fast-forward to upstream", "Fetch and fast-forward", "Push branch"]
+        );
+        assert!(!model.entry_labels().contains(&"Fetch and fast-forward"));
+
         let pull_entry = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Pull into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Pull into current" => Some(((**action).clone(), disabled_reason.is_some())),
             _ => None,
         });
 
@@ -1402,13 +1409,15 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
             _ => panic!("expected Pull into current entry with PullBranch action"),
         }
 
-        let merge_entry = model.items.iter().find_map(|item| match item {
+        let merge = model.submenu("Merge");
+        assert_eq!(merge.entry_labels(), ["Merge into current", "Merge into current (no fast-forward)", "Squash into current"]);
+        let merge_entry = merge.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Merge into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Merge into current" => Some(((**action).clone(), disabled_reason.is_some())),
             _ => None,
         });
 
@@ -1422,14 +1431,14 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                 disabled,
             )) => {
                 assert_eq!(rid, repo_id);
-                assert_eq!(reference, branch_name);
+                assert_eq!(reference, full);
                 assert!(!disabled);
             }
             _ => panic!("expected Merge into current entry with MergeRef action"),
         }
-        assert!(model.items.iter().any(|item| matches!(
+        assert!(merge.items.iter().any(|item| matches!(
             item,
-            ContextMenuItem::Entry { label, action, disabled: false, .. }
+            ContextMenuItem::Entry { label, action, disabled_reason: None, .. }
                 if label.as_ref() == "Merge into current (no fast-forward)"
                     && matches!(
                         &**action,
@@ -1437,17 +1446,17 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                             repo_id: rid,
                             reference,
                             fast_forward: MergeFastForward::Never,
-                        } if *rid == repo_id && *reference == branch_name
+                        } if *rid == repo_id && *reference == full
                     )
         )));
 
-        let squash_entry = model.items.iter().find_map(|item| match item {
+        let squash_entry = merge.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Squash into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Squash into current" => Some(((**action).clone(), disabled_reason.is_some())),
             _ => None,
         });
 
@@ -1460,11 +1469,16 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                 disabled,
             )) => {
                 assert_eq!(rid, repo_id);
-                assert_eq!(reference, branch_name);
+                assert_eq!(reference, full);
                 assert!(!disabled);
             }
             _ => panic!("expected Squash into current entry with SquashRef action"),
         }
+
+        assert!(model.items.iter().any(|entry| matches!(entry,
+            ContextMenuItem::Entry { action, .. } if matches!(&**action,
+                ContextMenuAction::OpenPopover { kind: PopoverKind::RebaseOntoConfirm { onto, .. } } if onto == &full)
+        )));
 
         let create_entry = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Create branch" => {
@@ -1480,7 +1494,7 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                     target,
                     ..
                 }
-            }) if rid == repo_id && target == branch_name
+            }) if rid == repo_id && target == format!("refs/heads/{branch_name}")
         ));
 
         let has_pull_into_current = model.items.iter().any(|item| match item {
@@ -1494,8 +1508,7 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(24);
     let branch_name = "feature/pinned".to_string();
@@ -1513,6 +1526,16 @@ fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
                 },
             );
             repo.head_branch = Loadable::Ready("main".to_string());
+            repo.remote_branches = Loadable::Ready(Arc::new(
+                [("team", "alice/main"), ("team/alice", "main")]
+                    .into_iter()
+                    .map(|(remote, name)| gitcomet_core::domain::RemoteBranch {
+                        remote: remote.into(),
+                        name: name.into(),
+                        target: gitcomet_core::domain::CommitId("aaaaaaaa".into()),
+                    })
+                    .collect(),
+            ));
 
             let state = Arc::new(AppState {
                 repos: vec![repo],
@@ -1531,17 +1554,11 @@ fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
     // click path never does.
     let host = cx.update(|_window, app| view.read(app).popover_host.clone());
 
-    let pin_entry = |cx: &mut gpui::VisualTestContext| {
+    let pin_entry = |cx: &mut gpui::VisualTestContext, target: BranchMenuTarget| {
         cx.update(|_window, app| {
             let model = host
                 .update(app, |host, cx| {
-                    host.context_menu_model(
-                        &PopoverKind::BranchMenu {
-                            repo_id,
-                            target: BranchMenuTarget::local(branch_name.clone()),
-                        },
-                        cx,
-                    )
+                    host.context_menu_model(&PopoverKind::BranchMenu { repo_id, target }, cx)
                 })
                 .expect("expected branch context menu model");
 
@@ -1550,7 +1567,7 @@ fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
                 .iter()
                 .find_map(|item| match item {
                     ContextMenuItem::Entry { label, action, .. }
-                        if matches!(**action, ContextMenuAction::ToggleBranchPin { .. }) =>
+                        if matches!(**action, ContextMenuAction::ToggleSidebarPin { .. }) =>
                     {
                         Some((label.to_string(), (**action).clone()))
                     }
@@ -1560,15 +1577,14 @@ fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
         })
     };
 
-    let (label, action) = pin_entry(cx);
+    let (label, action) = pin_entry(cx, BranchMenuTarget::local(branch_name.clone()));
     assert_eq!(label, "Pin branch");
     assert!(matches!(
         action,
-        ContextMenuAction::ToggleBranchPin {
+        ContextMenuAction::ToggleSidebarPin {
             repo_id: rid,
-            section: BranchSection::Local,
-            ref name,
-        } if rid == repo_id && *name == branch_name
+            ref key,
+        } if rid == repo_id && *key == format!("local:{branch_name}")
     ));
 
     cx.update(|window, app| {
@@ -1578,21 +1594,38 @@ fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
     });
     cx.run_until_parked();
 
-    let (label, _) = pin_entry(cx);
+    let (label, _) = pin_entry(cx, BranchMenuTarget::local(branch_name.clone()));
     assert_eq!(
         label, "Unpin branch",
         "expected the pin entry to flip once the branch is pinned"
     );
+    let first = BranchMenuTarget::remote("team", "alice/main");
+    let other = BranchMenuTarget::remote("team/alice", "main");
+    for target in [first.clone(), other.clone()] {
+        let (label, action) = pin_entry(cx, target.clone());
+        assert_eq!(label, "Pin branch", "{target:?} has its own pin");
+        cx.update(|window, app| {
+            host.update(app, |host, cx| {
+                host.context_menu_activate_action(action, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(pin_entry(cx, target).0, "Unpin branch");
+    }
+    let count = cx.update(|_, app| {
+        host.read(app)
+            .pinned_branch_count(repo_id, BranchSection::Remote)
+    });
+    assert_eq!(count, 2, "both pinned rows must be visible");
 }
 
 #[gpui::test]
 fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(23);
-    let branch_name = "origin/feature/awesome".to_string();
+    let tip = "cafebabe";
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_remote_branch_menu_merge",
         std::process::id()
@@ -1607,6 +1640,13 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                 },
             );
             repo.head_branch = Loadable::Ready("main".to_string());
+            repo.branches = Loadable::Ready(Arc::new(Vec::new()));
+            repo.remote_branches =
+                Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+                    remote: "origin".into(),
+                    name: "feature/awesome".into(),
+                    target: CommitId("cafebabe".into()),
+                }]));
 
             let state = Arc::new(AppState {
                 repos: vec![repo],
@@ -1639,9 +1679,11 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Pull into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Pull into current" => {
+                Some(((**action).clone(), disabled_reason.is_some()))
+            }
             _ => None,
         });
 
@@ -1662,13 +1704,24 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
             _ => panic!("expected Pull into current entry with PullBranch action"),
         }
 
-        let merge_entry = model.items.iter().find_map(|item| match item {
+        let merge = model.submenu("Merge");
+        assert_eq!(
+            merge.entry_labels(),
+            [
+                "Merge into current",
+                "Merge into current (no fast-forward)",
+                "Squash into current"
+            ]
+        );
+        let merge_entry = merge.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Merge into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Merge into current" => {
+                Some(((**action).clone(), disabled_reason.is_some()))
+            }
             _ => None,
         });
 
@@ -1682,14 +1735,14 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                 disabled,
             )) => {
                 assert_eq!(rid, repo_id);
-                assert_eq!(reference, branch_name);
+                assert_eq!(reference, tip);
                 assert!(!disabled);
             }
             _ => panic!("expected Merge into current entry with MergeRef action"),
         }
-        assert!(model.items.iter().any(|item| matches!(
+        assert!(merge.items.iter().any(|item| matches!(
             item,
-            ContextMenuItem::Entry { label, action, disabled: false, .. }
+            ContextMenuItem::Entry { label, action, disabled_reason: None, .. }
                 if label.as_ref() == "Merge into current (no fast-forward)"
                     && matches!(
                         &**action,
@@ -1697,17 +1750,19 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                             repo_id: rid,
                             reference,
                             fast_forward: MergeFastForward::Never,
-                        } if *rid == repo_id && *reference == branch_name
+                        } if *rid == repo_id && *reference == tip
                     )
         )));
 
-        let squash_entry = model.items.iter().find_map(|item| match item {
+        let squash_entry = merge.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Squash into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Squash into current" => {
+                Some(((**action).clone(), disabled_reason.is_some()))
+            }
             _ => None,
         });
 
@@ -1720,7 +1775,7 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                 disabled,
             )) => {
                 assert_eq!(rid, repo_id);
-                assert_eq!(reference, branch_name);
+                assert_eq!(reference, tip);
                 assert!(!disabled);
             }
             _ => panic!("expected Squash into current entry with SquashRef action"),
@@ -1740,7 +1795,7 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                     target,
                     ..
                 }
-            }) if rid == repo_id && target == branch_name
+            }) if rid == repo_id && target == tip
         ));
     });
 }
@@ -1750,8 +1805,7 @@ fn remote_branch_menu_preserves_exact_identity_and_uses_its_loaded_tip(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(2301);
     let selected_tip = CommitId("2222222222222222222222222222222222222222".into());
 
@@ -1811,14 +1865,18 @@ fn remote_branch_menu_preserves_exact_identity_and_uses_its_loaded_tip(
             })
             .expect("remote branch menu");
         let action = |label: &str| {
-            model.items.iter().find_map(|item| match item {
-                ContextMenuItem::Entry {
-                    label: candidate,
-                    action,
-                    ..
-                } if candidate.as_ref() == label => Some((**action).clone()),
-                _ => None,
-            })
+            model
+                .items
+                .iter()
+                .chain(&model.submenu("Merge").items)
+                .find_map(|item| match item {
+                    ContextMenuItem::Entry {
+                        label: candidate,
+                        action,
+                        ..
+                    } if candidate.as_ref() == label => Some((**action).clone()),
+                    _ => None,
+                })
         };
 
         assert!(matches!(
@@ -1833,7 +1891,7 @@ fn remote_branch_menu_preserves_exact_identity_and_uses_its_loaded_tip(
                 if remote == "team/alice" && branch == "main"
         ));
         assert!(matches!(
-            action("Delete remote branch…"),
+            action("Delete remote branch"),
             Some(ContextMenuAction::OpenPopover {
                 kind: PopoverKind::Repo {
                     kind: RepoPopoverKind::Remote(RemotePopoverKind::DeleteBranchConfirm {
@@ -1846,8 +1904,11 @@ fn remote_branch_menu_preserves_exact_identity_and_uses_its_loaded_tip(
         ));
         assert!(matches!(
             action("Set as tracking upstream"),
-            Some(ContextMenuAction::SetUpstreamBranch {
-                upstream: Upstream { remote, branch },
+            Some(ContextMenuAction::BranchOp {
+                op: Some(BranchOp::SetUpstream {
+                    upstream: Upstream { remote, branch },
+                    ..
+                }),
                 ..
             }) if remote == "team/alice" && branch == "main"
         ));
@@ -1885,10 +1946,9 @@ fn remote_branch_menu_preserves_exact_identity_and_uses_its_loaded_tip(
 }
 
 #[gpui::test]
-fn remote_branch_menu_renders_squash_entry_without_panic(cx: &mut gpui::TestAppContext) {
+fn remote_branch_menu_offers_squash_in_its_merge_submenu(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(232);
     let workdir = std::env::temp_dir().join(format!(
@@ -1905,6 +1965,12 @@ fn remote_branch_menu_renders_squash_entry_without_panic(cx: &mut gpui::TestAppC
                 },
             );
             repo.head_branch = Loadable::Ready("main".to_string());
+            repo.remote_branches =
+                Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+                    remote: "origin".into(),
+                    name: "feature/awesome".into(),
+                    target: CommitId("cafebabe".into()),
+                }]));
 
             let state = Arc::new(AppState {
                 repos: vec![repo],
@@ -1939,6 +2005,9 @@ fn remote_branch_menu_renders_squash_entry_without_panic(cx: &mut gpui::TestAppC
         let _ = window.draw(app);
     });
 
+    let merge = cx.debug_bounds("context_menu_merge").unwrap();
+    cx.simulate_click(merge.center(), gpui::Modifiers::default());
+    crate::view::test_support::redraw(cx);
     cx.debug_bounds("context_menu_squash_into_current")
         .expect("expected remote branch squash entry to render");
 }
@@ -1948,8 +2017,7 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(230);
     let workdir = std::env::temp_dir().join(format!(
@@ -1977,19 +2045,6 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
                 publication: Default::default(),
                 committed_at: None,
             }]));
-            repo.remote_branches = Loadable::Ready(Arc::new(vec![
-                gitcomet_core::domain::RemoteBranch {
-                    remote: "origin".to_string(),
-                    name: "feature/awesome".to_string(),
-                    target: CommitId("cafebabe".into()),
-                },
-                gitcomet_core::domain::RemoteBranch {
-                    remote: "origin".to_string(),
-                    name: "main".to_string(),
-                    target: CommitId("deadbeef".into()),
-                },
-            ]));
-
             repo.remote_branches = Loadable::Ready(Arc::new(vec![
                 gitcomet_core::domain::RemoteBranch {
                     remote: "origin".to_string(),
@@ -2034,19 +2089,19 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
             } if label.as_ref() == "Unlink upstream branch" => {
-                Some(((**action).clone(), *disabled))
+                Some(((**action).clone(), disabled_reason.is_some()))
             }
             _ => None,
         });
 
         match enabled_entry {
             Some((
-                ContextMenuAction::UnsetUpstreamBranch {
+                ContextMenuAction::BranchOp {
                     repo_id: rid,
-                    branch,
+                    op: Some(BranchOp::UnsetUpstream { branch }),
                 },
                 disabled,
             )) => {
@@ -2054,7 +2109,7 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
                 assert_eq!(branch, "feature/local");
                 assert!(!disabled);
             }
-            _ => panic!("expected enabled UnsetUpstreamBranch entry"),
+            _ => panic!("expected enabled unlink upstream entry"),
         }
 
         let disabled_model = view
@@ -2075,19 +2130,19 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
             } if label.as_ref() == "Unlink upstream branch" => {
-                Some(((**action).clone(), *disabled))
+                Some(((**action).clone(), disabled_reason.is_some()))
             }
             _ => None,
         });
 
         match disabled_entry {
             Some((
-                ContextMenuAction::UnsetUpstreamBranch {
+                ContextMenuAction::BranchOp {
                     repo_id: rid,
-                    branch,
+                    op: Some(BranchOp::UnsetUpstream { branch }),
                 },
                 disabled,
             )) => {
@@ -2095,7 +2150,7 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
                 assert_eq!(branch, "feature/local");
                 assert!(disabled);
             }
-            _ => panic!("expected disabled UnsetUpstreamBranch entry"),
+            _ => panic!("expected disabled unlink upstream entry"),
         }
     });
 }
@@ -2105,8 +2160,7 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(231);
     let workdir = std::env::temp_dir().join(format!(
@@ -2169,20 +2223,19 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
             } if label.as_ref() == "Set as tracking upstream" => {
-                Some(((**action).clone(), *disabled))
+                Some(((**action).clone(), disabled_reason.is_some()))
             }
             _ => None,
         });
 
         match set_entry {
             Some((
-                ContextMenuAction::SetUpstreamBranch {
+                ContextMenuAction::BranchOp {
                     repo_id: rid,
-                    branch,
-                    upstream,
+                    op: Some(BranchOp::SetUpstream { branch, upstream }),
                 },
                 disabled,
             )) => {
@@ -2192,13 +2245,15 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
                 assert_eq!(upstream.branch, "feature/awesome");
                 assert!(!disabled);
             }
-            _ => panic!("expected enabled SetUpstreamBranch entry"),
+            _ => panic!("expected enabled set upstream entry"),
         }
 
         let unlink_entry = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
-                label, disabled, ..
-            } if label.as_ref() == "Unlink upstream branch" => Some(*disabled),
+                label,
+                disabled_reason,
+                ..
+            } if label.as_ref() == "Unlink upstream branch" => Some(disabled_reason.is_some()),
             _ => None,
         });
         assert_eq!(unlink_entry, None);
@@ -2265,8 +2320,7 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
 #[gpui::test]
 fn pull_and_push_picker_headers_include_tracking_branch_name(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(401);
     let workdir = std::env::temp_dir().join(format!(
@@ -2339,8 +2393,7 @@ fn pull_and_push_picker_headers_include_tracking_branch_name(cx: &mut gpui::Test
 #[gpui::test]
 fn pull_menu_disables_every_pull_mode_without_an_upstream(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(402);
     let workdir = std::env::temp_dir().join(format!(
@@ -2407,11 +2460,13 @@ fn pull_menu_disables_every_pull_mode_without_an_upstream(cx: &mut gpui::TestApp
             .enumerate()
             .filter_map(|(ix, item)| match item {
                 ContextMenuItem::Entry {
-                    label, disabled, ..
+                    label,
+                    disabled_reason,
+                    ..
                 } => Some((
                     label.to_string(),
-                    *disabled,
-                    model.entry_tooltips.get(&ix).map(ToString::to_string),
+                    disabled_reason.is_some(),
+                    model.tooltip(ix).map(ToString::to_string),
                 )),
                 _ => None,
             })
@@ -2498,8 +2553,7 @@ fn local_branch_menu_excludes_pull_merge_and_squash_for_current_branch(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(24);
     let branch_name = "main".to_string();
@@ -2545,27 +2599,19 @@ fn local_branch_menu_excludes_pull_merge_and_squash_for_current_branch(
             })
             .expect("expected branch context menu model");
 
-        let has_merge = model.items.iter().any(|item| match item {
-            ContextMenuItem::Entry { label, .. } => label.as_ref() == "Merge into current",
-            _ => false,
-        });
+        let has_merge = model.entry_labels().contains(&"Merge");
         let has_pull = model.items.iter().any(|item| match item {
             ContextMenuItem::Entry { label, .. } => label.as_ref() == "Pull into current",
             _ => false,
         });
-        let has_squash = model.items.iter().any(|item| match item {
-            ContextMenuItem::Entry { label, .. } => label.as_ref() == "Squash into current",
-            _ => false,
-        });
-
         let delete_disabled = model.items.iter().any(|item| match item {
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
             } if label.as_ref() == "Delete branch" => {
-                *disabled
+                disabled_reason.is_some()
                     && matches!(
                         action.as_ref(),
                         ContextMenuAction::DeleteBranch { repo_id: rid, name }
@@ -2577,7 +2623,7 @@ fn local_branch_menu_excludes_pull_merge_and_squash_for_current_branch(
 
         assert!(!has_pull, "expected pull entry to be excluded");
         assert!(!has_merge, "expected merge entry to be excluded");
-        assert!(!has_squash, "expected squash entry to be excluded");
+        assert!(!model.entry_labels().contains(&"Squash into current"));
         assert!(delete_disabled, "expected delete entry to be disabled");
     });
 }
@@ -2585,8 +2631,7 @@ fn local_branch_menu_excludes_pull_merge_and_squash_for_current_branch(
 #[gpui::test]
 fn remote_menu_offers_to_hide_shown_remotes_and_show_hidden_ones(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(23);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -2659,8 +2704,7 @@ fn remote_menu_offers_to_hide_shown_remotes_and_show_hidden_ones(cx: &mut gpui::
 #[gpui::test]
 fn commit_menu_leaves_out_branches_of_remotes_hidden_from_history(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(24);
     let commit_id = CommitId("0123456789abcdef".into());
     cx.update(|_window, app| {

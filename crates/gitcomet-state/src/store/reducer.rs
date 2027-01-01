@@ -1,6 +1,6 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
-use crate::msg::RepoCommandEffect;
+use crate::msg::{RepoCommandEffect, StashAction};
 use crate::store::reducer::prepared::ReducerInputs;
 use crate::store::repository_runtime::RepositoryRuntimes;
 mod actions_emit_effects;
@@ -9,18 +9,24 @@ pub(super) use auth::detect_auth_prompt_kind;
 mod auto_fetch;
 mod bare_conversion;
 mod branch_exists_prompt;
+mod commit_authors;
 #[cfg(test)]
 mod comparison_tests;
 mod conflict_interactions;
 mod conflict_load;
 mod conflict_region_commands;
 mod conflict_region_mapping;
+mod diff_follow;
+#[cfg(test)]
+mod diff_follow_tests;
 mod diff_selection;
 mod diff_session;
 mod effects;
 mod external_and_history;
 mod file_history;
 mod filesystem;
+mod force_offers;
+mod git_flow;
 mod git_hook_activity;
 mod git_operations;
 mod history_authors;
@@ -32,6 +38,9 @@ mod indexed_history;
 mod internal;
 #[cfg(test)]
 mod line_stats_tests;
+mod linked_commit;
+#[cfg(test)]
+mod linked_commit_tests;
 mod loads;
 pub(super) mod maintenance;
 #[cfg(test)]
@@ -39,10 +48,18 @@ mod nav_history_tests;
 pub(super) mod navigation;
 pub(super) mod prepared;
 mod repo_management;
+mod repo_tabs;
 pub(super) mod repo_watch;
 mod repository_preferences;
 mod reword;
+mod sequencer;
 mod settings;
+mod stash;
+mod submodule_checkout;
+mod submodule_push;
+mod submodule_status;
+#[cfg(test)]
+mod submodule_status_tests;
 mod submodule_trust;
 #[cfg(test)]
 pub(super) mod test_inputs;
@@ -56,6 +73,8 @@ use crate::msg::{
     ConflictRegionChoice, Effect, Msg, RepoPath, ViewNavigation, WorktreeSaveBaseline,
 };
 use auth::{annex_adjusted_refusal, annex_takeover};
+use diff_selection::remember_file_content;
+use gitcomet_core::domain::FileSource;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::sync::Arc;
@@ -65,11 +84,12 @@ use std::sync::atomic::AtomicU64;
 pub(crate) use auth::repo_command_replay_msg_for_test;
 #[cfg(feature = "benchmarks")]
 pub(crate) use diff_selection::SelectDiffEffects;
+pub(crate) use repo_management::SetActiveRepoEffects;
 pub(super) use repo_management::park_repository;
-pub(crate) use repo_management::{ReorderRepoTabsEffects, SetActiveRepoEffects};
+pub(crate) use repo_tabs::update_repo_tabs;
 
 /// A stage or unstage emits at most its one effect.
-pub(crate) type PathActionEffects = SmallVec<[Effect; 1]>;
+pub(crate) type PathActionEffects = SmallVec<Effect, 1>;
 
 #[cfg(test)]
 pub(super) fn normalize_repo_path(path: std::path::PathBuf) -> std::path::PathBuf {
@@ -205,28 +225,6 @@ fn track_sequencer_effects(state: &mut AppState, effects: &[Effect]) {
     }
 }
 
-/// Continue and Abort act on sequencer state another command may still be
-/// writing: a revert shows REVERT_HEAD while its commit step waits on a slow
-/// signer, and an Abort then would reset under the commit. Only such commands
-/// count — a merge tool or a submodule clone can run for minutes without
-/// touching it.
-fn sequencer_step_blocked(inputs: &ReducerInputs, state: &mut AppState, repo_id: RepoId) -> bool {
-    let busy = state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .is_some_and(|repo| repo.sequencer_actions_in_flight > 0);
-    if busy {
-        util::push_notification(
-            inputs,
-            state,
-            crate::model::AppNotificationKind::Warning,
-            "Wait for the running Git operation to finish, then continue or abort.".to_string(),
-        );
-    }
-    busy
-}
-
 fn begin_commit_action(state: &mut AppState, repo_id: RepoId) {
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         repo_state.local_actions_in_flight = repo_state.local_actions_in_flight.saturating_add(1);
@@ -310,20 +308,14 @@ pub(crate) fn fill_set_active_repo_inline(
     reconcile_active_nav_history(state, None, false);
     repo_management::fill_set_active_repo_inline(inputs, state, repo_id, unchanged, effects);
     effects::follow_history_selection(state, effects);
+    let mut withheld = WithheldLoads::new();
+    effects.retain(|effect| !stream_owns_load(state, effect, &mut withheld));
+    release_withheld_loads(state, &withheld);
     finalize_reduced_state(state);
     reconcile_active_nav_history(state, None, false);
     if state.active_repo != previous_active {
         state.record_nav_visit(NavigationVisitKind::RepositoryActivated);
     }
-}
-
-pub(crate) fn fill_reorder_repo_tabs_inline(
-    state: &mut AppState,
-    repo_id: RepoId,
-    insert_before: Option<RepoId>,
-    effects: &mut ReorderRepoTabsEffects,
-) {
-    repo_management::fill_reorder_repo_tabs_inline(state, repo_id, insert_before, effects)
 }
 
 // The only non-benchmark consumers of `fill_select_diff_inline` live inside
@@ -423,7 +415,23 @@ pub(super) fn reduce(
     reduce_prepared(&inputs, repos, id_alloc, state, message)
 }
 
+/// Reduces one message from the store's queue, and counts the sequencer
+/// commands its effects start.
 pub(super) fn reduce_prepared(
+    inputs: &ReducerInputs,
+    repos: &mut RepositoryRuntimes,
+    id_alloc: &AtomicU64,
+    state: &mut AppState,
+    msg: Msg,
+) -> Vec<Effect> {
+    let effects = reduce_message(inputs, repos, id_alloc, state, msg);
+    track_sequencer_effects(state, &effects);
+    effects
+}
+
+/// Reduces a message, or the completion a wrapper message carries. Its
+/// effects are counted once, by `reduce_prepared`, as they leave the reducer.
+fn reduce_message(
     inputs: &ReducerInputs,
     repos: &mut RepositoryRuntimes,
     id_alloc: &AtomicU64,
@@ -515,9 +523,9 @@ pub(super) fn reduce_prepared(
     {
         repo.navigation.canvas_requests = repo.navigation.canvas_requests.wrapping_add(1);
     }
-    track_sequencer_effects(state, &effects);
     effects::follow_head_in_working_tree_selections(state, working_tree_inputs, &mut effects);
     effects::follow_history_selection(state, &mut effects);
+    withhold_stream_owned_loads(state, &mut effects);
 
     finalize_reduced_state(state);
     if let Some(repo) = reopen
@@ -551,7 +559,7 @@ pub(super) fn reduce_prepared(
 /// Whether `msg` must be dropped because its repository cannot serve it: Git
 /// waits out a bare-mode conversion, and a bare repository has no working
 /// tree. Authentication replay checks this too, since it skips
-/// `reduce_prepared`.
+/// `reduce_message`.
 fn refuse_for_repository_requirement(
     inputs: &ReducerInputs,
     state: &mut AppState,
@@ -581,7 +589,7 @@ fn refuse_for_repository_requirement(
                 .find(|repo| repo.id == repo_id)
                 .is_some_and(|repo| repo.annex_takes_over_pull_push(&state.large_file_settings));
         let refused = !annex_routes_pull
-            && requirement == gitcomet_core::domain::RepositoryRequirement::WorkingTree
+            && requirement.needs_working_tree()
             && refuse_bare_worktree_action(state, repo_id);
         if refused {
             report_error(
@@ -593,13 +601,8 @@ fn refuse_for_repository_requirement(
         }
         refused
     };
-    if refused
-        && let Msg::SaveWorktreeFile {
-            completion: Some(completion),
-            ..
-        } = msg
-    {
-        let _ = completion.try_send(false);
+    if refused {
+        msg.reject_worktree_save();
     }
     refused
 }
@@ -677,6 +680,56 @@ impl ViewNavigation<'_> {
     }
 }
 
+/// The repository whose selected diff `effect` loads content into.
+fn selected_diff_content_repo(effect: &Effect) -> Option<RepoId> {
+    match effect {
+        Effect::LoadSelectedDiff { repo_id, .. }
+        | Effect::LoadDiff { repo_id, .. }
+        | Effect::LoadDiffFile { repo_id, .. }
+        | Effect::LoadDiffPreviewTextFile { repo_id, .. }
+        | Effect::LoadSubmoduleSummary { repo_id, .. }
+        | Effect::LoadDiffFileImage { repo_id, .. } => Some(*repo_id),
+        _ => None,
+    }
+}
+
+/// While a stream owns a repository's selection, the stream loads the content
+/// and the selection holds none. Every reducer path plans its loads as usual;
+/// this drops them and resets what they marked loading. Both ways into the
+/// reducer run it: `reduce_message` and the store's inline tab switch.
+fn withhold_stream_owned_loads(state: &mut AppState, effects: &mut Vec<Effect>) {
+    let mut withheld = WithheldLoads::new();
+    effects.retain(|effect| !stream_owns_load(state, effect, &mut withheld));
+    release_withheld_loads(state, &withheld);
+}
+
+type WithheldLoads = SmallVec<RepoId, 1>;
+
+/// Whether `effect` loads a selection its stream owns, recording whose.
+fn stream_owns_load(state: &AppState, effect: &Effect, withheld: &mut WithheldLoads) -> bool {
+    let Some(repo_id) = selected_diff_content_repo(effect) else {
+        return false;
+    };
+    let owned = state
+        .repos
+        .iter()
+        .any(|repo| repo.id == repo_id && repo.diff_state.stream_scope.is_some());
+    if owned && !withheld.contains(&repo_id) {
+        withheld.push(repo_id);
+    }
+    owned
+}
+
+fn release_withheld_loads(state: &mut AppState, withheld: &WithheldLoads) {
+    for repo in state
+        .repos
+        .iter_mut()
+        .filter(|repo| withheld.contains(&repo.id))
+    {
+        repo.diff_state.release_selected_content();
+    }
+}
+
 /// Sync the active repo's global navigation history against the current
 /// main-view snapshot. See [`crate::model::NavStack::reconcile`].
 fn reconcile_active_nav_history(
@@ -715,6 +768,57 @@ fn reconcile_active_nav_history(
     }
 }
 
+fn save_worktree_file(
+    state: &mut AppState,
+    repo_id: RepoId,
+    path: std::path::PathBuf,
+    contents: crate::msg::ContentBytes,
+    expected_contents: WorktreeSaveBaseline,
+    stage: bool,
+    completion: Option<smol::channel::Sender<crate::msg::WorktreeSaveOutcome>>,
+) -> Vec<Effect> {
+    let expected_contents = match expected_contents {
+        WorktreeSaveBaseline::Resolver { lifetime, contents } => {
+            if !state
+                .repos
+                .iter()
+                .any(|repo| repo.id == repo_id && repo.lifetime() == lifetime)
+            {
+                if let Some(reply) = completion {
+                    let _ = reply.try_send(crate::msg::WorktreeSaveOutcome::WriteFailed);
+                }
+                return Vec::new();
+            }
+            contents
+        }
+        WorktreeSaveBaseline::DeriveFromLoadedConflict => {
+            state.repos.iter().find(|r| r.id == repo_id).and_then(|r| {
+                match &r.conflict_state.conflict_file {
+                    crate::model::Loadable::Ready(Some(file)) if file.path.as_path() == path => {
+                        file.current_bytes.clone().or_else(|| {
+                            file.current
+                                .as_ref()
+                                .map(|text| Arc::<[u8]>::from(text.as_bytes()))
+                        })
+                    }
+                    _ => None,
+                }
+            })
+        }
+        WorktreeSaveBaseline::Absent => None,
+        WorktreeSaveBaseline::Present(contents) => Some(contents),
+    };
+    begin_local_action(state, repo_id);
+    vec![Effect::RepoCommand(RepoCommandEffect::SaveWorktreeFile {
+        repo_id,
+        path,
+        contents,
+        expected_contents,
+        stage,
+        completion,
+    })]
+}
+
 fn reduce_inner(
     inputs: &ReducerInputs,
     repos: &mut RepositoryRuntimes,
@@ -731,6 +835,7 @@ fn reduce_inner(
                 | Msg::RebaseContinue { .. }
         )
     {
+        msg.reject_worktree_save();
         return Vec::new();
     }
 
@@ -744,15 +849,7 @@ fn reduce_inner(
             repo_management::open_document_repository(inputs, id_alloc, state, path, activate)
         }
         Msg::RememberDocumentInRepository { repo_id, path } => {
-            if let Some(repo) = state.repos.iter_mut().find(|r| r.id == repo_id) {
-                repo.navigation
-                    .view_history
-                    .record(crate::model::ViewHistoryEntry {
-                        source: gitcomet_core::domain::FileSource::WorkingDirectory,
-                        path,
-                        old_path: None,
-                    });
-            }
+            remember_file_content(state, repo_id, FileSource::WorkingDirectory, path);
             vec![]
         }
         Msg::FilesystemRequest(request) => {
@@ -771,6 +868,7 @@ fn reduce_inner(
             state.filesystem.completed.retain(|r| !ids.contains(&r.id));
             vec![]
         }
+        Msg::AcknowledgeWorktreeRemovals(ids) => worktree_removal::acknowledge(state, &ids),
         Msg::FilesystemJournalUpdated { undo, redo } => {
             state.filesystem.undo_available = undo;
             state.filesystem.redo_available = redo;
@@ -908,6 +1006,9 @@ fn reduce_inner(
         Msg::SetLargeFileToolsState(tools) => settings::set_large_file_tools_state(state, tools),
         Msg::SetSigningToolsState(tools) => settings::set_signing_tools_state(state, tools),
         Msg::SetRemoteUrlPolicy(policy) => settings::set_remote_url_policy(state, policy),
+        Msg::CommitIdentityResolverChanged { installed } => {
+            commit_authors::resolver_changed(state, installed)
+        }
         Msg::SetGitLogSettings {
             show_history_tags,
             tag_fetch_mode,
@@ -922,15 +1023,13 @@ fn reduce_inner(
         Msg::SetLargeFileSettings(settings) => settings::set_large_file_settings(state, settings),
         Msg::SetHistoryHiddenRefs(filter) => settings::set_history_hidden_refs(state, filter),
         Msg::SetMaintenanceSettings(settings) => maintenance::set_settings(state, settings),
+        Msg::SetSubmoduleSettings(settings) => submodule_checkout::set_settings(state, settings),
         Msg::SetFileBrowserSettings(settings) => {
             effects::set_file_browser_settings(state, settings)
         }
         Msg::SetDefaultTagType(tag_type) => settings::set_default_tag_type(state, tag_type),
         Msg::SetActiveRepo { repo_id } => repo_management::set_active_repo(inputs, state, repo_id),
-        Msg::ReorderRepoTabs {
-            repo_id,
-            insert_before,
-        } => repo_management::reorder_repo_tabs(state, repo_id, insert_before),
+        Msg::RepoTabs(message) => update_repo_tabs(state, message).into_vec(),
         Msg::ReloadRepo { repo_id } => external_and_history::reload_repo(inputs, state, repo_id),
         Msg::RepoActivated { .. } => Vec::new(),
         Msg::WatchWorktree {
@@ -959,7 +1058,7 @@ fn reduce_inner(
         Msg::LoadMoreHistory { repo_id } => external_and_history::load_more_history(state, repo_id),
         Msg::SelectCommit {
             repo_id, commit_id, ..
-        } => effects::select_commit(state, repo_id, commit_id),
+        } => effects::select_commit(inputs, state, repo_id, commit_id),
         Msg::SelectCommitMulti {
             repo_id,
             commit_id,
@@ -968,6 +1067,7 @@ fn reduce_inner(
             visible_order,
             ..
         } => effects::select_commit_multi(
+            inputs,
             state,
             repo_id,
             commit_id,
@@ -976,12 +1076,13 @@ fn reduce_inner(
             visible_order,
         ),
         Msg::ToggleHistoryWorkingTree { repo_id, tree, .. } => {
-            effects::toggle_history_working_tree(state, repo_id, tree)
+            effects::toggle_history_working_tree(inputs, state, repo_id, tree)
         }
         Msg::ClearCommitSelection {
             repo_id,
-            request_id,
-        } => effects::clear_commit_selection(state, repo_id, request_id.is_some()),
+            close_diff,
+            ..
+        } => effects::clear_commit_selection(state, repo_id, close_diff),
         Msg::CompareCommitRange {
             repo_id,
             from,
@@ -1042,11 +1143,31 @@ fn reduce_inner(
         Msg::SelectDiff { repo_id, target } => {
             diff_selection::select_diff(inputs, state, repo_id, target)
         }
+        Msg::FollowDiffToFirstRow {
+            repo_id,
+            commit_id,
+            diff_target_rev,
+            first_row,
+        } => diff_follow::follow_to_first_row(
+            inputs,
+            state,
+            repo_id,
+            commit_id,
+            diff_target_rev,
+            first_row,
+        ),
         Msg::SetTextOverride {
             repo_id,
             path,
             value,
-        } => diff_selection::set_text_override(inputs, state, repo_id, path, value),
+        } => {
+            let mut effects =
+                diff_selection::set_text_override(inputs, state, repo_id, path.clone(), value);
+            effects.extend(diff_session::set_stream_text_override(
+                inputs, repos, state, repo_id, &path, value,
+            ));
+            effects
+        }
         Msg::OpenInlineSubmoduleDiff {
             repo_id,
             origin,
@@ -1090,11 +1211,7 @@ fn reduce_inner(
         Msg::LoadRecentCommitMessages { repo_id, limit } => {
             effects::load_recent_commit_messages(state, repo_id, limit)
         }
-        Msg::LoadFileHistory {
-            repo_id,
-            path,
-            limit,
-        } => file_history::load_file_history(state, repo_id, path, limit),
+        Msg::FileHistory { repo_id, action } => file_history::reduce(state, repo_id, action),
         Msg::LoadBlame {
             repo_id,
             path,
@@ -1369,11 +1486,8 @@ fn reduce_inner(
             branch_exists_prompt::resolve(state, prompt, choice)
         }
         Msg::ShowBranchExistsPrompt { prompt } => branch_exists_prompt::show(state, prompt),
-        Msg::DismissForceDeleteBranchPrompt { prompt } => {
-            if state.force_delete_branch_prompt.as_ref() == Some(&prompt) {
-                state.force_delete_branch_prompt = None;
-            }
-            Vec::new()
+        Msg::AnswerForceDeleteBranchPrompt { prompt, force } => {
+            force_offers::answer_branch(state, prompt, force)
         }
         Msg::RenameBranch {
             repo_id,
@@ -1393,20 +1507,14 @@ fn reduce_inner(
             actions_emit_effects::rename_branch(repo_id, old_name, new_name, force)
         }
         Msg::DeleteBranch { repo_id, name } => {
+            force_offers::clear_branch(state, repo_id, &name);
             begin_local_action(state, repo_id);
-            actions_emit_effects::delete_branch(repo_id, name)
+            actions_emit_effects::delete_branch(repo_id, name, false)
         }
         Msg::ForceDeleteBranch { repo_id, name } => {
-            // Forcing answers the prompt that offered it.
-            if state
-                .force_delete_branch_prompt
-                .as_ref()
-                .is_some_and(|prompt| prompt.repo_id == repo_id && prompt.name == name)
-            {
-                state.force_delete_branch_prompt = None;
-            }
+            force_offers::clear_branch(state, repo_id, &name);
             begin_local_action(state, repo_id);
-            vec![Effect::ForceDeleteBranch { repo_id, name }]
+            actions_emit_effects::delete_branch(repo_id, name, true)
         }
         Msg::DeleteBranches {
             repo_id,
@@ -1415,6 +1523,9 @@ fn reduce_inner(
         } => {
             if names.is_empty() {
                 return Vec::new();
+            }
+            for name in &names {
+                force_offers::clear_branch(state, repo_id, name);
             }
             begin_local_action(state, repo_id);
             vec![Effect::DeleteBranches {
@@ -1427,13 +1538,13 @@ fn reduce_inner(
         Msg::AbortCloneRepo { dest } => repo_management::abort_clone_repo(state, dest),
         Msg::ExportPatch {
             repo_id,
-            commit_id,
+            commit_ids,
             dest,
         } => {
             begin_local_action(state, repo_id);
             vec![Effect::RepoCommand(RepoCommandEffect::ExportPatch {
                 repo_id,
-                commit_id,
+                commit_ids,
                 dest,
             })]
         }
@@ -1464,56 +1575,38 @@ fn reduce_inner(
             repo_id,
             path,
             delete_branch,
-        } => {
-            let normalized_path = if let Some(repo_state) =
-                state.repos.iter_mut().find(|r| r.id == repo_id)
-            {
-                repo_state.worktrees_in_flight = repo_state.worktrees_in_flight.saturating_add(1);
-                path
-            } else {
-                path
-            };
-            vec![Effect::RepoCommand(RepoCommandEffect::RemoveWorktree {
-                repo_id,
-                path: normalized_path,
-                delete_branch,
-            })]
-        }
+        } => worktree_removal::request(inputs, state, repo_id, path, delete_branch, false),
         Msg::ForceRemoveWorktree {
             repo_id,
             path,
             delete_branch,
-        } => {
-            // Forcing answers the prompt that offered it.
-            if state
-                .force_remove_worktree_prompt
-                .as_ref()
-                .is_some_and(|prompt| prompt.repo_id == repo_id && prompt.path == path)
-            {
-                state.force_remove_worktree_prompt = None;
-            }
-            let normalized_path = if let Some(repo_state) =
-                state.repos.iter_mut().find(|r| r.id == repo_id)
-            {
-                repo_state.worktrees_in_flight = repo_state.worktrees_in_flight.saturating_add(1);
-                path
-            } else {
-                path
-            };
-            vec![Effect::RepoCommand(
-                RepoCommandEffect::ForceRemoveWorktree {
-                    repo_id,
-                    path: normalized_path,
-                    delete_branch,
-                },
-            )]
+        } => worktree_removal::request(inputs, state, repo_id, path, delete_branch, true),
+        Msg::AnswerForceRemoveWorktreePrompt { prompt, force } => {
+            force_offers::answer_worktree(inputs, state, prompt, force)
         }
-        Msg::DismissForceRemoveWorktreePrompt { prompt } => {
-            if state.force_remove_worktree_prompt.as_ref() == Some(&prompt) {
-                state.force_remove_worktree_prompt = None;
-            }
+        Msg::AnswerUnpushedSubmodulesPrompt { prompt, answer } => {
+            submodule_push::answer(inputs, repos, id_alloc, state, prompt, answer)
+        }
+        Msg::AnswerSubmoduleCheckoutPrompt { prompt, policy } => {
+            submodule_checkout::answer(state, prompt, policy)
+        }
+        Msg::DismissSubmoduleCheckoutPrompt { prompt } => {
+            submodule_checkout::dismiss(state, &prompt);
             Vec::new()
         }
+        Msg::UpdateSubmoduleToRecorded { repo_id, path } => {
+            submodule_checkout::update_to_recorded(state, repo_id, path)
+        }
+        Msg::DismissUnpushedSubmodulesPrompt { prompt } => {
+            submodule_push::dismiss(state, &prompt);
+            linked_commit::unpushed_prompt_dismissed(state, prompt.repo_id);
+            Vec::new()
+        }
+        Msg::PushSubmodules {
+            repo_id,
+            pointers,
+            then,
+        } => submodule_push::push_submodules(repos, state, repo_id, pointers, then),
         Msg::AddSubmodule {
             repo_id,
             url,
@@ -1553,8 +1646,7 @@ fn reduce_inner(
             path,
             approved_sources,
         } => submodule_trust::load_submodule_approved(state, repo_id, path, approved_sources),
-        Msg::ConfirmSubmoduleTrustPrompt => submodule_trust::confirm_prompt(state),
-        Msg::CancelSubmoduleTrustPrompt => submodule_trust::cancel_prompt(state),
+        Msg::AnswerSubmoduleTrustPrompt { confirmed } => submodule_trust::answer(state, confirmed),
         Msg::ChangeSubmodulePointer {
             repo_id,
             path,
@@ -1596,9 +1688,18 @@ fn reduce_inner(
             begin_local_action(state, repo_id);
             vec![Effect::DiscardWorktreeChangesPath { repo_id, path }]
         }
-        Msg::DiscardWorktreeChangesPaths { repo_id, paths } => {
+        Msg::DiscardWorktreeChangesPaths {
+            repo_id,
+            paths,
+            target,
+        } => {
             begin_local_action(state, repo_id);
-            vec![Effect::DiscardWorktreeChangesPaths { repo_id, paths }]
+            vec![Effect::DiscardWorktreeChangesPaths {
+                repo_id,
+                paths,
+                submodules: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy::Guarded,
+                target,
+            }]
         }
         Msg::SaveWorktreeFile {
             repo_id,
@@ -1607,37 +1708,15 @@ fn reduce_inner(
             expected_contents,
             stage,
             completion,
-        } => {
-            let expected_contents = match expected_contents {
-                WorktreeSaveBaseline::DeriveFromLoadedConflict => {
-                    state.repos.iter().find(|r| r.id == repo_id).and_then(|r| {
-                        match &r.conflict_state.conflict_file {
-                            crate::model::Loadable::Ready(Some(file))
-                                if file.path.as_path() == path =>
-                            {
-                                file.current_bytes.clone().or_else(|| {
-                                    file.current
-                                        .as_ref()
-                                        .map(|text| Arc::<[u8]>::from(text.as_bytes()))
-                                })
-                            }
-                            _ => None,
-                        }
-                    })
-                }
-                WorktreeSaveBaseline::Absent => None,
-                WorktreeSaveBaseline::Present(contents) => Some(contents),
-            };
-            begin_local_action(state, repo_id);
-            vec![Effect::RepoCommand(RepoCommandEffect::SaveWorktreeFile {
-                repo_id,
-                path,
-                contents,
-                expected_contents,
-                stage,
-                completion,
-            })]
-        }
+        } => save_worktree_file(
+            state,
+            repo_id,
+            path,
+            contents,
+            expected_contents,
+            stage,
+            completion,
+        ),
         Msg::AppendGitignorePatterns { repo_id, patterns } => {
             begin_local_action(state, repo_id);
             vec![Effect::RepoCommand(
@@ -1690,7 +1769,21 @@ fn reduce_inner(
                 RepoCommandEffect::AppendGitattributesRule { repo_id, rule },
             )]
         }
-        Msg::Commit { repo_id, request } => auth::commit(state, repo_id, request),
+        Msg::Commit { repo_id, request } => auth::commit(state, repo_id, request, None),
+        Msg::CommitShelvingSubmodules {
+            repo_id,
+            request,
+            shelve,
+        } => auth::commit(state, repo_id, request, Some(shelve)),
+        Msg::CommitLinked {
+            child,
+            request,
+            parent_message,
+            shelve,
+        } => linked_commit::commit(inputs, state, child, request, &parent_message, shelve),
+        Msg::AnswerLinkedPushPrompt { prompt, choice } => {
+            linked_commit::answer_push_prompt(inputs, repos, state, prompt, choice)
+        }
         Msg::SafePushAfterCommit { repo_id, context } => {
             match annex_takeover(inputs, repos, state, repo_id, false) {
                 Some(effects) => effects,
@@ -1708,6 +1801,7 @@ fn reduce_inner(
             remote,
             refspecs,
         }) => actions_emit_effects::fetch_refspecs(repos, state, repo_id, remote, refspecs),
+        Msg::GitFlow(message) => git_flow::reduce_msg(inputs, id_alloc, repos, state, message),
         Msg::PruneMergedBranches { repo_id } => {
             actions_emit_effects::prune_merged_branches(repos, state, repo_id)
         }
@@ -1753,17 +1847,15 @@ fn reduce_inner(
                 reference,
             })]
         }
-        Msg::PushWithTags { repo_id, request } => {
-            match annex_adjusted_refusal(inputs, state, repo_id, "Push with tags") {
-                Some(effects) => effects,
-                None => actions_emit_effects::push_with_tags(repos, state, repo_id, request),
-            }
+        Msg::PushWithTags { repo_id, push } => {
+            actions_emit_effects::push_with_tags(inputs, repos, state, repo_id, push)
         }
         Msg::PreviewTagPush {
             repo_id,
+            opening,
             request,
             cancellation,
-        } => loads::preview_tag_push(state, repo_id, request, cancellation),
+        } => loads::preview_tag_push(state, repo_id, opening, request, cancellation),
         Msg::Push { repo_id } => match annex_takeover(inputs, repos, state, repo_id, false) {
             Some(effects) => effects,
             None => actions_emit_effects::push(repos, state, repo_id),
@@ -1805,24 +1897,6 @@ fn reduce_inner(
             Some(effects) => effects,
             None => actions_emit_effects::push_set_upstream(repos, state, repo_id, remote, branch),
         },
-        Msg::SetUpstreamBranch {
-            repo_id,
-            branch,
-            upstream,
-        } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::RepoCommand(RepoCommandEffect::SetUpstreamBranch {
-                repo_id,
-                branch,
-                upstream,
-            })]
-        }
-        Msg::UnsetUpstreamBranch { repo_id, branch } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::RepoCommand(
-                RepoCommandEffect::UnsetUpstreamBranch { repo_id, branch },
-            )]
-        }
         Msg::DeleteRemoteBranch {
             repo_id,
             remote,
@@ -1892,36 +1966,8 @@ fn reduce_inner(
                 onto,
             })]
         }
-        Msg::RebaseContinue { repo_id } => {
-            if let Some(request_id) = state
-                .repos
-                .iter()
-                .find(|repo| repo.id == repo_id)
-                .and_then(|repo| repo.reword.continuation)
-            {
-                return reword::resume(inputs, state, repo_id, request_id);
-            }
-            if !state.git_runtime.is_available() {
-                return Vec::new();
-            }
-            if sequencer_step_blocked(inputs, state, repo_id) {
-                return Vec::new();
-            }
-            begin_local_action(state, repo_id);
-            vec![Effect::RepoCommand(RepoCommandEffect::RebaseContinue {
-                repo_id,
-                auth: None,
-            })]
-        }
-        Msg::RebaseAbort { repo_id } => {
-            if sequencer_step_blocked(inputs, state, repo_id) {
-                return Vec::new();
-            }
-            begin_local_action(state, repo_id);
-            vec![Effect::RepoCommand(RepoCommandEffect::RebaseAbort {
-                repo_id,
-            })]
-        }
+        Msg::RebaseContinue { repo_id } => sequencer::rebase_continue(inputs, state, repo_id),
+        Msg::RebaseAbort { repo_id } => sequencer::rebase_abort(inputs, state, repo_id),
         Msg::LoadInteractiveRebaseSetup { repo_id, base } => {
             actions_emit_effects::load_interactive_rebase_setup(state, repo_id, base)
         }
@@ -1972,13 +2018,7 @@ fn reduce_inner(
         Msg::CancelInteractiveCherryPickSetup { repo_id } => {
             actions_emit_effects::cancel_interactive_cherry_pick_setup(state, repo_id)
         }
-        Msg::MergeAbort { repo_id } if sequencer_step_blocked(inputs, state, repo_id) => Vec::new(),
-        Msg::MergeAbort { repo_id } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::RepoCommand(RepoCommandEffect::MergeAbort {
-                repo_id,
-            })]
-        }
+        Msg::MergeAbort { repo_id } => sequencer::merge_abort(inputs, state, repo_id),
         Msg::CreateTag {
             repo_id,
             name,
@@ -2012,6 +2052,12 @@ fn reduce_inner(
             remote,
             name,
         } => actions_emit_effects::delete_remote_tag(repos, state, repo_id, remote, name),
+        Msg::BranchOp { repo_id, op } => {
+            match auth::annex_adjusted_branch_op_refusal(inputs, state, repo_id, &op) {
+                Some(effects) => effects,
+                None => actions_emit_effects::branch_op(repos, state, repo_id, op),
+            }
+        }
         Msg::AddRemote { repo_id, name, url } => {
             begin_local_action(state, repo_id);
             vec![Effect::RepoCommand(RepoCommandEffect::AddRemote {
@@ -2069,11 +2115,11 @@ fn reduce_inner(
                 RepoCommandEffect::CheckoutConflictBase { repo_id, path },
             )]
         }
-        Msg::LaunchMergetool { repo_id, path } => {
+        Msg::LaunchMergetool { repo_id, merge } => {
             begin_local_action(state, repo_id);
             vec![Effect::RepoCommand(RepoCommandEffect::LaunchMergetool {
                 repo_id,
-                path,
+                merge,
             })]
         }
         Msg::RecordConflictAutosolveTelemetry {
@@ -2243,46 +2289,23 @@ fn reduce_inner(
         }
         Msg::Stash {
             repo_id,
-            message,
-            include_untracked,
-        } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::Stash {
-                repo_id,
-                message,
-                include_untracked,
-            }]
+            submission,
+        } => stash::submit(state, repo_id, submission),
+        Msg::ApplyStash { repo_id, stash } => {
+            stash::act(inputs, state, repo_id, stash, StashAction::Apply)
         }
-        Msg::ApplyStash { repo_id, index } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::ApplyStash { repo_id, index }]
+        Msg::PopStash { repo_id, stash } => {
+            stash::act(inputs, state, repo_id, stash, StashAction::Pop)
         }
-        Msg::PopStash { repo_id, index } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::PopStash { repo_id, index }]
-        }
-        Msg::DropStash { repo_id, index } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::DropStash { repo_id, index }]
+        Msg::DropStash { repo_id, stash } => {
+            stash::act(inputs, state, repo_id, stash, StashAction::Drop)
         }
         Msg::StashBranch {
             repo_id,
             name,
-            index,
-        } => {
-            // The branch is checked out before the stash is applied, so HEAD
-            // moves even when the apply then fails.
-            if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
-                repo_state.set_detached_head_commit(None);
-            }
-            begin_head_changing_local_action(state, repo_id);
-            vec![Effect::StashBranch {
-                repo_id,
-                name,
-                index,
-            }]
-        }
-        Msg::IndexedHistory(event) => indexed_history::reduce(state, event),
+            stash,
+        } => stash::act(inputs, state, repo_id, stash, StashAction::Branch(name)),
+        Msg::IndexedHistory(event) => indexed_history::reduce(inputs, state, event),
         Msg::DiffSession(event) => diff_session::reduce(inputs, repos, state, event),
         Msg::HistoryAuthors(event) => history_authors::reduce(state, event),
         Msg::HistoryFind(event) => history_find::reduce(state, event),

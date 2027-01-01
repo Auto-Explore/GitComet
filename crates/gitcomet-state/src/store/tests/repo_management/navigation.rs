@@ -59,6 +59,7 @@ fn restore(repo_id: RepoId, lifetime: u64, request: u64, target: NavigationTarge
         repo_id,
         lifetime,
         target,
+        stream_file: None,
         cancellation: CancellationToken::new(),
     })
 }
@@ -125,6 +126,30 @@ fn coalesced_snapshots_preserve_history_and_tab_visits_on_both_sides_of_an_ack()
     );
 }
 
+/// Back/forward entries are shared between snapshots until a navigation writes
+/// them, so a dispatch that stays on its view does not copy every tab's history.
+#[test]
+fn dispatches_that_stay_on_a_view_keep_the_history_shared() {
+    let mut state = tabs();
+    select(&mut state, "aaaa");
+    select(&mut state, "bbbb");
+    let snapshot = state.clone();
+
+    dispatch(
+        &mut state,
+        Msg::SetFileBrowserSearch {
+            repo_id: A,
+            query: "lib".into(),
+        },
+    );
+
+    for (before, after) in snapshot.repos.iter().zip(&state.repos) {
+        let (before, after) = (&before.navigation, &after.navigation);
+        assert!(after.main_history.shares_entries_with(&before.main_history));
+        assert!(after.view_history.shares_entries_with(&before.view_history));
+    }
+}
+
 #[test]
 fn evicted_seek_declines_and_explicit_root_preserves_every_remaining_entry() {
     let mut state = tabs();
@@ -187,6 +212,7 @@ fn repeated_working_tree_visits_branch_from_their_exact_entries() {
             Msg::ClearCommitSelection {
                 repo_id: A,
                 request_id: Some(1),
+                close_diff: true,
             },
         );
         state.repos[0].navigation.history_entry().unwrap()
@@ -240,9 +266,9 @@ fn selecting_the_working_tree_row_from_a_diff_journals_its_final_entry() {
         Msg::ClearCommitSelection {
             repo_id: A,
             request_id: Some(5),
+            close_diff: true,
         },
     );
-    dispatch(&mut state, Msg::ClearDiffSelection { repo_id: A });
     let visits = state.nav_visits_after(before);
     assert_eq!(visits.len(), 1);
     let root = visits[0].entry.unwrap();
@@ -305,6 +331,7 @@ fn deliberate_public_input_cancels_and_rolls_back_before_its_selection_reduces()
         repo_id: B,
         lifetime: b,
         target: NavigationTarget::KeepHistory,
+        stream_file: None,
         cancellation: token.clone(),
     });
     store.barrier_for_test().recv().unwrap();
@@ -608,6 +635,66 @@ fn exact_root_supersedes_a_reveal_that_was_still_resolving() {
     );
     assert_eq!(state.repos[0].history_state.reveal_target, None);
     assert_eq!(state.nav_visit_seq, 0);
+}
+
+#[test]
+fn active_open_and_reload_cancel_history_but_only_reload_preserves_the_worktree_diff() {
+    use crate::msg::InternalMsg;
+
+    for reload in [false, true] {
+        let mut state = tabs();
+        select(&mut state, "previous");
+        let target = DiffTarget::working_tree("changed".into(), DiffArea::Unstaged);
+        let path = PathBuf::from("history.rs");
+        let opening = CancellationToken::new();
+        let repo = &mut state.repos[0];
+        repo.set_diff_target(Some(target.clone()));
+        let request = repo
+            .history_state
+            .begin_file_history(path.clone(), opening.clone());
+        let action = if reload {
+            Msg::ReloadRepo { repo_id: A }
+        } else {
+            Msg::Internal(InternalMsg::RepoOpenedOk {
+                repo_id: A,
+                repo: Arc::new(DummyRepo::new(&repo.spec.workdir)),
+                spec: repo.spec.clone(),
+                preferences: None,
+                repository_mode: gitcomet_core::domain::RepositoryMode::WorkingTree,
+                head_commit: None,
+            })
+        };
+        dispatch(&mut state, action);
+        let repo = &mut state.repos[0];
+        assert_eq!(repo.diff_state.diff_target, reload.then_some(target));
+        assert_eq!(repo.history_state.selected_commit, None);
+        assert!(opening.is_cancelled());
+        assert_eq!(repo.history_state.file_history_path, None);
+        assert!(matches!(
+            repo.history_state.file_history,
+            Loadable::NotLoaded
+        ));
+
+        let current = CancellationToken::new();
+        repo.history_state
+            .begin_file_history(path.clone(), current.clone());
+        dispatch(
+            &mut state,
+            Msg::Internal(InternalMsg::FileHistoryLoaded {
+                request,
+                repo_id: A,
+                path: path.clone(),
+                cursor: None,
+                result: Ok(Arc::new(gitcomet_core::domain::LogPage {
+                    commits: Vec::new(),
+                    next_cursor: None,
+                })),
+            }),
+        );
+        let history = &state.repos[0].history_state;
+        assert!(history.matches_file_history_opening(&path, &current));
+        assert!(matches!(history.file_history, Loadable::Loading));
+    }
 }
 
 #[test]

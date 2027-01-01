@@ -31,7 +31,16 @@ pub(super) fn menu(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
         label: "Disable bare mode".into(),
         icon: None,
         shortcut: None,
-        disabled: repo.is_none_or(|repo| !repo.is_bare() || repo.bare_mode_conversion.is_busy()),
+        disabled_reason: match repo {
+            None => Some(OPEN_REPO_REASON.into()),
+            Some(repo) if repo.bare_mode_conversion.is_busy() => {
+                Some("Wait for the bare repository conversion to finish.".into())
+            }
+            Some(repo) if !repo.is_bare() => {
+                Some("This repository already has a working tree.".into())
+            }
+            _ => None,
+        },
         action: Box::new(ContextMenuAction::PreviewDisableBareMode { repo_id }),
     }])
 }
@@ -115,7 +124,17 @@ pub(super) fn panel(
             )
             .style(components::ButtonStyle::Filled)
             .busy(busy)
-            .disabled(preview.is_none())
+            .disabled_reason(match conversion {
+                BareModeConversionState::AwaitingConfirmation(_) => None,
+                BareModeConversionState::Idle | BareModeConversionState::Previewing => {
+                    Some("Wait for Git to finish checking the repository.")
+                }
+                BareModeConversionState::Converting => Some("Bare mode is already being disabled."),
+                BareModeConversionState::Reopening => Some("Wait for the repository to reopen."),
+                BareModeConversionState::Failed(_) => {
+                    Some("Resolve the error shown here and try again.")
+                }
+            })
             .on_click(theme, cx, move |this, _, _, _| {
                 if let Some(preview) = preview.clone() {
                     this.store

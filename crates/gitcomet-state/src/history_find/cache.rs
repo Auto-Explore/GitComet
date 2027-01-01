@@ -10,7 +10,7 @@ use gitcomet_core::domain::{Commit, StashEntry};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::history_find::{HistoryFindQuery, stash_row_summary};
 use gitcomet_core::history_index::{
-    HISTORY_BLOCK_SIZE, HistoryIndex, HistoryIndexHandle, HistoryRange,
+    HISTORY_BLOCK_SIZE, HistoryIndex, HistoryIndexHandle, HistoryProjection, HistoryRange,
 };
 use gitcomet_core::services::{CancellationToken, Result};
 use rustc_hash::FxHashMap;
@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 
 const MISSING: u64 = u64::MAX;
 const REPORT_INTERVAL: Duration = Duration::from_millis(100);
+/// Cap each worker projection and published allocation, including replays.
+const CHUNK_ROWS: usize = 32 * 1024;
 
 #[derive(Debug, Default)]
 pub(crate) struct HistoryFindCache {
@@ -46,24 +48,46 @@ struct Previous {
     query: HistoryFindQuery,
     /// The stash list its stash rows were matched with.
     stashes: Arc<Vec<StashEntry>>,
-    matches: Vec<u32>,
+    matches: Vec<Arc<[u32]>>,
     /// Rows that search never checked: new commits after an index
     /// replacement. Empty over the index it ran on.
     unchecked: Vec<u32>,
+}
+
+impl Previous {
+    fn rows(&self) -> impl Iterator<Item = u32> + '_ {
+        self.matches.iter().flat_map(|chunk| chunk.iter().copied())
+    }
 }
 
 impl HistoryFindCache {
     /// Stash rows are matched on what they show, which `stashes` decides.
     pub(crate) fn search(
         &mut self,
-        index: &HistoryIndexHandle,
+        projection: &HistoryProjection,
         query: &HistoryFindQuery,
         stashes: &Arc<Vec<StashEntry>>,
         cancellation: &CancellationToken,
         read: impl FnMut(Range<usize>) -> Result<HistoryRange>,
         mut report: impl FnMut(HistoryFindChunk),
     ) -> Result<()> {
+        let index = &projection.index;
         self.prepare(index, cancellation)?;
+        let mut publish = |rows, done| report(HistoryFindChunk::new(rows, done, projection));
+        if let Some(old) = &self.previous
+            && old.unchecked.is_empty()
+            && old.stashes == *stashes
+            && old.query == *query
+        {
+            if old.matches.is_empty() {
+                publish(Arc::default(), true);
+            }
+            for (ix, rows) in old.matches.iter().enumerate() {
+                cancellation.check_cancelled()?;
+                publish(rows.clone(), ix + 1 == old.matches.len());
+            }
+            return Ok(());
+        }
         let previous = self.previous.take();
         // A commit's text never changes, so the same query keeps its answer
         // and a refinement only needs to recheck it.
@@ -81,9 +105,9 @@ impl HistoryFindCache {
             narrowed,
             cancellation,
             read,
-            &mut report,
+            &mut publish,
         );
-        let (matches, pending) = match scanned {
+        let matches = match scanned {
             Ok(found) => found,
             Err(error) => {
                 // An interrupted scan leaves the last complete answer.
@@ -97,15 +121,11 @@ impl HistoryFindCache {
             matches,
             unchecked: Vec::new(),
         });
-        report(HistoryFindChunk {
-            matches: pending,
-            done: true,
-        });
         Ok(())
     }
 
-    /// Checks `narrowed`'s rows, or every row, and returns all matches plus
-    /// those not reported yet.
+    /// Check the narrowed rows or every row, sharing the published raw
+    /// chunks with the next query's refinement cache.
     #[allow(clippy::too_many_arguments)]
     fn scan(
         &mut self,
@@ -115,14 +135,14 @@ impl HistoryFindCache {
         narrowed: Option<&Previous>,
         cancellation: &CancellationToken,
         mut read: impl FnMut(Range<usize>) -> Result<HistoryRange>,
-        report: &mut impl FnMut(HistoryFindChunk),
-    ) -> Result<(Vec<u32>, Vec<u32>)> {
+        report: &mut impl FnMut(Arc<[u32]>, bool),
+    ) -> Result<Vec<Arc<[u32]>>> {
         // Rows to check, and whether each is already known to match.
         let rows: Box<dyn Iterator<Item = (usize, bool)>> = match narrowed {
             Some(old) => {
                 let same = old.query == *query;
                 Box::new(
-                    merge_ascending(&old.matches, &old.unchecked)
+                    merge_ascending(old.rows(), &old.unchecked)
                         .map(move |(row, matched)| (row as usize, matched && same)),
                 )
             }
@@ -149,20 +169,25 @@ impl HistoryFindCache {
                     &mut read,
                 )?
             {
-                matches.push(row as u32);
                 pending.push(row as u32);
             }
-            if !pending.is_empty() && last_report.elapsed() >= REPORT_INTERVAL {
+            if pending.len() == CHUNK_ROWS
+                || (!pending.is_empty() && last_report.elapsed() >= REPORT_INTERVAL)
+            {
                 cancellation.check_cancelled()?;
-                report(HistoryFindChunk {
-                    matches: std::mem::take(&mut pending),
-                    done: false,
-                });
+                let rows: Arc<[u32]> = std::mem::take(&mut pending).into();
+                report(rows.clone(), false);
+                matches.push(rows);
                 last_report = Instant::now();
             }
         }
         cancellation.check_cancelled()?;
-        Ok((matches, pending))
+        let rows: Arc<[u32]> = pending.into();
+        report(rows.clone(), true);
+        if !rows.is_empty() {
+            matches.push(rows);
+        }
+        Ok(matches)
     }
 
     /// Whether `row`'s text matches, reading its commits first if needed.
@@ -269,7 +294,9 @@ impl HistoryFindCache {
         if let Some(old) = self.index.upgrade() {
             // The old index already holds every id. Mapping through it avoids
             // reading the text file on the usual refresh path.
+            let mut matched = previous.into_iter().flat_map(Previous::rows).peekable();
             for (old_row, &offset) in self.offsets.iter().enumerate() {
+                let was_match = matched.next_if_eq(&(old_row as u32)).is_some();
                 #[cfg(test)]
                 assert_ne!(
                     self.remap_panic_after,
@@ -288,7 +315,7 @@ impl HistoryFindCache {
                 offsets[row] = offset;
                 if let Some(previous) = previous {
                     checked[row] = previous.unchecked.binary_search(&(old_row as u32)).is_err();
-                    if previous.matches.binary_search(&(old_row as u32)).is_ok() {
+                    if was_match {
                         matches.push(row as u32);
                     }
                 }
@@ -300,9 +327,8 @@ impl HistoryFindCache {
             let mut checked_offsets = Vec::new();
             if let Some(previous) = previous {
                 matched = previous
-                    .matches
-                    .iter()
-                    .map(|&row| self.offsets[row as usize])
+                    .rows()
+                    .map(|row| self.offsets[row as usize])
                     .collect();
                 matched.sort_unstable();
                 checked_offsets = self
@@ -351,7 +377,7 @@ impl HistoryFindCache {
         let previous = previous.map(|previous| Previous {
             query: previous.query.clone(),
             stashes: Arc::clone(&previous.stashes),
-            matches,
+            matches: matches.chunks(CHUNK_ROWS).map(Arc::from).collect(),
             unchecked: (0..index.len() as u32)
                 .filter(|&row| !checked[row as usize])
                 .collect(),
@@ -386,8 +412,11 @@ fn advance_to(sorted: &[u64], next: &mut usize, offset: u64) -> bool {
 
 /// Two ascending, disjoint row lists as one ascending sequence, each row
 /// paired with whether it came from `a`.
-fn merge_ascending<'a>(a: &'a [u32], b: &'a [u32]) -> impl Iterator<Item = (u32, bool)> + 'a {
-    let (mut a, mut b) = (a.iter().copied().peekable(), b.iter().copied().peekable());
+fn merge_ascending<'a>(
+    a: impl Iterator<Item = u32> + 'a,
+    b: &'a [u32],
+) -> impl Iterator<Item = (u32, bool)> + 'a {
+    let (mut a, mut b) = (a.peekable(), b.iter().copied().peekable());
     std::iter::from_fn(move || match (a.peek(), b.peek()) {
         (Some(x), Some(y)) if y < x => b.next().map(|row| (row, false)),
         _ => a

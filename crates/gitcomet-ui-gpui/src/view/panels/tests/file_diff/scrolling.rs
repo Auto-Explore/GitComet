@@ -3,9 +3,7 @@ use super::*;
 #[gpui::test]
 fn split_file_diff_multiline_search_preserves_blank_side_rows(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(9140);
     let path = PathBuf::from("src/split_search.rs");
@@ -84,9 +82,7 @@ index 1111111..2222222 100644
 #[gpui::test]
 fn short_split_diff_has_region_confined_below_eof_surfaces(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(9141);
     let path = PathBuf::from("src/split_below_eof.rs");
@@ -175,9 +171,7 @@ fn diff_search_f3_continues_from_previous_location_after_patch_refresh(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(9138);
     let workdir = std::env::temp_dir().join(format!(
@@ -352,9 +346,7 @@ index 1111111..2222222 100644
     }
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(9139);
 
     cx.simulate_resize(gpui::size(px(900.0), px(420.0)));
@@ -1412,9 +1404,7 @@ fn assert_diff_horizontal_scrollbar_drag_keeps_range_stable(
 #[gpui::test]
 fn diff_vertical_scrollbar_gutter_stays_reserved_when_unmeasured(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     activate_full_file_diff_horizontal_scroll_fixture(
         cx,
@@ -1428,17 +1418,15 @@ fn diff_vertical_scrollbar_gutter_stays_reserved_when_unmeasured(cx: &mut gpui::
     cx.update(|_window, app| {
         let diff_renderer = view.read(app).diff_renderer.clone();
         diff_renderer.update(app, |pane, _cx| {
-            let gutter = components::Scrollbar::gutter(components::ScrollbarAxis::Vertical);
+            let gutter = components::Scrollbar::gutter();
             pane.diff_scroll.0.borrow_mut().last_item_size = None;
             pane.diff_split_right_scroll.0.borrow_mut().last_item_size = None;
 
             let left_gutter = pane.diff_vertical_scrollbar_gutter_for_column(
                 crate::view::panes::diff::helpers::state::DiffHorizontalScrollColumn::Primary,
-                pane.diff_scroll.clone(),
             );
             let right_gutter = pane.diff_vertical_scrollbar_gutter_for_column(
                 crate::view::panes::diff::helpers::state::DiffHorizontalScrollColumn::SplitRight,
-                pane.diff_split_right_scroll.clone(),
             );
 
             assert_eq!(
@@ -1669,9 +1657,7 @@ fn full_file_diff_inline_unstaged_same_target_loading_preserves_horizontal_scrol
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_working_tree_full_file_diff_horizontal_scroll_stable_across_same_target_loading(
         cx,
@@ -1689,9 +1675,7 @@ fn full_file_diff_split_unstaged_same_target_loading_preserves_horizontal_scroll
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_working_tree_full_file_diff_horizontal_scroll_stable_across_same_target_loading(
         cx,
@@ -1709,9 +1693,7 @@ fn full_file_diff_split_staged_same_target_loading_preserves_horizontal_scroll(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_working_tree_full_file_diff_horizontal_scroll_stable_across_same_target_loading(
         cx,
@@ -1729,9 +1711,7 @@ fn full_file_diff_split_vertical_sync_same_target_loading_preserves_horizontal_s
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_working_tree_full_file_diff_horizontal_scroll_stable_across_same_target_loading(
         cx,
@@ -1749,9 +1729,7 @@ fn collapsed_diff_split_same_target_loading_preserves_horizontal_scroll(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(918);
     let fixture_name = "collapsed_split_same_target_loading_hscroll";
@@ -1936,9 +1914,7 @@ fn collapsed_diff_split_horizontal_scrollbar_drag_keeps_range_stable(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let (unified, old_text, new_text) = build_collapsed_diff_scroll_sync_fixture_texts();
     activate_collapsed_diff_fixture(
@@ -1959,9 +1935,7 @@ fn collapsed_diff_inline_horizontal_scrollbar_bounds_stable_across_unmeasured_re
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let (unified, old_text, new_text) = build_collapsed_diff_scroll_sync_fixture_texts();
     activate_collapsed_diff_fixture(
@@ -1987,9 +1961,7 @@ fn collapsed_diff_split_horizontal_scrollbar_bounds_stable_across_unmeasured_ren
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let (unified, old_text, new_text) = build_collapsed_diff_scroll_sync_fixture_texts();
     activate_collapsed_diff_fixture(
@@ -2015,9 +1987,7 @@ fn collapsed_diff_split_vertical_sync_horizontal_scrollbar_bounds_stable_across_
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let (unified, old_text, new_text) = build_collapsed_diff_scroll_sync_fixture_texts();
     activate_collapsed_diff_fixture(
@@ -2041,9 +2011,8 @@ fn collapsed_diff_split_vertical_sync_horizontal_scrollbar_bounds_stable_across_
 #[gpui::test]
 fn collapsed_diff_split_scroll_sync_setting_controls_each_axis(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    let renderer = diff_renderer(cx, &view);
 
     let (unified, old_text, new_text) = build_collapsed_diff_scroll_sync_fixture_texts();
     activate_collapsed_diff_fixture(
@@ -2088,16 +2057,14 @@ fn collapsed_diff_split_scroll_sync_setting_controls_each_axis(cx: &mut gpui::Te
         for axis in ScrollSyncAxis::ALL {
             let scrolled = axis.offset(px(40.0));
             cx.update(|_window, app| {
-                let diff_renderer = view.read(app).diff_renderer.clone();
-                diff_renderer.update(app, |pane, cx| {
+                renderer.update(app, |pane, cx| {
                     reset_uniform_list_offsets(&[&pane.diff_scroll, &pane.diff_split_right_scroll]);
                     cx.notify();
                 });
             });
             draw_and_drain_test_window(cx);
             cx.update(|_window, app| {
-                let diff_renderer = view.read(app).diff_renderer.clone();
-                diff_renderer.update(app, |pane, cx| {
+                renderer.update(app, |pane, cx| {
                     set_uniform_list_offset(&pane.diff_scroll, scrolled);
                     cx.notify();
                 });
@@ -2105,7 +2072,7 @@ fn collapsed_diff_split_scroll_sync_setting_controls_each_axis(cx: &mut gpui::Te
             draw_and_drain_test_window(cx);
 
             cx.update(|_window, app| {
-                let pane = view.read(app).diff_renderer.read(app);
+                let pane = renderer.read(app);
                 let expected_right = if axis.includes(mode) {
                     axis.component(scrolled)
                 } else {
@@ -2129,16 +2096,14 @@ fn collapsed_diff_split_scroll_sync_setting_controls_each_axis(cx: &mut gpui::Te
             });
 
             cx.update(|_window, app| {
-                let diff_renderer = view.read(app).diff_renderer.clone();
-                diff_renderer.update(app, |pane, cx| {
+                renderer.update(app, |pane, cx| {
                     reset_uniform_list_offsets(&[&pane.diff_scroll, &pane.diff_split_right_scroll]);
                     cx.notify();
                 });
             });
             draw_and_drain_test_window(cx);
             cx.update(|_window, app| {
-                let diff_renderer = view.read(app).diff_renderer.clone();
-                diff_renderer.update(app, |pane, cx| {
+                renderer.update(app, |pane, cx| {
                     set_uniform_list_offset(&pane.diff_split_right_scroll, scrolled);
                     cx.notify();
                 });
@@ -2146,7 +2111,7 @@ fn collapsed_diff_split_scroll_sync_setting_controls_each_axis(cx: &mut gpui::Te
             draw_and_drain_test_window(cx);
 
             cx.update(|_window, app| {
-                let pane = view.read(app).diff_renderer.read(app);
+                let pane = renderer.read(app);
                 let expected_left = if axis.includes(mode) {
                     axis.component(scrolled)
                 } else {
@@ -2177,9 +2142,7 @@ fn full_file_diff_inline_unmeasured_render_does_not_force_horizontal_scroll_rest
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     activate_full_file_diff_horizontal_scroll_fixture(
         cx,
@@ -2200,9 +2163,7 @@ fn full_file_diff_split_unmeasured_render_does_not_force_horizontal_scroll_resto
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     activate_full_file_diff_horizontal_scroll_fixture(
         cx,
@@ -2223,9 +2184,7 @@ fn full_file_diff_inline_unmeasured_render_does_not_zero_horizontal_scroll(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     activate_full_file_diff_horizontal_scroll_fixture(
         cx,
@@ -2246,9 +2205,7 @@ fn full_file_diff_split_unmeasured_render_does_not_zero_horizontal_scroll(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     activate_full_file_diff_horizontal_scroll_fixture(
         cx,
@@ -2267,9 +2224,7 @@ fn full_file_diff_split_unmeasured_render_does_not_zero_horizontal_scroll(
 #[gpui::test]
 fn full_file_diff_inline_scroll_to_start_persists(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     activate_full_file_diff_horizontal_scroll_fixture(
         cx,
@@ -2284,9 +2239,7 @@ fn full_file_diff_inline_scroll_to_start_persists(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn full_file_diff_split_scroll_to_start_persists(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     activate_full_file_diff_horizontal_scroll_fixture(
         cx,
@@ -2303,9 +2256,7 @@ fn full_file_diff_inline_horizontal_range_stable_across_unmeasured_render(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     activate_full_file_diff_horizontal_scroll_fixture(
         cx,
@@ -2326,9 +2277,7 @@ fn full_file_diff_split_horizontal_range_stable_across_unmeasured_render(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     activate_full_file_diff_horizontal_scroll_fixture(
         cx,
@@ -2438,8 +2387,7 @@ fn assert_collapsed_diff_trailing_down_button_clickable_above_hscrollbar(
         .unwrap_or_else(|| panic!("expected `{down_selector}` bounds"));
     let scrollbar_top = cx.update(|_window, app| {
         let pane = view.read(app).diff_renderer.read(app);
-        pane.diff_scroll.0.borrow().base_handle.bounds().bottom()
-            - components::Scrollbar::gutter(components::ScrollbarAxis::Horizontal)
+        pane.diff_scroll.0.borrow().base_handle.bounds().bottom() - components::Scrollbar::gutter()
     });
     assert!(
         down_bounds.center().y < scrollbar_top,
@@ -2465,9 +2413,7 @@ fn collapsed_diff_inline_trailing_down_button_stays_above_hscrollbar(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_collapsed_diff_trailing_down_button_clickable_above_hscrollbar(
         cx,
@@ -2481,9 +2427,7 @@ fn collapsed_diff_inline_trailing_down_button_stays_above_hscrollbar(
 #[gpui::test]
 fn collapsed_diff_split_trailing_down_button_stays_above_hscrollbar(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     assert_collapsed_diff_trailing_down_button_clickable_above_hscrollbar(
         cx,
@@ -2499,9 +2443,7 @@ fn collapsed_diff_inline_reveal_buttons_expand_context_without_creating_selectio
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(193);
     let (unified, old_text, new_text) = build_collapsed_diff_fixture_texts();
@@ -2587,9 +2529,7 @@ fn collapsed_diff_split_reveal_buttons_expand_context_without_creating_selection
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(194);
     let (unified, old_text, new_text) = build_collapsed_diff_fixture_texts();
@@ -2673,9 +2613,7 @@ fn collapsed_diff_split_reveal_buttons_expand_context_without_creating_selection
 #[gpui::test]
 fn collapsed_diff_split_reveal_arrows_show_directional_tooltips(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(203);
     let (unified, old_text, new_text) = build_collapsed_diff_fixture_texts();
@@ -2712,9 +2650,8 @@ fn collapsed_diff_inline_up_reveal_keeps_header_above_revealed_context(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    let renderer = diff_renderer(cx, &view);
 
     let repo_id = gitcomet_state::model::RepoId(199);
     let (unified, old_text, new_text) = build_collapsed_diff_fixture_texts();
@@ -2732,7 +2669,7 @@ fn collapsed_diff_inline_up_reveal_keeps_header_above_revealed_context(
     draw_and_drain_test_window(cx);
 
     let (hunk_src_ix, hunk_base_row_start) = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         pane.collapsed_diff_hunks
             .first()
             .map(|hunk| (hunk.src_ix, hunk.base_row_start))
@@ -2755,7 +2692,7 @@ fn collapsed_diff_inline_up_reveal_keeps_header_above_revealed_context(
     );
 
     let hunk_visible_ix = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         collapsed_hunk_visible_ix_for_src_ix(pane, hunk_src_ix)
     });
     scroll_collapsed_visible_ix_to_center(cx, &view, hunk_visible_ix);
@@ -2764,7 +2701,7 @@ fn collapsed_diff_inline_up_reveal_keeps_header_above_revealed_context(
     let header_top_before =
         diff_text_hitbox_top_for_visible_ix(cx, &view, hunk_visible_ix, DiffTextRegion::Inline);
     let hunk_first_visible_ix_before = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         collapsed_file_row_visible_ix(pane, hunk_base_row_start)
     });
 
@@ -2773,7 +2710,7 @@ fn collapsed_diff_inline_up_reveal_keeps_header_above_revealed_context(
     draw_and_drain_test_window(cx);
 
     let hunk_visible_ix_after = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         let visible_ix = collapsed_hunk_visible_ix_for_src_ix(pane, hunk_src_ix);
         assert!(
             matches!(
@@ -2793,7 +2730,7 @@ fn collapsed_diff_inline_up_reveal_keeps_header_above_revealed_context(
         visible_ix
     });
     let hunk_first_visible_ix_after = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         collapsed_file_row_visible_ix(pane, hunk_base_row_start)
     });
     let header_top_after = diff_text_hitbox_top_for_visible_ix(
@@ -2827,9 +2764,8 @@ fn collapsed_diff_split_up_reveal_keeps_header_above_revealed_context(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    let renderer = diff_renderer(cx, &view);
 
     let repo_id = gitcomet_state::model::RepoId(202);
     let (unified, old_text, new_text) = build_collapsed_diff_fixture_texts();
@@ -2848,7 +2784,7 @@ fn collapsed_diff_split_up_reveal_keeps_header_above_revealed_context(
     set_diff_scroll_sync_for_test(cx, &view, DiffScrollSync::None);
 
     let (hunk_src_ix, hunk_base_row_start) = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         pane.collapsed_diff_hunks
             .first()
             .map(|hunk| (hunk.src_ix, hunk.base_row_start))
@@ -2887,7 +2823,7 @@ fn collapsed_diff_split_up_reveal_keeps_header_above_revealed_context(
     );
 
     let hunk_visible_ix = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         collapsed_hunk_visible_ix_for_src_ix(pane, hunk_src_ix)
     });
     scroll_collapsed_visible_ix_to_center(cx, &view, hunk_visible_ix);
@@ -2899,7 +2835,7 @@ fn collapsed_diff_split_up_reveal_keeps_header_above_revealed_context(
     let right_top_before =
         diff_text_hitbox_top_for_visible_ix(cx, &view, hunk_visible_ix, DiffTextRegion::SplitRight);
     let hunk_first_visible_ix_before = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         collapsed_file_row_visible_ix(pane, hunk_base_row_start)
     });
 
@@ -2908,7 +2844,7 @@ fn collapsed_diff_split_up_reveal_keeps_header_above_revealed_context(
     draw_and_drain_test_window(cx);
 
     let hunk_visible_ix_after = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         let visible_ix = collapsed_hunk_visible_ix_for_src_ix(pane, hunk_src_ix);
         assert!(
             matches!(
@@ -2928,7 +2864,7 @@ fn collapsed_diff_split_up_reveal_keeps_header_above_revealed_context(
         visible_ix
     });
     let hunk_first_visible_ix_after = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         collapsed_file_row_visible_ix(pane, hunk_base_row_start)
     });
     let left_top_after = diff_text_hitbox_top_for_visible_ix(
@@ -2977,9 +2913,8 @@ fn collapsed_diff_split_down_before_reveal_moves_both_columns_without_vertical_s
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    let renderer = diff_renderer(cx, &view);
 
     let repo_id = gitcomet_state::model::RepoId(200);
     let (unified, old_text, new_text) = build_collapsed_diff_long_gap_fixture_texts();
@@ -2996,7 +2931,7 @@ fn collapsed_diff_split_down_before_reveal_moves_both_columns_without_vertical_s
     set_diff_scroll_sync_for_test(cx, &view, DiffScrollSync::None);
 
     let second_hunk_src_ix = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         pane.collapsed_diff_hunks
             .get(1)
             .map(|hunk| hunk.src_ix)
@@ -3035,7 +2970,7 @@ fn collapsed_diff_split_down_before_reveal_moves_both_columns_without_vertical_s
     );
 
     let target_visible_ix = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         collapsed_hunk_visible_ix_for_src_ix(pane, second_hunk_src_ix)
     });
     scroll_collapsed_visible_ix_to_center(cx, &view, target_visible_ix);
@@ -3056,15 +2991,14 @@ fn collapsed_diff_split_down_before_reveal_moves_both_columns_without_vertical_s
     );
 
     cx.update(|_window, app| {
-        let diff_renderer = view.read(app).diff_renderer.clone();
-        diff_renderer.update(app, |pane, cx| {
+        renderer.update(app, |pane, cx| {
             pane.collapsed_diff_reveal_hunk_down_before(second_hunk_src_ix, cx);
         });
     });
     draw_and_drain_test_window(cx);
 
     let target_visible_ix_after = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         let visible_ix = collapsed_hunk_visible_ix_for_src_ix(pane, second_hunk_src_ix);
         assert!(
             matches!(
@@ -3111,9 +3045,8 @@ fn collapsed_diff_split_down_before_reveal_moves_both_columns_without_vertical_s
 #[gpui::test]
 fn collapsed_diff_short_gap_merge_moves_following_file_row(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    let renderer = diff_renderer(cx, &view);
 
     let repo_id = gitcomet_state::model::RepoId(201);
     let (unified, old_text, new_text) = build_collapsed_diff_short_gap_fixture_texts();
@@ -3129,7 +3062,7 @@ fn collapsed_diff_short_gap_merge_moves_following_file_row(cx: &mut gpui::TestAp
     );
 
     let second_hunk_src_ix = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         pane.collapsed_diff_hunks
             .get(1)
             .map(|hunk| hunk.src_ix)
@@ -3152,7 +3085,7 @@ fn collapsed_diff_short_gap_merge_moves_following_file_row(cx: &mut gpui::TestAp
     );
 
     let (target_visible_ix, tracked_row_ix) = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         let visible_ix = collapsed_hunk_visible_ix_for_src_ix(pane, second_hunk_src_ix);
         let row_ix = match pane.collapsed_visible_row(visible_ix + 1) {
             Some(crate::view::panes::diff::helpers::state::CollapsedDiffVisibleRow::FileRow {
@@ -3165,7 +3098,7 @@ fn collapsed_diff_short_gap_merge_moves_following_file_row(cx: &mut gpui::TestAp
     scroll_collapsed_visible_ix_to_center(cx, &view, target_visible_ix);
 
     let tracked_visible_ix_before = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         collapsed_file_row_visible_ix(pane, tracked_row_ix)
     });
     let scroll_y_before = diff_scroll_offset_y(cx, &view);
@@ -3177,15 +3110,14 @@ fn collapsed_diff_short_gap_merge_moves_following_file_row(cx: &mut gpui::TestAp
     );
 
     cx.update(|_window, app| {
-        let diff_renderer = view.read(app).diff_renderer.clone();
-        diff_renderer.update(app, |pane, cx| {
+        renderer.update(app, |pane, cx| {
             pane.collapsed_diff_reveal_hunk_short(second_hunk_src_ix, cx);
         });
     });
     draw_and_drain_test_window(cx);
 
     let tracked_visible_ix_after = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         collapsed_file_row_visible_ix(pane, tracked_row_ix)
     });
     let row_top_after = diff_text_hitbox_top_for_visible_ix(
@@ -3215,9 +3147,8 @@ fn assert_annotation_widens_horizontal_range(
     diff_view: DiffViewMode,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    let renderer = diff_renderer(cx, &view);
     let target = push_working_tree_full_file_horizontal_scroll_fixture_state(
         cx,
         &view,
@@ -3232,8 +3163,7 @@ fn assert_annotation_widens_horizontal_range(
     );
     set_diff_content_mode_for_test(cx, &view, DiffContentMode::Full);
     cx.update(|_window, app| {
-        let diff_renderer = view.read(app).diff_renderer.clone();
-        diff_renderer.update(app, |pane, cx| {
+        renderer.update(app, |pane, cx| {
             pane.diff_view = diff_view;
             pane.annotate_enabled = true;
             cx.notify();
@@ -3263,7 +3193,7 @@ fn assert_annotation_widens_horizontal_range(
 
     let (content, annotation, viewport, max_x) = cx.update(|_window, app| {
         let percent = crate::ui_scale::UiScale::current(app).percent();
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         assert!(pane.annotation_active(), "{diff_view:?}: blame is on");
         let handle = pane.diff_scroll.0.borrow().base_handle.clone();
         (
@@ -3301,5 +3231,449 @@ fn split_annotate_widens_the_horizontal_range(cx: &mut gpui::TestAppContext) {
         cx,
         gitcomet_state::model::RepoId(980),
         DiffViewMode::Split,
+    );
+}
+
+// The change is on the first line, so loading does not scroll to it.
+fn tall_split_diff_unified() -> String {
+    let mut unified = "\
+diff --git a/src/paging.rs b/src/paging.rs
+index 1111111..2222222 100644
+--- a/src/paging.rs
++++ b/src/paging.rs
+@@ -1,200 +1,200 @@
+-old first line
++new first line
+"
+    .to_string();
+    for ix in 1..200 {
+        unified.push_str(&format!(" context {ix}\n"));
+    }
+    unified
+}
+
+/// A split diff taller than the pane, focused, with scroll sync off so each
+/// column moves only when written to.
+fn show_focused_tall_split_diff(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<super::super::GitCometView>,
+    repo_id: gitcomet_state::model::RepoId,
+    fixture_name: &str,
+) {
+    cx.simulate_resize(gpui::size(px(900.0), px(420.0)));
+    push_file_patch_diff_state_with_rev(
+        cx,
+        view,
+        repo_id,
+        fixture_name,
+        tall_split_diff_unified(),
+        1,
+    );
+    set_diff_scroll_sync_for_test(cx, view, DiffScrollSync::None);
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.set_diff_view_mode(DiffViewMode::Split, cx)
+        });
+        let diff_renderer = view.read(app).diff_renderer.clone();
+        diff_renderer.update(app, |pane, cx| {
+            window.focus(&pane.diff_panel_focus_handle, cx)
+        });
+    });
+    wait_for_main_pane_condition(
+        cx,
+        view,
+        "both split columns overflow vertically",
+        |pane| {
+            pane.diff_view == DiffViewMode::Split
+                && uniform_list_max_offset(&pane.diff_scroll).height > px(0.0)
+                && uniform_list_max_offset(&pane.diff_split_right_scroll).height > px(0.0)
+        },
+        |pane| {
+            (
+                pane.diff_view,
+                uniform_list_max_offset(&pane.diff_scroll),
+                uniform_list_max_offset(&pane.diff_split_right_scroll),
+            )
+        },
+    );
+}
+
+#[gpui::test]
+fn page_keys_scroll_both_columns_of_a_split_diff(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    show_focused_tall_split_diff(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(9171),
+        "page_keys_split",
+    );
+
+    cx.simulate_keystrokes("pagedown");
+    draw_and_drain_test_window(cx);
+    let (left, right, page) = cx.update(|_, app| {
+        let pane = view.read(app).diff_renderer.read(app);
+        let left = pane.diff_scroll.0.borrow().base_handle.clone();
+        (
+            left.offset().y,
+            uniform_list_offset(&pane.diff_split_right_scroll).y,
+            left.bounds().size.height * 0.9,
+        )
+    });
+    assert_eq!(
+        left, -page,
+        "PageDown moves the primary column by 90% of its height"
+    );
+    assert_eq!(
+        right, left,
+        "the other column moves with it, scroll sync off"
+    );
+
+    cx.simulate_keystrokes("pageup");
+    draw_and_drain_test_window(cx);
+    cx.update(|_, app| {
+        let pane = view.read(app).diff_renderer.read(app);
+        assert_eq!(uniform_list_offset(&pane.diff_scroll).y, px(0.0));
+        assert_eq!(
+            uniform_list_offset(&pane.diff_split_right_scroll).y,
+            px(0.0)
+        );
+    });
+}
+
+#[gpui::test]
+fn a_restored_review_position_puts_both_columns_back(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    show_focused_tall_split_diff(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(9172),
+        "review_position_split",
+    );
+
+    let remembered = point(px(0.0), px(-240.0));
+    cx.update(|_, app| {
+        let diff_renderer = view.read(app).diff_renderer.clone();
+        diff_renderer.update(app, |pane, _| {
+            set_uniform_list_offset(&pane.diff_scroll, remembered);
+            pane.remember_review_position();
+            reset_uniform_list_offsets(&[&pane.diff_scroll, &pane.diff_split_right_scroll]);
+
+            assert!(pane.restore_review_position());
+            assert_eq!(uniform_list_offset(&pane.diff_scroll), remembered);
+            assert_eq!(
+                uniform_list_offset(&pane.diff_split_right_scroll),
+                remembered
+            );
+        });
+    });
+}
+
+const FILE_LINES: usize = 120;
+
+fn fixture_text(first_line: &str) -> String {
+    std::iter::once(first_line.to_string())
+        .chain((2..=FILE_LINES).map(|n| format!("let value_{n} = {n};")))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+struct AddedFileEnd {
+    last_row_bottom: Pixels,
+    body_bottom: Pixels,
+    horizontal_range: Pixels,
+}
+
+fn show_added_file_scrolled_to_its_end(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<super::super::GitCometView>,
+    repo_id: gitcomet_state::model::RepoId,
+    fixture_name: &str,
+    diff_view: DiffViewMode,
+    first_line: &str,
+) -> AddedFileEnd {
+    let renderer = diff_renderer(cx, view);
+    let new_text = fixture_text(first_line);
+    let added: String = new_text.lines().map(|line| format!("+{line}\n")).collect();
+    let unified = format!(
+        "\
+diff --git a/src/added.rs b/src/added.rs
+new file mode 100644
+index 0000000..2222222
+--- /dev/null
++++ b/src/added.rs
+@@ -0,0 +1,{FILE_LINES} @@
+{added}"
+    );
+    let target = push_regular_diff_content_mode_state(
+        cx,
+        view,
+        repo_id,
+        fixture_name,
+        PathBuf::from("src/added.rs"),
+        unified,
+        String::new(),
+        new_text,
+    );
+    set_diff_content_mode_for_test(cx, view, DiffContentMode::Full);
+    cx.update(|_window, app| {
+        renderer.update(app, |pane, cx| {
+            pane.diff_view = diff_view;
+            cx.notify();
+        });
+    });
+    wait_for_main_pane_condition(
+        cx,
+        view,
+        "the added file's rows are built",
+        |pane| {
+            pane.is_file_diff_view_active()
+                && pane.file_diff_cache_target == Some(target.clone())
+                && pane.diff_visible_len() == FILE_LINES
+        },
+        |pane| {
+            (
+                pane.is_file_diff_view_active(),
+                pane.file_diff_cache_target.clone(),
+                pane.diff_visible_len(),
+            )
+        },
+    );
+
+    let last_ix = FILE_LINES - 1;
+    cx.update(|_window, app| {
+        renderer.update(app, |pane, cx| {
+            pane.scroll_diff_to_item_strict(last_ix, gpui::ScrollStrategy::Bottom);
+            cx.notify();
+        });
+    });
+    draw_and_drain_test_window(cx);
+    draw_and_drain_test_window(cx);
+
+    let region = match diff_view {
+        DiffViewMode::Inline => DiffTextRegion::Inline,
+        DiffViewMode::Split => DiffTextRegion::SplitRight,
+    };
+    let (last_row_bottom, horizontal_range) = cx.update(|_window, app| {
+        let pane = renderer.read(app);
+        let row = pane
+            .diff_text_hitboxes
+            .get(&(last_ix, region))
+            .unwrap_or_else(|| panic!("the last row ({last_ix}, {region:?}) is painted"));
+        let handle = match diff_view {
+            DiffViewMode::Inline => &pane.diff_scroll,
+            DiffViewMode::Split => &pane.diff_split_right_scroll,
+        };
+        (
+            row.bounds.bottom(),
+            handle.0.borrow().base_handle.max_offset().x,
+        )
+    });
+    AddedFileEnd {
+        last_row_bottom,
+        body_bottom: debug_selector_bounds(cx, "diff_body_container").bottom(),
+        horizontal_range,
+    }
+}
+
+fn assert_added_file_that_fits_reaches_the_bottom_of_the_diff(
+    cx: &mut gpui::TestAppContext,
+    repo_id: gitcomet_state::model::RepoId,
+    diff_view: DiffViewMode,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    let end = show_added_file_scrolled_to_its_end(
+        cx,
+        &view,
+        repo_id,
+        &format!("added_file_fits_{diff_view:?}"),
+        diff_view,
+        "let value_1 = 1;",
+    );
+
+    assert_eq!(
+        end.horizontal_range,
+        px(0.0),
+        "{diff_view:?}: every line fits, so there is nothing to scroll sideways"
+    );
+    assert!(
+        pixel_delta(end.last_row_bottom, end.body_bottom) < 1.0,
+        "{diff_view:?}: the last row ends at {:?}, leaving a strip above the diff's bottom at {:?}",
+        end.last_row_bottom,
+        end.body_bottom
+    );
+}
+
+#[gpui::test]
+fn inline_added_file_that_fits_reaches_the_bottom_of_the_diff(cx: &mut gpui::TestAppContext) {
+    assert_added_file_that_fits_reaches_the_bottom_of_the_diff(
+        cx,
+        gitcomet_state::model::RepoId(7311),
+        DiffViewMode::Inline,
+    );
+}
+
+#[gpui::test]
+fn split_added_file_that_fits_reaches_the_bottom_of_the_diff(cx: &mut gpui::TestAppContext) {
+    assert_added_file_that_fits_reaches_the_bottom_of_the_diff(
+        cx,
+        gitcomet_state::model::RepoId(7312),
+        DiffViewMode::Split,
+    );
+}
+
+fn assert_added_file_too_wide_keeps_its_last_row_above_the_scrollbar(
+    cx: &mut gpui::TestAppContext,
+    repo_id: gitcomet_state::model::RepoId,
+    diff_view: DiffViewMode,
+    scrollbar: &'static str,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    let end = show_added_file_scrolled_to_its_end(
+        cx,
+        &view,
+        repo_id,
+        &format!("added_file_too_wide_{diff_view:?}"),
+        diff_view,
+        &format!("let wide = \"{}\";", "inline_payload_".repeat(180)),
+    );
+
+    assert!(
+        end.horizontal_range > px(0.0),
+        "{diff_view:?}: the first line is wider than the pane"
+    );
+    let scrollbar_top = debug_selector_bounds(cx, scrollbar).top();
+    assert!(
+        pixel_delta(end.last_row_bottom, scrollbar_top) < 1.0,
+        "{diff_view:?}: the last row ends at {:?}, not just above the scrollbar at {scrollbar_top:?}",
+        end.last_row_bottom
+    );
+}
+
+#[gpui::test]
+fn inline_added_file_too_wide_keeps_its_last_row_above_the_scrollbar(
+    cx: &mut gpui::TestAppContext,
+) {
+    assert_added_file_too_wide_keeps_its_last_row_above_the_scrollbar(
+        cx,
+        gitcomet_state::model::RepoId(7313),
+        DiffViewMode::Inline,
+        "diff_hscrollbar",
+    );
+}
+
+#[gpui::test]
+fn split_added_file_too_wide_keeps_its_last_row_above_the_scrollbar(cx: &mut gpui::TestAppContext) {
+    assert_added_file_too_wide_keeps_its_last_row_above_the_scrollbar(
+        cx,
+        gitcomet_state::model::RepoId(7314),
+        DiffViewMode::Split,
+        "diff_split_right_hscrollbar",
+    );
+}
+
+#[gpui::test]
+fn split_file_too_wide_only_on_its_old_side_keeps_both_columns_level_above_the_scrollbar(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    let renderer = diff_renderer(cx, &view);
+    let wide = format!("let wide = \"{}\";", "inline_payload_".repeat(180));
+    let target = push_regular_diff_content_mode_state(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(7315),
+        "split_old_side_too_wide",
+        PathBuf::from("src/narrowed.rs"),
+        format!(
+            "\
+diff --git a/src/narrowed.rs b/src/narrowed.rs
+index 1111111..2222222 100644
+--- a/src/narrowed.rs
++++ b/src/narrowed.rs
+@@ -1,2 +1,2 @@
+-{wide}
++let value_1 = 1;
+ let value_2 = 2;
+"
+        ),
+        fixture_text(&wide),
+        fixture_text("let value_1 = 1;"),
+    );
+    set_diff_content_mode_for_test(cx, &view, DiffContentMode::Full);
+    cx.update(|_window, app| {
+        renderer.update(app, |pane, cx| {
+            pane.diff_view = DiffViewMode::Split;
+            cx.notify();
+        });
+    });
+    wait_for_main_pane_condition(
+        cx,
+        &view,
+        "the old side's wide line overflows its column",
+        |pane| {
+            pane.is_file_diff_view_active()
+                && pane.file_diff_cache_target == Some(target.clone())
+                && pane.diff_visible_len() >= FILE_LINES
+                && pane.diff_scroll.0.borrow().base_handle.max_offset().x > px(0.0)
+        },
+        |pane| {
+            (
+                pane.is_file_diff_view_active(),
+                pane.diff_visible_len(),
+                pane.diff_scroll.0.borrow().base_handle.max_offset(),
+                pane.diff_split_right_scroll
+                    .0
+                    .borrow()
+                    .base_handle
+                    .max_offset(),
+            )
+        },
+    );
+
+    let last_ix = cx.update(|_window, app| {
+        renderer.update(app, |pane, cx| {
+            let last_ix = pane.diff_visible_len() - 1;
+            pane.scroll_diff_to_item_strict(last_ix, gpui::ScrollStrategy::Bottom);
+            cx.notify();
+            last_ix
+        })
+    });
+    draw_and_drain_test_window(cx);
+    draw_and_drain_test_window(cx);
+
+    let (old_bottom, new_bottom, new_range) = cx.update(|_window, app| {
+        let pane = renderer.read(app);
+        let bottom = |region: DiffTextRegion| {
+            pane.diff_text_hitboxes
+                .get(&(last_ix, region))
+                .unwrap_or_else(|| panic!("the last row ({last_ix}, {region:?}) is painted"))
+                .bounds
+                .bottom()
+        };
+        (
+            bottom(DiffTextRegion::SplitLeft),
+            bottom(DiffTextRegion::SplitRight),
+            pane.diff_split_right_scroll
+                .0
+                .borrow()
+                .base_handle
+                .max_offset()
+                .x,
+        )
+    });
+    assert_eq!(new_range, px(0.0), "the new side fits its column");
+    let scrollbar_top = debug_selector_bounds(cx, "diff_split_left_hscrollbar").top();
+    assert!(
+        pixel_delta(old_bottom, scrollbar_top) < 1.0,
+        "the old side's last row ends at {old_bottom:?}, not just above its scrollbar at {scrollbar_top:?}"
+    );
+    assert!(
+        pixel_delta(new_bottom, old_bottom) < 1.0,
+        "the new side's last row ends at {new_bottom:?}, not level with the old side's at {old_bottom:?}"
     );
 }

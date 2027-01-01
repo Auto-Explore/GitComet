@@ -117,10 +117,7 @@ fn a_linked_worktree_pane_offers_and_runs_no_staging_or_editing(cx: &mut gpui::T
     }
     assert_eq!(staged(), "b.rs", "the linked pane staged nothing");
     assert!(
-        matches!(
-            saved_rx.try_recv(),
-            Err(smol::channel::TryRecvError::Closed)
-        ),
+        saved_rx.try_recv() == Ok(gitcomet_state::msg::WorktreeSaveOutcome::WriteFailed),
         "the save was dropped, never run"
     );
     assert_eq!(
@@ -233,7 +230,7 @@ fn a_pane_without_staging_drops_a_save_that_stages(cx: &mut gpui::TestAppContext
     };
     let staging = save("staged\n", true, cx);
     assert!(
-        smol::block_on(staging.recv()).is_err(),
+        smol::block_on(staging.recv()) == Ok(gitcomet_state::msg::WorktreeSaveOutcome::WriteFailed),
         "the staging save was dropped, never run"
     );
     assert_eq!(
@@ -243,7 +240,7 @@ fn a_pane_without_staging_drops_a_save_that_stages(cx: &mut gpui::TestAppContext
     let plain = save("saved\n", false, cx);
     assert_eq!(
         smol::block_on(plain.recv()),
-        Ok(true),
+        Ok(gitcomet_state::msg::WorktreeSaveOutcome::Written),
         "the plain save runs"
     );
     assert_eq!(
@@ -823,6 +820,55 @@ fn linked_worktree_file_selection_repaints_without_mouse_movement(cx: &mut gpui:
         "closing clears the highlight: {staged_after_close:?}"
     );
     assert_eq!(paint(cx, unstaged_bounds), unstaged_idle);
+}
+
+#[gpui::test]
+fn hosted_file_menu_names_each_kind_of_linked_worktree_path(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{CommitFileChange, FileStatusKind};
+    let (dir, _store, view, cx) = open_repository(cx);
+    let (_linked_dir, linked) = add_linked_worktree(dir.path());
+    for (selector, subject, expected) in [
+        (
+            "context_menu_copy_relative_path",
+            "Relative path",
+            PathBuf::from("a.rs"),
+        ),
+        (
+            "context_menu_copy_absolute_path",
+            "Absolute path",
+            linked.join("a.rs"),
+        ),
+    ] {
+        cx.update(|_, app| {
+            let host = view.read(app).extension_window.as_ref().unwrap().host();
+            let repository = host.active_repository(app).unwrap().unwrap();
+            host.open_file_context_menu(
+                &repository,
+                ChangeSource::linked_worktree(linked.clone(), DiffArea::Staged, false),
+                CommitFileChange::new("a.rs".into(), FileStatusKind::Modified),
+                gpui::point(px(100.0), px(100.0)),
+                app,
+            )
+            .unwrap();
+        });
+        cx.run_until_parked();
+        crate::view::test_support::redraw(cx);
+        click_debug_selector(cx, selector);
+        cx.update(|_, app| {
+            assert_eq!(
+                app.read_from_clipboard().and_then(|item| item.text()),
+                Some(expected.to_string_lossy().into_owned())
+            );
+            let notices = view.read(app).toast_host.read(app).toasts_for_tests(app);
+            assert_eq!(
+                notices.last(),
+                Some(&(
+                    components::ToastKind::Success,
+                    format!("{subject} copied to clipboard")
+                ))
+            );
+        });
+    }
 }
 
 #[gpui::test]

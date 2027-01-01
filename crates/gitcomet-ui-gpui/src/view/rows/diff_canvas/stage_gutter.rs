@@ -40,32 +40,23 @@ pub(super) const DIFF_STAGE_GUTTER_UNSTAGE_ICON: &str = "icons/minus.svg";
 /// whose button visibility actually changed.
 pub(super) fn mix_stage_gutter_revision(
     base: u64,
-    specs: &[Option<StageGutterSpec>],
+    spec: Option<StageGutterSpec>,
     stage_hover: Option<DiffStageHover>,
     visible_ix: usize,
 ) -> u64 {
-    if specs.iter().all(Option::is_none) {
+    let Some(spec) = spec else {
         return base;
-    }
+    };
     let mut hasher = FxHasher::default();
     base.hash(&mut hasher);
-    for spec in specs {
-        match spec {
-            Some(spec) => {
-                spec.area.hash(&mut hasher);
-                spec.slot.hash(&mut hasher);
-                // The kind decides which patch line a click resolves to, and the
-                // paint closure captures it, so a cached canvas must not outlive
-                // a change to it.
-                std::mem::discriminant(&spec.kind).hash(&mut hasher);
-                stage_hover
-                    .filter(|hover| hover.visible_ix == visible_ix && hover.slot == spec.slot)
-                    .map(|hover| hover.on_button)
-                    .hash(&mut hasher);
-            }
-            None => u8::MAX.hash(&mut hasher),
-        }
-    }
+    spec.area.hash(&mut hasher);
+    spec.slot.hash(&mut hasher);
+    // A cached click must still resolve to the same patch line.
+    std::mem::discriminant(&spec.kind).hash(&mut hasher);
+    stage_hover
+        .filter(|hover| hover.visible_ix == visible_ix && hover.slot == spec.slot)
+        .map(|hover| hover.on_button)
+        .hash(&mut hasher);
     hasher.finish()
 }
 
@@ -144,7 +135,6 @@ pub(super) fn paint_stage_gutter(
     row_bg: gpui::Rgba,
     ui_scale_percent: u32,
     row_hitbox: &Hitbox,
-    column_bounds: Option<Bounds<Pixels>>,
     view: &Entity<DiffRenderer>,
     window: &mut Window,
     cx: &mut App,
@@ -201,7 +191,6 @@ pub(super) fn paint_stage_gutter(
         spec,
         &prepaint.hitbox,
         row_hitbox,
-        column_bounds,
     );
 
     Some(StageGutterMouse {

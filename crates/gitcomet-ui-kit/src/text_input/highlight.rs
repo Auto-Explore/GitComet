@@ -19,8 +19,8 @@ pub(super) struct ActiveHighlight<'a> {
 }
 
 pub(super) type ActiveHighlightBuffer<'a> =
-    SmallVec<[ActiveHighlight<'a>; TEXT_INPUT_INLINE_ACTIVE_HIGHLIGHT_CAPACITY]>;
-pub(super) type LineTextRuns = SmallVec<[TextRun; TEXT_INPUT_INLINE_TEXT_RUN_CAPACITY]>;
+    SmallVec<ActiveHighlight<'a>, TEXT_INPUT_INLINE_ACTIVE_HIGHLIGHT_CAPACITY>;
+pub(super) type LineTextRuns = SmallVec<TextRun, TEXT_INPUT_INLINE_TEXT_RUN_CAPACITY>;
 
 pub(super) trait TextRunSink {
     fn push_text_run(&mut self, run: TextRun);
@@ -32,7 +32,7 @@ impl TextRunSink for Vec<TextRun> {
     }
 }
 
-impl<const N: usize> TextRunSink for SmallVec<[TextRun; N]> {
+impl<const N: usize> TextRunSink for SmallVec<TextRun, N> {
     fn push_text_run(&mut self, run: TextRun) {
         self.push(run);
     }

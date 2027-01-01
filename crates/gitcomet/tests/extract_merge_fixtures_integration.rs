@@ -1,20 +1,12 @@
 use gitcomet_core::process::background_command as no_window_command;
 #[path = "support/gitcomet_bin.rs"]
 mod gitcomet_test_bin;
-#[path = "support/test_git_env.rs"]
-mod test_git_env;
+use gitcomet_core::test_support::git_fixture::apply_isolated_git_config_env;
 use gitcomet_test_bin::gitcomet_bin;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
-
-fn apply_isolated_git_config_env(cmd: &mut Command) {
-    test_git_env::apply(cmd);
-    // Force deterministic git output for string assertions in tests.
-    cmd.env("LC_ALL", "C");
-    cmd.env("LANG", "C");
-}
+use std::process::Output;
 
 fn run_gitcomet<I, S>(args: I) -> Output
 where

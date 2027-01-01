@@ -13,9 +13,8 @@ use gitcomet_core::large_files::{
 use gitcomet_core::lfs;
 use gitcomet_core::services::{CancellationToken, Result};
 use gix::bstr::ByteSlice;
-use std::io::Read as _;
+use std::io::{Read as _, Seek as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
 
 /// Larger status snapshots are not classified: each row costs an attribute
 /// lookup and a small read, and such trees are rarely all large files.
@@ -42,17 +41,20 @@ fn may_be_pointer(head: &[u8]) -> bool {
 
 /// Read a file only if it could be a pointer; `None` for ordinary content.
 pub(super) fn read_pointer_candidate(path: &Path) -> Option<Vec<u8>> {
-    let mut file = std::fs::File::open(path).ok()?;
-    if file.metadata().ok()?.len() > MAX_POINTER_BYTES {
-        return None;
+    pointer_candidate(&mut std::fs::File::open(path).ok()?).ok()?
+}
+
+fn pointer_candidate(file: &mut std::fs::File) -> std::io::Result<Option<Vec<u8>>> {
+    if file.metadata()?.len() > MAX_POINTER_BYTES {
+        return Ok(None);
     }
     let mut bytes = Vec::new();
-    file.by_ref().take(160).read_to_end(&mut bytes).ok()?;
+    file.by_ref().take(160).read_to_end(&mut bytes)?;
     if !may_be_pointer(&bytes) {
-        return None;
+        return Ok(None);
     }
-    file.read_to_end(&mut bytes).ok()?;
-    Some(bytes)
+    file.read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
 }
 
 /// Git-form bytes: pointer text, or annex link text as git stores a symlink.
@@ -287,6 +289,16 @@ struct LocalStores {
 }
 
 impl LocalStores {
+    fn content_path(&self, pointer: &LargeFilePointer) -> Option<PathBuf> {
+        match pointer {
+            LargeFilePointer::Lfs(pointer) => {
+                let path = self.lfs.join(lfs::object_relative_path(&pointer.oid));
+                path.is_file().then_some(path)
+            }
+            LargeFilePointer::Annex(key) => self.annex_object(&key.raw),
+        }
+    }
+
     fn of(repo: &gix::Repository) -> Self {
         let objecthash1 = repo
             .config_snapshot()
@@ -413,15 +425,7 @@ impl CommittedPointerScan {
 
 /// Whether the content is here.
 fn in_local_store(classified: &Classified, stores: &LocalStores) -> Option<bool> {
-    match &classified.pointer {
-        LargeFilePointer::Lfs(pointer) => Some(
-            stores
-                .lfs
-                .join(lfs::object_relative_path(&pointer.oid))
-                .is_file(),
-        ),
-        LargeFilePointer::Annex(key) => Some(stores.annex_object(&key.raw).is_some()),
-    }
+    Some(stores.content_path(&classified.pointer).is_some())
 }
 
 struct LockableLookup<'repo> {
@@ -449,13 +453,6 @@ impl LockableLookup<'_> {
     }
 }
 
-/// Only descriptors are cached: attribute contents are read afresh each scan.
-/// A weak key cannot retain the parsed index, and cannot match another snapshot.
-pub(super) struct AttributeSources {
-    index: Weak<gix_fs::FileSnapshot<gix::index::File>>,
-    sources: Arc<[(PathBuf, gix::ObjectId)]>,
-}
-
 fn tracked_attribute_sources(
     index: &gix::index::State,
 ) -> impl Iterator<Item = (PathBuf, gix::ObjectId)> + '_ {
@@ -471,46 +468,6 @@ fn tracked_attribute_sources(
     })
 }
 
-fn cached_attribute_sources(
-    index: &gix::worktree::Index,
-    cache: &Mutex<Option<AttributeSources>>,
-    cancellation: &CancellationToken,
-) -> Result<Arc<[(PathBuf, gix::ObjectId)]>> {
-    cancellation.check_cancelled()?;
-    let index_key = Arc::downgrade(index);
-    {
-        let cache = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(cached) = cache
-            .as_ref()
-            .filter(|cached| cached.index.ptr_eq(&index_key))
-        {
-            return Ok(Arc::clone(&cached.sources));
-        }
-    }
-
-    // The index walk does not hold the cache lock. Only full support scans use
-    // this path; cold row classification must retain its lazy early exit.
-    let mut sources = Vec::new();
-    for source in tracked_attribute_sources(index) {
-        cancellation.check_cancelled()?;
-        sources.push(source);
-    }
-    let sources: Arc<[(PathBuf, gix::ObjectId)]> = sources.into();
-    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
-    cancellation.check_cancelled()?;
-    if let Some(cached) = cache
-        .as_ref()
-        .filter(|cached| cached.index.ptr_eq(&index_key))
-    {
-        return Ok(Arc::clone(&cached.sources));
-    }
-    *cache = Some(AttributeSources {
-        index: index_key,
-        sources: Arc::clone(&sources),
-    });
-    Ok(sources)
-}
-
 /// Visit `filter=lfs` patterns and independent `lockable` rules in tracked
 /// `.gitattributes`, an untracked root one, and `info/attributes`. Macros are
 /// not expanded here; per-file state uses the real attribute stack.
@@ -519,7 +476,7 @@ fn cached_attribute_sources(
 fn scan_lfs_attributes(
     repo: &gix::Repository,
     cancellation: &CancellationToken,
-    cache: Option<&Mutex<Option<AttributeSources>>>,
+    cache: Option<&super::text_attributes::AttributeIndex>,
     found: impl FnMut(Option<LfsTrackedPattern>, bool) -> bool,
 ) -> Result<bool> {
     if repo.workdir().is_none() {
@@ -540,22 +497,17 @@ fn scan_lfs_attributes(
     let index = repo
         .index_or_empty()
         .map_err(|e| backend_error("read index for LFS patterns", e))?;
-    if let Some(cache) = cache {
-        let sources = cached_attribute_sources(&index, cache, cancellation)?;
-        scan_lfs_attribute_sources(
-            repo,
-            cancellation,
-            sources.iter().map(|(path, id)| (path.clone(), Some(*id))),
-            found,
-        )
-    } else {
-        scan_lfs_attribute_sources(
-            repo,
-            cancellation,
-            tracked_attribute_sources(&index).map(|(path, id)| (path, Some(id))),
-            found,
-        )
-    }
+    cancellation.check_cancelled()?;
+    let projection = cache
+        .map(|cache| cache.entries(&index, Some(cancellation)))
+        .transpose()?;
+    let attributes = projection.as_deref().unwrap_or(&index);
+    scan_lfs_attribute_sources(
+        repo,
+        cancellation,
+        tracked_attribute_sources(attributes).map(|(path, id)| (path, Some(id))),
+        found,
+    )
 }
 
 fn scan_lfs_attribute_sources(
@@ -698,6 +650,41 @@ impl super::GixRepo {
         }
     }
 
+    pub(super) fn resolve_external_diff_payload(
+        &self,
+        repo: &gix::Repository,
+        snapshot: &mut std::fs::File,
+        logical_path: &Path,
+    ) -> Result<()> {
+        snapshot.rewind()?;
+        let Some(pointer) = pointer_candidate(snapshot)?.and_then(|bytes| {
+            lfs::parse_pointer_like_git_lfs(&bytes)
+                .map(LargeFilePointer::Lfs)
+                .or_else(|| classify_git_form(&bytes).map(|classified| classified.pointer))
+        }) else {
+            return Ok(());
+        };
+        let scan = self.committed_pointer_scan(repo);
+        if !scan.supports(&pointer) {
+            return Ok(());
+        }
+        let unavailable = || {
+            Error::new(ErrorKind::Backend(format!(
+                "The large-file content for {} is unavailable. Download it before comparing.",
+                logical_path.display()
+            )))
+        };
+        let path = scan.stores.content_path(&pointer).ok_or_else(unavailable)?;
+        let mut content = std::fs::File::open(path)?;
+        snapshot.rewind()?;
+        snapshot.set_len(0)?;
+        let bytes = std::io::copy(&mut content, snapshot)?;
+        if pointer.size().is_some_and(|size| size != bytes) {
+            return Err(unavailable());
+        }
+        Ok(())
+    }
+
     /// Describe one side of a text diff whose git form is a pointer, and point
     /// it at the real content when that is here and small enough to diff.
     /// `worktree` sides may find content in the working tree itself.
@@ -732,22 +719,16 @@ impl super::GixRepo {
             .flatten();
         let (content_path, identity) = match worktree_content {
             Some(path) => (Some(path), None),
-            None => match &classified.pointer {
-                LargeFilePointer::Lfs(pointer) => {
-                    let path = scan
-                        .stores
-                        .lfs
-                        .join(lfs::object_relative_path(&pointer.oid));
-                    (
-                        path.is_file().then_some(path),
-                        Some(format!("lfs:{}", pointer.oid)),
-                    )
-                }
-                LargeFilePointer::Annex(key) => (
-                    scan.stores.annex_object(&key.raw),
-                    Some(format!("annex:{}", key.raw)),
-                ),
-            },
+            None => {
+                let identity = match &classified.pointer {
+                    LargeFilePointer::Lfs(pointer) => format!("lfs:{}", pointer.oid),
+                    LargeFilePointer::Annex(key) => format!("annex:{}", key.raw),
+                };
+                (
+                    scan.stores.content_path(&classified.pointer),
+                    Some(identity),
+                )
+            }
         };
         let content = match &content_path {
             Some(path) => {
@@ -857,7 +838,7 @@ impl super::GixRepo {
         scan_lfs_attributes(
             &repo,
             cancellation,
-            Some(&self.attribute_sources),
+            Some(&self.attribute_index),
             |pattern, lockable| {
                 lfs.tracked_patterns.extend(pattern);
                 lfs.has_lockable_patterns |= lockable;

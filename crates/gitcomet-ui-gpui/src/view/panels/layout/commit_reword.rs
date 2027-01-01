@@ -119,8 +119,19 @@ fn uncommitted_changes_blocker(repo: &RepoState) -> Option<&'static str> {
 /// Whether `draft` would change the commit: not blank, and different from
 /// `original` beyond the surrounding whitespace git strips anyway.
 pub(in crate::view) fn commit_reword_submittable(original: &str, draft: &str) -> bool {
+    reword_message_disabled_reason(original, draft).is_none()
+}
+
+const REWORD_SUBMITTING: &str = "Wait for the commit message update to finish.";
+const REWORD_PAUSED: &str = "Resume or abort the paused Git operation first.";
+
+fn reword_message_disabled_reason(original: &str, draft: &str) -> Option<&'static str> {
     let draft = draft.trim();
-    !draft.is_empty() && draft != original.trim()
+    if draft.is_empty() {
+        Some("Enter a commit message.")
+    } else {
+        (draft == original.trim()).then_some("Change the commit message before updating.")
+    }
 }
 
 impl DetailsPaneView {
@@ -193,8 +204,8 @@ impl DetailsPaneView {
         };
         if request.status.is_pending() {
             draft.submitting = Some(submission);
-            self.commit_reword_input.update(cx, |input, cx| {
-                input.set_read_only(true, cx);
+            self.commit_reword_message_editor.update(cx, |editor, cx| {
+                editor.set_edit_disabled_reason(Some(REWORD_SUBMITTING), cx);
             });
             return;
         }
@@ -210,8 +221,8 @@ impl DetailsPaneView {
             }
             draft.retained_request = resumable.then_some(submission.request_id);
             draft.submitting = None;
-            self.commit_reword_input.update(cx, |input, cx| {
-                input.set_read_only(resumable, cx);
+            self.commit_reword_message_editor.update(cx, |editor, cx| {
+                editor.set_edit_disabled_reason(resumable.then_some(REWORD_PAUSED), cx);
             });
         }
     }
@@ -228,8 +239,8 @@ impl DetailsPaneView {
                 request_id,
             });
         }
-        self.commit_reword_input.update(cx, |input, cx| {
-            input.set_read_only(false, cx);
+        self.commit_reword_message_editor.update(cx, |editor, cx| {
+            editor.set_read_only(false, cx);
         });
     }
 
@@ -248,7 +259,7 @@ impl DetailsPaneView {
     ) {
         // Asked again while editing, keep the draft and just return to it.
         if self.commit_reword_is_editing(repo_id, commit_id) {
-            let focus = self.commit_reword_input.read(cx).focus_handle();
+            let focus = self.commit_reword_message_editor.read(cx).focus_handle(cx);
             window.focus(&focus, cx);
             return;
         }
@@ -265,19 +276,23 @@ impl DetailsPaneView {
         self.commit_reword = Some(CommitRewordDraft {
             repo_id,
             commit_id: commit_id.clone(),
-            original: message.clone(),
+            // As the summary/body editor shows it, so an untouched draft
+            // compares equal to it.
+            original: gitcomet_core::commit_message::join(&gitcomet_core::commit_message::split(
+                &message,
+            )),
             submittable: false,
             confirming: None,
             submitting: None,
             retained_request: None,
         });
-        self.commit_reword_input.update(cx, |input, cx| {
-            input.set_read_only(false, cx);
-            input.set_text(message, cx);
+        self.commit_reword_message_editor.update(cx, |editor, cx| {
+            editor.set_read_only(false, cx);
+            editor.set_text(message, cx);
         });
         self.commit_reword_scroll
             .set_offset(point(px(0.0), px(0.0)));
-        let focus = self.commit_reword_input.read(cx).focus_handle();
+        let focus = self.commit_reword_message_editor.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();
     }
@@ -316,7 +331,7 @@ impl DetailsPaneView {
         {
             return false;
         }
-        let message = self.commit_reword_input.read(cx).text().to_string();
+        let message = self.commit_reword_message_editor.read(cx).text(cx);
         if !commit_reword_submittable(&draft.original, &message) {
             return false;
         }
@@ -345,8 +360,8 @@ impl DetailsPaneView {
         }
         let request_id = gitcomet_state::model::RewordRequestId::new();
         draft.submitting = Some(CommitRewordSubmission { request_id });
-        self.commit_reword_input.update(cx, |input, cx| {
-            input.set_read_only(true, cx);
+        self.commit_reword_message_editor.update(cx, |editor, cx| {
+            editor.set_edit_disabled_reason(Some(REWORD_SUBMITTING), cx);
         });
         self.store.dispatch(Msg::RewordCommit {
             repo_id,
@@ -365,10 +380,9 @@ impl DetailsPaneView {
     ) -> bool {
         if self.commit_reword.is_none()
             || !self
-                .commit_reword_input
+                .commit_reword_message_editor
                 .read(cx)
-                .focus_handle()
-                .is_focused(window)
+                .contains_focus(window, cx)
         {
             return false;
         }
@@ -414,22 +428,27 @@ impl DetailsPaneView {
     ) -> AnyElement {
         let ui_scale = self.ui_scale();
         let draft = self.commit_reword.as_ref();
-        let text = self.commit_reword_input.read(cx).text();
+        let text = self.commit_reword_message_editor.read(cx).text(cx);
+        let text = text.as_str();
         let submitting = draft.is_some_and(|draft| draft.submitting.is_some());
         let paused = !submitting && draft.is_some_and(|draft| draft.retained_request.is_some());
-        let submittable =
-            draft.is_some_and(|draft| commit_reword_submittable(&draft.original, text));
+        let disabled_reason = submitting
+            .then_some(REWORD_SUBMITTING)
+            .or(paused.then_some(REWORD_PAUSED))
+            .or(blocker)
+            .or_else(|| {
+                draft.map_or(Some("Select a commit to edit."), |draft| {
+                    reword_message_disabled_reason(&draft.original, text)
+                })
+            });
         let confirming = published_on.is_some()
             && draft.is_some_and(|draft| draft.confirming.as_deref() == Some(text));
         let icon_color = theme.colors.accent.foreground;
-        let input = components::ScrollContainer::vertical(
-            ("commit_reword_scroll_surface", repo_id.0),
-            ("commit_reword_scrollbar", repo_id.0),
-            self.commit_reword_scroll.clone(),
-            ui_scale.px(COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX),
-        )
-        .container_id(("commit_reword_container", repo_id.0))
-        .render(theme, self.commit_reword_input.clone());
+        let input = div()
+            .id(("commit_reword_container", repo_id.0))
+            .w_full()
+            .min_w(px(0.0))
+            .child(self.commit_reword_message_editor.clone());
         let warning = published_on.map(|upstream| {
             div()
                 .debug_selector(|| "commit_reword_published_warning".to_string())
@@ -464,7 +483,6 @@ impl DetailsPaneView {
         .on_click(theme, cx, |this, _e, window, cx| {
             this.cancel_commit_reword(window, cx);
         })
-        .debug_selector(|| "commit_reword_cancel".to_string())
         .gitcomet_tooltip_keyed(
             theme,
             if paused {
@@ -501,16 +519,14 @@ impl DetailsPaneView {
                 svg_icon("icons/check.svg", icon_color, ui_scale.px(14.0)).into()
             })
             .style(style)
-            .disabled(submitting || paused || blocker.is_some() || !submittable)
+            .disabled_reason(disabled_reason)
+            .tooltip_keyed(
+                tooltip,
+                vec![crate::kit::components::secondary_shortcut("Enter").into()],
+            )
             .on_click(theme, cx, |this, _e, _w, cx| {
                 let _ = this.submit_commit_reword(cx);
-            })
-            .debug_selector(|| "commit_reword_update".to_string())
-            .gitcomet_tooltip_keyed(
-                theme,
-                blocker.unwrap_or(tooltip).into(),
-                vec![crate::kit::components::secondary_shortcut("Enter").into()],
-            );
+            });
 
         div()
             .debug_selector(|| "commit_reword_editor".to_string())
@@ -535,6 +551,8 @@ impl DetailsPaneView {
                 )
             })
             .children(warning)
+            // Its own row, so the buttons stay put as the readout grows.
+            .child(self.commit_reword_message_readout.clone())
             .child(
                 div()
                     .flex()

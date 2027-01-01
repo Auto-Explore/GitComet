@@ -27,9 +27,11 @@ fn mergetool(
         focused_mergetool_exit_code: Some(exit_code),
         ..GitCometViewConfig::default()
     };
-    cx.add_window_view(|window, cx| {
+    let (view, cx) = cx.add_window_view(|window, cx| {
         GitCometView::new_with_config(store, events, config, window, cx)
-    })
+    });
+    test_support::drain_store_worker(&view, cx);
+    (view, cx)
 }
 
 fn install_example_registry(cx: &mut gpui::TestAppContext) {
@@ -57,7 +59,7 @@ fn focused(
         },
         ..AppState::test_default()
     }));
-    cx.add_window_view(|window, cx| GitCometView::new_with_config(store, events, GitCometViewConfig {
+    let (view, cx) = cx.add_window_view(|window, cx| GitCometView::new_with_config(store, events, GitCometViewConfig {
         view_mode: GitCometViewMode::FocusedDiff,
         focused_diff: Some(crate::FocusedDiffConfig {
             label_left: "before".into(), label_right: "after".into(), display_path: Some("example.rs".into()),
@@ -65,7 +67,9 @@ fn focused(
         }),
         workspace: WorkspaceBootstrap::Empty,
         ..Default::default()
-    }, window, cx))
+    }, window, cx));
+    test_support::drain_store_worker(&view, cx);
+    (view, cx)
 }
 
 #[gpui::test]
@@ -437,6 +441,40 @@ fn a_reveal_before_wrapped_rows_arrive_lands_on_its_line(cx: &mut gpui::TestAppC
     cx.run_until_parked();
     let painted = painted_lines(&view, cx);
     assert!(painted.iter().any(|line| line == "line 200"), "{painted:?}");
+}
+
+/// A second draw (even a mouse move) can hide a frame wrapped to the old width.
+#[gpui::test]
+fn focused_diff_wraps_on_the_first_frame_after_resize(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = focused_over(cx, wrapped_pair());
+    wrap_and_reveal(&view, 200, cx);
+    cx.run_until_parked();
+    let renderer = cx.update(|_, app| {
+        hosted_pane(&view, app)
+            .read(app)
+            .renderer()
+            .unwrap()
+            .clone()
+    });
+    for width in [1170.0, 930.0] {
+        cx.simulate_resize(gpui::size(px(width), px(620.0)));
+        cx.update(|window, app| {
+            renderer.update(app, |pane, cx| {
+                assert!((px(width - 32.0)..=px(width)).contains(&pane.main_pane_content_width()));
+                let key = pane.diff_wrap_visible_cache_key.unwrap();
+                let (inline, split) = pane.diff_wrap_columns(window, cx);
+                assert_eq!(
+                    key.columns(),
+                    if key.diff_view == DiffViewMode::Inline {
+                        inline
+                    } else {
+                        split
+                    },
+                    "the first frame at {width}px must use the new pane width"
+                );
+            });
+        });
+    }
 }
 
 /// Switching engines keeps a word-wrapped pane on the line it showed.

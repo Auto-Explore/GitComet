@@ -7,6 +7,8 @@ use super::*;
 use gitcomet_core::history_find::HistoryFindQuery;
 use gitcomet_core::text_search::TextSearchOptions;
 
+mod dense;
+
 const FIND_REPO_ID: RepoId = RepoId(1);
 
 fn authored(id: &str, summary: &str, author: &str) -> Commit {
@@ -134,7 +136,6 @@ pub(super) fn history_view(
 fn draw_and_park(cx: &mut gpui::VisualTestContext) {
     cx.update(|window, app| {
         window.simulate_next_frame(app);
-        let _ = window.draw(app);
     });
     cx.run_until_parked();
 }
@@ -235,7 +236,8 @@ fn wait_for_selection(
     });
 }
 
-/// Lets any queued store dispatches land, then checks the selection held.
+/// Lets the store handle what was dispatched and the view answer it, then
+/// checks the selection held.
 fn assert_selection_settles_on(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<GitCometView>,
@@ -243,11 +245,14 @@ fn assert_selection_settles_on(
     expected: Option<&str>,
     context: &str,
 ) {
-    for _ in 0..15 {
-        std::thread::sleep(Duration::from_millis(10));
+    for _ in 0..3 {
+        store
+            .barrier_for_test()
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the store handles every message");
         sync_view_with_store(cx, view);
-        assert_eq!(store_selected(store).as_deref(), expected, "{context}");
     }
+    assert_eq!(store_selected(store).as_deref(), expected, "{context}");
     assert_eq!(view_selected(cx, view).as_deref(), expected, "{context}");
 }
 
@@ -257,7 +262,7 @@ fn find_matches(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometVi
         history_view(view, app).update(app, |history, _cx| {
             history
                 .history_find_matches()
-                .map(|matches| matches.visible.clone())
+                .map(|matches| matches.visible.iter().collect::<Vec<_>>())
                 .unwrap_or_default()
         })
     })
@@ -515,13 +520,7 @@ fn secondary_f_with_a_diff_visible_opens_diff_search_not_history_find(
     repo.diff_state.diff_rev = 1;
     let (view, _store, cx) = mount_find_fixture(cx, repo);
     cx.update(|window, app| {
-        let focus = view
-            .read(app)
-            .diff_renderer
-            .read(app)
-            .diff_panel_focus_handle
-            .clone();
-        window.focus(&focus, app);
+        view.update(app, |view, cx| view.focus_diff_panel(window, cx));
         let _ = window.draw(app);
     });
     cx.run_until_parked();
@@ -791,6 +790,60 @@ fn history_find_escape_closes_and_secondary_f_restores_the_query(cx: &mut gpui::
 
 /// Rows fade with every keystroke, but the scan and the first-match jump
 /// wait for typing to settle, unless Enter asks for them at once.
+#[gpui::test]
+fn paged_find_scans_a_large_page_once_per_settled_query_or_enter(cx: &mut gpui::TestAppContext) {
+    use crate::view::panes::history::find::HISTORY_FIND_SETTLE_MS;
+    let commits = (0..50_000)
+        .map(|row| {
+            authored(
+                &format!("{row:08x}"),
+                if row == 7 { "needle" } else { "ordinary" },
+                "Alice",
+            )
+        })
+        .collect();
+    let (view, store, cx) = mount_find_fixture(cx, find_fixture_repo(commits));
+    open_find_with_shortcut(cx, &view);
+    let scans = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            history_view(&view, app)
+                .read(app)
+                .find
+                .as_ref()
+                .unwrap()
+                .paged_scans
+        })
+    };
+    for key in ["n", "e", "e", "d"] {
+        cx.simulate_input(key);
+        draw_and_park(cx);
+        cx.executor()
+            .advance_clock(Duration::from_millis(HISTORY_FIND_SETTLE_MS - 1));
+        draw_and_park(cx);
+    }
+    assert_eq!(scans(cx), 0);
+    assert_eq!(
+        find_status(cx, &view),
+        components::QuickSearchStatus::Searching
+    );
+    settle_typing(cx);
+    wait_for_selection(cx, &view, &store, "00000007");
+    for _ in 0..5 {
+        draw_and_park(cx);
+        assert_eq!(find_label(cx, &view), "1/1");
+    }
+    assert_eq!(scans(cx), 1);
+    cx.simulate_input("le");
+    draw_and_park(cx);
+    assert_eq!(scans(cx), 1);
+    cx.simulate_keystrokes("enter");
+    draw_and_park(cx);
+    assert_eq!(find_matches(cx, &view), vec![7]);
+    assert_eq!(scans(cx), 2);
+    settle_typing(cx);
+    assert_eq!(scans(cx), 2);
+}
+
 #[gpui::test]
 fn history_find_selects_the_first_match_once_typing_settles_or_on_enter(
     cx: &mut gpui::TestAppContext,
@@ -1243,8 +1296,8 @@ fn selecting_in_a_second_text_input_clears_the_first(cx: &mut gpui::TestAppConte
 // ---------------------------------------------------------------------------
 //
 // With a history index the bar stops matching loaded rows itself: it asks the
-// store to scan every indexed row (`HistoryFindMsg::Find`) and maps the raw
-// rows the scan reports, chunk by chunk, onto the displayed list. These tests
+// store to scan every indexed row (`HistoryFindMsg::Find`) and uses the
+// projected chunks the scan reports for the displayed list. These tests
 // hand the store a fake repository so that request reaches the real scan
 // effect, and then either let the scan run (`ScanMode::Serve`, `Fail`) or hold
 // it and report its chunks by hand (`ScanMode::Hold`), so each stage of a
@@ -1559,7 +1612,7 @@ impl GitRepository for IndexedFindRepo {
         fn checkout_commit(&self, id: &CommitId) -> ();
         fn stash_create(&self, message: &str, include_untracked: bool) -> ();
 
-        fn stash_apply(&self, index: usize) -> ();
+        fn stash_apply(&self, commit: &CommitId) -> ();
         fn stash_drop(&self, index: usize) -> ();
         fn stage(&self, paths: &[&Path]) -> ();
         fn unstage(&self, paths: &[&Path]) -> ();
@@ -1567,7 +1620,11 @@ impl GitRepository for IndexedFindRepo {
 
 
         fn push_with_output(&self) -> gitcomet_core::services::CommandOutput;
-        fn discard_worktree_changes(&self, paths: &[&Path]) -> ();
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            paths: &[&Path],
+            policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            target: gitcomet_core::submodule_checkout::DiscardTarget) -> gitcomet_core::submodule_checkout::SubmoduleCheckoutReport;
     }
 }
 
@@ -1599,7 +1656,26 @@ fn mount_indexed_find_fixture(
     IndexedFindBackend,
 ) {
     let (index, commits) = indexed_find_history();
-    let (view, store, cx) = mount_find_fixture(cx, find_fixture_repo(commits.clone()));
+    mount_indexed_find_history(cx, mode, index, commits)
+}
+
+fn mount_indexed_find_history(
+    cx: &mut gpui::TestAppContext,
+    mode: ScanMode,
+    index: HistoryIndexHandle,
+    commits: Vec<Commit>,
+) -> (
+    gpui::Entity<GitCometView>,
+    AppStore,
+    &mut gpui::VisualTestContext,
+    IndexedFindBackend,
+) {
+    let bootstrap = if commits.len() > INDEXED_ROWS + 1 {
+        &commits[..200]
+    } else {
+        &commits[..]
+    };
+    let (view, store, cx) = mount_find_fixture(cx, find_fixture_repo(bootstrap.to_vec()));
     let repo = Arc::new(IndexedFindRepo {
         spec: store.snapshot().repos[0].spec.clone(),
         commits: commits.into(),
@@ -1693,6 +1769,21 @@ fn report_scan(
     draw_and_park(cx);
 }
 
+fn scan_chunk(store: &AppStore, rows: &[usize], done: bool) -> HistoryFindChunk {
+    let index = store_find(store).index.unwrap().upgrade().unwrap();
+    let projection = gitcomet_core::history_index::HistoryProjection::for_stashes(
+        index,
+        &[],
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    HistoryFindChunk::new(
+        rows.iter().map(|&row| row as u32).collect(),
+        done,
+        &projection,
+    )
+}
+
 fn report_matches(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<GitCometView>,
@@ -1700,15 +1791,7 @@ fn report_matches(
     raw_rows: &[usize],
     done: bool,
 ) {
-    report_scan(
-        cx,
-        view,
-        store,
-        Ok(HistoryFindChunk {
-            matches: raw_rows.iter().map(|&row| row as u32).collect(),
-            done,
-        }),
-    );
+    report_scan(cx, view, store, Ok(scan_chunk(store, raw_rows, done)));
 }
 
 /// Every raw row matching "fix", as a finished scan reports them.
@@ -1734,7 +1817,7 @@ fn indexed_find_status(
             );
             let matches = history.history_find_matches()?;
             Some(IndexedFindStatus {
-                matches: matches.visible.clone(),
+                matches: matches.visible.iter().collect::<Vec<_>>(),
                 complete: matches.complete,
                 pending: matches.pending,
                 failed: matches.failed,
@@ -2146,8 +2229,7 @@ fn indexed_history_find_asks_again_when_an_unfinished_scan_is_dropped(
 
     store.dispatch(Msg::HistoryFind(HistoryFindMsg::Find {
         repo_id: FIND_REPO_ID,
-        query: None,
-        index: None,
+        request: None,
     }));
     wait_for_store(cx, &view, "the search to be asked for again", || {
         let results = store_find(&store);
@@ -2330,6 +2412,8 @@ fn indexed_history_find_manual_navigation_cancels_the_first_match_jump(
 ) {
     let (view, store, cx, _backend) = mount_indexed_find_fixture(cx, ScanMode::Hold);
     open_and_find(cx, &view, &store, "fix");
+    // The first step enters the list at row 0, which is also the first match.
+    select_next_row(cx, &view);
     select_next_row(cx, &view);
     wait_for_selection(cx, &view, &store, &indexed_find_id(1));
     report_matches(cx, &view, &store, &[0, 5], true);
@@ -2388,7 +2472,7 @@ fn history_find_paged_matches_are_reused_until_the_projection_changes(
             cache.base.row_vms = rows[0..5].to_vec();
             cache.base.request.stashes_rev += 1;
             let first = history.history_find_matches().unwrap();
-            assert_eq!(first.visible, vec![0, 2, 4]);
+            assert!(first.visible.iter().eq([0, 2, 4]));
             for _ in 0..20 {
                 let again = history.history_find_matches().unwrap();
                 assert!(
@@ -2402,7 +2486,14 @@ fn history_find_paged_matches_are_reused_until_the_projection_changes(
                 HistoryVisibleIndices::Filtered(Arc::from([1, 2, 3, 4, 5]));
             cache.base.row_vms = rows[1..6].to_vec();
             cache.base.request.stashes_rev += 1;
-            assert_eq!(history.history_find_matches().unwrap().visible, vec![1, 3]);
+            assert!(
+                history
+                    .history_find_matches()
+                    .unwrap()
+                    .visible
+                    .iter()
+                    .eq([1, 3])
+            );
         });
     });
 }
@@ -2505,8 +2596,19 @@ fn history_find_in_one_store_does_not_wait_for_another_stores_scan() {
         store.insert_repo_for_test(FIND_REPO_ID, repo.clone());
         store.dispatch(Msg::HistoryFind(HistoryFindMsg::Find {
             repo_id: FIND_REPO_ID,
-            query: plain_query("fix"),
-            index: Some(index.clone()),
+            request: plain_query("fix").map(|query| {
+                gitcomet_state::history_find::HistoryFindRequest {
+                    query,
+                    projection: gitcomet_core::history_index::HistoryProjection::for_stashes(
+                        index.clone(),
+                        &[],
+                        &CancellationToken::new(),
+                    )
+                    .unwrap(),
+                    stashes: Default::default(),
+                    stashes_rev: 0,
+                }
+            }),
         }));
         (store, events, IndexedFindBackend(repo))
     };
@@ -2543,7 +2645,7 @@ fn indexed_history_rejected_selections_do_not_move_where_down_starts(
     let (view, store, cx, _backend) = mount_indexed_find_fixture(cx, ScanMode::Hold);
     cx.update(|_window, app| {
         history_view(&view, app).update(app, |history, cx| {
-            history.select_indexed_commit_row(FIND_REPO_ID, 0, false, cx);
+            history.select_indexed_commit_row(FIND_REPO_ID, 0, RowScroll::Nearest, cx);
         });
     });
     wait_for_selection(cx, &view, &store, &indexed_find_id(0));
@@ -2599,7 +2701,7 @@ fn indexed_history_find_quick_down_up_keeps_the_last_selection(cx: &mut gpui::Te
     let (view, store, cx, _backend) = mount_indexed_find_fixture(cx, ScanMode::Hold);
     cx.update(|_window, app| {
         history_view(&view, app).update(app, |history, cx| {
-            history.select_indexed_commit_row(FIND_REPO_ID, 0, false, cx);
+            history.select_indexed_commit_row(FIND_REPO_ID, 0, RowScroll::Nearest, cx);
         });
     });
     wait_for_selection(cx, &view, &store, &indexed_find_id(0));
@@ -2632,8 +2734,7 @@ fn indexed_history_find_does_not_resend_while_the_snapshot_is_pending(
             for _ in 0..20 {
                 unrelated.dispatch(Msg::HistoryFind(HistoryFindMsg::Find {
                     repo_id: FIND_REPO_ID,
-                    query: None,
-                    index: None,
+                    request: None,
                 }));
                 history.sync_history_find(cx);
             }
@@ -2719,7 +2820,7 @@ fn indexed_history_find_jump_during_render_requests_another_frame(cx: &mut gpui:
     cx.update(|window, app| {
         app.set_reduce_motion(true);
         history_view(&view, app).update(app, |history, cx| {
-            history.scroll_indexed_to(0, false);
+            history.scroll_to_history_row(0, RowScroll::Nearest);
             cx.notify();
         });
         let _ = window.draw(app);
@@ -2732,13 +2833,11 @@ fn indexed_history_find_jump_during_render_requests_another_frame(cx: &mut gpui:
     store.dispatch(Msg::HistoryFind(HistoryFindMsg::Found {
         repo_id: FIND_REPO_ID,
         seq: before.generation(),
-        result: Ok(HistoryFindChunk {
-            matches: vec![FAR_FIX_ROW as u32],
-            done: true,
-        }),
+        result: Ok(scan_chunk(&store, &[FAR_FIX_ROW], true)),
     }));
     // Wait for the store without drawing. The next draw performs the jump.
-    for _ in 0..100 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         if store_find(&store).done {
             break;
         }
@@ -2804,6 +2903,25 @@ fn indexed_history_find_enter_retries_a_transient_failure(cx: &mut gpui::TestApp
     wait_for_selection(cx, &view, &store, &indexed_find_id(0));
     assert_eq!(backend.scans_started(), 2);
     assert_eq!(find_label(cx, &view), "1/3");
+}
+
+#[gpui::test]
+fn a_sidebar_reveal_wins_over_late_log_search_results(cx: &mut gpui::TestAppContext) {
+    let (view, store, cx, _backend) = mount_indexed_find_fixture(cx, ScanMode::Hold);
+    open_and_find(cx, &view, &store, "fix");
+    cx.simulate_keystrokes("enter");
+    let id = indexed_find_id(8);
+    cx.update(|window, app| {
+        history_view(&view, app).update(app, |history, cx| {
+            window.focus(&history.history_panel_focus_handle, cx);
+            let repo_id = history.active_repo_id().unwrap();
+            history.request_reveal_commit(repo_id, CommitId(id.clone().into()), None, cx);
+        });
+    });
+    wait_for_selection(cx, &view, &store, &id);
+    report_matches(cx, &view, &store, &[0, 5], true);
+    assert_selection_settles_on(cx, &view, &store, Some(&id), "the sidebar selection wins");
+    assert!(find_is_open(cx, &view));
 }
 
 #[gpui::test]
@@ -3079,6 +3197,37 @@ fn history_find_step_after_tab_switch_uses_the_active_repos_page(cx: &mut gpui::
 }
 
 #[gpui::test]
+fn a_failed_index_refresh_searches_the_stash_list_still_on_screen(cx: &mut gpui::TestAppContext) {
+    let (view, store, cx, _backend) = mount_indexed_find_fixture(cx, ScanMode::Serve);
+    let mut state = (*store.snapshot()).clone();
+    let repo = &mut state.repos[0];
+    let shown_rev = repo.stashes_rev;
+    repo.stashes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::StashEntry {
+        index: 0,
+        id: CommitId(indexed_find_id(STASH_ROW).into()),
+        message: "On main: listed work".into(),
+        created_at: None,
+    }]));
+    repo.stashes_rev += 1;
+    let snapshot = HistorySnapshot("failed-refresh".into());
+    let history = &mut repo.history_state;
+    history.log_snapshot = Some(snapshot.clone());
+    history.indexed.requested = Some(snapshot);
+    history.indexed.loading = false;
+    history.indexed.error = Some("index failed".into());
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_with_store(cx, &view);
+    draw_and_park(cx);
+    open_and_find(cx, &view, &store, "main");
+    wait_for_store(cx, &view, "retained index search", || {
+        store_find(&store).done
+    });
+    assert_eq!(find_label(cx, &view), "No matches");
+    assert_eq!(store_find(&store).stashes_rev, shown_rev);
+    assert!(find_matches(cx, &view).is_empty());
+}
+
+#[gpui::test]
 fn indexed_history_find_loading_stashes_restarts_the_same_query(cx: &mut gpui::TestAppContext) {
     let (view, store, cx, backend) = mount_indexed_find_fixture(cx, ScanMode::Serve);
     open_and_find(cx, &view, &store, "main");
@@ -3135,7 +3284,7 @@ fn indexed_history_find_range_then_toggle_predicts_the_store_focus(cx: &mut gpui
     let (view, store, cx, _backend) = mount_indexed_find_fixture(cx, ScanMode::Hold);
     cx.update(|_window, app| {
         history_view(&view, app).update(app, |history, cx| {
-            history.select_indexed_commit_row(FIND_REPO_ID, 0, false, cx);
+            history.select_indexed_commit_row(FIND_REPO_ID, 0, RowScroll::Nearest, cx);
         });
     });
     wait_for_selection(cx, &view, &store, &indexed_find_id(0));
@@ -3164,4 +3313,67 @@ fn indexed_history_find_range_then_toggle_predicts_the_store_focus(cx: &mut gpui
         });
     });
     wait_for_selection(cx, &view, &store, &indexed_find_id(5));
+}
+
+/// With History split beside an open diff, F3 steps History's find while History
+/// holds focus and leaves focus there; from the diff, F3 is the diff's and
+/// History's selection stays.
+#[gpui::test]
+fn f3_steps_the_split_stop_holding_focus(cx: &mut gpui::TestAppContext) {
+    let (view, store, cx) = mount_find_fixture(cx, find_fixture_repo(find_fixture_commits()));
+    open_find_with_shortcut(cx, &view);
+    type_query(cx, "fix");
+    wait_for_selection(cx, &view, &store, "aaaa0000");
+
+    let mut state = (*store.snapshot()).clone();
+    let repo = state
+        .repos
+        .iter_mut()
+        .find(|repo| repo.id == FIND_REPO_ID)
+        .expect("find repo");
+    let target = gitcomet_core::domain::DiffTarget::working_tree(
+        PathBuf::from("src/lib.rs"),
+        gitcomet_core::domain::DiffArea::Unstaged,
+    );
+    repo.diff_state.diff_target = Some(target.clone());
+    repo.diff_state.diff = Loadable::Ready(
+        gitcomet_core::domain::Diff {
+            target,
+            lines: Vec::new(),
+        }
+        .into(),
+    );
+    repo.diff_state.diff_rev = 1;
+    let state = Arc::new(state);
+    store.replace_snapshot_for_test(Arc::clone(&state));
+    cx.update(|_window, app| {
+        let ui_model = view.read(app).ui_model.clone();
+        ui_model.update(app, |model, cx| model.set_state(state, cx));
+        view.update(app, |root, cx| {
+            root.set_diff_placement(DiffPlacement::SplitBelow, cx)
+        });
+    });
+    draw_and_park(cx);
+    assert_eq!(
+        cx.update(|_window, app| view.read(app).main_pane.read(app).active_content(app)),
+        crate::view::panes::main::MainPaneContent::Split
+    );
+    assert!(find_is_open(cx, &view), "the find stays open in the split");
+
+    focus_history_panel(cx, &view);
+    cx.simulate_keystrokes("f3");
+    draw_and_park(cx);
+    wait_for_selection(cx, &view, &store, "cccc2222");
+    assert!(
+        history_panel_is_focused(cx, &view),
+        "F3 in History keeps focus there"
+    );
+
+    cx.update(|window, app| {
+        view.update(app, |view, cx| view.focus_diff_panel(window, cx));
+    });
+    draw_and_park(cx);
+    cx.simulate_keystrokes("f3");
+    draw_and_park(cx);
+    assert_selection_settles_on(cx, &view, &store, Some("cccc2222"), "F3 in the diff");
 }

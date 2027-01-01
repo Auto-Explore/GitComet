@@ -56,9 +56,7 @@ fn mount(
     &mut gpui::VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             push_test_state(this, app_state_with_repo(repo, repo_id), cx);
@@ -226,6 +224,7 @@ fn grouped_status_sections_keep_their_drawn_order_and_reveal_hidden_files(
             path: (*path).into(),
             kind: *kind,
             conflict: None,
+            submodule: None,
         })
         .collect(),
     ));
@@ -375,6 +374,7 @@ fn the_search_icon_filters_its_own_list_and_closes_again(cx: &mut gpui::TestAppC
                 path: (*path).into(),
                 kind: FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             })
             .collect(),
     );
@@ -409,10 +409,21 @@ fn the_search_icon_filters_its_own_list_and_closes_again(cx: &mut gpui::TestAppC
     };
     assert!(cx.debug_bounds("review_file_search").is_none());
 
+    // Each section's filter opens below the header that holds its icon.
+    click(cx, "status_unstaged_search_button");
+    assert!(is_open(cx, unstaged));
+    let header = cx.debug_bounds("unstaged_header").unwrap();
+    let bar = cx.debug_bounds("review_file_search").unwrap();
+    assert!(bar.top() >= header.bottom(), "{bar:?} below {header:?}");
+    click(cx, "status_unstaged_search_button");
+    assert!(!is_open(cx, unstaged));
+
     click(cx, "status_staged_search_button");
     assert!(is_open(cx, staged));
     assert!(!is_open(cx, unstaged));
-    assert!(cx.debug_bounds("review_file_search").is_some());
+    let header = cx.debug_bounds("staged_header").unwrap();
+    let bar = cx.debug_bounds("review_file_search").unwrap();
+    assert!(bar.top() >= header.bottom(), "{bar:?} below {header:?}");
     assert_eq!(input_state(cx), (true, String::new()));
 
     let query = |cx: &mut gpui::VisualTestContext| {

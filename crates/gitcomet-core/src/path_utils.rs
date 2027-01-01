@@ -182,6 +182,23 @@ pub fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
     path
 }
 
+pub fn canonical_worktree_root(root: &Path) -> io::Result<PathBuf> {
+    let metadata = root.symlink_metadata()?;
+    if metadata.is_symlink() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "worktree root is a symlink",
+        ));
+    }
+    if !metadata.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "worktree root is not a directory",
+        ));
+    }
+    root.canonicalize().map(strip_windows_verbatim_prefix)
+}
+
 /// Resolve `relative` under `workdir` for a write, refusing when any component
 /// on the way is a symlink.
 ///

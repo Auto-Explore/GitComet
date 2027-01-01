@@ -283,21 +283,29 @@ pub(super) fn compute_resolved_outline_computation_from_projection(
         }
     }
 
-    let mut meta = Vec::with_capacity(output_line_count);
-    for line_ix in 0..output_line_count {
-        let line = projection
-            .line_text(marker_segments, line_ix)
-            .unwrap_or(std::borrow::Cow::Borrowed(""));
-        let (source, input_line) = source_lookup
-            .get(line.as_ref())
+    let source_of = |line: &str| {
+        source_lookup
+            .get(line)
             .copied()
-            .unwrap_or((conflict_resolver::ResolvedLineSource::Manual, None));
-        meta.push(conflict_resolver::ResolvedLineMeta {
+            .unwrap_or((conflict_resolver::ResolvedLineSource::Manual, None))
+    };
+    let (unread_source, unread_input_line) = source_of("");
+    let mut meta: Vec<_> = (0..output_line_count)
+        .map(|line_ix| conflict_resolver::ResolvedLineMeta {
             output_line: u32::try_from(line_ix).unwrap_or(u32::MAX),
-            source,
-            input_line,
-        });
-    }
+            source: unread_source,
+            input_line: unread_input_line,
+        })
+        .collect();
+    // The output is read in one walk: a lookup per line rescans a large
+    // fragment from its nearest checkpoint each time.
+    projection.for_each_line_text_in_range(
+        marker_segments,
+        0..output_line_count,
+        |line_ix, line| {
+            (meta[line_ix].source, meta[line_ix].input_line) = source_of(line);
+        },
+    );
     apply_conflict_choice_provenance_hints_for_ranges(
         &mut meta,
         marker_segments,
@@ -307,23 +315,25 @@ pub(super) fn compute_resolved_outline_computation_from_projection(
 
     let mut sources_index = FxHashSet::default();
     sources_index.reserve(meta.len());
-    for (line_ix, line_meta) in meta.iter().enumerate() {
-        if line_meta.source == conflict_resolver::ResolvedLineSource::Manual {
-            continue;
-        }
-        let Some(line_no) = line_meta.input_line else {
-            continue;
-        };
-        let Some(line) = projection.line_text(marker_segments, line_ix) else {
-            continue;
-        };
-        sources_index.insert(conflict_resolver::SourceLineKey::new(
-            view_mode,
-            line_meta.source,
-            line_no,
-            line.as_ref(),
-        ));
-    }
+    projection.for_each_line_text_in_range(
+        marker_segments,
+        0..output_line_count,
+        |line_ix, line| {
+            let line_meta = &meta[line_ix];
+            if line_meta.source == conflict_resolver::ResolvedLineSource::Manual {
+                return;
+            }
+            let Some(line_no) = line_meta.input_line else {
+                return;
+            };
+            sources_index.insert(conflict_resolver::SourceLineKey::new(
+                view_mode,
+                line_meta.source,
+                line_no,
+                line,
+            ));
+        },
+    );
 
     ResolvedOutlineComputation {
         output_line_count,
@@ -479,7 +489,7 @@ impl DiffRenderer {
             output_text,
             output_line_count,
             marker_segments: self.conflict_resolver.marker_segments.clone(),
-            block_map: self.conflict_resolved_output_block_map.clone(),
+            block_map: self.conflict_edits.blocks.clone(),
             sources,
         }
     }
@@ -494,7 +504,7 @@ impl DiffRenderer {
         }
 
         self.conflict_resolved_outline_stash = Some(StashedResolvedOutlineState {
-            text: self.conflict_resolved_preview_text.clone(),
+            text: self.conflict_edits.preview.text.clone(),
             marker_segments: self.conflict_resolver.marker_segments.clone(),
             view_mode: self.conflict_resolver.view_mode,
             outline: self.conflict_resolver.resolved_outline.clone(),
@@ -524,7 +534,7 @@ impl DiffRenderer {
         }
 
         Some(ResolvedOutlineIncrementalBase {
-            text: &self.conflict_resolved_preview_text,
+            text: &self.conflict_edits.preview.text,
             marker_segments: &self.conflict_resolver.marker_segments,
             view_mode: self.conflict_resolver.view_mode,
         })
@@ -540,8 +550,6 @@ impl DiffRenderer {
         if clear_outline {
             self.stash_current_conflict_resolved_outline_state();
         }
-        self.conflict_resolved_preview_source_revision =
-            Some(ResolvedOutputSourceRevision::from_snapshot(output_snapshot));
         self.conflict_resolved_preview_syntax_language =
             path.and_then(rows::diff_syntax_language_for_path);
         self.conflict_resolved_preview_line_count = output_snapshot.line_count().max(1);
@@ -554,7 +562,9 @@ impl DiffRenderer {
         // differs from what the tree already describes, so on the common path
         // it is a version bump and nothing more.
         self.refresh_conflict_resolved_output_syntax(output_snapshot, None, cx);
-        self.conflict_resolved_preview_text = output_snapshot.clone();
+        self.conflict_edits
+            .preview
+            .apply_snapshot(path, output_snapshot.clone());
 
         if clear_outline {
             self.conflict_resolver.resolved_outline = ResolvedOutlineData::default();
@@ -595,7 +605,7 @@ impl DiffRenderer {
             output_text,
             output_line_count,
             &self.conflict_resolver.marker_segments,
-            &self.conflict_resolved_output_block_map,
+            &self.conflict_edits.blocks,
             self.resolved_outline_source_view(),
         );
         self.sync_conflict_resolved_preview_snapshot(&output_snapshot, path, false, cx);
@@ -661,7 +671,7 @@ impl DiffRenderer {
         let new_block_ranges = match resolved_output_conflict_block_line_ranges(
             &self.conflict_resolver.marker_segments,
             output_text,
-            &self.conflict_resolved_output_block_map,
+            &self.conflict_edits.blocks,
         ) {
             Some(ranges) if ranges.len() == old_block_ranges.len() => ranges,
             _ => remap_resolved_output_conflict_block_ranges_for_delta(
@@ -882,9 +892,6 @@ impl DiffRenderer {
 
         self.conflict_resolved_preview_syntax_language =
             path.and_then(rows::diff_syntax_language_for_path);
-        self.conflict_resolved_preview_source_revision = Some(
-            ResolvedOutputSourceRevision::from_snapshot(&output_snapshot),
-        );
         self.conflict_resolved_preview_line_count = new_line_count;
         self.conflict_resolved_output_measure_row = resolved_output_measure_row(&output_snapshot);
         // The text already reached the live tree on the keystroke. This call is
@@ -900,7 +907,9 @@ impl DiffRenderer {
             sources_index: next_sources_index,
         };
         self.conflict_resolver.resolved_output_visible_dirty = true;
-        self.conflict_resolved_preview_text = output_snapshot;
+        self.conflict_edits
+            .preview
+            .apply_snapshot(path, output_snapshot);
         true
     }
 
@@ -951,11 +960,7 @@ impl DiffRenderer {
             cx.notify();
             return;
         }
-        self.conflict_resolver.resolver_pending_recompute_seq = self
-            .conflict_resolver
-            .resolver_pending_recompute_seq
-            .wrapping_add(1);
-        let seq = self.conflict_resolver.resolver_pending_recompute_seq;
+        let seq = self.invalidate_pending_outline();
 
         #[cfg(test)]
         {
@@ -981,9 +986,9 @@ impl DiffRenderer {
             self.sync_conflict_resolved_preview_snapshot(&output_snapshot, path.as_ref(), true, cx);
 
             if background_delay.is_zero()
-                && self.conflict_resolver.resolver_pending_recompute_seq == seq
-                && self.conflict_resolved_preview_source_revision == Some(source_revision)
-                && self.conflict_resolved_preview_path.as_ref() == path.as_ref()
+                && self
+                    .conflict_output_preview()
+                    .accepts(seq, path.as_ref(), source_revision)
             {
                 // Built here rather than above so this arm matches production,
                 // where the request is assembled inside the debounced task. It
@@ -1012,12 +1017,11 @@ impl DiffRenderer {
                     ))
                     .await;
                     let request = view.update(cx, |this, cx| {
-                        if this.conflict_resolver.resolver_pending_recompute_seq != seq {
-                            return None;
-                        }
-                        if this.conflict_resolved_preview_source_revision != Some(source_revision)
-                            || this.conflict_resolved_preview_path.as_ref() != path.as_ref()
-                        {
+                        if !this.conflict_output_preview().accepts(
+                            seq,
+                            path.as_ref(),
+                            source_revision,
+                        ) {
                             return None;
                         }
                         let did_incremental = delta.clone().is_some_and(|delta| {
@@ -1069,12 +1073,11 @@ impl DiffRenderer {
                     let computed = smol::unblock(compute_outline).await;
 
                     let _ = view.update(cx, |this, cx| {
-                        if this.conflict_resolver.resolver_pending_recompute_seq != seq {
-                            return;
-                        }
-                        if this.conflict_resolved_preview_source_revision != Some(source_revision)
-                            || this.conflict_resolved_preview_path.as_ref() != path.as_ref()
-                        {
+                        if !this.conflict_output_preview().accepts(
+                            seq,
+                            path.as_ref(),
+                            source_revision,
+                        ) {
                             return;
                         }
 

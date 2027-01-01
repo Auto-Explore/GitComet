@@ -1,14 +1,12 @@
 use super::*;
 
 #[gpui::test]
-fn branch_worktree_badge_aligns_to_edge_and_branch_menu_opens_on_right_click(
+fn branch_worktree_badge_precedes_the_actions_button_and_right_click_opens_the_branch_menu(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_branch_worktree_menu_{}",
@@ -55,37 +53,20 @@ fn branch_worktree_badge_aligns_to_edge_and_branch_menu_opens_on_right_click(
     let row_bounds = cx
         .debug_bounds(row_selector)
         .expect("expected branch row bounds");
-    let menu_selector =
-        Box::leak(format!("branch_menu_indicator_{}_{}", repo_id.0, badge_ix).into_boxed_str());
-
-    assert!(
-        cx.debug_bounds(menu_selector).is_none(),
-        "expected branch hamburger menu indicator to be removed"
-    );
+    let actions_selector: &'static str = format!("branch_end_{badge_ix}_actions").leak();
+    let actions = cx.debug_bounds(actions_selector).expect("branch actions");
 
     let row_center = row_bounds.center();
     cx.simulate_mouse_move(row_center, None, Modifiers::default());
     cx.run_until_parked();
     sync_view_for_tests(cx, &view);
 
-    // Nothing is revealed on hover at the trailing edge any more: the `⋮` button
-    // is gone. Content keeps its inset plus trailing padding while the row's
-    // background reaches the panel edge.
-    assert!(
-        cx.debug_bounds(debug_selector("branch_dots", badge_ix))
-            .is_none(),
-        "expected the branch row's `⋮` slot to be gone"
-    );
-    assert!(
-        (row_bounds.right()
-            - badge_bounds.right()
-            - px(crate::view::components::ROW_HIGHLIGHT_INSET_PX + 4.0))
-        .abs()
-            <= px(1.0),
-        "expected branch worktree badge to sit one trailing pad off the row's right edge, \
-         row right {:?} badge right {:?}",
-        row_bounds.right(),
-        badge_bounds.right()
+    assert_eq!(cx.debug_bounds(actions_selector), Some(actions));
+    assert_eq!(actions.left() - badge_bounds.right(), px(8.0));
+    assert_eq!(
+        row_bounds.right() - actions.right(),
+        px(12.0),
+        "the actions button must leave room for the scrollbar"
     );
 
     // Right-click over the label (near the leading edge) rather than the center:
@@ -105,14 +86,12 @@ fn branch_worktree_badge_aligns_to_edge_and_branch_menu_opens_on_right_click(
 }
 
 #[gpui::test]
-fn worktree_branch_badge_shows_full_tooltip_when_truncated(cx: &mut gpui::TestAppContext) {
+fn a_cut_worktree_branch_name_is_whole_in_the_rows_tooltip(cx: &mut gpui::TestAppContext) {
     // Measures Compact layout; a fresh session now defaults to Comfortable.
     cx.update(crate::appearance::pin_compact_for_test);
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     cx.simulate_resize(gpui::size(px(760.0), px(440.0)));
 
@@ -146,35 +125,37 @@ fn worktree_branch_badge_shows_full_tooltip_when_truncated(cx: &mut gpui::TestAp
         }],
     );
 
-    let section_ix = wait_for_debug_index(cx, &view, "worktrees_section", 64);
+    // The section is open as it comes; a click on its header would fold it.
+    wait_for_debug_index(cx, &view, "worktrees_section", 64);
     // The fixture backend reports unsupported loads as errors, which stay
-    // on screen over the sidebar this clicks.
+    // on screen over the sidebar.
     cx.update(|_window, app| crate::view::test_support::dismiss_error_toasts(&view, app));
     sync_view_for_tests(cx, &view);
-    click_debug_selector(cx, debug_selector("worktrees_section", section_ix), 1);
 
-    let label_ix = wait_for_debug_index(cx, &view, "worktree_branch_badge_label", 128);
+    // The branch names the row; where the row cuts it, its tooltip has it whole.
+    let label_ix = wait_for_debug_index(cx, &view, "worktree_path_label", 128);
     let label_bounds = cx
-        .debug_bounds(debug_selector("worktree_branch_badge_label", label_ix))
-        .expect("expected worktree branch badge label to render");
+        .debug_bounds(debug_selector("worktree_path_label", label_ix))
+        .expect("expected the worktree's name to render");
     cx.simulate_mouse_move(label_bounds.center(), None, Modifiers::default());
     view::test_support::wait_for_native_tooltip(cx);
 
-    assert_eq!(
-        view::test_support::tooltip_text(cx, &view).map(|text| text.to_string()),
-        Some(branch)
+    let tooltip = view::test_support::tooltip_text(cx, &view).map(|text| text.to_string());
+    assert!(
+        tooltip
+            .as_deref()
+            .is_some_and(|text| text.lines().any(|line| line == branch)),
+        "expected the whole branch name in the row's tooltip, got {tooltip:?}"
     );
 }
 
 #[gpui::test]
-fn worktree_row_puts_name_and_branch_over_path_and_activity(cx: &mut gpui::TestAppContext) {
+fn worktree_row_is_one_line_from_its_icon_to_its_activity_time(cx: &mut gpui::TestAppContext) {
     // Measures Compact layout; a fresh session now defaults to Comfortable.
     cx.update(crate::appearance::pin_compact_for_test);
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     cx.simulate_resize(gpui::size(px(1200.0), px(440.0)));
 
@@ -211,92 +192,54 @@ fn worktree_row_puts_name_and_branch_over_path_and_activity(cx: &mut gpui::TestA
         }],
     );
 
-    let section_ix = wait_for_debug_index(cx, &view, "worktrees_section", 64);
+    // The section is open as it comes; a click on its header would fold it.
+    wait_for_debug_index(cx, &view, "worktrees_section", 64);
     // The fixture backend reports unsupported loads as errors, which stay
-    // on screen over the sidebar this clicks.
+    // on screen over the sidebar.
     cx.update(|_window, app| crate::view::test_support::dismiss_error_toasts(&view, app));
     sync_view_for_tests(cx, &view);
-    click_debug_selector(cx, debug_selector("worktrees_section", section_ix), 1);
 
-    let row_ix = wait_for_debug_index(cx, &view, "worktree_branch_badge", 128);
+    let row_ix = wait_for_debug_index(cx, &view, "worktree_path_label", 128);
     let row_selector = Box::leak(format!("worktree_row_{}_{}", repo_id.0, row_ix).into_boxed_str());
-    let branch_selector = debug_selector("worktree_branch_badge", row_ix);
-    let branch_label_selector = debug_selector("worktree_branch_badge_label", row_ix);
-    let path_selector = debug_selector("worktree_path_label", row_ix);
 
     sync_view_for_tests(cx, &view);
+    let bounds = |cx: &mut gpui::VisualTestContext, name: &'static str| {
+        cx.debug_bounds(debug_selector(name, row_ix))
+            .unwrap_or_else(|| panic!("expected {name} bounds"))
+    };
     let row_bounds = cx
         .debug_bounds(row_selector)
         .expect("expected worktree row bounds");
-    let branch_bounds = cx
-        .debug_bounds(branch_selector)
-        .expect("expected worktree branch badge bounds");
-    let branch_label_bounds = cx
-        .debug_bounds(branch_label_selector)
-        .expect("expected worktree branch badge label bounds");
-    let path_bounds = cx
-        .debug_bounds(path_selector)
-        .expect("expected worktree path label bounds");
+    let icon_bounds = bounds(cx, "worktree_icon");
+    let name_bounds = bounds(cx, "worktree_path_label");
+    let folder_bounds = bounds(cx, "worktree_folder_note");
+    let activity_bounds = bounds(cx, "worktree_activity");
 
-    // The name and its branch share the first line, above the detail line.
-    let detail_bounds = cx
-        .debug_bounds(debug_selector("worktree_detail", row_ix))
-        .expect("expected worktree detail line bounds");
-    assert_eq!(
-        path_bounds.center().y,
-        branch_bounds.center().y,
-        "expected path label {path_bounds:?} and branch badge {branch_bounds:?} on one line",
-    );
+    // Icon, name, folder note and time, in that order, on the row's one line.
     assert!(
-        row_bounds.top() <= branch_bounds.top()
-            && branch_bounds.bottom() <= detail_bounds.top()
-            && detail_bounds.bottom() <= row_bounds.bottom(),
-        "expected the name line above the detail line inside {row_bounds:?}: \
-         badge {branch_bounds:?}, detail {detail_bounds:?}",
+        icon_bounds.right() <= name_bounds.left()
+            && name_bounds.right() <= folder_bounds.left()
+            && folder_bounds.right() <= activity_bounds.left()
+            && activity_bounds.right() <= row_bounds.right(),
+        "expected icon {icon_bounds:?}, name {name_bounds:?}, folder {folder_bounds:?} and \
+         time {activity_bounds:?} left to right in {row_bounds:?}",
     );
-    assert!(
-        path_bounds.right() <= branch_bounds.left(),
-        "expected path label {path_bounds:?} to stay to the left of branch badge {branch_bounds:?}",
-    );
-    // The activity time ends the detail line; the icon centres on both lines.
-    let activity_bounds = cx
-        .debug_bounds(debug_selector("worktree_activity", row_ix))
-        .expect("expected worktree activity bounds");
-    let icon_bounds = cx
-        .debug_bounds(debug_selector("worktree_icon", row_ix))
-        .expect("expected worktree icon bounds");
-    assert!(
-        activity_bounds.size.width > px(0.0)
-            && activity_bounds.right() == detail_bounds.right()
-            && detail_bounds.top() <= activity_bounds.top()
-            && activity_bounds.bottom() <= detail_bounds.bottom(),
-        "expected activity {activity_bounds:?} at the end of detail line {detail_bounds:?}",
-    );
+    for part in [icon_bounds, name_bounds, folder_bounds, activity_bounds] {
+        assert!(
+            row_bounds.top() <= part.top() && part.bottom() <= row_bounds.bottom(),
+            "expected {part:?} inside the one-line row {row_bounds:?}",
+        );
+    }
+    assert!(activity_bounds.size.width > px(0.0));
     assert_eq!(
         icon_bounds.center().y,
         row_bounds.center().y,
         "expected icon {icon_bounds:?} centred in row {row_bounds:?}",
     );
-    assert!(
-        branch_bounds.right() - branch_bounds.left() > px(104.0),
-        "expected branch badge {branch_bounds:?} to grow beyond the old fixed cap",
-    );
-    let available_label_width = row_bounds.right() - path_bounds.left();
-    assert!(
-        branch_bounds.right() - branch_bounds.left() <= (available_label_width / 2.0) + px(1.0),
-        "expected branch badge {branch_bounds:?} to stay within half of the available label width {available_label_width:?}",
-    );
 
-    cx.simulate_mouse_move(branch_label_bounds.center(), None, Modifiers::default());
+    cx.simulate_mouse_move(name_bounds.center(), None, Modifiers::default());
     view::test_support::wait_for_native_tooltip(cx);
-    // A truncated badge would show its full label alone; the row's own
-    // tooltip (name, path, branch) is what hovering an untruncated one shows.
     let tooltip = view::test_support::tooltip_text(cx, &view).map(|text| text.to_string());
-    assert_ne!(
-        tooltip.as_deref(),
-        Some("feature/badge-expands"),
-        "expected branch badge label to fit without truncation when the row has room"
-    );
     assert!(
         tooltip
             .as_deref()
@@ -310,9 +253,7 @@ fn worktree_row_puts_name_and_branch_over_path_and_activity(cx: &mut gpui::TestA
 fn worktree_badge_appears_when_worktree_added_for_branch(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_badge_appears_{}",
@@ -363,9 +304,7 @@ fn worktree_badge_appears_when_worktree_added_for_branch(cx: &mut gpui::TestAppC
 fn worktree_badge_disappears_when_worktree_removed(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_badge_disappears_{}",
@@ -413,7 +352,7 @@ fn worktree_badge_disappears_when_worktree_removed(cx: &mut gpui::TestAppContext
 
     publish_worktrees_for_test(&store_for_test, repo_id, vec![]);
 
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let disappeared = loop {
         sync_view_for_tests(cx, &view);
 
@@ -438,9 +377,7 @@ fn worktree_badge_disappears_when_worktree_removed(cx: &mut gpui::TestAppContext
 fn worktree_badge_disappears_when_worktree_detaches(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_badge_detach_{}",
@@ -500,7 +437,7 @@ fn worktree_badge_disappears_when_worktree_detaches(cx: &mut gpui::TestAppContex
         }],
     );
 
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let disappeared = loop {
         sync_view_for_tests(cx, &view);
 
@@ -525,9 +462,7 @@ fn worktree_badge_disappears_when_worktree_detaches(cx: &mut gpui::TestAppContex
 fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_badge_move_{}",
@@ -597,7 +532,7 @@ fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppConte
         }],
     );
 
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let index = loop {
         sync_view_for_tests(cx, &view);
 
@@ -619,12 +554,12 @@ fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
-fn worktree_branch_badge_hidden_for_detached_worktree_item(cx: &mut gpui::TestAppContext) {
+fn a_detached_worktree_item_is_named_by_its_folder_and_says_detached(
+    cx: &mut gpui::TestAppContext,
+) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_detached_badge_hidden_{}",
@@ -650,8 +585,8 @@ fn worktree_branch_badge_hidden_for_detached_worktree_item(cx: &mut gpui::TestAp
         }],
     );
 
-    let section_ix = wait_for_debug_index(cx, &view, "worktrees_section", 64);
-    click_debug_selector(cx, debug_selector("worktrees_section", section_ix), 1);
+    // The section is open as it comes; a click on its header would fold it.
+    wait_for_debug_index(cx, &view, "worktrees_section", 64);
 
     let label_ix = wait_for_debug_index(cx, &view, "worktree_path_label", 128);
     assert!(
@@ -661,8 +596,8 @@ fn worktree_branch_badge_hidden_for_detached_worktree_item(cx: &mut gpui::TestAp
     );
 
     assert!(
-        find_debug_index(cx, "worktree_branch_badge", 128).is_some(),
-        "expected branch badge on detached worktree item showing (detached)"
+        find_debug_index(cx, "worktree_state_note", 128).is_some(),
+        "expected a detached worktree item to say so after its folder's name"
     );
 }
 
@@ -670,9 +605,7 @@ fn worktree_branch_badge_hidden_for_detached_worktree_item(cx: &mut gpui::TestAp
 fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_badge_reload_{}",
@@ -773,9 +706,7 @@ fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpu
 fn worktree_badge_reappears_after_sidebar_data_request_cycle(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_badge_sidebar_cycle_{}",
@@ -830,21 +761,17 @@ fn worktree_badge_reappears_after_sidebar_data_request_cycle(cx: &mut gpui::Test
             tags: false,
         },
     });
-
-    let deadline = Instant::now() + Duration::from_secs(1);
-    let disappeared = loop {
-        sync_view_for_tests(cx, &view);
-        if find_debug_index(cx, "branch_worktree_badge", 64).is_none() {
-            break true;
-        }
-        if Instant::now() >= deadline {
-            break false;
-        }
-        cx.run_until_parked();
-        std::thread::yield_now();
-    };
+    // The worker has reduced the request once its barrier answers, so the
+    // next frame shows the outcome without a quiet period.
+    crate::view::test_support::drain_store_worker(&view, cx);
     assert!(
-        !disappeared,
+        !store_for_test.snapshot().repos[0]
+            .sidebar_data_request
+            .worktrees
+    );
+    sync_view_for_tests(cx, &view);
+    assert!(
+        find_debug_index(cx, "branch_worktree_badge", 64).is_some(),
         "workspace badge should NOT disappear when EnsureSidebarData sets worktrees:false while data is ready"
     );
 

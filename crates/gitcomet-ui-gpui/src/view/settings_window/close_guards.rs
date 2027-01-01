@@ -51,7 +51,7 @@ impl SettingsWindowView {
             if scope == CloseScope::Application {
                 "Quit application?"
             } else {
-                "Close Settings?"
+                "Close Global Settings?"
             },
             move |_, cx| {
                 cx.new(|_| SettingsClosePrompt {
@@ -121,7 +121,9 @@ impl Render for SettingsClosePrompt {
                                 });
                                 if scope == CloseScope::Application {
                                     cx.defer(move |cx| {
-                                        crate::app::finish_quit_or_restart(cx);
+                                        if !super::repository::guard_quit(cx) {
+                                            crate::app::finish_quit_or_restart(cx);
+                                        }
                                     });
                                 } else {
                                     crate::app::mark_clean_shutdown_if_last_window(cx);

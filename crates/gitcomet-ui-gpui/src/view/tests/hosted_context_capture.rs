@@ -174,10 +174,13 @@ fn hosted_views_visual_capture() {
             .unwrap(),
             app,
         );
-        app.set_global(crate::appearance::Appearance {
-            density: crate::appearance::UiDensity::Comfortable,
-            ..Default::default()
-        });
+        gitcomet_ui_kit::globals::set(
+            app,
+            crate::appearance::Appearance {
+                density: crate::appearance::UiDensity::Comfortable,
+                ..Default::default()
+            },
+        );
     });
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/hosted-view-previews");
     std::fs::create_dir_all(&directory).unwrap();
@@ -192,20 +195,25 @@ fn hosted_views_visual_capture() {
                         let owner =
                             app.new(|cx| GitCometView::new(store, events, None, window, cx));
                         let host = owner.read(app).extension_window.as_ref().unwrap().host();
-                        let pane = host
-                            .create_snapshot_pane(
-                                DiffSnapshot::new(
-                                    "example.rs",
-                                    "fn current() -> bool {\n    false\n}\n",
-                                    "fn current() -> bool {\n    true\n}\n",
-                                ),
-                                DiffPaneOptions {
-                                    layout,
-                                    ..Default::default()
-                                },
-                                app,
-                            )
-                            .unwrap();
+                        let pane = TestPane::create(
+                            DiffPaneOptions {
+                                layout,
+                                ..Default::default()
+                            },
+                            Default::default(),
+                            |options| {
+                                host.create_snapshot_pane(
+                                    DiffSnapshot::new(
+                                        "example.rs",
+                                        "fn current() -> bool {\n    false\n}\n",
+                                        "fn current() -> bool {\n    true\n}\n",
+                                    ),
+                                    options,
+                                    app,
+                                )
+                                .unwrap()
+                            },
+                        );
                         let marker =
                             |color: gpui::Hsla, icon: &'static str, label: &'static str| {
                                 gitcomet_extension_api::DiffAnnotation::new(color)
@@ -240,15 +248,7 @@ fn hosted_views_visual_capture() {
                         let theme = host.theme(app);
                         let thread = app.new(|cx| ThreadPreview {
                             theme,
-                            reply: cx.new(|cx| {
-                                components::TextInput::new_inert(
-                                    components::TextInputOptions {
-                                        placeholder: "Write a reply".into(),
-                                        ..Default::default()
-                                    },
-                                    cx,
-                                )
-                            }),
+                            reply: components::TextInput::single_line("Write a reply", cx),
                         });
                         let hint = app.new(|_| LineHintPreview { theme });
                         let suggestion = app.new(|_| SuggestionPreview { theme });
@@ -289,7 +289,7 @@ fn hosted_views_visual_capture() {
                         );
                         app.new(|_| ReviewPreview {
                             _owner: owner,
-                            pane,
+                            pane: pane.pane,
                         })
                     })
                     .unwrap();

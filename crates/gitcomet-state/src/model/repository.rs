@@ -95,6 +95,8 @@ pub struct RepoState {
     /// The pulls among `pull_in_flight`: those also merge into the checkout.
     pub worktree_pull_in_flight: u32,
     pub push_in_flight: u32,
+    /// One local source per named push, including concurrent pushes of the same branch.
+    pub(crate) named_pushes_in_flight: Vec<Arc<str>>,
     pub worktrees_in_flight: u32,
     pub local_actions_in_flight: u32,
     /// Commands that write sequencer state or move HEAD. Continue and Abort
@@ -105,13 +107,18 @@ pub struct RepoState {
     /// The shared git directory (the main `.git` of a linked worktree), set
     /// once the repository opens; tabs of one repository share maintenance.
     pub common_dir: Option<Arc<std::path::Path>>,
+    pub(crate) restored_tab_common_dir: Option<Arc<std::path::Path>>,
+    pub restored_tab_branch: Option<Arc<str>>,
+    pub superprojects: Arc<[PathBuf]>,
+    pub is_linked_worktree: bool,
     pub shared_preferences: Option<super::RepositoryPreferencesSnapshot>,
     pub maintenance: RepoMaintenanceState,
     pub auto_fetch: super::RepoAutoFetchState,
     pub(crate) auto_fetch_revision: u64,
-    /// A read the last automatic-fetch refresh started failed.
+    /// A read that the last automatic-fetch refresh or tab sweep started failed.
     pub(crate) refresh_read_failed: bool,
-    pub incoming: super::RepoIncomingState,
+    pub tracking: super::RepoTrackingState,
+    pub(crate) tab_read: super::TabRead,
 
     pub open: Loadable<()>,
     /// The tab remains open, but its reloadable data and worker-owned backend
@@ -137,6 +144,9 @@ pub struct RepoState {
     pub remote_tags: Loadable<Arc<Vec<RemoteTag>>>,
     pub remote_tags_rev: u64,
     pub remotes: Loadable<Arc<Vec<Remote>>>,
+    /// Effective push URL identities read with the remote list.
+    pub push_destinations:
+        Arc<std::collections::BTreeMap<String, gitcomet_core::tag_push::PushDestinations>>,
     /// The SSH config read with the last remotes that loaded; web links of
     /// SSH remotes resolve their host aliases through it. A change to it
     /// counts as a change to the remotes.
@@ -165,11 +175,15 @@ pub struct RepoState {
     /// `set_worktree_status` and `set_status`.
     pub has_unstaged_conflicts: bool,
     pub stashes: Loadable<Arc<Vec<StashEntry>>>,
+    pub(super) stash_older_copies: Option<Arc<[usize]>>,
     pub stashes_rev: u64,
     pub reflog: Loadable<Arc<Vec<ReflogEntry>>>,
     pub reflog_rev: u64,
     pub recent_commit_messages: Loadable<Arc<Vec<RecentCommitMessage>>>,
     pub recent_commit_messages_rev: u64,
+    /// Whom Git would record for a commit made now, once that is known.
+    pub commit_authors: Option<Arc<gitcomet_core::commit_identity::CommitAuthors>>,
+    pub commit_authors_rev: u64,
     pub rebase_in_progress: Loadable<bool>,
     pub sequencer_state: Loadable<SequencerState>,
     pub merge_commit_message: Loadable<Option<String>>,
@@ -194,6 +208,9 @@ pub struct RepoState {
     /// being viewed. Only worktrees with changes are kept.
     pub worktree_dirty: Loadable<Arc<Vec<WorktreeDirtySummary>>>,
     pub worktree_dirty_rev: u64,
+    /// Linked checkouts whose last status read failed. Any displayed rows
+    /// for these paths are the previous observation.
+    pub worktree_status_unknown: Arc<FxHashSet<PathBuf>>,
     /// Tip-commit author/date/summary per short refname, loaded on demand by
     /// pickers that display it. Invalidated whenever the branch or
     /// remote-branch lists change, so it never outlives the refs it describes.
@@ -204,6 +221,12 @@ pub struct RepoState {
     /// Git LFS / git-annex facts; drives whether per-row state is computed.
     pub large_file_support: Loadable<Arc<gitcomet_core::large_files::LargeFileSupport>>,
     pub large_file_support_rev: u64,
+    pub git_flow: Loadable<Arc<gitcomet_core::git_flow::snapshot::GitFlowSnapshot>>,
+    pub git_flow_rev: u64,
+    /// What the open Git Flow dialog asked for; `None` until one opens.
+    pub git_flow_facts: Option<super::GitFlowFacts>,
+    pub git_flow_preflight: super::FlowPreflight,
+    pub git_flow_facts_rev: u64,
     /// Per-row large-file state, produced with line stats under the same
     /// generation and kept across rescans like them.
     pub uncommitted_large_files: Arc<gitcomet_core::large_files::UncommittedLargeFiles>,
@@ -233,10 +256,12 @@ pub struct RepoState {
 
     pub open_rev: u64,
     pub ops_rev: u64,
+    pub external_checkout_rev: u64,
     /// Bumped when the watcher (or the window-focus full refresh) reports a
     /// working-tree write. The view stats the open file when this moves.
     pub worktree_change_rev: u64,
-    /// Hosted diff panes' sessions, apart from History's selected diff.
+    /// Hosted diff panes' and the diff stream's sessions, apart from History's
+    /// selected diff.
     pub diff_sessions:
         Arc<FxHashMap<crate::diff_session::DiffViewId, crate::diff_session::DiffSession>>,
     /// Hosted file lists' changes.
@@ -249,6 +274,9 @@ pub struct RepoState {
     /// worktree files completes. Not `ops_rev`: that one also moves when a
     /// command *starts*, which would spend the signal before the disk changed.
     pub local_worktree_write_rev: u64,
+    /// Index, HEAD or attribute changes can alter a diff without naming
+    /// the file or changing its status and line counts.
+    pub diff_base_rev: u64,
     pub last_active_at: Option<SystemTime>,
     /// A document, hosted pane or reload used the tab without activating it.
     pub(crate) last_background_use_at: Option<SystemTime>,
@@ -398,18 +426,24 @@ impl RepoState {
             pull_in_flight: 0,
             worktree_pull_in_flight: 0,
             push_in_flight: 0,
+            named_pushes_in_flight: Vec::new(),
             worktrees_in_flight: 0,
             local_actions_in_flight: 0,
             sequencer_actions_in_flight: 0,
             commit_in_flight: 0,
             push_preflights_in_flight: 0,
             common_dir: None,
+            restored_tab_common_dir: None,
+            restored_tab_branch: None,
+            superprojects: Arc::default(),
+            is_linked_worktree: false,
             shared_preferences: None,
             maintenance: RepoMaintenanceState::default(),
             auto_fetch: super::RepoAutoFetchState::default(),
             auto_fetch_revision: 0,
             refresh_read_failed: false,
-            incoming: super::RepoIncomingState::default(),
+            tracking: super::RepoTrackingState::default(),
+            tab_read: super::TabRead::default(),
             open: Loadable::Loading,
             backend_parked: false,
             descriptor_retry_epoch: None,
@@ -430,6 +464,7 @@ impl RepoState {
             remote_tags: Loadable::NotLoaded,
             remote_tags_rev: 0,
             remotes: Loadable::NotLoaded,
+            push_destinations: Default::default(),
             ssh_config: Arc::default(),
             remotes_rev: 0,
             remote_branches: Loadable::NotLoaded,
@@ -446,11 +481,14 @@ impl RepoState {
             head_gitlink_paths: FxHashSet::default(),
             has_unstaged_conflicts: false,
             stashes: Loadable::NotLoaded,
+            stash_older_copies: None,
             stashes_rev: 0,
             reflog: Loadable::NotLoaded,
             reflog_rev: 0,
             recent_commit_messages: Loadable::NotLoaded,
             recent_commit_messages_rev: 0,
+            commit_authors: None,
+            commit_authors_rev: 0,
             rebase_in_progress: Loadable::NotLoaded,
             sequencer_state: Loadable::NotLoaded,
             merge_commit_message: Loadable::NotLoaded,
@@ -466,12 +504,18 @@ impl RepoState {
             worktrees_read_seq: 0,
             worktree_dirty: Loadable::NotLoaded,
             worktree_dirty_rev: 0,
+            worktree_status_unknown: Default::default(),
             ref_metadata: Loadable::NotLoaded,
             ref_metadata_rev: 0,
             submodules: Loadable::NotLoaded,
             submodules_rev: 0,
             large_file_support: Loadable::NotLoaded,
             large_file_support_rev: 0,
+            git_flow: Loadable::NotLoaded,
+            git_flow_rev: 0,
+            git_flow_facts: None,
+            git_flow_preflight: super::FlowPreflight::default(),
+            git_flow_facts_rev: 0,
             uncommitted_large_files: Arc::default(),
             large_files_rev: 0,
             lfs_locks: Loadable::NotLoaded,
@@ -490,11 +534,13 @@ impl RepoState {
             conflict_state: ConflictState::default(),
             open_rev: 0,
             ops_rev: 0,
+            external_checkout_rev: 0,
             worktree_change_rev: 0,
             worktree_changed_paths: crate::msg::ChangedPaths::Unknown,
             diff_sessions: Arc::default(),
             change_lists: Arc::default(),
             local_worktree_write_rev: 0,
+            diff_base_rev: 0,
             last_active_at: None,
             last_background_use_at: None,
             left_mid_refresh: false,
@@ -508,7 +554,7 @@ impl RepoState {
         self.repository_mode == Some(RepositoryMode::Bare)
     }
 
-    pub(crate) fn worktree_unavailable_reason(&self) -> Option<&'static str> {
+    pub fn worktree_unavailable_reason(&self) -> Option<&'static str> {
         if matches!(
             self.bare_mode_conversion,
             BareModeConversionState::Converting | BareModeConversionState::Reopening
@@ -522,6 +568,11 @@ impl RepoState {
     pub(crate) fn retire_repository_lifetime(&mut self) {
         self.bump_load_epoch();
         self.history_state.commit_signatures_cancellation.cancel();
+        for preview in self.tag_push_previews.iter_mut().flatten() {
+            preview.cancellation.cancel();
+            // Keep the generation so old replies cannot match the next probe.
+            preview.result = Loadable::NotLoaded;
+        }
         for session in self.diff_sessions.values() {
             session.cancellation.cancel();
         }
@@ -593,6 +644,9 @@ impl RepoState {
 
     pub(crate) fn set_spec(&mut self, spec: RepoSpec) {
         if self.spec.workdir != spec.workdir {
+            self.restored_tab_common_dir = None;
+            self.restored_tab_branch = None;
+            self.superprojects = Arc::default();
             self.watch_coverage = super::RepoWatchCoverage::for_path(&spec.workdir);
         }
         self.session_workdir_key = session::path_storage_key_shared(&spec.workdir);
@@ -654,9 +708,32 @@ impl RepoState {
         if self.remotes == remotes {
             return;
         }
+        if !matches!(remotes, Loadable::Ready(_)) {
+            self.push_destinations = Default::default();
+        }
         self.remotes = remotes;
         self.remotes_rev = self.remotes_rev.wrapping_add(1);
         self.bump_branch_sidebar_rev();
+    }
+
+    pub(crate) fn matches_tag_destination(
+        &self,
+        request: &gitcomet_core::tag_push::TagPushRequest,
+    ) -> bool {
+        self.remotes
+            .ready()
+            .is_some_and(|remotes| remotes.iter().any(|remote| remote.name == request.remote))
+            && self.push_destinations.get(&request.remote).copied() == request.expected_destinations
+    }
+
+    pub(crate) fn set_push_destinations(
+        &mut self,
+        destinations: std::collections::BTreeMap<String, gitcomet_core::tag_push::PushDestinations>,
+    ) {
+        if *self.push_destinations != destinations {
+            self.push_destinations = Arc::new(destinations);
+            self.remotes_rev = self.remotes_rev.wrapping_add(1);
+        }
     }
 
     pub(crate) fn set_ssh_config(&mut self, ssh_config: Arc<SshConfig>) {
@@ -678,11 +755,21 @@ impl RepoState {
         self.bump_branch_sidebar_rev();
     }
 
-    pub(crate) fn set_stashes(&mut self, stashes: Loadable<Vec<StashEntry>>) {
-        let stashes = loadable_into_arc(stashes);
-        if self.stashes == stashes {
+    pub(crate) fn set_stashes(&mut self, loaded: Loadable<super::LoadedStashes>) {
+        let mut older_copies = None;
+        let stashes = match loaded {
+            Loadable::Ready(page) => {
+                older_copies = page.older_copies;
+                Loadable::Ready(Arc::new(page.entries))
+            }
+            Loadable::NotLoaded => Loadable::NotLoaded,
+            Loadable::Loading => Loadable::Loading,
+            Loadable::Error(error) => Loadable::Error(error),
+        };
+        if self.stashes == stashes && self.stash_older_copies == older_copies {
             return;
         }
+        self.stash_older_copies = older_copies;
         self.stashes = stashes;
         self.stashes_rev = self.stashes_rev.wrapping_add(1);
         self.bump_branch_sidebar_rev();
@@ -714,6 +801,17 @@ impl RepoState {
         self.recent_commit_messages_rev = self.recent_commit_messages_rev.wrapping_add(1);
     }
 
+    pub(crate) fn set_commit_authors(
+        &mut self,
+        authors: Option<gitcomet_core::commit_identity::CommitAuthors>,
+    ) {
+        if self.commit_authors.as_deref() == authors.as_ref() {
+            return;
+        }
+        self.commit_authors = authors.map(Arc::new);
+        self.commit_authors_rev = self.commit_authors_rev.wrapping_add(1);
+    }
+
     pub(crate) fn clear_head_dependent_cached_state(&mut self) {
         self.pending.force_push_lease = None;
         self.head_gitlink_paths.clear();
@@ -733,15 +831,40 @@ impl RepoState {
         self.bump_branch_sidebar_rev();
     }
 
+    pub(crate) fn worktree_is_missing(&self, path: &std::path::Path) -> bool {
+        self.worktrees
+            .ready()
+            .is_some_and(|trees| trees.iter().any(|tree| tree.path == path && tree.missing))
+    }
+
+    pub fn worktree_status_is_stale(&self, path: &std::path::Path) -> bool {
+        self.worktree_status_unknown.contains(path)
+            && !self.worktree_is_missing(path)
+            && self
+                .worktree_dirty
+                .ready()
+                .is_some_and(|rows| rows.iter().any(|row| row.path == path))
+    }
+
     pub(crate) fn set_worktree_dirty(
         &mut self,
         worktree_dirty: Loadable<Vec<WorktreeDirtySummary>>,
     ) {
-        let worktree_dirty = loadable_into_arc(worktree_dirty);
-        if self.worktree_dirty == worktree_dirty {
+        self.set_worktree_observations(loadable_into_arc(worktree_dirty), FxHashSet::default());
+    }
+
+    pub(crate) fn set_worktree_observations(
+        &mut self,
+        worktree_dirty: Loadable<Arc<Vec<WorktreeDirtySummary>>>,
+        unknown: FxHashSet<PathBuf>,
+    ) {
+        if self.worktree_dirty == worktree_dirty && *self.worktree_status_unknown == unknown {
             return;
         }
         self.worktree_dirty = worktree_dirty;
+        if *self.worktree_status_unknown != unknown {
+            self.worktree_status_unknown = Arc::new(unknown);
+        }
         self.worktree_dirty_rev = self.worktree_dirty_rev.wrapping_add(1);
     }
 
@@ -799,6 +922,47 @@ impl RepoState {
         if !self.large_file_support_active() {
             self.set_uncommitted_large_files(Arc::default());
         }
+    }
+
+    pub(crate) fn set_git_flow(
+        &mut self,
+        snapshot: Loadable<gitcomet_core::git_flow::snapshot::GitFlowSnapshot>,
+    ) {
+        let snapshot = loadable_into_arc(snapshot);
+        if self.git_flow == snapshot {
+            return;
+        }
+        self.git_flow = snapshot;
+        self.git_flow_rev = self.git_flow_rev.wrapping_add(1);
+    }
+
+    /// This repository's remembered "Also delete the remote branch" choice
+    /// for finishing a `type_id` branch.
+    pub fn flow_delete_remote(&self, type_id: &str) -> Option<bool> {
+        let snapshot = self.shared_preferences.as_ref()?;
+        snapshot
+            .preferences
+            .flow_delete_remote
+            .get(type_id)
+            .copied()
+    }
+
+    pub(crate) fn set_git_flow_facts(&mut self, facts: Option<super::GitFlowFacts>) {
+        if self.git_flow_facts == facts {
+            return;
+        }
+        self.git_flow_facts = facts;
+        self.git_flow_facts_rev = self.git_flow_facts_rev.wrapping_add(1);
+    }
+
+    pub(crate) fn set_git_flow_preflight(&mut self, preflight: super::FlowPreflight) {
+        if let super::FlowPreflight::Checking { cancellation, .. }
+        | super::FlowPreflight::Refreshing { cancellation } = &self.git_flow_preflight
+        {
+            cancellation.cancel();
+        }
+        self.git_flow_preflight = preflight;
+        self.git_flow_facts_rev = self.git_flow_facts_rev.wrapping_add(1);
     }
 
     /// The repository uses Git LFS or git-annex, so rows carry their state.
@@ -875,14 +1039,20 @@ impl RepoState {
         self.annex_whereis.get(key)
     }
 
-    /// The adjusted branch HEAD is on, as `(base, mode)`. Until detection
-    /// succeeds, conservatively treat the name as adjusted: plain Git must
-    /// never merge into an adjusted branch just because support is loading.
+    /// The adjusted branch HEAD is on, as `(base, mode)`.
     pub fn annex_adjusted_branch(&self) -> Option<(&str, &str)> {
         let Loadable::Ready(head) = &self.head_branch else {
             return None;
         };
-        let adjusted = gitcomet_core::annex::adjusted_branch(head)?;
+        self.annex_adjusted(head)
+    }
+
+    /// `branch` as a git-annex adjusted branch, split into `(base, mode)`.
+    /// Until detection succeeds, conservatively treat the name as adjusted:
+    /// plain Git must never merge into or publish an adjusted branch just
+    /// because support is loading.
+    pub fn annex_adjusted<'a>(&self, branch: &'a str) -> Option<(&'a str, &'a str)> {
+        let adjusted = gitcomet_core::annex::adjusted_branch(branch)?;
         match &self.large_file_support {
             // Outside an annex repo the name is an ordinary branch.
             Loadable::Ready(support) if !support.annex.in_use() => None,
@@ -1137,6 +1307,28 @@ impl RepoState {
             .find(|entry| entry.path == path)
     }
 
+    /// `target`'s path when it opens as a conflict: the conflict already open,
+    /// or an unstaged file whose status is conflicted.
+    pub fn conflict_target_path<'a>(&self, target: &'a DiffTarget) -> Option<&'a std::path::Path> {
+        let DiffTarget::WorkingTree { path, area, .. } = target else {
+            return None;
+        };
+        if *area != DiffArea::Unstaged {
+            return None;
+        }
+        if self.conflict_state.conflict_file_path.as_deref() == Some(path.as_path()) {
+            return Some(path);
+        }
+        // Fast path: skip the full scan when status has no unstaged conflicts.
+        if !self.has_unstaged_conflicts {
+            return None;
+        }
+        self.worktree_status_entries()?
+            .iter()
+            .any(|entry| entry.path == *path && entry.kind == FileStatusKind::Conflicted)
+            .then_some(path.as_path())
+    }
+
     pub fn worktree_status_cache_rev(&self) -> u64 {
         if self.worktree_status_rev != 0 || !matches!(self.worktree_status, Loadable::NotLoaded) {
             self.worktree_status_rev
@@ -1175,20 +1367,58 @@ impl RepoState {
                 && matches!(self.status, Loadable::Loading))
     }
 
-    /// Resolves the commit HEAD points at: the current branch's target when
-    /// attached, else the detached HEAD commit.
+    /// Git normally returns local refs in name order. Other backends can
+    /// return unsorted refs, so a failed binary search still needs a scan.
+    pub fn local_branch(&self, name: &str) -> Option<&Branch> {
+        let branches = self.branches.ready()?;
+        branches
+            .binary_search_by(|branch| branch.name.as_str().cmp(name))
+            .ok()
+            .map(|ix| &branches[ix])
+            .or_else(|| branches.iter().find(|branch| branch.name == name))
+    }
+
+    /// Tracking refs are ordered by remote, then branch. Both names can contain
+    /// slashes, so their combined display label isn't a reliable identifier.
+    pub fn remote_branch(&self, remote: &str, branch: &str) -> Option<&RemoteBranch> {
+        let branches = self.remote_branches.ready()?;
+        let key = (remote, branch);
+        branches
+            .binary_search_by_key(&key, |b| (b.remote.as_str(), b.name.as_str()))
+            .ok()
+            .map(|ix| &branches[ix])
+            .or_else(|| {
+                branches
+                    .iter()
+                    .find(|b| (b.remote.as_str(), b.name.as_str()) == key)
+            })
+    }
+
+    /// Ordinary pushes keep their toolbar indication. Named pushes follow the
+    /// source branch even when its upstream has a different name.
+    pub fn current_branch_push_in_flight(&self) -> bool {
+        self.push_in_flight as usize > self.named_pushes_in_flight.len()
+            || self.head_branch.ready().is_some_and(|head| {
+                self.named_pushes_in_flight
+                    .iter()
+                    .any(|name| name.as_ref() == head)
+            })
+    }
+
+    /// The currently attached branch, once both HEAD and the refs have loaded.
+    pub fn current_local_branch(&self) -> Option<&Branch> {
+        let head = self.head_branch.ready().filter(|name| *name != "HEAD")?;
+        self.local_branch(head)
+    }
+
+    /// Resolves HEAD to a commit in a working tree or bare repository.
     pub fn head_commit_id(&self) -> Option<CommitId> {
         if self.is_bare() {
             return self.head_commit.clone();
         }
-        if let Loadable::Ready(head_branch) = &self.head_branch
-            && head_branch != "HEAD"
-            && let Loadable::Ready(branches) = &self.branches
-            && let Some(branch) = branches.iter().find(|b| b.name == *head_branch)
-        {
-            return Some(branch.target.clone());
-        }
-        self.detached_head_commit.clone()
+        self.current_local_branch()
+            .map(|branch| branch.target.clone())
+            .or_else(|| self.detached_head_commit.clone())
     }
 
     pub fn shows_uncommitted_changes_row(&self) -> bool {
@@ -1245,26 +1475,46 @@ impl RepoState {
 
     /// Last-known counts stay current while a fetch or reload is merely
     /// running, so routine background checks don't repaint every tab.
-    pub fn incoming_is_stale(&self) -> bool {
-        matches!(self.incoming, super::RepoIncomingState::Stale(_))
+    pub fn tracking_is_stale(&self) -> bool {
+        matches!(self.tracking, super::RepoTrackingState::Stale(_))
             || matches!(
                 self.auto_fetch.status,
                 super::AutoFetchStatus::Failed { .. }
             )
     }
 
-    /// The tab shows no current incoming count and loads none, or a refresh
+    /// The tab shows no current tracking and loads none, or a refresh
     /// read failed, so automatic fetch refreshes it after its next fetch even
     /// when that moves nothing.
     pub(crate) fn needs_auto_fetch_refresh(&self) -> bool {
         self.refresh_read_failed
-            || (!matches!(self.incoming, super::RepoIncomingState::Current(_))
+            || (!matches!(self.tracking, super::RepoTrackingState::Current(_))
+                && self.tab_read == super::TabRead::Idle
                 && !self
                     .loads_in_flight
                     .is_in_flight(super::LoadKind::UpstreamDivergence))
     }
 
+    /// The folder is gone, or back. A tab whose open failed on the missing
+    /// folder is unopened again once it returns, so selecting it retries.
+    pub(crate) fn set_missing_on_disk(&mut self, missing: bool) {
+        if self.feedback.missing_on_disk == missing {
+            return;
+        }
+        self.feedback_mut().missing_on_disk = missing;
+        if !missing && matches!(self.open, Loadable::Error(_)) {
+            self.set_open(Loadable::NotLoaded);
+        }
+    }
+
     pub(crate) fn set_open(&mut self, v: Loadable<()>) {
+        if matches!(v, Loadable::Error(_)) {
+            self.superprojects = Arc::default();
+        }
+        if matches!(v, Loadable::Ready(()) | Loadable::Error(_)) {
+            self.restored_tab_common_dir = None;
+            self.restored_tab_branch = None;
+        }
         self.open = v;
         self.open_rev = self.open_rev.wrapping_add(1);
     }
@@ -1290,6 +1540,15 @@ impl RepoState {
             self.worktree_changed_paths.clone()
         } else {
             crate::msg::ChangedPaths::Unknown
+        }
+    }
+
+    pub(crate) fn record_external_diff_change(&mut self, change: &crate::msg::RepoExternalChange) {
+        if change.worktree {
+            self.record_worktree_change(change.paths.clone());
+        }
+        if change.index || change.git_state || change.text_attributes {
+            self.diff_base_rev = self.diff_base_rev.wrapping_add(1);
         }
     }
 

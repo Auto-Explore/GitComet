@@ -1,84 +1,44 @@
 use super::*;
 
-pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
-    let pane = host.diff_renderer.read(cx);
+pub(in super::super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
+    let pane = host.diff_menu_renderer().read(cx);
     let mut model = model_for_diff_actions(
-        DiffComparison {
-            whitespace: host.diff_whitespace_mode,
-            case: host.diff_case_mode,
-            layout: host.diff_layout_mode,
-        },
+        pane.diff_comparison,
         DiffViewToggles {
-            reveal_whitespace_chars: host.diff_reveal_whitespace_chars,
-            word_wrap: host.diff_word_wrap,
-            show_line_numbers: host.diff_show_line_numbers,
+            reveal_whitespace_chars: pane.reveal_whitespace_chars,
+            word_wrap: pane.diff_word_wrap,
+            show_line_numbers: pane.diff_show_line_numbers,
+            show_marker_map: crate::session_ui::show_marker_map(cx),
             italic_comments: crate::appearance::current(cx).italic_comments,
-            lens: host.diff_lens,
+            lens: pane.diff_lens.enabled,
         },
     );
-    if pane.structural_diff_active() {
-        for item in &mut model.items {
-            if let ContextMenuItem::Entry {
-                action,
-                label,
-                disabled,
-                ..
-            } = item
-            {
-                let syntax_based = match action.as_ref() {
-                    ContextMenuAction::SetDiffViewOption(DiffViewOption::Whitespace(_)) => {
-                        "Whitespace comparison is syntax-based"
-                    }
-                    ContextMenuAction::SetDiffViewOption(DiffViewOption::Case(_)) => {
-                        "Case comparison is syntax-based"
-                    }
-                    ContextMenuAction::SetDiffViewOption(DiffViewOption::Layout(_)) => {
-                        "Layout comparison is syntax-based"
-                    }
-                    _ => continue,
-                };
-                *disabled = true;
-                *label = syntax_based.into();
-            }
-        }
-    } else if !pane.is_file_diff_view_active() && !pane.is_collapsed_diff_projection_active() {
-        // Git's hunks alone cannot tell where a block starts, inside a
-        // string or not, so only a whole file's diff compares layout.
-        for item in &mut model.items {
-            if let ContextMenuItem::Entry {
-                action,
-                label,
-                disabled,
-                ..
-            } = item
-                && matches!(
-                    action.as_ref(),
-                    ContextMenuAction::SetDiffViewOption(DiffViewOption::Layout(_))
-                )
-            {
-                *disabled = true;
-                *label = "Layout comparison needs full text".into();
-            }
+    let modes = mode_controls(pane);
+    if !modes.is_empty() {
+        model
+            .items
+            .splice(2..2, modes.into_iter().chain([ContextMenuItem::Separator]));
+    }
+    // The stream's header owns the settings, but its files own the rows.
+    let viewed = pane
+        .stream_body()
+        .and_then(|stream| stream.read(cx).viewed_text_renderer());
+    let body = viewed.as_ref().map_or(pane, |renderer| renderer.read(cx));
+    for item in &mut model.items {
+        if let ContextMenuItem::Entry {
+            action,
+            label,
+            disabled_reason,
+            ..
+        } = item
+            && let ContextMenuAction::SetDiffViewOption(option) = action.as_ref()
+            && let Some((description, reason)) = unavailable_option(body, *option)
+        {
+            *label = description.into();
+            *disabled_reason = Some(reason.into());
         }
     }
-    if pane.diff_view != DiffViewMode::Split {
-        for item in &mut model.items {
-            if let ContextMenuItem::Entry {
-                action,
-                label,
-                disabled,
-                ..
-            } = item
-                && matches!(
-                    action.as_ref(),
-                    ContextMenuAction::SetDiffViewOption(DiffViewOption::Lens(_))
-                )
-            {
-                *disabled = true;
-                *label = "Diff Lens shows in Split view".into();
-            }
-        }
-    }
+    model.items.extend(diff_placement::submenu(pane));
     model.items.push(ContextMenuItem::Separator);
     model
         .items
@@ -95,11 +55,102 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
             label: label.into(),
             icon: (pane.diff_engine_override() == engine).then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetDiffEngineOverride { engine }),
         });
     }
     model
+}
+
+fn unavailable_option(
+    pane: &DiffRenderer,
+    option: DiffViewOption,
+) -> Option<(&'static str, &'static str)> {
+    if pane.structural_diff_active() {
+        let description = match option {
+            DiffViewOption::Whitespace(_) => Some("Whitespace comparison is syntax-based"),
+            DiffViewOption::Case(_) => Some("Case comparison is syntax-based"),
+            DiffViewOption::Layout(_) => Some("Layout comparison is syntax-based"),
+            _ => None,
+        };
+        if let Some(description) = description {
+            return Some((
+                description,
+                "Switch to the line-by-line diff engine to change this setting.",
+            ));
+        }
+    }
+    match option {
+        // Git's hunks alone cannot tell whether a block starts inside a string.
+        DiffViewOption::Layout(_) if !pane.lists_file_diff_rows() => Some((
+            "Layout comparison needs full text",
+            "Open a file with both sides available to compare layout changes.",
+        )),
+        DiffViewOption::Lens(_) if pane.diff_view != DiffViewMode::Split => Some((
+            "Diff Lens shows in Split view",
+            "Switch to Split view to see the active row's old and new lines.",
+        )),
+        _ => None,
+    }
+}
+
+fn mode_controls(pane: &DiffRenderer) -> Vec<ContextMenuItem> {
+    let mut rows = Vec::new();
+    if pane.diff_header_shows_content() {
+        rows.push(ContextMenuItem::Segmented {
+            label: "Context".into(),
+            segments: [
+                ("diff_menu_full", DiffContentMode::Full),
+                ("diff_menu_collapsed", DiffContentMode::Collapsed),
+            ]
+            .into_iter()
+            .map(|(id, mode)| ContextMenuSegment {
+                id: id.into(),
+                label: mode.label().into(),
+                tooltip: None,
+                selected: pane.diff_content_mode == mode,
+                action: ContextMenuAction::SetDiffContentMode { mode },
+            })
+            .collect(),
+        });
+    }
+    if pane.diff_header_shows_layout() {
+        rows.push(ContextMenuItem::Segmented {
+            label: "Layout".into(),
+            segments: [
+                ("diff_menu_inline", DiffViewMode::Inline),
+                ("diff_menu_split", DiffViewMode::Split),
+            ]
+            .into_iter()
+            .map(|(id, mode)| ContextMenuSegment {
+                id: id.into(),
+                label: mode.settings_label().into(),
+                tooltip: None,
+                selected: pane.diff_view == mode,
+                action: ContextMenuAction::SetDiffViewMode { mode },
+            })
+            .collect(),
+        });
+    }
+    rows
+}
+
+fn toggle(label: &'static str, enabled: bool, option: DiffViewOption) -> ContextMenuItem {
+    ContextMenuItem::Entry {
+        label: label.into(),
+        icon: enabled.then_some("icons/check.svg".into()),
+        shortcut: None,
+        disabled_reason: None,
+        action: Box::new(ContextMenuAction::SetDiffViewOption(option)),
+    }
+}
+
+pub(super) fn marker_map_entry(enabled: bool) -> ContextMenuItem {
+    toggle(
+        "Show marker map",
+        enabled,
+        DiffViewOption::MarkerMap(!enabled),
+    )
 }
 
 /// The diff view's on/off settings the menu shows and flips.
@@ -108,6 +159,7 @@ struct DiffViewToggles {
     reveal_whitespace_chars: bool,
     word_wrap: bool,
     show_line_numbers: bool,
+    show_marker_map: bool,
     italic_comments: bool,
     lens: bool,
 }
@@ -116,93 +168,50 @@ fn model_for_diff_actions(
     comparison: DiffComparison,
     toggles: DiffViewToggles,
 ) -> ContextMenuModel {
-    let DiffViewToggles {
-        reveal_whitespace_chars,
-        word_wrap,
-        show_line_numbers,
-        italic_comments,
-        lens,
-    } = toggles;
-    let show_whitespace = comparison.whitespace == DiffWhitespaceMode::Show;
-    let next_mode = comparison.whitespace.toggled();
-    let ignore_case = comparison.case == DiffCaseMode::Ignore;
-    let ignore_layout = comparison.layout == DiffLayoutMode::Ignore;
-
     ContextMenuModel::new(vec![
         ContextMenuItem::Header("Diff actions".into()),
         ContextMenuItem::Separator,
-        ContextMenuItem::Entry {
-            label: "Show whitespace changes".into(),
-            icon: show_whitespace.then_some("icons/check.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::SetDiffViewOption(
-                DiffViewOption::Whitespace(next_mode),
-            )),
-        },
-        ContextMenuItem::Entry {
-            label: "Ignore case".into(),
-            icon: ignore_case.then_some("icons/check.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::SetDiffViewOption(DiffViewOption::Case(
-                comparison.case.toggled(),
-            ))),
-        },
-        ContextMenuItem::Entry {
-            label: "Ignore layout changes".into(),
-            icon: ignore_layout.then_some("icons/check.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::SetDiffViewOption(
-                DiffViewOption::Layout(comparison.layout.toggled()),
-            )),
-        },
-        ContextMenuItem::Entry {
-            label: "Reveal whitespace characters".into(),
-            icon: reveal_whitespace_chars.then_some("icons/check.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::SetDiffViewOption(
-                DiffViewOption::RevealWhitespace(!reveal_whitespace_chars),
-            )),
-        },
-        ContextMenuItem::Entry {
-            label: "Word wrap".into(),
-            icon: word_wrap.then_some("icons/check.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::SetDiffViewOption(
-                DiffViewOption::WordWrap(!word_wrap),
-            )),
-        },
-        ContextMenuItem::Entry {
-            label: "Show line numbers".into(),
-            icon: show_line_numbers.then_some("icons/check.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::SetDiffViewOption(
-                DiffViewOption::LineNumbers(!show_line_numbers),
-            )),
-        },
-        ContextMenuItem::Entry {
-            label: "Render comments as italic".into(),
-            icon: italic_comments.then_some("icons/check.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::SetDiffViewOption(
-                DiffViewOption::ItalicComments(!italic_comments),
-            )),
-        },
-        ContextMenuItem::Entry {
-            label: "Show Diff Lens".into(),
-            icon: lens.then_some("icons/check.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::SetDiffViewOption(DiffViewOption::Lens(
-                !lens,
-            ))),
-        },
+        toggle(
+            "Show whitespace changes",
+            comparison.whitespace == DiffWhitespaceMode::Show,
+            DiffViewOption::Whitespace(comparison.whitespace.toggled()),
+        ),
+        toggle(
+            "Ignore case",
+            comparison.case == DiffCaseMode::Ignore,
+            DiffViewOption::Case(comparison.case.toggled()),
+        ),
+        toggle(
+            "Ignore layout changes",
+            comparison.layout == DiffLayoutMode::Ignore,
+            DiffViewOption::Layout(comparison.layout.toggled()),
+        ),
+        toggle(
+            "Reveal whitespace characters",
+            toggles.reveal_whitespace_chars,
+            DiffViewOption::RevealWhitespace(!toggles.reveal_whitespace_chars),
+        ),
+        toggle(
+            "Word wrap",
+            toggles.word_wrap,
+            DiffViewOption::WordWrap(!toggles.word_wrap),
+        ),
+        toggle(
+            "Show line numbers",
+            toggles.show_line_numbers,
+            DiffViewOption::LineNumbers(!toggles.show_line_numbers),
+        ),
+        marker_map_entry(toggles.show_marker_map),
+        toggle(
+            "Render comments as italic",
+            toggles.italic_comments,
+            DiffViewOption::ItalicComments(!toggles.italic_comments),
+        ),
+        toggle(
+            "Show Diff Lens",
+            toggles.lens,
+            DiffViewOption::Lens(!toggles.lens),
+        ),
     ])
 }
 
@@ -211,17 +220,18 @@ mod tests {
     use super::*;
 
     /// The defaults a new window starts with.
-    const LINE_NUMBERS_ONLY: DiffViewToggles = DiffViewToggles {
+    const DEFAULT_TOGGLES: DiffViewToggles = DiffViewToggles {
         reveal_whitespace_chars: false,
         word_wrap: false,
         show_line_numbers: true,
+        show_marker_map: true,
         italic_comments: false,
         lens: false,
     };
 
     #[test]
     fn model_toggles_whitespace_mode() {
-        let model = model_for_diff_actions(DiffWhitespaceMode::Show.into(), LINE_NUMBERS_ONLY);
+        let model = model_for_diff_actions(DiffWhitespaceMode::Show.into(), DEFAULT_TOGGLES);
 
         assert!(model.items.iter().any(|item| {
             matches!(
@@ -244,7 +254,7 @@ mod tests {
             )
         }));
 
-        let model = model_for_diff_actions(DiffWhitespaceMode::Ignore.into(), LINE_NUMBERS_ONLY);
+        let model = model_for_diff_actions(DiffWhitespaceMode::Ignore.into(), DEFAULT_TOGGLES);
         assert!(model.items.iter().any(|item| {
             matches!(
                 item,
@@ -272,7 +282,7 @@ mod tests {
                 case,
                 ..DiffComparison::default()
             };
-            model_for_diff_actions(comparison, LINE_NUMBERS_ONLY)
+            model_for_diff_actions(comparison, DEFAULT_TOGGLES)
                 .items
                 .iter()
                 .find_map(|item| match item {
@@ -280,7 +290,7 @@ mod tests {
                         label,
                         icon,
                         action,
-                        disabled: false,
+                        disabled_reason: None,
                         ..
                     } if label.as_ref() == "Ignore case" => match action.as_ref() {
                         ContextMenuAction::SetDiffViewOption(DiffViewOption::Case(mode)) => {
@@ -310,7 +320,7 @@ mod tests {
             DiffWhitespaceMode::Show.into(),
             DiffViewToggles {
                 reveal_whitespace_chars: true,
-                ..LINE_NUMBERS_ONLY
+                ..DEFAULT_TOGGLES
             },
         );
 
@@ -377,7 +387,7 @@ mod tests {
                 DiffWhitespaceMode::Show.into(),
                 DiffViewToggles {
                     italic_comments,
-                    ..LINE_NUMBERS_ONLY
+                    ..DEFAULT_TOGGLES
                 },
             );
             assert!(
@@ -413,7 +423,7 @@ mod tests {
                 DiffComparison::default(),
                 DiffViewToggles {
                     lens,
-                    ..LINE_NUMBERS_ONLY
+                    ..DEFAULT_TOGGLES
                 },
             )
             .items
@@ -423,7 +433,7 @@ mod tests {
                     label,
                     icon,
                     action,
-                    disabled: false,
+                    disabled_reason: None,
                     ..
                 } if label.as_ref() == "Show Diff Lens" => match action.as_ref() {
                     ContextMenuAction::SetDiffViewOption(DiffViewOption::Lens(enabled)) => {

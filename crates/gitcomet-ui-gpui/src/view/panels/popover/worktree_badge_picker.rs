@@ -1,3 +1,4 @@
+use super::picker_nav::NavRows;
 use super::*;
 use std::rc::Rc;
 
@@ -26,15 +27,6 @@ pub(super) struct WorktreeBadgeRows {
     pub(super) marked_index: Option<usize>,
 }
 
-/// Ref the create row bases a new worktree on: the current branch, or `HEAD`
-/// when detached or not yet loaded.
-fn create_base_ref(repo: &RepoState) -> String {
-    match &repo.head_branch {
-        Loadable::Ready(head) if head != "HEAD" => head.clone(),
-        _ => "HEAD".to_string(),
-    }
-}
-
 /// Takes the repository rather than the host so the result is a pure function of
 /// its inputs, which is what lets [`rows_cache`](super::rows_cache) memoise it
 /// across frames.
@@ -51,7 +43,7 @@ pub(super) fn rows(repo: &RepoState, query: &str) -> WorktreeBadgeRows {
     // Create row first, mirroring the placeholder's "select or type to create".
     // Its searchable text is the query itself, so it survives any filter —
     // `match_items` drops rows whose match text does not contain the query.
-    let base = create_base_ref(repo);
+    let base = WorktreeSource::head_branch(repo).label();
     let query = query.trim();
     // The base ref goes on the detail line rather than trailing the title, so this
     // row is the same height as the worktree rows below it and the list reads as one
@@ -196,14 +188,17 @@ pub(super) fn cached(
     })
 }
 
-/// Payloads for the rows surviving `query`, in the order the picker renders them
-/// — the list keyboard navigation walks.
 pub(super) fn nav_targets(
     this: &PopoverHost,
     repo_id: RepoId,
     query: &str,
-) -> Vec<WorktreeBadgeRow> {
-    cached(this, repo_id, query).filtered_payloads()
+    cx: &gpui::Context<PopoverHost>,
+) -> NavRows<WorktreeBadgeRow> {
+    if let Some(nav_len) = picker_row_menu::nav_len(this, cx) {
+        NavRows::row_menu(nav_len, WorktreeBadgeRow::RowAction)
+    } else {
+        NavRows::rows(cached(this, repo_id, query), std::convert::identity)
+    }
 }
 
 /// Activates a row: opens the worktree, or hands the query to the Add dialog.
@@ -238,8 +233,7 @@ pub(super) fn activate(
             };
             // A new branch off the base the row's "based on <head>" label names.
             this.pending_worktree_add_prefill = Some(WorktreeAddPrefill {
-                source: create_base_ref(repo),
-                create_branch: true,
+                source: WorktreeSource::head_branch(repo),
                 new_branch: query.trim().to_string(),
                 open_after: false,
             });

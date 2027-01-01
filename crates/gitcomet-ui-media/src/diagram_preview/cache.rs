@@ -307,12 +307,16 @@ impl DiagramCache {
     }
 }
 pub(super) struct AppDiagramCache(pub(super) Arc<DiagramCache>);
-impl gpui::Global for AppDiagramCache {}
+gitcomet_ui_kit::global_state!(AppDiagramCache);
 pub(super) fn cache(cx: &mut App) -> Arc<DiagramCache> {
-    if !cx.has_global::<AppDiagramCache>() {
-        cx.set_global(AppDiagramCache(Arc::new(DiagramCache::default())));
+    if cx.try_read_global::<AppDiagramCache>().is_none() {
+        gitcomet_ui_kit::globals::set(cx, AppDiagramCache(Arc::new(DiagramCache::default())));
     }
-    let cache = cx.global::<AppDiagramCache>().0.clone();
+    let cache = cx
+        .try_read_global::<AppDiagramCache>()
+        .expect("AppDiagramCache global")
+        .0
+        .clone();
     let dropped = std::mem::take(&mut cache.inner.lock().unwrap().dropped);
     for image in dropped {
         cx.drop_image(image, None);

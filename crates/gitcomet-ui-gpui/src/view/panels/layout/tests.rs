@@ -366,6 +366,7 @@ fn file_status(path: &str, kind: FileStatusKind) -> FileStatus {
         path: PathBuf::from(path),
         kind,
         conflict: None,
+        submodule: None,
     }
 }
 
@@ -397,9 +398,7 @@ fn with_commit_pane(
     check: impl FnOnce(&mut DetailsPaneView),
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         let pane = view.read(app).details_pane.clone();
         pane.update(app, |pane, _cx| {
@@ -455,7 +454,7 @@ fn commit_options_carry_the_hook_choice_to_commit_and_amend() {
                 } else {
                     GitHooks::Run
                 };
-                match options.msg(repo_id, "message".to_string()) {
+                match options.msg(repo_id, "message".to_string(), None, None) {
                     Msg::Commit {
                         repo_id: id,
                         request:
@@ -472,6 +471,17 @@ fn commit_options_carry_the_hook_choice_to_commit_and_amend() {
                     }
                     other => panic!("expected a commit message, got {other:?}"),
                 }
+                let shelve = gitcomet_state::model::SubmoduleShelve {
+                    paths: vec!["vendor/lib".into()],
+                    message: "Shelved".into(),
+                };
+                assert!(
+                    matches!(
+                        options.msg(repo_id, "message".to_string(), Some(shelve.clone()), None),
+                        Msg::CommitShelvingSubmodules { shelve: sent, .. } if sent == shelve
+                    ),
+                    "{options:?}"
+                );
             }
         }
     }

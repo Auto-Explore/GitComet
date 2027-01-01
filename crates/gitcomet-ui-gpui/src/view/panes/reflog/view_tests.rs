@@ -164,6 +164,26 @@ fn the_filter_box_sits_at_the_trailing_edge_of_the_header(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+fn the_reflog_chevron_marks_head_only_while_it_is_visible(cx: &mut gpui::TestAppContext) {
+    let (pane, repo_id, cx) = open_pane(cx, reflog_entries(3));
+    crate::test_support::refresh_and_draw(cx);
+    let marker = cx.debug_bounds("reflog_head_chevron").unwrap();
+    let head = cx.debug_bounds("reflog_row-0").unwrap();
+    assert_eq!(marker.center().y, head.center().y);
+    let selector = cx.debug_bounds("reflog_selector-0").unwrap();
+    assert!(marker.right() <= selector.left());
+
+    let input = pane.read_with(&*cx, |pane, _| pane.panels[&repo_id].query_input.clone());
+    input.update(cx, |input, cx| input.set_text("entry 1", cx));
+    crate::test_support::refresh_and_draw(cx);
+    assert!(cx.debug_bounds("reflog_head_chevron").is_none());
+    assert_eq!(
+        cx.debug_bounds("reflog_selector-1").unwrap().left(),
+        selector.left()
+    );
+}
+
+#[gpui::test]
 fn selecting_a_reflog_entry_highlights_only_its_selector(cx: &mut gpui::TestAppContext) {
     let mut entries = reflog_entries(3);
     entries[1].new_id = entries[0].new_id.clone();
@@ -360,7 +380,7 @@ fn narrow_reflog_columns_keep_the_message_visible_with_large_text(cx: &mut gpui:
             ..Default::default()
         };
         cx.update(|window, app| {
-            app.set_global(metrics);
+            gitcomet_ui_kit::globals::set(app, metrics);
             crate::theme::set_window_theme(
                 app,
                 window.window_handle().window_id(),

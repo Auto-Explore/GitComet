@@ -57,17 +57,19 @@ impl GixRepo {
             .emit_empty_directories(true)
             .recurse_repositories(false);
 
-        let mut delegate = CollectWorktreePaths::default();
+        let mut listing = WorktreeListing::default();
         repo.dirwalk(
             &index,
             Vec::<gix::bstr::BString>::new(),
             &AtomicBool::default(),
             options,
-            &mut delegate,
+            &mut listing,
         )
         .map_err(|e| Error::new(ErrorKind::Backend(format!("gix dirwalk: {e}"))))?;
 
-        Ok(flatten_worktree_paths(delegate.paths))
+        let mut out = Vec::with_capacity(listing.path_count);
+        flatten_worktree_dir(listing.root, "", 0, &mut out);
+        Ok(out)
     }
 
     pub(super) fn list_tree_files_at_commit_impl(
@@ -97,16 +99,18 @@ impl GixRepo {
 /// descend into ignored directories and into nested repositories, which is the
 /// pruning this listing depends on.
 #[derive(Default)]
-struct CollectWorktreePaths {
-    paths: Vec<(String, bool)>,
+struct WorktreeListing {
+    root: WorktreeDir,
+    path_count: usize,
 }
 
-impl gix::dir::walk::Delegate for CollectWorktreePaths {
+impl gix::dir::walk::Delegate for WorktreeListing {
     fn emit(
         &mut self,
         entry: gix::dir::EntryRef<'_>,
         _collapsed_directory_status: Option<gix::dir::entry::Status>,
     ) -> gix::dir::walk::Action {
+        use gix::bstr::ByteSlice as _;
         use gix::dir::entry::Kind;
 
         let is_directory = match entry.disk_kind {
@@ -121,18 +125,13 @@ impl gix::dir::walk::Delegate for CollectWorktreePaths {
         if gitcomet_core::path_utils::has_service_owned_git_component(&entry.rela_path) {
             return gix::dir::walk::Action::Continue(());
         }
-        let path = entry.rela_path.to_string();
+        let path = entry.rela_path.to_str_lossy();
         if !path.is_empty() {
-            self.paths.push((path, is_directory));
+            self.root.insert(&path, is_directory);
+            self.path_count += 1;
         }
         gix::dir::walk::Action::Continue(())
     }
-}
-
-#[derive(Default)]
-struct WorktreeDir {
-    dirs: BTreeMap<String, WorktreeDir>,
-    files: BTreeSet<String>,
 }
 
 /// The walk emits leaves only, in readdir order, so intermediate directories are
@@ -140,29 +139,36 @@ struct WorktreeDir {
 /// [`collect_tree_entries`]. Both sources must agree on ordering and path form,
 /// or expansion state and reveal-by-path stop matching when switching between the
 /// live tree and a commit's tree.
-fn flatten_worktree_paths(paths: Vec<(String, bool)>) -> Vec<FileEntry> {
-    let path_count = paths.len();
-    let mut root = WorktreeDir::default();
+#[derive(Default)]
+struct WorktreeDir {
+    dirs: BTreeMap<String, WorktreeDir>,
+    files: BTreeSet<String>,
+}
 
-    for (path, is_directory) in paths {
-        let mut node = &mut root;
-        let mut components = path.split('/').filter(|c| !c.is_empty()).peekable();
-        while let Some(component) = components.next() {
-            if components.peek().is_some() || is_directory {
-                node = node.dirs.entry(component.to_string()).or_default();
+impl WorktreeDir {
+    fn insert(&mut self, path: &str, is_directory: bool) {
+        let path = path.trim_matches('/');
+        if let Some((name, rest)) = path.split_once('/') {
+            // Look up a shared directory without allocating a key for each file.
+            if let Some(child) = self.dirs.get_mut(name) {
+                return child.insert(rest, is_directory);
+            }
+            self.dirs
+                .entry(name.to_owned())
+                .or_default()
+                .insert(rest, is_directory);
+        } else if !path.is_empty() {
+            if is_directory {
+                self.dirs.entry(path.to_owned()).or_default();
             } else {
-                node.files.insert(component.to_string());
+                self.files.insert(path.to_owned());
             }
         }
     }
-
-    let mut out = Vec::with_capacity(path_count);
-    flatten_worktree_dir(&root, "", 0, &mut out);
-    out
 }
 
 fn flatten_worktree_dir(
-    dir: &WorktreeDir,
+    dir: WorktreeDir,
     parent_path: &str,
     depth: usize,
     out: &mut Vec<FileEntry>,
@@ -175,13 +181,13 @@ fn flatten_worktree_dir(
         }
     };
 
-    for (name, child) in &dir.dirs {
+    for (name, child) in dir.dirs {
         // `PathBuf::from(String)` reuses the buffer: one allocation per entry
         // for the Arc rather than String + PathBuf + Arc.
-        let path = join(name);
+        let path = join(&name);
         let child_path = Arc::new(PathBuf::from(path));
         out.push(FileEntry {
-            name: name.clone(),
+            name,
             path: Arc::clone(&child_path),
             kind: FileEntryKind::Directory,
             depth,
@@ -195,10 +201,10 @@ fn flatten_worktree_dir(
         );
     }
 
-    for name in &dir.files {
+    for name in dir.files {
         out.push(FileEntry {
-            name: name.clone(),
-            path: Arc::new(PathBuf::from(join(name))),
+            path: Arc::new(PathBuf::from(join(&name))),
+            name,
             kind: FileEntryKind::File,
             depth,
             ignored: false,

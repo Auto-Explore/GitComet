@@ -30,7 +30,7 @@ fn model_for_recent_commit_messages(
                     label: first_message_line(&message.message, &message.summary),
                     icon: Some("icons/file.svg".into()),
                     shortcut: None,
-                    disabled: false,
+                    disabled_reason: None,
                     action: Box::new(ContextMenuAction::UseCommitMessage {
                         message: message.message.clone(),
                     }),

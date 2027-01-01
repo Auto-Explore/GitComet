@@ -337,6 +337,7 @@ fn other_ref_lists_loading_never_clear_a_focus() {
         Msg::Internal(crate::msg::InternalMsg::RemotesLoaded {
             repo_id: RepoId(1),
             result: Ok(crate::msg::LoadedRemotes {
+                push_destinations: Default::default(),
                 remotes: Vec::new(),
                 ssh_config: Default::default(),
             }),
@@ -381,6 +382,7 @@ fn a_successful_empty_list_clears_the_focus_it_governs() {
         Msg::Internal(crate::msg::InternalMsg::RemotesLoaded {
             repo_id: RepoId(1),
             result: Ok(crate::msg::LoadedRemotes {
+                push_destinations: Default::default(),
                 remotes: Vec::new(),
                 ssh_config: Default::default(),
             }),

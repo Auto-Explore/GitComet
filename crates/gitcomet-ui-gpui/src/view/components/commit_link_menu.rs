@@ -5,9 +5,11 @@ use gitcomet_core::domain::CommitId;
 use gitcomet_state::model::RepoId;
 use gpui::prelude::*;
 use gpui::{
-    ElementId, Entity, MouseUpEvent, Pixels, Point, SharedString, WeakEntity, Window, div, px,
+    App, Bounds, ElementId, Entity, MouseUpEvent, Pixels, Point, SharedString, WeakEntity, Window,
+    div, px,
 };
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// What a link inside a read-only text input points at.
@@ -24,6 +26,8 @@ pub struct MessageLink {
     pub target: LinkTarget,
 }
 
+type OpenMenu = dyn Fn(RepoId, LinkTarget, Bounds<Pixels>, &mut Window, &mut App);
+
 /// Wraps a read-only [`TextInput`](crate::kit::TextInput) and turns single
 /// clicks that land on one of its links into a menu anchored under the link.
 ///
@@ -34,24 +38,57 @@ pub struct CommitLinkMenu {
     repo_id: RepoId,
     links: Arc<[MessageLink]>,
     id: SharedString,
-    root_view: WeakEntity<GitCometView>,
+    open_menu: Rc<OpenMenu>,
     click: crate::kit::click::SubtargetClick<MessageLink>,
 }
 
 impl CommitLinkMenu {
-    pub fn new(
+    pub(crate) fn new(
         input: Entity<crate::kit::TextInput>,
         repo_id: RepoId,
         links: Arc<[MessageLink]>,
         id: impl Into<SharedString>,
         root_view: WeakEntity<GitCometView>,
     ) -> Self {
+        Self::with_opener(
+            input,
+            repo_id,
+            links,
+            id,
+            move |repo_id, target, anchor, window, cx| {
+                let kind = match target {
+                    LinkTarget::Commit { commit_id } => PopoverKind::CommitShaLinkMenu {
+                        repo_id,
+                        commit_id,
+                        edit_message: false,
+                    },
+                    LinkTarget::Url(url) => PopoverKind::WebLinkMenu {
+                        url,
+                        load_remote_image_url: None,
+                    },
+                };
+                let _ = root_view.request(
+                    RootRequest::OpenPopoverForBounds(kind.into(), anchor),
+                    Some(window),
+                    cx,
+                );
+            },
+        )
+    }
+
+    pub fn with_opener(
+        input: Entity<crate::kit::TextInput>,
+        repo_id: RepoId,
+        links: Arc<[MessageLink]>,
+        id: impl Into<SharedString>,
+        open_menu: impl Fn(RepoId, LinkTarget, Bounds<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
         Self {
             input,
             repo_id,
             links,
             id: id.into(),
-            root_view,
+            open_menu: Rc::new(open_menu),
             click: Default::default(),
         }
     }
@@ -100,20 +137,6 @@ impl CommitLinkMenu {
         self.links.get(ix)
     }
 
-    fn popover_kind_for(&self, target: &LinkTarget) -> PopoverKind {
-        match target {
-            LinkTarget::Commit { commit_id } => PopoverKind::CommitShaLinkMenu {
-                repo_id: self.repo_id,
-                commit_id: commit_id.clone(),
-                edit_message: false,
-            },
-            LinkTarget::Url(url) => PopoverKind::WebLinkMenu {
-                url: url.clone(),
-                load_remote_image_url: None,
-            },
-        }
-    }
-
     fn on_mouse_up(
         &mut self,
         event: &MouseUpEvent,
@@ -137,35 +160,25 @@ impl CommitLinkMenu {
             return;
         }
 
-        let Some(link) = self.link_at(event.position, cx) else {
+        let Some(link) = link else {
             return;
         };
-        let kind = self.popover_kind_for(&link.target);
-        let range = link.range.clone();
 
         // Anchor on the link's own box, so the menu opens flush under the words
         // it describes rather than on top of them or off beside the panel.
         let Some(anchor) = self
             .input
-            .read_with(cx, |input, _| input.hotspot_bounds(&range))
+            .read_with(cx, |input, _| input.hotspot_bounds(&link.range))
         else {
             return;
         };
 
         cx.stop_propagation();
 
-        // The popover lives on the root view, and this handler was reached from
-        // it — opening inline would re-enter the update that is already running.
-        let root_view = self.root_view.clone();
-        let window_handle = window.window_handle();
-        cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ = root_view.request(
-                    RootRequest::OpenPopoverForBounds(kind.into(), anchor),
-                    Some(window),
-                    cx,
-                );
-            });
+        let open_menu = Rc::clone(&self.open_menu);
+        let repo_id = self.repo_id;
+        window.defer(cx, move |window, cx| {
+            open_menu(repo_id, link.target, anchor, window, cx)
         });
     }
 }

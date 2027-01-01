@@ -186,7 +186,7 @@ fn an_extensions_tab_joins_the_repositorys_terminal_in_front(cx: &mut gpui::Test
     for seq in [30, 31] {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
-                let instance = test_terminal_instance(seq, None, cx);
+                let instance = test_support::terminal_instance(seq, None, cx);
                 this.add_terminal_tab(repo_id, instance, window, cx);
             })
         });
@@ -228,7 +228,7 @@ fn an_extensions_command_is_typed_once_the_shell_prints(cx: &mut gpui::TestAppCo
     let (sender, typed) = gitcomet_ui_terminal::PtySender::recording();
     cx.update(|window, app| {
         view.update(app, |this, cx| {
-            let mut instance = test_terminal_instance(40, Some(events_rx), cx);
+            let mut instance = test_support::terminal_instance(40, Some(events_rx), cx);
             instance.pty_sender = Some(sender);
             instance.pending_input = Some(typed_line("claude --resume abc"));
             this.add_terminal_tab(RepoId(1), instance, window, cx);

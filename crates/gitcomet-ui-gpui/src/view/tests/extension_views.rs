@@ -32,8 +32,7 @@ fn open_view<'a>(
 ) -> (gpui::Entity<GitCometView>, &'a mut gpui::VisualTestContext) {
     cx.update(|app| extension_host::install(registry, app));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             test_support::push_test_state(this, merging_repo(workdir), cx)
@@ -371,16 +370,14 @@ impl Extension for KeyboardViews {
     }
     fn register(&self, registrar: &mut Registrar) {
         for (id, more) in [("first", false), ("second", true)] {
-            let descriptor =
-                RepositoryViewDescriptor::new(id, "icons/history.svg", |_, window, app| {
-                    app.new(|cx| KeyboardView {
-                        focus: cx.focus_handle(),
-                        input: cx
-                            .new(|cx| components::TextInput::new(Default::default(), window, cx)),
-                    })
-                    .into()
+            let descriptor = RepositoryViewDescriptor::new(id, "icons/history.svg", |_, _, app| {
+                app.new(|cx| KeyboardView {
+                    focus: cx.focus_handle(),
+                    input: cx.new(|cx| components::TextInput::new(Default::default(), cx)),
                 })
-                .with_focus::<KeyboardView>();
+                .into()
+            })
+            .with_focus::<KeyboardView>();
             registrar.repository_view(
                 id,
                 if more {
@@ -404,9 +401,9 @@ fn switching_views_focuses_the_selected_view_once(cx: &mut gpui::TestAppContext)
             .read(app)
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
             .clone();
-        window.focus(&input.read(app).focus_handle(), app);
+        window.focus(&input.read(app).focus_handle(app), app);
         view.update(app, |view, cx| {
             view.select_routed_view(
                 crate::view::repository_views::RoutedArea::Main,
@@ -465,11 +462,14 @@ fn switching_views_focuses_the_selected_view_once(cx: &mut gpui::TestAppContext)
     }));
     click_debug_selector(cx, "repository_view_history");
     test_support::redraw(cx);
+    assert!(cx.debug_bounds("history_mode_header").is_some());
     assert!(cx.update(|window, app| {
         view.read(app)
-            .diff_renderer
+            .main_pane
             .read(app)
-            .diff_panel_focus_handle
+            .history_view
+            .read(app)
+            .history_panel_focus_handle
             .is_focused(window)
     }));
 }
@@ -516,11 +516,11 @@ impl Extension for SearchingViews {
         let probe = self.0.clone();
         registrar.details_tab(
             "searching",
-            DetailsTabDescriptor::new("Searching", move |_, window, app| {
+            DetailsTabDescriptor::new("Searching", move |_, _, app| {
                 let probe = probe.clone();
                 app.new(|cx| SearchingView {
                     focus: cx.focus_handle(),
-                    input: cx.new(|cx| components::TextInput::new(Default::default(), window, cx)),
+                    input: cx.new(|cx| components::TextInput::new(Default::default(), cx)),
                     probe,
                 })
                 .into()

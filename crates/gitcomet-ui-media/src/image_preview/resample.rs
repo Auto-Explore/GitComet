@@ -1,4 +1,6 @@
 use super::{filter::Sampling, source::Decoded};
+use fast_image_resize::images::{TypedImage, TypedImageRef};
+use fast_image_resize::pixels::F32x4;
 use fast_image_resize::{ResizeOptions, Resizer};
 
 pub(super) const TILE: u32 = 512;
@@ -68,33 +70,41 @@ pub(super) fn raster_region(
         }
         return Ok(result);
     }
-    let float_source: image::Rgba32FImage =
-        image::ImageBuffer::from_fn(right - left, bottom - top, |i, j| {
+    let (roi_width, roi_height) = (right - left, bottom - top);
+    let mut float_source = Vec::with_capacity(roi_width as usize * roi_height as usize);
+    for j in 0..roi_height {
+        for i in 0..roi_width {
             let p = source.get_pixel(left + i, top + j).0;
             let a = f32::from(p[3]) / 255.0;
-            image::Rgba([
+            float_source.push(F32x4::new([
                 f32::from(p[0]) / 255.0 * a,
                 f32::from(p[1]) / 255.0 * a,
                 f32::from(p[2]) / 255.0 * a,
                 a,
-            ])
-        });
-    let mut output_float = image::Rgba32FImage::new(w, h);
+            ]));
+        }
+    }
+    // Typed views compile the resizer for this one pixel type; the untyped
+    // entry point instantiates it for every pixel type the crate supports.
+    let float_source =
+        TypedImageRef::new(roi_width, roi_height, &float_source).map_err(|e| e.to_string())?;
+    let mut output_float = TypedImage::<F32x4>::new(w, h);
     let crop_x = f64::from(x) * dx - f64::from(left);
     let crop_y = f64::from(y) * dy - f64::from(top);
     // The last fractional tile can exceed the source by a few floating-point
     // ulps. Keep the crop inside the ROI without changing its sample phase.
-    let crop_width = (f64::from(w) * dx).min(f64::from(right - left) - crop_x);
-    let crop_height = (f64::from(h) * dy).min(f64::from(bottom - top) - crop_y);
+    let crop_width = (f64::from(w) * dx).min(f64::from(roi_width) - crop_x);
+    let crop_height = (f64::from(h) * dy).min(f64::from(roi_height) - crop_y);
     let options = ResizeOptions::new()
         .resize_alg(sampling.algorithm())
         .use_alpha(false)
         .crop(crop_x, crop_y, crop_width, crop_height);
     Resizer::new()
-        .resize(&float_source, &mut output_float, Some(&options))
+        .resize_typed(&float_source, &mut output_float, Some(&options))
         .map_err(|e| e.to_string())?;
+    let output_float = output_float.pixels();
     Ok(image::RgbaImage::from_fn(w, h, |i, j| {
-        let p = output_float.get_pixel(i, j).0;
+        let p = output_float[j as usize * w as usize + i as usize].0;
         let a = p[3].clamp(0.0, 1.0);
         let channel = |c: f32| {
             if a > 1e-8 {

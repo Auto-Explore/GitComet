@@ -52,7 +52,10 @@ impl GitBackend for BlockingFailingBackend {
 }
 
 /// Deterministic pane transitions complete inline; draw their final geometry.
-fn finish_pane_transitions(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) {
+pub(super) fn finish_pane_transitions(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+) {
     pump_until(cx, "pane transitions", |cx| {
         cx.update(|_, app| {
             let view = view.read(app);
@@ -87,7 +90,7 @@ fn pump_until(
     mut ready: impl FnMut(&mut gpui::VisualTestContext) -> bool,
 ) {
     let _timer = FixtureTimer::new("ui-wait", description);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if ready(cx) {
             return;
@@ -110,7 +113,7 @@ fn pump_until(
 
 fn wait_until(description: &str, ready: impl Fn() -> bool) {
     let _timer = FixtureTimer::new("ui-wait", description);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if ready() {
             return;
@@ -191,7 +194,6 @@ fn sync_view_snapshot(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitC
     cx.update(|_window, app| {
         view.update(app, |this, cx| test_support::sync_store_snapshot(this, cx));
     });
-    test_support::redraw(cx);
 }
 
 fn focus_detached_window_focus(cx: &mut gpui::VisualTestContext) {
@@ -295,6 +297,7 @@ fn state_with_active_diff(path: &str, kind: FileStatusKind) -> AppState {
         kind,
         conflict: (kind == FileStatusKind::Conflicted)
             .then_some(gitcomet_core::domain::FileConflictKind::BothModified),
+        submodule: None,
     }]));
     repo.diff_state.diff_target = Some(DiffTarget::working_tree(path, DiffArea::Unstaged));
     AppState {
@@ -304,6 +307,7 @@ fn state_with_active_diff(path: &str, kind: FileStatusKind) -> AppState {
     }
 }
 
+mod branch_actions;
 mod open_remote_in_browser;
 
 /// A Home window with the given saved workspaces and recent repositories, and
@@ -315,8 +319,7 @@ fn home_view_with(
 ) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     cx.update(|app| crate::workspaces::initialize_for_test(app, workspaces));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let home = view.read(app).home.clone();
@@ -355,6 +358,7 @@ fn named_saved_workspace(name: &str, repo: &str) -> gitcomet_state::session::Wor
 mod bar_placement;
 mod bare_mode;
 mod canvas_overlays;
+mod close_confirmations;
 mod commit_box_items;
 mod extension_sidebar;
 mod extension_signals;
@@ -362,15 +366,18 @@ mod extension_view_panels;
 mod extension_views;
 mod extensions;
 mod focused_diff_host;
+mod grouped_repo_tabs;
 mod hosted_file_lists;
 mod hosted_panes;
+mod hosted_progress;
 mod invalidation;
 mod modal_hovers;
 mod nav_timeline;
 mod notifications;
 mod panel_headers;
 mod previews;
-mod repo_tab_incoming;
+mod repo_tab_status;
+mod repo_tab_tracking;
 mod routing_palette;
 mod selection;
 mod sidebar_file_history_tab;

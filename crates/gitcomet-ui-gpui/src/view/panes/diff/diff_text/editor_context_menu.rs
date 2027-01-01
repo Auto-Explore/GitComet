@@ -96,15 +96,15 @@ impl DiffRenderer {
             .or(clicked_src_ix)
             .and_then(|ix| self.diff_file_for_src_ix.get(ix))
             .and_then(|p| p.as_deref())
-            .map(std::path::PathBuf::from);
-        let path = path
-            .or_else(|| sources.file_rel().map(std::path::Path::to_path_buf))
+            .map(std::path::Path::new)
+            .or_else(|| sources.file_rel())
+            .or_else(|| self.rendered_diff_target()?.file_path())
             .or_else(|| {
-                self.worktree_preview_path.as_ref().map(|abs| {
-                    let rel = abs.strip_prefix(&workdir).unwrap_or(abs);
-                    rel.to_path_buf()
-                })
-            });
+                self.worktree_preview_path
+                    .as_deref()
+                    .map(|abs| abs.strip_prefix(&workdir).unwrap_or(abs))
+            })
+            .map(std::path::Path::to_path_buf);
 
         let allow_patch_actions =
             allow_apply && !is_file_preview && !self.displays_converted_payload();
@@ -132,12 +132,13 @@ impl DiffRenderer {
                     self.prepare_line_patch_rows(materialized_diff, selected.change_src_ixs);
                 let lines_patch = DiffLineAction::stage_or_unstage(area)
                     .build_patch(&materialized_diff, &selected_change_src_ixs);
-                let discard_lines_patch = if area == DiffArea::Unstaged {
-                    DiffLineAction::Discard
-                        .build_patch(&materialized_diff, &selected_change_src_ixs)
-                } else {
-                    None
-                };
+                let discard_lines_patch =
+                    if area == DiffArea::Unstaged && self.store.policy.allow_edit {
+                        DiffLineAction::Discard
+                            .build_patch(&materialized_diff, &selected_change_src_ixs)
+                    } else {
+                        None
+                    };
                 let lines_count = lines_patch
                     .as_ref()
                     .map(|_| selected_change_src_ixs.len())

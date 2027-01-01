@@ -10,7 +10,7 @@ fn reflog_table_reserved_width(ui_scale: UiScale) -> Pixels {
         ui_scale,
         REFLOG_MARKER_COLUMN_PX + REFLOG_AVATAR_COLUMN_PX + REFLOG_MESSAGE_MIN_WIDTH_PX,
     ) + ui_scale.px(REFLOG_TABLE_PADDING_PX * 2.0 + REFLOG_CELL_GAP_PX * REFLOG_COLUMN_GAP_COUNT)
-        + components::Scrollbar::gutter(components::ScrollbarAxis::Vertical)
+        + components::Scrollbar::gutter()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -159,13 +159,11 @@ impl ReflogPaneView {
                     .flex_1()
                     .min_w(
                         reflog_column(ui_scale, REFLOG_MESSAGE_MIN_WIDTH_PX)
-                            + components::Scrollbar::gutter(components::ScrollbarAxis::Vertical),
+                            + components::Scrollbar::gutter(),
                     )
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .pr(components::Scrollbar::gutter(
-                        components::ScrollbarAxis::Vertical,
-                    ))
+                    .pr(components::Scrollbar::gutter())
                     .child("Message"),
             )
             .into_any()

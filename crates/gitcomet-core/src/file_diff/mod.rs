@@ -36,6 +36,7 @@ pub(super) const SIDE_BY_SIDE_SPARSE_POSITIONAL_MAX_BLOCK_LEN: usize = 1;
 pub(super) const UTF8_SUBSLICE_BOUNDARY_LOOKAROUND_BYTES: usize = 3;
 
 mod edits;
+mod from_patch;
 mod line_map;
 mod plan;
 mod rows;
@@ -43,6 +44,7 @@ pub mod structural;
 mod text;
 
 pub(crate) use edits::*;
+pub use from_patch::build_file_diff_plan_from_patch;
 pub use line_map::LineToRowMap;
 pub use plan::*;
 pub use rows::*;

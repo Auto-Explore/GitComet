@@ -1,5 +1,6 @@
 use super::dialog_size::DialogSize;
 use super::*;
+use crate::clipboard::CopySource;
 use crate::kit::interaction as controls;
 use gitcomet_ui_terminal::{terminal_default_background, terminal_default_foreground};
 
@@ -66,10 +67,10 @@ fn text(
         .entry(key.clone())
         .or_insert_with(|| {
             let input = cx.new(|cx| {
-                let mut input = components::TextInput::new_inert(
+                let mut input = components::TextInput::new(
                     components::TextInputOptions {
                         read_only: true,
-                        chromeless: true,
+                        chrome: components::TextInputChrome::None,
                         multiline: matches!(section, TextSection::Output | TextSection::Command),
                         soft_wrap: matches!(section, TextSection::Output | TextSection::Command),
                         ..Default::default()
@@ -139,14 +140,7 @@ const HOOK_ACTIVITY_COMMAND_MAX_HEIGHT_PX: f32 = 104.0;
 /// Smallest the dialog opens at, and the share of the window it takes when
 /// there is more room than that. Hook output is wide and long, so give it the
 /// space rather than scrolling a fixed box, but stop short of the whole window.
-const DIALOG_SIZE: DialogSize = DialogSize {
-    width_px: 900.0,
-    height_px: 680.0,
-    max_width_px: 1600.0,
-    max_height_px: 1100.0,
-    width_fraction: 0.72,
-    height_fraction: 0.8,
-};
+const DIALOG_SIZE: DialogSize = DialogSize::large(0.72, 0.8);
 const HISTORY_RAIL_WIDTH_PX: f32 = 220.0;
 
 fn status_label(status: GitHookOperationStatus) -> &'static str {
@@ -384,9 +378,7 @@ pub(super) fn visible_scroll_surface(
     scroll: ScrollHandle,
     child: impl IntoElement,
 ) -> AnyElement {
-    let scrollbar = components::Scrollbar::new(scrollbar_id, scroll.clone()).always_visible();
-    #[cfg(test)]
-    let scrollbar = scrollbar.debug_selector(scrollbar_id);
+    let scrollbar = components::Scrollbar::new(scrollbar_id, scroll.clone());
 
     let surface = restrict_scroll_to_vertical_axis(
         div()
@@ -397,7 +389,7 @@ pub(super) fn visible_scroll_surface(
             .min_w(px(0.0))
             .min_h(px(0.0))
             .pr(components::Scrollbar::visible_gutter(
-                scroll.clone(),
+                &scroll,
                 components::ScrollbarAxis::Vertical,
             ))
             .overflow_y_scroll()
@@ -487,6 +479,7 @@ fn operation_detail(
     let output = operation.combined_output();
     let copy_output = output.clone();
     let active = operation.status.is_active();
+    let stopping = operation.status == GitHookOperationStatus::Cancelling;
 
     let hooks_content = div()
         .w_full()
@@ -708,12 +701,13 @@ fn operation_detail(
                 "Copy output",
             )
             .style(components::ButtonStyle::Outlined)
-            .disabled(copy_output.is_empty())
-            .on_click(theme, cx, move |_this, _e, _window, cx| {
-                crate::clipboard::write_text(
-                    cx,
+            .disabled_when(copy_output.is_empty(), "There is no output to copy.")
+            .on_click(theme, cx, move |this, _e, _window, cx| {
+                this.copy_text(
                     copy_output.clone(),
-                    crate::clipboard::CopySource::HookActivity,
+                    CopySource::HookActivity,
+                    "Git output",
+                    cx,
                 );
             }),
         )
@@ -724,35 +718,25 @@ fn operation_detail(
                     "Copy command",
                 )
                 .style(components::ButtonStyle::Outlined)
-                .on_click(theme, cx, move |_this, _e, _window, cx| {
-                    crate::clipboard::write_text(
-                        cx,
-                        command.to_string(),
-                        crate::clipboard::CopySource::HookActivity,
-                    );
-                })
-                .debug_selector(move || format!("hook_activity_copy_command_{}", operation_id.0)),
+                .on_click(theme, cx, move |this, _e, _window, cx| {
+                    this.copy_text(command.to_string(), CopySource::HookActivity, "Command", cx);
+                }),
             )
         })
         .when(active, |actions| {
             actions.child(
                 components::Button::new(
                     format!("hook_activity_stop_{}", operation_id.0),
-                    if operation.status == GitHookOperationStatus::Cancelling {
-                        "Stopping…"
-                    } else {
-                        "Stop"
-                    },
+                    if stopping { "Stopping…" } else { "Stop" },
                 )
                 .style(components::ButtonStyle::Danger)
-                .disabled(operation.status == GitHookOperationStatus::Cancelling)
+                .disabled_when(stopping, "This operation is already stopping.")
                 .on_click(theme, cx, move |this, _e, _window, _cx| {
                     this.store.dispatch(Msg::CancelGitOperation {
                         repo_id,
                         operation_id,
                     });
-                })
-                .debug_selector(move || format!("hook_activity_stop_{}", operation_id.0)),
+                }),
             )
         });
 
@@ -962,7 +946,6 @@ pub(super) fn panel(
         .on_click(theme, cx, |this, _e, _window, cx| {
             this.minimize_hook_activity(cx)
         })
-        .debug_selector(|| "hook_activity_minimize".to_string())
         .on_mouse_move(
             cx.listener(move |_this, event: &MouseMoveEvent, _window, cx| {
                 let _ = minimize_tooltip_host_for_move.update(cx, |host, cx| {
@@ -1002,7 +985,6 @@ pub(super) fn panel(
         .on_click(theme, cx, |this, _e, _window, cx| {
             this.close_hook_activity(cx)
         })
-        .debug_selector(|| "hook_activity_close".to_string())
         .on_mouse_move(
             cx.listener(move |_this, event: &MouseMoveEvent, _window, cx| {
                 let _ = close_tooltip_host_for_move.update(cx, |host, cx| {

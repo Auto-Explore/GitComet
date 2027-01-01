@@ -38,8 +38,7 @@ fn menu_with_repo(
     kind: PopoverKind,
 ) -> ContextMenuModel {
     let (store, events) = AppStore::new(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(7);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_focus_menu",

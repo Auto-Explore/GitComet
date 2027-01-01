@@ -10,13 +10,45 @@ use gpui::{
 pub fn painted_when(visible: impl Fn() -> bool + 'static, child: impl IntoElement) -> PaintedWhen {
     PaintedWhen {
         child: Some(child.into_any_element()),
-        visible: Box::new(visible),
+        visible: Box::new(move |_, _| visible()),
     }
 }
 
+/// Lays `child` out every frame but paints it only while it is at least
+/// `min_width` wide: a part of a line that gives way is dropped whole once
+/// too little of it is left to read.
+pub fn painted_when_at_least(min_width: Pixels, child: impl IntoElement) -> PaintedWhen {
+    painted_when_bounds(move |bounds| bounds.size.width >= min_width, child)
+}
+
+/// [`painted_when`], asked with the bounds layout gave `child`.
+pub fn painted_when_bounds(
+    visible: impl Fn(Bounds<Pixels>) -> bool + 'static,
+    child: impl IntoElement,
+) -> PaintedWhen {
+    PaintedWhen {
+        child: Some(child.into_any_element()),
+        visible: Box::new(move |bounds, _| visible(bounds)),
+    }
+}
+
+/// Keep a fully clipped control out of the hit-test tree and tab order.
+/// The control still participates in layout, so it can reappear on resize.
+pub fn painted_when_in_view(child: impl IntoElement) -> PaintedWhen {
+    PaintedWhen {
+        child: Some(child.into_any_element()),
+        visible: Box::new(|bounds, window| {
+            !bounds.intersect(&window.content_mask().bounds).is_empty()
+        }),
+    }
+}
+
+type Visibility = dyn Fn(Bounds<Pixels>, &Window) -> bool;
+
 pub struct PaintedWhen {
     child: Option<AnyElement>,
-    visible: Box<dyn Fn() -> bool>,
+    /// Asked with the child's own bounds.
+    visible: Box<Visibility>,
 }
 
 impl Element for PaintedWhen {
@@ -46,12 +78,12 @@ impl Element for PaintedWhen {
         &mut self,
         _global_id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         child: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let visible = (self.visible)();
+        let visible = (self.visible)(bounds, window);
         if visible {
             child.prepaint(window, cx);
         }

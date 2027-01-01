@@ -30,6 +30,7 @@ pub enum HostError {
     InvalidRequest(SharedString),
     /// The terminal tab has closed.
     TerminalClosed,
+    PanelClosed,
 }
 
 impl fmt::Display for HostError {
@@ -38,6 +39,7 @@ impl fmt::Display for HostError {
             Self::WindowClosed => "the window has closed",
             Self::RepositoryClosed => "the repository has closed",
             Self::TerminalClosed => "the terminal has closed",
+            Self::PanelClosed => "the side panel has closed",
             Self::Unsupported => "this window does not support the request",
             Self::InvalidRequest(reason) => reason,
         })
@@ -189,6 +191,30 @@ pub trait WindowHostImpl {
         place: Option<crate::Place>,
         cx: &mut App,
     ) -> Result<(), HostError>;
+    fn side_panel_layout(
+        &self,
+        _feature: &ContributionId,
+        _cx: &App,
+    ) -> Result<crate::SidePanelLayout, HostError> {
+        Err(HostError::Unsupported)
+    }
+    fn open_side_panel(
+        &self,
+        _repository: &RepositoryHandle,
+        _request: crate::SidePanelRequest,
+        _cx: &mut App,
+    ) -> Result<crate::SidePanelHandle, HostError> {
+        Err(HostError::Unsupported)
+    }
+    fn open_history_diff(
+        &self,
+        _repository: &RepositoryHandle,
+        _target: gitcomet_core::domain::DiffTarget,
+        _placement: Option<crate::SidePanelPlacement>,
+        _cx: &mut App,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unsupported)
+    }
     fn record_place(
         &self,
         _repository: &RepositoryHandle,
@@ -514,6 +540,14 @@ pub trait WindowHostImpl {
         cx: &mut App,
     ) -> Result<(), HostError>;
 
+    /// Shows a progress card until its handle closes or drops. A window
+    /// with no place for one answers [`HostError::Unsupported`].
+    fn progress(
+        &self,
+        spec: crate::ProgressCardSpec,
+        cx: &mut App,
+    ) -> Result<crate::ProgressCard, HostError>;
+
     /// Opens a window of its own showing `content`, titled `title`.
     fn open_window(
         &self,
@@ -529,6 +563,9 @@ pub trait WindowHostImpl {
     fn open_url(&self, url: &str, cx: &mut App) -> Result<(), HostError>;
 
     fn open_path(&self, path: &Path, cx: &mut App) -> Result<(), HostError>;
+
+    /// Quits through the close guards, then starts `executable`.
+    fn request_restart(&self, executable: PathBuf, cx: &mut App) -> Result<(), HostError>;
 
     /// The extension's saved state for this window's workspace.
     fn workspace_state(
@@ -595,7 +632,7 @@ pub struct WindowHost(Rc<dyn WindowHostImpl>);
 /// The incident recovered by this process at startup.
 #[doc(hidden)]
 pub struct RecoveredExit(pub crate::StartupExitReport);
-impl gitcomet_ui_kit::gpui::Global for RecoveredExit {}
+gitcomet_ui_kit::global_state!(RecoveredExit);
 
 impl WindowHost {
     /// The local incident currently offered for review by this window.
@@ -603,7 +640,7 @@ impl WindowHost {
         if !self.is_open(cx) {
             return None;
         }
-        cx.try_global::<RecoveredExit>()
+        cx.try_read_global::<RecoveredExit>()
             .map(|exit| exit.0.clone())
             .filter(|report| !report.acknowledged())
     }
@@ -655,6 +692,43 @@ impl WindowHost {
     ) -> Result<(), HostError> {
         self.check(repository, cx)?;
         self.0.navigate(repository, target, place, cx)
+    }
+
+    pub fn side_panel_layout(
+        &self,
+        feature: &ContributionId,
+        cx: &App,
+    ) -> Result<crate::SidePanelLayout, HostError> {
+        if !self.is_open(cx) {
+            return Err(HostError::WindowClosed);
+        }
+        self.0.side_panel_layout(feature, cx)
+    }
+
+    pub fn open_side_panel(
+        &self,
+        repository: &RepositoryHandle,
+        request: crate::SidePanelRequest,
+        cx: &mut App,
+    ) -> Result<crate::SidePanelHandle, HostError> {
+        self.check(repository, cx)?;
+        self.0.open_side_panel(repository, request, cx)
+    }
+
+    pub fn open_history_diff(
+        &self,
+        repository: &RepositoryHandle,
+        target: gitcomet_core::domain::DiffTarget,
+        placement: Option<crate::SidePanelPlacement>,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.check(repository, cx)?;
+        if target.worktree().is_some() {
+            return Err(HostError::InvalidRequest(
+                "Open a linked worktree diff in a hosted pane".into(),
+            ));
+        }
+        self.0.open_history_diff(repository, target, placement, cx)
     }
 
     /// Records a deliberate visit in a view with a place handler. A visible
@@ -872,6 +946,8 @@ impl WindowHost {
         self.0.reveal_commit(repository, commit, cx)
     }
 
+    /// While a resolver is installed, the commit form does not show who Git
+    /// would record, since the resolver decides that when a commit starts.
     pub fn set_commit_identity_resolver(
         &self,
         resolver: Option<crate::CommitIdentityResolver>,
@@ -1194,6 +1270,18 @@ impl WindowHost {
         self.toast(crate::NotificationKind::Error, message, actions, cx)
     }
 
+    /// Shows a progress card for the extension's own long work, drawn as
+    /// the host draws fetch and pull. Update it through the handle; closing or
+    /// dropping the handle removes the card. A Settings window has no place
+    /// for one and answers [`HostError::Unsupported`].
+    pub fn progress(
+        &self,
+        spec: crate::ProgressCardSpec,
+        cx: &mut App,
+    ) -> Result<crate::ProgressCard, HostError> {
+        self.0.progress(spec, cx)
+    }
+
     /// Opens a window of its own showing `content`, such as a pane's view
     /// popped out of the extension's layout (mount a view in one window at a
     /// time). It closes with this window; `on_closed` runs once when it
@@ -1224,6 +1312,19 @@ impl WindowHost {
     /// Opens `path` with its default application, like [`Self::open_url`].
     pub fn open_path(&self, path: &Path, cx: &mut App) -> Result<(), HostError> {
         self.0.open_path(path, cx)
+    }
+
+    /// Quits the application once this update ends, as the user's own quit
+    /// does, then starts `executable`: the installed path of a build an
+    /// update has just put in place. The running process cannot stand in for
+    /// it, since its own path may by then name the file that was replaced.
+    ///
+    /// Every close guard is asked first, and cancelling one's prompt cancels
+    /// the restart. The caller answers for the file being there to start: the
+    /// host checks only that the path is absolute, and a relative one is
+    /// [`HostError::InvalidRequest`].
+    pub fn request_restart(&self, executable: PathBuf, cx: &mut App) -> Result<(), HostError> {
+        self.0.request_restart(executable, cx)
     }
 
     pub fn workspace_state(

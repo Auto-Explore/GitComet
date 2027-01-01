@@ -6,6 +6,7 @@ use crate::kit::interaction as controls;
 use crate::view::components::{ControlInteractionExt, InteractionState, InteractionStyle};
 use gpui::{AnyElement, Div, Stateful};
 
+mod commit_author_line;
 mod commit_card;
 mod commit_details;
 mod commit_form;
@@ -14,12 +15,12 @@ mod commit_reword;
 mod comparison;
 mod file_lists;
 mod status_sections;
-mod status_view;
+pub(super) mod status_view;
 mod worktree_uncommitted;
 
 // Free helpers the sibling modules and the tests share.
-#[cfg(test)]
-use commit_form::*;
+pub(super) use commit_author_line::CommitAuthorSlot;
+pub(in crate::view) use commit_form::{CommitOptions, submodules_left_behind};
 use commit_metadata::*;
 pub(in crate::view) use commit_reword::commit_reword_availability;
 #[cfg(test)]
@@ -59,7 +60,7 @@ impl DetailsPaneView {
 
     /// `focus` is the list's own focus handle: a press on the scrollbar
     /// focuses the list, as a press on its rows does.
-    fn vertical_scroll_frame_content(
+    pub(in crate::view) fn vertical_scroll_frame_content(
         theme: AppTheme,
         container_id: impl Into<ElementId>,
         scrollbar_id: impl Into<ElementId>,
@@ -75,10 +76,8 @@ impl DetailsPaneView {
                 scrollbar = scrollbar.debug_selector("review_list_scrollbar");
             }
         }
-        let scrollbar_gutter = components::Scrollbar::visible_gutter(
-            scroll.clone(),
-            components::ScrollbarAxis::Vertical,
-        );
+        let scrollbar_gutter =
+            components::Scrollbar::visible_gutter(scroll, components::ScrollbarAxis::Vertical);
         div()
             .id(container_id)
             .relative()

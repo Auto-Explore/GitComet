@@ -26,9 +26,7 @@ pub struct ContentSniffer {
     utf16_units: u32,
     utf16_zero_units: u32,
     pending_unit_byte: Option<u8>,
-    utf8_valid: bool,
-    utf8_tail: [u8; 4],
-    utf8_tail_len: usize,
+    utf8: super::Utf8Validator,
     ascii_only: bool,
     escape_seen: bool,
     sample_started: bool,
@@ -55,9 +53,7 @@ impl ContentSniffer {
             utf16_units: 0,
             utf16_zero_units: 0,
             pending_unit_byte: None,
-            utf8_valid: true,
-            utf8_tail: [0; 4],
-            utf8_tail_len: 0,
+            utf8: Default::default(),
             ascii_only: true,
             escape_seen: false,
             sample_started: false,
@@ -78,7 +74,7 @@ impl ContentSniffer {
             self.head_len += take;
         }
         self.feed_prefix(chunk);
-        self.feed_utf8(chunk);
+        self.utf8.feed_for_detection(chunk);
         self.feed_sample(chunk);
         self.line_endings.feed(chunk);
     }
@@ -117,40 +113,6 @@ impl ContentSniffer {
             (lo, 0) if texty(lo) => self.utf16_le_ascii += 1,
             (0, lo) if texty(lo) => self.utf16_be_ascii += 1,
             _ => {}
-        }
-    }
-
-    fn feed_utf8(&mut self, mut chunk: &[u8]) {
-        if !self.utf8_valid {
-            return;
-        }
-        if self.utf8_tail_len > 0 {
-            let need = utf8_sequence_len(self.utf8_tail[0]);
-            let take = (need - self.utf8_tail_len).min(chunk.len());
-            self.utf8_tail[self.utf8_tail_len..self.utf8_tail_len + take]
-                .copy_from_slice(&chunk[..take]);
-            self.utf8_tail_len += take;
-            chunk = &chunk[take..];
-            if self.utf8_tail_len < need {
-                return;
-            }
-            if std::str::from_utf8(&self.utf8_tail[..need]).is_err() {
-                self.utf8_valid = false;
-                return;
-            }
-            self.utf8_tail_len = 0;
-        }
-        let valid_up_to = encoding_rs::Encoding::utf8_valid_up_to(chunk);
-        if valid_up_to == chunk.len() {
-            return;
-        }
-        let rest = &chunk[valid_up_to..];
-        match std::str::from_utf8(rest) {
-            Err(error) if error.valid_up_to() == 0 && error.error_len().is_none() => {
-                self.utf8_tail[..rest.len()].copy_from_slice(rest);
-                self.utf8_tail_len = rest.len();
-            }
-            _ => self.utf8_valid = false,
         }
     }
 
@@ -198,7 +160,7 @@ impl ContentSniffer {
         attributes: &TextAttributes,
         encoding: Option<TextEncoding>,
     ) -> bool {
-        if self.prefix_len < BINARY_SNIFF_BYTES || self.utf8_valid || !self.prefix_has_nul {
+        if self.prefix_len < BINARY_SNIFF_BYTES || !self.utf8.rejected() || !self.prefix_has_nul {
             return false;
         }
         self.snapshot(Vec::new())
@@ -218,7 +180,7 @@ impl ContentSniffer {
             unsupported_bom: TextEncoding::has_unsupported_bom(head),
             utf16: self.utf16_guess(),
             has_nul: self.prefix_has_nul,
-            utf8_valid: self.utf8_valid && self.utf8_tail_len == 0,
+            utf8_valid: self.utf8.is_complete(),
             ascii_only: self.ascii_only,
             escape_seen: self.escape_seen,
             sample,
@@ -244,14 +206,6 @@ impl ContentSniffer {
         } else {
             None
         }
-    }
-}
-
-fn utf8_sequence_len(lead: u8) -> usize {
-    match lead {
-        0xc0..=0xdf => 2,
-        0xe0..=0xef => 3,
-        _ => 4,
     }
 }
 
@@ -382,4 +336,63 @@ impl ContentSniff {
             },
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn streaming_validation_preserves_prefix_and_sniffer_rejection_timing() {
+    use super::Utf8Validator;
+
+    fn check(bytes: &[u8], step: usize) -> bool {
+        let mut sniffer = ContentSniffer::new();
+        let mut validator = Utf8Validator::default();
+        let mut disagree = false;
+        let mut consumed = 0;
+        for chunk in bytes.chunks(step) {
+            consumed += chunk.len();
+            sniffer.feed(chunk);
+            let accepted = validator.feed(chunk);
+            let prefix = std::str::from_utf8(&bytes[..consumed]);
+            assert_eq!(
+                accepted,
+                prefix.is_ok() || prefix.unwrap_err().error_len().is_none()
+            );
+            assert_eq!(validator.is_complete(), prefix.is_ok());
+            let sniffer_accepted = !sniffer.utf8.rejected();
+            disagree |= accepted != sniffer_accepted;
+        }
+        let valid = std::str::from_utf8(bytes).is_ok();
+        assert_eq!(validator.is_complete(), valid);
+        assert_eq!(sniffer.finish().utf8_valid, valid);
+        disagree
+    }
+
+    let mut deferred_rejections = 0;
+    for pair in 0..=u16::MAX {
+        for step in [1, 2] {
+            deferred_rejections += usize::from(check(&pair.to_be_bytes(), step));
+        }
+    }
+    let samples: &[&[u8]] = &[
+        b"",
+        b"\tA\r\nB\n",
+        "¢".as_bytes(),
+        "€".as_bytes(),
+        "🦀".as_bytes(),
+        "ñ€🦀a\n".as_bytes(),
+        &[0xf0, 0x9f, 0xa6],
+        &[0xe1, 0x41, 0x62],
+        &[0xc0, 0xaf],
+        &[0xed, 0xa0, 0x80],
+        &[0xf4, 0x90, 0x80, 0x80],
+        &[0xbf],
+    ];
+    for bytes in samples {
+        for step in 1..=bytes.len().max(1) {
+            deferred_rejections += usize::from(check(bytes, step));
+        }
+    }
+    // The sniffer waits for a full split character before declaring binary
+    // data. The file reader can reject any impossible prefix immediately.
+    assert_eq!(deferred_rejections, 4163);
 }

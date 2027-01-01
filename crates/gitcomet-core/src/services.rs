@@ -9,6 +9,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// One local update, bound to the repository, request and tracking ref used
+/// during preparation. Recheck the checkout and refs when this runs.
+pub type PreparedFastForward<'a> = Box<dyn FnOnce() -> Result<CommandOutput> + 'a>;
+
 pub struct RepositoryOperationLease {
     _guard: Box<dyn Send>,
 }
@@ -95,6 +99,12 @@ impl CancellationToken {
 
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
+    }
+
+    /// Two handles for the same cancellation flag, even if an executor
+    /// attached an additional parent to one of them.
+    pub fn same_request(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.cancelled, &other.cancelled)
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -284,6 +294,12 @@ impl CommandOutput {
 pub enum ConflictSide {
     Ours,
     Theirs,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DifftoolOutcome {
+    NotConfigured,
+    Launched,
 }
 
 /// Result of launching an external mergetool.
@@ -482,7 +498,7 @@ pub struct InteractiveRebaseEntry {
     pub commit_id: String,
     /// Single-line original commit subject (git's `%s`), used for list display
     /// and autosquash grouping. Never reflects `new_message` — display code
-    /// derives an edited subject via `squash::split_subject_body`.
+    /// derives an edited summary via `commit_message::split`.
     pub summary: String,
     /// Full original commit message (subject + body). Seeds the reword dialog
     /// (`squash::reword_seed_message`) and contributes to combined squash
@@ -550,7 +566,10 @@ pub struct RewordCommitOutcome {
 /// Whether Git runs the repository's client-side verification hooks for one
 /// operation. `Skip` is Git's `--no-verify`: a commit bypasses `pre-commit`
 /// and `commit-msg`, a push bypasses `pre-push`. Other hooks still run.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum GitHooks {
     #[default]
     Run,
@@ -627,11 +646,44 @@ pub struct BranchUpdate {
     pub worktrees: Vec<PathBuf>,
 }
 
+/// One ref a push with exact leases writes on the remote.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RemoteRefUpdate {
-    pub branch: String,
-    pub expected: CommitId,
-    pub new: CommitId,
+pub enum RemoteRefUpdate {
+    /// Writes `new` to the remote branch, which must hold `expected`; `None`
+    /// requires the branch to be absent.
+    Branch {
+        branch: String,
+        expected: Option<CommitId>,
+        new: CommitId,
+    },
+    /// Pushes the captured tag object, which must be absent on the remote.
+    Tag { tag: String, new: CommitId },
+    /// Deletes the remote branch, which must hold `expected`.
+    DeleteBranch { branch: String, expected: CommitId },
+}
+
+/// What kind of tag [`GitRepository::create_tag_with_output`] makes.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum TagKind {
+    /// Never signed, whatever `tag.gpgSign` says.
+    Lightweight,
+    Annotated {
+        message: String,
+        signing: TagSigning,
+    },
+}
+
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TagSigning {
+    /// Git's `tag.gpgSign` decides.
+    #[default]
+    FromConfig,
+    /// Signs with the given key, or Git's default signing key.
+    Sign {
+        key: Option<String>,
+    },
+    Unsigned,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -951,6 +1003,24 @@ pub trait GitRepository: Send + Sync {
             "file history is not implemented for this backend",
         )))
     }
+
+    /// One rename-following page for a specific file-history opening.
+    /// The first may end before `limit` with a cursor, where finding the file's
+    /// older name takes long.
+    /// Backends with long walks should also check cancellation during the walk.
+    fn log_file_page_cancellable(
+        &self,
+        path: &Path,
+        limit: usize,
+        cursor: Option<&LogCursor>,
+        cancellation: &CancellationToken,
+    ) -> Result<std::sync::Arc<LogPage>> {
+        cancellation.check_cancelled()?;
+        let result = self.log_file_page(path, limit, cursor);
+        cancellation.check_cancelled()?;
+        result
+    }
+
     fn commit_details(&self, id: &CommitId) -> Result<CommitDetails>;
     /// Verifies the signatures of `ids`, returning an entry only for commits
     /// that earn a badge. Unsigned commits, and signatures that cannot be
@@ -1039,6 +1109,136 @@ pub trait GitRepository: Send + Sync {
         _cancellation: &CancellationToken,
     ) -> Result<crate::large_files::LargeFileSupport> {
         Ok(Default::default())
+    }
+
+    /// Git Flow's settings, shared `.gitflow` file and paused-operation
+    /// records, read without running Git.
+    fn git_flow_inputs(
+        &self,
+        _cancellation: &CancellationToken,
+    ) -> Result<crate::git_flow::inputs::GitFlowInputs> {
+        Ok(Default::default())
+    }
+
+    fn acquire_git_flow_lease(&self) -> Result<RepositoryOperationLease> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Git Flow locking is unavailable.",
+        )))
+    }
+
+    fn git_flow_merge(&self, reference: &str, options: &MergeOptions) -> Result<CommandOutput> {
+        self.merge_ref_with_output(reference, options)
+    }
+
+    fn git_flow_pending(
+        &self,
+        _cancellation: &CancellationToken,
+    ) -> Result<crate::git_flow::record::PendingGit> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Reading Git Flow operation state is unavailable.",
+        )))
+    }
+
+    fn git_flow_squash_tree(&self, _commit: Option<&CommitId>) -> Result<CommitId> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Reading the squash tree is unavailable.",
+        )))
+    }
+
+    fn git_flow_abort_squash(&self) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Aborting a squash is unavailable.",
+        )))
+    }
+
+    fn git_flow_tag_object(&self, _tag: &str) -> Result<Option<CommitId>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Reading the tag object is unavailable.",
+        )))
+    }
+
+    fn delete_git_flow_tag(&self, _tag: &str, _expected: &CommitId) -> Result<bool> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Guarded tag deletion is unavailable.",
+        )))
+    }
+
+    fn git_flow_rebase(&self, _onto: &str) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Git Flow rebase is unavailable.",
+        )))
+    }
+
+    fn git_flow_preflight(
+        &self,
+        _checks: &[crate::git_flow::preflight::FlowCheck],
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<crate::git_flow::preflight::FlowPrediction>> {
+        cancellation.check_cancelled()?;
+        Err(Error::new(ErrorKind::Unsupported(
+            "This backend cannot check for Git Flow conflicts.",
+        )))
+    }
+
+    /// Sets and unsets `gitflow.*` keys in the local config in one locked write.
+    fn apply_git_flow_config(
+        &self,
+        _edits: &[crate::git_flow::settings::ConfigEdit],
+    ) -> Result<()> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Git Flow settings are not implemented for this backend",
+        )))
+    }
+
+    /// Writes this worktree's Git Flow operation record, or removes it for
+    /// `None`. The record sits in the worktree's own git directory.
+    fn store_git_flow_operation(&self, _record: Option<&str>) -> Result<()> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Git Flow operations are not implemented for this backend",
+        )))
+    }
+
+    /// Removes the given paused-finish state files git-flow-next and
+    /// git-flow AVH leave in this worktree's git directory.
+    fn clear_foreign_git_flow_state(
+        &self,
+        _files: &[crate::git_flow::inputs::ForeignStateFile],
+    ) -> Result<()> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Git Flow operations are not implemented for this backend",
+        )))
+    }
+
+    /// Writes `entries` as the repository's `.gitflow`, replacing it.
+    fn write_git_flow_shared_file(
+        &self,
+        _entries: &[crate::git_flow::inputs::ConfigEntry],
+    ) -> Result<()> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "the Git Flow shared file is not implemented for this backend",
+        )))
+    }
+
+    /// The text of a Git Flow tag message file, `path` being relative to the
+    /// worktree root.
+    fn read_git_flow_message_file(&self, _path: &Path) -> Result<String> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Git Flow message files are not implemented for this backend",
+        )))
+    }
+
+    /// Runs a Git Flow hook or filter script from the hooks directory, with
+    /// the worktree root as its working directory, and returns what it
+    /// printed and its exit code. `None` when the script is missing or not
+    /// executable.
+    fn run_git_flow_hook(
+        &self,
+        _request: &crate::git_flow::hooks::FlowHookRequest,
+        _cancellation: &CancellationToken,
+    ) -> Result<Option<CommandOutput>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Git Flow hooks are not implemented for this backend",
+        )))
     }
 
     /// Large-file state for the rows of a status snapshot the caller just
@@ -1140,6 +1340,18 @@ pub trait GitRepository: Send + Sync {
 
     fn list_remotes(&self, cancellation: &CancellationToken) -> Result<Vec<Remote>>;
 
+    /// A remote may push to several destinations, independently of its fetch
+    /// URL. Backends with that information return it alongside the listing.
+    fn list_remotes_with_push_destinations(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<crate::tag_push::RemoteListing> {
+        Ok(crate::tag_push::RemoteListing {
+            remotes: self.list_remotes(cancellation)?,
+            ..Default::default()
+        })
+    }
+
     fn list_remote_branches(&self, cancellation: &CancellationToken) -> Result<Vec<RemoteBranch>>;
 
     fn worktree_status(&self, cancellation: &CancellationToken) -> Result<Vec<FileStatus>> {
@@ -1240,6 +1452,16 @@ pub trait GitRepository: Send + Sync {
             }
         }
     }
+    /// Reads unstaged patches in the caller's order with automatic decoding.
+    /// Return `None` to use the independent file readers.
+    fn unstaged_patches(
+        &self,
+        _paths: &[&std::path::Path],
+        _cancellation: &CancellationToken,
+    ) -> Option<Vec<Diff>> {
+        None
+    }
+
     /// Load and parse unified diff rows for the target.
     ///
     /// Default implementation goes through `diff_unified`; backends may
@@ -1290,6 +1512,31 @@ pub trait GitRepository: Send + Sync {
     fn text_attributes(&self, _path: &Path) -> Result<TextAttributes> {
         Ok(TextAttributes::default())
     }
+
+    fn write_external_diff(
+        &self,
+        _target: &DiffTarget,
+        _kind: FileStatusKind,
+        _directory: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<ExternalDiffFiles> {
+        cancellation.check_cancelled()?;
+        Err(Error::new(ErrorKind::Unsupported(
+            "external diff snapshots are not available for this backend",
+        )))
+    }
+
+    fn launch_difftool(
+        &self,
+        _target: &DiffTarget,
+        _kind: FileStatusKind,
+        _directory: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<DifftoolOutcome> {
+        cancellation.check_cancelled()?;
+        Ok(DifftoolOutcome::NotConfigured)
+    }
+
     fn diff_preview_text_file(
         &self,
         _target: &DiffTarget,
@@ -1442,13 +1689,26 @@ pub trait GitRepository: Send + Sync {
     }
 
     fn stash_create(&self, message: &str, include_untracked: bool) -> Result<()>;
+    fn stash_snapshot(
+        &self,
+        _cancellation: &CancellationToken,
+    ) -> Result<crate::stash::StashSnapshot> {
+        Err(Error::new(ErrorKind::Unsupported("selective stash")))
+    }
+    fn stash_create_selected(
+        &self,
+        _request: &crate::stash::StashRequest,
+    ) -> Result<crate::stash::StashOutcome> {
+        Err(Error::new(ErrorKind::Unsupported("selective stash")))
+    }
     fn stash_list(&self, cancellation: &CancellationToken) -> Result<Vec<StashEntry>>;
 
-    fn stash_apply(&self, index: usize) -> Result<()>;
+    /// Apply the captured stash commit even if the reflog changes during the operation.
+    fn stash_apply(&self, commit: &CommitId) -> Result<()>;
     fn stash_drop(&self, index: usize) -> Result<()>;
-    /// Creates branch `name` at the commit stash `index` was made on, checks
-    /// it out, applies the stash there and drops it (`git stash branch`).
-    fn stash_branch(&self, _name: &str, _index: usize) -> Result<()> {
+    /// Check out a new branch at the stash's base and apply it there.
+    /// Keep the reflog entry so the caller can verify its slot before dropping it.
+    fn stash_apply_on_new_branch(&self, _name: &str, _commit: &CommitId) -> Result<()> {
         Err(Error::new(ErrorKind::Unsupported(
             "creating a branch from a stash is not implemented for this backend",
         )))
@@ -1460,6 +1720,16 @@ pub trait GitRepository: Send + Sync {
     fn commit_amend_with_outcome(&self, _message: &str) -> Result<CommitOperationOutcome> {
         Err(Error::new(ErrorKind::Unsupported(
             "commit amend is not implemented for this backend",
+        )))
+    }
+
+    /// Whom Git would record for a commit made now.
+    fn commit_authors(
+        &self,
+        _cancellation: &CancellationToken,
+    ) -> Result<crate::commit_identity::CommitAuthors> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "commit authors are not implemented for this backend",
         )))
     }
 
@@ -1623,12 +1893,32 @@ pub trait GitRepository: Send + Sync {
         Ok(result)
     }
 
+    /// Whether `ancestor` is reachable from `descendant`; a commit is its
+    /// own ancestor.
+    fn commit_is_ancestor(&self, _ancestor: &CommitId, _descendant: &CommitId) -> Result<bool> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "commit ancestry is not implemented for this backend",
+        )))
+    }
+
+    /// Commits reachable from `left` but not `right` (`ahead`), and the
+    /// other way (`behind`).
+    fn ref_divergence(
+        &self,
+        _left: &CommitId,
+        _right: &CommitId,
+        _cancellation: &CancellationToken,
+    ) -> Result<UpstreamDivergence> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "commit divergence is not implemented for this backend",
+        )))
+    }
+
     fn create_tag_with_output(
         &self,
         _name: &str,
         _target: &str,
-        _message: Option<&str>,
-        _annotated: bool,
+        _kind: &TagKind,
     ) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "git tag creation is not implemented for this backend",
@@ -1648,6 +1938,9 @@ pub trait GitRepository: Send + Sync {
     /// canonicalized; worktrees of one repository share its maintenance.
     fn common_dir(&self) -> Option<std::path::PathBuf> {
         None
+    }
+    fn is_linked_worktree(&self) -> bool {
+        false
     }
     /// Whether the repository needs substantial maintenance: git's gc
     /// thresholds (`gc.auto` loose objects, `gc.autoPackLimit` packs), or
@@ -1748,7 +2041,7 @@ pub trait GitRepository: Send + Sync {
             "listing the remotes a fetch contacts is not implemented for this backend",
         )))
     }
-    /// Hash of what decides this worktree's incoming count, without counting:
+    /// Hash of what decides this worktree's ahead and behind counts, without counting:
     /// HEAD, its branch's upstream configuration and every reference.
     fn tracking_stamp(&self, cancellation: &CancellationToken) -> Result<u64> {
         cancellation.check_cancelled()?;
@@ -1911,6 +2204,36 @@ pub trait GitRepository: Send + Sync {
         Ok(last)
     }
 
+    /// Fetch if requested, without modifying a local branch or checkout.
+    /// Call the returned update under the worktree mutation gate.
+    fn prepare_branch_fast_forward<'a>(
+        &'a self,
+        _request: &'a crate::branch_ops::FastForwardBranch,
+    ) -> Result<PreparedFastForward<'a>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "fast-forwarding a branch without checkout",
+        )))
+    }
+
+    fn fast_forward_branch_with_output(
+        &self,
+        request: &crate::branch_ops::FastForwardBranch,
+    ) -> Result<CommandOutput> {
+        let update = self.prepare_branch_fast_forward(request)?;
+        update()
+    }
+
+    /// Publishes a branch tip, or one of its ancestors, through an exact
+    /// lease. Refuses a push that would drop remote commits.
+    fn push_branch_to_with_output(
+        &self,
+        _request: &crate::branch_ops::PushBranchTo,
+    ) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "pushing a branch without checkout",
+        )))
+    }
+
     fn pull_branch_with_output(&self, _remote: &str, _branch: &str) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "pulling a specific remote branch is not implemented for this backend",
@@ -1920,14 +2243,24 @@ pub trait GitRepository: Send + Sync {
     fn merge_ref_with_output(
         &self,
         _reference: &str,
-        _fast_forward: MergeFastForward,
+        _options: &MergeOptions,
     ) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "merging a specific ref is not implemented for this backend",
         )))
     }
 
+    /// Stages `reference`'s changes onto HEAD without committing. A conflict
+    /// fails with `StoppedAtConflicts`, though Git records no merge for it.
     fn squash_ref_with_output(&self, _reference: &str) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "squashing a specific ref is not implemented for this backend",
+        )))
+    }
+
+    /// The commit message the last [`Self::squash_ref_with_output`] prepared:
+    /// Git's SQUASH_MSG, which lists the squashed commits.
+    fn prepared_squash_message(&self) -> Result<String> {
         Err(Error::new(ErrorKind::Unsupported(
             "squashing a specific ref is not implemented for this backend",
         )))
@@ -2037,6 +2370,16 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    fn launch_mergetool_with_command(
+        &self,
+        _path: &Path,
+        _command: &crate::external_tool::MergetoolCommand,
+    ) -> Result<MergetoolResult> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "external mergetool commands are not implemented for this backend",
+        )))
+    }
+
     fn export_patch_with_output(
         &self,
         _commit_id: &CommitId,
@@ -2044,6 +2387,16 @@ pub trait GitRepository: Send + Sync {
     ) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "patch export is not implemented for this backend",
+        )))
+    }
+
+    fn export_patch_series_with_output(
+        &self,
+        _commit_ids: &[CommitId],
+        _dest: &Path,
+    ) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "patch series export is not implemented for this backend",
         )))
     }
 
@@ -2112,9 +2465,39 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    fn unregister_missing_worktree(&self, _path: &Path) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "worktree unregistration is not implemented for this backend",
+        )))
+    }
+
     fn force_remove_worktree_with_output(&self, _path: &Path) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "worktree force remove is not implemented for this backend",
+        )))
+    }
+
+    /// Whether a new worktree can go at `path`: nothing is there, or an empty
+    /// directory, as `git worktree add` accepts.
+    fn worktree_path_available(&self, _path: &Path) -> Result<bool> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "worktree path checks are not implemented for this backend",
+        )))
+    }
+
+    /// Detaches HEAD in this repository's worktree at `path`, keeping its
+    /// files and changes: `git -C <path> checkout --detach`.
+    fn detach_worktree_head(&self, _path: &Path) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "worktree detach is not implemented for this backend",
+        )))
+    }
+
+    /// A handle on this repository's worktree at `path`, to read its state
+    /// or act on the submodules checked out there.
+    fn open_worktree(&self, _path: &Path) -> Result<Arc<dyn GitRepository>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "opening another worktree is not implemented for this backend",
         )))
     }
 
@@ -2240,7 +2623,107 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
-    fn discard_worktree_changes(&self, paths: &[&Path]) -> Result<()>;
+    /// First-level submodule commits that the commits reachable from `tips`
+    /// but from no remote-tracking branch record, and that no remote-tracking
+    /// branch or tag in the submodule holds. Submodules that are not loaded
+    /// are left out.
+    fn unpushed_submodule_pointers(
+        &self,
+        _tips: &[CommitId],
+    ) -> Result<Vec<crate::domain::SubmodulePointer>> {
+        Ok(Vec::new())
+    }
+
+    /// Pushes the local branch of the submodule that holds `pointer.commit`
+    /// to that branch's upstream, preferring the checked-out branch.
+    fn push_submodule_commit_with_output(
+        &self,
+        _pointer: &crate::domain::SubmodulePointer,
+    ) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "submodule push is not implemented for this backend",
+        )))
+    }
+
+    /// Commits the submodule at `path` as checked out now, leaving anything
+    /// else that is staged out of the commit and staged.
+    fn record_submodule_commit(
+        &self,
+        _path: &Path,
+        _message: &str,
+        _identity: Option<&crate::commit_identity::CommitIdentity>,
+        _hooks: GitHooks,
+    ) -> Result<CommitOperationOutcome> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "recording a submodule commit is not implemented for this backend",
+        )))
+    }
+
+    /// Records the submodule at `path` again in HEAD, keeping its message.
+    /// Refuses unless HEAD is still `expected_head`, so a commit made since
+    /// is never rewritten.
+    fn amend_submodule_record(
+        &self,
+        _path: &Path,
+        _expected_head: &CommitId,
+        _identity: Option<&crate::commit_identity::CommitIdentity>,
+        _hooks: GitHooks,
+    ) -> Result<CommitOperationOutcome> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "re-recording a submodule commit is not implemented for this backend",
+        )))
+    }
+
+    /// Discards `paths`, moving the checkout of each first-level submodule
+    /// among them to the pointer the discard restores, as `policy` says. The
+    /// guarded policy refuses with `SubmoduleCheckoutBlocked` before anything
+    /// changes when a checkout could lose work.
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        paths: &[&Path],
+        policy: crate::submodule_checkout::SubmoduleCheckoutPolicy,
+        target: crate::submodule_checkout::DiscardTarget,
+    ) -> Result<crate::submodule_checkout::SubmoduleCheckoutReport>;
+
+    /// The guarded discard, for callers that show no prompt.
+    fn discard_worktree_changes(&self, paths: &[&Path]) -> Result<()> {
+        self.discard_worktree_changes_with_submodules(
+            paths,
+            crate::submodule_checkout::SubmoduleCheckoutPolicy::Guarded,
+            crate::submodule_checkout::DiscardTarget::Index,
+        )
+        .and_then(|report| report.failure().map_or(Ok(()), Err))
+    }
+
+    /// Checks a first-level submodule out at the commit this repository
+    /// records for it, guarded as a discard is.
+    fn update_submodule_to_recorded(
+        &self,
+        _path: &Path,
+        _policy: crate::submodule_checkout::SubmoduleCheckoutPolicy,
+    ) -> Result<crate::submodule_checkout::SubmoduleCheckoutReport> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "submodule checkout updates are not implemented for this backend",
+        )))
+    }
+
+    /// The first-level submodules in sync now, to follow their pointer after
+    /// an operation that may move it. `None` when there are none, or when Git
+    /// moves them itself (`submodule.recurse`).
+    fn submodule_pointer_snapshot(
+        &self,
+    ) -> Result<Option<crate::submodule_checkout::SubmodulePointerSnapshot>> {
+        Ok(None)
+    }
+
+    /// Checks out the submodules of `snapshot` whose recorded commit moved
+    /// while their checkout stayed, unless that would put changes at risk.
+    fn follow_submodule_pointers(
+        &self,
+        _snapshot: &crate::submodule_checkout::SubmodulePointerSnapshot,
+    ) -> Result<crate::submodule_checkout::SubmoduleFollowReport> {
+        Ok(crate::submodule_checkout::SubmoduleFollowReport::default())
+    }
 }
 
 fn validate_safe_push_after_commit_target<R: GitRepository + ?Sized>(
@@ -2279,11 +2762,16 @@ pub enum PullMode {
     Rebase,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum MergeFastForward {
     #[default]
     Allow,
     Never,
+    /// Refuses a merge that cannot fast-forward.
+    Only,
 }
 
 impl MergeFastForward {
@@ -2291,8 +2779,18 @@ impl MergeFastForward {
         match self {
             Self::Allow => "--ff",
             Self::Never => "--no-ff",
+            Self::Only => "--ff-only",
         }
     }
+}
+
+/// How [`GitRepository::merge_ref_with_output`] merges.
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
+pub struct MergeOptions {
+    pub fast_forward: MergeFastForward,
+    /// The merge commit's message; `None` keeps Git's own.
+    pub message: Option<String>,
+    pub hooks: GitHooks,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
@@ -2504,8 +3002,59 @@ fn unsupported_repository_options() -> Error {
     ))
 }
 
+#[derive(Debug)]
+pub struct RepositoryLocation {
+    pub common_dir: Option<PathBuf>,
+    pub linked: bool,
+}
+
+#[derive(Debug)]
+pub struct RepositoryTabSnapshot {
+    pub location: RepositoryLocation,
+    pub tracking: HeadTracking,
+}
+
 pub trait GitBackend: Send + Sync {
     fn open(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>>;
+
+    fn repository_location(&self, workdir: &Path) -> Result<RepositoryLocation> {
+        let repo = self.open_for_settings(workdir)?;
+        Ok(RepositoryLocation {
+            common_dir: repo.common_dir(),
+            linked: repo.is_linked_worktree(),
+        })
+    }
+
+    fn repository_tab_location(
+        &self,
+        workdir: &Path,
+    ) -> Result<(RepositoryLocation, Option<String>)> {
+        Ok((self.repository_location(workdir)?, None))
+    }
+
+    /// Read tracking and the location used to group restored tabs in one
+    /// discovery, without opening a repository handle. A missing folder is
+    /// `ErrorKind::Io(NotFound)`.
+    fn repository_tab_tracking(
+        &self,
+        _workdir: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<RepositoryTabSnapshot> {
+        cancellation.check_cancelled()?;
+        Err(Error::new(ErrorKind::Unsupported(
+            "tab tracking is not implemented for this backend",
+        )))
+    }
+
+    fn repository_superprojects(&self, _workdir: &Path) -> Result<Vec<PathBuf>> {
+        Ok(Vec::new())
+    }
+
+    fn open_for_settings(&self, _workdir: &Path) -> Result<Arc<dyn GitRepository>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Repository settings are unavailable for this backend",
+        )))
+    }
 
     /// Releases the object stores of every repository this backend opened on
     /// `common_dir`, in every window, so git can delete the packs they map.
@@ -2580,6 +3129,33 @@ impl ConfiguredBackend {
 }
 
 impl GitBackend for ConfiguredBackend {
+    fn repository_location(&self, workdir: &Path) -> Result<RepositoryLocation> {
+        self.inner.repository_location(workdir)
+    }
+
+    fn repository_tab_location(
+        &self,
+        workdir: &Path,
+    ) -> Result<(RepositoryLocation, Option<String>)> {
+        self.inner.repository_tab_location(workdir)
+    }
+
+    fn repository_tab_tracking(
+        &self,
+        workdir: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<RepositoryTabSnapshot> {
+        self.inner.repository_tab_tracking(workdir, cancellation)
+    }
+
+    fn repository_superprojects(&self, workdir: &Path) -> Result<Vec<PathBuf>> {
+        self.inner.repository_superprojects(workdir)
+    }
+
+    fn open_for_settings(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>> {
+        self.inner.open_for_settings(workdir)
+    }
+
     fn open(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>> {
         self.inner.open_with_options(workdir, &self.options)
     }

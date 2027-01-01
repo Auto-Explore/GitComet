@@ -166,7 +166,7 @@ mod tests {
     #[test]
     fn registered_svgs_render_visible_pixels() {
         let registry = Arc::new(AssetRegistry::from(GitCometAssets::default()));
-        let renderer = SvgRenderer::new(Arc::clone(&registry));
+        let renderer = SvgRenderer::default();
         for path in expected_asset_paths().filter(|path| path.ends_with(".svg")) {
             let bytes = registry
                 .load(path)
@@ -184,6 +184,69 @@ mod tests {
                 assert!(
                     pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0),
                     "{path} renders blank at {edge}px"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn status_bar_mark_has_even_padding_and_an_open_ring() {
+        let renderer = SvgRenderer::default();
+        let svg = renderer
+            .parse_svg(super::brand_asset("brand/mark.svg").unwrap())
+            .unwrap();
+        for scale in [1, 2] {
+            let edge = DevicePixels(16 * scale);
+            let image = renderer
+                .render_parsed(&svg, SvgSize::ExactSize(size(edge, edge)))
+                .unwrap();
+            let scale = scale as usize;
+            let width = 16 * scale;
+            let pixels = image.as_bytes(0).unwrap().as_chunks::<4>().0;
+            let ink = |x: usize, y: usize| pixels[y * width + x][3] != 0;
+            let margin = 2 * scale;
+            let end = width - margin;
+            for i in (0..margin).chain(end..width) {
+                for j in 0..width {
+                    assert!(!ink(i, j) && !ink(j, i));
+                }
+            }
+            let center = 10 * scale;
+            assert!(ink(margin, margin));
+            assert!(!ink(center, center));
+            assert!(ink(center, end - 1) && ink(end - 1, center));
+        }
+    }
+
+    #[test]
+    fn submodule_hexagon_has_a_clear_center_at_row_and_badge_sizes() {
+        let registry = Arc::new(AssetRegistry::from(GitCometAssets::default()));
+        let renderer = SvgRenderer::default();
+        let bytes = registry
+            .load(gitcomet_ui_kit::icons::SUBMODULE_ICON_PATH)
+            .unwrap();
+        let svg = renderer.parse_svg(&bytes).unwrap();
+        for edge in [14, 18] {
+            let dimensions = size(DevicePixels(edge), DevicePixels(edge));
+            let image = renderer
+                .render_parsed(&svg, SvgSize::ExactSize(dimensions))
+                .unwrap();
+            let edge = edge as usize;
+            let pixels = image.as_bytes(0).unwrap().as_chunks::<4>().0;
+            let row = |y: usize| &pixels[y * edge..(y + 1) * edge];
+            for y in [1, edge - 2] {
+                assert_ne!(row(y)[edge / 2][3], 0);
+                assert_eq!(row(y)[edge / 5][3], 0);
+                assert_eq!(row(y)[edge - 1 - edge / 5][3], 0);
+            }
+            let margin = edge / 4;
+            for y in edge / 3..edge - edge / 3 {
+                assert!(row(y)[..margin].iter().any(|pixel| pixel[3] != 0));
+                assert!(row(y)[edge - margin..].iter().any(|pixel| pixel[3] != 0));
+                assert!(
+                    row(y)[margin..edge - margin]
+                        .iter()
+                        .all(|pixel| pixel[3] == 0)
                 );
             }
         }

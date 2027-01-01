@@ -11,7 +11,7 @@ pub(super) fn model(
             label: line_label.clone(),
             icon: Some("icons/plus.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::ConflictResolverPick {
                 target: line_target.clone(),
             }),
@@ -20,7 +20,7 @@ pub(super) fn model(
             label: chunk_label.clone(),
             icon: Some("icons/box.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::ConflictResolverPick {
                 target: chunk_target.clone(),
             }),
@@ -53,12 +53,12 @@ mod tests {
         match &model.items[0] {
             ContextMenuItem::Entry {
                 label,
-                disabled,
+                disabled_reason,
                 action,
                 ..
             } => {
                 assert_eq!(label, &line_label);
-                assert!(!*disabled);
+                assert!(disabled_reason.is_none());
                 assert!(matches!(
                     action.as_ref(),
                     ContextMenuAction::ConflictResolverPick {
@@ -75,12 +75,12 @@ mod tests {
         match &model.items[1] {
             ContextMenuItem::Entry {
                 label,
-                disabled,
+                disabled_reason,
                 action,
                 ..
             } => {
                 assert_eq!(label, &chunk_label);
-                assert!(!*disabled);
+                assert!(disabled_reason.is_none());
                 assert!(matches!(
                     action.as_ref(),
                     ContextMenuAction::ConflictResolverPick {

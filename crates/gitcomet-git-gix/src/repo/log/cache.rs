@@ -1,12 +1,14 @@
 use super::authors::HistoryAuthorsCache;
 use super::decode::AuthorFilter;
+use super::follow::{Change, FollowedCommit, Name};
 use super::topology::TopologyWalk;
 use super::walk::{CancellableLogWalkFind, FirstParentChains, LogWalkCancellation};
 use crate::repo::ShallowSnapshot;
-use crate::repo::config::{ConfigInputs, ConfigStamp};
+use crate::repo::config::{ConfigInputs, ConfigStamp, reload_changed_packed_refs};
 use crate::repo::shared::SharedStore;
 use gitcomet_core::domain::{Commit, CommitId, HistoryMode, LogPage};
 use gitcomet_core::services::Result;
+use std::collections::hash_map::Entry;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -59,12 +61,8 @@ impl HistoryCache {
             return None;
         }
         let repo = handle.repo.to_thread_local();
-        let packed_refs = ConfigStamp::read(&repo.refs.packed_refs_path()).ok();
-        if packed_refs != handle.packed_refs {
-            if packed_refs.is_some() {
-                repo.refs.force_refresh_packed_buffer().ok()?;
-            }
-            handle.packed_refs = packed_refs;
+        if !reload_changed_packed_refs(&repo, &mut handle.packed_refs) {
+            return None;
         }
         installed
             .is_current(&repo, private_scope)
@@ -158,6 +156,39 @@ pub(super) struct LogFileFollowCacheKey {
 pub(super) struct LogFileFollowCacheEntry {
     pub(super) key: LogFileFollowCacheKey,
     pub(super) commits: Arc<Vec<Commit>>,
+    pub(super) estimated_bytes: usize,
+}
+
+impl LogFileFollowCacheEntry {
+    /// Count backing allocations, including spare capacity. Charging shared
+    /// strings to each row keeps the estimate conservative without a side map.
+    pub(super) fn estimate(
+        key: &LogFileFollowCacheKey,
+        commits: &[Commit],
+        capacity: usize,
+    ) -> usize {
+        const ARC_HEADER: usize = 2 * size_of::<usize>();
+        let mut bytes = size_of::<Self>()
+            + key.path.capacity()
+            + ARC_HEADER
+            + size_of::<Vec<Commit>>()
+            + capacity * size_of::<Commit>();
+        for commit in commits {
+            bytes = bytes.saturating_add(
+                3 * ARC_HEADER + commit.id.0.len() + commit.summary.len() + commit.author.len(),
+            );
+            if commit.parent_ids.spilled() {
+                bytes = bytes.saturating_add(commit.parent_ids.capacity() * size_of::<CommitId>());
+            }
+            for parent in &commit.parent_ids {
+                bytes = bytes.saturating_add(ARC_HEADER + parent.0.len());
+            }
+            if bytes > LOG_FILE_FOLLOW_CACHE_BYTES {
+                break;
+            }
+        }
+        bytes
+    }
 }
 
 /// What `git log --follow --name-status` printed for a file: each commit's
@@ -192,9 +223,47 @@ impl FollowedNames {
         names
     }
 
+    /// The same from a walk in process, or `None` if it met a name that Git
+    /// would not print as it is.
+    pub(super) fn from_commits(commits: &[FollowedCommit]) -> Option<Self> {
+        let plain = |name: &Name| {
+            let name = std::str::from_utf8(name).ok()?;
+            let quoted = |c: char| c.is_control() || matches!(c, '"' | '\\');
+            (!name.contains(quoted)).then(|| name.to_owned())
+        };
+        let mut names = Self::default();
+        let mut line_ids = rustc_hash::FxHashMap::<&Change, u32>::default();
+        for commit in commits {
+            let line = match line_ids.entry(&commit.change) {
+                Entry::Occupied(line) => *line.get(),
+                Entry::Vacant(line) => {
+                    let text = match &commit.change {
+                        Change::Added(name) => format!("A\t{}", plain(name)?),
+                        Change::Modified(name) => format!("M\t{}", plain(name)?),
+                        Change::Deleted(name) => format!("D\t{}", plain(name)?),
+                        Change::Renamed { from, to } => {
+                            format!("R\t{}\t{}", plain(from)?, plain(to)?)
+                        }
+                    };
+                    names.lines.push(text.into());
+                    *line.insert((names.lines.len() - 1) as u32)
+                }
+            };
+            names.by_commit.entry(commit.id).or_insert(line);
+        }
+        Some(names)
+    }
+
     pub(super) fn status_line(&self, commit: &str) -> Option<&str> {
-        let id = gix::ObjectId::from_hex(commit.as_bytes()).ok()?;
-        Some(&self.lines[*self.by_commit.get(&id)? as usize])
+        self.status_line_of(&gix::ObjectId::from_hex(commit.as_bytes()).ok()?)
+    }
+
+    pub(super) fn status_line_of(&self, commit: &gix::oid) -> Option<&str> {
+        Some(&self.lines[*self.by_commit.get(commit)? as usize])
+    }
+
+    pub(super) fn status_lines(&self) -> impl Iterator<Item = &str> {
+        self.lines.iter().map(|line| &**line)
     }
 
     pub(super) fn commits(&self) -> usize {
@@ -297,6 +366,10 @@ pub(super) struct AllBranchesTipsCacheEntry {
 pub(super) const LOG_PAGE_CACHE_LIMIT: usize = 32;
 pub(super) const LOG_PAGE_CACHE_ROW_LIMIT: usize = 10_000;
 pub(super) const LOG_FILE_FOLLOW_CACHE_LIMIT: usize = 16;
+/// Per repository, independent of the currently displayed search results.
+/// A larger walk is returned to its caller without retaining a second copy.
+pub(super) const LOG_FILE_FOLLOW_CACHE_ROWS: usize = 50_000;
+pub(super) const LOG_FILE_FOLLOW_CACHE_BYTES: usize = 16 * 1024 * 1024;
 pub(super) const FOLLOWED_NAMES_CACHE_LIMIT: usize = 8;
 /// Commits across all cached name walks, about 40 bytes each.
 pub(super) const FOLLOWED_NAMES_CACHE_COMMIT_LIMIT: usize = 1_000_000;

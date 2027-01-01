@@ -478,11 +478,22 @@ pub(in crate::view) struct MarkdownPreviewRevealRequest(
 pub(in crate::view) enum MarkdownPreviewRevealAlign {
     /// Search matches sit mid-screen, with context on both sides.
     Center,
+    Section {
+        top: Pixels,
+        heading: Pixels,
+    },
     /// An anchor jump puts the heading at the top, as a browser does.
     Top,
 }
 
 impl MarkdownPreviewRevealRequest {
+    pub(in crate::view) fn request_in_section(&self, row: usize, top: Pixels, heading: Pixels) {
+        self.0.set(Some((
+            row,
+            MarkdownPreviewRevealAlign::Section { top, heading },
+        )));
+    }
+
     pub(in crate::view) fn request(&self, row_ix: usize) {
         self.0
             .set(Some((row_ix, MarkdownPreviewRevealAlign::Center)));
@@ -545,6 +556,10 @@ pub(in crate::view) fn markdown_preview_reveal_offset_y(
     let top = match align {
         MarkdownPreviewRevealAlign::Center => {
             row_top_in_content + row_height / 2.0 - viewport_height / 2.0
+        }
+        MarkdownPreviewRevealAlign::Section { top, heading } => {
+            let context = (viewport_height - heading - row_height).max(px(0.)) / 2.;
+            (row_top_in_content - heading - context).max(top)
         }
         MarkdownPreviewRevealAlign::Top => row_top_in_content,
     };
@@ -1056,19 +1071,25 @@ fn markdown_preview_blocked_image(
         let debug_selector = control_id.clone();
         let icon_selector = format!("{control_id}_retry_icon");
         let tooltip = SharedString::from(format!("Load image — {label}"));
+        let disabled_reason = access
+            .approval_view
+            .is_none()
+            .then(|| format!("This preview cannot approve remote images. {label}").into());
         return base()
             .debug_selector(move || debug_selector.clone())
             .id(SharedString::from(control_id))
-            .control_interaction(
+            .control_interaction_with_help(
+                theme,
                 controls::InteractionStyle::new(theme).resting_background(blocked_background),
-                controls::InteractionState::default().disabled(access.approval_view.is_none()),
+                controls::InteractionState::default(),
+                disabled_reason,
+                Some((tooltip, Vec::new())),
             )
             .child(
                 div()
                     .debug_selector(move || icon_selector.clone())
                     .child(svg_icon("icons/refresh.svg", danger, icon_size)),
             )
-            .gitcomet_tooltip(theme, tooltip)
             .when_some(
                 access.approval_view.clone().filter(|_| !linked),
                 move |control, view| {
@@ -1234,17 +1255,11 @@ pub(in crate::view) fn worktree_preview_bar_color(
     this: &DiffRenderer,
     theme: AppTheme,
 ) -> Option<gpui::Rgba> {
-    let highlight_deleted_file = this.deleted_file_preview_abs_path().is_some();
-    let highlight_new_file = this.untracked_worktree_preview_path().is_some()
-        || this.added_file_preview_abs_path().is_some()
-        || this.diff_preview_is_new_file;
-    if highlight_deleted_file {
-        Some(theme.colors.status.danger.foreground)
-    } else if highlight_new_file {
-        Some(theme.colors.status.success.foreground)
-    } else {
-        None
-    }
+    let side = this.one_sided_change_side().or_else(|| {
+        (this.diff_preview_is_new_file || this.untracked_worktree_preview_path().is_some())
+            .then_some(gitcomet_core::domain::DiffPreviewTextSide::New)
+    })?;
+    Some(crate::view::rows::whole_file_bar_color(theme, side))
 }
 
 /// What a markdown row's styling takes from the theme: the syntax styles of
@@ -1378,11 +1393,17 @@ pub(in crate::view) fn markdown_preview_code_background(theme: AppTheme) -> gpui
 pub(in crate::view) fn markdown_preview_row_background(
     theme: AppTheme,
     row: &MarkdownPreviewRow,
+    highlight_changes: bool,
 ) -> Option<gpui::Rgba> {
     use MarkdownChangeHint as Hint;
     use MarkdownPreviewRowKind as Kind;
 
-    match row.change_hint {
+    let hint = if highlight_changes {
+        row.change_hint
+    } else {
+        Hint::None
+    };
+    match hint {
         Hint::Added => Some(with_alpha(
             theme.colors.status.success.foreground,
             if theme.is_dark { 0.18 } else { 0.12 },

@@ -1,5 +1,7 @@
 use super::super::diff_canvas;
 use super::super::*;
+use gitcomet_core::domain::DiffPreviewTextSide;
+use std::rc::Rc;
 
 /// Per-view memo behind [`BlameRenderCtx`]. Relative times are keyed by
 /// timestamp within a ten-second bucket of "now", so a label is formatted once
@@ -54,6 +56,9 @@ impl BlameRenderCtx {
 /// recency range and a single `now` timestamp) so it does not borrow the view.
 #[derive(Clone)]
 pub(in crate::view) struct BlameRenderCtx {
+    side: DiffPreviewTextSide,
+    run: Option<BlameRun>,
+    stream_top: Option<Pixels>,
     lines: std::sync::Arc<Vec<gitcomet_core::services::BlameLine>>,
     range: Option<(i64, i64)>,
     now: std::time::SystemTime,
@@ -71,6 +76,20 @@ pub(in crate::view) struct BlameRenderCtx {
 }
 
 impl BlameRenderCtx {
+    fn label(
+        &self,
+        starts_run: bool,
+        make: impl FnOnce() -> diff_canvas::BlameLabel,
+    ) -> Rc<diff_canvas::BlameLabel> {
+        if !starts_run && let Some(run) = &self.run {
+            return Rc::clone(&run.label);
+        }
+        Rc::new(diff_canvas::BlameLabel {
+            stream_top: self.stream_top,
+            ..make()
+        })
+    }
+
     /// How many lines the blamed revision has.
     ///
     /// The editor compares this against its buffer to work out how far unsaved
@@ -120,12 +139,11 @@ enum BlameGroup {
     Local(Option<LocalChange>),
 }
 
-/// Previous rendered blamed row's state, threaded across a row sequence so run
-/// starts are computed against the previously *rendered* line and group.
-#[derive(Clone, Copy, Default)]
-pub(super) struct BlamePrev {
-    new_line: Option<u32>,
-    group: Option<BlameGroup>,
+#[derive(Clone)]
+struct BlameRun {
+    line: Option<u32>,
+    group: BlameGroup,
+    label: Rc<diff_canvas::BlameLabel>,
 }
 
 /// Border color for a local-change group, reusing the diff add/remove palette.
@@ -146,56 +164,53 @@ fn local_change_label(local: Option<LocalChange>) -> &'static str {
     }
 }
 
-/// Build the per-row annotation paint data for a diff row, given its old-side
-/// and new-side (1-based) line numbers. Returns `None` for rows that carry no
-/// annotation (e.g. headers, or pure deletions outside a working-tree blame).
-///
-/// `is_context` is `true` only for genuinely unchanged lines (so a staged-only
-/// edit, which appears as context in the unstaged diff, is labeled "Staged"); any
-/// add/modify/removal passes `false`. `old_line` is used only to recognize a pure
-/// removal worth a bar. Full file-content views without diff sidedness pass
-/// `is_context = false`, falling back to the area default.
 pub(in crate::view) fn build_row_blame_paint(
-    ctx: &BlameRenderCtx,
+    ctx: &mut BlameRenderCtx,
     is_context: bool,
     old_line: Option<u32>,
     new_line: Option<u32>,
-    prev_new_line: Option<u32>,
     theme: AppTheme,
 ) -> Option<diff_canvas::RowBlamePaint> {
-    let prev = BlamePrev {
-        new_line: prev_new_line,
-        group: None,
+    let line = match ctx.side {
+        DiffPreviewTextSide::Old => old_line.or(new_line),
+        DiffPreviewTextSide::New => new_line,
     };
-    build_row_blame_paint_inner(ctx, is_context, old_line, new_line, prev, theme)
-        .map(|(paint, _)| paint)
+    let Some((paint, group)) = build_row_blame_paint_inner(ctx, is_context, old_line, line, theme)
+    else {
+        ctx.run = None;
+        return None;
+    };
+    ctx.run = Some(BlameRun {
+        line: line.or_else(|| ctx.run.as_ref().and_then(|run| run.line)),
+        group,
+        label: Rc::clone(&paint.label),
+    });
+    Some(paint)
 }
 
-/// Core blame-paint builder shared by the tracked and untracked entry points.
-/// Returns the paint plus the row's [`BlameGroup`] so the caller can thread it
-/// into the next row's run-start decision.
 fn build_row_blame_paint_inner(
     ctx: &BlameRenderCtx,
     is_context: bool,
     old_line: Option<u32>,
-    new_line: Option<u32>,
-    prev: BlamePrev,
+    line_number: Option<u32>,
     theme: AppTheme,
 ) -> Option<(diff_canvas::RowBlamePaint, BlameGroup)> {
+    let prev = ctx.run.as_ref();
     // A pure removal (no new-side line) has no `BlameLine` to attribute, but in a
     // working-tree blame it is still a local change worth a colored bar so a
     // deleted chunk is visible in the annotation column. A removal is a change,
     // so it never counts as context.
-    if new_line.is_none() {
+    if line_number.is_none() {
         let area = ctx.area?;
         old_line?;
         let local = classify_local_change(area, false);
         let group = BlameGroup::Local(Some(local));
-        let is_run_start = prev.group != Some(group);
+        let is_run_start = prev.is_none_or(|run| run.group != group);
         return Some((removal_blame_paint(ctx, local, is_run_start, theme), group));
     }
 
-    let annotation = super::blame::blame_for_new_line(&ctx.lines, new_line, prev.new_line)?;
+    let previous_line = prev.and_then(|run| run.line);
+    let annotation = super::blame::blame_for_new_line(&ctx.lines, line_number, previous_line)?;
     let line = annotation.line;
     // Working-tree blame surfaces not-yet-committed lines with an empty or
     // all-zero object id. These render as a distinct local-change row: a
@@ -207,14 +222,8 @@ fn build_row_blame_paint_inner(
     } else {
         BlameGroup::Committed
     };
-    // Break a run when the classification group changes from the previous
-    // rendered row, even when the underlying commit id is identical (all local
-    // lines share the all-zero id), so a staged chunk and an adjacent unstaged
-    // chunk each get their own label. Only force this when a previous group is
-    // actually known (the tracked diff path); the untracked file-content path
-    // leaves `prev.group == None` and relies on `annotation.is_run_start` alone.
-    let is_run_start =
-        annotation.is_run_start || (prev.group.is_some() && prev.group != Some(group));
+    let is_run_start = prev.is_none_or(|run| run.group != group)
+        || (annotation.is_run_start && line_number != previous_line);
 
     let border = match group {
         BlameGroup::Local(local) => local_change_color(theme, local),
@@ -226,41 +235,25 @@ fn build_row_blame_paint_inner(
             crate::theme::blame_heat_color(theme.is_dark, t)
         }
     };
-    let (when, initials, summary, body) = if !is_run_start {
-        (
-            SharedString::default(),
-            SharedString::default(),
-            SharedString::default(),
-            None,
-        )
-    } else if let BlameGroup::Local(local) = group {
-        (
-            SharedString::from(local_change_label(local)),
-            SharedString::default(),
-            SharedString::default(),
-            None,
-        )
-    } else {
-        let when = line
-            .author_time_unix
-            .map(|ts| ctx.relative_time_label(ts))
-            .unwrap_or_else(|| "unknown".into());
-        (
-            when,
-            ctx.initials_label(&line.author),
-            // `Arc<str>` -> `SharedString` is a refcount bump, not a byte copy,
-            // so this avoids re-allocating the summary/body every render pass.
-            SharedString::from(line.summary.clone()),
-            line.body.clone().map(SharedString::from),
-        )
-    };
+    let label = ctx.label(is_run_start, || match group {
+        BlameGroup::Local(local) => diff_canvas::BlameLabel {
+            when: local_change_label(local).into(),
+            ..Default::default()
+        },
+        BlameGroup::Committed => diff_canvas::BlameLabel {
+            when: line
+                .author_time_unix
+                .map(|ts| ctx.relative_time_label(ts))
+                .unwrap_or_else(|| "unknown".into()),
+            initials: ctx.initials_label(&line.author),
+            summary: SharedString::from(line.summary.clone()),
+            body: line.body.clone().map(SharedString::from),
+            ..Default::default()
+        },
+    });
     let paint = diff_canvas::RowBlamePaint {
         border,
-        show_text: is_run_start,
-        when,
-        initials,
-        summary,
-        body,
+        label,
         commit_id: gitcomet_core::domain::CommitId(line.commit_id.clone()),
         path: std::sync::Arc::clone(&ctx.path),
         source_path: line.source_path.as_deref().map(std::sync::Arc::from),
@@ -282,18 +275,12 @@ fn removal_blame_paint(
     is_run_start: bool,
     theme: AppTheme,
 ) -> diff_canvas::RowBlamePaint {
-    let when = if is_run_start {
-        SharedString::from(local_change_label(Some(local)))
-    } else {
-        SharedString::default()
-    };
     diff_canvas::RowBlamePaint {
         border: local_change_color(theme, Some(local)),
-        show_text: is_run_start,
-        when,
-        initials: SharedString::default(),
-        summary: SharedString::default(),
-        body: None,
+        label: ctx.label(is_run_start, || diff_canvas::BlameLabel {
+            when: local_change_label(Some(local)).into(),
+            ..Default::default()
+        }),
         commit_id: gitcomet_core::domain::CommitId(std::sync::Arc::from("")),
         path: std::sync::Arc::clone(&ctx.path),
         source_path: None,
@@ -301,47 +288,6 @@ fn removal_blame_paint(
         prior_commit: None,
         is_viewed_commit: false,
     }
-}
-
-/// Build the blame paint for a row while tracking the previous blamed row's
-/// new-side line number and group in `prev`, so run starts are computed against
-/// the previously *rendered* line and break at staged↔unstaged boundaries.
-/// `prev` must be threaded once per rendered row sequence (one cell per map).
-pub(super) fn build_row_blame_paint_tracked(
-    ctx: &BlameRenderCtx,
-    is_context: bool,
-    old_line: Option<u32>,
-    new_line: Option<u32>,
-    prev: &std::cell::Cell<BlamePrev>,
-    wrap: Option<diff_canvas::DiffTextWrapSlice>,
-    theme: AppTheme,
-) -> Option<diff_canvas::RowBlamePaint> {
-    let prev_state = prev.get();
-    let result =
-        build_row_blame_paint_inner(ctx, is_context, old_line, new_line, prev_state, theme);
-    // Advancing `prev` on a wrapped continuation row is harmless: it carries the
-    // same `new_line`, so the threaded previous-rendered-line stays put for the
-    // next logical line. The run tracker therefore needs no special-casing here.
-    prev.set(BlamePrev {
-        new_line: new_line.or(prev_state.new_line),
-        group: match &result {
-            Some((_, group)) => Some(*group),
-            None => prev_state.group,
-        },
-    });
-    result.map(|(mut paint, _)| {
-        // A wrapped continuation row (wrap_ix > 0) is an extra visual row for the
-        // same logical line. It keeps the recency border so the bar stays
-        // continuous, but must not repeat the run-start time/author/summary label:
-        // `is_run_start` is recomputed as true for every continuation row (the
-        // previous rendered line equals this one), so without this guard the
-        // annotation text is duplicated down each wrapped line. The gutter line
-        // numbers suppress wrap continuations the same way (see `show_row_numbers`).
-        if wrap.is_some_and(|w| w.wrap_ix > 0) {
-            paint.show_text = false;
-        }
-        paint
-    })
 }
 
 impl DiffRenderer {
@@ -369,7 +315,7 @@ impl DiffRenderer {
     /// the store (`retained_blame_while_loading`) so the column keeps its
     /// contents instead of blanking on every refresh. The retained value is
     /// dropped when blame re-targets, so it always describes `blame_path`.
-    pub(in crate::view) fn blame_render_ctx(&mut self) -> Option<BlameRenderCtx> {
+    pub(in crate::view) fn blame_render_ctx(&mut self, scale: u32) -> Option<BlameRenderCtx> {
         if !self.annotation_active() || !self.blame_matches_rendered_target() {
             return None;
         }
@@ -415,6 +361,11 @@ impl DiffRenderer {
             }
         };
         Some(BlameRenderCtx {
+            stream_top: self
+                .stream_text_viewport(crate::ui_scale::UiScale::from_percent(scale))
+                .map(|viewport| viewport.top()),
+            side: self.blame_side(),
+            run: None,
             lines,
             labels,
             range,

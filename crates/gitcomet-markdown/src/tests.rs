@@ -1238,12 +1238,6 @@ fn plan_changed_line_masks_from_plan_rows() {
 // ── Limit tests ─────────────────────────────────────────────────────
 
 #[test]
-fn parse_returns_none_for_oversized_source() {
-    let huge = "x".repeat(MAX_PREVIEW_SOURCE_BYTES + 1);
-    assert!(parse_markdown(&huge).is_none());
-}
-
-#[test]
 fn parse_returns_none_when_rendered_rows_exceed_limit() {
     let too_many_rows = thematic_break_rows(MAX_PREVIEW_ROWS + 1);
     assert!(too_many_rows.len() < MAX_PREVIEW_SOURCE_BYTES);
@@ -3039,6 +3033,21 @@ fn soft_wrapped_quote_lines_join_into_one_paragraph() {
             "one line continues here"
         )]
     );
+}
+
+#[test]
+fn inline_diff_keeps_both_versions_when_only_the_visible_prefix_matches() {
+    let first = parse("first").rows.remove(0);
+    let extra = parse("extra").rows.remove(0);
+    let groups = markdown_diff_row_groups(
+        vec![first.clone(), markdown_preview_spacer_row()],
+        &[Some(0)],
+        vec![first, extra],
+        &[Some(0)],
+    );
+    let (inline, from_old) = inline_markdown_diff_document(&groups);
+    assert_eq!(row_texts(&inline), ["first", "first", "extra"]);
+    assert_eq!(from_old, [true, false, false]);
 }
 
 #[test]

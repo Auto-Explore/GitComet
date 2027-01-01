@@ -2,14 +2,14 @@ use crate::git_cli::{git_cmd, run_checked, stdout_text};
 use gitcomet_core::error::{ErrorKind, GitFailureId};
 use gitcomet_core::remote_url::{RemoteProtocol, RemoteUrlPolicy};
 use gitcomet_core::services::{
-    GitBackend, MergeFastForward, PullFetchScope, PullMode, RemoteUrlKind,
+    GitBackend, GitHooks, MergeFastForward, MergeOptions, PullFetchScope, PullMode, RemoteUrlKind,
 };
 use gitcomet_core::test_support::git_fixture::{FixtureTimer, append_config, init_repository};
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::Mutex;
 
 mod scoped_pull;
 
@@ -47,13 +47,6 @@ fn git_remote_url(path: &Path) -> String {
     }
 }
 
-fn remote_management_test_lock() -> MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 fn configure_repo_with_user(repo: &Path) {
     // Clones may already contain these keys. Keep Git's replacement semantics.
     run_git(repo, &["config", "user.email", "you@example.com"]);
@@ -64,8 +57,12 @@ fn configure_repo_with_user(repo: &Path) {
 }
 
 fn init_repo_with_user(repo: &Path) {
+    init_configured_repo(repo, &["init"]);
+}
+
+fn init_configured_repo(repo: &Path, args: &[&str]) {
     init_repository(repo, |repo| {
-        run_git(repo, &["init"]);
+        run_git(repo, args);
         append_config(
             repo,
             &[
@@ -81,7 +78,6 @@ fn init_repo_with_user(repo: &Path) {
 
 #[test]
 fn remote_add_set_url_and_remove_round_trip() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -174,7 +170,6 @@ fn remote_add_set_url_and_remove_round_trip() {
 
 #[test]
 fn remote_management_honors_the_selected_protocol_policy() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let repo = dir.path().join("repo");
     fs::create_dir_all(&repo).expect("create repo dir");
@@ -220,7 +215,6 @@ fn remote_management_honors_the_selected_protocol_policy() {
 
 #[test]
 fn push_with_output_sets_upstream_when_missing() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -277,7 +271,6 @@ fn push_with_output_sets_upstream_when_missing() {
 
 #[test]
 fn push_with_output_uses_tracked_upstream_when_branch_names_differ() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -287,8 +280,7 @@ fn push_with_output_uses_tracked_upstream_when_branch_names_differ() {
     fs::create_dir_all(&work_repo).expect("create work repo dir");
 
     run_git(&remote_repo, &["init", "--bare", "-b", "main"]);
-    run_git(&work_repo, &["init", "-b", "main"]);
-    configure_repo_with_user(&work_repo);
+    init_configured_repo(&work_repo, &["init", "-b", "main"]);
 
     let remote_str = git_remote_url(&remote_repo);
     run_git(&work_repo, &["remote", "add", "origin", &remote_str]);
@@ -332,7 +324,6 @@ fn push_with_output_uses_tracked_upstream_when_branch_names_differ() {
 
 #[test]
 fn delete_remote_branch_with_output_deletes_remote_and_tracking_ref() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -424,7 +415,6 @@ fn delete_remote_branch_with_output_deletes_remote_and_tracking_ref() {
 
 #[test]
 fn delete_remote_branches_with_output_deletes_every_branch_in_one_push() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -545,7 +535,6 @@ fn delete_remote_branches_with_output_deletes_every_branch_in_one_push() {
 /// it as deleted. A `pre-receive` hook stands in for a protected-branch rule.)
 #[test]
 fn delete_remote_branches_keeps_tracking_refs_when_the_batch_deletes_nothing() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -580,17 +569,10 @@ fn delete_remote_branches_keeps_tracking_refs_when_the_batch_deletes_nothing() {
     let hooks = remote_repo.join("hooks");
     fs::create_dir_all(&hooks).expect("create remote hooks dir");
     let hook = hooks.join("pre-receive");
-    fs::write(
+    gitcomet_core::test_support::script::write_executable(
         &hook,
         "#!/bin/sh\necho 'branch deletion is not allowed' >&2\nexit 1\n",
-    )
-    .expect("write pre-receive hook");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))
-            .expect("make pre-receive hook executable");
-    }
+    );
 
     let backend = GixBackend;
     let opened = backend.open(&work_repo).expect("open work repo");
@@ -625,7 +607,6 @@ fn delete_remote_branches_keeps_tracking_refs_when_the_batch_deletes_nothing() {
 
 #[test]
 fn prune_merged_branches_with_output_reports_noop_when_nothing_to_prune() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -662,9 +643,66 @@ fn prune_merged_branches_with_output_reports_noop_when_nothing_to_prune() {
     );
 }
 
+/// `git branch --track topic main` gives the branch an upstream outside
+/// `refs/remotes`. It read as gone, so the merged branch was deleted.
+#[test]
+fn prune_merged_branches_keeps_a_merged_branch_that_tracks_a_local_branch() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let root = dir.path();
+
+    let remote_repo = root.join("remote.git");
+    let work_repo = root.join("work");
+    fs::create_dir_all(&remote_repo).expect("create remote repo dir");
+    fs::create_dir_all(&work_repo).expect("create work repo dir");
+    run_git(&remote_repo, &["init", "--bare"]);
+    init_repo_with_user(&work_repo);
+
+    let remote_str = git_remote_url(&remote_repo);
+    run_git(&work_repo, &["remote", "add", "origin", &remote_str]);
+    fs::write(work_repo.join("file.txt"), "base\n").expect("write base file");
+    run_git(&work_repo, &["add", "file.txt"]);
+    run_git(
+        &work_repo,
+        &["-c", "commit.gpgsign=false", "commit", "-m", "base"],
+    );
+    run_git(&work_repo, &["push", "-u", "origin", "HEAD"]);
+    let base = run_git_capture(&work_repo, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .trim()
+        .to_string();
+    run_git(&work_repo, &["branch", "--track", "topic", &base]);
+    assert_eq!(
+        run_git_capture(&work_repo, &["config", "--get", "branch.topic.remote"]).trim(),
+        "."
+    );
+
+    let backend = GixBackend;
+    let opened = backend.open(&work_repo).expect("open work repo");
+    let output = opened
+        .prune_merged_branches_with_output()
+        .expect("prune merged branches");
+
+    assert!(
+        output.stdout.contains("No merged local branches to prune."),
+        "a branch whose local upstream exists must not be deleted: {}",
+        output.stdout
+    );
+    assert!(
+        run_git_status(
+            &work_repo,
+            &["show-ref", "--verify", "--quiet", "refs/heads/topic"],
+        )
+        .success(),
+        "the branch tracking a local branch must survive"
+    );
+    assert_eq!(
+        run_git_capture(&work_repo, &["config", "--get", "branch.topic.merge"]).trim(),
+        format!("refs/heads/{base}"),
+        "its upstream must stay configured"
+    );
+}
+
 #[test]
 fn prune_merged_branches_unlinks_but_keeps_an_unmerged_local_branch() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -741,7 +779,6 @@ fn prune_merged_branches_unlinks_but_keeps_an_unmerged_local_branch() {
 
 #[test]
 fn fetch_all_variants_prune_deleted_remote_tracking_branches() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -907,7 +944,6 @@ fn fetch_all_variants_prune_deleted_remote_tracking_branches() {
 
 #[test]
 fn fetch_remote_fetches_and_prunes_only_the_named_remote() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
     let work_repo = root.join("work");
@@ -956,7 +992,6 @@ fn fetch_remote_fetches_and_prunes_only_the_named_remote() {
 
 #[test]
 fn fetch_remote_fetches_the_remote_even_when_a_group_shares_its_name() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
     let work_repo = root.join("work");
@@ -997,7 +1032,6 @@ fn fetch_remote_fetches_the_remote_even_when_a_group_shares_its_name() {
 
 #[test]
 fn background_fetch_of_several_remotes_never_expands_a_remote_group() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
     let work_repo = root.join("work");
@@ -1076,7 +1110,6 @@ fn background_fetch_of_several_remotes_never_expands_a_remote_group() {
 // pruning fetch leave that symref dangling, exactly as Git does.
 #[test]
 fn pruning_after_switching_to_a_fork_leaves_remote_branches_listable() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
     let upstream = root.join("upstream.git");
@@ -1088,8 +1121,7 @@ fn pruning_after_switching_to_a_fork_leaves_remote_branches_listable() {
     run_git(&upstream, &["init", "--bare", "-b", "main"]);
     run_git(&fork, &["init", "--bare", "-b", "master"]);
 
-    run_git(&work, &["init", "-b", "main"]);
-    configure_repo_with_user(&work);
+    init_configured_repo(&work, &["init", "-b", "main"]);
     fs::write(work.join("file.txt"), "base\n").expect("write base file");
     run_git(&work, &["add", "file.txt"]);
     run_git(&work, &["commit", "-m", "base"]);
@@ -1145,7 +1177,6 @@ fn pruning_after_switching_to_a_fork_leaves_remote_branches_listable() {
 
 #[test]
 fn pruning_fetch_preserves_upstreams_outside_a_narrow_fetch_refspec() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -1218,7 +1249,6 @@ fn pruning_fetch_preserves_upstreams_outside_a_narrow_fetch_refspec() {
 
 #[test]
 fn push_force_updates_remote_head_after_rewrite() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -1228,8 +1258,7 @@ fn push_force_updates_remote_head_after_rewrite() {
     fs::create_dir_all(&work_repo).expect("create work repo dir");
 
     run_git(&remote_repo, &["init", "--bare", "-b", "main"]);
-    run_git(&work_repo, &["init", "-b", "main"]);
-    configure_repo_with_user(&work_repo);
+    init_configured_repo(&work_repo, &["init", "-b", "main"]);
 
     let remote_str = git_remote_url(&remote_repo);
     run_git(&work_repo, &["remote", "add", "origin", &remote_str]);
@@ -1279,7 +1308,6 @@ fn push_force_updates_remote_head_after_rewrite() {
 
 #[test]
 fn push_force_with_output_uses_tracked_upstream_when_branch_names_differ() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -1289,8 +1317,7 @@ fn push_force_with_output_uses_tracked_upstream_when_branch_names_differ() {
     fs::create_dir_all(&work_repo).expect("create work repo dir");
 
     run_git(&remote_repo, &["init", "--bare", "-b", "main"]);
-    run_git(&work_repo, &["init", "-b", "main"]);
-    configure_repo_with_user(&work_repo);
+    init_configured_repo(&work_repo, &["init", "-b", "main"]);
 
     let remote_str = git_remote_url(&remote_repo);
     run_git(&work_repo, &["remote", "add", "origin", &remote_str]);
@@ -1346,7 +1373,6 @@ fn push_force_with_output_uses_tracked_upstream_when_branch_names_differ() {
 
 #[test]
 fn pull_non_output_supports_all_modes_when_upstream_exists() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -1358,8 +1384,7 @@ fn pull_non_output_supports_all_modes_when_upstream_exists() {
 
     run_git(&origin, &["init", "--bare", "-b", "main"]);
 
-    run_git(&repo_a, &["init", "-b", "main"]);
-    configure_repo_with_user(&repo_a);
+    init_configured_repo(&repo_a, &["init", "-b", "main"]);
     fs::write(repo_a.join("a.txt"), "one\n").expect("write initial file");
     run_git(&repo_a, &["add", "a.txt"]);
     run_git(
@@ -1435,7 +1460,6 @@ fn pull_non_output_supports_all_modes_when_upstream_exists() {
 
 #[test]
 fn failed_pull_preserves_a_deleted_upstreams_configuration_and_tracking_ref() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -1444,8 +1468,7 @@ fn failed_pull_preserves_a_deleted_upstreams_configuration_and_tracking_ref() {
     fs::create_dir_all(&remote_repo).expect("create remote repo dir");
     fs::create_dir_all(&work_repo).expect("create work repo dir");
     run_git(&remote_repo, &["init", "--bare", "-b", "main"]);
-    run_git(&work_repo, &["init", "-b", "main"]);
-    configure_repo_with_user(&work_repo);
+    init_configured_repo(&work_repo, &["init", "-b", "main"]);
 
     fs::write(work_repo.join("file.txt"), "base\n").expect("write base file");
     run_git(&work_repo, &["add", "file.txt"]);
@@ -1497,7 +1520,6 @@ fn failed_pull_preserves_a_deleted_upstreams_configuration_and_tracking_ref() {
 
 #[test]
 fn failed_pull_preserves_an_upstream_whose_tracking_ref_was_already_missing() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let (remote_repo, work_repo) = init_work_repo_with_remote(dir.path(), "origin");
 
@@ -1546,7 +1568,6 @@ fn failed_pull_preserves_an_upstream_whose_tracking_ref_was_already_missing() {
 
 #[test]
 fn push_without_origin_uses_first_remote_name_for_upstream() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -1595,7 +1616,6 @@ fn push_without_origin_uses_first_remote_name_for_upstream() {
 
 #[test]
 fn pull_without_remotes_on_local_branch_returns_error() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let repo = dir.path();
     init_repo_with_user(repo);
@@ -1618,7 +1638,6 @@ fn pull_without_remotes_on_local_branch_returns_error() {
 
 #[test]
 fn pull_on_detached_head_returns_error() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let repo = dir.path();
     init_repo_with_user(repo);
@@ -1642,7 +1661,6 @@ fn pull_on_detached_head_returns_error() {
 
 #[test]
 fn pull_local_branch_does_not_require_a_named_remote() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let repo = dir.path();
     init_repo_with_user(repo);
@@ -1696,7 +1714,6 @@ fn stopped_at_conflicts_detail(error: &gitcomet_core::error::Error) -> String {
 
 #[test]
 fn pull_local_branch_stopped_at_conflicts_says_so() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let repo = dir.path();
     init_conflicting_local_branches(repo);
@@ -1730,7 +1747,6 @@ fn pull_local_branch_stopped_at_conflicts_says_so() {
 
 #[test]
 fn pull_rebase_stopped_at_conflicts_says_so() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let repo = dir.path();
     init_conflicting_local_branches(repo);
@@ -1753,7 +1769,6 @@ fn pull_rebase_stopped_at_conflicts_says_so() {
 
 #[test]
 fn pull_stopped_at_conflicts_keeps_a_local_branch_upstream() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let origin = dir.path().join("origin");
     let clone = dir.path().join("clone");
@@ -1801,7 +1816,6 @@ fn pull_stopped_at_conflicts_keeps_a_local_branch_upstream() {
 
 #[test]
 fn pull_after_a_committed_cherry_pick_step_still_reports_conflicts() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let repo = dir.path();
     init_conflicting_local_branches(repo);
@@ -1830,7 +1844,6 @@ fn pull_after_a_committed_cherry_pick_step_still_reports_conflicts() {
 
 #[test]
 fn pull_with_rerere_resolved_conflicts_reports_the_merge_in_progress() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let repo = dir.path();
     init_conflicting_local_branches(repo);
@@ -1857,7 +1870,6 @@ fn pull_with_rerere_resolved_conflicts_reports_the_merge_in_progress() {
 /// a merge, squash or pull prints reached the command log in colour escapes.
 #[test]
 fn integrating_commands_print_no_colour_under_color_diff_always() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let repo = dir.path();
     init_repo_with_user(repo);
@@ -1873,7 +1885,7 @@ fn integrating_commands_print_no_colour_under_color_diff_always() {
 
     let opened = GixBackend.open(repo).expect("open repository");
     let merged = opened
-        .merge_ref_with_output("dev", MergeFastForward::Allow)
+        .merge_ref_with_output("dev", &MergeOptions::default())
         .expect("merge");
     run_git(repo, &["reset", "-q", "--hard", "HEAD~1"]);
     let squashed = opened.squash_ref_with_output("dev").expect("squash");
@@ -1887,7 +1899,6 @@ fn integrating_commands_print_no_colour_under_color_diff_always() {
 
 #[test]
 fn merge_ref_without_fast_forward_creates_a_merge_commit_where_fast_forward_would_not() {
-    let _guard = remote_management_test_lock();
     for (fast_forward, expected_command, expected_parents) in [
         (MergeFastForward::Allow, "git merge --ff --no-edit dev", 1),
         (
@@ -1910,7 +1921,13 @@ fn merge_ref_without_fast_forward_creates_a_merge_commit_where_fast_forward_woul
 
         let opened = GixBackend.open(repo).expect("open repository");
         let output = opened
-            .merge_ref_with_output("dev", fast_forward)
+            .merge_ref_with_output(
+                "dev",
+                &MergeOptions {
+                    fast_forward,
+                    ..MergeOptions::default()
+                },
+            )
             .expect("merge");
 
         assert_eq!(output.command, expected_command);
@@ -1929,7 +1946,6 @@ fn merge_ref_without_fast_forward_creates_a_merge_commit_where_fast_forward_woul
 
 #[test]
 fn merge_ref_stopped_at_conflicts_says_so() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let repo = dir.path();
     init_conflicting_local_branches(repo);
@@ -1937,7 +1953,7 @@ fn merge_ref_stopped_at_conflicts_says_so() {
     let backend = GixBackend;
     let opened = backend.open(repo).expect("open repository");
     let error = opened
-        .merge_ref_with_output("dev", MergeFastForward::Allow)
+        .merge_ref_with_output("dev", &MergeOptions::default())
         .expect_err("conflicting merge");
 
     let detail = stopped_at_conflicts_detail(&error);
@@ -1948,8 +1964,106 @@ fn merge_ref_stopped_at_conflicts_says_so() {
 }
 
 #[test]
+fn merge_ref_takes_a_message_and_a_hook_choice() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let repo = dir.path();
+    init_conflicting_local_branches(repo);
+    run_git(repo, &["reset", "-q", "--hard", "HEAD~1"]);
+    gitcomet_core::test_support::script::install_hook(repo, "commit-msg", "#!/bin/sh\nexit 1\n");
+    let opened = GixBackend.open(repo).expect("open repository");
+    let options = |hooks| MergeOptions {
+        fast_forward: MergeFastForward::Never,
+        message: Some("Merge branch 'dev' into main".to_owned()),
+        hooks,
+    };
+
+    opened
+        .merge_ref_with_output("dev", &options(GitHooks::Run))
+        .expect_err("the commit-msg hook refuses the merge commit");
+    run_git(repo, &["merge", "--abort"]);
+    let output = opened
+        .merge_ref_with_output("dev", &options(GitHooks::Skip))
+        .expect("merge without hooks");
+
+    assert_eq!(
+        output.command,
+        "git merge --no-ff --no-edit --no-verify -m <message> dev"
+    );
+    assert_eq!(
+        run_git_capture(repo, &["log", "-1", "--format=%P"])
+            .split_whitespace()
+            .count(),
+        2
+    );
+    assert_eq!(
+        run_git_capture(repo, &["log", "-1", "--format=%s"]).trim(),
+        "Merge branch 'dev' into main"
+    );
+}
+
+#[test]
+fn merge_ref_fast_forward_only_refuses_a_diverged_branch_and_changes_nothing() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let repo = dir.path();
+    init_conflicting_local_branches(repo);
+    let before = run_git_capture(repo, &["rev-parse", "HEAD"]);
+    let opened = GixBackend.open(repo).expect("open repository");
+    let only = MergeOptions {
+        fast_forward: MergeFastForward::Only,
+        ..MergeOptions::default()
+    };
+
+    let error = opened
+        .merge_ref_with_output("dev", &only)
+        .expect_err("not a fast-forward");
+
+    assert!(
+        matches!(error.kind(), ErrorKind::Git(failure) if failure.id() == GitFailureId::CommandFailed),
+        "{error}"
+    );
+    assert_eq!(run_git_capture(repo, &["rev-parse", "HEAD"]), before);
+    assert!(!repo.join(".git/MERGE_HEAD").exists());
+
+    run_git(repo, &["reset", "-q", "--hard", "HEAD~1"]);
+    let output = opened
+        .merge_ref_with_output("dev", &only)
+        .expect("fast-forward");
+    assert_eq!(output.command, "git merge --ff-only --no-edit dev");
+    assert_eq!(
+        run_git_capture(repo, &["rev-parse", "HEAD"]),
+        run_git_capture(repo, &["rev-parse", "dev"])
+    );
+}
+
+#[test]
+fn squash_ref_stopped_at_conflicts_says_so_without_a_merge_in_progress() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let repo = dir.path();
+    init_conflicting_local_branches(repo);
+
+    let opened = GixBackend.open(repo).expect("open repository");
+    let error = opened
+        .squash_ref_with_output("dev")
+        .expect_err("conflicting squash");
+
+    let detail = stopped_at_conflicts_detail(&error);
+    assert!(
+        detail.starts_with("Squash conflict in base.txt."),
+        "{detail}"
+    );
+    assert!(!repo.join(".git/MERGE_HEAD").exists());
+
+    let again = opened
+        .squash_ref_with_output("dev")
+        .expect_err("unmerged files refuse a second squash");
+    assert!(
+        matches!(again.kind(), ErrorKind::Git(failure) if failure.id() == GitFailureId::CommandFailed),
+        "{again}"
+    );
+}
+
+#[test]
 fn pull_branch_with_output_merges_named_remote_branch() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -1959,8 +2073,7 @@ fn pull_branch_with_output_merges_named_remote_branch() {
     fs::create_dir_all(&work_repo).expect("create work repo dir");
 
     run_git(&remote_repo, &["init", "--bare", "-b", "main"]);
-    run_git(&work_repo, &["init", "-b", "main"]);
-    configure_repo_with_user(&work_repo);
+    init_configured_repo(&work_repo, &["init", "-b", "main"]);
 
     let remote_str = git_remote_url(&remote_repo);
     run_git(&work_repo, &["remote", "add", "origin", &remote_str]);
@@ -2042,7 +2155,6 @@ fn pull_branch_with_output_merges_named_remote_branch() {
 
 #[test]
 fn pull_preserves_tags_and_tracking_refs_from_explicit_fetch_refspecs() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -2051,8 +2163,7 @@ fn pull_preserves_tags_and_tracking_refs_from_explicit_fetch_refspecs() {
     fs::create_dir_all(&remote_repo).expect("create remote repo dir");
     fs::create_dir_all(&work_repo).expect("create work repo dir");
     run_git(&remote_repo, &["init", "--bare", "-b", "main"]);
-    run_git(&work_repo, &["init", "-b", "main"]);
-    configure_repo_with_user(&work_repo);
+    init_configured_repo(&work_repo, &["init", "-b", "main"]);
 
     fs::write(work_repo.join("file.txt"), "base\n").expect("write base file");
     run_git(&work_repo, &["add", "file.txt"]);
@@ -2113,7 +2224,6 @@ fn pull_preserves_tags_and_tracking_refs_from_explicit_fetch_refspecs() {
 
 #[test]
 fn pull_branch_fetches_a_requested_branch_excluded_by_remote_refspecs() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -2123,8 +2233,7 @@ fn pull_branch_fetches_a_requested_branch_excluded_by_remote_refspecs() {
     fs::create_dir_all(&remote_repo).expect("create remote repo dir");
     fs::create_dir_all(&work_repo).expect("create work repo dir");
     run_git(&remote_repo, &["init", "--bare", "-b", "main"]);
-    run_git(&work_repo, &["init", "-b", "main"]);
-    configure_repo_with_user(&work_repo);
+    init_configured_repo(&work_repo, &["init", "-b", "main"]);
 
     fs::write(work_repo.join("base.txt"), "base\n").expect("write base file");
     run_git(&work_repo, &["add", "base.txt"]);
@@ -2253,7 +2362,6 @@ fi
 exec git "$@"
 "#,
         || {
-            let _guard = remote_management_test_lock();
             let dir = tempfile::tempdir().expect("create tempdir");
             let (remote_repo, work_repo) = feature_outside_the_fetch_refspec(dir.path());
             run_git(&remote_repo, &["update-ref", "-d", "refs/heads/feature"]);
@@ -2287,7 +2395,6 @@ exec git "$@"
 
 #[test]
 fn pull_branch_merges_the_full_ref_when_a_short_ref_is_ambiguous() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -2296,8 +2403,7 @@ fn pull_branch_merges_the_full_ref_when_a_short_ref_is_ambiguous() {
     fs::create_dir_all(&remote_repo).expect("create remote repo dir");
     fs::create_dir_all(&work_repo).expect("create work repo dir");
     run_git(&remote_repo, &["init", "--bare", "-b", "main"]);
-    run_git(&work_repo, &["init", "-b", "main"]);
-    configure_repo_with_user(&work_repo);
+    init_configured_repo(&work_repo, &["init", "-b", "main"]);
 
     fs::write(work_repo.join("base.txt"), "base\n").expect("write base file");
     run_git(&work_repo, &["add", "base.txt"]);
@@ -2363,7 +2469,6 @@ fn pull_branch_merges_the_full_ref_when_a_short_ref_is_ambiguous() {
 
 #[test]
 fn failed_fetch_all_cleans_up_refs_pruned_before_a_later_remote_fails() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -2373,8 +2478,7 @@ fn failed_fetch_all_cleans_up_refs_pruned_before_a_later_remote_fails() {
     fs::create_dir_all(&good_remote).expect("create good remote dir");
     fs::create_dir_all(&work_repo).expect("create work repo dir");
     run_git(&good_remote, &["init", "--bare", "-b", "main"]);
-    run_git(&work_repo, &["init", "-b", "main"]);
-    configure_repo_with_user(&work_repo);
+    init_configured_repo(&work_repo, &["init", "-b", "main"]);
 
     fs::write(work_repo.join("base.txt"), "base\n").expect("write base file");
     run_git(&work_repo, &["add", "base.txt"]);
@@ -2422,7 +2526,6 @@ fn failed_fetch_all_cleans_up_refs_pruned_before_a_later_remote_fails() {
 
 #[test]
 fn remote_deletion_preserves_fetch_tracking_when_pushurl_is_different() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -2434,8 +2537,7 @@ fn remote_deletion_preserves_fetch_tracking_when_pushurl_is_different() {
     fs::create_dir_all(&work_repo).expect("create work repo dir");
     run_git(&fetch_remote, &["init", "--bare", "-b", "main"]);
     run_git(&push_remote, &["init", "--bare", "-b", "main"]);
-    run_git(&work_repo, &["init", "-b", "main"]);
-    configure_repo_with_user(&work_repo);
+    init_configured_repo(&work_repo, &["init", "-b", "main"]);
 
     fs::write(work_repo.join("base.txt"), "base\n").expect("write base file");
     run_git(&work_repo, &["add", "base.txt"]);
@@ -2522,8 +2624,7 @@ fn init_work_repo_with_remote(
     fs::create_dir_all(&remote_repo).expect("create remote repo dir");
     fs::create_dir_all(&work_repo).expect("create work repo dir");
     run_git(&remote_repo, &["init", "--bare", "-b", "main"]);
-    run_git(&work_repo, &["init", "-b", "main"]);
-    configure_repo_with_user(&work_repo);
+    init_configured_repo(&work_repo, &["init", "-b", "main"]);
 
     fs::write(work_repo.join("file.txt"), "base\n").expect("write base file");
     run_git(&work_repo, &["add", "file.txt"]);
@@ -2586,7 +2687,6 @@ fn assert_fetch_all_preserves_upstream_for_skipped_remote(
 
 #[test]
 fn pruning_fetch_all_preserves_tags_from_explicit_fetch_refspecs() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let (_remote_repo, work_repo) = init_work_repo_with_remote(dir.path(), "origin");
 
@@ -2623,7 +2723,6 @@ fn pruning_fetch_all_preserves_tags_from_explicit_fetch_refspecs() {
 
 #[test]
 fn pruning_fetch_all_keeps_upstreams_of_remotes_it_does_not_fetch() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let (_remote_repo, work_repo) = init_work_repo_with_remote(dir.path(), "origin");
 
@@ -2661,7 +2760,6 @@ fn pruning_fetch_all_keeps_upstreams_of_remotes_it_does_not_fetch() {
 
 #[test]
 fn pruning_fetch_all_keeps_upstreams_skipped_by_skip_default_update() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     assert_fetch_all_preserves_upstream_for_skipped_remote(
         dir.path(),
@@ -2672,14 +2770,12 @@ fn pruning_fetch_all_keeps_upstreams_skipped_by_skip_default_update() {
 
 #[test]
 fn pruning_fetch_all_keeps_upstreams_of_unsafe_remote_names_skipped_by_fetch_all() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     assert_fetch_all_preserves_upstream_for_skipped_remote(dir.path(), "a=b", "skipFetchAll");
 }
 
 #[test]
 fn pull_refuses_to_retarget_a_deleted_upstream_at_another_branch() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let (remote_repo, work_repo) = init_work_repo_with_remote(dir.path(), "origin");
 
@@ -2731,7 +2827,6 @@ fn pull_refuses_to_retarget_a_deleted_upstream_at_another_branch() {
 
 #[test]
 fn pull_uses_one_explicit_source_and_disables_pruning() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let (_remote_repo, work_repo) = init_work_repo_with_remote(dir.path(), "origin");
     run_git(
@@ -2757,7 +2852,6 @@ fn pull_uses_one_explicit_source_and_disables_pruning() {
 
 #[test]
 fn pull_branch_fetches_and_merges_in_one_command() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let (remote_repo, work_repo) = init_work_repo_with_remote(dir.path(), "origin");
 
@@ -2793,7 +2887,6 @@ fn pull_branch_fetches_and_merges_in_one_command() {
 
 #[test]
 fn pull_keeps_tags_when_the_remote_name_cannot_be_a_config_key() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let (_remote_repo, work_repo) = init_work_repo_with_remote(dir.path(), "a=b");
 
@@ -2822,7 +2915,6 @@ fn pull_keeps_tags_when_the_remote_name_cannot_be_a_config_key() {
 
 #[test]
 fn delete_remote_branch_succeeds_when_the_upstream_cleanup_cannot_write_config() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let (_remote_repo, work_repo) = init_work_repo_with_remote(dir.path(), "origin");
     run_git(&work_repo, &["checkout", "-q", "-b", "feature"]);
@@ -2859,7 +2951,6 @@ fn delete_remote_branch_succeeds_when_the_upstream_cleanup_cannot_write_config()
 /// appear to be a git repository"), taking every real remote down with it.
 #[test]
 fn fetch_all_skips_git_annex_special_remotes_without_a_url() {
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let (remote_repo, work_repo) = init_work_repo_with_remote(dir.path(), "origin");
     for (key, value) in [
@@ -2923,7 +3014,6 @@ fn fetch_all_skips_git_annex_special_remotes_without_a_url() {
 
 #[test]
 fn review_fetch_all_respects_order_of_skip_aliases_for_annex_special_remote() {
-    let _guard = remote_management_test_lock();
     for keys in [
         ["skipDefaultUpdate", "skipFetchAll"],
         ["skipFetchAll", "skipDefaultUpdate"],
@@ -2963,7 +3053,6 @@ fn fetch_streams_progress_but_returns_output_without_meters() {
     use gitcomet_core::git_operation::{self, GitOperationContext, GitOperationEvent};
     use std::sync::Arc;
 
-    let _guard = remote_management_test_lock();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
     let remote_repo = root.join("remote.git");

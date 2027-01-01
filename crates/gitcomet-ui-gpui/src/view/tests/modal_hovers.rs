@@ -267,8 +267,7 @@ fn keyboard_modal_dismisses_gpui_managed_tooltip_without_mouse_movement(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     test_support::redraw(cx);
     let button = cx.debug_bounds("home_open_repo_action").unwrap();
     cx.simulate_mouse_move(button.center(), None, gpui::Modifiers::default());

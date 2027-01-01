@@ -34,8 +34,7 @@ fn open_confirm<'a>(
 ) {
     let (store, events, repo, _workdir) = create_tracking_store(label);
     let repo_id = store.snapshot().active_repo.expect("expected active repo");
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         let _ = window.draw(app);
         view.update(app, |this, cx| {
@@ -129,8 +128,7 @@ fn start_cherry_pick_asks_whether_to_commit(cx: &mut gpui::TestAppContext) {
     use gitcomet_state::model::{InteractiveCherryPickSetup, RepoState};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(1);
     let entries = vec![
         entry(
@@ -164,6 +162,18 @@ fn start_cherry_pick_asks_whether_to_commit(cx: &mut gpui::TestAppContext) {
         let _ = window.draw(app);
     });
 
+    for (selector, reason) in [
+        ("up_1", "This commit is already first in the list."),
+        ("down_0", "This commit is already last in the list."),
+        ("irebase_reset", "There are no plan changes to reset."),
+    ] {
+        assert_eq!(
+            crate::kit::test_support::hover_tooltip(cx, selector).as_deref(),
+            Some(reason),
+            "{selector}"
+        );
+    }
+
     click(cx, "irebase_start");
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -191,8 +201,7 @@ fn cherry_pick_colours(
     picked: [&str; 2],
 ) -> Vec<(String, u8)> {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(31);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -286,8 +295,22 @@ fn cherry_pick_colours(
 
 #[gpui::test]
 fn multi_cherry_pick_colours_match_a_head_only_graph(cx: &mut gpui::TestAppContext) {
-    // `topic` sits on the merged side; a HEAD-only graph draws no branch
-    // heads, so it does not change that commit's colour.
+    // `topic` sits on the merged side. A HEAD-only graph forks no lane at
+    // a branch head, but the lane through `topic`'s tip still takes its
+    // colour, as in the log.
+    let lanes = crate::view::lane_colors::BranchLaneColors::new(
+        &[("main", "m"), ("topic", "b")].map(|(name, target)| gitcomet_core::domain::Branch {
+            name: name.into(),
+            target: CommitId(target.into()),
+            upstream: None,
+            divergence: None,
+            publication: Default::default(),
+            committed_at: None,
+        }),
+        &[],
+    );
+    let main = lanes.local("main").unwrap();
+    let topic = lanes.local("topic").unwrap();
     let colours = cherry_pick_colours(
         cx,
         gitcomet_core::domain::LogScope::FullReachable,
@@ -302,7 +325,7 @@ fn multi_cherry_pick_colours_match_a_head_only_graph(cx: &mut gpui::TestAppConte
         None,
         ["b", "a"],
     );
-    assert_eq!(colours, [("a".to_string(), 0), ("b".to_string(), 1)]);
+    assert_eq!(colours, [("a".to_string(), main), ("b".to_string(), topic)]);
 }
 
 #[gpui::test]
@@ -340,7 +363,6 @@ fn multi_cherry_pick_colours_skip_stash_helper_commits(cx: &mut gpui::TestAppCon
             branch("other", "u"),
         ],
         &[],
-        Some("main"),
     );
     assert_eq!(
         colours,

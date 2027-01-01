@@ -39,8 +39,7 @@ fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str
 #[gpui::test]
 fn view_mode_segments_render_and_switch_the_resolver_view(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
@@ -74,13 +73,10 @@ fn view_mode_segments_render_and_switch_the_resolver_view(cx: &mut gpui::TestApp
     });
 }
 
-/// The minimap always shows the merge itself: kdiff3's pairwise overview modes
-/// are not offered, so the menu carries no row for it even with a live column.
 #[gpui::test]
-fn the_minimap_has_no_row_in_the_settings_menu(cx: &mut gpui::TestAppContext) {
+fn the_marker_map_has_no_pairwise_overview_modes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);
@@ -88,8 +84,11 @@ fn the_minimap_has_no_row_in_the_settings_menu(cx: &mut gpui::TestAppContext) {
 
     // Seed enough resolver state that a mode row would have been shown.
     diff_renderer(cx, &view).update(cx, |pane, _cx| {
-        pane.conflict_resolver.minimap_bands =
-            vec![gitcomet_core::merge::MinimapRowKind::Unchanged; 8].into();
+        pane.conflict_resolver.marker_segments =
+            crate::view::conflict_resolver::parse_conflict_markers(
+                "<<<<<<< ours\nalpha\n=======\nbeta\n>>>>>>> theirs\n",
+            );
+        pane.conflict_resolver.rebuild_two_way_visible_state();
         pane.conflict_resolver.three_way_text.base = "alpha\nbeta\n".into();
     });
     open_mergetool_settings_and_draw(&view, cx);
@@ -133,8 +132,7 @@ fn italic_comments_entry_checked(view: &gpui::Entity<GitCometView>, app: &mut gp
 #[gpui::test]
 fn italic_comments_entry_follows_and_sets_the_shared_appearance(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         let _ = window.draw(app);

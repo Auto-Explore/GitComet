@@ -1,5 +1,5 @@
 //! Settings the host mirrors from the root view and persists: pins,
-//! filters, collapsed items, date display, and diff presentation.
+//! filters, date display, and diff presentation.
 
 use super::*;
 
@@ -49,48 +49,6 @@ impl PopoverHost {
         (!query.is_empty()).then_some(query)
     }
 
-    pub(in crate::view) fn set_collapsed_items(
-        &mut self,
-        collapsed: std::collections::BTreeMap<
-            std::path::PathBuf,
-            std::collections::BTreeSet<String>,
-        >,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.collapsed_items_by_repo == collapsed {
-            return;
-        }
-        self.collapsed_items_by_repo = collapsed;
-        cx.notify();
-    }
-
-    /// Whether a sidebar collapse key is currently collapsed, going through
-    /// `branch_sidebar::is_collapsed` so default-collapsed sections and the
-    /// inverted `expanded:` storage are read the same way the tree reads them.
-    pub(in crate::view) fn sidebar_collapse_key_is_collapsed(
-        &self,
-        repo_id: RepoId,
-        collapse_key: &str,
-    ) -> bool {
-        let Some(repo) = self.state.repos.iter().find(|r| r.id == repo_id) else {
-            return false;
-        };
-        // A repo with nothing stored reads the same as one with an empty set:
-        // `is_collapsed` answers from the key's own default in both cases.
-        static EMPTY: std::sync::LazyLock<std::collections::BTreeSet<String>> =
-            std::sync::LazyLock::new(std::collections::BTreeSet::new);
-        let items = self
-            .collapsed_items_by_repo
-            .get(&repo.spec.workdir)
-            .or_else(|| {
-                repo.shared_preferences
-                    .as_ref()
-                    .map(|snapshot| &snapshot.preferences.collapsed_items)
-            })
-            .unwrap_or(&EMPTY);
-        crate::view::branch_sidebar::is_collapsed(items, collapse_key)
-    }
-
     /// Visible pinned roots for the branch section's "Unpin all (N)".
     ///
     /// Counting raw pin keys would overcount: the row builder skips a pin whose
@@ -101,35 +59,36 @@ impl PopoverHost {
         repo_id: RepoId,
         section: BranchSection,
     ) -> usize {
-        let Some(repo) = self.state.repos.iter().find(|r| r.id == repo_id) else {
+        let Some((repo, items)) = self.sidebar_pins(repo_id) else {
             return 0;
         };
-        repo.shared_preferences.as_ref().map(|snapshot| &snapshot.preferences.pinned_items)
-            .or_else(|| self.pinned_branches_by_repo.get(&repo.spec.workdir)).map_or(0, |items| {
-            crate::view::branch_sidebar::matching_pinned_roots(repo, items, &self.branch_search).iter()
-                .filter(|row| matches!(row, BranchSidebarRow::Branch { section: candidate, .. } | BranchSidebarRow::GroupHeader { section: candidate, .. } if *candidate == section)).count()
-        })
+        crate::view::branch_sidebar::matching_pinned_roots(repo, items, &self.branch_search)
+            .iter()
+            .filter(|row| matches!(row,
+                BranchSidebarRow::Branch { section: candidate, .. }
+                | BranchSidebarRow::GroupHeader { section: candidate, .. } if *candidate == section
+            ))
+            .count()
     }
 
-    pub(in crate::view) fn is_branch_pinned(
+    fn sidebar_pins(
         &self,
         repo_id: RepoId,
-        section: BranchSection,
-        name: &str,
-    ) -> bool {
-        let key = crate::view::branch_sidebar::branch_pin_storage_key(section, name);
-        self.is_sidebar_item_pinned(repo_id, &key)
+    ) -> Option<(&RepoState, &std::collections::BTreeSet<String>)> {
+        let repo = self.state.repos.iter().find(|r| r.id == repo_id)?;
+        let pins = repo
+            .shared_preferences
+            .as_ref()
+            .map(|snapshot| &snapshot.preferences.pinned_items)
+            .or_else(|| self.pinned_branches_by_repo.get(&repo.spec.workdir))?;
+        Some((repo, pins))
     }
 
     pub(in crate::view) fn is_sidebar_item_pinned(&self, repo_id: RepoId, key: &str) -> bool {
-        let Some(repo) = self.state.repos.iter().find(|r| r.id == repo_id) else {
-            return false;
-        };
-        repo.shared_preferences
-            .as_ref()
-            .map(|snapshot| &snapshot.preferences.pinned_items)
-            .or_else(|| self.pinned_branches_by_repo.get(&repo.spec.workdir))
-            .is_some_and(|items| items.contains(key))
+        self.sidebar_pins(repo_id).is_some_and(|(repo, items)| {
+            items.contains(key)
+                || crate::view::branch_sidebar::legacy_pin_for_key(repo, items, key).is_some()
+        })
     }
 
     pub(in crate::view) fn set_date_time_format(
@@ -145,7 +104,6 @@ impl PopoverHost {
             .update(cx, |pane, cx| pane.set_date_time_format(next, cx));
         self.sync_pane_date_settings(cx);
         cx.notify();
-        self.schedule_ui_settings_persist(cx);
     }
 
     pub(in crate::view) fn set_timezone(&mut self, next: Timezone, cx: &mut gpui::Context<Self>) {
@@ -157,7 +115,6 @@ impl PopoverHost {
             .update(cx, |pane, cx| pane.set_timezone(next, cx));
         self.sync_pane_date_settings(cx);
         cx.notify();
-        self.schedule_ui_settings_persist(cx);
     }
 
     pub(in crate::view) fn set_show_timezone(
@@ -173,7 +130,6 @@ impl PopoverHost {
             .update(cx, |pane, cx| pane.set_show_timezone(enabled, cx));
         self.sync_pane_date_settings(cx);
         cx.notify();
-        self.schedule_ui_settings_persist(cx);
     }
 
     pub(in crate::view) fn set_history_relative_dates(
@@ -199,40 +155,9 @@ impl PopoverHost {
         self.reflog_pane.update(cx, |pane, cx| {
             pane.set_date_settings(format, timezone, show_timezone, cx);
         });
-    }
-
-    /// Track the global theme preference, which `schedule_ui_settings_persist`
-    /// writes back. The visual theme is the window's, read when a popover draws.
-    pub(in crate::view) fn sync_global_theme_mode(&mut self, next: ThemeMode) {
-        self.theme_mode = next;
-    }
-
-    pub(in crate::view::panels::popover) fn schedule_ui_settings_persist(
-        &mut self,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let mode = self.theme_mode.clone();
-        let fmt = self.date_time_format;
-        let tz = self.timezone;
-        let show_tz = self.show_timezone;
-        let root_view = self.root_view.clone();
-        cx.spawn(
-            async move |_host: WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
-                cx.update(|cx| {
-                    root_view.request(
-                        RootRequest::PersistDisplayPreferences {
-                            theme_mode: mode,
-                            date_time_format: fmt,
-                            timezone: tz,
-                            show_timezone: show_tz,
-                        },
-                        None,
-                        cx,
-                    )
-                });
-            },
-        )
-        .detach();
+        self.sidebar_pane.update(cx, |pane, cx| {
+            pane.set_date_settings(format, timezone, show_timezone, cx);
+        });
     }
 
     pub(in crate::view) fn sync_change_tracking_view(
@@ -245,123 +170,8 @@ impl PopoverHost {
         }
 
         self.change_tracking_view = next;
+        self.sync_stash_sections(cx);
         if matches!(self.popover, Some(PopoverKind::ChangeTrackingSettings)) {
-            cx.notify();
-        }
-    }
-
-    pub(in crate::view) fn sync_diff_content_mode(
-        &mut self,
-        next: DiffContentMode,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.diff_content_mode == next {
-            return;
-        }
-
-        self.diff_content_mode = next;
-        if matches!(self.popover, Some(PopoverKind::DiffContentModeSettings)) {
-            cx.notify();
-        }
-    }
-
-    pub(in crate::view) fn sync_diff_whitespace_mode(
-        &mut self,
-        next: DiffWhitespaceMode,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.diff_whitespace_mode == next {
-            return;
-        }
-
-        self.diff_whitespace_mode = next;
-        if matches!(self.popover, Some(PopoverKind::DiffActionMenu)) {
-            cx.notify();
-        }
-    }
-
-    pub(in crate::view) fn sync_diff_case_mode(
-        &mut self,
-        next: DiffCaseMode,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.diff_case_mode == next {
-            return;
-        }
-
-        self.diff_case_mode = next;
-        if matches!(self.popover, Some(PopoverKind::DiffActionMenu)) {
-            cx.notify();
-        }
-    }
-
-    pub(in crate::view) fn sync_diff_layout_mode(
-        &mut self,
-        next: DiffLayoutMode,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.diff_layout_mode == next {
-            return;
-        }
-
-        self.diff_layout_mode = next;
-        if matches!(self.popover, Some(PopoverKind::DiffActionMenu)) {
-            cx.notify();
-        }
-    }
-
-    pub(in crate::view) fn sync_diff_reveal_whitespace_chars(
-        &mut self,
-        next: bool,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.diff_reveal_whitespace_chars == next {
-            return;
-        }
-
-        self.diff_reveal_whitespace_chars = next;
-        if matches!(self.popover, Some(PopoverKind::DiffActionMenu)) {
-            cx.notify();
-        }
-    }
-
-    pub(in crate::view) fn sync_diff_word_wrap(
-        &mut self,
-        next: bool,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.diff_word_wrap == next {
-            return;
-        }
-
-        self.diff_word_wrap = next;
-        if matches!(self.popover, Some(PopoverKind::DiffActionMenu)) {
-            cx.notify();
-        }
-    }
-
-    pub(in crate::view) fn sync_diff_lens(&mut self, next: bool, cx: &mut gpui::Context<Self>) {
-        if self.diff_lens == next {
-            return;
-        }
-
-        self.diff_lens = next;
-        if matches!(self.popover, Some(PopoverKind::DiffActionMenu)) {
-            cx.notify();
-        }
-    }
-
-    pub(in crate::view) fn sync_diff_show_line_numbers(
-        &mut self,
-        next: bool,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.diff_show_line_numbers == next {
-            return;
-        }
-
-        self.diff_show_line_numbers = next;
-        if matches!(self.popover, Some(PopoverKind::DiffActionMenu)) {
             cx.notify();
         }
     }

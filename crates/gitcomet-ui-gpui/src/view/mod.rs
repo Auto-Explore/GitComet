@@ -23,7 +23,7 @@ use gitcomet_state::model::{
     AppNotificationKind, AppState, AuthPromptKind, AuthPromptStatus, BranchExistsPromptOperation,
     BranchExistsPromptState, CloneOpState, CloneOpStatus, DefaultTagType, DiagnosticKind,
     FileBrowserSettings, GitHookOperation, GitHookOperationStatus, GitHookRunStatus, Loadable,
-    MaintenanceSettings, RepoId, RepoState, SubmoduleTrustPromptOperation,
+    MaintenanceSettings, RepoId, RepoState, StashTarget, SubmoduleTrustPromptOperation,
 };
 use gitcomet_state::msg::{BranchExistsChoice, Msg, StoreEvent};
 use gitcomet_state::session;
@@ -59,8 +59,14 @@ pub(in crate::view) struct PopoverRequest {
     focus_return: Option<FocusHandle>,
     new_source: bool,
     markdown_image_approval: Option<markdown_interaction::MarkdownInteraction>,
-    /// An extension's entries, after the menu's own and above a destructive
-    /// last entry.
+    menu: MenuContext,
+}
+
+#[derive(Clone, Default)]
+struct MenuContext {
+    /// A diff heading acts on its file even inside a larger sidebar selection.
+    diff_file: Option<Box<DiffTarget>>,
+    /// An extension's entries, after the menu's own and above a destructive last entry.
     extension_items: Vec<gitcomet_extension_api::HostedMenuItem>,
 }
 
@@ -72,12 +78,24 @@ impl From<PopoverKind> for PopoverRequest {
             focus_return: None,
             new_source: false,
             markdown_image_approval: None,
-            extension_items: Vec::new(),
+            menu: MenuContext::default(),
         }
     }
 }
 
 impl PopoverRequest {
+    fn for_diff_file(mut self, target: &DiffTarget) -> Self {
+        self.menu.diff_file = Some(Box::new(target.clone()));
+        self
+    }
+
+    fn image_menu(menu: image_preview::ImageMenu, invoker: SharedString) -> Self {
+        PopoverKind::TextFormatMenu {
+            section: mod_helpers::TextFormatMenuSection::Image(menu),
+        }
+        .invoked_by(invoker)
+    }
+
     pub(in crate::view) fn returning_focus_to(mut self, focus: FocusHandle) -> Self {
         self.focus_return = Some(focus);
         self
@@ -89,7 +107,7 @@ impl PopoverRequest {
         mut self,
         items: Vec<gitcomet_extension_api::HostedMenuItem>,
     ) -> Self {
-        self.extension_items = items;
+        self.menu.extension_items = items;
         self
     }
 }
@@ -97,12 +115,9 @@ impl PopoverRequest {
 impl PopoverKind {
     pub(in crate::view) fn invoked_by(self, invoker: SharedString) -> PopoverRequest {
         PopoverRequest {
-            kind: self,
             invoker: Some(invoker),
-            focus_return: None,
             new_source: true,
-            markdown_image_approval: None,
-            extension_items: Vec::new(),
+            ..self.into()
         }
     }
 }
@@ -163,8 +178,17 @@ pub(crate) fn is_status_section_shortcut(keystroke: &gpui::Keystroke) -> bool {
     if mods.control || mods.platform {
         matches!(keystroke.key.as_str(), "a" | "s" | "u")
     } else {
-        keystroke.key == "space"
+        keystroke.key == "space" || is_remove_key(&keystroke.key)
     }
+}
+
+/// Mac laptops have no forward Delete, so Backspace stands in for it there.
+pub(crate) fn is_remove_key(key: &str) -> bool {
+    is_remove_key_for(key, cfg!(target_os = "macos"))
+}
+
+fn is_remove_key_for(key: &str, is_macos: bool) -> bool {
+    key == "delete" || (is_macos && key == "backspace")
 }
 
 /// Bare S or U: stage diff lines, or unstage / discard them.
@@ -230,6 +254,47 @@ fn repo_activation_msg(
     Some(Msg::RepoActivated { repo_id })
 }
 
+/// When this window last refreshed on coming back into use.
+pub(super) struct ActivationRefreshes {
+    /// The selected repository's refresh, per repository.
+    pub(super) repos: FxHashMap<RepoId, Instant>,
+    /// The recheck of the tabs nothing watches. Opening the window reads them.
+    tabs: Instant,
+}
+
+impl ActivationRefreshes {
+    pub(super) fn opened(state: &AppState, now: Instant) -> Self {
+        Self {
+            repos: state
+                .repos
+                .iter()
+                .filter(|repo| matches!(repo.open, Loadable::Ready(_)))
+                .map(|repo| (repo.id, now))
+                .collect(),
+            tabs: now,
+        }
+    }
+}
+
+/// What a window coming back into use dispatches: the selected repository's
+/// refresh and a recheck of the tabs that load nothing themselves. The
+/// recheck has its own throttle, so it runs while the selected tab is not open.
+fn activation_refresh_msgs(
+    state: &AppState,
+    refreshed: &mut ActivationRefreshes,
+    now: Instant,
+    throttle: Duration,
+) -> impl Iterator<Item = Msg> {
+    let refresh = repo_activation_msg(state, &mut refreshed.repos, now, throttle);
+    let recheck = (!state.repos.is_empty()
+        && now.saturating_duration_since(refreshed.tabs) >= throttle)
+        .then(|| {
+            refreshed.tabs = now;
+            Msg::RepoTabs(gitcomet_state::msg::RepoTabsMsg::Recheck)
+        });
+    refresh.into_iter().chain(recheck)
+}
+
 /// Opening a repository already schedules a full refresh. Count that load
 /// toward the focus throttle too: the compositor's initial activation can
 /// arrive after RepoOpened and otherwise queues the same work a second time.
@@ -254,16 +319,20 @@ fn note_opened_repos_for_activation(
 
 mod app_model;
 mod bottom_panel_providers;
+mod branch_actions;
+mod branch_ops;
 mod branch_sidebar;
 mod caches;
 mod changed_file_list;
 pub(crate) mod chrome;
 pub(crate) mod clone_progress;
+pub(crate) mod close_deletes;
 mod close_guards;
 mod color;
 mod command_palette;
 pub(crate) mod command_shortcuts;
 mod commands;
+mod commit_message_editor;
 mod commit_message_hover;
 mod commit_message_text;
 mod commit_signature;
@@ -285,6 +354,7 @@ mod canvas_overlays;
 mod diff_commands;
 pub(crate) mod diff_navigation;
 mod diff_preview;
+mod diff_side_panel;
 mod diff_text_model;
 mod diff_text_selection;
 mod diff_utils;
@@ -292,11 +362,14 @@ pub(crate) mod documents;
 pub(crate) mod error_notices;
 pub(crate) mod extension_host;
 mod extension_panels;
+mod external_diff;
 mod external_drag;
+mod external_tools;
 mod fetch_ref;
 mod file_diff_display;
 mod file_list_controller;
 mod file_operations;
+mod file_paths;
 mod fingerprint;
 mod git_version_notice;
 pub(crate) mod history_focus;
@@ -305,14 +378,15 @@ pub(crate) mod history_mode;
 mod history_refs_hover;
 mod home;
 pub(crate) mod hosted;
+mod hover_layout;
 mod lane_colors;
 mod large_file_card;
 #[cfg(any(test, target_os = "linux", target_os = "freebsd"))]
 mod linux_desktop_integration;
 use gitcomet_markdown as markdown_preview;
+mod hosted_progress;
 mod markdown_disclosures;
 mod markdown_interaction;
-mod markdown_scrollbar;
 mod menu_presentation;
 mod mod_helpers;
 mod native_transfers;
@@ -331,8 +405,10 @@ mod pop_out;
 mod preference_change;
 mod preference_sync;
 mod preferences;
+mod prompt_toasts;
 mod reflog_panel;
 mod repo_open;
+pub(crate) mod repository_names;
 mod repository_views;
 mod reveal_commit;
 pub(crate) mod rows;
@@ -340,6 +416,8 @@ pub(crate) mod scenario_driver;
 pub(crate) mod settings_window;
 mod shell_policy;
 pub(crate) mod shortcut_labels;
+mod side_panels;
+mod sidebar_details;
 mod sidebar_presentation;
 mod sidebar_search;
 mod sidebar_sticky;
@@ -347,6 +425,7 @@ mod splash;
 mod state_apply;
 mod status_actions;
 mod status_position_cache;
+mod submodule_state;
 mod syntax_warmup;
 mod text_geometry;
 pub(in crate::view) use gitcomet_text::tab_width;
@@ -358,6 +437,9 @@ mod toast_host;
 mod ui_persistence;
 pub(crate) mod window_bootstrap;
 mod window_gates;
+mod worktree_checkouts;
+#[cfg(target_os = "linux")]
+pub(crate) mod wslg;
 use gitcomet_ui_kit::zoom_wheel;
 pub(crate) use gitcomet_ui_kit::{file_icons, icons, tooltip, tooltip_host};
 mod nav_timeline;
@@ -365,19 +447,20 @@ mod nav_timeline_host;
 mod update_check;
 mod workspace_picker;
 pub(crate) use update_check::{
-    manual_update_check_unavailable, update_checks_available, update_checks_disabled_by_environment,
+    manual_update_check_disabled_reason, update_checks_available,
+    update_checks_disabled_by_environment,
 };
 mod user_survey;
 use gitcomet_core::word_diff;
 
 use app_model::{ActiveRepoIndex, AppUiModel};
-use branch_sidebar::{BranchMenuTarget, BranchSection, BranchSidebarRow};
+use branch_sidebar::{BranchMenuTarget, BranchSection, BranchSidebarRow, SidebarSection};
 use caches::{
     HistoryAuthorVm, HistoryBaseCache, HistoryBaseCacheRequest, HistoryBaseRowVm,
     HistoryBranchChipKind, HistoryBranchChipVm, HistoryCache, HistoryCacheBuildRequest,
     HistoryDecorationCache, HistoryDecorationCacheRequest, HistoryDecorationRowVm,
     HistoryDisplayKey, HistoryRefListItem, HistoryRefListItemKind, HistoryRemoteBranchesKey,
-    HistoryStashIdsCache, HistoryTextVm, HistoryWorktreeSummaryCache,
+    HistoryStashIdsCache, HistoryTextVm, WorktreeSummaryCache,
 };
 use chrome::TitleBarView;
 use conflict_resolver::{ConflictPickSide, ConflictResolverViewMode};
@@ -402,6 +485,7 @@ use word_diff::{
     capped_word_diff_ranges_ignoring_case,
 };
 
+use branch_actions::{BranchActions, PushRequest};
 use commit_message_hover::{CommitMessageHoverHost, CommitMessageHoverState};
 use diff_text_model::CachedDiffStyledText;
 #[cfg(test)]
@@ -414,7 +498,7 @@ use diff_utils::{
     build_unified_patch_for_hunks, build_unified_patch_for_selected_lines_across_hunks,
     build_unified_patch_for_selected_lines_across_hunks_for_reverse_apply,
     compute_diff_file_for_src_ix, compute_diff_file_stats, diff_content_text,
-    image_format_for_path, parse_unified_hunk_header_for_display, scrollbar_markers_from_flags,
+    image_format_for_path, parse_unified_hunk_header_for_display,
 };
 use error_notices::{ErrorAction, ErrorNotice, ErrorReport};
 use file_diff_display::{
@@ -440,9 +524,7 @@ use panes::{
     DetailsPaneView, DiffRendererInit, HistoryPrimarySelection, HistoryView, MainPaneView,
     ReflogPaneInit, ReflogPaneView, SidebarPaneView, history_primary_selection,
 };
-pub(crate) use settings_window::{
-    SettingsWindowView, open_settings_window, open_settings_window_to_workspace,
-};
+pub(crate) use settings_window::{SettingsWindowView, open_settings_window};
 use toast_host::ToastHost;
 pub(crate) use tooltip::GitCometTooltipExt;
 use tooltip_host::TooltipHost;
@@ -482,8 +564,7 @@ const HISTORY_GRAPH_COL_GAP_PX: f32 = 28.0;
 const HISTORY_GRAPH_MARGIN_X_PX: f32 = 16.0;
 /// Keep author nodes clear of the message border, even on the pinned edge lane.
 const HISTORY_GRAPH_MARGIN_RIGHT_PX: f32 = 18.0;
-/// Rounded turns retain a straight run between the wider author-node columns.
-const HISTORY_GRAPH_ELBOW_RADIUS_PX: f32 = 6.0;
+const HISTORY_GRAPH_TANGENT_PX: f32 = 6.0;
 
 /// Width of the lane-coloured wash at the right edge of the graph column. It
 /// fades from transparent into the border on the message cell, tying a commit's
@@ -652,12 +733,10 @@ fn stable_overlay_view<V: Render>(view: Entity<V>) -> impl IntoElement {
 /// panes and their focused input, and replaying such a paint range panicked in
 /// gpui's `reuse_paint` until it stopped popping the frame's input handler
 /// (zed #50665, in gpui-ce since June 2026).
-fn stable_cached_overlay_view<V: Render>(view: Entity<V>) -> impl IntoElement {
+fn stable_cached_overlay_view<V: Render>(view: Entity<V>) -> gpui::Div {
     div()
         .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+        .inset_0()
         .child(stable_cached_fill_view(view))
 }
 
@@ -665,60 +744,16 @@ struct UiScaleScrollCapture {
     view: Entity<GitCometView>,
 }
 
-impl IntoElement for UiScaleScrollCapture {
-    type Element = Self;
+impl gpui::IntoElement for UiScaleScrollCapture {
+    type Element = gitcomet_ui_kit::paint_hook::PaintHookElement<Self>;
 
     fn into_element(self) -> Self::Element {
-        self
+        gitcomet_ui_kit::paint_hook::PaintHookElement(self)
     }
 }
 
-impl Element for UiScaleScrollCapture {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        let mut style = Style::default();
-        style.size.width = px(0.0).into();
-        style.size.height = px(0.0).into();
-        (window.request_layout(style, [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Self::PrepaintState {
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+impl gitcomet_ui_kit::paint_hook::PaintHook for UiScaleScrollCapture {
+    fn paint(&mut self, window: &mut Window, cx: &mut App) {
         // macOS uses Command +/- for window scaling; scrolling belongs to content.
         if cfg!(target_os = "macos") || !renders_full_chrome(self.view.read(cx).view_mode) {
             return;
@@ -830,6 +865,24 @@ pub(in crate::view) fn next_pane_resize_drag_width(
     (state.start_width + (dx * state.drag_delta_sign))
         .max(min_width)
         .min(max_width)
+}
+
+pub(in crate::view) fn clamp_vertical_split_height(
+    requested_top: Pixels,
+    total_height: Pixels,
+    min_top: Pixels,
+    min_bottom: Pixels,
+) -> Pixels {
+    if total_height <= px(0.0) {
+        return px(0.0);
+    }
+
+    let min_total = min_top + min_bottom;
+    if total_height <= min_total {
+        return (total_height - min_bottom).max(px(0.0));
+    }
+
+    requested_top.max(min_top).min(total_height - min_bottom)
 }
 
 /// Pure helper: compute the next diff-split ratio for a single drag step.

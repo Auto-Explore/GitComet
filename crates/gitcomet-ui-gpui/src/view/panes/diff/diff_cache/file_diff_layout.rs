@@ -417,16 +417,12 @@ impl PagedFileDiffRows {
 }
 
 impl PagedFileDiffInlineRows {
-    /// An inline row's marks: `None` outside a judged block, `Some(None)` for
-    /// a row in one that is not one side's line alone.
+    /// Read the marks from the same mapping as the row, without building
+    /// another copy of the line and its patch prefix for each kind of mark.
     fn layout_marks(&self, row: usize) -> Option<Option<&LineMarks>> {
         let block = self.source.layout.as_ref()?.block_for_inline_row(row)?;
-        let source = self.source.inline_row(row)?;
-        Some(match (source.old_line, source.new_line) {
-            (Some(old), None) => block.marks(true, old),
-            (None, Some(new)) => block.marks(false, new),
-            _ => None,
-        })
+        let (old, line_ix) = block.inline_side(row);
+        Some(line_number(line_ix).and_then(|line| block.marks(old, line)))
     }
 
     /// An inline row's changed words inside a judged block; `None` outside

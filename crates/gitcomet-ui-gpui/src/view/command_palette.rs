@@ -4,6 +4,7 @@ use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::kit::{Scrollbar, ScrollbarAxis};
 use crate::theme::AppTheme;
 use crate::ui_scale;
+use crate::view::panels::popover::git_flow::availability as git_flow_availability;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Entity, FocusHandle, FontWeight, MouseButton, MouseDownEvent, ScrollStrategy,
@@ -76,6 +77,20 @@ pub(crate) enum Needs {
     GitAnnexInitialized,
     /// As `GitAnnexInitialized`, on an adjusted branch.
     GitAnnexAdjusted,
+    /// The repository has a commit to start Git Flow's branches from.
+    FirstCommit,
+    /// The repository is set up for Git Flow.
+    GitFlow,
+    GitFlowFinish,
+    GitFlowUpdate,
+    /// The checked-out branch is a base branch with a parent.
+    GitFlowIntegrate,
+    /// A readable Git Flow command is paused.
+    GitFlowContinue,
+    /// A Git Flow command, or its unreadable record, is paused.
+    GitFlowAbort,
+    /// The last Git Flow finish here can be undone.
+    GitFlowUndo,
 }
 
 /// The app state commands are enabled against, taken from the root view.
@@ -107,8 +122,19 @@ pub(crate) struct PaletteContext {
     pub(crate) repo_uses_annex: bool,
     pub(crate) annex_initialized: bool,
     pub(crate) annex_adjusted: bool,
-    /// "Check for updates" has a check to run, as the menus decide.
-    pub(crate) update_check: bool,
+    pub(crate) update_check_unavailable: Option<&'static str>,
+    pub(crate) has_commits: bool,
+    pub(crate) uses_git_flow: bool,
+    /// Why Finish Current Branch and Update From Parent, Integrate Into
+    /// Parent, Continue and Abort are off, from the availability the menus
+    /// use.
+    pub(crate) git_flow_finish_unavailable: Option<&'static str>,
+    pub(crate) git_flow_update_unavailable: Option<&'static str>,
+    pub(crate) git_flow_integrate_unavailable: Option<&'static str>,
+    pub(crate) git_flow_continue_unavailable: Option<&'static str>,
+    pub(crate) git_flow_abort_unavailable: Option<&'static str>,
+    /// Why Undo Finish is off.
+    pub(crate) git_flow_undo_unavailable: Option<&'static str>,
 }
 
 const GIT_LFS_MISSING: &str = "Install Git LFS where Git can find it first";
@@ -124,9 +150,8 @@ pub(crate) fn unavailable_reason(needs: Needs, ctx: &PaletteContext) -> Option<&
         Needs::WorkingTree => ctx
             .is_bare
             .then_some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE),
-        Needs::ExternalEditor => {
-            (!ctx.external_editor).then_some("Choose an external code editor in Settings first")
-        }
+        Needs::ExternalEditor => (!ctx.external_editor)
+            .then_some("Choose an external code editor in Global Settings first"),
         Needs::Merge => (!ctx.merging).then_some("Only available while a merge is in progress"),
         Needs::Sequencer => {
             if !ctx.sequencer {
@@ -153,7 +178,7 @@ pub(crate) fn unavailable_reason(needs: Needs, ctx: &PaletteContext) -> Option<&
         Needs::Pull => ctx.pull_unavailable,
         Needs::Push => ctx.push_unavailable,
         Needs::RemoteWebPage => ctx.remote_web_page_unavailable,
-        Needs::UpdateCheck => (!ctx.update_check).then_some("Update checks are not available here"),
+        Needs::UpdateCheck => ctx.update_check_unavailable,
         Needs::MacOs => (!cfg!(target_os = "macos")).then_some("Only available on macOS"),
         Needs::Linux => (!cfg!(any(target_os = "linux", target_os = "freebsd")))
             .then_some("Only available on Linux"),
@@ -171,6 +196,14 @@ pub(crate) fn unavailable_reason(needs: Needs, ctx: &PaletteContext) -> Option<&
                 None
             }
         }
+        Needs::FirstCommit => (!ctx.has_commits).then_some(git_flow_availability::NO_COMMITS),
+        Needs::GitFlow => (!ctx.uses_git_flow).then_some(git_flow_availability::NOT_SET_UP),
+        Needs::GitFlowFinish => ctx.git_flow_finish_unavailable,
+        Needs::GitFlowUpdate => ctx.git_flow_update_unavailable,
+        Needs::GitFlowIntegrate => ctx.git_flow_integrate_unavailable,
+        Needs::GitFlowContinue => ctx.git_flow_continue_unavailable,
+        Needs::GitFlowAbort => ctx.git_flow_abort_unavailable,
+        Needs::GitFlowUndo => ctx.git_flow_undo_unavailable,
         Needs::GitLfsRepo => {
             if ctx.git_lfs_missing {
                 Some(GIT_LFS_MISSING)
@@ -186,14 +219,20 @@ pub(crate) fn command_unavailable_reason(
     ctx: &PaletteContext,
 ) -> Option<&'static str> {
     if ctx.is_bare
-        && Command::from_id(command.id).is_some_and(|command| {
-            command.repository_requirement()
-                == gitcomet_core::domain::RepositoryRequirement::WorkingTree
-        })
+        && Command::from_id(command.id)
+            .is_some_and(|command| command.repository_requirement().needs_working_tree())
     {
         return Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE);
     }
     unavailable_reason(command.needs, ctx)
+}
+
+pub(in crate::view) fn shortcut_label(command: Command) -> Option<String> {
+    COMMANDS
+        .iter()
+        .find(|entry| entry.id == command.id())?
+        .shortcut
+        .label()
 }
 
 pub(crate) const COMMANDS: &[CommandEntry] = &[
@@ -252,6 +291,24 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         needs: Needs::Nothing,
     },
     CommandEntry {
+        id: Command::FastForwardBranch.id(),
+        label: "Fetch and Fast-Forward Branch",
+        shortcut: Shortcut::None,
+        category: "Branch",
+        keywords: "update pull without checkout upstream",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::PushBranch.id(),
+        label: "Push Branch",
+        shortcut: Shortcut::None,
+        category: "Branch",
+        keywords: "publish without checkout other",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
         id: Command::RenameBranch.id(),
         label: "Rename Branch",
         shortcut: Shortcut::None,
@@ -277,6 +334,100 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         keywords: "delete cleanup merged local branches",
         requires_repo: true,
         needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::SetUpGitFlow.id(),
+        label: "Set Up Git Flow",
+        shortcut: Shortcut::None,
+        category: "Branch",
+        keywords: "git flow gitflow init initialize feature release hotfix develop",
+        requires_repo: true,
+        needs: Needs::FirstCommit,
+    },
+    CommandEntry {
+        id: Command::GitFlowSettings.id(),
+        label: "Git Flow Settings",
+        shortcut: Shortcut::None,
+        category: "Branch",
+        keywords: "git flow gitflow prefixes branch types configure",
+        requires_repo: true,
+        needs: Needs::GitFlow,
+    },
+    CommandEntry {
+        id: Command::StartGitFlowBranch.id(),
+        label: "Start Branch",
+        shortcut: Shortcut::None,
+        category: "Branch",
+        keywords: "git flow gitflow start feature release hotfix bugfix",
+        requires_repo: true,
+        needs: Needs::GitFlow,
+    },
+    CommandEntry {
+        id: Command::GitFlowNextAction.id(),
+        label: "Git Flow: Next Action",
+        shortcut: if cfg!(target_os = "macos") {
+            Shortcut::Keystrokes("cmd-alt-f")
+        } else {
+            Shortcut::Keystrokes("shift-alt-f")
+        },
+        category: "Branch",
+        keywords: "git flow gitflow menu start finish",
+        requires_repo: true,
+        needs: Needs::GitFlow,
+    },
+    CommandEntry {
+        id: Command::FinishGitFlowBranch.id(),
+        label: "Finish Current Branch",
+        shortcut: Shortcut::None,
+        category: "Branch",
+        keywords: "git flow gitflow finish merge feature release hotfix tag",
+        requires_repo: true,
+        needs: Needs::GitFlowFinish,
+    },
+    CommandEntry {
+        id: Command::UpdateGitFlowBranch.id(),
+        label: "Update From Parent",
+        shortcut: Shortcut::None,
+        category: "Branch",
+        keywords: "git flow gitflow update merge rebase feature develop parent",
+        requires_repo: true,
+        needs: Needs::GitFlowUpdate,
+    },
+    CommandEntry {
+        id: Command::IntegrateGitFlowBranch.id(),
+        label: "Integrate Into Parent",
+        shortcut: Shortcut::None,
+        category: "Branch",
+        keywords: "git flow gitflow integrate merge promote base staging production",
+        requires_repo: true,
+        needs: Needs::GitFlowIntegrate,
+    },
+    CommandEntry {
+        id: Command::ContinueGitFlow.id(),
+        label: "Git Flow: Continue",
+        shortcut: Shortcut::None,
+        category: "Branch",
+        keywords: "git flow gitflow continue finish retry push resume",
+        requires_repo: true,
+        needs: Needs::GitFlowContinue,
+    },
+    CommandEntry {
+        id: Command::AbortGitFlow.id(),
+        label: "Git Flow: Abort",
+        shortcut: Shortcut::None,
+        category: "Branch",
+        keywords: "git flow gitflow abort finish cancel discard",
+        requires_repo: true,
+        needs: Needs::GitFlowAbort,
+    },
+    CommandEntry {
+        id: Command::UndoGitFlowFinish.id(),
+        label: "Undo Finish",
+        shortcut: Shortcut::None,
+        category: "Branch",
+        keywords: "git flow gitflow undo finish revert restore branch",
+        requires_repo: true,
+        needs: Needs::GitFlowUndo,
     },
     CommandEntry {
         id: Command::AbortMerge.id(),
@@ -405,7 +556,7 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
     },
     CommandEntry {
         id: Command::SwitchRepository.id(),
-        label: "Switch Repository",
+        label: crate::menu_labels::SWITCH_REPOSITORY,
         shortcut: Shortcut::Platform {
             macos: "Option+Cmd+O",
             other: "Ctrl+Shift+O",
@@ -453,7 +604,7 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
     },
     CommandEntry {
         id: Command::FetchRef.id(),
-        label: "Fetch ref…",
+        label: "Fetch ref",
         shortcut: Shortcut::None,
         category: "Repository",
         keywords: "fetch refspec branch tag change",
@@ -515,6 +666,78 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         shortcut: Shortcut::Keystrokes("secondary-alt-b"),
         category: "View",
         keywords: "",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::DiffPanelFullScreen.id(),
+        label: "Diff Panel: Full Screen",
+        shortcut: Shortcut::None,
+        category: "View",
+        keywords: "split panel history log graph layout placement",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::DiffPanelSplitAbove.id(),
+        label: "Diff Panel: Split Above",
+        shortcut: Shortcut::None,
+        category: "View",
+        keywords: "split panel history log graph layout placement",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::DiffPanelSplitBelow.id(),
+        label: "Diff Panel: Split Below",
+        shortcut: Shortcut::None,
+        category: "View",
+        keywords: "split panel history log graph layout placement",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::DiffPanelSplitLeft.id(),
+        label: "Diff Panel: Split Left",
+        shortcut: Shortcut::None,
+        category: "View",
+        keywords: "split panel side vertical history log graph layout placement",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::DiffPanelSplitRight.id(),
+        label: "Diff Panel: Split Right",
+        shortcut: Shortcut::None,
+        category: "View",
+        keywords: "split panel side vertical history log graph layout placement",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::DiffPanelLeftEdge.id(),
+        label: "Diff Panel: Left Edge",
+        shortcut: Shortcut::None,
+        category: "View",
+        keywords: "split panel side vertical history log graph layout placement",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::DiffPanelRightEdge.id(),
+        label: "Diff Panel: Right Edge",
+        shortcut: Shortcut::None,
+        category: "View",
+        keywords: "split panel side vertical history log graph layout placement",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::DiffPanelExternalWindow.id(),
+        label: "Diff Panel: External Window",
+        shortcut: Shortcut::None,
+        category: "View",
+        keywords: "pop out second screen monitor separate window layout placement",
         requires_repo: true,
         needs: Needs::Nothing,
     },
@@ -616,6 +839,24 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         needs: Needs::Nothing,
     },
     CommandEntry {
+        id: Command::PreviousCommit.id(),
+        label: "Previous Commit",
+        shortcut: Shortcut::Keystrokes("alt-shift-up"),
+        category: "Navigation",
+        keywords: "history step up newer row commit details diff",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::NextCommit.id(),
+        label: "Next Commit",
+        shortcut: Shortcut::Keystrokes("alt-shift-down"),
+        category: "Navigation",
+        keywords: "history step down older row commit details diff",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
         id: Command::OpenActiveViewSearch.id(),
         label: "Search in Current View",
         shortcut: Shortcut::Secondary("F"),
@@ -671,7 +912,7 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
     },
     CommandEntry {
         id: Command::OpenWorkspace.id(),
-        label: "Open Workspace",
+        label: crate::menu_labels::OPEN_WORKSPACE,
         shortcut: Shortcut::Secondary("Shift+R"),
         category: "Window",
         keywords: "workspace switch window restore saved",
@@ -680,7 +921,7 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
     },
     CommandEntry {
         id: Command::OpenSettings.id(),
-        label: "Open Settings",
+        label: crate::menu_labels::OPEN_GLOBAL_SETTINGS,
         shortcut: Shortcut::Secondary(","),
         category: "Window",
         keywords: "",
@@ -1185,12 +1426,11 @@ impl CommandPaletteView {
             components::TextInput::new(
                 components::TextInputOptions {
                     placeholder: "Search commands…".into(),
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     // Tab walks the command list.
                     tab: components::TextInputTab::Report,
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -1545,7 +1785,7 @@ impl CommandPaletteView {
                                 .debug_selector(move || {
                                     format!("command_palette_disabled_{command_id}")
                                 })
-                                .gitcomet_tooltip(theme, reason.into()),
+                                .gitcomet_disabled_tooltip(theme, reason),
                         };
 
                         let label_color = if unavailable.is_some() {
@@ -1593,9 +1833,9 @@ impl CommandPaletteView {
                             Some(_) => {}
                             None => {
                                 if let Some(shortcut_text) = command.shortcut.label() {
-                                    content = content.child(components::shortcut_keys(
+                                    content = content.child(components::shortcut_keys_compact(
                                         &shortcut_text,
-                                        theme,
+                                        theme.colors.foreground.secondary,
                                         ui_scale,
                                     ));
                                 }
@@ -1667,7 +1907,7 @@ impl Render for CommandPaletteView {
                 .into_any_element()
         } else {
             let scrollbar_gutter =
-                Scrollbar::visible_gutter(self.scroll_handle.clone(), ScrollbarAxis::Vertical);
+                Scrollbar::visible_gutter(&self.scroll_handle, ScrollbarAxis::Vertical);
             let list = uniform_list(
                 "command_palette_list",
                 self.rows.len(),
@@ -1874,6 +2114,18 @@ mod tests {
     }
 
     #[test]
+    fn global_settings_is_findable_with_or_without_the_scope() {
+        for query in ["global settings", "open settings"] {
+            let matches = filtered_commands(false, query);
+            let command = matches
+                .first()
+                .expect("expected the global settings command");
+            assert_eq!(command.id, Command::OpenSettings.id());
+            assert_eq!(command.label(), "Open Global Settings");
+        }
+    }
+
+    #[test]
     fn keyword_matches_find_commands_their_label_no_longer_spells_out() {
         let matches = filtered_commands(true, "recent");
 
@@ -2005,8 +2257,13 @@ mod tests {
     fn unavailable_reasons_follow_the_state_they_depend_on() {
         let ctx = PaletteContext {
             has_active_repo: true,
+            update_check_unavailable: Some("GITCOMET_NO_UPDATE_CHECK disables update checks."),
             ..PaletteContext::default()
         };
+        assert_eq!(
+            unavailable_reason(Needs::UpdateCheck, &ctx),
+            ctx.update_check_unavailable
+        );
         assert_eq!(unavailable_reason(Needs::Nothing, &ctx), None);
         for (needs, met) in [
             (
@@ -2033,7 +2290,7 @@ mod tests {
             (
                 Needs::UpdateCheck,
                 PaletteContext {
-                    update_check: true,
+                    update_check_unavailable: None,
                     ..ctx.clone()
                 },
             ),

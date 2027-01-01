@@ -8,16 +8,19 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
         pane.mergetool_preferences();
     let collapse_context = pane.conflict_resolver_collapse_context();
     let three_way_view = pane.conflict_resolver.view_mode == ConflictResolverViewMode::ThreeWay;
-    model_for_mergetool_settings(
+    let mut model = model_for_mergetool_settings(
         three_way_view,
         auto_advance,
         collapse_context,
         output_scroll_sync,
         show_line_numbers,
+        crate::session_ui::show_marker_map(cx),
         crate::appearance::current(cx).italic_comments,
-        host.diff_whitespace_mode,
-        host.diff_reveal_whitespace_chars,
-    )
+        pane.diff_comparison.whitespace,
+        pane.reveal_whitespace_chars,
+    );
+    model.items.extend(diff_placement::submenu(pane));
+    model
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -27,6 +30,7 @@ fn model_for_mergetool_settings(
     collapse_context: bool,
     output_scroll_sync: bool,
     show_line_numbers: bool,
+    show_marker_map: bool,
     italic_comments: bool,
     whitespace_mode: DiffWhitespaceMode,
     reveal_whitespace_chars: bool,
@@ -62,7 +66,7 @@ fn model_for_mergetool_settings(
             label: "Auto-advance to next unresolved after pick".into(),
             icon: auto_advance.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetMergetoolAutoAdvance {
                 enabled: !auto_advance,
             }),
@@ -71,14 +75,14 @@ fn model_for_mergetool_settings(
             label: "Collapse unchanged context".into(),
             icon: collapse_context.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::ToggleMergetoolCollapseUnchanged),
         },
         ContextMenuItem::Entry {
             label: "Sync resolved output scroll with source".into(),
             icon: output_scroll_sync.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetMergetoolOutputScrollSync {
                 enabled: !output_scroll_sync,
             }),
@@ -87,16 +91,17 @@ fn model_for_mergetool_settings(
             label: "Show line numbers".into(),
             icon: show_line_numbers.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetMergetoolShowLineNumbers {
                 enabled: !show_line_numbers,
             }),
         },
+        diff_actions::marker_map_entry(show_marker_map),
         ContextMenuItem::Entry {
             label: "Render comments as italic".into(),
             icon: italic_comments.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetDiffViewOption(
                 DiffViewOption::ItalicComments(!italic_comments),
             )),
@@ -108,7 +113,7 @@ fn model_for_mergetool_settings(
             label: "Show whitespace changes".into(),
             icon: (whitespace_mode == DiffWhitespaceMode::Show).then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetDiffViewOption(
                 DiffViewOption::Whitespace(whitespace_mode.toggled()),
             )),
@@ -117,7 +122,7 @@ fn model_for_mergetool_settings(
             label: "Reveal whitespace characters".into(),
             icon: reveal_whitespace_chars.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetDiffViewOption(
                 DiffViewOption::RevealWhitespace(!reveal_whitespace_chars),
             )),
@@ -135,6 +140,7 @@ mod tests {
             three_way_view,
             true,
             false,
+            true,
             true,
             true,
             false,
@@ -191,6 +197,7 @@ mod tests {
             true,
             true,
             false,
+            true,
             true,
             true,
             false,
@@ -277,15 +284,13 @@ mod tests {
     }
 
     #[test]
-    fn the_minimap_has_no_settings_row() {
-        // The minimap always shows the merge itself; kdiff3's pairwise
-        // overview modes are not offered.
+    fn the_marker_map_has_no_pairwise_selector() {
         let model = model(true);
 
         assert!(!model.items.iter().any(|item| matches!(
             item,
             ContextMenuItem::Segmented { label, .. }
-                if label.as_ref() == "Overview" || label.as_ref() == "Minimap"
+                if matches!(label.as_ref(), "Overview" | "Minimap" | "Marker map" | "Show marker map")
         )));
     }
 }

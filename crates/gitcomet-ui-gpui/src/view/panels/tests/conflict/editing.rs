@@ -31,8 +31,7 @@ fn assert_razor_conflict_output_styles(cx: &mut gpui::TestAppContext, filename: 
     let path = std::path::Path::new(filename);
     std::fs::write(workdir.join(path), &current).unwrap();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.read(app).diff_renderer.clone().update(app, |pane, _| {
             pane.live_syntax_unbounded_for_tests = true;
@@ -83,7 +82,7 @@ fn assert_razor_conflict_output_styles(cx: &mut gpui::TestAppContext, filename: 
         }
         cx.update(|_, app| {
             renderer.update(app, |pane, cx| {
-                assert!(pane.conflict_resolved_output_projection.is_none());
+                assert!(!pane.conflict_resolved_output_is_streamed());
                 assert_eq!(
                     pane.conflict_resolved_preview_syntax_language,
                     Some(rows::DiffSyntaxLanguage::Razor)
@@ -138,9 +137,7 @@ fn whole_file_conflict_bootstrap_streams_input_but_keeps_output_editable(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(169);
     let fixture = SyntheticWholeFileConflictFixture::new(
@@ -164,7 +161,7 @@ fn whole_file_conflict_bootstrap_streams_input_but_keeps_output_editable(
                     == crate::view::conflict_resolver::ConflictRenderingMode::StreamedLargeFile
                 && pane.conflict_resolver.split_row_index().is_some()
                 && pane.conflict_resolver.two_way_split_projection().is_some()
-                && pane.conflict_resolved_output_projection.is_none()
+                && !pane.conflict_resolved_output_is_streamed()
         },
         |pane| {
             format!(
@@ -176,7 +173,7 @@ fn whole_file_conflict_bootstrap_streams_input_but_keeps_output_editable(
                 pane.conflict_resolver.rendering_mode(),
                 pane.conflict_resolver.split_row_index().is_some(),
                 pane.conflict_resolver.two_way_split_projection().is_some(),
-                pane.conflict_resolved_output_projection.is_some(),
+                pane.conflict_resolved_output_is_streamed(),
                 pane.conflict_resolver.three_way_len,
             )
         },
@@ -187,7 +184,7 @@ fn whole_file_conflict_bootstrap_streams_input_but_keeps_output_editable(
             this.diff_renderer.update(_cx, |pane, _cx| {
                 assert_streamed_whole_file_two_way_state(pane, fixture.line_count);
                 assert!(
-                    pane.conflict_resolved_output_projection.is_none(),
+                    !pane.conflict_resolved_output_is_streamed(),
                     "whole-file bootstrap should materialize the resolved output, not stream it",
                 );
                 assert!(
@@ -226,9 +223,7 @@ fn a_resolved_output_past_the_old_editable_ceiling_still_accepts_edits(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(173);
     let fixture = SyntheticWholeFileConflictFixture::new(
@@ -345,9 +340,7 @@ fn whole_file_conflict_stage_anyway_serializes_the_materialized_output(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(172);
     let fixture = SyntheticWholeFileConflictFixture::new(
@@ -366,14 +359,14 @@ fn whole_file_conflict_stage_anyway_serializes_the_materialized_output(
             pane.conflict_resolver.path.as_ref() == Some(&fixture.file_rel)
                 && pane.conflict_resolver.rendering_mode()
                     == crate::view::conflict_resolver::ConflictRenderingMode::StreamedLargeFile
-                && pane.conflict_resolved_output_projection.is_none()
+                && !pane.conflict_resolved_output_is_streamed()
         },
         |pane| {
             format!(
                 "path={:?} rendering_mode={:?} output_projection={} preview_lines={}",
                 pane.conflict_resolver.path.clone(),
                 pane.conflict_resolver.rendering_mode(),
-                pane.conflict_resolved_output_projection.is_some(),
+                pane.conflict_resolved_output_is_streamed(),
                 pane.conflict_resolved_preview_line_count,
             )
         },
@@ -396,7 +389,7 @@ fn whole_file_conflict_stage_anyway_serializes_the_materialized_output(
                         actual,
                         input_before,
                         input_after,
-                        pane.conflict_resolved_output_projection.is_some(),
+                        pane.conflict_resolved_output_is_streamed(),
                     )
                 })
             })
@@ -431,9 +424,7 @@ fn structured_conflict_edit_reuses_stashed_outline_base_while_background_recompu
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(168);
     let fixture = SyntheticLargeConflictFixture::new(
@@ -443,6 +434,7 @@ fn structured_conflict_edit_reuses_stashed_outline_base_while_background_recompu
         4,
     );
     fixture.write();
+    let opened = fixture.repo_state(repo_id);
 
     let expected_resolved_line_count = crate::view::conflict_resolver::generate_resolved_text(
         crate::view::conflict_resolver::parse_conflict_markers(&fixture.current_text).as_slice(),
@@ -452,7 +444,7 @@ fn structured_conflict_edit_reuses_stashed_outline_base_while_background_recompu
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            let next_state = app_state_with_repo(fixture.repo_state(repo_id), repo_id);
+            let next_state = app_state_with_repo(opened.clone(), repo_id);
 
             push_test_state(this, next_state, cx);
         });
@@ -490,14 +482,14 @@ fn structured_conflict_edit_reuses_stashed_outline_base_while_background_recompu
         BACKGROUND_SYNTAX_MAIN_PANE_WAIT_TIMEOUT,
         |pane| {
             pane.conflict_resolver.path.as_ref() == Some(&fixture.file_rel)
-                && pane.conflict_resolved_output_projection.is_none()
+                && !pane.conflict_resolved_output_is_streamed()
                 && pane.conflict_resolved_preview_line_count == expected_resolved_line_count
         },
         |pane| {
             format!(
                 "path={:?} projection_present={} preview_lines={}",
                 pane.conflict_resolver.path.clone(),
-                pane.conflict_resolved_output_projection.is_some(),
+                pane.conflict_resolved_output_is_streamed(),
                 pane.conflict_resolved_preview_line_count,
             )
         },
@@ -507,10 +499,7 @@ fn structured_conflict_edit_reuses_stashed_outline_base_while_background_recompu
         view.update(app, |this, cx| {
             this.diff_renderer.update(cx, |pane, cx| {
                 pane.recompute_conflict_resolved_outline_for_tests(cx);
-                pane.conflict_resolver.resolver_pending_recompute_seq = pane
-                    .conflict_resolver
-                    .resolver_pending_recompute_seq
-                    .wrapping_add(1);
+                pane.invalidate_pending_outline();
                 pane.set_conflict_resolved_outline_background_delay_override_for_tests(
                     std::time::Duration::from_millis(1_000),
                 );
@@ -525,7 +514,7 @@ fn structured_conflict_edit_reuses_stashed_outline_base_while_background_recompu
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            let mut repo = fixture.repo_state(repo_id);
+            let mut repo = opened;
             repo.conflict_state.conflict_hide_resolved = true;
             repo.conflict_state.conflict_rev = repo.conflict_state.conflict_rev.wrapping_add(1);
 
@@ -554,7 +543,7 @@ fn structured_conflict_edit_reuses_stashed_outline_base_while_background_recompu
                 pane.conflict_resolver.resolved_outline.meta.len(),
                 pane.conflict_resolver.resolved_outline.markers.len(),
                 pane.conflict_resolved_outline_stash.is_some(),
-                pane.conflict_resolver.resolver_pending_recompute_seq,
+                pane.conflict_output_preview().generation,
             )
         },
     );
@@ -623,7 +612,7 @@ fn structured_conflict_edit_reuses_stashed_outline_base_while_background_recompu
                 pane.conflict_resolver.resolved_outline.meta.len(),
                 pane.conflict_resolver.resolved_outline.markers.len(),
                 pane.conflict_resolved_outline_stash.is_some(),
-                pane.conflict_resolved_preview_source_revision,
+                pane.conflict_output_preview().revision,
             )
         },
     );
@@ -636,9 +625,7 @@ fn giant_two_way_resync_rebuilds_split_index_after_manual_session_edit(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(172);
     let fixture = SyntheticLargeConflictFixture::new(
@@ -867,9 +854,7 @@ fn large_conflict_resolved_output_above_the_old_line_gate_is_highlighted(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(62);
     let workdir = std::env::temp_dir().join(format!(
@@ -981,7 +966,7 @@ fn large_conflict_resolved_output_above_the_old_line_gate_is_highlighted(
                 pane.conflict_resolved_preview_line_count,
                 pane.conflict_resolved_preview_syntax_language,
                 pane.conflict_resolved_output_live_syntax.is_some(),
-                pane.conflict_resolved_preview_source_revision,
+                pane.conflict_output_preview().revision,
             )
         },
     );
@@ -990,10 +975,7 @@ fn large_conflict_resolved_output_above_the_old_line_gate_is_highlighted(
         view.update(app, |this, cx| {
             this.diff_renderer.update(cx, |pane, cx| {
                 pane.recompute_conflict_resolved_outline_for_tests(cx);
-                pane.conflict_resolver.resolver_pending_recompute_seq = pane
-                    .conflict_resolver
-                    .resolver_pending_recompute_seq
-                    .wrapping_add(1);
+                pane.invalidate_pending_outline();
                 assert_eq!(
                     pane.conflict_resolved_preview_line_count, line_count,
                     "forced recompute should materialize the expected resolved output line count"
@@ -1027,7 +1009,7 @@ fn large_conflict_resolved_output_above_the_old_line_gate_is_highlighted(
             "the editable resolved-output buffer should expose the multiline comment text",
         );
         assert!(
-            pane.conflict_resolved_output_projection.is_none(),
+            !pane.conflict_resolved_output_is_streamed(),
             "resolver bootstrap should materialize the editable output buffer"
         );
     });
@@ -1037,7 +1019,7 @@ fn large_conflict_resolved_output_above_the_old_line_gate_is_highlighted(
             this.diff_renderer.update(cx, |pane, cx| {
                 pane.ensure_conflict_resolved_output_materialized(cx);
                 assert!(
-                    pane.conflict_resolved_output_projection.is_none(),
+                    !pane.conflict_resolved_output_is_streamed(),
                     "explicit materialization should be idempotent"
                 );
                 assert_eq!(
@@ -1270,9 +1252,7 @@ fn edited_conflict_multiline_comment(
     deferred: bool,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(63);
     let workdir = std::env::temp_dir().join(format!(
@@ -1362,7 +1342,7 @@ fn edited_conflict_multiline_comment(
                 "path={:?} line_count={} source_revision={:?}",
                 pane.conflict_resolver.path.clone(),
                 pane.conflict_resolved_preview_line_count,
-                pane.conflict_resolved_preview_source_revision,
+                pane.conflict_output_preview().revision,
             )
         },
     );
@@ -1380,11 +1360,11 @@ fn edited_conflict_multiline_comment(
         &view,
         "edited conflict resolved output materialized for editing",
         BACKGROUND_SYNTAX_MAIN_PANE_WAIT_TIMEOUT,
-        |pane| pane.conflict_resolved_output_projection.is_none(),
+        |pane| !pane.conflict_resolved_output_is_streamed(),
         |pane| {
             format!(
                 "projection_present={} line_count={} live_syntax={}",
-                pane.conflict_resolved_output_projection.is_some(),
+                pane.conflict_resolved_output_is_streamed(),
                 pane.conflict_resolved_preview_line_count,
                 pane.conflict_resolved_output_live_syntax.is_some(),
             )
@@ -1395,10 +1375,7 @@ fn edited_conflict_multiline_comment(
         view.update(app, |this, cx| {
             this.diff_renderer.update(cx, |pane, cx| {
                 pane.recompute_conflict_resolved_outline_for_tests(cx);
-                pane.conflict_resolver.resolver_pending_recompute_seq = pane
-                    .conflict_resolver
-                    .resolver_pending_recompute_seq
-                    .wrapping_add(1);
+                pane.invalidate_pending_outline();
             });
         });
     });
@@ -1606,9 +1583,7 @@ fn conflict_resolver_fresh_open_uses_persisted_view_mode_and_toasts_once(
     use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(171);
     let workdir = std::env::temp_dir().join(format!(
@@ -1817,9 +1792,7 @@ fn conflict_resolver_split_selection_and_join_dispatch_and_rebuild_blocks(
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_assert = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(172);
     let workdir = std::env::temp_dir().join(format!(
@@ -2187,9 +2160,7 @@ fn conflict_resolver_current_only_then_full_keeps_mode_and_edited_worktree_outpu
     use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(173);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_resolver_current_only_mode",
@@ -2322,7 +2293,7 @@ fn conflict_resolver_current_only_then_full_keeps_mode_and_edited_worktree_outpu
                 && pane.conflict_resolver.three_way_text.base.as_ref() == base
                 && !pane.conflict_resolver.three_way_aligned.is_identity()
                 && pane.conflict_resolver.output_is_protected
-                && pane.conflict_resolved_output_projection.is_none()
+                && !pane.conflict_resolved_output_is_streamed()
         },
         |pane| {
             format!(
@@ -2332,7 +2303,7 @@ fn conflict_resolver_current_only_then_full_keeps_mode_and_edited_worktree_outpu
                 pane.conflict_resolver.three_way_text.base.len(),
                 pane.conflict_resolver.three_way_aligned.is_identity(),
                 pane.conflict_resolver.output_is_protected,
-                pane.conflict_resolved_output_projection.is_some(),
+                pane.conflict_resolved_output_is_streamed(),
             )
         },
     );

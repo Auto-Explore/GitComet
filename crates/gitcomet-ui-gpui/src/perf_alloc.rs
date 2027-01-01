@@ -3,13 +3,25 @@ use gitcomet_tree_sitter_alloc::{
     install_tracking_allocator as install_tree_sitter_tracking_allocator_impl,
     measure_allocations as measure_tree_sitter_allocations,
 };
-use rustfs_mimalloc::MiMalloc;
+#[cfg(any(not(test), windows))]
+use rustfs_mimalloc::MiMalloc as Allocator;
 use serde_json::{Map, Value, json};
-use stats_alloc::{Region, Stats, StatsAlloc};
+use stats_alloc::Stats;
+// Test builds compile mimalloc without optimisation, which makes it slower than
+// the system allocator. Windows keeps mimalloc: there the UI tests were not
+// faster with the system's.
+#[cfg(all(test, not(windows)))]
+use std::alloc::System as Allocator;
 
-pub type PerfTrackingAllocator = StatsAlloc<MiMalloc>;
+#[cfg(not(test))]
+pub type PerfTrackingAllocator = stats_alloc::StatsAlloc<Allocator>;
 
-pub static TRACKING_MIMALLOC: PerfTrackingAllocator = StatsAlloc::new(MiMalloc);
+/// `StatsAlloc` counts every thread, so tests running in parallel would add to
+/// each other's measurements and compete for its counters.
+#[cfg(test)]
+pub type PerfTrackingAllocator = gitcomet_tree_sitter_alloc::MeasuredAllocator<Allocator>;
+
+pub static TRACKING_MIMALLOC: PerfTrackingAllocator = PerfTrackingAllocator::new(Allocator);
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PerfAllocMetrics {
@@ -101,9 +113,9 @@ pub fn install_tree_sitter_tracking_allocator() {
 }
 
 pub fn measure_allocation_channels<T>(f: impl FnOnce() -> T) -> (T, PerfAllocChannels) {
-    let rust_region = Region::new(&TRACKING_MIMALLOC);
+    let before = current_alloc_metrics();
     let (value, tree_sitter) = measure_tree_sitter_allocations(f);
-    let rust = rust_region.change().into();
+    let rust = current_alloc_metrics().delta_since(before);
     (
         value,
         PerfAllocChannels {
@@ -167,15 +179,30 @@ mod tests {
     #[test]
     fn measure_allocations_tracks_requested_bytes() {
         let (_value, metrics) = measure_allocations(|| vec![0u8; 256]);
-        assert!(metrics.alloc_ops > 0);
-        assert!(metrics.alloc_bytes >= 256);
+        assert_eq!(metrics.alloc_ops, 1);
+        assert_eq!(metrics.alloc_bytes, 256);
+    }
+
+    #[test]
+    fn a_measurement_never_counts_another_threads_measurement() {
+        std::thread::scope(|scope| {
+            for thread in 0..8 {
+                scope.spawn(move || {
+                    for _ in 0..200 {
+                        if thread % 2 == 0 {
+                            measure_allocations(|| std::hint::black_box(vec![0u8; 64]));
+                        } else {
+                            let (_, metrics) = measure_allocations(|| {});
+                            assert!(metrics.is_zero(), "{metrics:?}");
+                        }
+                    }
+                });
+            }
+        });
     }
 
     #[test]
     fn stats_conversion_tracks_net_alloc_bytes() {
-        // `measure_allocations` observes a process-global allocator, so parallel
-        // test activity can perturb live net bytes. Cover the net-byte math with
-        // a deterministic `Stats` conversion instead.
         let metrics = PerfAllocMetrics::from(Stats {
             allocations: 3,
             deallocations: 1,

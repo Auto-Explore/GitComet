@@ -13,6 +13,16 @@ pub enum RepositoryKey {
 }
 
 impl RepositoryKey {
+    pub(crate) fn for_repository(
+        repo: &dyn gitcomet_core::services::GitRepository,
+        workdir: &std::path::Path,
+    ) -> Self {
+        repo.common_dir()
+            .map(gitcomet_core::path_utils::canonicalize_or_original)
+            .map(Self::CommonDir)
+            .unwrap_or_else(|| Self::Worktree(workdir.to_owned()))
+    }
+
     pub fn storage_key(&self) -> String {
         let (prefix, path) = match self {
             Self::CommonDir(path) => ("common:", path),
@@ -50,6 +60,11 @@ pub enum RepositoryFileSort {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub struct SharedRepositoryPreferences {
+    #[serde(
+        deserialize_with = "read_custom_name",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub custom_name: Option<String>,
     #[serde(with = "history_mode_serde")]
     pub history_mode: HistoryMode,
     pub pinned_items: BTreeSet<String>,
@@ -59,11 +74,15 @@ pub struct SharedRepositoryPreferences {
     pub show_ignored_files: bool,
     /// Remotes whose branches the history graph leaves out.
     pub history_hidden_remotes: BTreeSet<String>,
+    /// The last "Also delete the remote branch" choice of a Git Flow finish,
+    /// by branch type.
+    pub flow_delete_remote: BTreeMap<String, bool>,
 }
 
 impl Default for SharedRepositoryPreferences {
     fn default() -> Self {
         Self {
+            custom_name: None,
             history_mode: HistoryMode::default(),
             pinned_items: BTreeSet::new(),
             collapsed_items: BTreeSet::new(),
@@ -71,6 +90,7 @@ impl Default for SharedRepositoryPreferences {
             show_hidden_files: true,
             show_ignored_files: false,
             history_hidden_remotes: BTreeSet::new(),
+            flow_delete_remote: BTreeMap::new(),
         }
     }
 }
@@ -78,6 +98,7 @@ impl Default for SharedRepositoryPreferences {
 /// Updates contain only the user's changes, never a stale window's whole map.
 #[derive(Clone, Debug)]
 pub enum RepositoryPreferenceUpdate {
+    CustomName(Option<String>),
     HistoryMode(HistoryMode),
     Pin {
         key: String,
@@ -101,11 +122,30 @@ pub enum RepositoryPreferenceUpdate {
         remote: String,
         hidden: bool,
     },
+    FlowDeleteRemote {
+        type_id: String,
+        delete: bool,
+    },
+}
+
+fn read_custom_name<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value.as_str().and_then(normalize_custom_name))
+}
+
+fn normalize_custom_name(name: &str) -> Option<String> {
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 impl SharedRepositoryPreferences {
     pub fn apply(&mut self, update: &RepositoryPreferenceUpdate) {
         match update {
+            RepositoryPreferenceUpdate::CustomName(name) => {
+                self.custom_name = name.as_deref().and_then(normalize_custom_name)
+            }
             RepositoryPreferenceUpdate::HistoryMode(mode) => self.history_mode = *mode,
             RepositoryPreferenceUpdate::Pin { key, pinned } => {
                 if *pinned {
@@ -138,6 +178,9 @@ impl SharedRepositoryPreferences {
                 } else {
                     self.history_hidden_remotes.remove(remote);
                 }
+            }
+            RepositoryPreferenceUpdate::FlowDeleteRemote { type_id, delete } => {
+                self.flow_delete_remote.insert(type_id.clone(), *delete);
             }
         }
     }

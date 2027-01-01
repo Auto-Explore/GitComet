@@ -1,7 +1,7 @@
 //! Compact, immutable history topology. Text and full commit objects belong in
 //! the bounded range cache, not in this table.
 
-use crate::domain::{Commit, CommitId, HistoryMode};
+use crate::domain::{Commit, CommitId, HistoryMode, StashEntry};
 use crate::error::{Error, ErrorKind};
 use crate::services::{CancellationToken, HistorySnapshot, Result};
 use std::ops::Range;
@@ -341,6 +341,32 @@ pub struct HistoryProjection {
 }
 
 impl HistoryProjection {
+    /// Stash helper commits are absent from both the log and its lane coordinates.
+    pub fn for_stashes(
+        index: HistoryIndexHandle,
+        stashes: &[StashEntry],
+        cancellation: &CancellationToken,
+    ) -> Result<Self> {
+        let mut hidden = Vec::new();
+        let mut hide_helpers = |raw| -> Result<()> {
+            cancellation.check_cancelled()?;
+            hidden.extend(index.parents(raw).iter().skip(1).copied());
+            Ok(())
+        };
+        if stashes.is_empty() {
+            for &raw in index.probable_stash_rows() {
+                hide_helpers(raw as usize)?;
+            }
+        } else {
+            for stash in stashes {
+                if let Some(raw) = index.position(stash.id.as_ref()) {
+                    hide_helpers(raw)?;
+                }
+            }
+        }
+        Ok(Self::new(index, hidden))
+    }
+
     pub fn new(index: HistoryIndexHandle, mut hidden: Vec<u32>) -> Self {
         hidden.retain(|&row| (row as usize) < index.len());
         hidden.sort_unstable();

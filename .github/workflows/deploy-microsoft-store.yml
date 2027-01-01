@@ -271,20 +271,22 @@ jobs:
             }'
           )"
 
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "package_base_url=$package_base_url" >> "$GITHUB_OUTPUT"
-          echo "product_id=$product_id" >> "$GITHUB_OUTPUT"
-          echo "x64_installer_name=$x64_installer_name" >> "$GITHUB_OUTPUT"
-          echo "arm64_installer_name=$arm64_installer_name" >> "$GITHUB_OUTPUT"
-          echo "x64_package_url=$x64_package_url" >> "$GITHUB_OUTPUT"
-          echo "arm64_package_url=$arm64_package_url" >> "$GITHUB_OUTPUT"
-          echo "package_languages=$package_languages" >> "$GITHUB_OUTPUT"
-          echo "store_listing_languages=$store_listing_languages" >> "$GITHUB_OUTPUT"
-          echo "product_update=$product_update" >> "$GITHUB_OUTPUT"
-          echo "release_url=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${tag}" >> "$GITHUB_OUTPUT"
-          echo "dry_run=$dry_run" >> "$GITHUB_OUTPUT"
-          echo "store_preflight=$store_preflight" >> "$GITHUB_OUTPUT"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "package_base_url=$package_base_url"
+            echo "product_id=$product_id"
+            echo "x64_installer_name=$x64_installer_name"
+            echo "arm64_installer_name=$arm64_installer_name"
+            echo "x64_package_url=$x64_package_url"
+            echo "arm64_package_url=$arm64_package_url"
+            echo "package_languages=$package_languages"
+            echo "store_listing_languages=$store_listing_languages"
+            echo "product_update=$product_update"
+            echo "release_url=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${tag}"
+            echo "dry_run=$dry_run"
+            echo "store_preflight=$store_preflight"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Validate live Microsoft Store credentials
         if: ${{ steps.norm.outputs.dry_run != 'true' }}
@@ -409,8 +411,9 @@ jobs:
         run: |
           set -euo pipefail
 
-          dotnet --list-runtimes
-          if ! dotnet --list-runtimes | grep -Eq '^Microsoft\.NETCore\.App 9\.'; then
+          runtimes="$(dotnet --list-runtimes)"
+          printf '%s\n' "$runtimes"
+          if ! grep -Eq '^Microsoft\.NETCore\.App 9\.' <<< "$runtimes"; then
             echo "::error title=Missing .NET 9 runtime::Microsoft Store CLI v0.3.9 requires Microsoft.NETCore.App 9.x."
             exit 1
           fi

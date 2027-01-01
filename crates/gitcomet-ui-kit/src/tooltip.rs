@@ -1,11 +1,17 @@
 use crate::theme::AppTheme;
+use crate::ui_scale::UiScale;
 use gpui::prelude::*;
-use gpui::{AnyView, App, SharedString, Window, div, px};
+use gpui::{App, Bounds, Pixels, SharedString, Window, div, point, px};
 
 const TOOLTIP_CURSOR_OFFSET_X_PX: f32 = 11.0;
 const TOOLTIP_CURSOR_OFFSET_Y_PX: f32 = 17.0;
-#[cfg(any(test, feature = "test-support"))]
-use std::cell::RefCell;
+const TOOLTIP_ANCHOR_GAP_PX: f32 = 12.0;
+/// Widest a tooltip grows before its text wraps.
+pub(crate) const TOOLTIP_MAX_WIDTH_PX: f32 = 480.0;
+/// gpui's default line height (phi), pinned so leading icons can match it.
+const TOOLTIP_LINE_HEIGHT_EM: f32 = 1.618;
+use std::cell::{Cell, OnceCell, RefCell};
+use std::rc::Rc;
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -17,30 +23,55 @@ thread_local! {
 /// renders empty once the epoch moves on, so clicks always hide tooltips.
 #[derive(Default)]
 pub struct TooltipDismissEpoch(u64);
+crate::observed_global_state!(TooltipDismissEpoch);
 
-impl gpui::Global for TooltipDismissEpoch {}
-
-/// True while a popover / context menu is open. The overlay's anchor stays
-/// hovered after the opening click, so its tooltip would re-show painted on
-/// top of the open surface; bubbles render empty while this is set.
 #[derive(Default)]
-pub struct TooltipOverlaySuppression(bool);
-
-impl gpui::Global for TooltipOverlaySuppression {}
+pub struct TooltipOverlaySuppression {
+    all_windows: bool,
+    windows: rustc_hash::FxHashSet<gpui::WindowId>,
+}
+crate::observed_global_state!(TooltipOverlaySuppression);
 
 pub fn set_tooltips_suppressed_by_overlay(open: bool, cx: &mut App) {
-    if tooltips_suppressed_by_overlay(cx) != open {
-        cx.set_global(TooltipOverlaySuppression(open));
+    if cx
+        .try_read_global::<TooltipOverlaySuppression>()
+        .is_some_and(|s| s.all_windows)
+        != open
+    {
+        crate::globals::update_default::<TooltipOverlaySuppression, _>(cx, |state| {
+            state.all_windows = open
+        });
+    }
+}
+
+pub fn set_window_tooltips_suppressed(window: gpui::WindowId, open: bool, cx: &mut App) {
+    if cx
+        .try_read_global::<TooltipOverlaySuppression>()
+        .is_some_and(|s| s.windows.contains(&window))
+        != open
+    {
+        crate::globals::update_default::<TooltipOverlaySuppression, _>(cx, |state| {
+            if open {
+                state.windows.insert(window);
+            } else {
+                state.windows.remove(&window);
+            }
+        });
     }
 }
 
 pub fn tooltips_suppressed_by_overlay(cx: &App) -> bool {
-    cx.try_global::<TooltipOverlaySuppression>()
-        .is_some_and(|state| state.0)
+    cx.try_read_global::<TooltipOverlaySuppression>()
+        .is_some_and(|state| {
+            state.all_windows
+                || cx
+                    .current_window_id()
+                    .is_some_and(|id| state.windows.contains(&id))
+        })
 }
 
 pub fn current_tooltip_dismiss_epoch(cx: &App) -> u64 {
-    cx.try_global::<TooltipDismissEpoch>()
+    cx.try_read_global::<TooltipDismissEpoch>()
         .map(|epoch| epoch.0)
         .unwrap_or(0)
 }
@@ -54,7 +85,7 @@ pub fn dismiss_tooltips_on_mouse_down(cx: &mut App) {
 /// Retracts existing bubbles when a keyboard action opens an overlay too.
 pub fn dismiss_tooltips(cx: &mut App) {
     let next = current_tooltip_dismiss_epoch(cx).wrapping_add(1);
-    cx.set_global(TooltipDismissEpoch(next));
+    crate::globals::set(cx, TooltipDismissEpoch(next));
 }
 
 /// How a piece of tooltip text reads.
@@ -143,6 +174,29 @@ impl RichTooltip {
     }
 }
 
+pub trait TooltipCard: 'static {
+    fn plain_text(&self) -> SharedString;
+    fn render(&self, theme: AppTheme, scale: UiScale) -> gpui::Div;
+}
+
+/// The owner's bounds as last painted, kept in its element state: an open card
+/// outlives the render that opened it.
+type CardAnchor = Rc<Cell<Bounds<Pixels>>>;
+
+enum TooltipBody {
+    Text,
+    Rich(RichTooltip),
+    Card(CardAnchor, Box<dyn TooltipCard>),
+}
+
+impl TooltipBody {
+    /// gpui checks hover against the frame that opened the tooltip, so a
+    /// control that moved from under a still pointer would keep its card.
+    fn owner_left_pointer(&self, window: &Window) -> bool {
+        matches!(self, Self::Card(anchor, _) if !anchor.get().contains(&window.mouse_position()))
+    }
+}
+
 pub trait GitCometTooltipExt: gpui::StatefulInteractiveElement + Sized {
     fn gitcomet_tooltip(self, theme: AppTheme, text: SharedString) -> Self {
         self.gitcomet_tooltip_keyed(theme, text, Vec::new())
@@ -158,22 +212,35 @@ pub trait GitCometTooltipExt: gpui::StatefulInteractiveElement + Sized {
         build: impl Fn(&mut App) -> RichTooltip + 'static,
     ) -> Self {
         self.tooltip(move |_window, cx| {
-            let tooltip = std::rc::Rc::new(build(cx));
-            let epoch = current_tooltip_dismiss_epoch(cx);
-            AnyView::from(cx.new(|cx| {
-                let epoch_observer = cx.observe_global::<TooltipDismissEpoch>(|_, cx| cx.notify());
-                let overlay_observer =
-                    cx.observe_global::<TooltipOverlaySuppression>(|_, cx| cx.notify());
-                TooltipBubbleView {
-                    theme,
-                    text: tooltip.plain_text(),
-                    rich: Some(tooltip.clone()),
-                    shortcuts: Vec::new().into(),
-                    epoch,
-                    _epoch_observer: epoch_observer,
-                    _overlay_observer: overlay_observer,
-                }
-            }))
+            let tooltip = build(cx);
+            let content = TooltipContent::plain(tooltip.plain_text());
+            tooltip_view(theme, content, TooltipBody::Rich(tooltip), cx).into()
+        })
+    }
+
+    fn gitcomet_tooltip_card<T: TooltipCard>(
+        self,
+        theme: AppTheme,
+        build: impl Fn() -> T + 'static,
+    ) -> Self {
+        let captured = Rc::new(OnceCell::<CardAnchor>::new());
+        let for_hover = captured.clone();
+        self.on_prepaint(move |layout, window, _| {
+            window.with_global_id("card_tooltip".into(), |id, window| {
+                window.with_element_state(id, |anchor: Option<CardAnchor>, _| {
+                    let anchor = anchor.unwrap_or_default();
+                    anchor.set(layout.bounds);
+                    let _ = captured.set(anchor.clone());
+                    ((), anchor)
+                })
+            })
+        })
+        .tooltip(move |_, cx| {
+            let anchor = for_hover.get().expect("tooltip owner has been prepainted");
+            let card = build();
+            let content = TooltipContent::plain(card.plain_text());
+            let body = TooltipBody::Card(anchor.clone(), Box::new(card));
+            tooltip_view(theme, content, body, cx).into()
         })
     }
 
@@ -186,24 +253,229 @@ pub trait GitCometTooltipExt: gpui::StatefulInteractiveElement + Sized {
         text: SharedString,
         shortcuts: Vec<SharedString>,
     ) -> Self {
-        let shortcuts: std::rc::Rc<[SharedString]> = shortcuts.into();
-        self.tooltip(move |_window, cx| {
-            let epoch = current_tooltip_dismiss_epoch(cx);
-            AnyView::from(cx.new(|cx| {
-                let epoch_observer = cx.observe_global::<TooltipDismissEpoch>(|_, cx| cx.notify());
-                let overlay_observer =
-                    cx.observe_global::<TooltipOverlaySuppression>(|_, cx| cx.notify());
-                TooltipBubbleView {
-                    theme,
-                    text: text.clone(),
-                    rich: None,
-                    shortcuts: shortcuts.clone(),
-                    epoch,
-                    _epoch_observer: epoch_observer,
-                    _overlay_observer: overlay_observer,
-                }
-            }))
+        let keys = Rc::<[SharedString]>::from(shortcuts);
+        self.tooltip(move |_, cx| {
+            let content = Rc::new(RefCell::new(TooltipContent {
+                text: text.clone(),
+                shortcuts: keys.clone(),
+                in_overlay: false,
+            }));
+            tooltip_view(theme, content, TooltipBody::Text, cx).into()
         })
+    }
+
+    fn gitcomet_disabled_tooltip(self, theme: AppTheme, reason: impl Into<SharedString>) -> Self {
+        let reason = reason.into();
+        debug_assert!(!reason.trim().is_empty());
+        text_tooltip(
+            self.aria_disabled(true).aria_description(reason.clone()),
+            theme,
+            reason,
+            Vec::new(),
+            true,
+        )
+    }
+
+    fn gitcomet_read_only_tooltip(self, theme: AppTheme, reason: &'static str) -> Self {
+        text_tooltip(
+            self.aria_description(reason),
+            theme,
+            reason.into(),
+            Vec::new(),
+            true,
+        )
+    }
+
+    /// A tooltip whose text can change or go away under a resting pointer:
+    /// `text` is asked at each draw. Dialogs show it too, unlike
+    /// [`Self::gitcomet_tooltip`].
+    fn gitcomet_live_tooltip(
+        self,
+        theme: AppTheme,
+        text: impl Fn() -> Option<SharedString> + 'static,
+    ) -> Self {
+        let text = move || text().unwrap_or_default();
+        live_text_tooltip(self, theme, text, Vec::new(), true)
+    }
+
+    fn gitcomet_control_tooltip(
+        self,
+        theme: AppTheme,
+        disabled_reason: Option<SharedString>,
+        tooltip: Option<(SharedString, Vec<SharedString>)>,
+    ) -> Self {
+        if let Some(reason) = disabled_reason {
+            self.gitcomet_disabled_tooltip(theme, reason)
+        } else if let Some((text, shortcuts)) = tooltip {
+            text_tooltip(self, theme, text, shortcuts, false)
+        } else {
+            self
+        }
+    }
+}
+
+thread_local! {
+    static BUILDING_OVERLAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn with_overlay_tooltips<T>(build: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BUILDING_OVERLAY.set(self.0);
+        }
+    }
+    let _restore = Restore(BUILDING_OVERLAY.replace(true));
+    build()
+}
+
+struct TooltipContent {
+    text: SharedString,
+    shortcuts: Rc<[SharedString]>,
+    in_overlay: bool,
+}
+
+type CurrentTooltip = Rc<RefCell<TooltipContent>>;
+
+impl TooltipContent {
+    fn plain(text: SharedString) -> CurrentTooltip {
+        Rc::new(RefCell::new(Self {
+            text,
+            shortcuts: Rc::from([]),
+            in_overlay: false,
+        }))
+    }
+}
+
+fn text_tooltip<E: gpui::StatefulInteractiveElement>(
+    element: E,
+    theme: AppTheme,
+    text: SharedString,
+    shortcuts: Vec<SharedString>,
+    disabled: bool,
+) -> E {
+    live_text_tooltip(element, theme, move || text.clone(), shortcuts, disabled)
+}
+
+fn live_text_tooltip<E: gpui::StatefulInteractiveElement>(
+    element: E,
+    theme: AppTheme,
+    text: impl Fn() -> SharedString + 'static,
+    shortcuts: Vec<SharedString>,
+    shown_in_overlay: bool,
+) -> E {
+    let captured = Rc::new(OnceCell::<CurrentTooltip>::new());
+    let for_hover = captured.clone();
+    let shortcuts = Rc::from(shortcuts);
+    let menu = BUILDING_OVERLAY.get();
+    element
+        .on_prepaint(move |_, window, _| {
+            let next = TooltipContent {
+                text: text(),
+                shortcuts: Rc::clone(&shortcuts),
+                in_overlay: shown_in_overlay && (menu || BUILDING_OVERLAY.get()),
+            };
+            window.with_global_id("control_tooltip".into(), |id, window| {
+                window.with_element_state(id, |previous: Option<CurrentTooltip>, _| {
+                    let current = if let Some(current) = previous {
+                        current.replace(next);
+                        current
+                    } else {
+                        Rc::new(RefCell::new(next))
+                    };
+                    let _ = captured.set(current.clone());
+                    ((), current)
+                })
+            })
+        })
+        .tooltip(move |_, cx| {
+            let current = for_hover.get().expect("tooltip owner has been prepainted");
+            tooltip_view(theme, current.clone(), TooltipBody::Text, cx).into()
+        })
+}
+
+fn tooltip_view(
+    theme: AppTheme,
+    content: CurrentTooltip,
+    body: TooltipBody,
+    cx: &mut App,
+) -> gpui::Entity<TooltipBubbleView> {
+    let epoch = current_tooltip_dismiss_epoch(cx);
+    cx.new(|cx| {
+        let epoch_observer =
+            crate::globals::subscribe::<TooltipDismissEpoch, _>(cx, |_, cx| cx.notify());
+        let overlay_observer =
+            crate::globals::subscribe::<TooltipOverlaySuppression, _>(cx, |_, cx| cx.notify());
+        TooltipBubbleView {
+            theme,
+            content,
+            body,
+            epoch,
+            _epoch_observer: epoch_observer,
+            _overlay_observer: overlay_observer,
+        }
+    })
+}
+
+pub fn overlay(element: impl IntoElement) -> impl IntoElement {
+    TooltipOverlay(element.into_any_element())
+}
+
+struct TooltipOverlay(gpui::AnyElement);
+
+impl IntoElement for TooltipOverlay {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl gpui::Element for TooltipOverlay {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, ()) {
+        (self.0.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        with_overlay_tooltips(|| self.0.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.paint(window, cx);
     }
 }
 
@@ -211,10 +483,8 @@ impl<T: gpui::StatefulInteractiveElement> GitCometTooltipExt for T {}
 
 struct TooltipBubbleView {
     theme: AppTheme,
-    text: SharedString,
-    /// Drawn instead of `text` when set; `text` is then its plain form.
-    rich: Option<std::rc::Rc<RichTooltip>>,
-    shortcuts: std::rc::Rc<[SharedString]>,
+    content: CurrentTooltip,
+    body: TooltipBody,
     /// Dismiss epoch at build time; a later epoch means a click happened
     /// while this bubble was up, so it must disappear.
     epoch: u64,
@@ -224,67 +494,131 @@ struct TooltipBubbleView {
 
 impl Render for TooltipBubbleView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        TooltipLayout {
+            bubble: self.bubble(window, cx).into_any_element(),
+            anchor: match &self.body {
+                TooltipBody::Card(anchor, _) => Some(anchor.get()),
+                _ => None,
+            },
+        }
+    }
+}
+
+fn card_bubble(
+    card: &dyn TooltipCard,
+    theme: AppTheme,
+    scale: UiScale,
+    max_width: Pixels,
+) -> gpui::Div {
+    div().py(scale.px(TOOLTIP_ANCHOR_GAP_PX)).child(
+        crate::components::context_menu_surface(theme, scale)
+            .debug_selector(|| "tooltip_bubble".to_owned())
+            .max_w(max_width)
+            .text_size(theme.ui_text(12.0))
+            .text_color(theme.colors.foreground.primary)
+            .child(card.render(theme, scale.with_appearance(theme.metrics))),
+    )
+}
+
+impl TooltipBubbleView {
+    fn bubble(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> gpui::Div {
         if current_tooltip_dismiss_epoch(cx) != self.epoch {
             return div();
         }
-        if tooltips_suppressed_by_overlay(cx) {
+        let content = self.content.borrow();
+        if !content.in_overlay && tooltips_suppressed_by_overlay(cx) {
+            return div();
+        }
+        if self.body.owner_left_pointer(window)
+            || (matches!(self.body, TooltipBody::Text) && content.text.is_empty())
+        {
             return div();
         }
 
         // Tests read a keyed tooltip as "Label (A / B)".
         #[cfg(any(test, feature = "test-support"))]
         VISIBLE_TOOLTIP_TEXT_FOR_TEST.with(|value| {
-            let text = if self.shortcuts.is_empty() {
-                self.text.clone()
+            let text = if content.shortcuts.is_empty() {
+                content.text.clone()
             } else {
-                format!("{} ({})", self.text, self.shortcuts.join(" / ")).into()
+                format!("{} ({})", content.text, content.shortcuts.join(" / ")).into()
             };
             value.replace(Some(text));
         });
 
         // Offset from the cursor hotspot, scaled so the bubble clears a
         // larger pointer.
-        let ui_scale_percent = crate::ui_scale::current(cx).percent;
-        let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
-        let max_width =
-            (window.viewport_size().width - scaled_px(TOOLTIP_CURSOR_OFFSET_X_PX)).max(px(0.0));
         let theme = self.theme;
-        if let Some(rich) = &self.rich {
+        let scale = UiScale::current(cx);
+        let scaled_px = crate::ui_scale::scaler(scale);
+        let max_width = (window.viewport_size().width - scaled_px(TOOLTIP_CURSOR_OFFSET_X_PX))
+            .min(scaled_px(TOOLTIP_MAX_WIDTH_PX))
+            .max(px(0.0));
+        if let TooltipBody::Card(_, card) = &self.body {
+            return card_bubble(card.as_ref(), theme, scale, max_width);
+        }
+        if let TooltipBody::Rich(rich) = &self.body {
             if rich.is_empty() {
                 return div();
             }
             let icon_size = scaled_px(12.0);
+            let icon_gap = scaled_px(5.0);
+            let line_height = gpui::rems(theme.ui_text(12.0).0 * TOOLTIP_LINE_HEIGHT_EM);
+            let icon = |path: &SharedString, color: gpui::Rgba| {
+                div()
+                    .pr(icon_gap)
+                    .child(crate::icons::svg_icon(path.clone(), color, icon_size))
+            };
+            // Leading icons keep their own column, one text line tall; the
+            // rest of the line is one paragraph, so a long piece wraps as
+            // prose instead of squeezing the pieces beside it.
             let lines = rich.lines.iter().enumerate().map(|(ix, line)| {
+                let text_start = line
+                    .iter()
+                    .position(|piece| matches!(piece, TooltipPiece::Text { .. }))
+                    .unwrap_or(line.len());
+                let (leading, rest) = line.split_at(text_start);
                 div()
                     .flex()
-                    .items_center()
-                    .gap(scaled_px(5.0))
-                    .min_w_0()
+                    .items_start()
                     // The title line stands a little apart from its details.
                     .when(ix == 1, |line| line.mt(scaled_px(2.0)))
-                    .children(line.iter().map(|piece| {
+                    .children(leading.iter().filter_map(|piece| {
                         match piece {
-                            TooltipPiece::Icon { path, color } => {
-                                crate::icons::svg_icon(path.clone(), *color, icon_size)
+                            TooltipPiece::Icon { path, color } => Some(
+                                icon(path, *color)
                                     .flex_none()
-                                    .into_any_element()
-                            }
-                            TooltipPiece::Text { text, tone } => {
-                                let base = div().min_w_0().child(text.clone());
-                                match tone {
-                                    TooltipTone::Normal => base,
-                                    TooltipTone::Title => base
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(theme.colors.foreground.emphasis),
-                                    TooltipTone::Muted => {
-                                        base.text_color(theme.colors.foreground.secondary)
-                                    }
-                                    TooltipTone::Color(color) => base.text_color(*color),
-                                }
-                                .into_any_element()
-                            }
+                                    .flex()
+                                    .items_center()
+                                    .h(line_height),
+                            ),
+                            TooltipPiece::Text { .. } => None,
                         }
                     }))
+                    .child(div().flex_1().min_w_0().line_height(line_height).children(
+                        rest.iter().map(|piece| {
+                            match piece {
+                                TooltipPiece::Icon { path, color } => icon(path, *color)
+                                    .inline_flex()
+                                    .align_middle()
+                                    .into_any_element(),
+                                TooltipPiece::Text { text, tone } => {
+                                    let base = div().inline().child(text.clone());
+                                    match tone {
+                                        TooltipTone::Normal => base,
+                                        TooltipTone::Title => base
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(theme.colors.foreground.emphasis),
+                                        TooltipTone::Muted => {
+                                            base.text_color(theme.colors.foreground.secondary)
+                                        }
+                                        TooltipTone::Color(color) => base.text_color(*color),
+                                    }
+                                    .into_any_element()
+                                }
+                            }
+                        }),
+                    ))
             });
             return div()
                 .max_w(window.viewport_size().width)
@@ -328,30 +662,104 @@ impl Render for TooltipBubbleView {
                     .flex_wrap()
                     .items_center()
                     .gap(scaled_px(6.0))
-                    .child(div().min_w_0().child(self.text.clone()))
-                    .children(
-                        self.shortcuts
-                            .iter()
-                            .enumerate()
-                            .flat_map(|(ix, shortcut)| {
-                                let fg = self.theme.colors.tooltip.foreground;
-                                let separator = (ix > 0).then(|| {
-                                    div()
-                                        .text_color(crate::theme::with_alpha(fg, 0.6))
-                                        .child("/")
-                                        .into_any_element()
-                                });
-                                separator.into_iter().chain(std::iter::once(
-                                    crate::components::shortcut_keys_compact(
-                                        shortcut,
-                                        fg,
-                                        crate::ui_scale::UiScale::current(cx),
-                                    )
-                                    .into_any_element(),
-                                ))
-                            }),
-                    ),
+                    .child(div().min_w_0().child(content.text.clone()))
+                    .children(crate::components::shortcut_alternatives(
+                        content.shortcuts.iter().map(AsRef::as_ref),
+                        self.theme.colors.tooltip.foreground,
+                        scale,
+                    )),
             )
+    }
+}
+
+/// gpui lays a tooltip out at min-content, where text breaks at every word.
+/// This lays the bubble out at max-content instead, so it grows to fit its
+/// text and wraps only at its max width.
+struct TooltipLayout {
+    bubble: gpui::AnyElement,
+    anchor: Option<Bounds<Pixels>>,
+}
+
+impl IntoElement for TooltipLayout {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl gpui::Element for TooltipLayout {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, ()) {
+        let size = self.bubble.layout_as_root(
+            gpui::size(
+                gpui::AvailableSpace::MaxContent,
+                gpui::AvailableSpace::MinContent,
+            ),
+            window,
+            cx,
+        );
+        let style = gpui::Style {
+            size: size.map(Into::into),
+            ..Default::default()
+        };
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let origin = if let Some(owner) = self.anchor {
+            let above = owner.top() - bounds.size.height;
+            let top = if above >= px(0.0) {
+                above
+            } else {
+                owner.bottom()
+            };
+            let limit = window.viewport_size() - bounds.size;
+            let position = point(owner.right() - bounds.size.width, top)
+                .min(&limit.into())
+                .max(&Default::default());
+            window.pixel_snap_point(position)
+        } else {
+            bounds.origin
+        };
+        self.bubble.prepaint_at(origin, window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.bubble.paint(window, cx);
     }
 }
 
@@ -366,3 +774,6 @@ pub fn clear_visible_tooltip_text_for_test() {
 pub fn tooltip_text_for_test() -> Option<SharedString> {
     VISIBLE_TOOLTIP_TEXT_FOR_TEST.with(|value| value.borrow().clone())
 }
+
+#[cfg(test)]
+mod tests;

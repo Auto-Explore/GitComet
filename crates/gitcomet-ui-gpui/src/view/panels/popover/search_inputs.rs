@@ -1,4 +1,6 @@
-use super::picker_nav::{PickerNavKeys, PickerNavOutcome, PickerNavRows, handle_picker_nav};
+use super::picker_nav::{
+    NavRows, PickerNavKeys, PickerNavOutcome, PickerNavRows, handle_picker_nav,
+};
 use super::*;
 
 impl PopoverHost {
@@ -8,7 +10,6 @@ impl PopoverHost {
         created: &mut Vec<Entity<components::TextInput>>,
         slot: &mut Option<Entity<components::TextInput>>,
         placeholder: &'static str,
-        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Entity<components::TextInput> {
         slot.get_or_insert_with(|| {
@@ -20,7 +21,6 @@ impl PopoverHost {
                         tab: components::TextInputTab::Report,
                         ..Default::default()
                     },
-                    window,
                     cx,
                 )
             });
@@ -167,7 +167,7 @@ impl PopoverHost {
                 let ui_scale = super::popover_ui_scale(cx);
                 let two_line = branch_picker::is_checkout_picker(this)
                     || worktree_badge_picker_state(this).is_some()
-                    || upstream_picker_state(this).is_some();
+                    || remote_branch_picker_state(this).is_some();
                 let row_height = components::picker_row_height(ui_scale, two_line);
                 let viewport = this.picker_prompt_scroll.bounds().size.height;
                 let viewport: f32 = viewport.into();
@@ -189,22 +189,28 @@ impl PopoverHost {
                     return;
                 }
                 PickerNavOutcome::Enter => {
-                    // Clamp exactly the way `PickerPrompt::render` does. Typing
-                    // can shrink the filtered list below a previously chosen
-                    // index; without this the highlighted row (clamped) and the
-                    // Enter target (unclamped) disagree and Enter silently
-                    // does nothing.
-                    let payload = (*selected_index(this))
-                        .filter(|_| !list.is_empty())
-                        .map(|sel| sel.min(list.len() - 1))
-                        .and_then(|sel| list.get(sel));
-                    on_enter(this, payload, query, window, cx);
+                    let selected = *selected_index(this);
+                    if this.picker_row_menu.is_some() && selected.is_none_or(|ix| ix >= list.len())
+                    {
+                        return;
+                    }
+                    on_enter(this, list.selected(selected), query, window, cx);
                 }
                 PickerNavOutcome::Idle => {}
             }
             cx.notify();
         });
         gpui::Subscription::join(query_changes, navigation)
+    }
+
+    pub(super) fn reveal_repo_picker_row(&self, index: usize, cx: &mut gpui::Context<Self>) {
+        let rows = repo_picker::cached(self, &self.repo_picker_search_query);
+        self.scroll_picker_prompt_to_row(
+            &rows.geometry(super::popover_ui_scale(cx)),
+            index,
+            repo_picker::REPO_PICKER_LIST_MAX_HEIGHT_PX,
+            cx,
+        );
     }
 
     pub(super) fn ensure_repo_picker_search_input(
@@ -216,7 +222,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.repo_picker_search_input,
             "Filter repositories",
-            window,
             cx,
         );
         if self._repo_picker_search_input_subscription.is_none() {
@@ -270,22 +275,7 @@ impl PopoverHost {
                     if this.repo_picker_sort_menu_open || this.picker_row_menu.is_some() {
                         return;
                     }
-                    let query = this
-                        .repo_picker_search_input
-                        .as_ref()
-                        .map(|input| input.read(cx).text().trim().to_string())
-                        .unwrap_or_default();
-                    // The list is windowed, so a row past the viewport has no
-                    // element to scroll to by child slot: its geometry says
-                    // where it would be. Headers are part of that geometry, so
-                    // scrolling to a section's first row shows its header too.
-                    let rows = repo_picker::cached(this, &query);
-                    this.scroll_picker_prompt_to_row(
-                        &rows.geometry(super::popover_ui_scale(cx)),
-                        sel,
-                        repo_picker::REPO_PICKER_LIST_MAX_HEIGHT_PX,
-                        cx,
-                    );
+                    this.reveal_repo_picker_row(sel, cx);
                 },
                 |this, payload, _query, window, cx| {
                     if let Some(target) = payload {
@@ -298,6 +288,125 @@ impl PopoverHost {
         input
     }
 
+    pub(super) fn follow_ref_selection(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.picker_row_menu.is_some() {
+            return;
+        }
+        if self.inline_branch_picker_active()
+            && let Some(index) = self.branch_picker_selected_index
+            && let Some(input) = &self.branch_picker_search_input
+        {
+            let text = input.read(cx).text();
+            let query = text.trim();
+            let selected = if branch_picker::is_checkout_picker(self) {
+                self.branch_picker_rows_cache
+                    .refreshed_selection(query, index, || branch_picker::cached(self, query))
+            } else {
+                self.branch_ref_rows_cache
+                    .refreshed_selection(query, index, || {
+                        branch_picker::ref_rows_cached(self, ref_rows_spec(self), query)
+                    })
+            };
+            if selected != Some(index) {
+                self.branch_picker_selected_index = selected;
+                if let Some(selected) = selected {
+                    self.reveal_branch_row(selected, cx);
+                } else if branch_picker::is_checkout_picker(self) {
+                    // With a typed query, an empty checkout selection activates
+                    // the first match, which could be Create branch.
+                    self.close_popover(cx);
+                }
+                cx.notify();
+            }
+        }
+        if let Some(index) = self.remote_branch_picker_selected_index
+            && let Some(spec) = remote_branch_picker_state(self)
+            && let Some(input) = &self.remote_picker_search_input
+        {
+            let leading = remote_branch_picker::leading_action_count(self, &spec);
+            let Some(row) = index.checked_sub(leading) else {
+                return;
+            };
+            let text = input.read(cx).text();
+            let query = text.trim();
+            let selected = self
+                .remote_branch_picker_rows_cache
+                .refreshed_selection(query, row, || {
+                    remote_branch_picker::cached(self, &spec, query)
+                })
+                .map(|ix| ix + leading);
+            if selected != Some(index) {
+                self.remote_branch_picker_selected_index = selected;
+                if let Some(selected) = selected {
+                    self.reveal_remote_branch_row(selected, cx);
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    fn reveal_branch_row(&mut self, sel: usize, cx: &mut gpui::Context<Self>) {
+        // The selection indexes the open menu's entries, not a row.
+        if self.picker_row_menu.is_some() {
+            return;
+        }
+        let query = self
+            .branch_picker_search_input
+            .as_ref()
+            .map(|input| input.read(cx).text().trim().to_string())
+            .unwrap_or_default();
+        // The checkout picker's sectioned rows and the plain ref
+        // lists are laid out differently, so each scrolls by its own
+        // geometry — and each was built for its own viewport.
+        if branch_picker::is_checkout_picker(self) {
+            let rows = branch_picker::cached(self, &query);
+            self.scroll_picker_prompt_to_row(
+                &rows.geometry(super::popover_ui_scale(cx)),
+                sel,
+                components::PICKER_LIST_MAX_HEIGHT_PX,
+                cx,
+            );
+            return;
+        }
+        let rows = branch_picker::ref_rows_cached(self, ref_rows_spec(self), &query);
+        self.scroll_picker_prompt_to_row(
+            &rows.geometry(super::popover_ui_scale(cx)),
+            sel,
+            branch_picker::REF_PICKER_LIST_MAX_HEIGHT_PX,
+            cx,
+        );
+    }
+
+    fn reveal_remote_branch_row(&mut self, sel: usize, cx: &mut gpui::Context<Self>) {
+        let Some(spec) = remote_branch_picker_state(self) else {
+            return;
+        };
+        let query = self
+            .remote_picker_search_input
+            .as_ref()
+            .map(|input| input.read(cx).text().trim().to_string())
+            .unwrap_or_default();
+        let rows = remote_branch_picker::cached(self, &spec, &query);
+        // The fixed Create new / unlink action leads the branch
+        // list in the same navigation model and sits outside its
+        // scroll viewport. Translate global navigation indices to
+        // branch-row indices before revealing a row.
+        let Some(branch_sel) =
+            sel.checked_sub(remote_branch_picker::leading_action_count(self, &spec))
+        else {
+            return;
+        };
+        if branch_sel >= rows.filtered_len() {
+            return;
+        }
+        self.scroll_picker_prompt_to_row(
+            &rows.geometry(super::popover_ui_scale(cx)),
+            branch_sel,
+            remote_branch_picker::REMOTE_BRANCH_PICKER_LIST_MAX_HEIGHT_PX,
+            cx,
+        );
+    }
+
     pub(super) fn ensure_branch_picker_search_input(
         &mut self,
         window: &mut Window,
@@ -307,11 +416,10 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.branch_picker_search_input,
             "Filter branches",
-            window,
             cx,
         );
         input.update(cx, |input, cx| {
-            input.set_chromeless(false, cx);
+            input.set_chrome(components::TextInputChrome::Field, cx);
             input.set_leading_icon(None, cx);
         });
         if self._branch_picker_search_input_subscription.is_none() {
@@ -326,12 +434,11 @@ impl PopoverHost {
                     // edit to the filter dismisses it — the rows underneath are
                     // about to be re-filtered out from under its highlight.
                     picker_row_menu::close_on_query_change(this, query, cx);
-                    if let Some(actions) = picker_row_menu::nav_actions(this, cx) {
-                        return Some(
-                            (0..actions.len())
-                                .map(branch_picker::BranchPickerNavTarget::RowAction)
-                                .collect::<Vec<_>>(),
-                        );
+                    if let Some(nav_len) = picker_row_menu::nav_len(this, cx) {
+                        return Some(NavRows::row_menu(
+                            nav_len,
+                            branch_picker::BranchPickerNavTarget::RowAction,
+                        ));
                     }
                     // The checkout picker renders sectioned, multi-part rows, so
                     // its nav order must come from the picker's own layout over
@@ -343,12 +450,10 @@ impl PopoverHost {
                         return Some(branch_picker::nav_targets(this, query));
                     }
 
-                    Some(
-                        branch_picker::ref_nav_targets(this, ref_rows_spec(this), query)
-                            .into_iter()
-                            .map(branch_picker::BranchPickerNavTarget::Ref)
-                            .collect::<Vec<_>>(),
-                    )
+                    Some(NavRows::rows(
+                        branch_picker::ref_rows_cached(this, ref_rows_spec(this), query),
+                        branch_picker::BranchPickerNavTarget::Ref,
+                    ))
                 },
                 |this, cx| {
                     // Escape backs out of the menu before it closes the picker.
@@ -358,37 +463,7 @@ impl PopoverHost {
                     }
                     this.handle_inline_branch_picker_escape(cx)
                 },
-                |this, sel, cx| {
-                    // The selection indexes the open menu's entries, not a row.
-                    if this.picker_row_menu.is_some() {
-                        return;
-                    }
-                    let query = this
-                        .branch_picker_search_input
-                        .as_ref()
-                        .map(|input| input.read(cx).text().trim().to_string())
-                        .unwrap_or_default();
-                    // The checkout picker's sectioned rows and the plain ref
-                    // lists are laid out differently, so each scrolls by its own
-                    // geometry — and each was built for its own viewport.
-                    if branch_picker::is_checkout_picker(this) {
-                        let rows = branch_picker::cached(this, &query);
-                        this.scroll_picker_prompt_to_row(
-                            &rows.geometry(super::popover_ui_scale(cx)),
-                            sel,
-                            components::PICKER_LIST_MAX_HEIGHT_PX,
-                            cx,
-                        );
-                        return;
-                    }
-                    let rows = branch_picker::ref_rows_cached(this, ref_rows_spec(this), &query);
-                    this.scroll_picker_prompt_to_row(
-                        &rows.geometry(super::popover_ui_scale(cx)),
-                        sel,
-                        branch_picker::REF_PICKER_LIST_MAX_HEIGHT_PX,
-                        cx,
-                    );
-                },
+                Self::reveal_branch_row,
                 |this, payload, query, window, cx| {
                     // Enter runs the highlighted menu entry while a menu is up.
                     if let Some(branch_picker::BranchPickerNavTarget::RowAction(ix)) = payload {
@@ -404,11 +479,7 @@ impl PopoverHost {
                         // without arrowing to it first.
                         let target = payload.or_else(|| {
                             (!query.trim().is_empty())
-                                .then(|| {
-                                    branch_picker::nav_targets(this, query.trim())
-                                        .into_iter()
-                                        .next()
-                                })
+                                .then(|| branch_picker::nav_targets(this, query.trim()).get(0))
                                 .flatten()
                         });
                         if let Some(target) = target {
@@ -445,7 +516,7 @@ impl PopoverHost {
         input
     }
 
-    pub(super) fn ensure_upstream_picker_search_input(
+    pub(super) fn ensure_remote_branch_picker_search_input(
         &mut self,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
@@ -454,65 +525,39 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.remote_picker_search_input,
             "Filter remote branches",
-            window,
             cx,
         );
-        if self._upstream_picker_search_input_subscription.is_none() {
-            self._upstream_picker_search_input_subscription =
+        if self
+            ._remote_branch_picker_search_input_subscription
+            .is_none()
+        {
+            self._remote_branch_picker_search_input_subscription =
                 Some(Self::picker_search_subscription(
                     &input,
                     window,
                     cx,
-                    |this| upstream_picker_state(this).is_some(),
-                    |this| &mut this.upstream_picker_selected_index,
+                    |this| remote_branch_picker_state(this).is_some(),
+                    |this| &mut this.remote_branch_picker_selected_index,
                     |this, query, _cx| {
-                        let (repo_id, branch) = upstream_picker_state(this)?;
-                        let targets = upstream_picker::nav_targets(this, repo_id, &branch, query);
-                        let leading = upstream_picker::leading_action_count(this, repo_id, &branch);
-                        upstream_picker::clear_missing_branch_selection(
-                            &mut this.upstream_picker_selected_index,
+                        let spec = remote_branch_picker_state(this)?;
+                        let targets = remote_branch_picker::nav_targets(this, &spec, query);
+                        let leading = remote_branch_picker::leading_action_count(this, &spec);
+                        remote_branch_picker::clear_missing_branch_selection(
+                            &mut this.remote_branch_picker_selected_index,
                             targets.len() - leading,
                             leading,
                         );
                         Some(targets)
                     },
                     |this, cx| this.close_popover(cx),
-                    |this, sel, cx| {
-                        let Some((repo_id, branch)) = upstream_picker_state(this) else {
-                            return;
-                        };
-                        let query = this
-                            .remote_picker_search_input
-                            .as_ref()
-                            .map(|input| input.read(cx).text().trim().to_string())
-                            .unwrap_or_default();
-                        let rows = upstream_picker::cached(this, repo_id, &branch, &query);
-                        // The fixed Create new / unlink action leads the branch
-                        // list in the same navigation model and sits outside its
-                        // scroll viewport. Translate global navigation indices to
-                        // branch-row indices before revealing a row.
-                        let Some(branch_sel) = sel.checked_sub(
-                            upstream_picker::leading_action_count(this, repo_id, &branch),
-                        ) else {
-                            return;
-                        };
-                        if branch_sel >= rows.layout.item_indices.len() {
-                            return;
-                        }
-                        this.scroll_picker_prompt_to_row(
-                            &rows.geometry(super::popover_ui_scale(cx)),
-                            branch_sel,
-                            upstream_picker::UPSTREAM_PICKER_LIST_MAX_HEIGHT_PX,
-                            cx,
-                        );
-                    },
+                    Self::reveal_remote_branch_row,
                     |this, payload, _query, window, cx| {
-                        let (Some(target), Some((repo_id, branch))) =
-                            (payload, upstream_picker_state(this))
+                        let (Some(target), Some(spec)) =
+                            (payload, remote_branch_picker_state(this))
                         else {
                             return;
                         };
-                        upstream_picker::activate(this, repo_id, &branch, target, window, cx);
+                        remote_branch_picker::activate(this, &spec, target, window, cx);
                     },
                 ));
         }
@@ -529,7 +574,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.worktree_picker_search_input,
             "Filter worktrees",
-            window,
             cx,
         );
         if self._worktree_picker_search_input_subscription.is_none() {
@@ -542,9 +586,7 @@ impl PopoverHost {
                     |this| &mut this.worktree_picker_selected_index,
                     |this, query, _cx| {
                         let (repo_id, is_remove) = worktree_picker_state(this)?;
-                        Some(worktree_picker::nav_targets(
-                            this, repo_id, is_remove, query,
-                        ))
+                        Some(worktree_picker::cached(this, repo_id, is_remove, query))
                     },
                     |this, cx| this.close_popover(cx),
                     |this, sel, cx| {
@@ -588,7 +630,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.worktree_badge_picker_search_input,
             "Select or type to create a worktree",
-            window,
             cx,
         );
         if self
@@ -606,17 +647,8 @@ impl PopoverHost {
                         // A menu floating over a row takes the arrow keys, and an
                         // edit to the filter dismisses it.
                         picker_row_menu::close_on_query_change(this, query, cx);
-                        if let Some(actions) = picker_row_menu::nav_actions(this, cx) {
-                            return Some(
-                                (0..actions.len())
-                                    .map(worktree_badge_picker::WorktreeBadgeRow::RowAction)
-                                    .collect::<Vec<_>>(),
-                            );
-                        }
                         let repo_id = worktree_badge_picker_state(this)?;
-                        // Layout-driven so Enter can never land on a different
-                        // row than the highlighted one.
-                        Some(worktree_badge_picker::nav_targets(this, repo_id, query))
+                        Some(worktree_badge_picker::nav_targets(this, repo_id, query, cx))
                     },
                     |this, cx| {
                         // Escape backs out of the menu before it closes the picker.
@@ -665,9 +697,8 @@ impl PopoverHost {
                         let row = payload.or_else(|| {
                             (!query.trim().is_empty())
                                 .then(|| {
-                                    worktree_badge_picker::nav_targets(this, repo_id, query.trim())
-                                        .into_iter()
-                                        .next()
+                                    worktree_badge_picker::cached(this, repo_id, query.trim())
+                                        .get(0)
                                 })
                                 .flatten()
                         });
@@ -691,7 +722,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.submodule_picker_search_input,
             "Filter submodules",
-            window,
             cx,
         );
         if self._submodule_picker_search_input_subscription.is_none() {
@@ -704,7 +734,7 @@ impl PopoverHost {
                     |this| &mut this.submodule_picker_selected_index,
                     |this, query, _cx| {
                         let (repo_id, _) = submodule_picker_state(this)?;
-                        Some(submodule_picker::nav_targets(this, repo_id, query))
+                        Some(submodule_picker::cached(this, repo_id, query))
                     },
                     |this, cx| this.close_popover(cx),
                     |this, sel, cx| {
@@ -750,7 +780,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.stash_picker_search_input,
             "Filter stashes",
-            window,
             cx,
         );
         if self._stash_picker_search_input_subscription.is_none() {
@@ -760,7 +789,7 @@ impl PopoverHost {
                 cx,
                 |this| matches!(this.popover, Some(PopoverKind::StashPickerPrompt { .. })),
                 |this| &mut this.stash_picker_prompt_selected_index,
-                |this, query, _cx| Some(stash_picker_prompt::nav_targets(this, query)),
+                |this, query, _cx| Some(stash_picker_prompt::cached(this, query)),
                 |this, cx| this.close_popover(cx),
                 |this, sel, cx| {
                     let query = this
@@ -802,7 +831,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.file_history_file_picker_search_input,
             "Filter files",
-            window,
             cx,
         );
         if self
@@ -822,7 +850,7 @@ impl PopoverHost {
                     },
                     |this| &mut this.file_history_file_picker_selected_index,
                     |this, query, _cx| {
-                        let targets = file_history_file_picker::nav_targets(this, query);
+                        let targets = file_history_file_picker::cached(this, query);
                         if this.file_history_file_picker_query != query {
                             this.file_history_file_picker_query = query.to_string();
                             // A new search starts at its first match, scrolled to the top.
@@ -874,7 +902,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.history_author_filter_search_input,
             "Filter authors",
-            window,
             cx,
         );
         if self
@@ -922,12 +949,7 @@ impl PopoverHost {
     }
 }
 
-/// True when the branch picker should offer refs beyond branches (HEAD, tags)
-/// and accept a free-form ref typed into the search box.
-/// Which ref list the popover in hand is showing. The prompts that branch from a
-/// ref offer HEAD and tags as well; delete and rebase-onto list branches alone
-/// and cannot offer the one that is checked out.
-fn ref_rows_spec(this: &PopoverHost) -> branch_picker::RefRowsSpec {
+pub(super) fn ref_rows_spec(this: &PopoverHost) -> branch_picker::RefRowsSpec {
     match &this.popover {
         Some(PopoverKind::CreateBranchFromRefPrompt { .. })
         | Some(PopoverKind::Repo {
@@ -937,6 +959,17 @@ fn ref_rows_spec(this: &PopoverHost) -> branch_picker::RefRowsSpec {
         Some(PopoverKind::BranchPicker {
             purpose: BranchPickerPurpose::Delete | BranchPickerPurpose::RebaseOnto,
         }) => branch_picker::RefRowsSpec::branches(true),
+        // A bare repository's HEAD branch is checked out nowhere.
+        Some(PopoverKind::BranchPicker {
+            purpose: BranchPickerPurpose::FastForward,
+        }) => branch_picker::RefRowsSpec::fast_forward(
+            this.active_repo().is_some_and(RepoState::is_bare),
+        ),
+        Some(PopoverKind::BranchPicker {
+            purpose: BranchPickerPurpose::Push,
+        }) => branch_picker::RefRowsSpec::branches(
+            !this.active_repo().is_some_and(RepoState::is_bare),
+        ),
         _ => branch_picker::RefRowsSpec::branches(false),
     }
 }
@@ -977,9 +1010,9 @@ fn submodule_picker_state(this: &PopoverHost) -> Option<(RepoId, bool)> {
     }
 }
 
-fn upstream_picker_state(this: &PopoverHost) -> Option<(RepoId, String)> {
+fn remote_branch_picker_state(this: &PopoverHost) -> Option<RemoteBranchPickerSpec> {
     match &this.popover {
-        Some(PopoverKind::UpstreamPicker { repo_id, branch }) => Some((*repo_id, branch.clone())),
+        Some(PopoverKind::RemoteBranchPicker(picker)) => Some(picker.clone()),
         _ => None,
     }
 }

@@ -3,15 +3,15 @@ use super::remotes::{
     tracking_refs_for_remote_branch,
 };
 use super::{
-    BranchTrackingConfigCacheEntry, DIVERGENCE_CACHE_LIMIT, DivergenceCache, GixRepo,
-    ShallowSnapshot, TipTimeCache, UnpushedCache, object_id_from_commit_id, repo_file_stamp,
-    with_object_cache,
+    BranchTrackingConfigCacheEntry, DivergenceCache, DivergenceKey, GixRepo, ShallowSnapshot,
+    TipTimeCache, UnpushedCache, object_id_from_commit_id, repo_file_stamp, with_object_cache,
 };
 use crate::refs::files::{cached_commit_id, try_collect_loose_local_branches_fast};
 use crate::util::GitOutput;
 use crate::util::{bytes_to_text_preserving_utf8, run_git_capture, run_git_raw_output};
 use gitcomet_core::domain::{
-    Branch, BranchPublication, HeadTracking, RefMetadata, Upstream, UpstreamDivergence,
+    Branch, BranchPublication, CommitId, DIVERGENCE_COUNT_CAP, HeadTracking, RefMetadata, Upstream,
+    UpstreamDivergence,
 };
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CancellationToken, Result};
@@ -77,9 +77,10 @@ pub(super) fn head_upstream_divergence(
         Err(_) => return Ok(None),
     };
 
-    let (_upstream, divergence) =
-        branch_upstream_and_divergence(repo, cache, &branch_ref, local_tip, cancellation)?;
-    Ok(divergence)
+    let Some(upstream) = configured_upstream_of(&branch_ref) else {
+        return Ok(None);
+    };
+    upstream_divergence(repo, cache, &upstream, local_tip, cancellation)
 }
 
 pub(super) fn head_tracking(
@@ -97,16 +98,7 @@ pub(super) fn head_tracking(
     };
     let divergence = match crate::refs::find(repo, name.as_bstr())? {
         Some(mut branch_ref) => match branch_ref.peel_to_id() {
-            Ok(id) => {
-                let (_, divergence) = branch_upstream_and_divergence(
-                    repo,
-                    cache,
-                    &branch_ref,
-                    id.detach(),
-                    Some(cancellation),
-                )?;
-                divergence
-            }
+            Ok(id) => upstream_divergence(repo, cache, &upstream, id.detach(), Some(cancellation))?,
             Err(_) => None,
         },
         None => None,
@@ -270,42 +262,7 @@ impl GixRepo {
             else {
                 continue;
             };
-            let configured = configured_upstream_of(&branch_ref);
-            let pending = configured.is_some() && configured_upstream_is_pending(&branch_ref);
-            if branch.upstream.is_some() {
-                branch.upstream = configured;
-                if branch.upstream.is_none() {
-                    branch.divergence = None;
-                }
-                continue;
-            }
-
-            if pending {
-                branch.upstream = configured;
-                branch.divergence = None;
-                branch.publication = BranchPublication::NotMeasured;
-                continue;
-            }
-
-            // If Git's formatted tracking fields cannot resolve a configured
-            // target, the exact remote still gives us one authoritative
-            // refspec to try. Recover liveness and divergence through it.
-            if configured.is_some() {
-                let Some(local_tip) = branch_ref.try_id().map(|id| id.detach()) else {
-                    continue;
-                };
-                let (upstream, divergence) = branch_upstream_and_divergence_best_effort(
-                    &repo,
-                    &self.divergence_cache,
-                    &branch_ref,
-                    local_tip,
-                )?;
-                if upstream.is_some() {
-                    branch.publication = BranchPublication::NotMeasured;
-                }
-                branch.upstream = upstream;
-                branch.divergence = divergence;
-            }
+            complete_branch_tracking(&repo, &self.divergence_cache, &branch_ref, branch)?;
         }
         Ok(branches)
     }
@@ -423,33 +380,18 @@ fn collect_local_branches(
         let name = local_branch_name(reference.name());
         let target = cached_commit_id(&mut target_ids, &mut last_target, target_id);
 
-        let (upstream, divergence) = if has_branch_tracking {
-            branch_upstream_and_divergence_best_effort(
-                repo,
-                divergence_cache,
-                &reference,
-                target_id,
-            )?
-        } else {
-            (None, None)
-        };
-        let upstream_gone = has_branch_tracking
-            && upstream.is_none()
-            && configured_upstream_of(&reference).is_some()
-            && !configured_upstream_is_pending(&reference);
-
-        branches.push(Branch {
+        let mut branch = Branch {
             name,
             target,
-            upstream,
-            divergence,
-            publication: if upstream_gone {
-                BranchPublication::UpstreamGone
-            } else {
-                BranchPublication::NotMeasured
-            },
+            upstream: None,
+            divergence: None,
+            publication: BranchPublication::NotMeasured,
             committed_at: None,
-        });
+        };
+        if has_branch_tracking {
+            complete_branch_tracking(repo, divergence_cache, &reference, &mut branch)?;
+        }
+        branches.push(branch);
     }
     Ok(branches)
 }
@@ -546,11 +488,7 @@ fn parse_local_branches_for_each_ref(output: &str) -> Result<Vec<Branch>> {
             target: cached_commit_id(&mut target_ids, &mut last_target, target_id),
             upstream,
             divergence,
-            publication: if upstream_gone && !upstream_short.trim().is_empty() {
-                BranchPublication::UpstreamGone
-            } else {
-                BranchPublication::NotMeasured
-            },
+            publication: BranchPublication::NotMeasured,
             committed_at: None,
         });
     }
@@ -652,6 +590,7 @@ fn count_unique_commits(
     hidden_tip: gix::ObjectId,
     cancellation: Option<&CancellationToken>,
 ) -> Result<usize> {
+    gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::DivergenceWalk);
     let walk = repo
         .rev_walk([tip])
         .with_hidden([hidden_tip])
@@ -672,7 +611,30 @@ fn count_unique_commits(
     Ok(count)
 }
 
-const DIVERGENCE_COUNT_CAP: usize = 100_000;
+impl GixRepo {
+    pub(super) fn ref_divergence_impl(
+        &self,
+        left: &CommitId,
+        right: &CommitId,
+        cancellation: &CancellationToken,
+    ) -> Result<UpstreamDivergence> {
+        let repo = self.repo();
+        let oid = |id: &CommitId| {
+            super::object_id_from_commit_id(id, repo.object_hash()).ok_or_else(|| {
+                Error::new(ErrorKind::Backend(format!("not a full commit id: {id}")))
+            })
+        };
+        let divergence = divergence_between(
+            &repo,
+            &self.divergence_cache,
+            oid(left)?,
+            oid(right)?,
+            Some(cancellation),
+        )?;
+        cancellation.check_cancelled()?;
+        Ok(divergence)
+    }
+}
 
 fn divergence_between(
     repo: &gix::Repository,
@@ -684,13 +646,18 @@ fn divergence_between(
     if local_tip == upstream_tip {
         return Ok(UpstreamDivergence::default());
     }
-    let key = (local_tip, upstream_tip, super::log::shallow_snapshot(repo)?);
-    if let Some(hit) = cache
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(&key)
-    {
-        return Ok(*hit);
+    let key = DivergenceKey {
+        local_tip,
+        upstream_tip,
+        shallow: super::log::shallow_snapshot(repo)?,
+        replacements: if repo.objects.ignore_replacements {
+            Box::default()
+        } else {
+            repo.objects.store_ref().replacements().collect()
+        },
+    };
+    if let Some(hit) = cache.get(&key) {
+        return Ok(hit);
     }
 
     // Both walks visit the commits between the tips, so the second one reads
@@ -700,12 +667,6 @@ fn divergence_between(
     let behind = count_unique_commits(&repo, upstream_tip, local_tip, cancellation)?;
     let divergence = UpstreamDivergence { ahead, behind };
 
-    let mut cache = cache
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if cache.len() >= DIVERGENCE_CACHE_LIMIT {
-        cache.clear();
-    }
     cache.insert(key, divergence);
     Ok(divergence)
 }
@@ -893,45 +854,53 @@ fn remote_branch_tips(repo: &gix::Repository) -> Result<Vec<gix::ObjectId>> {
     Ok(tips)
 }
 
-fn branch_upstream_and_divergence(
+/// Keep live tracking and the saved destination distinct. The CLI has already
+/// measured live branches. Resolve the others through the configured refspec,
+/// just like the native branch listing.
+fn complete_branch_tracking(
     repo: &gix::Repository,
     cache: &DivergenceCache,
-    branch_ref: &crate::refs::Reference<'_>,
-    local_tip: gix::ObjectId,
-    cancellation: Option<&CancellationToken>,
-) -> Result<(Option<Upstream>, Option<UpstreamDivergence>)> {
-    let Some((upstream, upstream_tip)) = branch_upstream_target(repo, branch_ref)? else {
-        return Ok((None, None));
+    reference: &crate::refs::Reference<'_>,
+    branch: &mut Branch,
+) -> Result<()> {
+    let Some(configured) = configured_upstream_of(reference) else {
+        branch.upstream = None;
+        branch.divergence = None;
+        return Ok(());
     };
-
-    let divergence =
-        divergence_between(repo, cache, local_tip, upstream_tip, cancellation).map(Some)?;
-
-    Ok((Some(upstream), divergence))
+    if branch.upstream.is_some() || configured_upstream_is_pending(reference) {
+        branch.upstream = Some(configured);
+        return Ok(());
+    }
+    if let Some(tip) = branch_upstream_target(repo, &configured)? {
+        branch.upstream = Some(configured);
+        branch.divergence = reference
+            .try_id()
+            .and_then(|local| divergence_between(repo, cache, local.detach(), tip, None).ok());
+    } else {
+        branch.publication = BranchPublication::UpstreamGone(configured.into());
+    }
+    Ok(())
 }
 
-fn branch_upstream_and_divergence_best_effort(
+fn upstream_divergence(
     repo: &gix::Repository,
     cache: &DivergenceCache,
-    branch_ref: &crate::refs::Reference<'_>,
+    upstream: &Upstream,
     local_tip: gix::ObjectId,
-) -> Result<(Option<Upstream>, Option<UpstreamDivergence>)> {
-    let Some((upstream, upstream_tip)) = branch_upstream_target(repo, branch_ref)? else {
-        return Ok((None, None));
+    cancellation: Option<&CancellationToken>,
+) -> Result<Option<UpstreamDivergence>> {
+    let Some(tip) = branch_upstream_target(repo, upstream)? else {
+        return Ok(None);
     };
-
-    let divergence = divergence_between(repo, cache, local_tip, upstream_tip, None).ok();
-    Ok((Some(upstream), divergence))
+    divergence_between(repo, cache, local_tip, tip, cancellation).map(Some)
 }
 
 fn branch_upstream_target(
     repo: &gix::Repository,
-    branch_ref: &crate::refs::Reference<'_>,
-) -> Result<Option<(Upstream, gix::ObjectId)>> {
-    let Some(upstream) = configured_upstream_of(branch_ref) else {
-        return Ok(None);
-    };
-    let tracking_refs = tracking_refs_for_remote_branch(repo, &upstream)?;
+    upstream: &Upstream,
+) -> Result<Option<gix::ObjectId>> {
+    let tracking_refs = tracking_refs_for_remote_branch(repo, upstream)?;
     let [tracking_ref_name] = tracking_refs.as_slice() else {
         return Ok(None);
     };
@@ -952,7 +921,7 @@ fn branch_upstream_target(
         },
     };
 
-    Ok(Some((upstream, upstream_tip)))
+    Ok(Some(upstream_tip))
 }
 
 #[cfg(test)]

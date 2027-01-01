@@ -1,9 +1,8 @@
 use crate::git_cli::{git_cmd, git_output, git_stdout, run_git};
-use crate::test_git_env;
 use gitcomet_core::domain::{
     CommitId, DiffArea, DiffTarget, SubmoduleDiffRangeKind, SubmoduleStatus,
 };
-use gitcomet_core::services::{GitBackend, SubmoduleTrustDecision};
+use gitcomet_core::services::{GitBackend, GitRepository, SubmoduleTrustDecision};
 use gitcomet_core::test_support::child_test;
 use gitcomet_core::test_support::git_fixture::{
     FixtureTimer, LinearCommit, append_config, import_linear_history, init_repository,
@@ -11,7 +10,7 @@ use gitcomet_core::test_support::git_fixture::{
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::Arc;
 
 fn local_submodule_config_entries(repo: &Path) -> Vec<String> {
     let output = git_output(repo, &["config", "--list", "--local"]);
@@ -24,7 +23,12 @@ fn local_submodule_config_entries(repo: &Path) -> Vec<String> {
         .collect()
 }
 
-fn add_submodule_raw(parent_repo: &Path, sub_repo: &Path, path: &Path, name: Option<&str>) {
+pub(crate) fn add_submodule_raw(
+    parent_repo: &Path,
+    sub_repo: &Path,
+    path: &Path,
+    name: Option<&str>,
+) {
     let mut cmd = git_cmd(parent_repo);
     cmd.arg("-c")
         .arg("protocol.file.allow=always")
@@ -92,7 +96,7 @@ fn create_stale_submodule_git_dir(
     );
 }
 
-fn init_repo_with_seed(repo: &Path, file: &str, contents: &str, message: &str) {
+pub(crate) fn init_repo_with_seed(repo: &Path, file: &str, contents: &str, message: &str) {
     init_repository(repo, |repo| {
         run_git(repo, &["init", "-b", "master"]);
         append_config(
@@ -120,33 +124,151 @@ fn init_repo_with_seed(repo: &Path, file: &str, contents: &str, message: &str) {
     });
 }
 
-fn submodule_integration_test_lock() -> MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+/// Each test owns a real parent repository, its child checkout and the child's
+/// non-bare origin. Only the tests that change global trust need a child process.
+pub(super) struct Fixture {
+    _dir: tempfile::TempDir,
+    pub(super) root: PathBuf,
+    pub(super) parent: PathBuf,
 }
 
-fn setup_submodule_test() -> MutexGuard<'static, ()> {
-    let guard = submodule_integration_test_lock();
-    test_git_env::ensure_initialized();
-    guard
+impl Fixture {
+    pub(super) fn child(&self) -> PathBuf {
+        self.parent.join("mods/child")
+    }
+
+    pub(super) fn open_parent(&self) -> Arc<dyn GitRepository> {
+        GixBackend.open(&self.parent).expect("open repository")
+    }
+}
+
+pub(super) fn fixture() -> Fixture {
+    fixture_with_child(|_, _| {})
+}
+
+pub(super) fn fixture_with_child(prepare: impl FnOnce(&Path, &Path)) -> Fixture {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let root = gitcomet_core::path_utils::canonicalize_or_original(dir.path().to_path_buf());
+    let child = root.join("child");
+    let parent = root.join("parent");
+    for repo in [&child, &parent] {
+        fs::create_dir_all(repo).expect("create repository directory");
+    }
+    init_repo_with_seed(&child, "child.txt", "child\n", "seed child");
+    init_repo_with_seed(&parent, "parent.txt", "parent\n", "seed parent");
+    prepare(&root, &child);
+    add_submodule_raw(&parent, &child, Path::new("mods/child"), None);
+    // Git stages the gitlink and .gitmodules as part of submodule add.
+    run_git(&parent, &["commit", "-q", "-m", "add child"]);
+    crate::git_cli::configure_submodule_test_commits(&parent.join("mods/child"));
+    Fixture {
+        _dir: dir,
+        root,
+        parent,
+    }
+}
+
+pub(super) fn commit_all(repo: &Path, message: &str) {
+    run_git(repo, &["add", "-A"]);
+    run_git(
+        repo,
+        &["-c", "commit.gpgsign=false", "commit", "-q", "-m", message],
+    );
+}
+
+pub(super) fn commit_in(repo: &Path, file: &str, contents: &str) -> String {
+    fs::write(repo.join(file), contents).expect("write file");
+    commit_all(repo, file);
+    git_stdout(repo, &["rev-parse", "HEAD"])
 }
 
 // Trust approvals update the global Git config. Give each writing test its
 // own config so Git commands elsewhere in the suite can keep reading theirs.
 fn in_isolated_submodule_config(test_name: &str) -> bool {
-    child_test::in_child(
-        "GITCOMET_SUBMODULE_CONFIG_TEST",
-        module_path!(),
-        test_name,
-        |_| {},
-    )
+    in_isolated_submodule_config_of(module_path!(), test_name)
+}
+
+pub(crate) fn in_isolated_submodule_config_of(module: &str, test_name: &str) -> bool {
+    child_test::in_child("GITCOMET_SUBMODULE_CONFIG_TEST", module, test_name, |_| {})
+}
+
+#[test]
+fn superprojects_follow_the_index_of_the_exact_worktree() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = gitcomet_core::path_utils::canonicalize_or_original(dir.path().to_owned());
+    let parent = root.join("parent");
+    let linked = root.join("linked");
+    let source = root.join("source");
+    fs::create_dir(&parent).unwrap();
+    fs::create_dir(&source).unwrap();
+    init_repo_with_seed(&parent, "p", "parent", "parent");
+    init_repo_with_seed(&source, "a", "source", "source");
+    run_git_with_path(&parent, &["worktree", "add", "--detach"], &linked);
+    let relative = Path::new("vendor/ui kit");
+    for checkout in [&parent, &linked] {
+        add_submodule_raw(checkout, &source, relative, Some("distinct-name"));
+        let child = checkout.join(relative);
+        assert_eq!(
+            GixBackend.repository_superprojects(&child).unwrap(),
+            std::slice::from_ref(checkout)
+        );
+        if checkout == &linked {
+            run_git(&parent, &["config", "core.bare", "true"]);
+            assert_eq!(
+                GixBackend.repository_superprojects(&child).unwrap(),
+                std::slice::from_ref(&linked)
+            );
+        }
+        run_git_with_path(
+            checkout,
+            &["update-index", "--force-remove", "--"],
+            relative,
+        );
+        assert!(
+            GixBackend
+                .repository_superprojects(&child)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn superprojects_stop_at_an_unrelated_nested_repository() {
+    use gitcomet_core::services::ConfiguredBackend;
+    let dir = tempfile::tempdir().unwrap();
+    let root = gitcomet_core::path_utils::canonicalize_or_original(dir.path().to_owned());
+    let outer = root.join("outer");
+    let parent = outer.join("other");
+    let child = parent.join("deps/child");
+    let grandchild = child.join("nested");
+    fs::create_dir_all(&grandchild).unwrap();
+    for path in [&outer, &parent, &child, &grandchild] {
+        init_repo_with_seed(path, "p", "contents", "seed");
+    }
+    run_git(&parent, &["add", "--", "deps/child"]);
+    run_git(&child, &["add", "--", "nested"]);
+    let backend = ConfiguredBackend::new(std::sync::Arc::new(GixBackend), Default::default());
+    let expected = [child, parent.clone()];
+    assert_eq!(
+        backend.repository_superprojects(&grandchild).unwrap(),
+        expected
+    );
+    assert!(
+        backend
+            .repository_superprojects(&parent)
+            .unwrap()
+            .is_empty()
+    );
+    fs::write(outer.join(".git/index"), b"broken index").unwrap();
+    assert_eq!(
+        backend.repository_superprojects(&grandchild).unwrap(),
+        expected
+    );
 }
 
 #[test]
 fn list_submodules_reports_missing_gitmodules_mapping() {
-    let _guard = setup_submodule_test();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
 
@@ -221,7 +343,6 @@ fn list_submodules_reports_missing_gitmodules_mapping() {
 /// detached; its `.gitmodules` URL is listed either way.
 #[test]
 fn list_submodules_names_the_checked_out_branch_and_url() {
-    let _guard = setup_submodule_test();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
     let sub_repo = root.join("sub");
@@ -251,7 +372,6 @@ fn list_submodules_names_the_checked_out_branch_and_url() {
 
 #[test]
 fn list_submodules_reports_not_initialized_and_head_mismatch() {
-    let _guard = setup_submodule_test();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -374,7 +494,6 @@ fn list_submodules_reports_not_initialized_and_head_mismatch() {
 
 #[test]
 fn list_submodules_recurses_into_nested_submodules() {
-    let _guard = setup_submodule_test();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -491,7 +610,6 @@ fn list_submodules_recurses_into_nested_submodules() {
 
 #[test]
 fn submodule_summary_ignores_broken_sibling_indexes_and_honors_cancellation() {
-    let _guard = setup_submodule_test();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source");
     let parent = dir.path().join("parent");
@@ -534,7 +652,6 @@ fn submodule_summary_ignores_broken_sibling_indexes_and_honors_cancellation() {
 
 #[test]
 fn list_submodules_reports_merge_conflicted_gitlinks() {
-    let _guard = setup_submodule_test();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -544,9 +661,7 @@ fn list_submodules_reports_merge_conflicted_gitlinks() {
     fs::create_dir_all(&parent_repo).expect("create parent repository directory");
 
     run_git(&sub_repo, &["init"]);
-    run_git(&sub_repo, &["config", "user.email", "you@example.com"]);
-    run_git(&sub_repo, &["config", "user.name", "You"]);
-    run_git(&sub_repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&sub_repo);
     fs::write(sub_repo.join("file.txt"), "base\n").expect("write base submodule file");
     run_git(&sub_repo, &["add", "file.txt"]);
     run_git(
@@ -692,7 +807,6 @@ fn list_submodules_reports_merge_conflicted_gitlinks() {
 
 #[test]
 fn submodule_summary_keeps_head_pointer_after_gitlink_is_removed_from_index() {
-    let _guard = setup_submodule_test();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source");
     let parent = dir.path().join("parent");
@@ -724,7 +838,6 @@ fn submodule_summary_keeps_head_pointer_after_gitlink_is_removed_from_index() {
 
 #[test]
 fn submodule_worktree_summary_treats_new_submodule_head_gitlink_as_missing() {
-    let _guard = setup_submodule_test();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -768,7 +881,6 @@ fn submodule_worktree_summary_treats_new_submodule_head_gitlink_as_missing() {
 
 #[test]
 fn submodule_commit_summary_treats_missing_submodule_history_as_unavailable() {
-    let _guard = setup_submodule_test();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -844,7 +956,6 @@ fn submodule_commit_summary_treats_missing_submodule_history_as_unavailable() {
 
 #[test]
 fn submodule_add_update_remove_round_trip() {
-    let _guard = setup_submodule_test();
     if !in_isolated_submodule_config("submodule_add_update_remove_round_trip") {
         return;
     }
@@ -949,7 +1060,6 @@ fn submodule_add_update_remove_round_trip() {
 
 #[test]
 fn add_submodule_does_not_restrict_https_or_ssh_transports() {
-    let _guard = setup_submodule_test();
     let dir = tempfile::tempdir().expect("create tempdir");
     let repo = dir.path().join("parent");
     fs::create_dir_all(&repo).expect("create parent repository directory");
@@ -983,7 +1093,6 @@ fn add_submodule_does_not_restrict_https_or_ssh_transports() {
 
 #[test]
 fn add_local_submodule_requires_explicit_trust() {
-    let _guard = setup_submodule_test();
     if !in_isolated_submodule_config("add_local_submodule_requires_explicit_trust") {
         return;
     }
@@ -1046,7 +1155,6 @@ fn add_local_submodule_requires_explicit_trust() {
 
 #[test]
 fn add_submodule_supports_branch_selection() {
-    let _guard = setup_submodule_test();
     if !in_isolated_submodule_config("add_submodule_supports_branch_selection") {
         return;
     }
@@ -1101,7 +1209,6 @@ fn add_submodule_supports_branch_selection() {
 
 #[test]
 fn add_submodule_supports_multiple_branches_from_same_source() {
-    let _guard = setup_submodule_test();
     if !in_isolated_submodule_config("add_submodule_supports_multiple_branches_from_same_source") {
         return;
     }
@@ -1209,7 +1316,6 @@ fn add_submodule_supports_multiple_branches_from_same_source() {
 
 #[test]
 fn add_submodule_failed_branch_checkout_cleans_partial_clone_and_metadata() {
-    let _guard = setup_submodule_test();
     if !in_isolated_submodule_config(
         "add_submodule_failed_branch_checkout_cleans_partial_clone_and_metadata",
     ) {
@@ -1286,7 +1392,6 @@ fn add_submodule_failed_branch_checkout_cleans_partial_clone_and_metadata() {
 
 #[test]
 fn add_submodule_failed_branch_checkout_cleans_partial_clone_with_custom_name() {
-    let _guard = setup_submodule_test();
     if !in_isolated_submodule_config(
         "add_submodule_failed_branch_checkout_cleans_partial_clone_with_custom_name",
     ) {
@@ -1352,7 +1457,6 @@ fn add_submodule_failed_branch_checkout_cleans_partial_clone_with_custom_name() 
 
 #[test]
 fn add_submodule_supports_custom_logical_name_for_local_git_dir_collision() {
-    let _guard = setup_submodule_test();
     if !in_isolated_submodule_config(
         "add_submodule_supports_custom_logical_name_for_local_git_dir_collision",
     ) {
@@ -1425,7 +1529,6 @@ fn add_submodule_supports_custom_logical_name_for_local_git_dir_collision() {
 
 #[test]
 fn add_submodule_supports_force_for_local_git_dir_collision() {
-    let _guard = setup_submodule_test();
     if !in_isolated_submodule_config("add_submodule_supports_force_for_local_git_dir_collision") {
         return;
     }
@@ -1477,7 +1580,6 @@ fn add_submodule_supports_force_for_local_git_dir_collision() {
 
 #[test]
 fn remove_submodule_cleans_custom_logical_name_metadata() {
-    let _guard = setup_submodule_test();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -1520,7 +1622,6 @@ fn remove_submodule_cleans_custom_logical_name_metadata() {
 /// it ran `git rm -f -- [z]`, which also deleted `z`.
 #[test]
 fn remove_submodule_reads_glob_characters_in_its_path_literally() {
-    let _guard = setup_submodule_test();
     if !in_isolated_submodule_config("remove_submodule_reads_glob_characters_in_its_path_literally")
     {
         return;
@@ -1587,7 +1688,6 @@ fn remove_submodule_reads_glob_characters_in_its_path_literally() {
 
 #[test]
 fn submodule_update_refuses_remote_helper_urls_from_gitmodules() {
-    let _guard = setup_submodule_test();
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
     let sub_repo = root.join("sub");
@@ -1663,7 +1763,6 @@ fn submodule_update_refuses_remote_helper_urls_from_gitmodules() {
 
 #[test]
 fn list_submodules_keeps_a_broken_submodules_own_row_and_prunes_only_its_children() {
-    let _guard = setup_submodule_test();
     let dir = tempfile::tempdir().unwrap();
     let grand = dir.path().join("grand");
     let child = dir.path().join("child");
@@ -1730,7 +1829,6 @@ fn list_submodules_keeps_a_broken_submodules_own_row_and_prunes_only_its_childre
 
 #[test]
 fn checked_out_submodules_always_report_checkout_available() {
-    let _guard = setup_submodule_test();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source");
     let parent = dir.path().join("parent");
@@ -1793,7 +1891,6 @@ done
 exec git "$@"
 "#,
         || {
-            let _guard = setup_submodule_test();
             let dir = tempfile::tempdir().expect("create tempdir");
             let sub_repo = dir.path().join("sub");
             let parent_repo = dir.path().join("parent");

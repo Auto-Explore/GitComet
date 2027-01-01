@@ -2,7 +2,7 @@
 
 use super::{CommitSignatureMap, Loadable, RepoState, Shared};
 use gitcomet_core::domain::*;
-use gitcomet_core::services::{HistoryRefFilter, HistoryWalk};
+use gitcomet_core::services::{CancellationToken, HistoryRefFilter, HistoryWalk};
 use rustc_hash::FxHashSet;
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
@@ -12,6 +12,13 @@ use std::sync::Arc;
 pub struct FileHistoryRequestId(pub(crate) u64);
 
 impl HistoryState {
+    pub fn head_first_page(&self, scope: LogScope) -> Option<&LogPage> {
+        if self.history_author_filter.is_some() || !self.history_focus.head_is_first(scope) {
+            return None;
+        }
+        self.log.ready().map(AsRef::as_ref)
+    }
+
     /// The change list on screen for a commit or comparison target, while it
     /// is that target's: the commit's details, or the comparison's files.
     pub fn listed_files(&self, target: &DiffTarget) -> Option<&[CommitFileChange]> {
@@ -56,17 +63,70 @@ impl HistoryState {
             .find(|file| &file.path == path)
     }
 
+    pub(crate) fn cancel_pending_reads(&self) {
+        self.commit_signatures_cancellation.cancel();
+        self.authors.cancellation.cancel();
+        self.file_history_cancellation.cancel();
+    }
+
+    /// A ready first page with a cursor is still loading. Its cancelled
+    /// continuation cannot complete after the repository load epoch changes.
+    pub(crate) fn clear_incomplete_file_history(&mut self) {
+        if self.file_history.is_loading()
+            || self
+                .file_history
+                .ready()
+                .is_some_and(|page| page.next_cursor.is_some())
+        {
+            self.file_history = Loadable::NotLoaded;
+        }
+    }
+
     pub(crate) fn clear_file_history(&mut self) {
+        self.file_history_cancellation.cancel();
         self.file_history_path = None;
         self.file_history = Loadable::NotLoaded;
     }
 
-    pub(crate) fn begin_file_history(&mut self, path: PathBuf) -> FileHistoryRequestId {
+    pub(crate) fn begin_file_history(
+        &mut self,
+        path: PathBuf,
+        opening: CancellationToken,
+    ) -> FileHistoryRequestId {
+        // Reactivating a parked tab starts a new read for the same opening.
+        if !self.file_history_cancellation.same_request(&opening) {
+            self.file_history_cancellation.cancel();
+            self.file_history_cancellation = opening;
+        }
         self.file_history_request =
             FileHistoryRequestId(self.file_history_request.0.wrapping_add(1));
         self.file_history_path = Some(path);
         self.file_history = Loadable::Loading;
         self.file_history_request
+    }
+
+    /// Two successive openings of the same path can have different pages
+    /// in flight. A subscriber must not display an older opening's snapshot.
+    pub fn matches_file_history_opening(
+        &self,
+        path: &std::path::Path,
+        opening: &CancellationToken,
+    ) -> bool {
+        !opening.is_cancelled()
+            && self.file_history_cancellation.same_request(opening)
+            && self.file_history_path.as_deref() == Some(path)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn set_file_history_for_test(
+        &mut self,
+        path: PathBuf,
+        opening: CancellationToken,
+        page: LogPage,
+    ) {
+        self.begin_file_history(path, opening);
+        self.file_history = Loadable::Ready(Shared::new(page));
     }
 
     pub(crate) fn accepts_file_history(
@@ -75,7 +135,8 @@ impl HistoryState {
         path: &std::path::Path,
         cursor: Option<&LogCursor>,
     ) -> bool {
-        self.file_history_request == request
+        !self.file_history_cancellation.is_cancelled()
+            && self.file_history_request == request
             && self.file_history_path.as_deref() == Some(path)
             && match (cursor, &self.file_history) {
                 (None, Loadable::Loading) => true,
@@ -83,6 +144,25 @@ impl HistoryState {
                 _ => false,
             }
     }
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct PendingDiffFollow {
+    pub commit_id: CommitId,
+    pub diff_target_rev: u64,
+    pub stage: DiffFollowStage,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum DiffFollowStage {
+    AwaitingDetails,
+    AwaitingFirstRow,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DiffFollowRow {
+    pub path: PathBuf,
+    pub old_path: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug)]
@@ -111,8 +191,10 @@ pub struct HistoryState {
     pub file_history_path: Option<PathBuf>,
     pub file_history: Loadable<Shared<LogPage>>,
     file_history_request: FileHistoryRequestId,
+    pub(crate) file_history_cancellation: CancellationToken,
     pub selected_commit: Option<CommitId>,
     pub selected_commit_rev: u64,
+    pub(crate) selected_commit_id_rev: u64,
     /// Last processed UI selection request, even when it did not change focus.
     /// Automatic store reconciliation leaves this acknowledgment unchanged.
     pub selection_ack: Option<u64>,
@@ -124,6 +206,7 @@ pub struct HistoryState {
     pub reveal_target: Option<CommitId>,
     pub commit_details: Loadable<Shared<CommitDetails>>,
     pub commit_details_rev: u64,
+    pub pending_diff_follow: Option<PendingDiffFollow>,
     /// Signature verdicts by commit, shared by the details pane and the
     /// history rows. Only badge-worthy commits appear: absent means no badge.
     /// Behind `Arc` because `AppState` is deep-copied on every dispatch.
@@ -287,12 +370,15 @@ impl Default for HistoryState {
             file_history_path: None,
             file_history: Loadable::NotLoaded,
             file_history_request: FileHistoryRequestId::default(),
+            file_history_cancellation: CancellationToken::new(),
             selected_commit: None,
             selected_commit_rev: 0,
+            selected_commit_id_rev: 0,
             selection_ack: None,
             reveal_target: None,
             commit_details: Loadable::NotLoaded,
             commit_details_rev: 0,
+            pending_diff_follow: None,
             commit_signatures: Shared::default(),
             commit_signatures_rev: 0,
             commit_signatures_epoch: 0,
@@ -829,6 +915,15 @@ impl RepoState {
         if self.history_state.reveal_target != v {
             self.history_state.reveal_target = None;
         }
+        // A diff follow waits for one selection's details and ends with it.
+        if self
+            .history_state
+            .pending_diff_follow
+            .as_ref()
+            .is_some_and(|pending| Some(&pending.commit_id) != v.as_ref())
+        {
+            self.history_state.pending_diff_follow = None;
+        }
         if v.is_none() {
             // Clearing the selection always dissolves any multi-selection too;
             // every clear site (scope change, repo switch, diff selection)
@@ -838,7 +933,11 @@ impl RepoState {
             self.history_state.selected_ids = Arc::new(FxHashSet::default());
             self.clear_range_comparison();
         }
-        self.history_state.selected_commit = v;
+        if self.history_state.selected_commit != v {
+            self.history_state.selected_commit_id_rev =
+                self.history_state.selected_commit_id_rev.wrapping_add(1);
+            self.history_state.selected_commit = v;
+        }
         self.history_state.selected_commit_rev =
             self.history_state.selected_commit_rev.wrapping_add(1);
     }

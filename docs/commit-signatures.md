@@ -5,11 +5,11 @@ GitComet shows a badge next to signed commits in the history list and in the com
 - **gpg** for OpenPGP signatures and **gpgsm** for X.509 signatures
 - **ssh-keygen** for SSH signatures
 
-A badge appears only when the matching program is installed and knows the signer's public key. **Settings → Executables** shows which programs GitComet found. When a program is **Not found**, commits signed in that format get no badge and GitComet does not try to verify them.
+A badge appears only when the matching program is installed and knows the signer's public key. **Global Settings → Executables** shows which programs GitComet found. When a program is **Not found**, commits signed in that format get no badge and GitComet does not try to verify them.
 
 To use another verifier for badges, configure its program in your user or system Git settings. A repository's own settings cannot select the program that GitComet runs for this check.
 
-Verification can slow down the Git log, so it is disabled by default, including when upgrading from a version that enabled it automatically. Enable **Settings → Git log → Verify commit signatures** to opt in. Only visible commits and the selected commit are verified; offscreen history is not verified in the background. Disabling the setting stops verification and signing-tool discovery.
+Verification can slow down the Git log, so it is disabled by default, including when upgrading from a version that enabled it automatically. Enable **Global Settings → Git log → Verify commit signatures** to opt in. Only visible commits and the selected commit are verified; offscreen history is not verified in the background. Disabling the setting stops verification and signing-tool discovery.
 
 ## Badges
 
@@ -29,7 +29,7 @@ To see what Git reports for a commit, run this inside the repository:
 git log -1 --format='%G? %GK %GS' <commit>
 ```
 
-GitComet remembers up to 4,096 verification attempts per repository, including unsigned commits. Unchanged history refreshes reuse those results. Replacing the history, changing Git or signing configuration, disabling verification, or closing the repository clears them. After importing or trusting a key, choose **Settings → Executables → Recheck** (with verification enabled), reload the repository, or reopen it to refresh its badges. Keyring files are not watched directly.
+GitComet remembers up to 4,096 verification attempts per repository, including unsigned commits. Unchanged history refreshes reuse those results. Replacing the history, changing Git or signing configuration, disabling verification, or closing the repository clears them. After importing or trusting a key, choose **Global Settings → Executables → Recheck** (with verification enabled), reload the repository, or reopen it to refresh its badges. Keyring files are not watched directly.
 
 ## GPG signatures
 
@@ -50,7 +50,7 @@ On macOS, GitComet opened from Finder or the Dock does not inherit your shell's 
 git config --global gpg.program "$(command -v gpg)"
 ```
 
-Then check that **Settings → Executables** shows **GPG** as **Found**.
+Then check that **Global Settings → Executables** shows **GPG** as **Found**.
 
 ### Import public keys
 
@@ -126,8 +126,8 @@ A commit signed by a key that is not in the file shows **Untrusted key**.
 
 | Symptom | Fix |
 | --- | --- |
-| **Settings → Executables** shows **GPG** or **ssh-keygen** as **Not checked** | Enable **Settings → Git log → Verify commit signatures**. |
-| **Settings → Executables** shows **GPG** or **ssh-keygen** as **Not found** | Install the program, or set `gpg.program` or `gpg.ssh.program` to its full path. |
-| No badges on commits you know are signed | Enable **Settings → Git log → Verify commit signatures**. If verification is already enabled, import the signer's public key, then reopen the repository. |
+| **Global Settings → Executables** shows **GPG** or **ssh-keygen** as **Not checked** | Enable **Global Settings → Git log → Verify commit signatures**. |
+| **Global Settings → Executables** shows **GPG** or **ssh-keygen** as **Not found** | Install the program, or set `gpg.program` or `gpg.ssh.program` to its full path. |
+| No badges on commits you know are signed | Enable **Global Settings → Git log → Verify commit signatures**. If verification is already enabled, import the signer's public key, then reopen the repository. |
 | Yellow **Untrusted key** badges | [Trust the key](#trust-a-gpg-key). |
 | Badges did not change after importing or trusting a key | Reopen the repository. |

@@ -326,34 +326,15 @@ pub fn auto_resolve_segments_with_options(
     segments: &mut [ConflictSegment],
     whitespace_normalize: bool,
 ) -> usize {
-    use gitcomet_core::conflict_session::{AutosolvePickSide, safe_auto_resolve_pick};
-
-    let mut count = 0;
-    for seg in segments.iter_mut() {
-        let ConflictSegment::Block(block) = seg else {
-            continue;
-        };
-        if block.resolved {
-            continue;
-        }
-
-        let Some((_, pick)) = safe_auto_resolve_pick(
+    auto_resolve_with(segments, |block| {
+        gitcomet_core::conflict_session::safe_auto_resolve_pick(
             block.base.as_deref(),
             &block.ours,
             &block.theirs,
             whitespace_normalize,
-        ) else {
-            continue;
-        };
-
-        block.choice = match pick {
-            AutosolvePickSide::Ours => ConflictChoice::Ours,
-            AutosolvePickSide::Theirs => ConflictChoice::Theirs,
-        };
-        block.resolved = true;
-        count += 1;
-    }
-    count
+        )
+        .map(|(_, pick)| pick)
+    })
 }
 
 /// Apply Pass 3 regex-assisted auto-resolve rules (opt-in) to unresolved blocks.
@@ -365,7 +346,23 @@ pub fn auto_resolve_segments_regex(
     segments: &mut [ConflictSegment],
     options: &gitcomet_core::conflict_session::RegexAutosolveOptions,
 ) -> usize {
-    use gitcomet_core::conflict_session::{AutosolvePickSide, regex_assisted_auto_resolve_pick};
+    auto_resolve_with(segments, |block| {
+        gitcomet_core::conflict_session::regex_assisted_auto_resolve_pick(
+            block.base.as_deref(),
+            &block.ours,
+            &block.theirs,
+            options,
+        )
+        .map(|(_, pick)| pick)
+    })
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn auto_resolve_with(
+    segments: &mut [ConflictSegment],
+    mut decide: impl FnMut(&ConflictBlock) -> Option<gitcomet_core::conflict_session::AutosolvePickSide>,
+) -> usize {
+    use gitcomet_core::conflict_session::AutosolvePickSide;
 
     let mut count = 0;
     for seg in segments.iter_mut() {
@@ -376,12 +373,7 @@ pub fn auto_resolve_segments_regex(
             continue;
         }
 
-        let Some((_, pick)) = regex_assisted_auto_resolve_pick(
-            block.base.as_deref(),
-            &block.ours,
-            &block.theirs,
-            options,
-        ) else {
+        let Some(pick) = decide(block) else {
             continue;
         };
 
@@ -544,4 +536,39 @@ pub fn auto_resolve_segments_pass2_with_region_indices(
     *segments = new_segments;
     *block_region_indices = new_block_region_indices;
     split_count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{auto_resolve_segments, auto_resolve_segments_regex, auto_resolve_with};
+    use crate::{generate_resolved_text, parse_conflict_markers};
+
+    #[test]
+    fn autosolve_passes_visit_only_unresolved_blocks_and_preserve_earlier_picks() {
+        use gitcomet_core::conflict_session::RegexAutosolveOptions;
+        let mut segments = parse_conflict_markers(concat!(
+            "intro\n",
+            "<<<<<<< HEAD\noriginal\n||||||| base\noriginal\n=======\nchanged\n>>>>>>> other\n",
+            "middle\n",
+            "<<<<<<< HEAD\na = 42\n||||||| base\nold\n=======\na=42\n>>>>>>> other\n",
+            "end\n",
+        ));
+        assert_eq!(auto_resolve_segments(&mut segments), 1);
+        let mut visits = 0;
+        assert_eq!(
+            auto_resolve_with(&mut segments, |_| {
+                visits += 1;
+                None
+            }),
+            0
+        );
+        assert_eq!(visits, 1);
+        let options = RegexAutosolveOptions::whitespace_insensitive();
+        assert_eq!(auto_resolve_segments_regex(&mut segments, &options), 1);
+        assert_eq!(auto_resolve_segments_regex(&mut segments, &options), 0);
+        assert_eq!(
+            generate_resolved_text(&segments),
+            "intro\nchanged\nmiddle\na = 42\nend\n"
+        );
+    }
 }

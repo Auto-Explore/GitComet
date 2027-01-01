@@ -73,6 +73,11 @@ pub(super) fn try_send_state_changed_or_log(
             // that preceded the close visible here.
             fence(Ordering::Acquire);
             if store.is_alive() {
+                #[cfg(test)]
+                store
+                    .test_tasks
+                    .event_failures
+                    .fetch_add(1, Ordering::Relaxed);
                 record_send_failure_with_detail(
                     SendFailureKind::StoreEvent,
                     context,

@@ -249,10 +249,10 @@ fn copied_preview_selection(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> Option<String> {
-    cx.update(|_window, app| {
+    cx.update(|window, app| {
         let diff_renderer = view.read(app).diff_renderer.clone();
         diff_renderer.update(app, |pane, cx| {
-            pane.copy_selected_diff_text_to_clipboard(cx)
+            pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx)
         });
     });
     cx.read_from_clipboard().and_then(|item| item.text())
@@ -466,9 +466,7 @@ mod task_editing;
 #[gpui::test]
 fn file_history_controls_live_in_the_bottom_bar(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let fixture = RenderedPreviewFixture::open(
         cx,
         &view,

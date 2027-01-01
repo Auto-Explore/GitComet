@@ -104,27 +104,34 @@ impl PopoverHost {
         self.close_popover(cx);
     }
 
-    pub(in crate::view::panels::popover) fn can_submit_create_tag(
+    pub(in crate::view::panels::popover) fn create_tag_disabled_reason(
         &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        matches!(self.popover, Some(PopoverKind::CreateTagPrompt { .. }))
-            && self
-                .create_tag_input
-                .read_with(cx, |input, _| is_submittable_branch_name(input.text()))
+        cx: &gpui::App,
+    ) -> Option<&'static str> {
+        let name = self.create_tag_input.read(cx).text();
+        if !matches!(self.popover, Some(PopoverKind::CreateTagPrompt { .. }))
+            || name.trim().is_empty()
+        {
+            return Some("Enter a tag name.");
+        }
+        (!is_submittable_branch_name(name)).then_some("Complete the tag name after the slash.")
     }
 
-    pub(in crate::view::panels::popover) fn can_submit_clone_repo(
+    pub(in crate::view::panels::popover) fn clone_repo_disabled_reason(
         &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        matches!(self.popover, Some(PopoverKind::CloneRepo))
-            && self
-                .clone_repo_url_input
-                .read_with(cx, |input, _| !input.text().trim().is_empty())
-            && self
-                .clone_repo_parent_dir_input
-                .read_with(cx, |input, _| !input.text().trim().is_empty())
+        cx: &gpui::App,
+    ) -> Option<&'static str> {
+        if !matches!(self.popover, Some(PopoverKind::CloneRepo))
+            || self.clone_repo_url_input.read(cx).text().trim().is_empty()
+        {
+            return Some("Enter a repository URL or path.");
+        }
+        self.clone_repo_parent_dir_input
+            .read(cx)
+            .text()
+            .trim()
+            .is_empty()
+            .then_some("Choose a destination parent folder.")
     }
 
     pub(in crate::view::panels::popover) fn can_submit_submodule_change_pointer(
@@ -218,7 +225,7 @@ impl PopoverHost {
             .read_with(cx, |input, _| input.text().to_string());
         let unused =
             annex_prompt::droppable_unused(self.state.repos.iter().find(|r| r.id == repo_id));
-        let Ok(command) = annex_prompt::prompt_command(&prompt, &text, unused) else {
+        let Ok(command) = annex_prompt::prompt_command(&prompt, &text, unused.ok()) else {
             return;
         };
         self.store
@@ -254,22 +261,12 @@ impl PopoverHost {
         self.dismiss_inline_popover(window, cx);
     }
 
-    pub(in crate::view::panels::popover) fn can_submit_stash(
-        &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        self.active_repo_id().is_some()
-            && self
-                .stash_message_input
-                .read_with(cx, |input, _| !input.text().trim().is_empty())
-    }
-
     pub(in crate::view::panels::popover) fn submit_commit_prompt(
         &mut self,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self.can_submit_commit_prompt(cx) {
+        if self.commit_prompt_disabled_reason(cx).is_some() {
             return;
         }
         let Some(PopoverKind::CommitPrompt { repo_id }) = self.popover.clone() else {
@@ -281,18 +278,63 @@ impl PopoverHost {
         if message.is_empty() {
             return;
         }
-        let pending = PendingCommit::new(&self.state, repo_id, false, message.clone().into());
-        self.store.dispatch(Msg::Commit {
-            repo_id,
-            request: gitcomet_state::model::CommitRequest {
-                message,
-                amend: false,
-                push_after_commit: false,
-                hooks: gitcomet_core::services::GitHooks::Run,
-            },
-        });
-        self.pending_commit_prompts.insert(repo_id, pending);
+        // As the commit form does: first ask about the submodule changes the
+        // commit would leave behind.
+        let submodules = self
+            .state
+            .repos
+            .iter()
+            .find(|repo| repo.id == repo_id)
+            .map(crate::view::panels::layout::submodules_left_behind)
+            .unwrap_or_default();
+        if !submodules.is_empty() {
+            self.save_commit_prompt_draft(cx);
+            let prompt = crate::view::SubmoduleLeaveBehindPrompt::new(
+                repo_id,
+                submodules,
+                &message,
+                false,
+                Some(message.clone()),
+            );
+            self.open_popover_centered(
+                PopoverKind::SubmoduleLeaveBehindConfirm(prompt),
+                window,
+                cx,
+            );
+            return;
+        }
+        self.commit_from_palette(repo_id, message, None, cx);
         self.dismiss_inline_popover(window, cx);
+    }
+
+    /// Commits the palette's `message` in `repo_id` as the commit form would:
+    /// stashing `shelve` first, and recorded in the parent when the tab's
+    /// form records there. The answer to a question asked for one tab
+    /// commits nothing once another tab is active.
+    pub(in crate::view::panels::popover) fn commit_from_palette(
+        &mut self,
+        repo_id: RepoId,
+        message: String,
+        shelve: Option<gitcomet_state::model::SubmoduleShelve>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.active_repo().map(|repo| repo.id) != Some(repo_id) {
+            return;
+        }
+        let parent_message = self
+            .details_pane
+            .read(cx)
+            .parent_message_for(repo_id, false, cx);
+        let mut pending = PendingCommit::new(&self.state, repo_id, false, message.clone().into());
+        pending.parent_message = parent_message.clone().map(SharedString::from);
+        self.store
+            .dispatch(crate::view::panels::layout::CommitOptions::default().msg(
+                repo_id,
+                message,
+                shelve,
+                parent_message,
+            ));
+        self.pending_commit_prompts.insert(repo_id, pending);
     }
 
     pub(in crate::view::panels::popover) fn advance_pending_commit_prompts(
@@ -311,6 +353,16 @@ impl PopoverHost {
             }
             let result = pending.advance(&state);
             if result == Some(true) {
+                // A parent message the commit used is spent, as after the
+                // commit form's own commit.
+                if let Some(sent) = &pending.parent_message {
+                    let active = state.active_repo == Some(*repo_id);
+                    self.details_pane.update(cx, |pane, cx| {
+                        if pane.parent_message.clear_sent(*repo_id, active, sent, cx) {
+                            cx.notify();
+                        }
+                    });
+                }
                 if self
                     .commit_prompt_message_drafts
                     .get(repo_id)
@@ -358,43 +410,19 @@ impl PopoverHost {
         }
     }
 
-    pub(in crate::view::panels::popover) fn can_submit_commit_prompt(
+    pub(in crate::view::panels::popover) fn commit_prompt_disabled_reason(
         &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        self.active_repo().is_some_and(|repo| {
-            repo.commit_in_flight == 0
-                && !self.pending_commit_prompts.contains_key(&repo.id)
-                && (repo
-                    .staged_status_entries()
-                    .is_some_and(|entries| !entries.is_empty())
-                    || merge_in_progress(repo))
-        }) && self
-            .commit_prompt_message_input
-            .read_with(cx, |input, _| !input.text().trim().is_empty())
-    }
-
-    pub(in crate::view::panels::popover) fn submit_stash(
-        &mut self,
-        window: &mut Window,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let Some(repo_id) = self.active_repo_id() else {
-            return;
+        cx: &gpui::App,
+    ) -> Option<&'static str> {
+        let Some(repo) = self.active_repo() else {
+            return Some(OPEN_REPO_REASON);
         };
-        let message = self
-            .stash_message_input
-            .read_with(cx, |input, _| input.text().trim().to_string());
-        if message.is_empty() {
-            return;
-        }
-
-        self.store.dispatch(Msg::Stash {
-            repo_id,
-            message,
-            include_untracked: true,
-        });
-        self.dismiss_inline_popover(window, cx);
+        commit_disabled_reason(
+            repo,
+            self.pending_commit_prompts.contains_key(&repo.id),
+            false,
+            self.commit_prompt_message_input.read(cx).text(),
+        )
     }
 
     /// The `git worktree add` the open dialog's fields describe, or why Add is off.
@@ -410,35 +438,19 @@ impl PopoverHost {
         worktree_add_prompt::WorktreeAddBlocked,
     > {
         let Some(repo) = self.state.repos.iter().find(|repo| repo.id == repo_id) else {
-            return Err(worktree_add_prompt::WorktreeAddBlocked::Incomplete);
+            return Err(worktree_add_prompt::WorktreeAddBlocked::RepositoryClosed);
         };
         let folder = self.worktree_path_input.read(cx).text().to_string();
         let new_branch = self.worktree_new_branch_input.read(cx).text().to_string();
         worktree_add_prompt::worktree_add_request(
             repo,
+            &self.state.repos,
             &worktree_add_prompt::WorktreeAddFields {
                 folder: &folder,
                 source: &self.worktree_ref_source_target,
                 create_branch: self.worktree_add_create_branch,
                 new_branch: &new_branch,
             },
-        )
-    }
-
-    pub(in crate::view::panels::popover) fn can_submit_worktree_add(
-        &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        let Some(PopoverKind::Repo {
-            repo_id,
-            kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
-        }) = self.popover
-        else {
-            return false;
-        };
-        matches!(
-            self.worktree_add_request(repo_id, cx),
-            Ok(_) | Err(worktree_add_prompt::WorktreeAddBlocked::CheckedOut(_))
         )
     }
 
@@ -449,11 +461,7 @@ impl PopoverHost {
         if self.suppress_worktree_submit_after_ref_enter {
             return;
         }
-        let Some(PopoverKind::Repo {
-            repo_id,
-            kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
-        }) = self.popover
-        else {
+        let Some(repo_id) = self.worktree_add_repo_id() else {
             return;
         };
         match self.worktree_add_request(repo_id, cx) {
@@ -483,15 +491,19 @@ impl PopoverHost {
         self.close_popover(cx);
     }
 
-    pub(in crate::view::panels::popover) fn can_submit_submodule_add(
+    pub(in crate::view::panels::popover) fn submodule_add_disabled_reason(
         &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        self.submodule_url_input
-            .read_with(cx, |i, _| !i.text().trim().is_empty())
-            && self
-                .submodule_path_input
-                .read_with(cx, |i, _| !i.text().trim().is_empty())
+        cx: &gpui::App,
+    ) -> Option<&'static str> {
+        if self.submodule_url_input.read(cx).text().trim().is_empty() {
+            return Some("Enter the submodule URL.");
+        }
+        self.submodule_path_input
+            .read(cx)
+            .text()
+            .trim()
+            .is_empty()
+            .then_some("Enter a path for the submodule.")
     }
 
     pub(in crate::view::panels::popover) fn submit_submodule_add(
@@ -505,7 +517,7 @@ impl PopoverHost {
         else {
             return;
         };
-        if !self.can_submit_submodule_add(cx) {
+        if self.submodule_add_disabled_reason(cx).is_some() {
             return;
         }
         let url = self

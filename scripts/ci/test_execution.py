@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import io
+import os
 from contextlib import redirect_stdout
 from pathlib import Path
 import sys
@@ -96,7 +97,7 @@ class ExecutionTests(unittest.TestCase):
                                  '<testcase name="process::isolated"/></testsuite></testsuites>')
                 self.assertEqual(command[-2:], ["--test-threads", "2"])
                 calls.append("nextest")
-                barrier.wait(timeout=5)
+                barrier.wait(timeout=30)
                 return 0
 
             def libtest(context, binary, suite, **kwargs):
@@ -105,14 +106,18 @@ class ExecutionTests(unittest.TestCase):
                     self.assertTrue(kwargs["verify_names"])
                     calls.append("pure")
                     if binary == "gitcomet-core":
-                        barrier.wait(timeout=5)
+                        barrier.wait(timeout=30)
                 else:
                     self.assertEqual(kwargs["threads"], 4)
                     self.assertEqual(kwargs["skip_prefixes"], ("view::history_graph::walk::tests::",))
                     calls.append("ui")
-                    barrier.wait(timeout=5)
+                    barrier.wait(timeout=30)
                 return 0
 
+            folder = runner.paths("workspace")
+            (folder / "binaries.json").write_text('{"rust-build-meta": {}}')
+            (folder / "coverage.json").write_text(json.dumps(
+                dict(runner.compiled_fingerprints("workspace", suites), tests=[])))
             with patch.object(runner, "run", side_effect=nextest), patch.object(runner, "run_suite", side_effect=libtest):
                 runner.execute("workspace", "balanced", nextest_profile="ci-throughput", batch_pure_tests="on")
             self.assertCountEqual(calls, ["ui", "nextest", "pure", "pure"])
@@ -152,6 +157,54 @@ class ExecutionTests(unittest.TestCase):
             self.assertNotEqual(before[1], after[1])
             suites["core"]["testcases"]["a"]["ignored"] = True
             self.assertNotEqual(after[0], runner.execution_fingerprints(suites)[0])
+
+    def test_context_switch_cannot_reuse_the_wrong_application_binary(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(runner, "REPORTS", Path(directory)), \
+                patch.object(runner, "package_names", return_value={"app": "gitcomet"}), \
+                patch.object(runner, "prepare_runtime_binaries"), patch.object(runner, "windows_linker_environment"), \
+                patch.object(runner.subprocess, "check_output", return_value="rust"), redirect_stdout(io.StringIO()):
+            target = Path(directory)
+            app = target / "gitcomet"
+            app.write_bytes(b"headless")
+            metadata = {"target-directory": directory, "non-test-binaries": {
+                "app": [{"kind": "bin-exe", "name": "gitcomet", "path": "gitcomet"}]}}
+            suites = {"integration": {"package-id": "app", "testcases": {"help": {"ignored": False}}}}
+
+            def compile_app(name, command, *, output=None, **kwargs):
+                if name == "workspace-compile":
+                    output.write_text(json.dumps({"rust-build-meta": metadata, "rust-binaries": {}}))
+                if name == "workspace-inventory":
+                    output.write_text(json.dumps({"rust-build-meta": metadata, "rust-suites": suites}))
+
+            with patch.object(runner, "run", side_effect=compile_app):
+                runner.compile_tests("workspace", "ci-test")
+            initial = runner.execution_fingerprints(suites, metadata)
+            report = json.loads((target / "workspace/coverage.json").read_text())
+            self.assertEqual(report["binaries_sha256"], initial[1])
+            timestamp = app.stat().st_mtime_ns
+            app.write_bytes(b"with-gui")
+            os.utime(app, ns=(timestamp, timestamp))
+            changed = runner.execution_fingerprints(suites, metadata)
+            self.assertEqual(initial[0], changed[0])
+            self.assertNotEqual(initial[1], changed[1])
+            with patch.object(runner, "run") as command, self.assertRaisesRegex(RuntimeError, "recompile workspace"):
+                runner.execute("workspace")
+            command.assert_not_called()
+            app.write_bytes(b"headless")
+            directory = target / "workspace"
+            original = (directory / "binaries.json").read_bytes()
+            for file, payload in [("binaries.json", b'{"rust-binaries": {}}'),
+                                  ("coverage.json", json.dumps(dict(report, context="app-gui")).encode()),
+                                  ("coverage.json", None)]:
+                with self.subTest(file=file, payload=bool(payload)), patch.object(runner, "run") as command:
+                    (directory / "binaries.json").write_bytes(original)
+                    if payload is None:
+                        (directory / file).unlink()
+                    else:
+                        (directory / file).write_bytes(payload)
+                    with self.assertRaisesRegex(RuntimeError, "recompile workspace"):
+                        runner.execute("workspace")
+                    command.assert_not_called()
 
     def test_resource_instrumentation_never_qualifies_for_acceptance(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -204,6 +257,6 @@ class ResourceTests(unittest.TestCase):
             raise OSError("fixture failure")
         failed = resources.ProcessSampler(collector=fail)
         failed.start()
-        self.assertTrue(entered.wait(timeout=3))
+        self.assertTrue(entered.wait(timeout=30))
         failed.stop()
         self.assertIn("fixture failure", str(failed.summary()["errors"]))

@@ -28,12 +28,25 @@ impl Effect {
     }
 }
 
+/// The first page is bounded. Its continuation follows renames through
+/// the entire remaining history for search.
+#[derive(Clone, Debug)]
+pub struct FileHistoryPageRequest {
+    pub request: crate::model::FileHistoryRequestId,
+    pub cancellation: gitcomet_core::services::CancellationToken,
+    pub repo_id: RepoId,
+    pub path: PathBuf,
+    pub limit: usize,
+    pub cursor: Option<LogCursor>,
+}
+
 #[derive(Clone, Debug, strum::IntoStaticStr)]
 pub enum Effect {
     Persistence(super::PersistenceEffect),
     Control(super::ControlEffect),
     Status(super::StatusEffect),
     References(super::ReferenceEffect),
+    GitFlow(super::GitFlowEffect),
     RepoCommand(super::RepoCommandEffect),
     ValidateAuthPrompt {
         generation: u64,
@@ -42,6 +55,8 @@ pub enum Effect {
         cancellation: gitcomet_core::services::CancellationToken,
     },
     Filesystem(gitcomet_core::filesystem::Request),
+    /// Reads one batch of the tab sweep by path, without a handle.
+    ReadRepoTabs(Vec<super::RepoTabRead>),
     IndexedHistory(crate::indexed_history::IndexedHistoryEffect),
     DiffSession(crate::diff_session::DiffSessionEffect),
     HistoryAuthors(crate::history_authors::HistoryAuthorsEffect),
@@ -79,16 +94,7 @@ pub enum Effect {
         limit: usize,
         request_rev: u64,
     },
-    /// One page of a file's history. `cursor: None` is the bounded first
-    /// page; a cursor page resumes after it and is served from the backend's
-    /// cached full follow walk, so one such request can ask for everything.
-    LoadFileHistory {
-        request: crate::model::FileHistoryRequestId,
-        repo_id: RepoId,
-        path: PathBuf,
-        limit: usize,
-        cursor: Option<LogCursor>,
-    },
+    LoadFileHistory(FileHistoryPageRequest),
     LoadBlame {
         repo_id: RepoId,
         path: PathBuf,
@@ -303,10 +309,8 @@ pub enum Effect {
     DeleteBranch {
         repo_id: RepoId,
         name: String,
-    },
-    ForceDeleteBranch {
-        repo_id: RepoId,
-        name: String,
+        /// `git branch -D`: delete even when not fully merged.
+        force: bool,
     },
     DeleteBranches {
         repo_id: RepoId,
@@ -339,12 +343,30 @@ pub enum Effect {
     DiscardWorktreeChangesPaths {
         repo_id: RepoId,
         paths: Vec<PathBuf>,
+        submodules: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        target: gitcomet_core::submodule_checkout::DiscardTarget,
+    },
+    UpdateSubmoduleToRecorded {
+        repo_id: RepoId,
+        path: PathBuf,
+        policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
     },
     Commit {
         repo_id: RepoId,
         request: crate::model::CommitRequest,
         identity: Option<gitcomet_core::commit_identity::CommitIdentity>,
         auth: Option<StagedGitAuth>,
+        /// Stashed before the commit. A sign-in retry has none: the stash ran.
+        shelve: Option<crate::model::SubmoduleShelve>,
+    },
+    /// Commits the submodule at `path` in `repo_id` alone, or records it again
+    /// in the commit that recorded it.
+    RecordSubmoduleCommit {
+        repo_id: RepoId,
+        path: PathBuf,
+        record: crate::model::SubmoduleRecord,
+        hooks: gitcomet_core::services::GitHooks,
+        identity: Option<gitcomet_core::commit_identity::CommitIdentity>,
     },
 
     PreviewTagPush {
@@ -369,25 +391,24 @@ pub enum Effect {
 
     Stash {
         repo_id: RepoId,
-        message: String,
-        include_untracked: bool,
+        submission: super::StashSubmission,
     },
     ApplyStash {
         repo_id: RepoId,
-        index: usize,
+        stash: crate::model::StashTarget,
     },
     PopStash {
         repo_id: RepoId,
-        index: usize,
+        stash: crate::model::StashTarget,
     },
     DropStash {
         repo_id: RepoId,
-        index: usize,
+        stash: crate::model::StashTarget,
     },
     StashBranch {
         repo_id: RepoId,
         name: String,
-        index: usize,
+        stash: crate::model::StashTarget,
     },
 }
 
@@ -397,9 +418,11 @@ impl Effect {
             Self::Filesystem(_)
             | Self::Persistence(_)
             | Self::Control(_)
+            | Self::ReadRepoTabs(_)
             | Self::ValidateAuthPrompt { .. } => false,
             Self::Status(_)
             | Self::References(_)
+            | Self::GitFlow(_)
             | Self::RepoCommand(_)
             | Self::IndexedHistory(_)
             | Self::DiffSession(_)
@@ -410,7 +433,7 @@ impl Effect {
             | Self::LoadStashes { .. }
             | Self::LoadReflog { .. }
             | Self::LoadRecentCommitMessages { .. }
-            | Self::LoadFileHistory { .. }
+            | Self::LoadFileHistory(..)
             | Self::LoadBlame { .. }
             | Self::LoadWorktrees { .. }
             | Self::LoadWorktreeDirty { .. }
@@ -451,7 +474,6 @@ impl Effect {
             | Self::CreateBranchAndCheckout { .. }
             | Self::RenameBranch { .. }
             | Self::DeleteBranch { .. }
-            | Self::ForceDeleteBranch { .. }
             | Self::DeleteBranches { .. }
             | Self::CloneRepo { .. }
             | Self::Stage { .. }
@@ -459,7 +481,9 @@ impl Effect {
             | Self::UnstagePaths { .. }
             | Self::DiscardWorktreeChangesPath { .. }
             | Self::DiscardWorktreeChangesPaths { .. }
+            | Self::UpdateSubmoduleToRecorded { .. }
             | Self::Commit { .. }
+            | Self::RecordSubmoduleCommit { .. }
             | Self::PreviewTagPush { .. }
             | Self::LoadInteractiveRebaseSetup { .. }
             | Self::LoadInteractiveCherryPickMessages { .. }

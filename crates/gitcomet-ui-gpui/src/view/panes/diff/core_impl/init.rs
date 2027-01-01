@@ -12,13 +12,26 @@ impl DiffRenderer {
         services
             .documents
             .register_repository(cx.entity().downgrade());
-        let fonts =
-            cx.observe_global::<crate::bundled_fonts::FontGeneration>(Self::fonts_registered);
+        let fonts = gitcomet_ui_kit::globals::subscribe::<crate::bundled_fonts::FontGeneration, _>(
+            cx,
+            Self::fonts_registered,
+        );
         cx.on_release(move |pane, cx| {
             drop(fonts);
             pane.release_document_presenter(cx);
         })
         .detach();
+    }
+
+    fn observe_text_selection(cx: &mut gpui::Context<Self>) -> gpui::Subscription {
+        crate::text_selection_owner::observe(cx, |this, cx| {
+            // Guarded on a real span: a collapsed anchor left by a plain
+            // click is not a highlight and costs nothing to keep.
+            if this.diff_text_selection_owner.is_stale(cx) && this.diff_text_has_selection() {
+                this.clear_diff_text_selection_span();
+                cx.notify();
+            }
+        })
     }
 
     pub(in crate::view) fn external_editor_available(&self) -> bool {
@@ -30,7 +43,6 @@ impl DiffRenderer {
         preferences: &crate::view::preferences::UiPreferences,
         services: DiffServices,
         init: DiffRendererInit,
-        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
         let DiffRendererInit {
@@ -40,32 +52,12 @@ impl DiffRenderer {
             focused_mergetool_exit_code,
         } = init;
         Self::register_renderer(&services, cx);
-        let date_time_format = preferences.appearance.date_time_format;
-        let diff_scroll_sync = preferences.diff.scroll_sync;
-        let diff_content_mode = preferences.diff.content_mode;
-        let diff_comparison = DiffComparison {
-            whitespace: preferences.diff.whitespace_mode,
-            case: preferences.diff.case_mode,
-            layout: preferences.diff.layout_mode,
-        };
-        let diff_view_mode = preferences.diff.view_mode;
-        let annotate_enabled = preferences.diff.annotate_enabled;
-        let diff_reveal_whitespace_chars = preferences.diff.reveal_whitespace_chars;
-        let diff_word_wrap = preferences.diff.word_wrap;
+        let diff_comparison = preferences.diff.comparison();
         let default_tab_size = preferences.diff.tab_size;
-        let diff_show_line_numbers = preferences.diff.show_line_numbers;
         let remote_markdown_image_policy = preferences.security.remote_markdown_images;
         let auto_save_file_edits = preferences.file_editing.auto_save;
         let initial_fingerprint = Self::notify_fingerprint_for(&input);
-        let text_selection_owner_subscription =
-            crate::text_selection_owner::observe(cx, |this, cx| {
-                // Guarded on a real span: a collapsed anchor left by a plain
-                // click is not a highlight and costs nothing to keep.
-                if this.diff_text_selection_owner.is_stale(cx) && this.diff_text_has_selection() {
-                    this.clear_diff_text_selection_span();
-                    cx.notify();
-                }
-            });
+        let text_selection_owner_subscription = Self::observe_text_selection(cx);
         let diff_raw_scroll = ScrollHandle::new();
         let diff_raw_input = cx.new(|cx| {
             let mut input = components::TextInput::new(
@@ -74,7 +66,6 @@ impl DiffRenderer {
                     read_only: true,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_editor_font(cx);
@@ -89,7 +80,6 @@ impl DiffRenderer {
                             read_only: true,
                             ..Default::default()
                         },
-                        window,
                         cx,
                     );
                     input.set_read_only(true, cx);
@@ -103,11 +93,10 @@ impl DiffRenderer {
                 components::TextInputOptions {
                     placeholder: "Resolve file contents…".into(),
                     multiline: true,
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     tab: components::TextInputTab::Insert,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_suppress_right_click(true);
@@ -122,74 +111,20 @@ impl DiffRenderer {
             input
         });
 
-        let conflict_resolver_subscription =
-            cx.observe(&conflict_resolver_input, |this, input, cx| {
-                let _perf_scope = crate::view::perf::span(
-                    crate::view::perf::ViewPerfSpan::ResolvedOutputEditObserve,
-                );
-                let (output_snapshot, edit_deltas) = input.update(cx, |input, _| {
-                    (input.text_snapshot(), input.drain_recent_utf8_edit_deltas())
-                });
-                let outline_edit_delta = (edit_deltas.len() == 1)
-                    .then(|| edit_deltas.first().cloned())
-                    .flatten();
-                // Fold the tree forward before anything else looks at the
-                // buffer, so the very next frame paints from a tree that
-                // already describes what was just typed.
-                let syntax_edit = coalesce_resolved_output_edit_deltas(&edit_deltas);
-                this.apply_conflict_resolved_output_edit_deltas(
-                    edit_deltas,
-                    &output_snapshot.rope(),
-                );
-                if !this.conflict_resolved_output_is_streamed() {
-                    this.refresh_conflict_resolved_output_syntax(&output_snapshot, syntax_edit, cx);
-                }
-                let source_revision = ResolvedOutputSourceRevision::from_snapshot(&output_snapshot);
-                let output_modified = resolved_output_snapshot_is_modified(
-                    this.conflict_resolved_output_saved_snapshot.as_ref(),
-                    &output_snapshot,
-                );
-                if this.conflict_resolved_output_modified != output_modified {
-                    this.conflict_resolved_output_modified = output_modified;
-                    cx.notify();
-                }
-                let outline_delta = resolved_outline_delta_for_snapshot_transition(
-                    &this.conflict_resolved_preview_text,
-                    &output_snapshot,
-                    outline_edit_delta,
-                );
-
-                let path = this.conflict_resolver.path.clone();
-                let needs_update = this.conflict_resolved_preview_path.as_ref() != path.as_ref()
-                    || this.conflict_resolved_preview_source_revision != Some(source_revision);
-                if !needs_update {
-                    return;
-                }
-
-                this.conflict_resolved_preview_path = path.clone();
-                this.conflict_resolved_preview_source_revision = Some(source_revision);
-                this.schedule_conflict_resolved_outline_recompute(
-                    path,
-                    source_revision,
-                    outline_delta,
-                    cx,
-                );
-                // The Save gates derive effective resolutions from the live
-                // editor text, so the containing toolbar must re-render for
-                // every edit even while session state remains deferred.
-                cx.notify();
-            });
+        let conflict_resolver_subscription = cx.observe(
+            &conflict_resolver_input,
+            Self::on_conflict_resolver_input_changed,
+        );
 
         let file_editor_scroll = ScrollHandle::new();
         let file_editor_input = cx.new(|cx| {
             let mut input = components::TextInput::new(
                 components::TextInputOptions {
                     multiline: true,
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     tab: components::TextInputTab::Insert,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             // The input lays out at its content width inside an
@@ -218,10 +153,9 @@ impl DiffRenderer {
                 components::TextInputOptions {
                     placeholder: "Search diff".into(),
                     multiline: true,
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_submit_on_enter(true);
@@ -239,7 +173,7 @@ impl DiffRenderer {
         let diff_search_subscription = cx.observe(&diff_search_input, move |this, input, cx| {
             if input.update(cx, |input, _| input.take_enter_pressed()) {
                 if this.diff_search_active {
-                    this.diff_search_next_match();
+                    this.diff_search_step(true);
                     cx.notify();
                 }
                 return;
@@ -280,10 +214,12 @@ impl DiffRenderer {
         let editor_documents =
             crate::view::documents::repository::RepositoryDocuments::new(services.documents);
         let mut pane = Self {
+            #[cfg(any(test, feature = "benchmarks"))]
+            render_count: 0,
             store: services.store,
             commands: services.commands,
             tooltip_host: services.tooltip,
-            hosted_content_width: None,
+            measured_content_width: None,
             hosted_decor: None,
             input,
             pending_target: None,
@@ -291,24 +227,23 @@ impl DiffRenderer {
             focused_mergetool_labels,
             focused_mergetool_exit_code,
             theme,
-            date_time_format,
+            date_time_format: preferences.appearance.date_time_format,
             _text_selection_owner_subscription: text_selection_owner_subscription,
             extension_editor_available: false,
             notify_fingerprint: initial_fingerprint,
             active_context_menu_invoker: None,
             last_window_size: size(px(0.0), px(0.0)),
-            layout_sidebar_render_width: px(280.0),
-            layout_details_render_width: px(420.0),
-            layout_sidebar_collapsed: false,
-            layout_details_collapsed: false,
-            reveal_whitespace_chars: diff_reveal_whitespace_chars,
+            layout_side_panes_width: px(280.0) + px(420.0),
+            reveal_whitespace_chars: preferences.diff.reveal_whitespace_chars,
             mergetool_auto_advance: preferences.merge_tool.auto_advance,
             mergetool_collapse_unchanged: preferences.merge_tool.collapse_unchanged,
             mergetool_output_scroll_sync: preferences.merge_tool.output_scroll_sync,
             mergetool_show_line_numbers: preferences.merge_tool.show_line_numbers,
             mergetool_view_three_way: preferences.merge_tool.view_three_way,
-            diff_view: diff_view_mode,
-            annotate_enabled,
+            diff_view: preferences.diff.view_mode,
+            layout_before_one_sided: None,
+            annotate_enabled: preferences.diff.annotate_enabled,
+            placement: DiffPlacement::default(),
             annotate_column_width: rows::DIFF_ANNOTATION_COLUMN_WIDTH_PX,
             annotate_resize: None,
             blame_annot_hover: None,
@@ -318,13 +253,13 @@ impl DiffRenderer {
             rendered_preview_modes: RenderedPreviewModes::default(),
             diagram_search_target: None,
             remote_markdown_images: RemoteMarkdownImages::new(remote_markdown_image_policy),
-            diff_word_wrap,
+            diff_word_wrap: preferences.diff.word_wrap,
             diff_lens: crate::view::rows::DiffLensState::new(preferences.diff.lens),
             default_tab_size,
             display_tab_width: usize::from(default_tab_size),
-            diff_show_line_numbers,
-            diff_scroll_sync,
-            diff_content_mode,
+            diff_show_line_numbers: preferences.diff.show_line_numbers,
+            diff_scroll_sync: preferences.diff.scroll_sync,
+            diff_content_mode: preferences.diff.content_mode,
             diff_comparison,
             diff_split_ratio: 0.5,
             diff_split_resize: None,
@@ -372,19 +307,15 @@ impl DiffRenderer {
             diff_visible_is_file_view: false,
             diff_visible_projection_rev: 0,
             diff_visible_cache_projection_rev: u64::MAX,
-            diff_scrollbar_markers_cache: Vec::new(),
+            marker_maps: None,
             diff_word_highlights: Vec::new(),
             diff_word_highlights_inflight: None,
             diff_file_stats: Vec::new(),
             diff_text_segments_cache: Vec::new(),
-            diff_text_query_segments_cache: Vec::new(),
-            diff_text_query_cache_query: SharedString::default(),
-            diff_text_query_cache_options: Default::default(),
-            diff_text_query_cache_matcher_shared: None,
+            query_overlay: Default::default(),
             blame_label_cache: std::rc::Rc::new(std::cell::RefCell::new(
                 crate::view::rows::BlameLabelCache::default(),
             )),
-            diff_text_query_cache_generation: 0,
             diff_selection_anchor: None,
             diff_selection_range: None,
             diff_focused_change_block: None,
@@ -402,7 +333,7 @@ impl DiffRenderer {
             diff_search_horizontal_reveal: None,
             diff_text_pair_match: None,
             diff_text_occurrences: FxHashMap::default(),
-            diff_text_pending_syntax_click: None,
+            syntax_clicks: Default::default(),
             conflict_text_hitboxes: FxHashMap::default(),
             diff_text_layout_cache_epoch: 0,
             diff_text_layout_cache: FxHashMap::default(),
@@ -479,7 +410,7 @@ impl DiffRenderer {
             file_diff_cache_engine: DiffEngine::LineByLine,
             file_diff_cancellation: gitcomet_core::services::CancellationToken::new(),
             file_diff_cache_inflight: None,
-            file_diff_cache_inflight_signature: 0,
+            file_diff_cache_retry_pending: false,
             file_diff_syntax_generation: 0,
             file_diff_style_cache_epochs: FileDiffStyleCacheEpochs::default(),
             viewport_syntax: Default::default(),
@@ -498,8 +429,8 @@ impl DiffRenderer {
             diff_markdown: DiffMarkdownPreview::default(),
             markdown_interaction: MarkdownPreviewInteraction::default(),
             worktree_markdown: WorktreeMarkdownPreview::default(),
-            diff_surface_frame: 0,
             diff_surface_memo: std::cell::RefCell::new(None),
+            stream: Default::default(),
             image_preview_group,
             image_preview_active: false,
             file_image_sources: Default::default(),
@@ -542,10 +473,7 @@ impl DiffRenderer {
             worktree_preview_segments_cache: FxHashMap::default(),
             diff_preview_is_new_file: false,
             worktree_preview_disk: DiskIdentity::default(),
-            worktree_preview_restore_scroll_offset: None,
-            held_place: None,
-            worktree_preview_list_built: Default::default(),
-            file_editor_leaving_place: None,
+            file_scroll: Default::default(),
             file_editor_input,
             _file_editor_input_subscription: file_editor_subscription,
             editor_documents,
@@ -581,7 +509,7 @@ impl DiffRenderer {
                 .editor_row_height(ui_scale::current(cx).percent),
             file_editor_blame: None,
             file_editor_blame_width: px(0.0),
-            file_editor_wrap_row_starts: Vec::new(),
+            file_editor_wrap: Default::default(),
             auto_save_file_edits,
             open_next_file_after_last_change: preferences.staging.open_next_file_after_last_change,
             conflict_resolver_input,
@@ -607,14 +535,7 @@ impl DiffRenderer {
             conflict_three_way_query_segments_cache: FxHashMap::default(),
             conflict_three_way_prepared_syntax_documents: ThreeWaySides::default(),
             conflict_three_way_syntax_inflight: ThreeWaySides::default(),
-            conflict_resolved_preview_path: None,
-            conflict_resolved_preview_source_revision: None,
-            conflict_resolved_output_saved_snapshot: None,
-            conflict_resolved_output_modified: false,
-            conflict_resolved_output_projection: None,
-            conflict_resolved_output_block_map: conflict_resolver::ResolvedOutputBlockMap::default(
-            ),
-            conflict_resolved_preview_text: TextModelSnapshot::default(),
+            conflict_edits: Default::default(),
             conflict_resolved_preview_syntax_language: None,
             conflict_resolved_preview_line_count: 0,
             conflict_resolved_output_live_syntax: None,
@@ -652,6 +573,7 @@ impl DiffRenderer {
 
         pane.set_theme(theme, cx);
         pane.ensure_rendered_patch_diff_cache(cx);
+        pane.sync_diff_layout(cx);
         pane
     }
 }

@@ -298,7 +298,12 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) {
         if let Some(repo) = self.active_repo().filter(|repo| repo_key(repo) == key)
-            && self.canvas_overlay_focus.contains_focused(window, cx)
+            && (self.canvas_overlay_focus.contains_focused(window, cx)
+                || self
+                    .repositories
+                    .side_panels
+                    .read(cx)
+                    .overlay_has_focus(key, window, cx))
         {
             self.focus_main_view(repo, window, cx);
         }

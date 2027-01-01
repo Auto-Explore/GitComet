@@ -2,6 +2,126 @@ use super::*;
 use crate::text_selection::{SelectionUnit, UnitAnchor};
 
 #[gpui::test]
+fn disabled_edit_commands_explain_selection_clipboard_and_read_only_state(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::test_support::hover_tooltip;
+    let (input, cx) = multiline_input(cx);
+    cx.update(|_, app| {
+        input.update(app, |input, cx| {
+            input.interaction.context_menu = Some(TextInputContextMenuState {
+                can_paste: false,
+                anchor: point(px(10.), px(10.)),
+            });
+            cx.notify();
+        });
+    });
+    crate::test_support::refresh_and_draw(cx);
+    assert_eq!(
+        hover_tooltip(cx, "text_input_context_copy").as_deref(),
+        Some("Select text first.")
+    );
+    assert_eq!(
+        hover_tooltip(cx, "text_input_context_paste").as_deref(),
+        Some("The clipboard contains no text.")
+    );
+    cx.update(|_, app| {
+        input.update(app, |input, cx| {
+            input.set_read_only(true, cx);
+        });
+    });
+    crate::test_support::refresh_and_draw(cx);
+    assert_eq!(
+        hover_tooltip(cx, "text_input_context_cut").as_deref(),
+        Some("This field is read-only.")
+    );
+    let reason = "Wait for the current save to finish.";
+    input.update(cx, |input, cx| {
+        input.set_edit_disabled_reason(Some(reason), cx);
+    });
+    crate::test_support::refresh_and_draw(cx);
+    assert_eq!(
+        hover_tooltip(cx, "text_input_context_paste").as_deref(),
+        Some(reason)
+    );
+    assert_eq!(
+        hover_tooltip(cx, "text_input_context_copy").as_deref(),
+        Some("Select text first.")
+    );
+}
+
+#[gpui::test]
+fn selectable_text_keeps_its_edit_lock_off_enabled_menu_rows(cx: &mut gpui::TestAppContext) {
+    use crate::test_support::hover_tooltip;
+    let (input, cx) = multiline_input(cx);
+    let reason = "Wait for the current save to finish.";
+    input.update(cx, |input, cx| {
+        input.set_text("contents\n".repeat(32), cx);
+        input.selection.range = 0..8;
+        input.set_edit_disabled_reason(Some(reason), cx);
+        input.interaction.context_menu = Some(TextInputContextMenuState {
+            can_paste: true,
+            anchor: point(px(10.), px(10.)),
+        });
+    });
+    crate::test_support::refresh_and_draw(cx);
+    assert_eq!(hover_tooltip(cx, "text_input_context_copy"), None);
+    assert_eq!(
+        hover_tooltip(cx, "text_input_context_cut").as_deref(),
+        Some(reason)
+    );
+    assert_eq!(hover_tooltip(cx, "text_input_context_select_all"), None);
+}
+
+#[gpui::test]
+fn context_menu_uses_the_shared_width_and_fits_the_window_edge(cx: &mut gpui::TestAppContext) {
+    let (input, cx) = multiline_input(cx);
+    for width in [650., 240.] {
+        cx.simulate_resize(gpui::size(px(width), px(540.)));
+        cx.update(|_, app| {
+            input.update(app, |input, cx| {
+                input.interaction.context_menu = Some(TextInputContextMenuState {
+                    can_paste: true,
+                    anchor: point(px(width - 1.), px(30.)),
+                });
+                cx.notify();
+            });
+        });
+        crate::test_support::refresh_and_draw(cx);
+        let row = cx.debug_bounds("text_input_context_copy").unwrap();
+        assert!(
+            row.size.width >= px(280_f32.min(width - 16.) - 12.),
+            "{row:?}"
+        );
+        assert!(row.left() >= px(0.) && row.right() <= px(width), "{row:?}");
+    }
+}
+
+#[gpui::test]
+fn context_menu_leaves_room_for_redo_beside_its_shortcut_at_large_fonts(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (input, cx) = multiline_input(cx);
+    cx.update(|_, app| {
+        let mut appearance = crate::appearance::current(app);
+        appearance.set_size(crate::appearance::FontRole::Ui, 24);
+        crate::globals::set(app, appearance);
+        input.update(app, |input, cx| {
+            input.interaction.context_menu = Some(TextInputContextMenuState {
+                can_paste: true,
+                anchor: point(px(4.0), px(4.0)),
+            });
+            cx.notify();
+        });
+    });
+    crate::test_support::refresh_and_draw(cx);
+    let redo = cx
+        .debug_bounds("context_menu_entry_label_Redo")
+        .expect("Redo label");
+    assert!(redo.size.width >= px(56.0), "{redo:?}");
+}
+
+#[gpui::test]
 fn window_blur_stops_text_input_until_deliberately_refocused(cx: &mut gpui::TestAppContext) {
     crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
         for multiline in [false, true] {
@@ -15,12 +135,7 @@ fn window_blur_stops_text_input_until_deliberately_refocused(cx: &mut gpui::Test
                     multiline,
                     ..Default::default()
                 };
-                // Both constructors must acquire blur listeners when rendered.
-                if multiline {
-                    TextInput::new_inert(options, cx)
-                } else {
-                    TextInput::new(options, window, cx)
-                }
+                TextInput::new(options, cx)
             });
             cx.update(|window, app| {
                 input.update(app, |input, cx| {
@@ -106,7 +221,7 @@ fn idle_caret_stops_blinking_until_the_next_edit(cx: &mut gpui::TestAppContext) 
     crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
         let (input, cx) = cx.add_window_view(|window, cx| {
             window.activate();
-            TextInput::new(TextInputOptions::default(), window, cx)
+            TextInput::new(TextInputOptions::default(), cx)
         });
         cx.update(|window, app| {
             input.update(app, |input, cx| window.focus(&input.focus_handle, cx));
@@ -223,8 +338,7 @@ fn content_events_exclude_focus_selection_and_identical_replacements(
 
 #[gpui::test]
 fn escape_key_flags_escape_pressed(cx: &mut gpui::TestAppContext) {
-    let (input, cx) =
-        cx.add_window_view(|window, cx| TextInput::new(TextInputOptions::default(), window, cx));
+    let (input, cx) = cx.add_window_view(|_, cx| TextInput::new(TextInputOptions::default(), cx));
 
     cx.update(|_window, app| {
         input.update(app, |input, cx| {
@@ -257,8 +371,7 @@ fn escape_key_flags_escape_pressed(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn modified_escape_keystroke_does_not_flag_escape_pressed(cx: &mut gpui::TestAppContext) {
-    let (input, cx) =
-        cx.add_window_view(|window, cx| TextInput::new(TextInputOptions::default(), window, cx));
+    let (input, cx) = cx.add_window_view(|_, cx| TextInput::new(TextInputOptions::default(), cx));
 
     cx.update(|_window, app| {
         input.update(app, |input, cx| {
@@ -283,13 +396,12 @@ fn modified_escape_keystroke_does_not_flag_escape_pressed(cx: &mut gpui::TestApp
 
 #[gpui::test]
 fn single_line_enter_flags_enter_pressed(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });

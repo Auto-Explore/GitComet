@@ -825,7 +825,7 @@ fn gitignore_change_reinit_unwatches_newly_ignored_dir() {
     let mut gitignore = load_gitignore_rules(&workdir);
 
     // vendor/ is not yet ignored, so the initial setup watches it.
-    let (initial, _, _rx) = gitignore.start_watcher(&workdir);
+    let (initial, _) = gitignore.start_watcher(&workdir);
     assert!(
         gitignore
             .state
@@ -840,7 +840,7 @@ fn gitignore_change_reinit_unwatches_newly_ignored_dir() {
     fs::write(workdir.join(".gitignore"), "vendor/\n").expect("write .gitignore");
     drop(initial);
     gitignore = load_gitignore_rules(&workdir);
-    let (_watcher, _, monitor_rx) = gitignore.start_watcher(&workdir);
+    let (watcher, _) = gitignore.start_watcher(&workdir);
     assert!(
         !gitignore
             .state
@@ -850,8 +850,7 @@ fn gitignore_change_reinit_unwatches_newly_ignored_dir() {
         "rebuilding after the ignore edit must drop vendor/ from the watched set"
     );
 
-    std::thread::sleep(Duration::from_millis(300));
-    while monitor_rx.try_recv().is_ok() {}
+    watcher.events.ready(&workdir);
 
     // Churn under the now-ignored vendor/ and make one real edit under the tracked src/.
     for i in 0..20 {
@@ -861,30 +860,17 @@ fn gitignore_change_reinit_unwatches_newly_ignored_dir() {
         )
         .expect("write vendor churn");
     }
-    fs::write(workdir.join("src").join("main.rs"), b"fn main() {}").expect("write src file");
+    let file = workdir.join("src/main.rs");
+    fs::write(&file, b"fn main() {}").expect("write src file");
 
-    std::thread::sleep(Duration::from_secs(1));
-    let mut vendor_events = 0usize;
-    let mut saw_src = false;
-    while let Ok(msg) = monitor_rx.try_recv() {
-        if let MonitorMsg::Event(Ok(event)) = msg {
-            for path in &event.paths {
-                if path.starts_with(workdir.join("vendor")) {
-                    vendor_events += 1;
-                }
-                saw_src |= path.starts_with(workdir.join("src"));
-            }
-        }
-    }
-
+    let events = watcher.events.collect(vec![file], Duration::from_secs(1));
+    let vendor = workdir.join("vendor");
     assert!(
-        saw_src,
-        "a real edit under the tracked src/ must still be delivered"
-    );
-    assert_eq!(
-        vendor_events, 0,
-        "vendor/ is now gitignored; re-initiating the watches must unwatch it so its churn \
-         produces no events (got {vendor_events})"
+        events
+            .iter()
+            .flat_map(|event| &event.paths)
+            .all(|path| !path.starts_with(&vendor)),
+        "newly ignored vendor directory still generated events: {events:?}"
     );
 }
 
@@ -1170,7 +1156,7 @@ fn gitignore_cache_enforces_max_size() {
         );
     }
 
-    assert_eq!(rules.cache.len(), GITIGNORE_CACHE_MAX_ENTRIES);
+    assert!(rules.cache.len() <= GITIGNORE_CACHE_MAX_ENTRIES);
     assert!(
         !rules
             .cache
@@ -1182,6 +1168,24 @@ fn gitignore_cache_enforces_max_size() {
             .cache
             .contains_key(&cache_key(format!("path-{}.tmp", total - 1), Some(false)).rel),
         "newest entry should remain in cache"
+    );
+}
+
+#[test]
+fn gitignore_cache_overflow_leaves_room_for_later_inserts() {
+    let mut rules = TestRules::default();
+    let now = Instant::now();
+    for idx in 0..=GITIGNORE_CACHE_MAX_ENTRIES {
+        rules.cache_insert(
+            cache_key(format!("path-{idx}.tmp"), Some(false)),
+            false,
+            now + Duration::from_millis(idx as u64),
+        );
+    }
+
+    assert!(
+        rules.cache.len() + 256 <= GITIGNORE_CACHE_MAX_ENTRIES,
+        "an overflow that evicts one entry makes every later insert scan the whole cache"
     );
 }
 
@@ -1583,4 +1587,26 @@ fn timing_monitor_index_reload_real_repos() {
             "timing monitor_index_reload {name} reload={reload:.2}ms watch_inputs={inputs:.2}ms ignore_rules={rules_ms:.2}ms"
         );
     }
+}
+
+/// Cost of the ignore lookups for a burst of paths the cache has not seen, as
+/// a checkout or a formatter run produces, most of them after the cache is full.
+#[test]
+#[ignore = "timing probe"]
+fn timing_ignore_cache_distinct_paths() {
+    let mut rules = TestRules::default();
+    rules.workdir = Some(PathBuf::from("/repo"));
+    let paths: Vec<PathBuf> = (0..20_000)
+        .map(|ix| PathBuf::from(format!("src/d{}/f{ix}.rs", ix % 512)))
+        .collect();
+    let start = Instant::now();
+    for path in &paths {
+        std::hint::black_box(rules.is_ignored_rel(path, None));
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "timing ignore_cache lookups {} total {elapsed:?} per_lookup {:?}",
+        paths.len(),
+        elapsed / paths.len() as u32
+    );
 }

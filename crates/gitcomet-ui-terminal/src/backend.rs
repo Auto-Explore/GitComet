@@ -16,6 +16,7 @@ use alacritty_terminal::tty;
 use gitcomet_ui_kit::theme::AppTheme;
 use gpui::{Bounds, Pixels, SharedString, TextRun, px};
 use palette::IntoColor;
+use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -952,18 +953,34 @@ fn is_terminal_word_char(ch: char) -> bool {
     ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | '~')
 }
 
-/// Inclusive word boundaries `(left, right)` around `col` within a single grid
-/// row's characters, or `None` when the cell at `col` is not a word character.
-pub(super) fn terminal_word_bounds(chars: &[char], col: usize) -> Option<(usize, usize)> {
-    if col >= chars.len() || !is_terminal_word_char(chars[col]) {
+/// Inclusive cell bounds. A double-click needs a word, but a word drag can
+/// end on punctuation or whitespace and must include the entire glyph.
+pub(super) fn terminal_word_bounds(
+    cells: &[AlacCell],
+    col: usize,
+    dragging: bool,
+) -> Option<(usize, usize)> {
+    if col >= cells.len() {
         return None;
     }
+    let is_spacer = |i: usize| cells[i].flags.contains(Flags::WIDE_CHAR_SPACER);
+    let owner = |i| if i > 0 && is_spacer(i) { i - 1 } else { i };
+    let is_word = |i| is_terminal_word_char(cells[owner(i)].c);
+    if !is_word(col) {
+        let start = owner(col);
+        let end = if start + 1 < cells.len() && is_spacer(start + 1) {
+            start + 1
+        } else {
+            start
+        };
+        return dragging.then_some((start, end));
+    }
     let mut left = col;
-    while left > 0 && is_terminal_word_char(chars[left - 1]) {
+    while left > 0 && is_word(left - 1) {
         left -= 1;
     }
     let mut right = col;
-    while right + 1 < chars.len() && is_terminal_word_char(chars[right + 1]) {
+    while right + 1 < cells.len() && is_word(right + 1) {
         right += 1;
     }
     Some((left, right))
@@ -1111,34 +1128,26 @@ pub(super) fn terminal_selection_visible_rows(
 // Background rect merging across rows
 // ---------------------------------------------------------------------------
 
+/// Joins each rect to the one directly above it with the same columns and
+/// colour. Rects arrive top to bottom, so the newest rect of a column span is
+/// the only one the next row can continue.
 pub(super) fn merge_background_rects(
     rects: &[TerminalBackgroundRect],
 ) -> Vec<TerminalBackgroundRect> {
-    if rects.is_empty() {
-        return Vec::new();
-    }
-    let mut merged: Vec<TerminalBackgroundRect> = rects.to_vec();
-    let mut changed = true;
-    while changed {
-        changed = false;
-        let mut i = 0;
-        while i < merged.len() {
-            let mut j = i + 1;
-            while j < merged.len() {
-                let can_merge = merged[i].color == merged[j].color
-                    && merged[i].col == merged[j].col
-                    && merged[i].num_cells == merged[j].num_cells
-                    && merged[i].row + merged[i].num_rows as i32 == merged[j].row;
-                if can_merge {
-                    merged[i].num_rows += merged[j].num_rows;
-                    merged.swap_remove(j);
-                    changed = true;
-                } else {
-                    j += 1;
-                }
+    debug_assert!(rects.is_sorted_by_key(|rect| rect.row));
+    let mut merged: Vec<TerminalBackgroundRect> = Vec::with_capacity(rects.len());
+    let mut newest_of_span: FxHashMap<(i32, usize), usize> = FxHashMap::default();
+    for rect in rects {
+        let span = (rect.col, rect.num_cells);
+        if let Some(&above_ix) = newest_of_span.get(&span) {
+            let above = &mut merged[above_ix];
+            if above.color == rect.color && above.row + above.num_rows as i32 == rect.row {
+                above.num_rows += rect.num_rows;
+                continue;
             }
-            i += 1;
         }
+        newest_of_span.insert(span, merged.len());
+        merged.push(rect.clone());
     }
     merged
 }

@@ -149,6 +149,23 @@ fn settings_pages_open_dialogs_and_toasts_through_their_host(cx: &mut gpui::Test
         assert_eq!(kind, gitcomet_extension_api::NotificationKind::Error);
         assert_eq!(message.as_ref(), "Could not reach the server");
     });
+    cx.simulate_resize(gpui::size(px(620.0), px(560.0)));
+    cx.update(|window, app| {
+        settings.update(app, |settings, cx| {
+            settings.copy_environment_details(window, cx)
+        });
+    });
+    crate::view::test_support::redraw(cx);
+    let copy_close = cx.debug_bounds("toast_close_1").unwrap();
+    let extension = cx.debug_bounds("settings_notice").unwrap();
+    assert!(
+        copy_close.bottom() < extension.top(),
+        "{copy_close:?} overlaps {extension:?}"
+    );
+    cx.simulate_click(copy_close.center(), gpui::Modifiers::default());
+    crate::view::test_support::redraw(cx);
+    assert!(cx.debug_bounds("toast_close_1").is_none());
+    assert!(cx.debug_bounds("settings_notice").is_some());
 }
 
 /// A settings page's dialog is a form Tab does not leave: it goes round the

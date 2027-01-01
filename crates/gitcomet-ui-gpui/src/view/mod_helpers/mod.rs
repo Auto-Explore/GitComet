@@ -18,22 +18,30 @@ pub(in crate::view) struct SelectedBranch {
     pub(in crate::view) target: BranchMenuTarget,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::view) enum PushRequest {
-    Push,
-    SetUpstream { remote: String },
-    NoRemotes,
-    NotReady,
+pub(in crate::view) const OPEN_REPO_REASON: &str = "Open a repository first.";
+pub(in crate::view) const ENCODING_READ_ONLY: &str =
+    "This file is read-only because the editor cannot write its encoding.";
+
+pub(in crate::view) fn history_rewrite_disabled_reason(repo: &RepoState) -> Option<&'static str> {
+    if !repo.history_rewrite_busy() {
+        None
+    } else if repo.local_actions_in_flight > 0 {
+        Some("Wait for the current Git operation to finish.")
+    } else {
+        Some("Finish or abort the current Git operation first.")
+    }
 }
 
-impl PushRequest {
-    /// Why Push cannot start, or `None` when it can.
-    pub(in crate::view) fn unavailable_reason(&self) -> Option<&'static str> {
-        match self {
-            Self::NotReady => Some(REPOSITORY_LOADING_REASON),
-            Self::NoRemotes => Some("Add a remote to push to first"),
-            Self::Push | Self::SetUpstream { .. } => None,
-        }
+pub(in crate::view) fn file_status_unavailable_reason(repo: &RepoState) -> &'static str {
+    if matches!(repo.status, Loadable::Error(_))
+        || (repo.staged_status_entries().is_none()
+            && matches!(repo.staged_status, Loadable::Error(_)))
+        || (repo.worktree_status_entries().is_none()
+            && matches!(repo.worktree_status, Loadable::Error(_)))
+    {
+        "File status could not be loaded. Refresh the repository."
+    } else {
+        "Wait for file status to load."
     }
 }
 
@@ -83,12 +91,9 @@ pub(in crate::view) fn head_branch_upstream<'a>(
     head_branch: &Loadable<String>,
     branches: &'a Loadable<Arc<Vec<Branch>>>,
 ) -> Option<&'a gitcomet_core::domain::Upstream> {
-    let head = head_branch.ready()?;
-    branches
-        .ready()?
-        .iter()
-        .find(|branch| branch.name == *head)
-        .and_then(|branch| branch.upstream.as_ref())
+    super::branch_actions::local_branch(head_branch, branches)?
+        .upstream
+        .as_ref()
 }
 
 /// The lease a force push confirmed now holds: a pending published-amend
@@ -101,11 +106,7 @@ pub(in crate::view) fn force_push_lease(
         return Some(lease.clone());
     }
     let local_branch = repo.head_branch.ready()?;
-    let branch = repo
-        .branches
-        .ready()?
-        .iter()
-        .find(|branch| branch.name == *local_branch)?;
+    let branch = super::branch_actions::local_branch(&repo.head_branch, &repo.branches)?;
     let upstream = branch.upstream.as_ref()?;
     let remote_tip = repo.remote_branches.ready()?.iter().find(|candidate| {
         candidate.remote == upstream.remote && candidate.name == upstream.branch
@@ -123,15 +124,10 @@ pub(in crate::view) fn force_push_lease(
 /// upstream. This remains false until the remote-branch list is loaded, and a
 /// detached HEAD carries no branch to hold one.
 pub(in crate::view) fn head_branch_has_live_upstream(repo: &RepoState) -> bool {
-    let Some(upstream) = head_branch_upstream(&repo.head_branch, &repo.branches) else {
-        return false;
-    };
-    let Some(remote_branches) = repo.remote_branches.ready() else {
-        return false;
-    };
-    remote_branches
-        .iter()
-        .any(|candidate| candidate.remote == upstream.remote && candidate.name == upstream.branch)
+    super::branch_actions::upstream_is_live(
+        repo,
+        head_branch_upstream(&repo.head_branch, &repo.branches),
+    )
 }
 
 /// Why Pull cannot run, or `None` when it can. Pull fetches the checked-out
@@ -142,24 +138,7 @@ pub(in crate::view) fn pull_unavailable_reason(
     repo: &RepoState,
     settings: &gitcomet_state::model::LargeFileSettings,
 ) -> Option<&'static str> {
-    if repo.annex_takes_over_pull_push(settings) {
-        None
-    } else if repo.is_bare() {
-        Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE)
-    } else if head_is_detached(repo) {
-        Some("HEAD is detached — check out a branch first")
-    } else if repo.head_branch.ready().is_none()
-        || repo.branches.ready().is_none()
-        || repo.remote_branches.ready().is_none()
-    {
-        Some(REPOSITORY_LOADING_REASON)
-    } else if head_branch_upstream(&repo.head_branch, &repo.branches).is_none() {
-        Some("Set an upstream for this branch first")
-    } else if !head_branch_has_live_upstream(repo) {
-        Some("Push this branch to its upstream first")
-    } else {
-        None
-    }
+    BranchActions::new(repo, settings).pull_unavailable()
 }
 
 /// Whether the repository is part-way through a merge.
@@ -167,23 +146,62 @@ pub(in crate::view) fn merge_in_progress(repo: &RepoState) -> bool {
     matches!(&repo.merge_commit_message, Loadable::Ready(Some(_)))
 }
 
-/// Whether HEAD has a commit to amend: no merge or rebase is in progress and
-/// HEAD is detached, or its branch exists (an unloaded list counts as yes).
-pub(in crate::view) fn amend_allowed(repo: &RepoState) -> bool {
-    if merge_in_progress(repo) || matches!(repo.rebase_in_progress, Loadable::Ready(true)) {
-        return false;
+pub(in crate::view) fn amend_disabled_reason(repo: &RepoState) -> Option<&'static str> {
+    if merge_in_progress(repo) {
+        return Some("Finish the merge before amending a commit.");
+    }
+    if matches!(repo.rebase_in_progress, Loadable::Ready(true)) {
+        return Some("Finish the rebase before amending a commit.");
     }
     if repo.detached_head_commit.is_some() {
-        return true;
+        return None;
     }
-    match &repo.head_branch {
-        Loadable::Ready(head) if head == "HEAD" => true,
-        Loadable::Ready(head) => match &repo.branches {
-            Loadable::Ready(branches) => branches.iter().any(|branch| branch.name == *head),
-            _ => true,
-        },
-        _ => true,
+    let head = repo.head_branch.ready()?;
+    (head != "HEAD"
+        && !repo
+            .branches
+            .ready()?
+            .iter()
+            .any(|branch| branch.name == *head))
+    .then_some("There is no previous commit on this branch to amend.")
+}
+
+pub(in crate::view) fn commit_allowed(is_merge_active: bool, staged_count: usize) -> bool {
+    staged_count > 0 || is_merge_active
+}
+
+pub(in crate::view) const COMMIT_IN_FLIGHT_REASON: &str = "Wait for the current commit to finish.";
+
+pub(in crate::view) fn commit_disabled_reason(
+    repo: &RepoState,
+    pending: bool,
+    amend: bool,
+    message: &str,
+) -> Option<&'static str> {
+    if pending || repo.commit_in_flight > 0 {
+        return Some(COMMIT_IN_FLIGHT_REASON);
     }
+    if amend {
+        if let Some(reason) = amend_disabled_reason(repo) {
+            return Some(reason);
+        }
+    } else {
+        let staged = repo.staged_status_entries();
+        if !commit_allowed(
+            merge_in_progress(repo),
+            staged.map_or(0, |entries| entries.len()),
+        ) {
+            return Some(if staged.is_some() {
+                "Stage changes before committing."
+            } else {
+                file_status_unavailable_reason(repo)
+            });
+        }
+    }
+    message
+        .trim()
+        .is_empty()
+        .then_some("Enter a commit message.")
 }
 
 /// The rebase, apply, cherry-pick, or revert the repository is part-way
@@ -203,43 +221,11 @@ pub(in crate::view) fn active_sequencer_state(
 /// Decide whether an interactive Push can run immediately or first needs the
 /// existing set-upstream prompt. A configured upstream can name a branch that
 /// has not been pushed yet; that still gives Push an exact destination.
-pub(in crate::view) fn push_request(
-    repo: &RepoState,
+pub(in crate::view) fn push_request<'a>(
+    repo: &'a RepoState,
     settings: &gitcomet_state::model::LargeFileSettings,
-) -> PushRequest {
-    let Loadable::Ready(head) = &repo.head_branch else {
-        return PushRequest::NotReady;
-    };
-    // Preserve Git's own detached-HEAD diagnostics; there is no local branch
-    // for which GitComet could offer to set an upstream.
-    if head.is_empty() || head == "HEAD" {
-        return PushRequest::Push;
-    }
-    let Loadable::Ready(branches) = &repo.branches else {
-        return PushRequest::NotReady;
-    };
-    let Some(branch) = branches.iter().find(|branch| branch.name == *head) else {
-        return PushRequest::NotReady;
-    };
-    // When the annex integration handles Push it does not need an upstream
-    // on the adjusted branch. Plain Git still needs the upstream prompt.
-    if branch.upstream.is_some() || repo.annex_takes_over_pull_push(settings) {
-        return PushRequest::Push;
-    }
-
-    let Loadable::Ready(remotes) = &repo.remotes else {
-        return PushRequest::NotReady;
-    };
-    if remotes.is_empty() {
-        return PushRequest::NoRemotes;
-    }
-    let remote = remotes
-        .iter()
-        .find(|remote| remote.name == "origin")
-        .unwrap_or(&remotes[0])
-        .name
-        .clone();
-    PushRequest::SetUpstream { remote }
+) -> PushRequest<'a> {
+    BranchActions::new(repo, settings).push()
 }
 
 /// Decide what "Open remote in web browser" does: open the one remote with a
@@ -281,11 +267,11 @@ pub(in crate::view) fn selected_remote_branch_is_missing(
 }
 
 pub(in crate::view) fn selected_branch_label_color(theme: AppTheme) -> gpui::Rgba {
-    theme.colors.interaction.selected_foreground
+    theme.colors.sidebar.selected_foreground
 }
 
-pub(in crate::view) fn selected_branch_row_bg(theme: AppTheme) -> gpui::Rgba {
-    theme.colors.interaction.selected_background
+pub(in crate::view) fn selected_row_bg(theme: AppTheme) -> gpui::Rgba {
+    theme.colors.sidebar.selected_background
 }
 
 /// Which ref a history row should mark as the one the sidebar selected.
@@ -338,6 +324,7 @@ pub(super) struct HistoryColResizeState {
     pub(super) bounds_available_width: Pixels,
     pub(super) max_width: Pixels,
     pub(super) visible_columns: (bool, bool, bool),
+    pub(super) separate_branches: bool,
 }
 
 struct ResizeDragGhost;
@@ -356,7 +343,7 @@ pub(in crate::view) trait ResizeDividerDrag:
     /// on each pointer move, including the panes the divider does not move.
     fn on_resize_drag<T: 'static>(self, handle: T) -> Self {
         self.on_drag(handle, |_handle, _offset, _window, cx| {
-            gpui::AppContext::new(cx, |_cx| ResizeDragGhost)
+            gpui::context::AppContextEntity::new(cx, |_cx| ResizeDragGhost)
         })
         .drag_move_refresh(gpui::DragMoveRefresh::Preview)
     }
@@ -420,6 +407,11 @@ pub(super) fn renderable_conflict_file(
     conflict_resolver: &ConflictResolverUiState,
     target_path: &std::path::Path,
 ) -> RenderableConflictFile {
+    if conflict_resolver.refresh_deferred
+        && let Some(file) = conflict_resolver.cached_loaded_file_for_target(repo.id, target_path)
+    {
+        return RenderableConflictFile::File(file.clone());
+    }
     match &repo.conflict_state.conflict_file {
         Loadable::Ready(Some(file)) if file.path == target_path => {
             RenderableConflictFile::File(file.clone())
@@ -700,7 +692,7 @@ pub(super) enum ConflictVSplitResizeHandle {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ConflictVSplitResizeState {
     pub(super) start_y: Pixels,
-    pub(super) start_ratio: f32,
+    pub(super) start_height: Pixels,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -819,8 +811,8 @@ impl DiffTextPairMatch {
         &self,
         source_visible_ix: usize,
         region: DiffTextRegion,
-    ) -> smallvec::SmallVec<[Range<usize>; 2]> {
-        let mut out: smallvec::SmallVec<[Range<usize>; 2]> = smallvec::SmallVec::new();
+    ) -> smallvec::SmallVec<Range<usize>, 2> {
+        let mut out: smallvec::SmallVec<Range<usize>, 2> = smallvec::SmallVec::new();
         for span in &self.spans {
             if span.source_visible_ix == source_visible_ix
                 && span.region == region
@@ -970,6 +962,7 @@ pub(super) struct FocusedDiffPane {
 
 pub(super) struct WindowRepositories {
     pub(super) navigation: super::nav_timeline_host::WindowNavigation,
+    pub(super) side_panels: Entity<super::side_panels::SidePanels>,
     pub(super) active: ActiveRepoIndex,
     pub(super) registered_workdirs: Arc<[std::path::PathBuf]>,
 }
@@ -982,6 +975,16 @@ pub(super) struct WindowStartupWork {
     pub(super) large_file_tools: super::large_file_tools_probe::LargeFileToolsProbeOwner,
 }
 
+/// Submodule prompts the state opened, waiting for the next render, which
+/// has a `Window` to open them in.
+#[derive(Default)]
+pub(super) struct PendingSubmodulePrompts {
+    pub(super) unpushed: Option<gitcomet_state::model::UnpushedSubmodulesPrompt>,
+    pub(super) linked_push: Option<gitcomet_state::model::LinkedPushPrompt>,
+    pub(super) checkout: Option<gitcomet_state::model::SubmoduleCheckoutPrompt>,
+    pub(super) trust: Option<gitcomet_state::model::SubmoduleTrustPromptState>,
+    pub(super) trust_check: Option<gitcomet_state::model::SubmoduleTrustCheckState>,
+}
 pub struct GitCometView {
     pub(super) store: Arc<AppStore>,
     pub(super) state: Arc<AppState>,
@@ -1017,7 +1020,7 @@ pub struct GitCometView {
     pub(super) theme: AppTheme,
     pub(super) title_bar: Entity<TitleBarView>,
     pub(super) sidebar_pane: Entity<SidebarPaneView>,
-    pub(super) _sidebar_header_subscription: gpui::Subscription,
+    pub(super) _pane_subscriptions: [gpui::Subscription; 3],
     pub(super) diff_renderer: Entity<DiffRenderer>,
     pub(super) main_pane: Entity<MainPaneView>,
     pub(super) details_pane: Entity<DetailsPaneView>,
@@ -1055,7 +1058,7 @@ pub struct GitCometView {
     pub(super) pre_palette_focus: Option<FocusHandle>,
     pub(super) focused_diff_pane: Option<FocusedDiffPane>,
     pub(super) focused_mergetool_bootstrap: Option<FocusedMergetoolBootstrap>,
-    pub(super) submodule_diff_bootstrap: Option<SubmoduleDiffBootstrap>,
+    pub(super) pending_submodule: Option<super::repo_open::PendingSubmoduleNavigation>,
     pub(super) deferred_repo_bootstrap: Option<DeferredRepoBootstrap>,
     pub(super) startup_repo_runtime_adoption: Option<gitcomet_core::process::GitRuntimeState>,
     pub(super) pending_repo_open_reservations: FxHashMap<std::path::PathBuf, PendingRepoOpen>,
@@ -1064,12 +1067,11 @@ pub struct GitCometView {
     pub(super) splash_backdrop_image: Arc<gpui::Image>,
 
     pub(super) last_window_size: Size<Pixels>,
-    pub(super) ui_window_size_last_seen: Size<Pixels>,
-    pub(super) ui_settings_persist_seq: u64,
+    pub(super) ui_persistence: super::ui_persistence::WindowPersistence,
     pub(super) workspace_persist_seq: u64,
     #[cfg(test)]
     pub(super) ui_settings_persist_requests_for_test: u64,
-    pub(super) last_repo_activation_dispatch_at: FxHashMap<RepoId, Instant>,
+    pub(super) activation_refreshes: ActivationRefreshes,
     /// Set when a deactivation was caused by a move/resize grab we requested, so
     /// the matching re-activation does not trigger a repo refresh.
     pub(super) window_grab_activation_suppressed_at: Option<Instant>,
@@ -1176,15 +1178,7 @@ pub struct GitCometView {
     pub(super) pending_quit_other_views: Vec<gpui::WeakEntity<GitCometView>>,
     pub(super) pending_pull_reconcile_prompt: Option<RepoId>,
     pub(super) pending_branch_exists_prompt: Option<BranchExistsPromptState>,
-    pub(super) pending_force_delete_branch_prompt:
-        Option<gitcomet_state::model::ForceDeleteBranchPrompt>,
-    pub(super) pending_force_delete_branch_centered: bool,
-    pub(super) pending_force_remove_worktree_prompt:
-        Option<gitcomet_state::model::ForceRemoveWorktreePrompt>,
-    pub(super) pending_submodule_trust_prompt:
-        Option<gitcomet_state::model::SubmoduleTrustPromptState>,
-    pub(super) pending_submodule_trust_check:
-        Option<gitcomet_state::model::SubmoduleTrustCheckState>,
+    pub(super) pending_submodule_prompts: PendingSubmodulePrompts,
     /// Hook chains queued to open once render has a `Window`. A chain is
     /// identified by the outer Git operation, so pre- and post-hooks from one
     /// command share the same presentation lifecycle.

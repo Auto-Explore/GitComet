@@ -6,77 +6,184 @@
 
 use super::{
     ConflictResolverViewMode, ContextMenuAction, ContextMenuModel, DiffArea, DiffRenderer,
-    DiffViewOption, InteractiveRebaseAction, Msg, PopoverHost, PopoverKind, PushRequest, Window,
-    add_repo_menu, app_menu, branch_group, components, context_menu_entry_action_at, push_request,
-    repo_picker, resolve_checkout_file_path, session,
+    DiffViewOption, InteractiveRebaseAction, Msg, PopoverAnchor, PopoverHost, PopoverKind,
+    PushRequest, Window, add_repo_menu, app_menu, branch_group, components,
+    context_menu_entry_action_at, push_request, repo_picker, resolve_checkout_file_path, session,
 };
 use crate::view::WorktreePopoverKind;
+use crate::view::external_diff::Snapshots;
+use crate::view::external_tools::{self, ExternalTool};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
-use gitcomet_state::history_filter::HistoryFilterMsg;
+use crate::view::panels::FileEdit;
+use gitcomet_core::domain::{DiffTarget, FileStatusKind};
+use gitcomet_core::external_tool::DifftoolCommand;
+use gitcomet_core::services::DifftoolOutcome;
+use gitcomet_state::model::RepoId;
+use gitcomet_state::msg::FetchMsg;
 
 /// Every remote tag into a local tag of the same name; unforced, so a tag that
 /// differs locally is reported, never moved.
 const TAGS_REFSPEC: &str = "refs/tags/*:refs/tags/*";
 
 impl PopoverHost {
+    /// Previews leaving bare mode and asks to confirm it.
+    fn preview_disable_bare_mode(
+        &mut self,
+        repo_id: RepoId,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.store.dispatch(Msg::PreviewDisableBareMode { repo_id });
+        self.open_popover(
+            PopoverKind::Repo {
+                repo_id,
+                kind: crate::view::RepoPopoverKind::DisableBareModeConfirm,
+            },
+            super::super::PopoverAnchor::Centered,
+            window,
+            cx,
+        );
+    }
+
+    fn prompt_for_difftool(&mut self, message: &str, cx: &mut gpui::Context<Self>) {
+        self.push_toast(components::ToastKind::Warning, message.to_owned(), cx);
+        external_tools::open_settings(cx);
+    }
+
+    fn launch_mergetool(
+        &mut self,
+        repo_id: RepoId,
+        path: std::path::PathBuf,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Err(message) = external_tools::launch_merge(&self.store, repo_id, path, cx) {
+            self.push_toast(components::ToastKind::Warning, message.to_owned(), cx);
+        }
+    }
+
+    fn launch_difftool(
+        &mut self,
+        repo_id: RepoId,
+        target: DiffTarget,
+        kind: FileStatusKind,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(repo) = self.state.repos.iter().find(|repo| repo.id == repo_id) else {
+            self.warn_repository_gone(cx);
+            return;
+        };
+        let lifetime = repo.lifetime();
+        let tool = match ExternalTool::Diff
+            .current(cx)
+            .map(DifftoolCommand::parse)
+            .transpose()
+        {
+            Ok(tool) => tool,
+            Err(message) => {
+                self.prompt_for_difftool(message, cx);
+                return;
+            }
+        };
+        let request = self.store.repository_read(repo_id, lifetime);
+        let (snapshots, cleanup) = Snapshots::for_app(cx);
+        cx.spawn(async move |host, cx| {
+            let Some(result) = request.run(gitcomet_core::services::CancellationToken::new(), move |repo, _| {
+                let repo = repo.ok_or_else(|| anyhow::anyhow!("The repository was closed."))?;
+                snapshots.run(repo, &target, kind, tool)
+            }).await else { return };
+            drop(cleanup);
+            let _ = host.update(cx, |host, cx| match result {
+                Ok(DifftoolOutcome::Launched) => {}
+                Ok(DifftoolOutcome::NotConfigured) => host.prompt_for_difftool(
+                    "Set diff.guitool or diff.tool in Git, or enter a command in Global Settings → Diff.",
+                    cx,
+                ),
+                Err(error) => host.push_toast(
+                    components::ToastKind::Error,
+                    format!("Could not open external diff. {error}"),
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
+    fn show_repository_canvas(&self, cx: &mut gpui::App) {
+        let _ = self
+            .root_view
+            .request(RootRequest::ShowRepositoryCanvas, None, cx);
+    }
+
+    fn edit_file(&self, repo_id: RepoId, file: FileEdit, window: &mut Window, cx: &mut gpui::App) {
+        match file {
+            FileEdit::WorkingTree(path) => {
+                self.show_repository_canvas(cx);
+                self.store.dispatch(Msg::OpenFileEditor { repo_id, path });
+            }
+            FileEdit::Diff { target, editing } => {
+                super::diff_editor::toggle_editor(self, repo_id, &target, editing, window, cx);
+            }
+        }
+    }
+
     fn defer_diff_update(
         &self,
         cx: &mut gpui::App,
         update: impl FnOnce(&mut DiffRenderer, &mut gpui::Context<DiffRenderer>) + 'static,
     ) {
-        let renderer = self.diff_renderer.clone();
+        let renderer = self.diff_menu_renderer().clone();
         cx.defer(move |cx| renderer.update(cx, update));
     }
 
-    /// Notes a diff view option for the menu's checks, then applies it to
-    /// the pane once the menu's own update is done.
-    fn set_diff_view_option(&mut self, option: DiffViewOption, cx: &mut gpui::Context<Self>) {
+    fn set_diff_view_option(&self, option: DiffViewOption, cx: &mut gpui::Context<Self>) {
         match option {
-            DiffViewOption::Whitespace(mode) => {
-                self.diff_whitespace_mode = mode;
-                self.defer_diff_update(cx, move |pane, cx| {
-                    pane.set_diff_whitespace_mode_and_persist(mode, cx);
-                });
-            }
-            DiffViewOption::Case(mode) => {
-                self.diff_case_mode = mode;
-                self.defer_diff_update(cx, move |pane, cx| {
-                    pane.set_diff_case_mode_and_persist(mode, cx);
-                });
-            }
-            DiffViewOption::Layout(mode) => {
-                self.diff_layout_mode = mode;
-                self.defer_diff_update(cx, move |pane, cx| {
-                    pane.set_diff_layout_mode_and_persist(mode, cx);
-                });
-            }
-            DiffViewOption::RevealWhitespace(enabled) => {
-                self.diff_reveal_whitespace_chars = enabled;
-                self.defer_diff_update(cx, move |pane, cx| {
-                    pane.set_diff_reveal_whitespace_chars_and_persist(enabled, cx);
-                });
-            }
-            DiffViewOption::WordWrap(enabled) => {
-                self.diff_word_wrap = enabled;
-                self.defer_diff_update(cx, move |pane, cx| {
-                    pane.set_diff_word_wrap_and_persist(enabled, cx);
-                });
-            }
-            DiffViewOption::LineNumbers(enabled) => {
-                self.diff_show_line_numbers = enabled;
-                self.defer_diff_update(cx, move |pane, cx| {
-                    pane.set_diff_show_line_numbers_and_persist(enabled, cx);
-                });
+            DiffViewOption::MarkerMap(enabled) => {
+                crate::view::preference_sync::set_show_marker_map(enabled, cx);
             }
             DiffViewOption::ItalicComments(enabled) => {
                 crate::view::preference_sync::update_italic_comments(cx, move |_| enabled);
             }
-            DiffViewOption::Lens(enabled) => {
-                self.diff_lens = enabled;
+            DiffViewOption::Whitespace(mode) => self.defer_diff_update(cx, move |pane, cx| {
+                pane.set_diff_whitespace_mode_and_persist(mode, cx);
+            }),
+            DiffViewOption::Case(mode) => self.defer_diff_update(cx, move |pane, cx| {
+                pane.set_diff_case_mode_and_persist(mode, cx);
+            }),
+            DiffViewOption::Layout(mode) => self.defer_diff_update(cx, move |pane, cx| {
+                pane.set_diff_layout_mode_and_persist(mode, cx);
+            }),
+            DiffViewOption::RevealWhitespace(enabled) => {
                 self.defer_diff_update(cx, move |pane, cx| {
-                    pane.set_diff_lens_and_persist(enabled, cx);
-                });
+                    pane.set_diff_reveal_whitespace_chars_and_persist(enabled, cx);
+                })
             }
+            DiffViewOption::WordWrap(enabled) => self.defer_diff_update(cx, move |pane, cx| {
+                pane.set_diff_word_wrap_and_persist(enabled, cx);
+            }),
+            DiffViewOption::LineNumbers(enabled) => self.defer_diff_update(cx, move |pane, cx| {
+                pane.set_diff_show_line_numbers_and_persist(enabled, cx);
+            }),
+            DiffViewOption::Lens(enabled) => self.defer_diff_update(cx, move |pane, cx| {
+                pane.set_diff_lens_and_persist(enabled, cx);
+            }),
+        }
+    }
+
+    fn open_from_menu(
+        &mut self,
+        kind: PopoverKind,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match (&kind, self.popover_anchor.clone()) {
+            (PopoverKind::CloseRepoGroupConfirm(_), _) => {
+                self.open_popover_centered(kind, window, cx);
+            }
+            // A picker that replaces its menu drops from the menu's own invoker.
+            (PopoverKind::RemoteBranchPicker(_), Some(PopoverAnchor::Bounds(bounds))) => {
+                self.open_popover_for_bounds(kind, bounds, window, cx);
+            }
+            _ => self.open_popover_at(kind, self.popover_anchor_point(), window, cx),
         }
     }
 
@@ -86,26 +193,17 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.bare_action_reason(&action).is_some() {
-            self.explain_working_tree_required(cx);
+        if let Some(reason) = self.bare_action_reason(&action) {
+            self.explain_unavailable(reason, cx);
             return;
         }
-        let mut close_after_action = true;
-        let mut restore_diff_panel_focus_after_action = false;
+        let mut restore_diff_panel_focus_after_action =
+            matches!(action, ContextMenuAction::SetDiffViewOption(_));
+        let mut close_after_action = !restore_diff_panel_focus_after_action;
         let mut restore_invoker_focus_after_action = true;
         match action {
             ContextMenuAction::PreviewDisableBareMode { repo_id } => {
-                self.store.dispatch(Msg::PreviewDisableBareMode { repo_id });
-                self.open_popover(
-                    PopoverKind::Repo {
-                        repo_id,
-                        kind: crate::view::RepoPopoverKind::DisableBareModeConfirm,
-                    },
-                    super::super::PopoverAnchor::Centered,
-                    window,
-                    cx,
-                );
-                return;
+                return self.preview_disable_bare_mode(repo_id, window, cx);
             }
             ContextMenuAction::Explorer {
                 repo_id,
@@ -205,25 +303,25 @@ impl PopoverHost {
             ContextMenuAction::SelectDiff { repo_id, target } => {
                 self.store.dispatch(Msg::SelectDiff { repo_id, target });
             }
+            ContextMenuAction::LaunchDifftool {
+                repo_id,
+                target,
+                kind,
+            } => self.launch_difftool(repo_id, target, kind, cx),
             ContextMenuAction::OpenFileContent {
                 repo_id,
                 source,
                 path,
             } => {
-                let _ = self
-                    .root_view
-                    .request(RootRequest::ShowRepositoryCanvas, None, cx);
+                self.show_repository_canvas(cx);
                 self.store.dispatch(Msg::OpenFileContent {
                     repo_id,
                     source,
                     path,
                 });
             }
-            ContextMenuAction::EditFile { repo_id, path } => {
-                let _ = self
-                    .root_view
-                    .request(RootRequest::ShowRepositoryCanvas, None, cx);
-                self.store.dispatch(Msg::OpenFileEditor { repo_id, path });
+            ContextMenuAction::EditFile { repo_id, file } => {
+                self.edit_file(repo_id, file, window, cx)
             }
             ContextMenuAction::DiscardFileEdits { repo_id, path } => {
                 self.diff_renderer.update(cx, |pane, cx| {
@@ -255,8 +353,11 @@ impl PopoverHost {
                 self.store.dispatch(Msg::ResetBrowseToLive { repo_id });
             }
             ContextMenuAction::ToggleFileBrowserDir { repo_id, path } => {
-                self.store
-                    .dispatch(Msg::ToggleFileBrowserDir { repo_id, path });
+                self.sidebar_pane.update(cx, |pane, cx| {
+                    if pane.active_repo_id() == Some(repo_id) {
+                        pane.toggle_explorer_dir(path, cx);
+                    }
+                });
             }
             ContextMenuAction::SetFileListFolderCollapsed {
                 repo_id,
@@ -299,19 +400,17 @@ impl PopoverHost {
                     }
                 }
             }
-            // The branch tree's collapse state is view-owned rather than a
-            // store message, so these four go through the sidebar pane.
-            ContextMenuAction::ToggleSidebarCollapseKey { collapse_key } => {
-                self.sidebar_pane.update(cx, |pane, cx| {
-                    pane.toggle_active_repo_collapse_key(collapse_key, cx);
-                });
-            }
             ContextMenuAction::SetSidebarCollapseKey {
                 collapse_key,
                 collapsed,
             } => {
                 self.sidebar_pane.update(cx, |pane, cx| {
                     pane.set_active_repo_collapse_key(collapse_key, collapsed, cx);
+                });
+            }
+            ContextMenuAction::HideSidebarSection { section_key } => {
+                self.sidebar_pane.update(cx, |pane, cx| {
+                    pane.hide_section(&section_key, cx);
                 });
             }
             ContextMenuAction::SetBranchGroupCollapsedRecursive {
@@ -336,15 +435,7 @@ impl PopoverHost {
                 path,
                 focused,
             } => {
-                let targets =
-                    branch_group::focus_targets(self, repo_id, section, remote.as_deref(), &path);
-                if !targets.is_empty() {
-                    self.store.dispatch(HistoryFilterMsg::FocusRefs {
-                        repo_id,
-                        targets,
-                        focused,
-                    });
-                }
+                branch_group::set_focus(self, repo_id, section, remote.as_deref(), &path, focused);
             }
             ContextMenuAction::ConfirmDeleteBranchGroup {
                 repo_id,
@@ -490,9 +581,7 @@ impl PopoverHost {
                     self.warn_repository_gone(cx);
                     return;
                 }
-                let _ = self
-                    .root_view
-                    .request(RootRequest::ShowRepositoryCanvas, None, cx);
+                self.show_repository_canvas(cx);
                 self.store.dispatch(Msg::SetActiveRepo { repo_id });
             }
             ContextMenuAction::CloseRepo { repo_id } if !self.repo_is_open(repo_id) => {
@@ -552,10 +641,9 @@ impl PopoverHost {
                 // Deferred: it may close or reset the window this host is in.
                 cx.defer(move |cx| crate::app::delete_workspace(cx, workspace_id));
             }
-            ContextMenuAction::OpenWorkspaceSettings { workspace_id } => {
-                cx.defer(move |cx| {
-                    crate::view::open_settings_window_to_workspace(cx, workspace_id);
-                });
+            ContextMenuAction::OpenSettings(destination) => {
+                let origin = window.window_handle();
+                cx.defer(move |cx| destination.open(origin, cx));
             }
             ContextMenuAction::PinRepository { path } => {
                 let _ = crate::session_writes::persist_pinned_repo(&path);
@@ -576,7 +664,7 @@ impl PopoverHost {
                 // guard keeps it that way: a pin is what keeps a closed
                 // repository listed, so forgetting one would strand it.
                 if !self.cached_pinned_repos.contains(&path) {
-                    let _ = crate::session_writes::remove_recent_repo(&path);
+                    self.store.forget_recent_repo(&path);
                     self.cached_recent_repos.retain(|recent| recent != &path);
                 }
                 close_after_action = false;
@@ -602,42 +690,21 @@ impl PopoverHost {
                     pane.open_submodule_inner_diff(path, target, cx);
                 });
             }
-            ContextMenuAction::ExportPatch { repo_id, commit_id } => {
-                cx.stop_propagation();
-                let view = cx.weak_entity();
-                let sha = commit_id.as_ref();
-                let short = sha.get(0..8).unwrap_or(sha).to_string();
-                let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-                    files: false,
-                    directories: true,
-                    multiple: false,
-                    prompt: Some("Export patch to folder".into()),
-                    directory: None,
-                });
-                window
-                    .spawn(cx, async move |cx| {
-                        let result = rx.await;
-                        let paths = match result {
-                            Ok(Ok(Some(paths))) => paths,
-                            Ok(Ok(None)) => return,
-                            Ok(Err(_)) | Err(_) => return,
-                        };
-                        let Some(folder) = paths.into_iter().next() else {
-                            return;
-                        };
-                        let dest = folder.join(format!("commit-{short}.patch"));
-                        let _ = view.update(cx, |this, cx| {
-                            this.store.dispatch(Msg::ExportPatch {
-                                repo_id,
-                                commit_id: commit_id.clone(),
-                                dest,
-                            });
-                            cx.notify();
-                        });
-                    })
-                    .detach();
-                self.close_popover(cx);
-                return;
+            ContextMenuAction::ExportPatch {
+                repo_id,
+                commit_id,
+                multiple,
+            } => {
+                self.prompt_export_patch(repo_id, commit_id, multiple, window, cx);
+            }
+            ContextMenuAction::CopyCommitChanges { repo_id, commit_id } => {
+                self.copy_commit_changes(repo_id, commit_id, cx);
+            }
+            ContextMenuAction::CopyCommitMessages {
+                repo_id,
+                commit_ids,
+            } => {
+                self.copy_commit_messages(repo_id, commit_ids, cx);
             }
             ContextMenuAction::CheckoutCommit { repo_id, commit_id } => {
                 self.store
@@ -751,22 +818,11 @@ impl PopoverHost {
                 self.store.dispatch(Msg::CheckoutBranch { repo_id, name });
             }
             ContextMenuAction::DeleteBranch { repo_id, name } => {
-                self.root_view
-                    .request(RootRequest::SetForceDeleteBranchCentered(false), None, cx);
                 self.store.dispatch(Msg::DeleteBranch { repo_id, name });
             }
-            ContextMenuAction::ToggleBranchGroupPin { repo_id, group_key } => {
+            ContextMenuAction::ToggleSidebarPin { repo_id, key } => {
                 self.sidebar_pane.update(cx, |pane, cx| {
-                    pane.toggle_sidebar_pin(repo_id, group_key, cx);
-                });
-            }
-            ContextMenuAction::ToggleBranchPin {
-                repo_id,
-                section,
-                name,
-            } => {
-                self.sidebar_pane.update(cx, |pane, cx| {
-                    pane.toggle_pinned_branch(repo_id, section, &name, cx);
+                    pane.toggle_sidebar_pin(repo_id, key, cx);
                 });
             }
             ContextMenuAction::HistoryFilter(message) => self.store.dispatch(message),
@@ -784,41 +840,26 @@ impl PopoverHost {
                     pane.set_list_file_layout(repo_id, list, layout, cx);
                 });
             }
-            ContextMenuAction::SetImageSampling { mode } => {
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.set_image_preferences(Some(mode), None, cx)
-                });
-            }
-            ContextMenuAction::SetImageSmoothFilter { filter } => {
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.set_image_preferences(None, Some(filter), cx)
-                });
+            ContextMenuAction::SetImageSampling(choice) => {
+                self.diff_renderer
+                    .update(cx, |pane, cx| pane.set_image_preferences(choice, cx));
             }
             ContextMenuAction::ImageZoom { zoom } => {
                 crate::view::image_preview::apply_menu_zoom(zoom, window, cx);
             }
             ContextMenuAction::SetTextEncoding { encoding } => {
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.set_text_encoding_override(encoding, cx);
-                    });
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_text_encoding_override(encoding, cx);
                 });
             }
             ContextMenuAction::SaveWithEncoding { format } => {
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.set_save_text_format(format, cx);
-                    });
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_save_text_format(format, cx);
                 });
             }
             ContextMenuAction::ConvertLineEndings { ending } => {
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.convert_file_editor_line_endings(ending, cx);
-                    });
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.convert_file_editor_line_endings(ending, cx);
                 });
             }
             ContextMenuAction::SetTabSize { size } => {
@@ -829,25 +870,24 @@ impl PopoverHost {
                 self.diff_renderer
                     .update(cx, |pane, _| pane.add_text_encoding_rule(rule));
             }
+            ContextMenuAction::SetDiffViewMode { mode } => {
+                self.defer_diff_update(cx, move |pane, cx| pane.choose_diff_layout(mode, cx));
+            }
             ContextMenuAction::SetDiffContentMode { mode } => {
-                self.diff_content_mode = mode;
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.set_diff_content_mode_and_persist(mode, cx);
-                    });
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_content_mode_and_persist(mode, cx);
                 });
             }
-            ContextMenuAction::SetDiffViewOption(option) => {
-                close_after_action = false;
-                restore_diff_panel_focus_after_action = true;
-                self.set_diff_view_option(option, cx);
+            ContextMenuAction::SetDiffPlacement { placement } => {
+                use crate::view::panes::diff::services::DiffCommand;
+                let commands = self.primary_diff_renderer.read(cx).commands.clone();
+                commands.defer(DiffCommand::SetPlacement(placement), cx);
             }
+            ContextMenuAction::SetDiffViewOption(option) => self.set_diff_view_option(option, cx),
             ContextMenuAction::SetDiffEngineOverride { engine } => {
                 restore_diff_panel_focus_after_action = true;
-                let renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    renderer.update(cx, |pane, cx| pane.set_diff_engine_override(engine, cx));
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_engine_override(engine, cx);
                 });
             }
             ContextMenuAction::SetExplorerVisibility {
@@ -997,7 +1037,7 @@ impl PopoverHost {
                 }
             }
             ContextMenuAction::LaunchMergetool { repo_id, path } => {
-                self.store.dispatch(Msg::LaunchMergetool { repo_id, path });
+                self.launch_mergetool(repo_id, path, cx)
             }
             ContextMenuAction::RunLargeFileCommand { repo_id, command } => {
                 self.store
@@ -1007,15 +1047,11 @@ impl PopoverHost {
                 self.store.dispatch(Msg::LoadLfsLocks { repo_id });
             }
             ContextMenuAction::FetchAll { repo_id } => {
-                self.store
-                    .dispatch(Msg::Fetch(gitcomet_state::msg::FetchMsg::All { repo_id }));
+                self.store.dispatch(Msg::Fetch(FetchMsg::All { repo_id }));
             }
             ContextMenuAction::FetchRemote { repo_id, remote } => {
                 self.store
-                    .dispatch(Msg::Fetch(gitcomet_state::msg::FetchMsg::Remote {
-                        repo_id,
-                        remote,
-                    }));
+                    .dispatch(Msg::Fetch(FetchMsg::Remote { repo_id, remote }));
             }
             ContextMenuAction::PruneMergedBranches { repo_id } => {
                 self.store.dispatch(Msg::PruneMergedBranches { repo_id });
@@ -1029,6 +1065,10 @@ impl PopoverHost {
             ContextMenuAction::LoadSubmodule { repo_id, path } => {
                 self.store.dispatch(Msg::LoadSubmodule { repo_id, path });
             }
+            ContextMenuAction::UpdateSubmoduleToRecorded { repo_id, path } => {
+                self.store
+                    .dispatch(Msg::UpdateSubmoduleToRecorded { repo_id, path });
+            }
             ContextMenuAction::LoadWorktrees { repo_id } => {
                 self.store.dispatch(Msg::LoadWorktrees { repo_id });
             }
@@ -1036,12 +1076,14 @@ impl PopoverHost {
                 self.store.dispatch(Msg::LoadStashes { repo_id });
             }
             ContextMenuAction::FetchTags { repo_id, remote } => {
-                self.store
-                    .dispatch(Msg::Fetch(gitcomet_state::msg::FetchMsg::Refspecs {
-                        repo_id,
-                        remote,
-                        refspecs: vec![TAGS_REFSPEC.to_owned()],
-                    }));
+                self.store.dispatch(Msg::Fetch(FetchMsg::Refspecs {
+                    repo_id,
+                    remote,
+                    refspecs: vec![TAGS_REFSPEC.to_owned()],
+                }));
+            }
+            ContextMenuAction::GitFlow { repo_id, resume } => {
+                self.store.dispatch(Msg::GitFlow(resume.message(repo_id)))
             }
             ContextMenuAction::Pull { repo_id, mode } => {
                 self.store.dispatch(Msg::Pull { repo_id, mode });
@@ -1071,29 +1113,15 @@ impl PopoverHost {
             ContextMenuAction::SquashRef { repo_id, reference } => {
                 self.store.dispatch(Msg::SquashRef { repo_id, reference });
             }
-            ContextMenuAction::ApplyStash { repo_id, index } => {
-                self.store.dispatch(Msg::ApplyStash { repo_id, index });
-            }
-            ContextMenuAction::PopStash { repo_id, index } => {
-                self.store.dispatch(Msg::PopStash { repo_id, index });
-            }
-            ContextMenuAction::DropStashConfirm {
+            ContextMenuAction::Stash {
                 repo_id,
-                index,
-                message,
+                stash,
+                purpose,
             } => {
-                let anchor = self.popover_anchor_point();
-                self.open_popover_at(
-                    PopoverKind::StashDropConfirm {
-                        repo_id,
-                        index,
-                        message,
-                    },
-                    anchor,
-                    window,
-                    cx,
-                );
-                return;
+                if let Some(confirm) = self.pick_stash(repo_id, &stash, purpose, cx) {
+                    self.open_popover_at(confirm, self.popover_anchor_point(), window, cx);
+                    return;
+                }
             }
             ContextMenuAction::PushWithTags { repo_id, mode } => {
                 let anchor = self.popover_anchor_point();
@@ -1107,41 +1135,24 @@ impl PopoverHost {
                     .repos
                     .iter()
                     .find(|repo| repo.id == repo_id)
-                    .map(|repo| push_request(repo, &self.state.large_file_settings))
-                    .unwrap_or(PushRequest::NotReady);
+                    .map(|repo| push_request(repo, &self.state.large_file_settings));
                 match request {
-                    PushRequest::Push => self.store.dispatch(Msg::Push { repo_id }),
-                    PushRequest::SetUpstream { remote } => {
-                        let anchor = self.popover_anchor_point();
+                    Some(PushRequest::Push) => self.store.dispatch(Msg::Push { repo_id }),
+                    Some(PushRequest::SetUpstream { remote }) => {
                         self.open_popover_at(
                             PopoverKind::PushSetUpstreamPrompt {
                                 repo_id,
-                                remote,
-                                configure_only_for: None,
+                                remote: remote.to_owned(),
+                                target: None,
                             },
-                            anchor,
+                            self.popover_anchor_point(),
                             window,
                             cx,
                         );
                         return;
                     }
-                    PushRequest::NoRemotes | PushRequest::NotReady => {}
+                    Some(PushRequest::Unavailable(_)) | None => {}
                 }
-            }
-            ContextMenuAction::SetUpstreamBranch {
-                repo_id,
-                branch,
-                upstream,
-            } => {
-                self.store.dispatch(Msg::SetUpstreamBranch {
-                    repo_id,
-                    branch,
-                    upstream,
-                });
-            }
-            ContextMenuAction::UnsetUpstreamBranch { repo_id, branch } => {
-                self.store
-                    .dispatch(Msg::UnsetUpstreamBranch { repo_id, branch });
             }
             ContextMenuAction::LoadInteractiveRebaseSetup { repo_id, base } => {
                 self.store
@@ -1209,15 +1220,15 @@ impl PopoverHost {
             ContextMenuAction::OpenFileHistory { repo_id, path } => {
                 // The tab's filter takes the focus; the invoker must not take it back.
                 restore_invoker_focus_after_action = false;
-                let _ = self.root_view.request(
-                    RootRequest::OpenFileHistory { repo_id, path },
-                    Some(window),
+                crate::view::GitCometView::defer_open_file_history(
+                    &self.root_view,
+                    repo_id,
+                    path,
                     cx,
                 );
             }
             ContextMenuAction::OpenPopover { kind } => {
-                let anchor = self.popover_anchor_point();
-                self.open_popover_at(kind, anchor, window, cx);
+                self.open_from_menu(kind, window, cx);
                 return;
             }
             ContextMenuAction::OpenWorktreeAddPrompt { repo_id, prefill } => {
@@ -1304,9 +1315,8 @@ impl PopoverHost {
                 cx.notify();
             }
             ContextMenuAction::ConflictResolverOutputCut { text } => {
-                crate::clipboard::write_text(cx, text, crate::clipboard::CopySource::ContextMenu);
                 self.diff_renderer.update(cx, |pane, cx| {
-                    pane.conflict_resolver_output_delete_selection(cx);
+                    pane.conflict_resolver_output_cut(text, self.window_id, cx);
                 });
             }
             ContextMenuAction::ConflictResolverOutputPaste => {
@@ -1316,24 +1326,13 @@ impl PopoverHost {
                     });
                 }
             }
-            ContextMenuAction::CopyText { text } => {
+            ContextMenuAction::CopyText { subject, text } => {
                 window.activate();
-                crate::clipboard::write_text(cx, text, crate::clipboard::CopySource::ContextMenu);
+                self.copy_text(text, crate::clipboard::CopySource::ContextMenu, subject, cx);
             }
-            ContextMenuAction::CopyLinkAddress { url } => {
+            ContextMenuAction::CopyCommitSha { kind, commit_id } => {
                 window.activate();
-                crate::clipboard::write_text(cx, url, crate::clipboard::CopySource::ContextMenu);
-                self.push_toast(
-                    components::ToastKind::Success,
-                    "Link copied to clipboard".to_string(),
-                    cx,
-                );
-            }
-            ContextMenuAction::CopyCommitSha { commit_id } => {
-                window.activate();
-                let _ = self
-                    .root_view
-                    .request(RootRequest::CopyCommitSha(commit_id), None, cx);
+                kind.copy(&commit_id, self.window_id, cx);
             }
             ContextMenuAction::LoadRemoteMarkdownImage { url } => {
                 if let Some(view) = self.markdown_image_approval.clone() {
@@ -1361,17 +1360,25 @@ impl PopoverHost {
             }
             ContextMenuAction::CopyDiffSelection { text } => {
                 window.activate();
-                crate::clipboard::write_text(
-                    cx,
-                    text,
+                crate::clipboard::copy_selected_text(
+                    self.window_id,
+                    Some(text),
                     crate::clipboard::CopySource::DiffContextMenu,
+                    cx,
                 );
             }
             ContextMenuAction::CopyDiffText { visible_ix, region } => {
                 window.activate();
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.copy_diff_text_for_context_menu_to_clipboard(visible_ix, region, cx);
-                });
+                let selection = self
+                    .diff_renderer
+                    .read(cx)
+                    .diff_text_for_context_menu(visible_ix, region);
+                crate::clipboard::copy_selected_text(
+                    self.window_id,
+                    selection,
+                    crate::clipboard::CopySource::DiffContextMenu,
+                    cx,
+                );
             }
             ContextMenuAction::TerminalCommand {
                 repo_id,
@@ -1481,6 +1488,12 @@ impl PopoverHost {
             ContextMenuAction::DeleteTag { repo_id, name } => {
                 self.store.dispatch(Msg::DeleteTag { repo_id, name });
             }
+            ContextMenuAction::BranchOp { repo_id, op } => {
+                if let Some(prompt) = op.and_then(|op| self.run_branch_op(repo_id, op)) {
+                    self.open_popover_centered(prompt, window, cx);
+                    return;
+                }
+            }
             ContextMenuAction::PushTag {
                 repo_id,
                 remote,
@@ -1504,9 +1517,7 @@ impl PopoverHost {
                 });
             }
         }
-        // A menu floating over a picker is not the popover: it closed itself on
-        // the way in, and whether the picker underneath survives is the picker's
-        // call, not the action's.
+        // A picker owns its nested menus and decides when to dismiss them.
         if close_after_action && !self.suppress_popover_close_after_action {
             if restore_invoker_focus_after_action {
                 self.close_popover_and_restore_focus(window, cx);
@@ -1516,20 +1527,49 @@ impl PopoverHost {
             }
         } else {
             if restore_diff_panel_focus_after_action {
-                let focus = self.diff_renderer.read(cx).diff_panel_focus_handle.clone();
+                let renderer = self.diff_menu_renderer();
+                let focus = renderer.read(cx).diff_panel_focus_handle.clone();
                 window.focus(&focus, cx);
             }
             cx.notify();
         }
     }
 
-    pub(super) fn context_menu_activate_model_entry(
+    /// Runs a menu entry's action for a control outside any menu, such as a
+    /// sidebar row's details, so both run one command. A dialog it opens is
+    /// placed at `at`.
+    pub(in crate::view) fn run_menu_action_at(
         &mut self,
+        action: ContextMenuAction,
+        at: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.popover.is_none() {
+            self.popover_anchor = Some(super::super::PopoverAnchor::Point(at));
+        }
+        self.context_menu_activate_action(action, window, cx);
+    }
+
+    pub(in crate::view::panels::popover) fn context_menu_activate_model_entry(
+        &mut self,
+        generation: u64,
         model: &ContextMenuModel,
         ix: usize,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.menu_generation != generation {
+            return;
+        }
+        if self
+            .store
+            .snapshot()
+            .is_some_and(|state| self.diff_menu_invalidated_by(&state))
+        {
+            self.close_popover(cx);
+            return;
+        }
         if let Some(action) = context_menu_entry_action_at(model, ix) {
             self.context_menu_activate_action(action, window, cx);
         }

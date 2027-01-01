@@ -2,10 +2,10 @@ use super::DiffRenderer;
 use crate::view::documents::buffers::DocumentOwner;
 use crate::view::tooltip_host::TooltipHost;
 use crate::view::{
-    ChangeTrackingView, DiffCaseMode, DiffContentMode, DiffLayoutMode, DiffViewMode,
+    ChangeTrackingView, DiffCaseMode, DiffContentMode, DiffLayoutMode, DiffPlacement, DiffViewMode,
     DiffWhitespaceMode, ErrorReport, PopoverRequest, StatusSection, components,
 };
-use gitcomet_core::domain::{DiffArea, DiffTarget};
+use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget};
 use gitcomet_state::model::RepoId;
 use gpui::{AnyWindowHandle, App, Bounds, Entity, Pixels, Point, SharedString, WeakEntity};
 use std::path::{Path, PathBuf};
@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 pub(in crate::view) enum DiffPreference {
     Content(DiffContentMode),
+    Stream(bool),
     Whitespace(DiffWhitespaceMode),
     Case(DiffCaseMode),
     LayoutMode(DiffLayoutMode),
@@ -31,7 +32,7 @@ pub(in crate::view) enum DiffPopoverAnchor {
 }
 
 pub(in crate::view) enum DiffCommand {
-    PersistSettings,
+    SaveMergeSetting(crate::view::preferences::patch::MergeSetting),
     Preference(DiffPreference),
     Error(ErrorReport),
     Toast(components::ToastKind, SharedString),
@@ -44,7 +45,20 @@ pub(in crate::view) enum DiffCommand {
         repo: RepoId,
         multi_only: bool,
     },
+    ToggleStageFile {
+        repo: RepoId,
+        area: DiffArea,
+        path: PathBuf,
+        anchor: Point<Pixels>,
+    },
     RevealStatus {
+        section: StatusSection,
+        path: PathBuf,
+    },
+    /// The stream moved the selection to `path`: the file list shows it,
+    /// and a single selected row gives way to it.
+    FollowStreamFile {
+        repo: RepoId,
         section: StatusSection,
         path: PathBuf,
     },
@@ -56,6 +70,11 @@ pub(in crate::view) enum DiffCommand {
         repo: RepoId,
         path: PathBuf,
     },
+    SelectShownCommit {
+        repo: RepoId,
+        commit: CommitId,
+    },
+    SetPlacement(DiffPlacement),
     FocusReviewFiles {
         window: AnyWindowHandle,
     },
@@ -77,7 +96,8 @@ pub(in crate::view) trait DiffNavigation {
     fn can_focus_review_files(&self, _window: &gpui::Window, _cx: &App) -> bool {
         false
     }
-    fn layout(&self, cx: &App) -> Option<(Pixels, Pixels, bool, bool)>;
+    /// The width the sidebar and details panes take beside the main pane.
+    fn side_panes_width(&self, cx: &App) -> Option<Pixels>;
     fn selected_paths(
         &self,
         repo: RepoId,

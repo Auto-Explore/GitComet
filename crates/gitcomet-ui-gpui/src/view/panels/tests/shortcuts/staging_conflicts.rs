@@ -7,9 +7,7 @@ fn semantic_conflict_navigation_handles_automatic_deltas_and_projection_rebuilds
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70544);
     let commit_id = CommitId("1122334455667722".into());
@@ -153,7 +151,7 @@ fn semantic_conflict_navigation_handles_automatic_deltas_and_projection_rebuilds
 
     // A block click resets the semantic anchor before subsequent F2/F3/F7
     // traversal, even when another target was selected previously.
-    let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
+    let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
     cx.update(|_window, app| {
         diff_renderer.update(app, |pane, cx| {
             pane.conflict_resolver_select_conflict(0, cx);
@@ -245,9 +243,7 @@ fn diff_editor_staging_context_menu_restores_diff_panel_focus_for_f4(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70560);
     let commit_id = CommitId("abcdef0011223344".into());
@@ -336,9 +332,7 @@ fn diff_editor_staging_context_menu_restores_diff_panel_focus_for_f4(
 #[gpui::test]
 fn space_asks_before_staging_a_file_with_conflict_markers(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70613);
     let commit_id = CommitId("abcdef00112233dd".into());
@@ -376,6 +370,7 @@ fn space_asks_before_staging_a_file_with_conflict_markers(cx: &mut gpui::TestApp
                 path: conflicted.clone(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: Some(gitcomet_core::domain::FileConflictKind::BothModified),
+                submodule: None,
             }]),
         }
         .into(),
@@ -417,9 +412,7 @@ fn space_asks_before_staging_a_file_with_conflict_markers(cx: &mut gpui::TestApp
 #[gpui::test]
 fn space_stages_a_resolved_conflict_without_asking(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70614);
     let commit_id = CommitId("abcdef00112233ee".into());
@@ -445,6 +438,7 @@ fn space_stages_a_resolved_conflict_without_asking(cx: &mut gpui::TestAppContext
                 path: resolved.clone(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: Some(gitcomet_core::domain::FileConflictKind::BothModified),
+                submodule: None,
             }]),
         }
         .into(),
@@ -468,9 +462,7 @@ fn space_stages_a_resolved_conflict_without_asking(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn space_keeps_the_diff_when_the_selected_files_cannot_be_staged(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70612);
     let commit_id = CommitId("abcdef00112233cc".into());
@@ -550,9 +542,7 @@ fn space_keeps_the_diff_when_the_selected_files_cannot_be_staged(cx: &mut gpui::
 #[gpui::test]
 fn ctrl_s_confirms_for_the_whole_ctrl_selected_set(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70614);
     let commit_id = CommitId("abcdef00112233ee".into());
@@ -587,16 +577,19 @@ fn ctrl_s_confirms_for_the_whole_ctrl_selected_set(cx: &mut gpui::TestAppContext
                     path: conflicted.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Modified,
                     conflict: Some(gitcomet_core::domain::FileConflictKind::BothModified),
+                    submodule: None,
                 },
                 gitcomet_core::domain::FileStatus {
                     path: second.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 },
                 gitcomet_core::domain::FileStatus {
                     path: third.clone(),
                     kind: gitcomet_core::domain::FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 },
             ]),
         }
@@ -695,9 +688,7 @@ fn ctrl_selected_unstaged_paths(
 #[gpui::test]
 fn detached_window_focus_space_stages_and_advances_diff(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70564);
     let commit_id = CommitId("abcdef0011223388".into());
@@ -736,9 +727,7 @@ fn detached_window_focus_conflict_quick_pick_uses_global_diff_shortcut_fallback(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70565);
     let commit_id = CommitId("abcdef0011223399".into());
@@ -791,9 +780,7 @@ fn detached_window_focus_conflict_quick_pick_uses_global_diff_shortcut_fallback(
 #[gpui::test]
 fn conflict_resolver_ignores_plain_file_step_keys(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70578);
     let commit_id = CommitId("abcdef0011223395".into());
@@ -808,6 +795,7 @@ fn conflict_resolver_ignores_plain_file_step_keys(cx: &mut gpui::TestAppContext)
         path: path.to_path_buf(),
         kind: gitcomet_core::domain::FileStatusKind::Conflicted,
         conflict: Some(gitcomet_core::domain::FileConflictKind::BothModified),
+        submodule: None,
     };
     repo.status = Loadable::Ready(
         gitcomet_core::domain::RepoStatus {
@@ -880,9 +868,7 @@ fn conflict_resolver_ignores_plain_file_step_keys(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn the_bar_stage_button_stages_and_advances_like_space(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70565);
     let commit_id = CommitId("abcdef0011223389".into());
@@ -930,9 +916,7 @@ fn the_bar_stage_button_stages_and_advances_like_space(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn the_bar_offers_unstage_for_a_staged_file(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70566);
     let commit_id = CommitId("abcdef001122338a".into());
@@ -954,6 +938,7 @@ fn the_bar_offers_unstage_for_a_staged_file(cx: &mut gpui::TestAppContext) {
                 path: staged.clone(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: std::sync::Arc::new(vec![]),
         }
@@ -976,9 +961,7 @@ fn the_bar_offers_unstage_for_a_staged_file(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn the_bar_stage_button_takes_the_selected_files(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70567);
     let commit_id = CommitId("abcdef001122338b".into());
@@ -1039,18 +1022,17 @@ fn the_bar_stage_button_takes_the_selected_files(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn a_mergetool_resolver_closes_from_the_bottom_bar(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(70577);
     let commit_id = CommitId("abcdef0011223394".into());
-    let workdir = tempfile::tempdir().unwrap();
+    let workdir = crate::test_support::canonical_tempdir();
     let path = std::path::PathBuf::from("conflicted.rs");
-    let repo = simple_conflict_repo(repo_id, workdir.path(), &commit_id, path.as_path());
-    let Loadable::Ready(Some(file)) = &repo.conflict_state.conflict_file else {
+    let mut repo = simple_conflict_repo(repo_id, workdir.path(), &commit_id, path.as_path());
+    let Loadable::Ready(Some(file)) = &mut repo.conflict_state.conflict_file else {
         panic!("the fixture holds a conflict file");
     };
     std::fs::write(workdir.path().join(&path), file.current.as_deref().unwrap()).unwrap();
+    file.capture_disk_version(workdir.path());
     apply_state(cx, &view, app_state_with_active_repo(repo));
     wait_for_main_pane_condition(
         cx,
@@ -1063,7 +1045,7 @@ fn a_mergetool_resolver_closes_from_the_bottom_bar(cx: &mut gpui::TestAppContext
         |pane| format!("path={:?}", pane.conflict_resolver.path),
     );
     let exit_code = Arc::new(std::sync::atomic::AtomicI32::new(-1));
-    let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
+    let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
     cx.update(|_window, app| {
         diff_renderer.update(app, |pane, cx| {
             pane.view_mode = GitCometViewMode::FocusedMergetool;
@@ -1099,7 +1081,7 @@ fn a_mergetool_resolver_closes_from_the_bottom_bar(cx: &mut gpui::TestAppContext
         .debug_bounds("conflict_save_close")
         .expect("Save & close");
     cx.simulate_click(close.center(), Modifiers::default());
-    cx.run_until_parked();
+    wait_for_conflict_save(cx, &view);
     assert_eq!(
         exit_code.load(std::sync::atomic::Ordering::SeqCst),
         0,
@@ -1111,6 +1093,101 @@ fn a_mergetool_resolver_closes_from_the_bottom_bar(cx: &mut gpui::TestAppContext
     );
 }
 
+#[gpui::test]
+fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::TestAppContext) {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
+    let repo_id = RepoId(70579);
+    let workdir = crate::test_support::canonical_tempdir();
+    let path = std::path::Path::new("nested/a.txt");
+    let target = workdir.path().join(path);
+    let parked = workdir.path().join("parked");
+    let sibling = workdir.path().join("a.txt");
+    std::fs::create_dir(target.parent().unwrap()).unwrap();
+    std::fs::write(&sibling, b"other conflict").unwrap();
+    let mut repo = simple_conflict_repo(
+        repo_id,
+        workdir.path(),
+        &CommitId("abcdef0011223396".into()),
+        path,
+    );
+    let Loadable::Ready(Some(file)) = &mut repo.conflict_state.conflict_file else {
+        panic!("missing conflict");
+    };
+    std::fs::write(&target, file.current.as_deref().unwrap()).unwrap();
+    file.capture_disk_version(workdir.path());
+    apply_state(cx, &view, app_state_with_active_repo(repo));
+    wait_for_main_pane_condition(
+        cx,
+        &view,
+        "loaded conflict",
+        |pane| pane.conflict_resolver_conflict_count() == 2,
+        |pane| format!("path={:?}", pane.conflict_resolver.path),
+    );
+    let exit_code = Arc::new(AtomicI32::new(-1));
+    let renderer = crate::view::test_support::diff_renderer(cx, &view);
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.view_mode = GitCometViewMode::FocusedMergetool;
+            pane.focused_mergetool_exit_code = Some(exit_code.clone());
+            for ix in 0..2 {
+                pane.conflict_resolver_pick_at(
+                    ix,
+                    crate::view::conflict_resolver::ConflictChoice::Ours,
+                    cx,
+                );
+            }
+        })
+    });
+    draw_and_drain_test_window(cx);
+    std::fs::rename(&target, &parked).unwrap();
+    std::fs::create_dir(&target).unwrap();
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.focused_mergetool_save_and_exit(repo_id, path.to_owned(), cx);
+        })
+    });
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(exit_code.load(Ordering::SeqCst), 2);
+    draw_and_drain_test_window(cx);
+    let copy = workdir.path().join("export.txt");
+    std::fs::write(&copy, b"previous export").unwrap();
+    let save_as = cx.debug_bounds("conflict_save_as").expect("Save As");
+    cx.simulate_click(save_as.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.did_prompt_for_new_path());
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            assert!(pane.conflict_save_pending());
+            pane.focused_mergetool_delete_and_exit(repo_id, path, cx);
+            pane.clear_diff_selection_or_exit(repo_id, cx);
+            assert!(pane.conflict_save_pending());
+        });
+    });
+    cx.simulate_new_path_selection(|_| Some(copy.clone()));
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(exit_code.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        std::fs::read(&copy).unwrap(),
+        b"context before\nours one\nmiddle context\nours two\n"
+    );
+    draw_and_drain_test_window(cx);
+    let retry = cx.debug_bounds("conflict_save_retry").expect("Retry");
+    assert!(target.is_dir());
+    assert_eq!(std::fs::read(&sibling).unwrap(), b"other conflict");
+    std::fs::remove_dir(&target).unwrap();
+    std::fs::rename(&parked, &target).unwrap();
+    cx.simulate_click(retry.center(), Modifiers::default());
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(exit_code.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        std::fs::read(&target).unwrap(),
+        b"context before\nours one\nmiddle context\nours two\n"
+    );
+    assert_eq!(std::fs::read(&sibling).unwrap(), b"other conflict");
+}
+
 /// Taking a whole side in a mergetool window writes the file as Git's checkout
 /// of that side would: here with the CRLF `eol=crlf` gives it, which the
 /// side's blob in the index does not have, and on Unix through a filter.
@@ -1118,10 +1195,8 @@ fn a_mergetool_resolver_closes_from_the_bottom_bar(cx: &mut gpui::TestAppContext
 fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContext) {
     use crate::test_support::git;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
-    let workdir = tempfile::tempdir().unwrap();
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
+    let workdir = crate::test_support::canonical_tempdir();
     let root = workdir.path();
     git(root, &["init", "-q", "-b", "main"]);
     git(root, &["config", "user.name", "GitComet"]);
@@ -1137,14 +1212,16 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
         ] {
             git(root, &["config", key, value]);
         }
-        attributes.push_str("secret.txt filter=rot13\n");
-        cases.push(("secret.txt", "ours\n"));
+        std::fs::create_dir(root.join("nested")).unwrap();
+        attributes.push_str("nested/secret.txt filter=rot13\n");
+        cases.push(("nested/secret.txt", "ours\n"));
     }
     std::fs::write(root.join(".gitattributes"), attributes).unwrap();
     let commit = |side: &str| {
         std::fs::write(root.join("notes.txt"), format!("{side}\r\n")).unwrap();
         if cfg!(unix) {
-            std::fs::write(root.join("secret.txt"), format!("{side}\n")).unwrap();
+            std::fs::write(root.join("secret.txt"), format!("root {side}\n")).unwrap();
+            std::fs::write(root.join("nested/secret.txt"), format!("{side}\n")).unwrap();
         }
         git(root, &["add", "."]);
         git(root, &["commit", "-qm", side]);
@@ -1164,10 +1241,25 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
 
     let repo_id = RepoId(70578);
     let commit_id = CommitId("abcdef0011223395".into());
-    let repo = simple_conflict_repo(repo_id, root, &commit_id, std::path::Path::new("notes.txt"));
-    apply_state(cx, &view, app_state_with_active_repo(repo));
-    let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
+    let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
     for (path, checked_out) in cases {
+        let filtered = path == "nested/secret.txt";
+        let original = std::fs::read(root.join(path)).unwrap();
+        let other = filtered.then(|| std::fs::read(root.join("secret.txt")).unwrap());
+        if filtered {
+            git(root, &["config", "filter.rot13.required", "true"]);
+            git(root, &["config", "filter.rot13.smudge", "false"]);
+        }
+        let mut repo = simple_conflict_repo(repo_id, root, &commit_id, std::path::Path::new(path));
+        let Loadable::Ready(Some(file)) = &mut repo.conflict_state.conflict_file else {
+            panic!("missing conflict")
+        };
+        let ours = git(root, &["cat-file", "blob", &format!(":2:{path}")]);
+        file.ours_bytes = None;
+        file.ours = Some(String::from_utf8(ours.clone()).unwrap().into());
+        file.current_bytes = Some(original.clone().into());
+        file.capture_disk_version(root);
+        apply_state(cx, &view, app_state_with_active_repo(repo));
         let exit_code = Arc::new(std::sync::atomic::AtomicI32::new(-1));
         cx.update(|_window, app| {
             diff_renderer.update(app, |pane, cx| {
@@ -1181,7 +1273,40 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
                 );
             });
         });
-        cx.run_until_parked();
+        wait_for_conflict_save(cx, &view);
+        if let Some(other) = other {
+            assert_eq!(exit_code.load(std::sync::atomic::Ordering::SeqCst), 2);
+            assert_eq!(std::fs::read(root.join(path)).unwrap(), original);
+            assert_eq!(std::fs::read(root.join("secret.txt")).unwrap(), other);
+            git(root, &["read-tree", "theirs"]);
+            git(root, &["read-tree", "-i", "-m", "HEAD~1", "theirs", "HEAD"]);
+            assert_ne!(
+                git(root, &["cat-file", "blob", &format!(":2:{path}")]),
+                ours
+            );
+            assert_eq!(std::fs::read(root.join(path)).unwrap(), original);
+            git(
+                root,
+                &["config", "filter.rot13.smudge", "tr A-Za-z N-ZA-Mn-za-m"],
+            );
+            cx.update(|_, app| {
+                diff_renderer.update(app, |pane, cx| pane.export_focused_save(cx));
+            });
+            let copy = root.join("export.txt");
+            cx.simulate_new_path_selection(|_| Some(copy.clone()));
+            wait_for_conflict_save(cx, &view);
+            assert_eq!(std::fs::read_to_string(copy).unwrap(), checked_out);
+            assert_eq!(std::fs::read(root.join(path)).unwrap(), original);
+            assert_eq!(exit_code.load(std::sync::atomic::Ordering::SeqCst), 2);
+            cx.update(|_, app| {
+                diff_renderer.update(app, |pane, cx| {
+                    assert_eq!(pane.focused_retry_available(), Some(true));
+                    pane.retry_focused_save(cx);
+                })
+            });
+            wait_for_conflict_save(cx, &view);
+            assert_eq!(std::fs::read(root.join("secret.txt")).unwrap(), other);
+        }
         assert_eq!(
             exit_code.load(std::sync::atomic::Ordering::SeqCst),
             0,
@@ -1200,9 +1325,7 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn the_bar_offers_no_save_while_the_conflict_loads(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(70572);
     let commit_id = CommitId("abcdef0011223390".into());
     let workdir = std::env::temp_dir().join(format!(
@@ -1240,9 +1363,7 @@ fn the_bar_offers_no_save_while_the_conflict_loads(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn markers_left_in_the_output_disable_the_bar_saves(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(70573);
     let commit_id = CommitId("abcdef0011223391".into());
     let workdir = std::env::temp_dir().join(format!(
@@ -1262,7 +1383,7 @@ fn markers_left_in_the_output_disable_the_bar_saves(cx: &mut gpui::TestAppContex
         },
         |pane| format!("path={:?}", pane.conflict_resolver.path),
     );
-    let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
+    let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
     cx.update(|_window, app| {
         diff_renderer.update(app, |pane, cx| {
             for ix in 0..2 {
@@ -1314,9 +1435,7 @@ fn markers_left_in_the_output_disable_the_bar_saves(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn a_read_only_view_of_a_conflicted_file_has_no_resolver_header(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(70575);
     let commit_id = CommitId("abcdef0011223392".into());
     let directory = tempfile::tempdir().unwrap();
@@ -1371,9 +1490,7 @@ fn a_read_only_view_of_a_conflicted_file_has_no_resolver_header(cx: &mut gpui::T
 #[gpui::test]
 fn keys_on_a_read_only_view_of_a_conflicted_file_act_on_that_view(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(70576);
     let commit_id = CommitId("abcdef0011223393".into());
     let directory = tempfile::tempdir().unwrap();
@@ -1384,7 +1501,7 @@ fn keys_on_a_read_only_view_of_a_conflicted_file_act_on_that_view(cx: &mut gpui:
         repo.diff_state.content_preview = content_preview;
         repo
     };
-    let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
+    let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
     let press = |cx: &mut gpui::VisualTestContext, chord: &str| -> bool {
         let keystroke = gpui::Keystroke::parse(chord).expect("valid chord");
         cx.update(|window, app| {
@@ -1426,9 +1543,7 @@ fn keys_on_a_read_only_view_of_a_conflicted_file_act_on_that_view(cx: &mut gpui:
 #[gpui::test]
 fn edit_mode_hides_stage_and_unstage(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(70569);
     let commit_id = CommitId("abcdef001122338d".into());
     let directory = tempfile::tempdir().unwrap();
@@ -1464,9 +1579,7 @@ fn edit_mode_hides_stage_and_unstage(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_read_only_file_view_offers_no_staging(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(70570);
     let commit_id = CommitId("abcdef001122338e".into());
     let directory = tempfile::tempdir().unwrap();
@@ -1523,9 +1636,7 @@ fn repeated_stage_scans_share_work_and_reopening_the_repository_drops_the_reply(
     let path = std::path::PathBuf::from("conflict.txt");
     std::fs::write(directory.path().join(&path), "resolved\n").unwrap();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(70619);
     let make_state = || {
         let mut repo =
@@ -1638,8 +1749,7 @@ fn staging_rechecks_new_conflicts_and_retains_marker_warnings_while_status_loads
     let mut repo = shortcut_fixture_repo(repo_id, directory.path(), &CommitId("4242abc".into()));
     set_test_conflict_status(&mut repo, first.clone(), DiffArea::Unstaged);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     apply_state(cx, &view, app_state_with_active_repo(repo));
     let result = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     cx.update(|window, app| {

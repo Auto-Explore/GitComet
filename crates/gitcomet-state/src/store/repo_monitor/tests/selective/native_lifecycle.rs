@@ -138,7 +138,10 @@ fn replacing_repository_root_detaches_old_tree_and_watches_replacement() {
                     break;
                 }
                 Ok(Msg::RepoExternallyChanged { .. }) => {}
-                other => panic!("root replacement did not refresh: {other:?}"),
+                other => panic!(
+                    "root replacement {cycle} did not refresh: {other:?}, coverage: {:?}",
+                    coverage.get()
+                ),
             }
         }
         monitor.settle();

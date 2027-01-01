@@ -60,6 +60,15 @@ pub fn allow_test_repo_local_mergetool_command(repo: &Path, tool_name: &str) {
     crate::repo::allow_test_repo_local_mergetool_command(repo, tool_name);
 }
 
+pub fn open_test_repo_with_trusted_config(
+    workdir: &Path,
+    config: &[&str],
+) -> std::sync::Arc<dyn gitcomet_core::services::GitRepository> {
+    let options = gix::open::Options::isolated().config_overrides(config.iter().copied());
+    let repo = crate::open::open_worktree_repo_with_options(workdir, options).unwrap();
+    std::sync::Arc::new(crate::repo::GixRepo::new(workdir.to_owned(), repo.into_sync()).unwrap())
+}
+
 #[cfg(test)]
 struct TestGitEnv {
     _root: tempfile::TempDir,

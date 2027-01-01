@@ -13,7 +13,11 @@ pub(super) fn panel(
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
-    let actions_disabled = target.paths.is_empty() || !merge_commit_repo_is_ready(repo);
+    let disabled_reason =
+        super::merge_commit_confirm::history_action_disabled_reason(repo).or(target
+            .paths
+            .is_empty()
+            .then_some("Select a file to apply its changes."));
     let revision = gitcomet_core::services::apply_change_revision(&target.source);
     let single = target.paths.len() == 1;
     let listed: Vec<String> = target
@@ -98,7 +102,7 @@ pub(super) fn panel(
                 .child(
                     components::Button::new("apply_file_change_no", "No")
                         .style(components::ButtonStyle::Outlined)
-                        .disabled(actions_disabled)
+                        .disabled_reason(disabled_reason)
                         .on_click(theme, cx, {
                             let dispatch = dispatch.clone();
                             move |this, _e, window, cx| dispatch(this, false, window, cx)
@@ -107,7 +111,7 @@ pub(super) fn panel(
                 .child(
                     components::Button::new("apply_file_change_yes", "Yes")
                         .style(components::ButtonStyle::Filled)
-                        .disabled(actions_disabled)
+                        .disabled_reason(disabled_reason)
                         .on_click(theme, cx, move |this, _e, window, cx| {
                             dispatch(this, true, window, cx)
                         }),

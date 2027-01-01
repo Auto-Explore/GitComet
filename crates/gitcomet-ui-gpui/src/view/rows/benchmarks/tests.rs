@@ -2,31 +2,6 @@ use super::*;
 use crate::perf_alloc::{PerfAllocMetrics, measure_allocations};
 use gitcomet_core::conflict_session::ConflictPayload;
 
-fn in_allocation_test_process(full_name: &str, guard: impl FnOnce()) {
-    const CHILD: &str = "GITCOMET_BENCH_ALLOCATION_TEST_CHILD";
-    let (_, test_name) = full_name.split_once("::").expect("qualified test name");
-    let completed = format!("allocation guard completed: {test_name}");
-    if let Some(child_name) = std::env::var_os(CHILD) {
-        assert_eq!(child_name, std::ffi::OsStr::new(test_name));
-        guard();
-        eprintln!("{completed}");
-        return;
-    }
-
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
-        .env(CHILD, test_name)
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success() && stderr.lines().filter(|line| *line == completed).count() == 1,
-        "allocation guard {test_name} did not complete: {}\nstdout:\n{stdout}\nstderr:\n{stderr}",
-        output.status,
-    );
-}
-
 #[test]
 fn status_list_fixture_reports_visible_window_metrics() {
     let mut fixture = StatusListFixture::unstaged_large(10_000);
@@ -798,35 +773,62 @@ fn branch_sidebar_fixture_scales_with_more_entries() {
     assert!(large.row_count() > small.row_count());
 }
 
+#[test]
+fn branch_sidebar_hash_distinguishes_counts_in_a_folded_section() {
+    let a = BranchSidebarFixture::new(1, 1, 1, 0, 0, 1);
+    let b = BranchSidebarFixture::new(1, 1, 1, 0, 0, 2);
+    assert_eq!(a.row_count(), b.row_count());
+    assert_ne!(a.run(), b.run());
+}
+
 /// The row hash is what a benchmark compares presentations with, so a status
 /// change must not be invisible to the measurement that exists to see it.
 #[test]
 fn branch_sidebar_row_hash_separates_submodule_rows_by_what_they_draw() {
-    use gitcomet_core::domain::{CommitId, SubmoduleStatus};
+    use gitcomet_core::domain::{CommitId, SubmoduleStatus, SubmoduleSync};
 
-    let row = |status, checked_out: Option<&str>| BranchSidebarRow::SubmoduleItem {
-        path: std::path::PathBuf::from("vendor/lib"),
-        status,
-        recorded_head: CommitId("aaaa".into()),
-        checked_out_head: checked_out.map(|id| CommitId(id.into())),
-        branch: None,
+    let hash = |status, checked_out: Option<&str>, nested, sync| {
+        hash_branch_sidebar_rows(&[BranchSidebarRow::SubmoduleItem {
+            path: std::path::PathBuf::from("vendor/lib"),
+            status,
+            recorded_head: CommitId("aaaa".into()),
+            checked_out_head: checked_out.map(|id| CommitId(id.into())),
+            branch: None,
+            nested,
+            sync,
+        }])
     };
-    let base = hash_branch_sidebar_rows(&[row(SubmoduleStatus::UpToDate, Some("aaaa"))]);
+    let base = hash(SubmoduleStatus::UpToDate, Some("aaaa"), false, None);
 
     assert_ne!(
         base,
-        hash_branch_sidebar_rows(&[row(SubmoduleStatus::MergeConflict, Some("aaaa"))]),
+        hash(SubmoduleStatus::MergeConflict, Some("aaaa"), false, None),
         "the status drives the badge, the icon colour and the tooltip"
     );
     assert_ne!(
         base,
-        hash_branch_sidebar_rows(&[row(SubmoduleStatus::UpToDate, Some("bbbb"))]),
+        hash(SubmoduleStatus::UpToDate, Some("bbbb"), false, None),
         "the checked-out head drives the mismatch tooltip"
     );
     assert_ne!(
         base,
-        hash_branch_sidebar_rows(&[row(SubmoduleStatus::UpToDate, None)]),
+        hash(SubmoduleStatus::UpToDate, None, false, None),
         "and so does having no checked-out head at all"
+    );
+    assert_ne!(
+        hash(SubmoduleStatus::HeadMismatch, Some("bbbb"), false, None),
+        hash(SubmoduleStatus::HeadMismatch, Some("bbbb"), true, None),
+        "nested submodules offer a different checkout action"
+    );
+    let clean = SubmoduleSync::default();
+    let dirty = SubmoduleSync {
+        has_inner_changes: true,
+        ..clean
+    };
+    assert_ne!(
+        hash(SubmoduleStatus::UpToDate, Some("aaaa"), false, Some(clean)),
+        hash(SubmoduleStatus::UpToDate, Some("aaaa"), false, Some(dirty)),
+        "the badge shows changes inside an otherwise up-to-date submodule"
     );
 }
 
@@ -2291,6 +2293,14 @@ fn repo_tab_drag_hit_test_precomputes_expected_sweep() {
 }
 
 #[test]
+fn repo_tab_drag_moves_a_group_past_each_unrelated_tab() {
+    let metrics = RepoTabDragFixture::new(20).run_group_reorder();
+    assert_eq!(metrics.reorder_steps, 18);
+    assert_eq!(metrics.effects_emitted, 18);
+    assert_eq!(metrics.noop_reorders, 0);
+}
+
+#[test]
 fn repo_tab_drag_reorder_moves_tabs() {
     let fixture = RepoTabDragFixture::new(20);
     let (hash, metrics) = fixture.run_reorder();
@@ -3116,55 +3126,39 @@ fn file_fuzzy_find_ordered_pair_prefilter_matches_naive_hashes() {
 
 #[test]
 fn file_fuzzy_find_metrics_allocate_only_the_query_needle() {
-    in_allocation_test_process(
-        concat!(
-            module_path!(),
-            "::file_fuzzy_find_metrics_allocate_only_the_query_needle"
-        ),
-        || {
-            let fixture = FileFuzzyFindFixture::new(100_000);
-            let ((hash, metrics), alloc_metrics) =
-                measure_allocations(|| fixture.run_find_with_metrics("dcrs"));
-            assert_ne!(hash, 0);
-            assert_eq!(metrics.files_scanned, 100_000);
-            assert_eq!(
-                alloc_metrics,
-                PerfAllocMetrics {
-                    alloc_ops: 1,
-                    dealloc_ops: 1,
-                    alloc_bytes: 4,
-                    dealloc_bytes: 4,
-                    ..PerfAllocMetrics::default()
-                }
-            );
-        },
+    let fixture = FileFuzzyFindFixture::new(100_000);
+    let ((hash, metrics), alloc_metrics) =
+        measure_allocations(|| fixture.run_find_with_metrics("dcrs"));
+    assert_ne!(hash, 0);
+    assert_eq!(metrics.files_scanned, 100_000);
+    assert_eq!(
+        alloc_metrics,
+        PerfAllocMetrics {
+            alloc_ops: 1,
+            dealloc_ops: 1,
+            alloc_bytes: 4,
+            dealloc_bytes: 4,
+            ..PerfAllocMetrics::default()
+        }
     );
 }
 
 #[test]
 fn file_fuzzy_find_incremental_metrics_allocate_only_the_two_query_needles() {
-    in_allocation_test_process(
-        concat!(
-            module_path!(),
-            "::file_fuzzy_find_incremental_metrics_allocate_only_the_two_query_needles"
-        ),
-        || {
-            let fixture = FileFuzzyFindFixture::new(100_000);
-            let ((hash, metrics), alloc_metrics) =
-                measure_allocations(|| fixture.run_incremental_with_metrics("dc", "dcrs"));
-            assert_ne!(hash, 0);
-            assert_eq!(metrics.files_scanned, 100_000 + metrics.prior_matches);
-            assert_eq!(
-                alloc_metrics,
-                PerfAllocMetrics {
-                    alloc_ops: 2,
-                    dealloc_ops: 2,
-                    alloc_bytes: 6,
-                    dealloc_bytes: 6,
-                    ..PerfAllocMetrics::default()
-                }
-            );
-        },
+    let fixture = FileFuzzyFindFixture::new(100_000);
+    let ((hash, metrics), alloc_metrics) =
+        measure_allocations(|| fixture.run_incremental_with_metrics("dc", "dcrs"));
+    assert_ne!(hash, 0);
+    assert_eq!(metrics.files_scanned, 100_000 + metrics.prior_matches);
+    assert_eq!(
+        alloc_metrics,
+        PerfAllocMetrics {
+            alloc_ops: 2,
+            dealloc_ops: 2,
+            alloc_bytes: 6,
+            dealloc_bytes: 6,
+            ..PerfAllocMetrics::default()
+        }
     );
 }
 
@@ -3550,35 +3544,26 @@ fn clipboard_copy_is_deterministic() {
 
 #[test]
 fn clipboard_copy_from_diff_accounts_for_growing_output() {
-    in_allocation_test_process(
-        concat!(
-            module_path!(),
-            "::clipboard_copy_from_diff_accounts_for_growing_output"
-        ),
-        || {
-            let fixture = ClipboardFixture::copy_from_diff(10_000);
-            let ((hash, metrics), alloc_metrics) =
-                measure_allocations(|| fixture.run_with_metrics());
+    let fixture = ClipboardFixture::copy_from_diff(10_000);
+    let ((hash, metrics), alloc_metrics) = measure_allocations(|| fixture.run_with_metrics());
 
-            assert_ne!(hash, 0);
-            assert_eq!(metrics.total_bytes, 614_012);
-            assert_eq!(metrics.line_iterations, 10_000);
-            assert_eq!(metrics.allocations_approx, 9_798);
-            assert_eq!(
-                alloc_metrics,
-                PerfAllocMetrics {
-                    alloc_ops: 1,
-                    dealloc_ops: 1,
-                    realloc_ops: 14,
-                    alloc_bytes: 868_352,
-                    dealloc_bytes: 868_352,
-                    realloc_bytes_delta: 868_299,
-                    net_alloc_bytes: 0,
-                }
-            );
-            assert!(alloc_metrics.alloc_bytes >= metrics.total_bytes);
-        },
+    assert_ne!(hash, 0);
+    assert_eq!(metrics.total_bytes, 614_012);
+    assert_eq!(metrics.line_iterations, 10_000);
+    assert_eq!(metrics.allocations_approx, 9_798);
+    assert_eq!(
+        alloc_metrics,
+        PerfAllocMetrics {
+            alloc_ops: 1,
+            dealloc_ops: 1,
+            realloc_ops: 14,
+            alloc_bytes: 868_352,
+            dealloc_bytes: 868_352,
+            realloc_bytes_delta: 868_299,
+            net_alloc_bytes: 0,
+        }
     );
+    assert!(alloc_metrics.alloc_bytes >= metrics.total_bytes);
 }
 
 #[test]
@@ -3589,35 +3574,26 @@ fn clipboard_paste_is_deterministic() {
 
 #[test]
 fn clipboard_select_range_accounts_for_growing_output() {
-    in_allocation_test_process(
-        concat!(
-            module_path!(),
-            "::clipboard_select_range_accounts_for_growing_output"
-        ),
-        || {
-            let fixture = ClipboardFixture::select_range_in_diff(10_000, 5_000);
-            let ((hash, metrics), alloc_metrics) =
-                measure_allocations(|| fixture.run_with_metrics());
+    let fixture = ClipboardFixture::select_range_in_diff(10_000, 5_000);
+    let ((hash, metrics), alloc_metrics) = measure_allocations(|| fixture.run_with_metrics());
 
-            assert_ne!(hash, 0);
-            assert_eq!(metrics.total_bytes, 305_312);
-            assert_eq!(metrics.line_iterations, 5_000);
-            assert_eq!(metrics.allocations_approx, 4_898);
-            assert_eq!(
-                alloc_metrics,
-                PerfAllocMetrics {
-                    alloc_ops: 1,
-                    dealloc_ops: 1,
-                    realloc_ops: 13,
-                    alloc_bytes: 434_176,
-                    dealloc_bytes: 434_176,
-                    realloc_bytes_delta: 434_123,
-                    net_alloc_bytes: 0,
-                }
-            );
-            assert!(alloc_metrics.alloc_bytes >= metrics.total_bytes);
-        },
+    assert_ne!(hash, 0);
+    assert_eq!(metrics.total_bytes, 305_312);
+    assert_eq!(metrics.line_iterations, 5_000);
+    assert_eq!(metrics.allocations_approx, 4_898);
+    assert_eq!(
+        alloc_metrics,
+        PerfAllocMetrics {
+            alloc_ops: 1,
+            dealloc_ops: 1,
+            realloc_ops: 13,
+            alloc_bytes: 434_176,
+            dealloc_bytes: 434_176,
+            realloc_bytes_delta: 434_123,
+            net_alloc_bytes: 0,
+        }
     );
+    assert!(alloc_metrics.alloc_bytes >= metrics.total_bytes);
 }
 
 // ---------------------------------------------------------------------------

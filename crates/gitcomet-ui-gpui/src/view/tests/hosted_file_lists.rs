@@ -57,8 +57,7 @@ fn mount_changes(
         crate::view::extension_host::install(registry, app);
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (shell, shell_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (shell, shell_cx) = GitCometView::open_test_window(cx, store, events);
     let host = shell_cx.update(|_, app| shell.read(app).extension_window.as_ref().unwrap().host());
     let workdir = PathBuf::from("/tmp/hosted-file-lists");
     let lifetime = RepoState::new_opening(
@@ -77,7 +76,7 @@ fn mount_changes(
     let entity = shell_cx.update(|_, app| {
         app.new(|cx| match defaults {
             Some(defaults) => {
-                cx.set_global(defaults);
+                gitcomet_ui_kit::globals::set(cx, defaults);
                 FileListView::snapshot(host, repository, files, cx)
             }
             None => FileListView::benchmark_snapshot(host, repository, files, cx),
@@ -420,6 +419,44 @@ fn visible_chips_filter_and_follow_their_replacements(cx: &mut gpui::TestAppCont
     assert_eq!(shown(cx, &list), vec!["b.rs"]);
 }
 
+#[gpui::test]
+fn pinned_group_header_covers_the_file_on_hover_and_press(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::{painted_control_quads, solid_color};
+
+    let (list, entity, cx) = mount_list(cx, (0..100).map(|n| format!("{n:02}.rs")));
+    cx.update(|_, app| list.set_mode(FileListMode::Grouped, app));
+    draw(cx);
+    let (id, scroll, _) = cx.update(|_, app| entity.read(app).test_parts());
+    scroll.scroll_to_item_strict(1, gpui::ScrollStrategy::Top);
+    draw(cx);
+
+    let sticky = selector(format!("hosted_file_list_{id}_sticky_Modified"));
+    let file = selector(format!("hosted_file_list_{id}_file_00.rs"));
+    let center = cx.debug_bounds(sticky).unwrap().center();
+    assert!(cx.debug_bounds(file).unwrap().contains(&center));
+    let header_fill = |cx: &mut gpui::VisualTestContext| {
+        draw(cx);
+        let fill = painted_control_quads(cx, sticky)
+            .iter()
+            .rev()
+            .find_map(|(background, _)| solid_color(background))
+            .expect("pinned header background");
+        assert_eq!(fill.alpha, 1.0, "the header must hide the file beneath it");
+        fill
+    };
+
+    let resting = header_fill(cx);
+    cx.simulate_mouse_move(center, None, gpui::Modifiers::default());
+    let hovered = header_fill(cx);
+    assert_ne!(hovered, resting);
+    cx.simulate_mouse_down(center, gpui::MouseButton::Left, gpui::Modifiers::default());
+    assert_ne!(header_fill(cx), hovered);
+    cx.simulate_mouse_up(center, gpui::MouseButton::Left, gpui::Modifiers::default());
+    draw(cx);
+    assert!(cx.debug_bounds(file).is_none());
+    assert!(cx.update(|_, app| list.selected(app)).is_none());
+}
+
 /// Custom groups over 100k files: scrolling reads the grouped rows it has,
 /// and only a new grouping revision regroups.
 #[gpui::test]
@@ -506,10 +543,10 @@ fn programmatic_selection_reveals_and_scrolls_a_folded_file(cx: &mut gpui::TestA
 fn file_rows_open_the_native_context_menu(cx: &mut gpui::TestAppContext) {
     let (list, entity, shell, cx) = mount_changes(
         cx,
-        vec![CommitFileChange::new(
-            PathBuf::from("a.rs"),
-            FileStatusKind::Modified,
-        )],
+        vec![
+            CommitFileChange::new(PathBuf::from("a.rs"), FileStatusKind::Renamed)
+                .with_old_path(Some("before.rs".into())),
+        ],
         None,
     );
     let id = list_id(cx, &entity);
@@ -519,7 +556,7 @@ fn file_rows_open_the_native_context_menu(cx: &mut gpui::TestAppContext) {
     cx.simulate_mouse_up(center, gpui::MouseButton::Right, gpui::Modifiers::default());
     cx.run_until_parked();
     assert!(
-        matches!(shell_popover(cx, shell), Some(PopoverKind::CommitFileMenu { path, .. }) if path == Path::new("a.rs"))
+        matches!(shell_popover(cx, shell), Some(PopoverKind::ChangeFileMenu { target, kind: FileStatusKind::Renamed, .. }) if target.file_path() == Some(Path::new("a.rs")) && target.old_file_path() == Some(Path::new("before.rs")))
     );
     assert!(
         cx.update(|_, app| list.selected(app)).is_none(),

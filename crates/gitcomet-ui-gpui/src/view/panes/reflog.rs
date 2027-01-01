@@ -283,15 +283,7 @@ impl ReflogPaneView {
         if self.panels.contains_key(&repo_id) {
             return;
         }
-        let query_input = cx.new(|cx| {
-            components::TextInput::new_inert(
-                components::TextInputOptions {
-                    placeholder: "Filter reflog entries".into(),
-                    ..Default::default()
-                },
-                cx,
-            )
-        });
+        let query_input = components::TextInput::single_line("Filter reflog entries", cx);
         // The table is filtered by this input's text, which the row builder reads
         // from `ReflogPanelState::query`. The input owns its text (uncontrolled);
         // we mirror it here and never write back, which would reset the cursor.
@@ -451,7 +443,6 @@ impl ReflogPaneView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let is_current = entry.index == 0;
         let sha = entry.new_id.as_ref();
         let short_sha: SharedString = sha.get(0..8).unwrap_or(sha).to_owned().into();
         let selector: SharedString = SharedString::from(entry.selector.as_ref());
@@ -490,17 +481,18 @@ impl ReflogPaneView {
                     .selected(is_selected, theme.colors.interaction.selected_background),
             )
             .child({
-                let marker = div()
+                let size = reflog_column(ui_scale, REFLOG_MARKER_COLUMN_PX);
+                div()
                     .id(("reflog_row_marker", entry.index))
-                    .w(reflog_column(ui_scale, REFLOG_MARKER_COLUMN_PX))
+                    .size(size)
                     .flex_none()
-                    .text_color(theme.colors.accent.foreground)
-                    .child(if is_current { "▶" } else { "" });
-                if is_current {
-                    marker.gitcomet_tooltip(theme, "Current HEAD position".into())
-                } else {
-                    marker
-                }
+                    .when(entry.index == 0, |marker| {
+                        let color = theme.colors.accent.foreground;
+                        let icon = svg_icon("icons/chevron_right.svg", color, size);
+                        marker
+                            .child(icon.debug_selector(|| "reflog_head_chevron".into()))
+                            .gitcomet_tooltip(theme, "Current HEAD position".into())
+                    })
             })
             .child(
                 div()
@@ -603,15 +595,11 @@ impl ReflogPaneView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let kind: PopoverRequest = kind.into();
-        let root_view = self.root_view.clone();
-        let window_handle = window.window_handle();
-        cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ =
-                    root_view.request(RootRequest::OpenPopoverAt(kind, anchor), Some(window), cx);
-            });
-        });
+        self.root_view.defer_window_request(
+            RootRequest::OpenPopoverAt(kind.into(), anchor),
+            window,
+            cx,
+        );
     }
 
     /// The panel's own header row, shaped like the terminal panel's
@@ -738,7 +726,7 @@ impl ReflogPaneView {
                     .h_full()
                     .min_h(px(0.0))
                     .pr(components::Scrollbar::visible_gutter(
-                        scroll.clone(),
+                        &scroll,
                         components::ScrollbarAxis::Vertical,
                     ))
                     .child(list),
@@ -820,8 +808,7 @@ fn selectable_reflog_text(
         SharedString::from(entry.selector.as_ref()),
     );
     let input = window.use_keyed_state(key, cx, |_window, cx| {
-        let mut input =
-            components::TextInput::new_inert(components::TextInputOptions::selectable(), cx);
+        let mut input = components::TextInput::new(components::TextInputOptions::selectable(), cx);
         input.set_display_text(cx);
         input.set_display_truncation(Some(components::TextTruncationProfile::End), cx);
         input.set_suppress_right_click(true);
@@ -848,10 +835,26 @@ fn reflog_entry_matches(entry: &ReflogEntry, query_lowercase: &str) -> bool {
     }
     let sha = entry.new_id.as_ref();
     let short_sha = sha.get(0..8).unwrap_or(sha);
-    entry.selector.to_lowercase().contains(query_lowercase)
-        || short_sha.to_lowercase().contains(query_lowercase)
-        || entry.message.to_lowercase().contains(query_lowercase)
-        || entry.author.to_lowercase().contains(query_lowercase)
+    lowercased_contains(&entry.selector, query_lowercase)
+        || lowercased_contains(short_sha, query_lowercase)
+        || lowercased_contains(&entry.message, query_lowercase)
+        || lowercased_contains(&entry.author, query_lowercase)
+}
+
+/// `text.to_lowercase().contains(query_lowercase)`, without the lowercased
+/// copy when `text` is ASCII, as selectors, hashes and most messages are.
+/// Text with other letters still goes through `to_lowercase`, whose result
+/// ASCII folding cannot give.
+fn lowercased_contains(text: &str, query_lowercase: &str) -> bool {
+    if !text.is_ascii() {
+        return text.to_lowercase().contains(query_lowercase);
+    }
+    let query = query_lowercase.as_bytes();
+    query.is_empty()
+        || text
+            .as_bytes()
+            .windows(query.len())
+            .any(|window| window.eq_ignore_ascii_case(query))
 }
 
 fn reflog_placeholder(theme: AppTheme, text: impl Into<SharedString>) -> AnyElement {

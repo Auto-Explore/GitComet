@@ -41,16 +41,10 @@ shellcheck "${store_scripts[@]}"
 scripts/test-microsoft-store-listing-languages.sh
 scripts/test-microsoft-store-fetch-listings.sh
 
-# ShellCheck is run directly above. Here actionlint validates workflow structure,
-# expressions, reusable-workflow inputs, event configuration, and action metadata.
-"$actionlint_bin" -shellcheck="" \
+"$actionlint_bin" \
   .github/workflows/deploy-microsoft-store.yml \
   .github/workflows/deployment-ci.yml \
   .github/workflows/release-manual-main.yml
-
-# Also ShellCheck every embedded command in the Store workflow. SC2129 is a
-# non-functional grouping style suggestion in the input-normalization step.
-"$actionlint_bin" -ignore 'SC2129' .github/workflows/deploy-microsoft-store.yml
 
 ruby <<'RUBY'
 require "yaml"

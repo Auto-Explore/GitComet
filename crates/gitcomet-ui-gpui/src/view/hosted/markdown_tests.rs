@@ -207,7 +207,7 @@ fn hosted_markdown_unrelated_disclosure_keeps_visible_selection(cx: &mut gpui::T
             assert_eq!((view.anchor, view.head), selected);
             view.toggle_disclosure(id, cx);
             assert_eq!((view.anchor, view.head), selected);
-            view.copy(cx);
+            view.copy(window, cx);
         })
     });
     let copied = clipboard(&view, cx).unwrap();
@@ -657,8 +657,7 @@ fn hosted_markdown_image_menu_approves_only_its_invoking_preview(cx: &mut gpui::
         crate::view::extension_host::install(registry, app);
     });
     let (store, events) = AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let image_url = "https://images.example.invalid/hosted.svg";
     let source = format!("[![badge]({image_url})](https://example.test/project) trailing text");
     let (host, first, second) = cx.update(|_, app| {

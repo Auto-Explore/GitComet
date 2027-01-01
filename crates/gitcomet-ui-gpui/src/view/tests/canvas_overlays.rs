@@ -2,6 +2,8 @@
 //! canvas, with the panes around it kept and the view behind it untouched.
 
 use super::*;
+
+mod side_panels;
 use crate::view::extension_host;
 use crate::view::extension_panels::repo_key;
 use gitcomet_extension_api::{
@@ -133,8 +135,7 @@ fn open(cx: &mut gpui::TestAppContext, initial: Arc<AppState>) -> Opened<'_> {
     cx.update(|app| extension_host::install(registry, app));
     let (store, events) = AppStore::new_test(Arc::new(test_support::StandaloneBackend));
     store.replace_snapshot_for_test(initial);
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         extension_host::window_opened(&view, app);
         window.activate();
@@ -463,6 +464,7 @@ fn choosing_a_commit_or_file_hides_the_overlay_but_a_reload_does_not(
             path: PathBuf::from("a.txt"),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]),
         unstaged: Arc::default(),
     }));
@@ -701,7 +703,12 @@ fn a_hidden_overlay_returns_focus_only_if_it_held_it(cx: &mut gpui::TestAppConte
         let root = view.read(app);
         (
             root.canvas_overlay_focus.clone(),
-            root.diff_renderer.read(app).diff_panel_focus_handle.clone(),
+            root.main_pane
+                .read(app)
+                .history_view
+                .read(app)
+                .history_panel_focus_handle
+                .clone(),
         )
     });
 

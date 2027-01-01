@@ -51,6 +51,7 @@ gix-fs = { workspace = true }
 itertools = { workspace = true }
 lru = { workspace = true }
 memchr = { workspace = true }
+process-wrap = { workspace = true }
 rustc-hash = { workspace = true }
 same-file = { workspace = true }
 serde = { workspace = true }

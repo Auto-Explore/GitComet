@@ -555,10 +555,15 @@ fn extraction_handles_multifile_merge() {
 /// non-trivial file merge cases, and validates merge algorithm invariants on
 /// each case.
 ///
-/// If the repo has no merge commits (linear history), the test passes trivially.
+/// The coverage job requires real cases. Local and PR checkouts may be shallow.
 #[test]
 fn extraction_regression_on_gitcomet_repo() {
+    let required = std::env::var("GITCOMET_REQUIRE_MERGE_HISTORY").as_deref() == Ok("1");
     let Some(repo) = find_gitcomet_repo() else {
+        assert!(
+            !required,
+            "GitComet merge extraction needs a host repository"
+        );
         eprintln!(
             "Skipping gitcomet extraction: could not find a host repository root from {}",
             env!("CARGO_MANIFEST_DIR")
@@ -566,27 +571,33 @@ fn extraction_regression_on_gitcomet_repo() {
         return;
     };
 
-    let host_merges = match discover_merge_commits(&repo, 1) {
-        Ok(merges) => merges,
-        Err(error) => {
-            eprintln!(
-                "Skipping gitcomet extraction: repository validation failed for {}: {}",
-                repo.display(),
-                error
-            );
-            return;
+    if !required {
+        match discover_merge_commits(&repo, 1) {
+            Ok(merges) if merges.is_empty() => {
+                eprintln!(
+                    "Skipping gitcomet extraction: no merge commits in {}",
+                    repo.display()
+                );
+                return;
+            }
+            Err(error) => {
+                eprintln!(
+                    "Skipping gitcomet extraction: repository validation failed for {}: {}",
+                    repo.display(),
+                    error
+                );
+                return;
+            }
+            Ok(_) => {}
         }
-    };
-
-    if host_merges.is_empty() {
-        eprintln!(
-            "Skipping gitcomet extraction: no merge commits in {}",
-            repo.display()
-        );
-        return;
     }
 
     let (total, clean, conflicts) = run_extraction_and_validate(&repo, 20, 5);
+    assert!(
+        !required || total > 0,
+        "expected a non-trivial merge case in {}",
+        repo.display()
+    );
     eprintln!(
         "gitcomet extraction: {} total cases, {} clean, {} conflicts",
         total, clean, conflicts

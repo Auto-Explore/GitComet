@@ -18,7 +18,7 @@ impl FocusFixture {
         window.activate();
         Self {
             inputs: std::array::from_fn(|_| {
-                cx.new(|cx| TextInput::new(TextInputOptions::default(), window, cx))
+                cx.new(|cx| TextInput::new(TextInputOptions::default(), cx))
             }),
             between_inputs: cx.focus_handle().tab_index(0).tab_stop(true),
             _activation: cx.observe_window_activation(window, |_, window, cx| {

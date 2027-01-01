@@ -7,6 +7,7 @@
 use crate::icons::svg_icon;
 use crate::interaction::{ControlInteractionExt, InteractionState, InteractionStyle};
 use crate::theme::{AppTheme, mix_rgba, with_alpha};
+use crate::tooltip::GitCometTooltipExt as _;
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, Rgba, SharedString, Stateful, div, px};
@@ -21,83 +22,196 @@ const TOGGLE_KNOB_COMFORTABLE_SIZE_PX: f32 = 16.0;
 /// Width of the navigation column that lists settings pages.
 pub const SETTINGS_NAV_COLUMN_WIDTH_PX: f32 = 200.0;
 
-/// One choice in a settings list: a check mark when selected, the label, and
-/// an optional one-line detail. The caller attaches activation.
+/// The two row heights used by settings lists. Round once per row so the
+/// scroll viewport and its rows still agree at fractional zoom.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SettingsOptionLayout {
+    SingleLine,
+    TwoLines,
+}
+
+impl SettingsOptionLayout {
+    pub fn height(self, scale: UiScale) -> gpui::Pixels {
+        (super::control_height_md(scale) + self.detail_height(scale)).ceil()
+    }
+
+    fn detail_height(self, scale: UiScale) -> gpui::Pixels {
+        match self {
+            Self::SingleLine => px(0.0),
+            Self::TwoLines => scale.px(2.0) + scale.ui_text(16.0),
+        }
+    }
+}
+
+/// Virtualized options have a fixed number of lines. Static choices can
+/// let the description wrap when there is less room for it.
+pub enum SettingsOptionDetail {
+    None,
+    Inline(SharedString),
+    SecondLine(SharedString),
+    Description(SharedString),
+}
+
+impl From<Option<SharedString>> for SettingsOptionDetail {
+    fn from(detail: Option<SharedString>) -> Self {
+        detail.map_or(Self::None, Self::SecondLine)
+    }
+}
+
+/// One choice in a settings list, with an optional detail.
 pub fn settings_option_row(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
-    detail: Option<SharedString>,
+    detail: impl Into<SettingsOptionDetail>,
     selected: bool,
+    disabled_reason: Option<SharedString>,
     theme: AppTheme,
     ui_scale: impl Into<UiScale>,
 ) -> Stateful<Div> {
-    let ui_scale = ui_scale.into();
-    let id: SharedString = id.into();
-    let debug_id = id.clone();
-    let text_color = if selected {
-        theme.colors.foreground.primary
-    } else {
-        theme.colors.foreground.secondary
-    };
+    option_row(
+        id.into(),
+        label.into(),
+        detail.into(),
+        OptionMark::Choice(selected),
+        disabled_reason,
+        theme,
+        ui_scale.into(),
+    )
+}
+
+/// A list entry that can be enabled independently of its neighbours.
+/// The entire row owns activation, including clicks on the checkbox.
+pub fn settings_checkbox_row(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    checked: bool,
+    theme: AppTheme,
+    scale: UiScale,
+) -> Stateful<Div> {
+    option_row(
+        id.into(),
+        label.into(),
+        SettingsOptionDetail::SecondLine(detail.into()),
+        OptionMark::Checkbox(checked),
+        None,
+        theme,
+        scale,
+    )
+}
+
+enum OptionMark {
+    Choice(bool),
+    Checkbox(bool),
+}
+
+fn option_mark(id: &SharedString, mark: OptionMark, theme: AppTheme, scale: UiScale) -> Div {
+    let slot = div()
+        .size(scale.px(16.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center();
+    let accent = theme.colors.accent;
+    match mark {
+        OptionMark::Choice(selected) => slot.when(selected, |d| {
+            d.child(svg_icon(
+                "icons/check.svg",
+                accent.foreground,
+                scale.px(14.0),
+            ))
+        }),
+        OptionMark::Checkbox(checked) => super::checkbox_mark(
+            id,
+            checked.into(),
+            InteractionState::default(),
+            theme,
+            scale,
+        ),
+    }
+}
+
+fn option_row(
+    id: SharedString,
+    label: SharedString,
+    detail: SettingsOptionDetail,
+    mark: OptionMark,
+    disabled_reason: Option<SharedString>,
+    theme: AppTheme,
+    scale: UiScale,
+) -> Stateful<Div> {
+    let disabled = disabled_reason.is_some();
+    let selected = matches!(mark, OptionMark::Choice(true));
+    let marker = option_mark(&id, mark, theme, scale);
     let selected_bg = with_alpha(
         theme.colors.accent.foreground,
         if theme.is_dark { 0.16 } else { 0.10 },
     );
+    let wrap = matches!(detail, SettingsOptionDetail::Description(_));
+    let (layout, detail) = match detail {
+        SettingsOptionDetail::None => (SettingsOptionLayout::SingleLine, None),
+        SettingsOptionDetail::Inline(text) => (SettingsOptionLayout::SingleLine, Some(text)),
+        SettingsOptionDetail::SecondLine(text) | SettingsOptionDetail::Description(text) => {
+            (SettingsOptionLayout::TwoLines, Some(text))
+        }
+    };
+    let stacked = layout == SettingsOptionLayout::TwoLines;
+    let height = layout.height(scale);
+    let line_height = scale.ui_text(20.0);
+    let padding = (height - line_height - layout.detail_height(scale)) * 0.5;
 
     div()
-        .id(id)
-        .debug_selector(move || debug_id.to_string())
+        .id(id.clone())
+        .debug_selector(move || id.to_string())
         .w_full()
-        .px_2()
-        .py_1()
+        .when(!wrap, |d| d.h(height))
+        .py(padding)
+        .flex_none()
+        .pl_2()
+        // Keep text clear of the scrollbar without cutting off the row fill.
+        .pr(scale.px(8.0) + crate::Scrollbar::gutter())
         .flex()
         .items_start()
         .gap_2()
-        .rounded(px(theme.radii.row))
-        .control_interaction(
-            InteractionStyle::new(theme),
+        .control_interaction_with_help(
+            theme,
+            InteractionStyle::new(theme).selection_outline(false),
             InteractionState::default().selected(selected, selected_bg),
+            disabled_reason,
+            None,
         )
-        .child(
-            div()
-                .w(ui_scale.px(16.0))
-                // Match the label's line box so the check mark centers on
-                // the first text line instead of hugging the row's top.
-                .h(ui_scale.px(20.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(selected, |d| {
-                    d.child(svg_icon(
-                        "icons/check.svg",
-                        theme.colors.accent.foreground,
-                        ui_scale.px(12.0),
-                    ))
-                }),
-        )
+        // Center the mark on the label, even with a second line.
+        .child(marker.mt((line_height - scale.px(16.0)) * 0.5))
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.0))
                 .flex()
-                .flex_col()
-                .gap_0p5()
+                .when(stacked, |d| d.flex_col().gap(scale.px(2.0)))
+                .when(!stacked, |d| d.items_center().gap_2())
                 .child(
                     div()
+                        .min_w(px(0.0))
                         .text_size(theme.ui_text(14.0))
                         .line_height(theme.ui_text(20.0))
-                        .text_color(text_color)
-                        .child(label.into()),
+                        .text_color(
+                            theme.disabled_color_if(disabled, theme.colors.foreground.primary),
+                        )
+                        .truncate()
+                        .child(label),
                 )
                 .when_some(detail, |this, detail| {
                     this.child(
                         div()
+                            .min_w(px(0.0))
+                            .when(!stacked, |d| d.flex_1())
                             .text_size(theme.ui_text(12.0))
-                            .text_color(theme.colors.foreground.secondary)
-                            .line_clamp(1)
-                            .whitespace_nowrap()
-                            .overflow_hidden()
+                            .line_height(theme.ui_text(16.0))
+                            .text_color(
+                                theme
+                                    .disabled_color_if(disabled, theme.colors.foreground.secondary),
+                            )
+                            .when(!wrap, |d| d.truncate())
                             .child(detail),
                     )
                 }),
@@ -123,7 +237,7 @@ pub fn settings_dropdown_background(theme: AppTheme) -> Rgba {
         mix_rgba(
             theme.colors.surface.raised,
             theme.colors.stroke.default,
-            0.55,
+            0.16,
         )
     }
 }
@@ -148,9 +262,7 @@ fn row_shell(id: &SharedString, theme: AppTheme) -> Stateful<Div> {
         .id(id.clone())
         .debug_selector(move || debug.clone())
         .w_full()
-        .px_2()
-        .pt_1()
-        .pb_3()
+        .p_2()
         .flex()
         .items_center()
         .gap_2()
@@ -244,6 +356,7 @@ pub fn settings_subsection_heading(
         .id(id)
         .debug_selector(move || debug.clone())
         .w_full()
+        .min_w(px(0.0))
         .px_2()
         .pt(ui_scale.px(24.0))
         .pb_2()
@@ -251,6 +364,33 @@ pub fn settings_subsection_heading(
         .font_weight(FontWeight::BOLD)
         .text_color(theme.colors.foreground.primary)
         .child(title.into())
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SettingsNoteTone {
+    Secondary,
+    Primary,
+    Warning,
+    Danger,
+}
+
+/// A line of explanation among a page's rows: a status, a hint, a problem.
+pub fn settings_note(
+    text: impl Into<SharedString>,
+    tone: SettingsNoteTone,
+    theme: AppTheme,
+) -> Div {
+    let color = match tone {
+        SettingsNoteTone::Secondary => theme.colors.foreground.secondary,
+        SettingsNoteTone::Primary => theme.colors.foreground.primary,
+        SettingsNoteTone::Warning => theme.colors.status.warning.foreground,
+        SettingsNoteTone::Danger => theme.colors.status.danger.foreground,
+    };
+    div()
+        .min_w(px(0.0))
+        .text_size(theme.ui_text(13.0))
+        .text_color(color)
+        .child(text.into())
 }
 
 /// A bordered container for option lists and details below a row.
@@ -264,7 +404,6 @@ pub fn settings_detail_container(id: impl Into<SharedString>, theme: AppTheme) -
         .min_w(px(0.0))
         .flex()
         .flex_col()
-        .rounded(px(theme.radii.row))
         .border_1()
         .border_color(settings_dropdown_border_color(theme))
         .bg(settings_dropdown_background(theme))
@@ -295,7 +434,6 @@ pub fn settings_summary_row_with_value_prefix(
 ) -> Stateful<Div> {
     let id = id.into();
     row_shell(&id, theme)
-        .rounded(px(theme.radii.row))
         .control_interaction(InteractionStyle::new(theme), InteractionState::default())
         .child(row_label(&id, label.into(), theme))
         .child(
@@ -319,11 +457,7 @@ pub fn settings_summary_row_with_value_prefix(
                         .child(value.into()),
                 )
                 .child(div().flex_shrink_0().child(svg_icon(
-                    if expanded {
-                        "icons/chevron_down.svg"
-                    } else {
-                        "icons/arrow_right.svg"
-                    },
+                    crate::file_icons::chevron_icon(expanded),
                     theme.colors.foreground.secondary,
                     ui_scale.px(12.0),
                 ))),
@@ -348,11 +482,11 @@ pub fn settings_toggle_row(
     )
 }
 
-/// A switch the user cannot change: dimmed and inert.
 pub fn settings_disabled_toggle_row(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     enabled: bool,
+    reason: impl Into<SharedString>,
     theme: AppTheme,
     ui_scale: UiScale,
 ) -> Stateful<Div> {
@@ -364,6 +498,7 @@ pub fn settings_disabled_toggle_row(
         theme,
         ui_scale,
     )
+    .gitcomet_disabled_tooltip(theme, reason)
 }
 
 fn toggle_row(
@@ -389,7 +524,6 @@ fn toggle_row(
     let knob_fill = color(gpui::rgba(0xFFFFFFF2));
     row_shell(&id, theme)
         .border_color(separator)
-        .rounded(px(theme.radii.row))
         .text_color(text)
         .control_interaction(interaction, state)
         .child(row_label(&id, label, theme))
@@ -472,21 +606,10 @@ pub fn settings_link_row(
     ui_scale: UiScale,
 ) -> Stateful<Div> {
     let id = id.into();
-    let debug = id.to_string();
-    div()
-        .id(id.clone())
-        .debug_selector(move || debug.clone())
-        .w_full()
-        .px_2()
-        .pt_1()
-        .pb_3()
-        .flex()
+    row_shell(&id, theme)
         .flex_col()
         .items_stretch()
         .gap_0p5()
-        .rounded(px(theme.radii.row))
-        .border_b_1()
-        .border_color(settings_row_separator_color(theme))
         .control_interaction(InteractionStyle::new(theme), InteractionState::default())
         .child(
             div()
@@ -501,16 +624,19 @@ pub fn settings_link_row(
                 .w_full()
                 .min_w(px(0.0))
                 .flex()
-                .items_start()
+                .items_center()
                 .gap_2()
                 .text_size(theme.ui_text(14.0))
                 .text_color(theme.colors.accent.foreground)
                 .child(div().flex_1().min_w(px(0.0)).child(value.into()))
-                .child(div().flex_shrink_0().child(svg_icon(
-                    "icons/open_external.svg",
-                    theme.colors.accent.foreground,
-                    ui_scale.px(13.0),
-                ))),
+                .child(
+                    svg_icon(
+                        "icons/open_external.svg",
+                        theme.colors.accent.foreground,
+                        ui_scale.px(13.0),
+                    )
+                    .debug_selector(selector(&id, "icon")),
+                ),
         )
 }
 
@@ -534,6 +660,7 @@ pub fn settings_nav_item(
         .id(id)
         .debug_selector(move || debug.clone())
         .w_full()
+        .flex_none()
         .px_2()
         .py_1()
         .flex()
@@ -558,9 +685,7 @@ pub fn settings_nav_item(
                 .text_size(theme.ui_text(14.0))
                 .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
                 .text_color(theme.colors.foreground.primary)
-                .line_clamp(1)
-                .whitespace_nowrap()
-                .overflow_hidden()
+                .truncate()
                 .child(label.into()),
         )
 }
@@ -571,6 +696,7 @@ mod option_row_tests {
 
     struct Options {
         theme: AppTheme,
+        locked: bool,
     }
 
     impl gpui::Render for Options {
@@ -587,6 +713,8 @@ mod option_row_tests {
                     "On",
                     Some("Detail".into()),
                     true,
+                    self.locked
+                        .then_some("Wait for the setting to save.".into()),
                     self.theme,
                     scale,
                 ))
@@ -595,17 +723,45 @@ mod option_row_tests {
                     "Off",
                     None,
                     false,
+                    None,
                     self.theme,
                     scale,
                 ))
         }
     }
 
-    /// Only the selected row is filled; both span their list.
+    #[gpui::test]
+    fn option_unlocking_clears_the_reason_under_a_stationary_pointer(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let theme = AppTheme::gitcomet_dark();
+        let (view, cx) = cx.add_window_view(|_, _| Options {
+            theme,
+            locked: true,
+        });
+        crate::test_support::redraw(cx);
+        assert_eq!(
+            crate::test_support::hover_tooltip(cx, "option_on").as_deref(),
+            Some("Wait for the setting to save.")
+        );
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                view.locked = false;
+                cx.notify();
+            });
+        });
+        crate::tooltip::clear_visible_tooltip_text_for_test();
+        crate::test_support::redraw(cx);
+        assert_eq!(crate::tooltip::tooltip_text_for_test(), None);
+    }
+
     #[gpui::test]
     fn the_selected_option_row_alone_is_filled(cx: &mut gpui::TestAppContext) {
         let theme = AppTheme::gitcomet_dark();
-        let (_view, cx) = cx.add_window_view(|_, _| Options { theme });
+        let (_view, cx) = cx.add_window_view(|_, _| Options {
+            theme,
+            locked: false,
+        });
         crate::test_support::redraw(cx);
         let selected = with_alpha(theme.colors.accent.foreground, 0.16);
         let fill_of = |cx: &mut gpui::VisualTestContext, selector| {
@@ -648,6 +804,7 @@ mod toggle_row_tests {
                     "disabled_on",
                     "On",
                     true,
+                    "This setting is managed by the environment.",
                     theme,
                     scale,
                 ))
@@ -656,6 +813,7 @@ mod toggle_row_tests {
                     "disabled_off",
                     "Off",
                     false,
+                    "This setting is managed by the environment.",
                     theme,
                     scale,
                 ))
@@ -667,6 +825,12 @@ mod toggle_row_tests {
         let theme = AppTheme::gitcomet_dark();
         let (_view, cx) = cx.add_window_view(|_, _| Toggles { theme });
         redraw(cx);
+        for id in ["disabled_on", "disabled_off"] {
+            assert_eq!(
+                crate::test_support::hover_tooltip(cx, id).as_deref(),
+                Some("This setting is managed by the environment.")
+            );
+        }
         let fill = |cx: &mut gpui::VisualTestContext, selector| {
             painted_control_quads(cx, selector)
                 .first()
@@ -692,7 +856,14 @@ mod toggle_row_tests {
         let theme = AppTheme::gitcomet_dark();
         let scale = UiScale::from_percent(100);
         let mut live = settings_toggle_row("live", "Live", true, theme, scale);
-        let mut disabled = settings_disabled_toggle_row("disabled", "On", true, theme, scale);
+        let mut disabled = settings_disabled_toggle_row(
+            "disabled",
+            "On",
+            true,
+            "This setting is fixed.",
+            theme,
+            scale,
+        );
         let text = |row: &mut Stateful<Div>| row.style().text.color.map(|c| c.into_color());
 
         assert_eq!(disabled.style().opacity, None);

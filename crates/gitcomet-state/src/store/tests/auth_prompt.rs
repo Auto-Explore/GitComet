@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::{AuthPromptKind, AuthPromptState, AuthRetryOperation, CommitRequest};
+use crate::msg::BranchOp;
 use crate::msg::RepoCommandEffect;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::{
@@ -9,6 +10,7 @@ use gitcomet_core::domain::Upstream;
 use gitcomet_core::services::{ConflictSide, RemoteUrlKind, ResetMode};
 
 mod feedback;
+mod retirement;
 mod validation;
 
 fn assert_auth_attempt_is_recoverable(state: &AppState) {
@@ -50,7 +52,6 @@ fn setup_open_repo(repo_id: RepoId, workdir: &str) -> (RepositoryRuntimes, AppSt
 #[test]
 fn review_busy_annex_auth_retry_keeps_credentials_until_push_runs() {
     use gitcomet_core::large_files::LargeFileCommand as C;
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
@@ -111,7 +112,6 @@ fn review_busy_annex_auth_retry_keeps_credentials_until_push_runs() {
 #[test]
 fn large_file_auth_retry_runs_with_the_submitted_credentials() {
     use gitcomet_core::large_files::LargeFileCommand as C;
-    let _lock = super::staged_auth_test_lock();
     let context = gitcomet_core::services::SafePushAfterCommitContext {
         amend: false,
         local_branch: Some("adjusted/main(unlocked)".into()),
@@ -176,7 +176,6 @@ fn large_file_auth_retry_runs_with_the_submitted_credentials() {
 #[test]
 fn safe_push_auth_retry_preserves_credentials_when_annex_takeover_is_queued() {
     use gitcomet_core::large_files::LargeFileCommand as C;
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
@@ -242,7 +241,6 @@ fn safe_push_auth_retry_preserves_credentials_when_annex_takeover_is_queued() {
 
 #[test]
 fn repo_command_finished_auth_error_sets_username_password_prompt() {
-    let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -280,7 +278,6 @@ fn repo_command_finished_auth_error_sets_username_password_prompt() {
 
 #[test]
 fn repo_command_finished_auth_error_sets_passphrase_prompt() {
-    let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -322,7 +319,6 @@ fn repo_command_finished_auth_error_sets_passphrase_prompt() {
 
 #[test]
 fn repo_command_finished_host_key_error_sets_host_verification_prompt() {
-    let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -420,7 +416,6 @@ fn repo_command_finished_auth_error_does_not_prompt_for_non_replayable_commands(
 
 #[test]
 fn commit_finished_auth_error_uses_pending_retry_and_clears_it() {
-    let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -436,6 +431,7 @@ fn commit_finished_auth_error_uses_pending_retry_and_clears_it() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: "ship it".to_string(),
                 amend: false,
@@ -456,6 +452,7 @@ fn commit_finished_auth_error_uses_pending_retry_and_clears_it() {
     assert_eq!(
         prompt.operation,
         AuthRetryOperation::Commit {
+            shelve: None,
             repo_id,
             request: crate::model::CommitRequest {
                 message: "ship it".to_string(),
@@ -469,7 +466,6 @@ fn commit_finished_auth_error_uses_pending_retry_and_clears_it() {
 
 #[test]
 fn commit_amend_finished_auth_error_uses_pending_retry_with_amend() {
-    let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -485,6 +481,7 @@ fn commit_amend_finished_auth_error_uses_pending_retry_with_amend() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             request: crate::model::CommitRequest {
                 message: "fixup".to_string(),
                 amend: true,
@@ -505,6 +502,7 @@ fn commit_amend_finished_auth_error_uses_pending_retry_with_amend() {
     assert_eq!(
         prompt.operation,
         AuthRetryOperation::Commit {
+            shelve: None,
             repo_id,
             request: crate::model::CommitRequest {
                 message: "fixup".to_string(),
@@ -520,7 +518,6 @@ fn commit_amend_finished_auth_error_uses_pending_retry_with_amend() {
 /// was started before the failure came back.
 #[test]
 fn commit_auth_retry_replays_the_failed_commit_not_the_latest_one() {
-    let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -542,6 +539,7 @@ fn commit_auth_retry_replays_the_failed_commit_not_the_latest_one() {
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: None,
             repo_id,
             request: failed.clone(),
             result: Err(auth_error(
@@ -554,6 +552,7 @@ fn commit_auth_retry_replays_the_failed_commit_not_the_latest_one() {
     assert_eq!(
         prompt.operation,
         AuthRetryOperation::Commit {
+            shelve: None,
             repo_id,
             request: failed
         }
@@ -562,7 +561,6 @@ fn commit_auth_retry_replays_the_failed_commit_not_the_latest_one() {
 
 #[test]
 fn safe_push_after_commit_auth_error_uses_safe_push_retry() {
-    let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -599,7 +597,6 @@ fn safe_push_after_commit_auth_error_uses_safe_push_retry() {
 
 #[test]
 fn clone_finished_auth_error_sets_clone_retry_prompt() {
-    let _lock = super::staged_auth_test_lock();
     let mut repos: RepositoryRuntimes = Default::default();
     let id_alloc = AtomicU64::new(1);
     let mut state = AppState::test_default();
@@ -670,7 +667,6 @@ fn clone_finished_bare_ssh_publickey_error_is_terminal() {
 
 #[test]
 fn submit_auth_prompt_replays_repo_command_and_stages_trimmed_credentials() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let repo_id = RepoId(1);
@@ -727,7 +723,6 @@ fn submit_auth_prompt_replays_repo_command_and_stages_trimmed_credentials() {
 /// replay the delete unauthenticated.
 #[test]
 fn submit_auth_prompt_stages_credentials_for_a_batch_remote_branch_delete() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let repo_id = RepoId(1);
@@ -779,7 +774,6 @@ fn submit_auth_prompt_stages_credentials_for_a_batch_remote_branch_delete() {
 
 #[test]
 fn submit_auth_prompt_replays_commit_and_commit_amend() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let repo_id = RepoId(1);
@@ -793,6 +787,7 @@ fn submit_auth_prompt_replays_commit_and_commit_amend() {
         kind: AuthPromptKind::Passphrase,
         output: Some("auth required".to_string()),
         operation: AuthRetryOperation::Commit {
+            shelve: None,
             repo_id,
             request: crate::model::CommitRequest {
                 message: "first".to_string(),
@@ -838,6 +833,7 @@ fn submit_auth_prompt_replays_commit_and_commit_amend() {
         kind: AuthPromptKind::Passphrase,
         output: Some("auth required".to_string()),
         operation: AuthRetryOperation::Commit {
+            shelve: None,
             repo_id,
             request: crate::model::CommitRequest {
                 message: "second".to_string(),
@@ -882,7 +878,6 @@ fn submit_auth_prompt_replays_commit_and_commit_amend() {
 
 #[test]
 fn submit_auth_prompt_replays_safe_push_after_commit() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let repo_id = RepoId(1);
@@ -935,7 +930,6 @@ fn submit_auth_prompt_replays_safe_push_after_commit() {
 
 #[test]
 fn submit_auth_prompt_replays_clone_operation() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let mut repos: RepositoryRuntimes = Default::default();
@@ -982,7 +976,6 @@ fn submit_auth_prompt_replays_clone_operation() {
 
 #[test]
 fn submit_auth_prompt_host_verification_replays_repo_command_and_stages_confirmation() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let repo_id = RepoId(1);
@@ -1029,7 +1022,6 @@ fn submit_auth_prompt_host_verification_replays_repo_command_and_stages_confirma
 
 #[test]
 fn submit_auth_prompt_validation_failure_keeps_inline_feedback() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let repo_id = RepoId(1);
@@ -1092,7 +1084,6 @@ fn submit_auth_prompt_validation_failure_keeps_inline_feedback() {
 
 #[test]
 fn submit_auth_prompt_without_prompt_is_noop() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let repo_id = RepoId(1);
@@ -1117,7 +1108,12 @@ fn submit_auth_prompt_without_prompt_is_noop() {
 
 #[test]
 fn cancel_auth_prompt_clears_prompt_and_staged_auth() {
-    let _lock = super::staged_auth_test_lock();
+    if !gitcomet_core::test_support::child_test::in_isolated_auth_test(
+        module_path!(),
+        "cancel_auth_prompt_clears_prompt_and_staged_auth",
+    ) {
+        return;
+    }
     clear_staged_git_auth();
 
     stage_git_auth(StagedGitAuth {
@@ -1151,8 +1147,6 @@ fn cancel_auth_prompt_clears_prompt_and_staged_auth() {
 
 #[test]
 fn submit_auth_prompt_replays_expected_repo_command_mappings() {
-    let _lock = super::staged_auth_test_lock();
-
     let replay_case = |command: RepoCommandKind| {
         clear_staged_git_auth();
         let repo_id = RepoId(1);
@@ -1242,30 +1236,31 @@ fn submit_auth_prompt_replays_expected_repo_command_mappings() {
         })] if target == &push_after_commit_target
     ));
 
-    let unset_upstream_effects = replay_case(RepoCommandKind::UnsetUpstreamBranch {
+    let unset_upstream_effects = replay_case(RepoCommandKind::BranchOp(BranchOp::UnsetUpstream {
         branch: "feature/current".to_string(),
-    });
+    }));
     assert!(matches!(
         unset_upstream_effects.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::UnsetUpstreamBranch {
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp {
             repo_id: RepoId(1),
-            branch,
+            op: BranchOp::UnsetUpstream { branch },
+            auth: None,
         })] if branch == "feature/current"
     ));
 
-    let set_upstream_effects = replay_case(RepoCommandKind::SetUpstreamBranch {
+    let set_upstream_effects = replay_case(RepoCommandKind::BranchOp(BranchOp::SetUpstream {
         branch: "feature/current".to_string(),
         upstream: Upstream {
             remote: "origin".to_string(),
             branch: "feature/current".to_string(),
         },
-    });
+    }));
     assert!(matches!(
         set_upstream_effects.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::SetUpstreamBranch {
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp {
             repo_id: RepoId(1),
-            branch,
-            upstream,
+            op: BranchOp::SetUpstream { branch, upstream },
+            auth: None,
         })] if branch == "feature/current"
             && upstream.remote == "origin"
             && upstream.branch == "feature/current"
@@ -1443,7 +1438,6 @@ fn submit_auth_prompt_replays_expected_repo_command_mappings() {
 
 #[test]
 fn revert_signing_passphrase_failure_sets_passphrase_prompt() {
-    let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -1476,16 +1470,87 @@ fn revert_signing_passphrase_failure_sets_passphrase_prompt() {
     );
 }
 
+fn tag_remotes(names: &[&str]) -> crate::model::Loadable<Vec<gitcomet_core::domain::Remote>> {
+    crate::model::Loadable::Ready(
+        names
+            .iter()
+            .map(|name| gitcomet_core::domain::Remote {
+                name: name.to_string(),
+                url: None,
+                default_branch: None,
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn a_late_tag_preview_timer_cannot_replace_the_current_push_destination() {
+    use gitcomet_core::services::CancellationToken;
+    use gitcomet_core::tag_push::{PushDestinations, TagPushMode, TagPushRequest};
+    let repo_id = RepoId(1);
+    let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/tag-preview");
+    let opening = state.repos[0].lifetime_id();
+    state.repos[0].set_open(crate::model::Loadable::Ready(()));
+    let current = PushDestinations::from_urls(["current"]);
+    let mut timer = |state: &mut AppState, expected_destinations, cancellation| {
+        reduce(
+            &mut repos,
+            &AtomicU64::new(1),
+            state,
+            Msg::PreviewTagPush {
+                repo_id,
+                opening,
+                request: TagPushRequest {
+                    expected_destinations,
+                    mode: TagPushMode::All,
+                    remote: "publish".into(),
+                    branch: "main".into(),
+                    local_branch: "main".into(),
+                    head: gitcomet_core::domain::CommitId("1234567".into()),
+                    set_upstream: false,
+                },
+                cancellation,
+            },
+        )
+    };
+    state.repos[0].set_remotes(tag_remotes(&["publish"]));
+    state.repos[0].set_push_destinations([("publish".into(), current)].into());
+    let live = CancellationToken::new();
+    assert!(!timer(&mut state, Some(current), live.clone()).is_empty());
+    for stale in [None, Some(PushDestinations::from_urls(["earlier"]))] {
+        assert!(timer(&mut state, stale, CancellationToken::new()).is_empty());
+        assert!(!live.is_cancelled());
+    }
+    state.repos[0].set_remotes(crate::model::Loadable::Loading);
+    assert!(timer(&mut state, None, CancellationToken::new()).is_empty());
+    state.repos[0].set_remotes(tag_remotes(&["origin"]));
+    assert!(timer(&mut state, None, CancellationToken::new()).is_empty());
+}
+
 #[test]
 fn tag_push_auth_retry_preserves_mode_destination_and_upstream_choice() {
+    tag_auth_retry(false);
+}
+
+#[test]
+fn tag_push_auth_retry_cannot_run_in_a_replaced_repository() {
+    tag_auth_retry(true);
+}
+
+fn tag_auth_retry(replaced: bool) {
     use gitcomet_core::tag_push::{TagPushMode, TagPushRequest};
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
     for mode in TagPushMode::ALL {
         let repo_id = RepoId(1);
         let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/tag-push-auth");
+        state.repos[0].set_open(crate::model::Loadable::Ready(()));
+        state.repos[0].set_remotes(tag_remotes(&["publish"]));
+        let destination =
+            gitcomet_core::tag_push::PushDestinations::from_urls(["origin", "mirror"]);
+        state.repos[0].set_push_destinations([("publish".into(), destination)].into());
         let request = TagPushRequest {
             mode,
+            expected_destinations: Some(destination),
             remote: "publish".into(),
             branch: "releases/stable".into(),
             local_branch: "main".into(),
@@ -1501,10 +1566,19 @@ fn tag_push_auth_retry_preserves_mode_destination_and_upstream_choice() {
             operation: AuthRetryOperation::RepoCommand {
                 repo_id,
                 command: RepoCommandKind::PushWithTags {
-                    request: request.clone(),
+                    push: crate::msg::TagPushCommand {
+                        opening: state.repos[0].lifetime_id(),
+                        request: request.clone(),
+                    },
                 },
             },
         });
+        if replaced {
+            state.repos[0].retire_repository_lifetime();
+            state.repos[0].set_open(crate::model::Loadable::Ready(()));
+            state.repos[0].set_remotes(tag_remotes(&["publish"]));
+            state.repos[0].set_push_destinations([("publish".into(), destination)].into());
+        }
         let effects = reduce(
             &mut repos,
             &AtomicU64::new(1),
@@ -1515,8 +1589,17 @@ fn tag_push_auth_retry_preserves_mode_destination_and_upstream_choice() {
                 secret: "test-token".into(),
             },
         );
+        if replaced {
+            assert!(
+                effects.is_empty(),
+                "a retry meant for an old opening must not stage credentials or push"
+            );
+            assert_eq!(state.repos[0].push_in_flight, 0);
+            assert!(state.auth_prompt.is_none());
+            continue;
+        }
         assert!(
-            matches!(effects.as_slice(), [Effect::RepoCommand(RepoCommandEffect::PushWithTags { request: retry, .. })] if retry == &request)
+            matches!(effects.as_slice(), [Effect::RepoCommand(RepoCommandEffect::PushWithTags { push, .. })] if push.request == request && push.opening==state.repos[0].lifetime_id())
         );
         assert_eq!(effects[0].git_auth().unwrap().secret, "test-token");
         assert_eq!(state.repos[0].push_in_flight, 1);
@@ -1531,8 +1614,11 @@ fn tag_push_preview_discards_stale_results_and_does_not_start_auth_or_mark_push_
     use gitcomet_core::tag_push::{TagPushMode, TagPushPreview, TagPushRequest};
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/tag-preview");
+    state.repos[0].set_open(crate::model::Loadable::Ready(()));
     let id_alloc = AtomicU64::new(1);
+    state.repos[0].set_remotes(tag_remotes(&["origin", "publish"]));
     let mut request = TagPushRequest {
+        expected_destinations: None,
         mode: TagPushMode::All,
         remote: "origin".into(),
         branch: "main".into(),
@@ -1540,6 +1626,7 @@ fn tag_push_preview_discards_stale_results_and_does_not_start_auth_or_mark_push_
         head: gitcomet_core::domain::CommitId("1234567".into()),
         set_upstream: true,
     };
+    let opening = state.repos[0].lifetime_id();
     let old_token = CancellationToken::new();
     let effects = reduce(
         &mut repos,
@@ -1547,6 +1634,7 @@ fn tag_push_preview_discards_stale_results_and_does_not_start_auth_or_mark_push_
         &mut state,
         Msg::PreviewTagPush {
             repo_id,
+            opening,
             request: request.clone(),
             cancellation: old_token.clone(),
         },
@@ -1568,6 +1656,7 @@ fn tag_push_preview_discards_stale_results_and_does_not_start_auth_or_mark_push_
         &mut state,
         Msg::PreviewTagPush {
             repo_id,
+            opening,
             request,
             cancellation: CancellationToken::new(),
         },
@@ -1614,13 +1703,64 @@ fn tag_push_preview_discards_stale_results_and_does_not_start_auth_or_mark_push_
     ));
     assert!(state.auth_prompt.is_none());
     assert_eq!(state.repos[0].push_in_flight, 0);
+
+    let previous = state.repos[0].tag_push_previews[1]
+        .as_ref()
+        .unwrap()
+        .clone();
+    state.repos[0].retire_repository_lifetime();
+    assert!(previous.cancellation.is_cancelled());
+    assert!(matches!(
+        state.repos[0].tag_push_previews[1].as_ref().unwrap().result,
+        crate::model::Loadable::NotLoaded
+    ));
+
+    let mut dispatch = |state: &mut AppState, opening| {
+        reduce(
+            &mut repos,
+            &id_alloc,
+            state,
+            Msg::PreviewTagPush {
+                repo_id,
+                opening,
+                request: previous.request.clone(),
+                cancellation: CancellationToken::new(),
+            },
+        )
+    };
+    let next = state.repos[0].lifetime_id();
+    state.repos[0].set_remotes(tag_remotes(&["publish"]));
+    assert!(dispatch(&mut state, next).is_empty(), "still opening");
+    state.repos[0].set_open(crate::model::Loadable::Ready(()));
+    assert!(
+        dispatch(&mut state, opening).is_empty(),
+        "a late timer for the previous opening"
+    );
+    assert!(!dispatch(&mut state, next).is_empty());
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::TagPushPreviewLoaded {
+            repo_id,
+            mode: TagPushMode::All,
+            generation,
+            result: Ok(TagPushPreview::default()),
+        }),
+    );
+    assert!(
+        state.repos[0].tag_push_previews[1]
+            .as_ref()
+            .unwrap()
+            .result
+            .is_loading()
+    );
 }
 
 /// A refspec fetch that needs credentials replays with exactly its remote
 /// and refspecs, authenticated, like a full fetch.
 #[test]
 fn submit_auth_prompt_replays_a_refspec_fetch() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let repo_id = RepoId(1);
@@ -1664,4 +1804,187 @@ fn submit_auth_prompt_replays_a_refspec_fetch() {
     ));
     assert!(effects[0].git_auth().is_some());
     assert_eq!(state.repos[0].pull_in_flight, 1);
+}
+
+fn overridden(state: &AppState) -> Option<RepoId> {
+    let skip = state.submodule_push_override.as_ref()?;
+    assert_eq!(skip.push, RepoCommandKind::Push);
+    Some(skip.repo_id)
+}
+
+/// "Push anyway" answers the push it was chosen for, and that push's retry
+/// from a sign-in prompt is still that push; cancelling the sign-in ends it.
+#[test]
+fn push_anyway_keeps_its_override_through_the_sign_in_retry() {
+    clear_staged_git_auth();
+    let repo_id = RepoId(1);
+    let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
+    let id_alloc = AtomicU64::new(1);
+    let push_anyway = |repos: &mut RepositoryRuntimes, state: &mut AppState| {
+        reduce(
+            repos,
+            &id_alloc,
+            state,
+            Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
+                repo_id,
+                command: RepoCommandKind::Push,
+                result: Err(Error::new(ErrorKind::UnpushedSubmodulePointers(
+                    gitcomet_core::submodule_push::UnpushedSubmodulePointers(vec![
+                        gitcomet_core::domain::SubmodulePointer {
+                            path: PathBuf::from("mods/child"),
+                            commit: CommitId("c".repeat(40).into()),
+                        },
+                    ]),
+                ))),
+            }),
+        );
+        let prompt = state.unpushed_submodules_prompt.clone().expect("prompt");
+        let effects = reduce(
+            repos,
+            &id_alloc,
+            state,
+            Msg::AnswerUnpushedSubmodulesPrompt {
+                prompt,
+                answer: crate::model::UnpushedSubmodulesAnswer::PushAnyway,
+            },
+        );
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::RepoCommand(RepoCommandEffect::Push { .. })]
+        ));
+        assert_eq!(overridden(state), Some(repo_id));
+    };
+    let needs_sign_in = || {
+        Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
+            repo_id,
+            command: RepoCommandKind::Push,
+            result: Err(auth_error(
+                "git push failed: fatal: could not read Username for 'https://example.com': terminal prompts disabled",
+            )),
+        })
+    };
+
+    push_anyway(&mut repos, &mut state);
+    reduce(&mut repos, &id_alloc, &mut state, needs_sign_in());
+    let generation = state
+        .auth_prompt
+        .as_ref()
+        .expect("sign-in prompt")
+        .generation;
+    assert_eq!(
+        overridden(&state),
+        Some(repo_id),
+        "the retry is still the push the user chose"
+    );
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::SubmitAuthPrompt {
+            generation,
+            username: Some("alice".to_string()),
+            secret: "token".to_string(),
+        },
+    );
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::RepoCommand(RepoCommandEffect::Push {
+            auth: Some(_),
+            ..
+        })]
+    ));
+    assert_eq!(overridden(&state), Some(repo_id));
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
+            repo_id,
+            command: RepoCommandKind::Push,
+            result: Ok(CommandOutput::default()),
+        }),
+    );
+    assert_eq!(state.submodule_push_override, None, "it answered one push");
+
+    push_anyway(&mut repos, &mut state);
+    reduce(&mut repos, &id_alloc, &mut state, needs_sign_in());
+    assert!(state.auth_prompt.is_some());
+    reduce(&mut repos, &id_alloc, &mut state, Msg::CancelAuthPrompt);
+    assert_eq!(
+        state.submodule_push_override, None,
+        "a cancelled sign-in ends the push"
+    );
+    clear_staged_git_auth();
+}
+
+/// A failed commit gives the shelved changes back, so the sign-in retry of a
+/// shelving commit shelves them again.
+#[test]
+fn a_shelving_commits_sign_in_retry_shelves_again() {
+    clear_staged_git_auth();
+
+    let repo_id = RepoId(1);
+    let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
+    let id_alloc = AtomicU64::new(1);
+    let request = CommitRequest {
+        message: "ship".to_string(),
+        amend: false,
+        push_after_commit: true,
+        hooks: gitcomet_core::services::GitHooks::Run,
+    };
+    let shelve = crate::model::SubmoduleShelve {
+        paths: vec![std::path::PathBuf::from("vendor/lib")],
+        message: "Shelved while committing repo: ship".to_string(),
+    };
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::CommitShelvingSubmodules {
+            repo_id,
+            request: request.clone(),
+            shelve: shelve.clone(),
+        },
+    );
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Commit { repo_id: RepoId(1), request: sent, shelve: Some(sent_shelve), auth: None, .. }]
+            if *sent == request && *sent_shelve == shelve
+    ));
+    assert_eq!(state.repos[0].pending.commit_retry, Some(request.clone()));
+
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::CommitFinished {
+            shelve: Some(shelve.clone()),
+            repo_id,
+            request: request.clone(),
+            result: Err(auth_error(
+                "git commit failed: Enter passphrase for key '/home/user/.ssh/id_ed25519': terminal prompts disabled",
+            )),
+        }),
+    );
+    let generation = state
+        .auth_prompt
+        .as_ref()
+        .expect("a sign-in prompt")
+        .generation;
+    let retry = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::SubmitAuthPrompt {
+            generation,
+            username: None,
+            secret: "passphrase".to_string(),
+        },
+    );
+    assert!(matches!(
+        retry.as_slice(),
+        [Effect::Commit { request: sent, shelve: Some(sent_shelve), .. }]
+            if *sent == request && *sent_shelve == shelve
+    ));
 }

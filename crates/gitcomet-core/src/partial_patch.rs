@@ -2,22 +2,6 @@ use crate::diff::AnnotatedDiffLine;
 use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
 
-pub fn enclosing_hunk_src_ix(diff: &[AnnotatedDiffLine], src_ix: usize) -> Option<usize> {
-    let src_ix = src_ix.min(diff.len().saturating_sub(1));
-    for ix in (0..=src_ix).rev() {
-        let line = diff.get(ix)?;
-        if matches!(line.kind, crate::domain::DiffLineKind::Header)
-            && line.text.starts_with("diff --git ")
-        {
-            break;
-        }
-        if matches!(line.kind, crate::domain::DiffLineKind::Hunk) {
-            return Some(ix);
-        }
-    }
-    None
-}
-
 pub trait UnifiedDiffLine {
     fn kind(&self) -> crate::domain::DiffLineKind;
     fn text(&self) -> &str;
@@ -121,15 +105,37 @@ fn unified_patch_capacity<T: UnifiedDiffLine>(
         )
 }
 
-/// The file header without `old mode`/`new mode`: the mode is a file-level
-/// change, so a hunk or line patch must neither stage nor reset it.
-fn push_hunk_patch_file_header(out: &mut Vec<u8>, header: &[impl UnifiedDiffLine]) {
+/// A partial patch changes content only. Leave file modes and staged renames
+/// intact, including when Git applies the patch in reverse.
+fn push_hunk_patch_file_header(out: &mut Vec<u8>, header: &[impl UnifiedDiffLine]) -> Option<()> {
+    if header.iter().any(|line| line.raw().starts_with(b"rename ")) {
+        // Use the index path on both sides. Keep Git's quoting and the tab
+        // it puts after a path with spaces on the --- and +++ lines.
+        let destination = header
+            .iter()
+            .find_map(|line| line.raw().strip_prefix(b"+++ "))?;
+        let mut old = destination.to_vec();
+        match old.as_mut_slice() {
+            [side @ b'b', b'/', ..] | [b'"', side @ b'b', b'/', ..] => *side = b'a',
+            _ => return None,
+        }
+        out.extend_from_slice(b"diff --git ");
+        out.extend_from_slice(old.strip_suffix(b"\t").unwrap_or(&old));
+        out.push(b' ');
+        push_patch_line(out, destination.strip_suffix(b"\t").unwrap_or(destination));
+        out.extend_from_slice(b"--- ");
+        push_patch_line(out, &old);
+        out.extend_from_slice(b"+++ ");
+        push_patch_line(out, destination);
+        return Some(());
+    }
     for line in header {
         let raw = line.raw();
         if !raw.starts_with(b"old mode ") && !raw.starts_with(b"new mode ") {
             push_patch_line(out, raw);
         }
     }
+    Some(())
 }
 
 pub fn build_unified_patch_for_hunk(
@@ -142,7 +148,7 @@ pub fn build_unified_patch_for_hunk(
 
     let capacity = unified_patch_capacity(lines, file_start, header_end, hunk_src_ix, hunk_end);
     let mut out = Vec::with_capacity(capacity);
-    push_hunk_patch_file_header(&mut out, &lines[file_start..header_end]);
+    push_hunk_patch_file_header(&mut out, &lines[file_start..header_end])?;
     for line in &lines[hunk_src_ix..hunk_end] {
         push_patch_line(&mut out, line.raw());
     }
@@ -262,7 +268,7 @@ fn build_unified_patch_for_hunk_selection_with_unselected_behavior(
 
     let capacity = unified_patch_capacity(lines, file_start, header_end, hunk_src_ix, hunk_end);
     let mut out = Vec::with_capacity(capacity);
-    push_hunk_patch_file_header(&mut out, &lines[file_start..header_end]);
+    push_hunk_patch_file_header(&mut out, &lines[file_start..header_end])?;
 
     // Keep the original hunk header; `git apply --recount` will adjust counts.
     push_patch_line(&mut out, lines[hunk_src_ix].raw());

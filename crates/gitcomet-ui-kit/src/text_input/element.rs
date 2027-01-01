@@ -44,6 +44,15 @@ fn caret_metrics(line_height: Pixels) -> (Pixels, Pixels) {
     (height, top_inset)
 }
 
+fn caret_quad(origin: Point<Pixels>, line_height: Pixels, color: Rgba) -> PaintQuad {
+    let (height, inset) = caret_metrics(line_height);
+    PaintQuad::new(Bounds::new(
+        point(origin.x, origin.y + inset),
+        size(px(1.0), height),
+    ))
+    .background(color)
+}
+
 /// Rows shaped past the viewport. During a drag the text can scroll by one
 /// autoscroll step before the next paint, and the head must still land on a
 /// shaped row there.
@@ -70,6 +79,50 @@ pub(super) struct PrepaintState {
     /// pass — and walking every visible line for it is wasted work on the
     /// overwhelmingly common input that has no background highlight at all.
     has_background_runs: bool,
+    /// The guide column's line, from the left of the text.
+    guide_x: Option<Pixels>,
+}
+
+impl PrepaintState {
+    fn finish_layout(
+        &mut self,
+        input: &mut TextInput,
+        bounds: Bounds<Pixels>,
+        line_height: Pixels,
+        window: &mut Window,
+        cx: &mut Context<TextInput>,
+    ) -> bool {
+        let prev_height_rows = input.wrapped_height_rows();
+        input.layout.last = self.layout.take();
+        input.layout.line_starts = self.line_starts.take();
+        input.layout.bounds = Some(bounds);
+        input.layout.painted_scroll_offset = self.scroll_offset;
+        input.layout.painted_line_range = self.visible_line_range.clone();
+        input.layout.paint_seq = input.layout.paint_seq.wrapping_add(1);
+        input.layout.line_height = line_height;
+        input.layout.scroll_x = self.scroll_x;
+        input.wrap.cache = self.wrap_cache;
+        if input.multiline && input.soft_wrap {
+            if let Some(cache) = input.wrap.cache {
+                input.wrap.last_rows = Some(cache.rows);
+            }
+        } else {
+            input.wrap.last_rows = None;
+        }
+        let reveal_continues = if input.interaction.pending_top_reveal.is_some() {
+            input.reveal_pending_line_at_top(window, cx)
+        } else {
+            input.interaction.pending_cursor_autoscroll
+                && input.ensure_cursor_visible_in_vertical_scroll(window, cx)
+        };
+        let rows_changed = std::mem::take(&mut input.wrap.ancestor_rows_stale)
+            || prev_height_rows != input.wrapped_height_rows();
+        if rows_changed {
+            // Re-render ancestors with the measured rows next frame.
+            cx.notify();
+        }
+        rows_changed || reveal_continues
+    }
 }
 
 impl IntoElement for TextElement {
@@ -100,29 +153,9 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let input = self.input.read(cx);
-        let line_height = input.effective_line_height(window);
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        if input.multiline {
-            let line_count = input.content.snapshot().line_count() as f32;
-            if input.soft_wrap
-                && let Some(cache) = input.wrap.cache
-                && cache.rows > 0
-                && cache.width > px(0.0)
-            {
-                style.size.height = (line_height * cache.rows as f32).into();
-            } else if input.soft_wrap
-                && let Some(rows) = input.wrap.last_rows
-                && rows > 0
-            {
-                // Preserve the previous wrapped row count until the next wrap pass finishes.
-                style.size.height = (line_height * rows as f32).into();
-            } else {
-                style.size.height = (line_height * line_count).into();
-            }
-        } else {
-            style.size.height = line_height.into();
-        }
+        style.size.height = input.document_height(window).into();
         // Content-width layout (opt-in): size a non-wrapping multiline input to
         // its widest line so an outer `overflow_scroll` container can scroll it
         // horizontally and expose a real horizontal `max_offset`. Width is a
@@ -153,15 +186,13 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        // gpui has applied (and clamped) the offset before laying out children.
-        let scroll_offset = self
-            .input
-            .read(cx)
-            .interaction
-            .vertical_scroll_handle
-            .as_ref()
-            .map(ScrollHandle::offset);
         self.input.update(cx, |input, cx| {
+            // gpui has applied (and clamped) the offset before laying out children.
+            let scroll_offset = input
+                .interaction
+                .vertical_scroll_handle
+                .as_ref()
+                .map(ScrollHandle::offset);
             let content = input.content.snapshot();
             let selected_range = input.selection.range.clone();
             let cursor = input.cursor_offset();
@@ -173,18 +204,18 @@ impl Element for TextElement {
             // A placeholder or masked rendering is a synthesized string that is
             // not the document; everything else reads through the model.
             let substitute_text = input.substitute_display_text(&content);
-            let text_color = if content.is_empty() {
-                style_colors.placeholder
-            } else if input.display_text {
-                style.color
-            } else {
-                style_colors.text
-            };
+            let text_color = input.text_color(content.is_empty(), style.color);
 
             let font_size = style.font_size.to_pixels(window.rem_size());
             let line_height = input.effective_line_height(window);
             let base_font = style.font();
             input.layout.shape_font = Some((base_font.clone(), font_size));
+            let guide_x = input.guide_column.and_then(|column| {
+                let text_system = window.text_system();
+                let font_id = text_system.resolve_font(&base_font);
+                let advance = text_system.advance(font_id, font_size, '0').ok()?;
+                Some(advance.width * column as f32)
+            });
 
             // Document rows are looked up through the rope: an edit costs no
             // whole-document line index.
@@ -253,13 +284,8 @@ impl Element for TextElement {
                     );
                     let (cursor_quad, selections) = if selected_range.is_empty() {
                         let x = truncated_line_x_for_source_offset(&truncated_line, cursor);
-                        let (caret_h, caret_top_inset) = caret_metrics(line_height);
-                        let top = bounds.top() + caret_top_inset;
-                        let caret = PaintQuad::new(Bounds::new(
-                            point(bounds.left() + x, top),
-                            size(px(1.0), caret_h),
-                        ))
-                        .background(style_colors.cursor);
+                        let origin = point(bounds.left() + x, bounds.top());
+                        let caret = caret_quad(origin, line_height, style_colors.cursor);
                         (Some(caret), Vec::new())
                     } else {
                         let mut selections = Vec::with_capacity(4);
@@ -293,6 +319,7 @@ impl Element for TextElement {
                         visible_line_range: 0..1,
                         scroll_offset,
                         has_background_runs,
+                        guide_x,
                     };
                 }
 
@@ -411,13 +438,11 @@ impl Element for TextElement {
                         .map(|line| line.x_for_index(local_ix))
                         .unwrap_or(px(0.0))
                         - scroll_x;
-                    let (caret_h, caret_top_inset) = caret_metrics(line_height);
-                    let top = bounds.top() + line_height * line_ix as f32 + caret_top_inset;
-                    let caret = PaintQuad::new(Bounds::new(
-                        point(bounds.left() + x, top),
-                        size(px(1.0), caret_h),
-                    ))
-                    .background(style_colors.cursor);
+                    let origin = point(
+                        bounds.left() + x,
+                        bounds.top() + line_height * line_ix as f32,
+                    );
+                    let caret = caret_quad(origin, line_height, style_colors.cursor);
                     (Some(caret), Vec::new())
                 } else {
                     let mut selections = Vec::with_capacity(visible_line_range.len().max(1));
@@ -461,46 +486,18 @@ impl Element for TextElement {
                     visible_line_range,
                     scroll_offset,
                     has_background_runs,
+                    guide_x,
                 };
             }
 
             let wrap_width = bounds.size.width.max(px(0.0));
             let rounded_wrap_width = wrap_width.round();
-            if input.wrap.row_counts.len() != line_count {
-                input.wrap.row_counts.resize(line_count, 1);
-                input.wrap.row_counts_current.resize(line_count, false);
-                input.request_wrap_recompute();
-            }
-            let wrap_font = (base_font.clone(), font_size);
-            if input.wrap.row_counts_width != Some(rounded_wrap_width)
-                || input.wrap.row_counts_font.as_ref() != Some(&wrap_font)
-            {
-                input.wrap.row_counts_width = Some(rounded_wrap_width);
-                input.wrap.row_counts_font = Some(wrap_font);
-                input.wrap.row_counts_current.fill(false);
-                input.wrap.pending_job = None;
-                input.request_wrap_recompute();
-            }
-            for rows in &mut input.wrap.row_counts {
-                *rows = (*rows).max(1);
-            }
-            let dirty_ranges = input.take_normalized_wrap_dirty_ranges(line_count);
-            let dirty_line_count = dirty_ranges.iter().map(Range::len).sum::<usize>();
-            let mut pending_lines = Vec::new();
-            if dirty_line_count <= TEXT_INPUT_WRAP_DIRTY_SYNC_LINE_LIMIT {
-                // A normal edit keeps its last measured height until we shape
-                // its current text, even when the edited line is off-screen.
-                // Feeding a monospace estimate through here first made the
-                // same line shrink and grow again during a single keystroke.
-                pending_lines.extend(dirty_ranges.into_iter().flatten());
-            } else {
-                // Bulk replacements remain bounded; the visible portion is
-                // still measured below before this frame is painted.
-                for range in dirty_ranges {
-                    input.wrap.row_counts_current[range].fill(false);
-                }
-                input.request_wrap_recompute();
-            }
+            let mut pending_lines = input.prepare_wrap_measurements(
+                line_count,
+                rounded_wrap_width,
+                base_font.clone(),
+                font_size,
+            );
             if input.wrap.recompute_requested {
                 // Estimating every row is the one pass that wants the array.
                 input.maybe_recompute_wrap_rows(
@@ -517,25 +514,17 @@ impl Element for TextElement {
 
             let cursor_line_ix = line_index_for_offset(&line_starts, cursor, line_count);
             pending_lines.push(cursor_line_ix);
-            let mut y_offsets = vec![Pixels::ZERO; line_count];
-            let mut lines = (0..line_count)
-                .map(|_| EditorLine::default())
-                .collect::<Vec<_>>();
-            let mut shaped_mask = vec![false; line_count];
+            let mut y_offsets;
+            let mut lines = WrappedLines::new(line_count);
             let wrapped_line_source = match substitute_text.as_deref() {
                 Some(text) => LineTextSource::whole(text, &line_starts),
                 None => LineTextSource::Document(&content),
             };
             let mut visible_line_range;
             loop {
-                let mut y = Pixels::ZERO;
-                for (ix, rows) in input.wrap.row_counts.iter().enumerate() {
-                    y_offsets[ix] = y;
-                    y += line_height * *rows as f32;
-                }
+                y_offsets = input.wrap.offsets(line_height, input.summary_gap(window));
                 visible_line_range = visible_wrapped_line_range(
                     &y_offsets,
-                    &input.wrap.row_counts,
                     line_height,
                     visible_top,
                     visible_bottom,
@@ -550,7 +539,7 @@ impl Element for TextElement {
                 pending_lines.extend(visible_line_range.clone());
                 let mut rows_changed = false;
                 for line_ix in pending_lines.drain(..) {
-                    if shaped_mask[line_ix] {
+                    if lines.is_shaped(line_ix) {
                         continue;
                     }
                     let line_start = line_starts.line_start(line_ix).unwrap_or(0);
@@ -596,8 +585,7 @@ impl Element for TextElement {
                         window,
                     );
                     rows_changed |= input.set_measured_wrap_rows(line_ix, wrapped.line_count());
-                    lines[line_ix] = wrapped;
-                    shaped_mask[line_ix] = true;
+                    lines.insert(line_ix, wrapped);
                 }
                 if !rows_changed {
                     break;
@@ -607,7 +595,7 @@ impl Element for TextElement {
                 // logical line shaped at most once in this frame.
             }
 
-            let total_rows = total_wrap_rows(input.wrap.row_counts.as_slice());
+            let total_rows = input.wrap.projection().total_rows().max(1);
             let wrap_cache = Some(WrapCache {
                 width: rounded_wrap_width,
                 rows: total_rows,
@@ -617,16 +605,14 @@ impl Element for TextElement {
                 let line_ix = line_index_for_offset(&line_starts, cursor, line_count);
                 let start = line_starts.line_start(line_ix).unwrap_or(0);
                 let local = cursor.saturating_sub(start).min(lines[line_ix].len());
-                let (caret_h, caret_top_inset) = caret_metrics(line_height);
                 let pos = lines[line_ix]
                     .position_for_index(local, line_height)
                     .unwrap_or(point(Pixels::ZERO, Pixels::ZERO));
-                let top = bounds.top() + y_offsets[line_ix] + pos.y + caret_top_inset;
-                let caret = PaintQuad::new(Bounds::new(
-                    point(bounds.left() + pos.x, top),
-                    size(px(1.0), caret_h),
-                ))
-                .background(style_colors.cursor);
+                let origin = point(
+                    bounds.left() + pos.x,
+                    bounds.top() + y_offsets[line_ix] + pos.y,
+                );
+                let caret = caret_quad(origin, line_height, style_colors.cursor);
                 (Some(caret), Vec::new())
             } else {
                 let mut selections = Vec::with_capacity(visible_line_range.len().max(1));
@@ -656,11 +642,7 @@ impl Element for TextElement {
             };
 
             PrepaintState {
-                layout: Some(TextInputLayout::Wrapped {
-                    lines,
-                    y_offsets,
-                    row_counts: input.wrap.row_counts.clone(),
-                }),
+                layout: Some(TextInputLayout::Wrapped { lines, y_offsets }),
                 cursor: cursor_quad,
                 selections,
                 line_starts: Some(line_starts),
@@ -669,6 +651,7 @@ impl Element for TextElement {
                 visible_line_range,
                 scroll_offset,
                 has_background_runs,
+                guide_x,
             }
         })
     }
@@ -766,6 +749,25 @@ impl Element for TextElement {
         SELECTION_QUAD_CAPACITY.with(|painted| {
             painted.set(painted.get() + prepaint.selections.capacity());
         });
+        let guide_top = if self.input.read(cx).commit_message {
+            self.input.update(cx, |input, cx| {
+                input.paint_commit_message(bounds, window, cx)
+            })
+        } else {
+            bounds.top()
+        };
+        if let Some(guide_x) = prepaint.guide_x
+            && guide_top < bounds.bottom()
+        {
+            let x = bounds.left() + guide_x - prepaint.scroll_x;
+            window.paint_quad(
+                PaintQuad::new(Bounds::from_corners(
+                    point(x, guide_top),
+                    point(x + px(1.0), bounds.bottom()),
+                ))
+                .background(self.input.read(cx).style.guide),
+            );
+        }
         for selection in prepaint.selections.drain(..) {
             window.paint_quad(selection);
         }
@@ -860,53 +862,7 @@ impl Element for TextElement {
         }
 
         let needs_another_frame = self.input.update(cx, |input, cx| {
-            let prev_height_rows = if input.multiline && input.soft_wrap {
-                input
-                    .wrap
-                    .cache
-                    .map(|cache| cache.rows)
-                    .or(input.wrap.last_rows)
-            } else {
-                None
-            };
-            let had_pending_cursor_autoscroll = input.interaction.pending_cursor_autoscroll;
-            input.layout.last = prepaint.layout.take();
-            input.layout.line_starts = prepaint.line_starts.clone();
-            input.layout.bounds = Some(bounds);
-            input.layout.painted_scroll_offset = prepaint.scroll_offset;
-            input.layout.painted_line_range = prepaint.visible_line_range.clone();
-            input.layout.paint_seq = input.layout.paint_seq.wrapping_add(1);
-            input.layout.line_height = line_height;
-            input.wrap.cache = prepaint.wrap_cache;
-            if input.multiline && input.soft_wrap {
-                if let Some(cache) = input.wrap.cache {
-                    input.wrap.last_rows = Some(cache.rows);
-                }
-            } else {
-                input.wrap.last_rows = None;
-            }
-            input.layout.scroll_x = prepaint.scroll_x;
-            let reveal_continues = if input.interaction.pending_top_reveal.is_some() {
-                input.reveal_pending_line_at_top(window, cx)
-            } else {
-                had_pending_cursor_autoscroll && input.ensure_cursor_visible_in_vertical_scroll(cx)
-            };
-            let next_height_rows = if input.multiline && input.soft_wrap {
-                input
-                    .wrap
-                    .cache
-                    .map(|cache| cache.rows)
-                    .or(input.wrap.last_rows)
-            } else {
-                None
-            };
-            let rows_changed = std::mem::take(&mut input.wrap.ancestor_rows_stale)
-                || prev_height_rows != next_height_rows;
-            if rows_changed {
-                // Re-render ancestors with the measured rows next frame.
-                cx.notify();
-            }
-            rows_changed || reveal_continues
+            prepaint.finish_layout(input, bounds, line_height, window, cx)
         });
         if needs_another_frame {
             // A notify during paint does not request a frame.

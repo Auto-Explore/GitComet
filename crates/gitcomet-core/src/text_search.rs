@@ -12,13 +12,7 @@ use regex::{Regex, RegexBuilder};
 use std::borrow::Cow;
 use std::ops::Range;
 
-/// The toggles offered next to a quick search input.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct TextSearchOptions {
-    pub match_case: bool,
-    pub whole_word: bool,
-    pub regex: bool,
-}
+pub use gitcomet_base::TextSearchOptions;
 
 /// Normalizes `\r\n` and lone `\r` in a query to `\n`, borrowing when the
 /// query has no carriage returns.

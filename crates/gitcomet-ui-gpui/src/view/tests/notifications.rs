@@ -140,7 +140,7 @@ fn worktree_tooltip_includes_branch_name() {
     }]));
 
     let expanded_key = branch_sidebar::expanded_default_section_storage_key(
-        branch_sidebar::worktrees_section_storage_key(),
+        branch_sidebar::SidebarSection::Worktrees.storage_key(),
     )
     .expect("worktrees should support explicit expansion");
     let rows = GitCometView::branch_sidebar_rows_with_collapsed(&repo, &[expanded_key.as_str()]);
@@ -171,8 +171,7 @@ fn worktree_tooltip_includes_branch_name() {
 #[gpui::test]
 fn git_unavailable_open_settings_button_publishes_expected_tooltip(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let next = Arc::new(AppState {
         git_runtime: unavailable_git_runtime_state(),
@@ -195,7 +194,7 @@ fn git_unavailable_open_settings_button_publishes_expected_tooltip(cx: &mut gpui
 
     assert_eq!(
         test_support::tooltip_text(cx, &view).map(|text| text.to_string()),
-        Some("Open settings".to_string())
+        Some("Open Global Settings".to_string())
     );
 
     let icon_center = cx
@@ -214,8 +213,7 @@ fn git_unavailable_open_settings_button_publishes_expected_tooltip(cx: &mut gpui
 #[gpui::test]
 fn home_screen_buttons_publish_expected_tooltips(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -247,8 +245,7 @@ fn home_screen_buttons_publish_expected_tooltips(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn closing_popover_clears_truncated_text_tooltip(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let popover_host = view.read(app).popover_host.clone();
@@ -280,8 +277,7 @@ fn removed_repo_tab_tooltip_does_not_reappear_after_hover_target_disappears(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_assert = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     test_support::redraw(cx);
 
     store_for_assert.dispatch(Msg::OpenRepo(PathBuf::from(
@@ -312,7 +308,7 @@ fn removed_repo_tab_tooltip_does_not_reappear_after_hover_target_disappears(
             .map(|r| r.spec.workdir.clone())
             .unwrap_or_else(|| PathBuf::from("/tmp/splash-tooltip-clear-test"));
         format!(
-            "{}\nIncoming commits unknown.",
+            "{}\nPull and push counts unknown.",
             path_display::path_display_string(&workdir)
         )
     };
@@ -363,8 +359,7 @@ fn removed_repo_tab_close_tooltip_does_not_reappear_after_hover_target_disappear
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_assert = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     test_support::redraw(cx);
 
     store_for_assert.dispatch(Msg::OpenRepo(PathBuf::from(
@@ -451,20 +446,10 @@ fn error_toasts(
     })
 }
 
-#[test]
-fn auth_prompt_banner_colors_use_accent_palette() {
-    let theme = AppTheme::gitcomet_light();
-    let (bg, border) = GitCometView::auth_prompt_banner_colors(theme);
-
-    assert_eq!(bg, with_alpha(theme.colors.accent.foreground, 0.15));
-    assert_eq!(border, with_alpha(theme.colors.accent.foreground, 0.3));
-}
-
 #[gpui::test]
 fn apply_state_snapshot_routes_command_errors_into_error_toasts(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(1);
     let error = "Fetch failed".to_string();
     let mut next = AppState::test_default();
@@ -542,12 +527,79 @@ fn announced_command(summary: &str) -> gitcomet_state::model::CommandLogEntry {
 }
 
 #[gpui::test]
+fn git_flow_replaces_only_the_current_worktrees_pause_as_the_workflow_advances(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::error::GitFailureId;
+    use gitcomet_state::model::{CommandLogEntry, CommandLogKind};
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    cx.run_until_parked();
+    let pause = |message| CommandLogEntry {
+        ok: false,
+        kind: CommandLogKind::GitFlow,
+        failure_id: Some(GitFailureId::StoppedAtConflicts),
+        ..announced_command(message)
+    };
+    let mut first = open_repo_state_with_workdir("/tmp/flow-primary");
+    let mut second = open_repo_state_with_workdir("/tmp/flow-linked");
+    second.id = RepoId(2);
+    first.feedback_mut().push_command_result(CommandLogEntry {
+        kind: CommandLogKind::Other,
+        ..pause("Unrelated merge")
+    });
+    for repo in [&mut first, &mut second] {
+        repo.feedback_mut()
+            .push_command_result(pause("Conflict in develop"));
+    }
+    let mut state = AppState {
+        active_repo: Some(first.id),
+        repos: vec![first, second],
+        ..AppState::test_default()
+    };
+    apply_notification_snapshot(cx, &view, &state);
+    assert_eq!(error_toasts(cx, &view).len(), 3);
+
+    state.repos[0]
+        .feedback_mut()
+        .push_command_result(pause("Conflict in release/2"));
+    apply_notification_snapshot(cx, &view, &state);
+    assert_eq!(
+        error_toasts(cx, &view),
+        vec![
+            (Some(RepoId(1)), "Conflict in release/2".into()),
+            (Some(RepoId(2)), "Conflict in develop".into()),
+            (Some(RepoId(1)), "Unrelated merge".into()),
+        ]
+    );
+
+    let feedback = state.repos[0].feedback_mut();
+    feedback.push_command_result(CommandLogEntry {
+        kind: CommandLogKind::GitFlowPushFailed,
+        ok: false,
+        ..announced_command("Push rejected")
+    });
+    feedback.push_command_result(CommandLogEntry {
+        kind: CommandLogKind::GitFlow,
+        ..announced_command("Continued")
+    });
+    apply_notification_snapshot(cx, &view, &state);
+    assert_eq!(
+        error_toasts(cx, &view),
+        vec![
+            (Some(RepoId(2)), "Conflict in develop".into()),
+            (Some(RepoId(1)), "Unrelated merge".into()),
+        ]
+    );
+}
+
+#[gpui::test]
 fn automatic_fetch_results_are_reported_to_consumers_without_notifications(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.run_until_parked();
     let observed = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let _subscription = cx.update(|_, app| {
@@ -612,8 +664,7 @@ fn warning(message: &str) -> gitcomet_state::model::AppNotification {
 #[gpui::test]
 fn toasts_follow_feedback_sequences_after_shown_entries_are_dropped(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut repo = open_repo_state_with_workdir("/tmp/acknowledged-feedback");
     for ix in 1..=3 {
         repo.feedback_mut()
@@ -658,8 +709,7 @@ fn toasts_follow_feedback_sequences_after_shown_entries_are_dropped(cx: &mut gpu
 #[gpui::test]
 fn shown_feedback_is_released_with_the_next_store_change(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let store = cx.update(|_window, app| view.read(app).store.clone());
     // Still opening, so the view requests no loads that would add feedback.
     let repo_id = RepoId(1);
@@ -871,8 +921,7 @@ fn focus_diff_panel(
 fn authentication_prompt_focuses_first_input_before_typing(cx: &mut gpui::TestAppContext) {
     for kind in AUTH_PROMPT_KINDS {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         cx.update(|window, _app| window.activate());
         cx.run_until_parked();
 
@@ -907,8 +956,7 @@ fn authentication_prompt_focuses_first_input_before_typing(cx: &mut gpui::TestAp
 fn authentication_prompt_tabs_between_its_fields_and_buttons(cx: &mut gpui::TestAppContext) {
     for kind in [AuthPromptKind::UsernamePassword, AuthPromptKind::Passphrase] {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         cx.update(|window, app| {
             crate::app::bind_text_input_keys_for_test(app);
             window.activate();
@@ -998,8 +1046,7 @@ fn authentication_prompt_preserves_user_focus_on_redraw_and_unrelated_snapshot(
 ) {
     for kind in AUTH_PROMPT_KINDS {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         cx.update(|window, _app| window.activate());
         cx.run_until_parked();
         let mut state = auth_pull_state(kind);
@@ -1040,8 +1087,7 @@ fn validating_authentication_prompt_preserves_focus_and_rejection_refocuses_inpu
 ) {
     for kind in AUTH_PROMPT_KINDS {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         cx.update(|window, _app| window.activate());
         cx.run_until_parked();
         let mut state = auth_pull_state(kind);
@@ -1097,8 +1143,7 @@ fn validating_authentication_prompt_preserves_focus_and_rejection_refocuses_inpu
 fn dismissed_authentication_prompt_returns_focus_it_took(cx: &mut gpui::TestAppContext) {
     for kind in AUTH_PROMPT_KINDS {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         cx.update(|window, _app| window.activate());
         cx.run_until_parked();
         let mut state = auth_pull_state(kind);
@@ -1129,8 +1174,7 @@ fn dismissed_authentication_prompt_returns_focus_it_took(cx: &mut gpui::TestAppC
 fn pull_authentication_announces_only_the_successful_retry(cx: &mut gpui::TestAppContext) {
     for kind in AUTH_PROMPT_KINDS {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         assert!(all_toasts(cx, &view).is_empty());
 
         let mut state = auth_pull_state(kind);
@@ -1181,8 +1225,7 @@ fn coalesced_authentication_and_success_snapshots_do_not_revive_the_challenge(
 ) {
     for kind in AUTH_PROMPT_KINDS {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         let mut state = auth_pull_state(kind);
         state.auth_prompt = None;
         state.repos[0]
@@ -1208,8 +1251,7 @@ fn rejected_credentials_and_prompt_cancellation_do_not_accumulate_error_toasts(
 ) {
     for kind in AUTH_PROMPT_KINDS {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         let mut state = auth_pull_state(kind);
         apply_notification_snapshot(cx, &view, &state);
         let mut prompt = state.auth_prompt.take().unwrap();
@@ -1251,8 +1293,7 @@ fn authentication_validation_rejection_and_new_generation_clear_stale_input(
 ) {
     for kind in AUTH_PROMPT_KINDS {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         let mut state = auth_pull_state(kind);
         apply_notification_snapshot(cx, &view, &state);
         cx.update(|_window, app| {
@@ -1321,8 +1362,7 @@ fn authentication_validation_rejection_and_new_generation_clear_stale_input(
 fn rejected_auth_prompt_shows_what_git_printed(cx: &mut gpui::TestAppContext) {
     for kind in AUTH_PROMPT_KINDS {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         let mut state = auth_pull_state(kind);
         let prompt = state.auth_prompt.as_mut().unwrap();
         prompt.generation = 2;
@@ -1366,8 +1406,7 @@ fn repeated_auth_rejection_reenables_input_when_validation_snapshot_is_skipped(
 ) {
     for kind in AUTH_PROMPT_KINDS {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         let mut state = auth_pull_state(kind);
         let prompt = state.auth_prompt.as_mut().unwrap();
         prompt.generation = 2;
@@ -1428,8 +1467,7 @@ fn repeated_auth_rejection_reenables_input_when_validation_snapshot_is_skipped(
 fn genuine_retry_failures_still_produce_error_toasts(cx: &mut gpui::TestAppContext) {
     for kind in AUTH_PROMPT_KINDS {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         let mut state = auth_pull_state(kind);
         apply_notification_snapshot(cx, &view, &state);
         state.auth_prompt = None;
@@ -1469,8 +1507,7 @@ fn genuine_retry_failures_still_produce_error_toasts(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn pull_reconcile_prompt_recognizes_full_command_arguments(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = auth_pull_state(AuthPromptKind::Passphrase);
     state.auth_prompt = None;
     let entry = &mut state.repos[0].feedback_mut().command_log[0];
@@ -1491,8 +1528,7 @@ fn pull_recovery_ignores_other_commands_and_timeouts(cx: &mut gpui::TestAppConte
     use gitcomet_state::model::CommandLogKind;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = auth_pull_state(AuthPromptKind::Passphrase);
     state.auth_prompt = None;
     let mut entry = auth_pull_attempt(AuthPromptKind::Passphrase);
@@ -1527,8 +1563,7 @@ fn pull_blocked_after_authentication_has_one_actionable_failure_and_no_stale_pro
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = auth_pull_state(AuthPromptKind::Passphrase);
     apply_notification_snapshot(cx, &view, &state);
     test_support::redraw(cx);
@@ -1563,8 +1598,7 @@ fn authentication_owned_hook_attempts_are_quiet_even_without_the_prompt_snapshot
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = auth_pull_state(AuthPromptKind::Passphrase);
     state.auth_prompt = None;
     let operation_id = GitOperationId(1);
@@ -1617,8 +1651,7 @@ fn authentication_owned_hook_attempts_are_quiet_even_without_the_prompt_snapshot
 #[gpui::test]
 fn one_failure_recorded_twice_is_one_error(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(1);
     let message = "Failed to persist session state while opening: disk full".to_string();
     let mut next = AppState::test_default();
@@ -1662,8 +1695,7 @@ fn apply_state_snapshot_routes_clone_progress_errors_into_global_error_toasts(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let mut next = AppState {
         active_repo: Some(RepoId(1)),
@@ -1705,8 +1737,7 @@ fn try_auth_prompt_submit_passphrase_without_secret_shows_inline_error(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let mut state = AppState::test_default();
     state.auth_prompt = Some(AuthPromptState {
@@ -1743,8 +1774,7 @@ fn try_auth_prompt_submit_passphrase_without_secret_shows_inline_error(
 fn try_auth_prompt_submit_passphrase_dispatches_submit(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_assert = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let mut state = AppState::test_default();
     state.auth_prompt = Some(AuthPromptState {
@@ -1788,8 +1818,7 @@ fn try_auth_prompt_submit_username_password_empty_username_shows_inline_error(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let mut state = AppState::test_default();
     state.auth_prompt = Some(AuthPromptState {
@@ -1828,8 +1857,7 @@ fn try_auth_prompt_submit_username_password_empty_username_shows_inline_error(
 fn try_auth_prompt_submit_username_password_dispatches_submit(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_assert = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let mut state = AppState::test_default();
     state.auth_prompt = Some(AuthPromptState {
@@ -1867,8 +1895,7 @@ fn try_auth_prompt_submit_username_password_dispatches_submit(cx: &mut gpui::Tes
 fn outdated_git_shows_one_sticky_update_notice(cx: &mut gpui::TestAppContext) {
     crate::view::git_version_notice::reset_outdated_git_notice_for_test();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let with_git = |version_output: &str| {
         Arc::new(AppState {
             git_runtime: GitRuntimeState {
@@ -1942,7 +1969,9 @@ fn a_native_crash_report_action_is_available_without_an_issue_url_or_repository(
         b"private raw crash text",
         gitcomet_extension_api::StartupExitReason::X11EventLoopError,
     );
-    cx.update(|cx| cx.set_global(gitcomet_extension_api::host::RecoveredExit(snapshot)));
+    cx.update(|cx| {
+        gitcomet_ui_kit::globals::set(cx, gitcomet_extension_api::host::RecoveredExit(snapshot))
+    });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let mut config = GitCometViewConfig::normal(Some(StartupCrashReport {
         issue_url: String::new(),
@@ -2023,7 +2052,7 @@ fn explicit_crash_dismissal_retries_private_cleanup_before_acknowledging(
             Registry::build(vec![Box::new(Reporting(cleanup))]).unwrap(),
             app,
         );
-        app.set_global(gitcomet_extension_api::host::RecoveredExit(snapshot));
+        gitcomet_ui_kit::globals::set(app, gitcomet_extension_api::host::RecoveredExit(snapshot));
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let config = GitCometViewConfig::normal(Some(StartupCrashReport {
@@ -2044,4 +2073,71 @@ fn explicit_crash_dismissal_retries_private_cleanup_before_acknowledging(
     assert!(!path.exists());
     assert!(!private.exists());
     view.read_with(cx, |view, _| assert!(view.startup_crash_report.is_none()));
+}
+
+#[gpui::test]
+fn auth_prompt_is_a_toast_that_stays_until_answered(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+
+    let mut state = AppState::test_default();
+    state.auth_prompt = Some(AuthPromptState {
+        generation: 1,
+        challenge: None,
+        status: AuthPromptStatus::AwaitingInput,
+        kind: AuthPromptKind::Passphrase,
+        output: Some("Enter passphrase for key '/home/me/.ssh/id_ed25519':".to_string()),
+        operation: AuthRetryOperation::Clone {
+            url: "git@example.com:repo.git".to_string(),
+            dest: PathBuf::from("/tmp/repo"),
+        },
+    });
+    let state = Arc::new(state);
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.apply_state_snapshot(Arc::clone(&state), cx)
+        });
+        let _ = window.draw(app);
+    });
+
+    let prompt_bounds = cx
+        .debug_bounds("auth_prompt_toast")
+        .expect("the passphrase prompt is a toast");
+    let stack_bounds = cx
+        .debug_bounds("toast_stack")
+        .expect("the prompt sits in the toast stack");
+    assert!(stack_bounds.contains(&prompt_bounds.center()));
+    cx.update(|_window, app| {
+        let prompts = view.read(app).toast_host.read(app).prompts_for_tests().to_vec();
+        assert!(
+            matches!(prompts.as_slice(), [toast_host::PromptToast::Auth(prompt)] if prompt.title == "Passphrase required"),
+            "{prompts:?}"
+        );
+    });
+
+    // Unlike other toasts it never times out.
+    cx.executor().advance_clock(Duration::from_secs(60));
+    cx.run_until_parked();
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+    });
+    assert!(cx.debug_bounds("auth_prompt_confirm").is_some());
+
+    let cleared = Arc::new(AppState::test_default());
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.apply_state_snapshot(Arc::clone(&cleared), cx)
+        });
+        let _ = window.draw(app);
+    });
+    assert!(cx.debug_bounds("auth_prompt_toast").is_none());
+    cx.update(|_window, app| {
+        assert!(
+            view.read(app)
+                .toast_host
+                .read(app)
+                .prompts_for_tests()
+                .is_empty()
+        );
+    });
 }

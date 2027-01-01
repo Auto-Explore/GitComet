@@ -7,13 +7,21 @@ mod responsiveness;
 
 #[derive(Clone, Default)]
 pub(crate) struct Environment(pub EnvironmentSnapshot);
-impl gpui::Global for Environment {}
+gitcomet_ui_kit::observed_global_state!(Environment);
+
+/// The last published snapshot. Panics before [`initialize`].
+pub(crate) fn published(cx: &App) -> &EnvironmentSnapshot {
+    &cx.try_read_global::<Environment>()
+        .expect("Environment global")
+        .0
+}
 
 pub(crate) fn initialize(cx: &mut App) {
-    if cx.has_global::<Environment>() {
+    // Not whether an `Environment` is stored: a subscriber stores a default one.
+    if responsiveness::is_started(cx) {
         return;
     }
-    cx.set_global(Environment::default());
+    gitcomet_ui_kit::globals::set(cx, Environment::default());
     responsiveness::initialize(cx);
     cx.on_window_closed(|cx, _| request_refresh(cx)).detach();
     if cfg!(test) {
@@ -25,7 +33,7 @@ pub(crate) fn initialize(cx: &mut App) {
     cx.spawn(async move |cx| {
         let system = work.await;
         cx.update(|cx| {
-            let mut snapshot = cx.global::<Environment>().0.clone();
+            let mut snapshot = published(cx).clone();
             snapshot.system = system;
             publish(snapshot, cx);
         });
@@ -34,7 +42,7 @@ pub(crate) fn initialize(cx: &mut App) {
 }
 
 pub(crate) fn summary_for_copy(window: &Window, cx: &mut App) -> String {
-    let mut summary = cx.global::<Environment>().0.summary();
+    let mut summary = published(cx).summary();
     responsiveness::append_summary(&mut summary, window, cx);
     summary
 }
@@ -58,7 +66,7 @@ pub(crate) fn request_refresh(cx: &mut App) {
 
 pub(crate) fn refresh_git(cx: &mut App) {
     initialize(cx);
-    let mut snapshot = cx.global::<Environment>().0.clone();
+    let mut snapshot = published(cx).clone();
     snapshot.git_version = gitcomet_core::process::current_git_runtime()
         .version_output()
         .map(str::to_owned);
@@ -75,7 +83,7 @@ pub(crate) fn refresh_current(window: &mut Window, cx: &mut App) {
 
 fn refresh_windows(current: Option<&Window>, cx: &mut App) {
     initialize(cx);
-    let mut snapshot = cx.global::<Environment>().0.clone();
+    let mut snapshot = published(cx).clone();
     let handles = cx.windows();
     let current_id = current.map(|window| window.window_handle().window_id().as_u64());
     snapshot.graphics.retain(|id, _| {
@@ -104,14 +112,14 @@ fn refresh_windows(current: Option<&Window>, cx: &mut App) {
 }
 
 fn publish(snapshot: EnvironmentSnapshot, cx: &mut App) {
-    if cx.global::<Environment>().0 == snapshot {
+    if *published(cx) == snapshot {
         return;
     }
     if !cfg!(test) {
         gitcomet_core::environment::publish(snapshot.clone());
         crate::ui_probe::environment(&snapshot);
     }
-    cx.set_global(Environment(snapshot));
+    gitcomet_ui_kit::globals::set(cx, Environment(snapshot));
 }
 
 fn capture(window: &Window) -> GraphicsDetails {

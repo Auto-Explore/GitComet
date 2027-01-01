@@ -34,8 +34,7 @@ use gpui::{
 struct PressGesture {
     claimed: bool,
 }
-
-impl gpui::Global for PressGesture {}
+crate::global_state!(PressGesture);
 
 /// Live pointer feedback has a shorter lifetime than release ownership. There
 /// is one mouse, but only its current window should suppress unrelated hover.
@@ -43,11 +42,10 @@ impl gpui::Global for PressGesture {}
 struct PointerPress {
     window: Option<WindowId>,
 }
-
-impl gpui::Global for PointerPress {}
+crate::global_state!(PointerPress);
 
 pub fn pointer_is_down(window: &Window, cx: &App) -> bool {
-    cx.try_global::<PointerPress>()
+    cx.try_read_global::<PointerPress>()
         .is_some_and(|press| press.window == Some(window.window_handle().window_id()))
 }
 
@@ -57,7 +55,7 @@ pub fn clear_pointer_press(window: &mut Window, cx: &mut App) {
 
 fn set_pointer_down(down: bool, window: &mut Window, cx: &mut App) {
     let previous = cx
-        .try_global::<PointerPress>()
+        .try_read_global::<PointerPress>()
         .and_then(|press| press.window);
     let window_id = window.window_handle().window_id();
     let next = if down {
@@ -66,13 +64,13 @@ fn set_pointer_down(down: bool, window: &mut Window, cx: &mut App) {
         previous.filter(|owner| *owner != window_id)
     };
     if next != previous {
-        cx.set_global(PointerPress { window: next });
+        crate::globals::set(cx, PointerPress { window: next });
     }
 }
 
 /// True when the release being handled belongs to another element's gesture.
 pub fn is_press_claimed(cx: &App) -> bool {
-    cx.try_global::<PressGesture>()
+    cx.try_read_global::<PressGesture>()
         .is_some_and(|state| state.claimed)
         || crate::click::is_pending(cx)
 }
@@ -86,11 +84,11 @@ pub fn claim_press(cx: &mut App) {
 
 fn set_claimed(claimed: bool, cx: &mut App) {
     if cx
-        .try_global::<PressGesture>()
+        .try_read_global::<PressGesture>()
         .is_some_and(|state| state.claimed)
         != claimed
     {
-        cx.set_global(PressGesture { claimed });
+        crate::globals::set(cx, PressGesture { claimed });
     }
 }
 

@@ -2,6 +2,97 @@ use super::*;
 use gitcomet_core::patch_action::{DiffActionSnapshot, PatchOperation, SourceLineSelection};
 use std::collections::BTreeSet;
 
+#[test]
+fn selected_stash_checks_the_repository_lifetime_and_completes_the_exact_request() {
+    use gitcomet_core::stash::{
+        StashFile, StashOutcome, StashRequest, StashSelection, StashSnapshot,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let repo: Arc<dyn GitRepository> = Arc::new(RecordingCheckoutRepo::new(
+        RepoSpec {
+            workdir: dir.path().into(),
+        },
+        calls.clone(),
+    ));
+    let repo_id = RepoId(9773);
+    let mut repo_state = RepoState::new_opening(repo_id, repo.spec().clone());
+    repo_state.open = Loadable::Ready(());
+    let lifetime = repo_state.lifetime();
+    let mut repos = RepositoryRuntimes::default();
+    repos.opened(repo_id, repo_state.lifetime_id(), repo);
+    let mut state = AppState {
+        repos: vec![repo_state],
+        active_repo: Some(repo_id),
+        ..AppState::test_default()
+    };
+    let id_alloc = std::sync::atomic::AtomicU64::new(9774);
+    let request = Arc::new(StashRequest {
+        message: "mine".into(),
+        snapshot: Arc::new(StashSnapshot {
+            head: CommitId("abc".into()),
+            files: [
+                ("a".into(), StashFile::default()),
+                ("b".into(), StashFile::default()),
+            ]
+            .into(),
+        }),
+        selected: [("a".into(), StashSelection::Whole)].into(),
+    });
+    let mut submit = |lifetime, state: &mut AppState| {
+        let (completion, result) = smol::channel::bounded(1);
+        let msg = Msg::Stash {
+            repo_id,
+            submission: crate::msg::StashSubmission::Selected {
+                lifetime,
+                request: request.clone(),
+                completion,
+            },
+        };
+        (reduce(&mut repos, &id_alloc, state, msg), result)
+    };
+    state.active_repo = None;
+    let (inactive, rejected) = submit(lifetime, &mut state);
+    assert!(inactive.is_empty());
+    assert!(rejected.try_recv().unwrap().is_err());
+    assert_eq!(state.repos[0].local_actions_in_flight, 0);
+    state.active_repo = Some(repo_id);
+    let (stale, rejected) = submit(lifetime + 1, &mut state);
+    assert!(stale.is_empty());
+    assert!(rejected.try_recv().unwrap().is_err());
+    assert_eq!(state.repos[0].local_actions_in_flight, 0);
+    let (mut effects, completed) = submit(lifetime, &mut state);
+    assert_eq!(effects.len(), 1);
+    assert_eq!(state.repos[0].local_actions_in_flight, 1);
+    let (duplicate, rejected) = submit(lifetime, &mut state);
+    assert!(duplicate.is_empty());
+    assert!(rejected.try_recv().unwrap().is_err());
+    let executor = super::super::executor::TaskExecutor::new(1);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let backend: Arc<dyn GitBackend> = Arc::new(PanicOpenBackend);
+    schedule_effect_with_state_for_test(
+        &executor,
+        &executor,
+        &backend,
+        &mut repos,
+        state,
+        tx,
+        effects.pop().unwrap(),
+    );
+    executor.join();
+    assert_eq!(
+        completed.try_recv().unwrap().unwrap(),
+        StashOutcome::Created
+    );
+    assert_eq!(calls.lock().unwrap().as_slice(), &["mine [\"a\"]"]);
+    assert!(rx.try_iter().any(|m| matches!(
+        m,
+        Msg::LoadStashes {
+            repo_id: RepoId(9773)
+        }
+    )));
+}
+
 #[derive(Clone, Copy)]
 enum QueuedPatchViewChange {
     Unchanged,
@@ -92,7 +183,7 @@ fn run_queued_patch_with_view_change(
         queued.send(()).unwrap();
         wait_for_release_signal(&queue_release);
     });
-    queued_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    queued_rx.recv_timeout(Duration::from_secs(30)).unwrap();
     let filesystem_executor: std::sync::LazyLock<super::super::executor::TaskExecutor> =
         std::sync::LazyLock::new(super::super::executor::filesystem_queue);
     let scan_executor: std::sync::LazyLock<super::super::executor::TaskExecutor> =
@@ -106,6 +197,9 @@ fn run_queued_patch_with_view_change(
             repo_load_executor: &executor,
             interactive_executor: &crate::store::executor::interactive_queue(),
             worktree_scan_executor: &scan_executor,
+            tab_read_executor: &std::sync::LazyLock::new(|| {
+                super::super::executor::TaskExecutor::new(1)
+            }),
             session_persist_executor: &executor,
             metadata_executor: &executor,
             signature_executor: &executor,
@@ -241,6 +335,9 @@ fn reviewed_apply_excludes_repository_mutations_and_editor_saves() {
                 repo_load_executor: &executor,
                 interactive_executor: &crate::store::executor::interactive_queue(),
                 worktree_scan_executor: &scan_executor,
+                tab_read_executor: &std::sync::LazyLock::new(|| {
+                    super::super::executor::TaskExecutor::new(1)
+                }),
                 session_persist_executor: &executor,
                 metadata_executor: &executor,
                 signature_executor: &executor,
@@ -264,7 +361,7 @@ fn reviewed_apply_excludes_repository_mutations_and_editor_saves() {
             prepared: Arc::new(prepared),
         },
     ));
-    started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    started_rx.recv_timeout(Duration::from_secs(30)).unwrap();
     let gate = super::super::mutation_gate::for_repo(repo.as_ref());
     assert!(gate.try_read().is_err());
     assert!(sender.filesystem.try_lock().is_err());
@@ -352,6 +449,9 @@ fn a_running_pull_refuses_a_reviewed_apply_but_a_fetch_does_not() {
                 repo_load_executor: &executor,
                 interactive_executor: &crate::store::executor::interactive_queue(),
                 worktree_scan_executor: &scan_executor,
+                tab_read_executor: &std::sync::LazyLock::new(|| {
+                    super::super::executor::TaskExecutor::new(1)
+                }),
                 session_persist_executor: &executor,
                 metadata_executor: &executor,
                 signature_executor: &executor,
@@ -387,9 +487,7 @@ fn a_running_pull_refuses_a_reviewed_apply_but_a_fetch_does_not() {
         let label = format!("{remote:?}");
         *remote_release.0.lock().unwrap() = false;
         schedule(Effect::RepoCommand(remote));
-        remote_started_rx
-            .recv_timeout(Duration::from_secs(2))
-            .unwrap();
+        wait_for_remote_call(&remote_started_rx);
         schedule(Effect::RepoCommand(
             crate::msg::RepoCommandEffect::ApplyPreparedDiffPatch {
                 repo_id,

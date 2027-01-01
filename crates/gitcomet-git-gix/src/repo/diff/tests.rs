@@ -2,6 +2,227 @@ use super::*;
 use crate::test_support::{git_success, init_test_repo, open_repo};
 
 #[test]
+fn revision_entries_share_path_lookup_and_only_blob_metadata_requires_a_header() {
+    use crate::test_support::{git_stdout, open_gix};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    init_test_repo(root);
+    std::fs::create_dir(root.join("dir")).unwrap();
+    let path = Path::new("dir/file");
+    let bytes = b"example\n";
+    std::fs::write(root.join(path), bytes).unwrap();
+    git_success(root, &["add", "."]);
+    git_success(root, &["commit", "-m", "example"]);
+    let repo = open_gix(root);
+    let resolve =
+        |revision, path: &Path| gix_revision_path_blob_object_id_optional(&repo, revision, path);
+    let metadata =
+        |revision, path: &Path| gix_revision_path_blob_entry_optional(&repo, revision, path);
+    for (revision, path) in [("missing-branch", path), ("HEAD", Path::new("missing"))] {
+        assert!(resolve(revision, path).unwrap().is_none());
+        assert!(metadata(revision, path).unwrap().is_none());
+    }
+    let dir = Path::new("dir");
+    let tree = resolve("HEAD", dir).unwrap().unwrap();
+    assert!(metadata("HEAD", dir).unwrap().is_none());
+    let id = resolve("HEAD", path).unwrap().unwrap();
+    let entry = metadata("HEAD", path).unwrap().unwrap();
+    assert_eq!(
+        id.to_string(),
+        git_stdout(root, &["rev-parse", "HEAD:dir/file"])
+    );
+    assert_eq!(
+        entry.tree_id.to_string(),
+        git_stdout(root, &["rev-parse", "HEAD^{tree}"])
+    );
+    assert_eq!(entry.object_id, id);
+    assert_eq!(entry.header.size(), bytes.len() as u64);
+    assert!(entry.mode.is_blob());
+    assert!(id.to_string().starts_with(&entry.short_id));
+    let remove_loose_object = |id: gix::ObjectId| {
+        let hex = id.to_string();
+        let file = root.join(".git/objects").join(&hex[..2]).join(&hex[2..]);
+        std::fs::remove_file(file).unwrap();
+    };
+    remove_loose_object(id);
+    assert_eq!(resolve("HEAD", path).unwrap(), Some(id));
+    assert!(metadata("HEAD", path).unwrap().is_none());
+    remove_loose_object(tree);
+    let fresh = open_gix(root);
+    assert!(gix_revision_path_blob_object_id_optional(&fresh, "HEAD", path).is_err());
+    assert!(gix_revision_path_blob_entry_optional(&fresh, "HEAD", path).is_err());
+}
+
+#[test]
+fn staged_rename_uses_the_original_path_in_patch_text_image_and_blame_views() {
+    use gitcomet_core::domain::FileStatusKind;
+    use gitcomet_core::services::GitRepository;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    init_test_repo(root);
+    let original = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n";
+    let pixel = b"\x89PNG\r\n\x1a\n\0test";
+    std::fs::write(root.join("old.txt"), original).unwrap();
+    std::fs::write(root.join("old.png"), pixel).unwrap();
+    git_success(root, &["add", "."]);
+    git_success(root, &["commit", "-m", "originals"]);
+    git_success(root, &["mv", "old.txt", "new.txt"]);
+    git_success(root, &["mv", "old.png", "new.png"]);
+    std::fs::write(root.join("new.txt"), format!("{original}k\n")).unwrap();
+    git_success(root, &["add", "new.txt"]);
+    let token = CancellationToken::new();
+    let repo = open_repo(root);
+    let status = repo.status(&token).unwrap();
+    assert_eq!(status.staged.len(), 2);
+    assert!(
+        status
+            .staged
+            .iter()
+            .all(|entry| entry.kind == FileStatusKind::Renamed)
+    );
+    let target = DiffTarget::working_tree("new.txt".into(), DiffArea::Staged);
+    let patch = repo.diff_unified(&target).unwrap();
+    assert!(patch.contains("rename from old.txt"), "{patch}");
+    assert!(patch.contains("+k\n") && !patch.contains("+a\n"), "{patch}");
+    let file = repo.diff_file_text(&target, None, &token).unwrap().unwrap();
+    assert!(file.old_source.is_some() && file.new_source.is_some());
+    let image = repo
+        .diff_file_image(
+            &DiffTarget::working_tree("new.png".into(), DiffArea::Staged),
+            &token,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(image.old.as_deref(), Some(pixel.as_slice()));
+    assert_eq!(image.old, image.new);
+
+    std::fs::write(root.join("new.txt"), format!("{original}k\nl\n")).unwrap();
+    for (area, count) in [(DiffArea::Staged, 11), (DiffArea::Unstaged, 12)] {
+        let blame = repo
+            .blame_worktree_file(Path::new("new.txt"), area)
+            .unwrap();
+        assert_eq!(blame.len(), count);
+        for line in &blame[..10] {
+            assert_eq!(line.summary.as_ref(), "originals");
+            assert_eq!(line.source_path.as_deref(), Some(Path::new("old.txt")));
+        }
+        for line in &blame[10..] {
+            assert!(gitcomet_core::domain::is_uncommitted_commit_id(
+                &line.commit_id
+            ));
+            assert_eq!(line.prior_commit.as_ref(), Some(&blame[0].commit_id));
+            assert_eq!(line.source_path.as_deref(), Some(Path::new("old.txt")));
+        }
+    }
+
+    git_success(root, &["reset", "--quiet", "HEAD", "--", "old.txt"]);
+    let addition = repo.diff_unified(&target).unwrap();
+    assert!(addition.contains("new file mode"), "{addition}");
+    assert!(
+        repo.diff_file_text(&target, None, &token)
+            .unwrap()
+            .unwrap()
+            .old_source
+            .is_none()
+    );
+}
+
+#[test]
+fn staged_rename_excludes_neighbouring_renames_when_files_become_directories() {
+    use gitcomet_core::services::GitRepository;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    init_test_repo(root);
+    std::fs::write(root.join("file name"), "a\nb\nc\nd\n").unwrap();
+    std::fs::create_dir(root.join("destination")).unwrap();
+    std::fs::write(root.join("destination/sibling"), "unrelated\n").unwrap();
+    git_success(root, &["add", "."]);
+    git_success(root, &["commit", "-m", "originals"]);
+    std::fs::remove_file(root.join("destination/sibling")).unwrap();
+    std::fs::remove_dir(root.join("destination")).unwrap();
+    std::fs::remove_file(root.join("file name")).unwrap();
+    std::fs::create_dir(root.join("file name")).unwrap();
+    std::fs::write(root.join("file name/sibling"), "unrelated\n").unwrap();
+    std::fs::write(root.join("destination"), "a\nb\nc\nd\ne\n").unwrap();
+    git_success(root, &["add", "-A"]);
+    let repo = open_repo(root);
+    let token = CancellationToken::new();
+    for path in ["destination", "file name/sibling"] {
+        let target = DiffTarget::working_tree(path.into(), DiffArea::Staged);
+        let patch = repo.diff_unified(&target).unwrap();
+        assert_eq!(patch.matches("diff --git ").count(), 1, "{patch}");
+        assert!(patch.contains(&format!("rename to {path}\n")), "{patch}");
+        let parsed = repo.diff_parsed(&target, None, &token).unwrap();
+        assert_eq!(parsed, Diff::from_unified(target, &patch));
+    }
+}
+
+#[test]
+fn unstaged_patches_match_individual_git_diffs_in_request_order() {
+    use gitcomet_core::services::GitRepository;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    init_test_repo(root);
+    for name in ["a.txt", "a[1].txt", "δ test", "binary", "gone", "unchanged"] {
+        std::fs::write(root.join(name), "one\ntwo\nthree\n").unwrap();
+    }
+    git_success(root, &["add", "."]);
+    git_success(root, &["commit", "-m", "initial"]);
+    std::fs::remove_file(root.join("gone")).unwrap();
+    std::fs::write(root.join("a.txt"), "diff --git a/gone b/gone\ntwo\nthree\n").unwrap();
+    std::fs::write(root.join("a[1].txt"), "one\ntwo\nnew").unwrap();
+    std::fs::write(root.join("δ test"), "one\ntwo\nnew\n").unwrap();
+    std::fs::write(root.join("binary"), b"\0\x01").unwrap();
+    std::fs::write(root.join("untracked"), "new").unwrap();
+    let paths = [
+        "gone",
+        "a[1].txt",
+        "unchanged",
+        "binary",
+        "δ test",
+        "untracked",
+        "a.txt",
+    ]
+    .map(Path::new);
+    let repo = open_repo(root);
+    let token = CancellationToken::new();
+    let index = root.join(".git/index");
+    let before = std::fs::read(&index).unwrap();
+    let batch = repo.unstaged_patches(&paths, &token).expect("one Git call");
+    let individual = paths
+        .iter()
+        .map(|path| {
+            repo.diff_parsed(
+                &DiffTarget::working_tree(path.to_path_buf(), DiffArea::Unstaged),
+                None,
+                &token,
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(batch, individual);
+    assert_eq!(std::fs::read(index).unwrap(), before);
+    assert!(
+        repo.unstaged_patches(&[paths[1], paths[1]], &token)
+            .is_none()
+    );
+    std::fs::create_dir(root.join("nested")).unwrap();
+    std::fs::write(
+        root.join("nested/.gitattributes"),
+        "*.txt encoding=windows-1252\n",
+    )
+    .unwrap();
+    let encoded = Path::new("nested/data.txt");
+    assert!(
+        repo.unstaged_patches(&[paths[1], encoded], &token)
+            .is_none()
+    );
+    assert!(repo.unstaged_patches(&paths, &token).is_some());
+    token.cancel();
+    assert!(repo.unstaged_patches(&paths, &token).is_none());
+}
+
+#[test]
 fn chunked_reads_retry_interruptions_and_remain_cancellable() {
     struct InterruptedReader {
         interruptions: usize,
@@ -134,8 +355,66 @@ fn cancelled_copy_stops_between_chunks_without_publishing_partial_content() {
     assert_eq!(reader.1, 1);
     assert!(output.is_empty());
 }
+
+#[test]
+fn cancelled_preview_blob_write_stops_between_chunks() {
+    struct CancelWriter(CancellationToken, usize);
+    impl Write for CancelWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.1 += bytes.len();
+            self.0.cancel();
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let token = CancellationToken::new();
+    let mut writer = CancelWriter(token.clone(), 0);
+    let bytes = vec![b'x'; 128 * 1024];
+    let error = write_buffer_cancellable(&mut writer, &bytes, &token).unwrap_err();
+    assert!(matches!(error.kind(), ErrorKind::Cancelled));
+    assert!(writer.1 > 0 && writer.1 < bytes.len());
+}
+
 use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget};
 use gitcomet_core::error::ErrorKind;
+
+#[test]
+fn attributes_reuse_the_index_snapshot_but_read_the_worktree_and_replacement_index() {
+    use gitcomet_core::text_format::LineEnding;
+    use std::sync::Arc;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    init_test_repo(root);
+    crate::test_support::write_file(root, "dir/.gitattributes", "*.txt eol=lf\n");
+    crate::test_support::write_file(root, "dir/sample.txt", "hello\n");
+    crate::test_support::write_file(root, "dir/other.gitattributes", "ignored\n");
+    git_success(root, &["add", "dir"]);
+    let handle = open_repo(root);
+    let repo = handle.repo();
+    let projected = || {
+        handle
+            .attribute_index
+            .entries(&repo.index().unwrap(), None)
+            .unwrap()
+    };
+    let first = projected();
+    assert_eq!(first.entries().len(), 1);
+    let path = Path::new("dir/sample.txt");
+    let ending = || handle.text_attributes_impl(path).unwrap().eol;
+    assert_eq!(ending(), Some(LineEnding::Lf));
+    crate::test_support::write_file(root, "dir/.gitattributes", "*.txt eol=crlf\n");
+    assert_eq!(ending(), Some(LineEnding::CrLf));
+    assert!(Arc::ptr_eq(&first, &projected()));
+    std::fs::remove_file(root.join("dir/.gitattributes")).unwrap();
+    assert_eq!(ending(), Some(LineEnding::Lf));
+    git_success(root, &["rm", "--cached", "dir/.gitattributes"]);
+    assert!(projected().entries().is_empty());
+    assert_eq!(ending(), None);
+}
 
 #[test]
 fn attributes_fingerprint_keeps_lfs_and_drops_other_filter_drivers() {
@@ -148,20 +427,21 @@ fn attributes_fingerprint_keeps_lfs_and_drops_other_filter_drivers() {
     )
     .unwrap();
     git_success(root, &["config", "filter.lfs.clean", "one"]);
+    let cache = Default::default();
     let repo = open_repo(root).repo();
-    let lfs = worktree_attributes_fingerprint(&repo, Path::new("a.bin"));
+    let lfs = worktree_attributes_fingerprint(&cache, &repo, Path::new("a.bin"));
     assert!(lfs.is_some(), "lfs output is a pure function of the bytes");
-    assert!(worktree_attributes_fingerprint(&repo, Path::new("a.raw")).is_none());
-    assert!(worktree_attributes_fingerprint(&repo, Path::new("a.txt")).is_some());
+    assert!(worktree_attributes_fingerprint(&cache, &repo, Path::new("a.raw")).is_none());
+    assert!(worktree_attributes_fingerprint(&cache, &repo, Path::new("a.txt")).is_some());
     assert_ne!(
         lfs,
-        worktree_attributes_fingerprint(&repo, Path::new("a.txt"))
+        worktree_attributes_fingerprint(&cache, &repo, Path::new("a.txt"))
     );
 
     git_success(root, &["config", "filter.lfs.clean", "two"]);
     let repo = open_repo(root).repo();
     assert_ne!(
-        worktree_attributes_fingerprint(&repo, Path::new("a.bin")),
+        worktree_attributes_fingerprint(&cache, &repo, Path::new("a.bin")),
         lfs,
         "a changed driver command must invalidate the memo"
     );
@@ -283,6 +563,20 @@ fn commit_diff_pairs_a_copied_file_with_its_source() {
     assert!(patch.contains("copy from a.rs\n"), "{patch}");
     assert!(patch.contains("-line 20\n+line twenty\n"), "{patch}");
     assert!(!patch.contains("new file mode"), "{patch}");
+
+    std::fs::write(
+        root.join("a.rs"),
+        body.replace("line 1\n", "source changed\n"),
+    )
+    .unwrap();
+    std::fs::write(root.join("third copy.rs"), &body).unwrap();
+    git_success(root, &["add", "a.rs", "third copy.rs"]);
+    git_success(root, &["commit", "-m", "copy alongside another edit"]);
+    let target = DiffTarget::commit(CommitId("HEAD".into()), "third copy.rs".into())
+        .with_old_path(Some("a.rs".into()));
+    let patch = repo.diff_unified_impl(&target).unwrap();
+    assert!(patch.contains("copy to third copy.rs\n"), "{patch}");
+    assert!(!patch.contains("source changed"), "{patch}");
 }
 
 #[test]
@@ -459,6 +753,244 @@ fn preview_blob_cache_ignores_pre_planted_file_with_other_content() {
         std::fs::read(&served).expect("read served file"),
         b"real blob bytes"
     );
+}
+
+#[test]
+fn preview_blob_is_materialized_without_a_git_process() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    init_test_repo(tmp.path());
+    let bytes = b"blob bytes\n";
+    let blob_id = stage_blob(tmp.path(), "notes.txt", bytes);
+    let repo = open_repo(tmp.path());
+    let commands = read_preview_blob(&repo, blob_id, bytes);
+    assert!(commands.is_empty(), "ran {commands:?}");
+}
+
+#[test]
+fn preview_blob_follows_chained_replacements_like_the_git_patch() {
+    use gitcomet_core::services::GitRepository;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_test_repo(root);
+    stage_blob(root, "notes.txt", b"before\n");
+    git_success(root, &["commit", "-qm", "before"]);
+    let original = stage_blob(root, "notes.txt", b"original\n");
+    git_success(root, &["commit", "-qm", "after"]);
+    let middle = stage_blob(root, "middle.txt", b"intermediate\n");
+    let last = stage_blob(root, "final.txt", b"final\n");
+    git_success(
+        root,
+        &["replace", &original.to_string(), &middle.to_string()],
+    );
+    git_success(root, &["replace", &middle.to_string(), &last.to_string()]);
+
+    let repo = open_repo(root);
+    let target = DiffTarget::commit(CommitId("HEAD".into()), "notes.txt".into());
+    assert!(repo.diff_unified(&target).unwrap().contains("+final\n"));
+    let file = repo
+        .diff_file_text(&target, None, &CancellationToken::new())
+        .unwrap()
+        .unwrap();
+    let new = file.new_source.unwrap();
+    assert_eq!(std::fs::read(&new.path).unwrap(), b"final\n");
+    assert_eq!(new.identity.as_ref(), format!("blob:{last}"));
+    std::fs::remove_file(new.path).unwrap();
+    std::fs::remove_file(file.old_source.unwrap().path).unwrap();
+}
+
+#[test]
+fn preview_blob_tracks_replacement_changes_even_on_cache_hits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_test_repo(root);
+    let original = stage_blob(root, "notes.txt", b"original\n");
+    let first = stage_blob(root, "first.txt", b"first\n");
+    let second = stage_blob(root, "second.txt", b"second\n");
+    let repo = open_repo(root);
+    let read = |repo: &GixRepo| {
+        repo.cached_preview_blob_file_path(original, Path::new("notes.txt"))
+            .unwrap()
+            .unwrap()
+    };
+    let initial = read(&repo);
+    git_success(
+        root,
+        &["replace", &original.to_string(), &first.to_string()],
+    );
+    let replaced = read(&repo);
+    assert_eq!(std::fs::read(&replaced).unwrap(), b"first\n");
+    let reopened = open_repo(root);
+    git_success(
+        root,
+        &["replace", "-f", &original.to_string(), &second.to_string()],
+    );
+    let updated = read(&reopened);
+    assert_eq!(std::fs::read(&updated).unwrap(), b"second\n");
+    assert_eq!(std::fs::read(&replaced).unwrap(), b"first\n");
+    git_success(root, &["config", "core.useReplaceRefs", "false"]);
+    assert_eq!(read(&reopened), initial);
+    git_success(root, &["config", "core.useReplaceRefs", "true"]);
+    assert_eq!(read(&reopened), updated);
+    git_success(
+        root,
+        &["config", "gitoxide.objects.replaceRefBase", "refs/unused/"],
+    );
+    assert_eq!(read(&reopened), updated);
+    git_success(root, &["replace", "-d", &original.to_string()]);
+    assert_eq!(read(&reopened), initial);
+    assert_eq!(std::fs::read(&initial).unwrap(), b"original\n");
+    for path in [initial, replaced, updated] {
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn preview_blob_prefetch_and_patch_follow_a_replacement_added_after_open() {
+    use gitcomet_core::services::GitRepository;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_test_repo(root);
+    let original = stage_blob(root, "notes.txt", b"tiny\n");
+    git_success(root, &["commit", "-qm", "add"]);
+    let larger = stage_blob(root, "larger.txt", b"larger than the prefetch limit\n");
+    let repo = open_repo(root);
+    git_success(
+        root,
+        &["replace", &original.to_string(), &larger.to_string()],
+    );
+    let target = DiffTarget::commit(CommitId("HEAD".into()), "notes.txt".into());
+    let token = CancellationToken::new();
+    assert!(
+        repo.prefetch_file_text_impl(&target, 10, &token)
+            .unwrap()
+            .is_none()
+    );
+    assert!(!preview_blob_cache_path(root, Path::new("notes.txt"), &larger).exists());
+    let patch = repo.diff_unified(&target).unwrap();
+    assert!(patch.contains("+larger than the prefetch limit\n"));
+    let diff = repo.diff_parsed(&target, None, &token).unwrap();
+    assert_eq!(diff, Diff::from_unified(target, &patch));
+}
+
+#[test]
+fn preview_blob_streams_packed_deltas_below_the_size_limit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_test_repo(root);
+    let text: String = (0..8192).map(|i| format!("{i:07}\n")).collect();
+    let first = stage_blob(root, "notes.txt", text.as_bytes());
+    git_success(root, &["commit", "-qm", "base"]);
+    let next = format!("{text}another line\n");
+    let second = stage_blob(root, "notes.txt", next.as_bytes());
+    git_success(root, &["commit", "-qm", "edit"]);
+    git_success(root, &["repack", "-adf"]);
+
+    let repo = open_repo(root);
+    let mut deltas = 0;
+    for (id, expected) in [(first, text), (second, next)] {
+        let header = repo.repo().try_find_header(id).unwrap().unwrap();
+        let is_delta = header.num_deltas().expect("packed blob") > 0;
+        deltas += usize::from(is_delta);
+        let commands = read_preview_blob(&repo, id, expected.as_bytes());
+        if is_delta {
+            assert_eq!(commands, ["git cat-file"]);
+        } else {
+            assert!(commands.is_empty());
+        }
+    }
+    assert_eq!(deltas, 1, "the fixture must exercise a delta and its base");
+}
+
+#[test]
+fn preview_blob_streams_when_gix_refuses_the_allocation() {
+    use gitcomet_core::services::GitRepository;
+    let tmp = tempfile::tempdir().unwrap();
+    init_test_repo(tmp.path());
+    let bytes = vec![b'x'; 4097];
+    let id = stage_blob(tmp.path(), "notes.txt", &bytes);
+    git_success(tmp.path(), &["commit", "-qm", "add"]);
+    git_success(tmp.path(), &["config", "gitoxide.objects.allocLimit", "4k"]);
+    let repo = open_repo(tmp.path());
+    assert_eq!(read_preview_blob(&repo, id, &bytes), ["git cat-file"]);
+    let target = DiffTarget::commit(CommitId("HEAD".into()), "notes.txt".into());
+    let patch = repo.diff_unified(&target).unwrap();
+    let diff = repo
+        .diff_parsed(&target, None, &CancellationToken::new())
+        .unwrap();
+    assert_eq!(diff, Diff::from_unified(target, &patch));
+}
+
+#[test]
+fn preview_blob_over_the_in_process_limit_streams_from_git() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    init_test_repo(tmp.path());
+    let content = vec![b'x'; IN_PROCESS_BLOB_READ_MAX_BYTES as usize + 1];
+    let at_limit = &content[..content.len() - 1];
+    let smaller_id = stage_blob(tmp.path(), "notes.txt", at_limit);
+    let blob_id = stage_blob(tmp.path(), "notes.txt", &content);
+    let repo = open_repo(tmp.path());
+    assert!(read_preview_blob(&repo, smaller_id, at_limit).is_empty());
+    assert_eq!(
+        read_preview_blob(&repo, blob_id, &content),
+        ["git cat-file"]
+    );
+}
+
+fn read_preview_blob(repo: &GixRepo, blob_id: gix::ObjectId, expected: &[u8]) -> Vec<String> {
+    let (served, commands) = crate::command_trace::capture(|| {
+        repo.cached_preview_blob_file_path(blob_id, Path::new("notes.txt"))
+            .expect("materialize blob")
+            .expect("blob exists")
+    });
+
+    let served_bytes = std::fs::read(&served).expect("read served file");
+    std::fs::remove_file(&served).expect("remove test cache file");
+    assert!(served_bytes == expected);
+    commands.into_iter().map(|command| command.label).collect()
+}
+
+/// `cargo test -p gitcomet-git-gix --lib timing_preview_blob -- --ignored
+/// --nocapture`: first materialization of the blobs a commit's file diffs read.
+#[test]
+#[ignore = "timing probe"]
+fn timing_preview_blob_materialization() {
+    for (label, bytes_per_blob) in [("4KiB", 4usize << 10), ("256KiB", 256 << 10)] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        init_test_repo(tmp.path());
+        let blobs: Vec<_> = (0..100)
+            .map(|ix| {
+                let name = format!("{label}-{ix}.txt");
+                let mut content = format!("blob {ix}\n").into_bytes();
+                while content.len() < bytes_per_blob {
+                    let line = format!("line at {} of blob {ix}\n", content.len());
+                    content.extend_from_slice(line.as_bytes());
+                }
+                let id = stage_blob(tmp.path(), &name, &content);
+                (name, id)
+            })
+            .collect();
+        let repo = open_repo(tmp.path());
+        let start = std::time::Instant::now();
+        let (served, commands) = crate::command_trace::capture(|| {
+            blobs
+                .iter()
+                .map(|(name, id)| {
+                    repo.cached_preview_blob_file_path(*id, Path::new(name))
+                        .expect("materialize blob")
+                        .expect("blob exists")
+                })
+                .collect::<Vec<_>>()
+        });
+        let elapsed = start.elapsed();
+        for path in served {
+            std::fs::remove_file(path).expect("remove test cache file");
+        }
+        println!(
+            "timing preview_blob {label} per_blob {:?} git_processes {}",
+            elapsed / blobs.len() as u32,
+            commands.len()
+        );
+    }
 }
 
 // Injecting a real memo stamp requires Unix; Windows always rehashes.

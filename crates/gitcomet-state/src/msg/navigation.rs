@@ -9,6 +9,8 @@ pub enum NavigationMsg {
         repo_id: RepoId,
         lifetime: u64,
         target: NavigationTarget,
+        /// The window's last visible file, used when a stream visit opens in single-file mode.
+        stream_file: Option<Box<gitcomet_core::domain::DiffTarget>>,
         cancellation: CancellationToken,
     },
     /// Retire the restore and roll back if its origin is still eligible.

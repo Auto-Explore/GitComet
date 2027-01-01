@@ -1,6 +1,9 @@
 use super::*;
 
+use conflict_frame::ConflictFrame;
+
 mod binary_conflict;
+mod conflict_frame;
 mod conflict_resolver_view;
 mod decision_conflict;
 mod diff;

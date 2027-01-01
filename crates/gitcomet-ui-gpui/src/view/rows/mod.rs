@@ -40,6 +40,16 @@ pub(in crate::view) fn conflict_line_no_width(scale: impl Into<ui_scale::UiScale
     )
 }
 
+/// The outline a focused list draws over its cursor row.
+pub(in crate::view) fn row_focus_outline(selector: &'static str, theme: AppTheme) -> gpui::Div {
+    div()
+        .debug_selector(move || selector.to_owned())
+        .absolute()
+        .inset_0()
+        .border_1()
+        .border_color(theme.colors.interaction.focus_ring)
+}
+
 #[cfg(test)]
 pub(in crate::view) use gitcomet_text::cache::LruCacheMetrics;
 pub(in crate::view) use gitcomet_text::cache::{
@@ -232,6 +242,17 @@ impl CommitFileFilter {
 
     /// `scope` names what the counts belong to — "this commit", "this worktree",
     /// "this comparison" — so the same tabs read correctly above every list.
+    pub(in crate::view) fn empty_reason(self, scope: &str) -> String {
+        let kind = match self {
+            Self::All => "changed",
+            Self::Modified => "modified",
+            Self::Removed => "deleted",
+            Self::Added => "added",
+            Self::Renamed => "renamed",
+        };
+        format!("There are no {kind} files in {scope}.")
+    }
+
     pub(in crate::view) fn tooltip_in(self, scope: &str, count: usize) -> String {
         match self {
             Self::All => format!("Show every file changed by {scope} ({count})"),
@@ -364,12 +385,28 @@ pub(in crate::view) fn status_section_sorted_indexes(
 
     // Same shape as `build_commit_file_projection`: files with unknown sizes
     // sort last, and path order breaks every tie so the result is stable.
+    // Each file's stats, looked up once: the comparator asks for them on every
+    // comparison, and each lookup hashed the file's path.
+    let needs_stats = matches!(
+        sort,
+        CommitFileSort::EditSizeAscending
+            | CommitFileSort::EditSizeDescending
+            | CommitFileSort::Edits
+    );
+    let mut stats_by_ix = vec![None; if needs_stats { entries.len() } else { 0 }];
+    if let Some(stats) = stats.filter(|_| needs_stats) {
+        for &ix in indexes {
+            if let Some((slot, entry)) = stats_by_ix.get_mut(ix).zip(entries.get(ix)) {
+                *slot = stats.get(&entry.path);
+            }
+        }
+    }
+    let stats_of = |ix: usize| stats_by_ix.get(ix).copied().flatten();
     let edit_size = |ix: usize| -> Option<u64> {
-        let entry = entries.get(ix)?;
-        let stats = stats?.get(&entry.path)?;
+        let stats = stats_of(ix)?;
         Some(u64::from(stats.additions?) + u64::from(stats.deletions?))
     };
-    let edit = |ix: usize| -> Option<EditSignature> { stats?.get(&entries.get(ix)?.path)?.edit };
+    let edit = |ix: usize| -> Option<EditSignature> { stats_of(ix)?.edit };
     let clusters = (sort == CommitFileSort::Edits)
         .then(|| EditClusters::new(sortable.iter().map(|item| (edit(item.0), item.1.as_str()))));
     let by_path = |left: &(usize, String, String), right: &(usize, String, String)| {
@@ -900,6 +937,22 @@ pub(in crate::view) fn file_row_icon(
     (icon, color)
 }
 
+pub(in crate::view) fn file_change_icon(
+    path: &std::path::Path,
+    kind: FileStatusKind,
+    is_submodule: bool,
+    theme: &AppTheme,
+) -> (&'static str, gpui::Rgba) {
+    if is_submodule {
+        (
+            crate::view::icons::SUBMODULE_ICON_PATH,
+            commit_file_kind_visuals(kind).color(theme),
+        )
+    } else {
+        file_row_icon(path, kind, theme)
+    }
+}
+
 /// Design size of the kind badge riding on a file row's type icon, and of the
 /// disc it sits on. The glyphs are drawn for a 16px box, so below ~10 the
 /// pencil turns to mush and the minus reads as nothing at all; the disc is what
@@ -959,7 +1012,12 @@ pub(in crate::view) fn file_row_icon_slot(
         .flex()
         .items_center()
         .justify_center()
-        .child(svg_icon(icon, color, scaled(icon_px)))
+        .child(
+            svg_icon(icon, color, scaled(icon_px))
+                .when(icon == crate::view::icons::SUBMODULE_ICON_PATH, |icon| {
+                    icon.debug_selector(|| "file_submodule_icon".to_string())
+                }),
+        )
         .when_some(badge, |slot, (badge_icon, badge_color)| {
             slot.child(
                 div()
@@ -1019,6 +1077,18 @@ pub(in crate::view) struct FileRowInteraction {
     surface: gpui::Rgba,
 }
 
+/// A selected file row's fill over `surface`; the stream's heading for the
+/// selected file wears it too.
+pub(in crate::view) fn selected_file_row_bg(theme: AppTheme, surface: gpui::Rgba) -> gpui::Rgba {
+    crate::theme::composite_over(
+        surface,
+        crate::theme::with_alpha(
+            theme.colors.accent.foreground,
+            if theme.is_dark { 0.16 } else { 0.10 },
+        ),
+    )
+}
+
 impl FileRowInteraction {
     pub(in crate::view) fn new(
         theme: AppTheme,
@@ -1042,16 +1112,7 @@ impl FileRowInteraction {
         Self {
             style: crate::kit::interaction::InteractionStyle::new(theme).on_surface(surface),
             state: crate::kit::interaction::InteractionState::default()
-                .selected(
-                    selected,
-                    crate::theme::composite_over(
-                        surface,
-                        crate::theme::with_alpha(
-                            theme.colors.accent.foreground,
-                            if theme.is_dark { 0.16 } else { 0.10 },
-                        ),
-                    ),
-                )
+                .selected(selected, selected_file_row_bg(theme, surface))
                 .open(open),
             surface,
         }
@@ -1102,7 +1163,7 @@ fn commit_file_visuals(file: &gitcomet_core::domain::CommitFileChange) -> Commit
     let base = commit_file_kind_visuals(file.kind);
     if file.is_submodule {
         CommitFileKindVisuals {
-            icon: "icons/box.svg",
+            icon: crate::view::icons::SUBMODULE_ICON_PATH,
             kind_key: base.kind_key | 0x40,
             tone: base.tone,
         }
@@ -1146,6 +1207,7 @@ mod conflict_canvas;
 mod conflict_resolver;
 mod diff;
 pub(in crate::view) use diff::blame_presentation::BlameLabelCache;
+pub(in crate::view) use diff::whole_file_bar_color;
 
 /// A comparison/multi-selection card's per-commit strings, prepared once.
 pub(in crate::view) struct CommitCard {
@@ -1192,15 +1254,27 @@ impl CommitCard {
     }
 }
 
+/// The current checkout in the sidebar and its HEAD in the log. Overlay the
+/// edge so changing worktrees never moves the row's icon or graph.
+fn head_marker(theme: AppTheme, scale: ui_scale::UiScale) -> gpui::Div {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .w(scale.px(3.0))
+        .bg(with_alpha(theme.colors.accent.foreground, 0.90))
+}
+
 mod diff_canvas;
 mod file_list;
 pub(in crate::view) use file_list::{
-    ChangedFileRow, CollapsedDirs, DirectoryRowDetail, DirectoryRowProps, DirectoryToggle,
-    FileListId, FileListMultiSelection, FileListPlan, FileListPlanCache, FileListRow, FileOrdinal,
-    FileTree, FileTreeItem, GroupHeaderProps, PlanShape, RowIx, StickyGroupHeaders,
-    changed_file_directory_row, changed_file_row, directory_row, directory_row_detail_for_width,
-    file_list_folder_menu_invoker, file_list_projection_key, file_list_projection_key_scoped,
-    file_row_indent_px, group_header_row,
+    ChangedFileRow, ChangedFileRowId, CollapsedDirs, DirectoryRowDetail, DirectoryRowProps,
+    DirectoryToggle, FileListId, FileListMultiSelection, FileListPlan, FileListPlanCache,
+    FileListRow, FileOrdinal, FileTree, FileTreeItem, GroupHeaderProps, PlanShape, RowIx,
+    StickyGroupHeaders, changed_file_directory_row, changed_file_row, directory_row,
+    directory_row_detail_for_width, file_list_folder_menu_invoker, file_list_projection_key,
+    file_list_projection_key_scoped, file_row_indent_px, group_header_row,
 };
 mod diff_text;
 mod history;
@@ -1215,6 +1289,8 @@ pub(in crate::view) mod history_node;
 mod history_shapes;
 mod markdown_document;
 mod markdown_flow_text;
+mod selection;
+pub(in crate::view) use selection::selection_progress;
 pub(in crate::view) mod sidebar;
 pub(in crate::view) mod status;
 pub(in crate::view) use status::apply_file_list_selection_click;
@@ -1246,9 +1322,9 @@ pub(in crate::view) use self::history::{
 #[cfg(test)]
 pub(in crate::view) use self::markdown_document::markdown_block_estimate_for_tests;
 pub(in crate::view) use self::markdown_document::{
-    MarkdownChangeExtents, MarkdownDocumentBlockCache, MarkdownDocumentBlockScrolls,
-    MarkdownDocumentContext, MarkdownDocumentLayoutCache, MarkdownRowBoxes,
-    render_markdown_diff_split, render_markdown_document, render_markdown_document_with_blocks,
+    MarkdownDocumentBlockCache, MarkdownDocumentBlockScrolls, MarkdownDocumentContext,
+    MarkdownDocumentLayoutCache, MarkdownRowBoxes, render_markdown_diff_split,
+    render_markdown_document, render_markdown_document_with_blocks,
 };
 #[cfg(test)]
 pub(in crate::view) use self::markdown_flow_text::test_support::{
@@ -1261,23 +1337,17 @@ pub(in crate::view) use self::markdown_flow_text::test_support::{
 pub(in crate::view) use self::markdown_flow_text::{
     markdown_flow_painted_offset, markdown_flow_range_rects, markdown_flow_row_offset,
 };
-pub(in crate::view) use self::sidebar::active_worktree_paths_by_branch;
-pub(in crate::view) use self::sidebar::{
-    branch_checked_out_at, branch_held_elsewhere, listed_worktree_paths_by_branch,
-};
-
 #[cfg(any(test, feature = "benchmarks"))]
 pub(in crate::view) use diff_text::has_pending_prepared_diff_syntax_chunk_builds_for_document;
 // Every pair kind is painted alike, so only assertions name one; see
 // `DiffTextPairMatch::kind`.
 pub(in crate::view) use diff_text::{
     BackgroundPreparedDiffSyntaxDocument, DiffSearchMatchEmphasis, DiffSyntaxBudget,
-    DiffSyntaxEdit, DiffSyntaxLanguage, DiffSyntaxMode, LiveSyntaxDocument, LiveSyntaxSnapshot,
-    LiveSyntaxSyncOutcome, PREPARED_DIFF_SYNTAX_DOCUMENT_MAX_TEXT_BYTES,
+    DiffSyntaxEdit, DiffSyntaxLanguage, DiffSyntaxMode, DiffTextWrapper, LiveSyntaxDocument,
+    LiveSyntaxSnapshot, LiveSyntaxSyncOutcome, PREPARED_DIFF_SYNTAX_DOCUMENT_MAX_TEXT_BYTES,
     PrepareDiffSyntaxDocumentResult, PreparedDiffSyntaxDocument, PreparedDiffSyntaxLine,
     PreparedDiffSyntaxReparseSeed, RowMarks, SyntaxPair, default_diff_syntax_budget,
-    diff_syntax_language_for_path, diff_wrap_ranges_for_text,
-    drain_completed_prepared_diff_syntax_chunk_builds,
+    diff_syntax_language_for_path, drain_completed_prepared_diff_syntax_chunk_builds,
     drain_completed_prepared_diff_syntax_chunk_builds_for_document,
     has_pending_prepared_diff_syntax_chunk_builds, inject_background_prepared_diff_syntax_document,
     line_display_text, live_syntax_document_supported, live_syntax_reparse, no_word_ranges,
@@ -1300,17 +1370,17 @@ pub(in crate::view) use self::diff_canvas::annotation::{
 
 pub(in crate::view) use self::diff_canvas::{
     AnnotArea, DiffStageHover, DiffStageSlot, DiffTextWrapSlice, DiffWrapByteRange,
-    diff_change_bar_width as diff_canvas_change_bar_width,
-    diff_inline_text_start as diff_canvas_inline_text_start,
-    diff_row_horizontal_padding as diff_canvas_row_horizontal_padding,
-    diff_single_column_text_start as diff_canvas_single_column_text_start,
-    diff_text_wrap_char_width as diff_canvas_text_wrap_char_width, horizontal_column,
-    is_streamable_diff_text, whitespace_visible_diff_offset_map,
+    DiffWrapMetrics, LineNumberCells, diff_change_bar_width as diff_canvas_change_bar_width,
+    diff_row_horizontal_padding as diff_canvas_row_horizontal_padding, diff_text_wrap_metrics,
+    horizontal_column, is_streamable_diff_text, whitespace_visible_diff_offset_map,
 };
 #[cfg(test)]
 pub(in crate::view) use self::diff_canvas::{
     DiffPaintRecord, FocusedChangeBlockPaint, clear_diff_paint_log_for_tests,
-    clear_focused_change_block_paint_log_for_tests, diff_paint_log_for_tests,
+    clear_focused_change_block_paint_log_for_tests,
+    diff_inline_text_start as diff_canvas_inline_text_start, diff_paint_log_for_tests,
+    diff_single_column_text_start as diff_canvas_single_column_text_start,
+    diff_text_wrap_char_width as diff_canvas_text_wrap_char_width,
     focused_change_block_paint_log_for_tests,
 };
 

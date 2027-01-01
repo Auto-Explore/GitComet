@@ -104,6 +104,8 @@ fn environment_values_select_with_the_mouse_and_copy(cx: &mut gpui::TestAppConte
     drag(cx, "settings_window_cpu_value");
     cx.simulate_keystrokes("secondary-c");
     assert_eq!(clipboard_text(cx).as_deref(), Some("Recorded CPU 9000"));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("toast_close_1").is_some());
 
     // Rows in the graphics sections carry an index suffix.
     drag(cx, "settings_window_rendering_1_value");
@@ -113,6 +115,9 @@ fn environment_values_select_with_the_mouse_and_copy(cx: &mut gpui::TestAppConte
         !rendering.is_empty() && rendering != "Recorded CPU 9000",
         "{rendering:?}"
     );
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("toast_close_1").is_none());
+    assert!(cx.debug_bounds("toast_close_2").is_some());
 }
 
 #[gpui::test]
@@ -148,6 +153,17 @@ fn environment_copy_button_sits_compact_in_the_card_header(cx: &mut gpui::TestAp
     });
     let copied = clipboard_text(cx).expect("environment details copied");
     assert!(copied.starts_with(&format!("{summary}\n\nResponsiveness across open windows")));
+    assert!(cx.debug_bounds("toast_close_1").is_some());
+    assert!(cx.debug_bounds("toast_close_2").is_none());
+    cx.update(|_, app| {
+        assert_eq!(
+            view.read(app).toast_host.read(app).toasts_for_tests(app),
+            [(
+                components::ToastKind::Success,
+                "Environment details copied to clipboard".to_owned()
+            )]
+        );
+    });
 }
 
 #[test]
@@ -232,8 +248,7 @@ fn git_executable_scope_note_mentions_browser_only_scope() {
 #[gpui::test]
 fn custom_git_executable_mode_renders_detail_container(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -274,8 +289,7 @@ fn custom_git_executable_mode_renders_detail_container(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn custom_external_editor_renders_detail_container(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -328,8 +342,7 @@ fn custom_external_editor_renders_detail_container(cx: &mut gpui::TestAppContext
 #[gpui::test]
 fn external_editor_detection_waits_for_the_row_to_expand(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -386,8 +399,7 @@ fn external_editor_detection_waits_for_the_row_to_expand(cx: &mut gpui::TestAppC
 fn browsed_external_editor_path_updates_custom_setting_and_notifies(cx: &mut gpui::TestAppContext) {
     let _external_editor_guard = crate::external_editor::configured_setting_override_test_guard();
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -466,8 +478,7 @@ fn external_editor_setting_seeds_from_pending_override_and_can_clear(
     crate::external_editor::set_configured_setting_override(Some(pending_setting.clone()));
 
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -502,48 +513,10 @@ fn external_editor_setting_seeds_from_pending_override_and_can_clear(
         });
 }
 
-#[test]
-fn external_editor_preference_persist_queue_skips_stale_custom_draft_writes() {
-    let session_file = unique_session_file("external-editor-draft-sequence");
-    let queue = PreferenceWriter::default();
-    let stale_setting = Some(ExternalCodeEditorSetting::Custom {
-        executable: PathBuf::from("/tmp/editor"),
-        arguments: Some("--reuse".to_string()),
-    });
-    let latest_setting = Some(ExternalCodeEditorSetting::Custom {
-        executable: PathBuf::from("/tmp/editor-final"),
-        arguments: Some("--reuse-window {path}".to_string()),
-    });
-
-    let stale_sequence = queue.next();
-    let latest_sequence = queue.next();
-
-    assert!(
-        queue
-            .persist(latest_sequence, || session::persist_ui_settings_to_path(
-                external_editor_preference_settings(latest_setting.clone()),
-                &session_file
-            ))
-            .expect("persist latest custom editor draft")
-    );
-    assert!(
-        !queue
-            .persist(stale_sequence, || session::persist_ui_settings_to_path(
-                external_editor_preference_settings(stale_setting),
-                &session_file
-            ))
-            .expect("skip stale custom editor draft")
-    );
-
-    let loaded = gitcomet_state::session::load_from_path(&session_file);
-    assert_eq!(loaded.external_code_editor, latest_setting);
-}
-
 #[gpui::test]
 fn generic_preference_persistence_omits_external_editor_snapshot(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -559,12 +532,14 @@ fn generic_preference_persistence_omits_external_editor_snapshot(cx: &mut gpui::
     });
 
     cx.update(|_window, app| {
-        let _ = settings_window.update(app, |settings, _window, _cx| {
+        let _ = settings_window.update(app, |settings, _window, cx| {
             settings.external_editor_setting = Some(ExternalCodeEditorSetting::Custom {
                 executable: PathBuf::from("/tmp/editor-before-theme-change"),
                 arguments: Some("--reuse-window {path}".to_string()),
             });
-            let persisted = settings.preference_settings();
+            settings.set_diff_word_wrap(!settings.diff_word_wrap, cx);
+            let persisted = last_queued(cx);
+            assert!(persisted.windows_renderer.is_none());
             assert_eq!(persisted.external_code_editor, None);
         });
     });
@@ -632,8 +607,7 @@ fn the_executables_page_is_found_by_its_tools() {
 #[gpui::test]
 fn the_executables_page_links_to_the_signature_guide(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -678,8 +652,7 @@ fn large_file_tools_recheck_reaches_the_main_windows(cx: &mut gpui::TestAppConte
     use gitcomet_core::large_file_tools::{LargeFileToolsState, ToolAvailability};
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let main_store = store.clone();
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
     main_store.dispatch(Msg::SetLargeFileToolsState(LargeFileToolsState {
         git_lfs: ToolAvailability::NotFound {
             detail: "Git cannot run `git lfs`.".into(),
@@ -754,9 +727,13 @@ fn open_environment_page(
     cx.run_until_parked();
     cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(1200.0)));
     cx.update(|_, app| {
-        let mut environment = app.global::<crate::environment::Environment>().0.clone();
+        let mut environment = app
+            .try_read_global::<crate::environment::Environment>()
+            .expect("Environment global")
+            .0
+            .clone();
         environment.system.cpu_model = Some("Recorded CPU 9000".into());
-        app.set_global(crate::environment::Environment(environment));
+        gitcomet_ui_kit::globals::set(app, crate::environment::Environment(environment));
     });
     view.update(cx, |settings, cx| {
         settings.select_category(SettingsCategory::Environment, cx)
@@ -793,8 +770,7 @@ fn signing_tools_fixture() -> gitcomet_core::signing_tools::SigningToolsState {
 #[gpui::test]
 fn git_executable_browse_opens_beside_the_typed_executable(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         let _ = window.draw(app);
         open_settings_window(app);

@@ -35,7 +35,7 @@ fn git(dir: &Path, args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> String 
 
 #[test]
 #[ignore = "measures an older tip against GITCOMET_HISTORY_TEST_REPO"]
-fn fetch_older_tip() {
+fn an_older_tip_joins_the_index_below_the_newest_commit() {
     let source = std::env::var_os("GITCOMET_HISTORY_TEST_REPO").expect("repository path");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("clone");

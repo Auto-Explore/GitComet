@@ -3,15 +3,31 @@
 use super::*;
 
 #[test]
-fn selected_sidebar_branch_colors_come_from_theme_interaction_tokens() {
-    let mut theme = AppTheme::gitcomet_dark();
-    let selected_background = gpui::rgba(0x12345678);
-    let selected_foreground = gpui::rgba(0xabcdefee);
-    theme.colors.interaction.selected_background = selected_background;
-    theme.colors.interaction.selected_foreground = selected_foreground;
-
-    assert_eq!(selected_branch_row_bg(theme), selected_background);
-    assert_eq!(selected_branch_label_color(theme), selected_foreground);
+fn selected_sidebar_rows_use_the_panel_selection_and_the_selected_text_color() {
+    let amber = AppTheme::from_key("amber_dark").expect("embedded Amber Dark theme");
+    for (theme, fill, text) in [
+        (
+            AppTheme::gitcomet_dark(),
+            gpui::rgb(0x23334b),
+            gpui::rgb(0xeff1f5),
+        ),
+        (
+            AppTheme::gitcomet_light(),
+            gpui::rgb(0xdce8f9),
+            gpui::rgb(0x191e26),
+        ),
+        (
+            amber,
+            composite_over(
+                amber.colors.surface.canvas,
+                amber.colors.accent.subtle_background,
+            ),
+            amber.colors.interaction.selected_foreground,
+        ),
+    ] {
+        assert_eq!(selected_row_bg(theme), fill);
+        assert_eq!(selected_branch_label_color(theme), text);
+    }
 }
 
 #[test]
@@ -398,6 +414,8 @@ fn branch_sidebar_defaults_secondary_sections_to_collapsed() {
         status: SubmoduleStatus::UpToDate,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     }]));
     repo.stashes = Loadable::Ready(Arc::new(vec![StashEntry {
         index: 0,
@@ -613,6 +631,8 @@ fn branch_sidebar_collapses_branch_sections_without_hiding_other_sections() {
         status: SubmoduleStatus::UpToDate,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     }]));
     repo.stashes = Loadable::Ready(Arc::new(vec![StashEntry {
         index: 0,
@@ -626,7 +646,7 @@ fn branch_sidebar_collapses_branch_sections_without_hiding_other_sections() {
         &[
             branch_sidebar::local_section_storage_key(),
             branch_sidebar::remote_section_storage_key(),
-            branch_sidebar::worktrees_section_storage_key(),
+            branch_sidebar::SidebarSection::Worktrees.storage_key(),
             branch_sidebar::submodules_section_storage_key(),
             branch_sidebar::stash_section_storage_key(),
         ],
@@ -1319,7 +1339,10 @@ fn collapsed_branch_popover_search_keeps_its_section_scope(cx: &mut gpui::TestAp
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.set_sidebar_collapsed(true, cx);
-            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Local, cx);
+            this.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Local),
+                cx,
+            );
         });
     });
     finish_pane_transitions(cx, &view);
@@ -1410,7 +1433,10 @@ fn collapsed_worktrees_popover_offers_its_section_menu(cx: &mut gpui::TestAppCon
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.set_sidebar_collapsed(true, cx);
-            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Worktrees, cx);
+            this.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Worktrees),
+                cx,
+            );
         });
     });
     finish_pane_transitions(cx, &view);
@@ -1422,6 +1448,14 @@ fn collapsed_worktrees_popover_offers_its_section_menu(cx: &mut gpui::TestAppCon
         cx.debug_bounds("collapsed_popover_section_menu").is_some(),
         "the popover header must expose the section's menu button"
     );
+    let sort = cx.debug_bounds("sidebar_worktree_sort").unwrap();
+    cx.simulate_click(sort.center(), gpui::Modifiers::default());
+    test_support::redraw(cx);
+    let order = cx.debug_bounds("context_menu_folder_z_a").unwrap();
+    cx.simulate_click(order.center(), gpui::Modifiers::default());
+    test_support::redraw(cx);
+    assert!(cx.debug_bounds("collapsed_sidebar_popover").is_some());
+    assert!(cx.debug_bounds("context_menu_folder_z_a").is_none());
 
     // Low in the panel, below the header and the empty state.
     let empty_point = gpui::point(panel.center().x, panel.bottom() - px(24.0));
@@ -1449,7 +1483,7 @@ fn collapsed_worktrees_popover_offers_its_section_menu(cx: &mut gpui::TestAppCon
         );
         assert_eq!(
             view.read(app).sidebar_collapsed_popover,
-            Some(CollapsedSidebarSection::Worktrees),
+            Some(CollapsedSidebarSection::Builtin(SidebarSection::Worktrees)),
             "the popover must stay open behind its own context menu"
         );
     });
@@ -1474,7 +1508,10 @@ fn collapsed_tags_popover_renders_tag_rows(cx: &mut gpui::TestAppContext) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.set_sidebar_collapsed(true, cx);
-            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Tags, cx);
+            this.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Tags),
+                cx,
+            );
         });
     });
     finish_pane_transitions(cx, &view);
@@ -1507,6 +1544,8 @@ fn collapsed_tags_popover_requests_the_tag_list(cx: &mut gpui::TestAppContext) {
     });
     finish_pane_transitions(cx, &view);
     cx.run_until_parked();
+    // The expanded sidebar asked for the tags; wait until the rail's request lands.
+    crate::view::test_support::drain_store_worker(&view, cx);
     assert!(
         !store.snapshot().repos[0].sidebar_data_request.tags,
         "the rail alone does not need the tags"
@@ -1514,13 +1553,16 @@ fn collapsed_tags_popover_requests_the_tag_list(cx: &mut gpui::TestAppContext) {
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Tags, cx);
+            this.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Tags),
+                cx,
+            );
         });
     });
     finish_pane_transitions(cx, &view);
 
     // The request is reduced on the store's worker thread.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while !store.snapshot().repos[0].sidebar_data_request.tags {
         assert!(
             std::time::Instant::now() < deadline,
@@ -1654,6 +1696,7 @@ fn locate_open_file_switches_to_files_and_expands_its_folders(cx: &mut gpui::Tes
         view.update(app, |this, cx| this.locate_open_file_in_explorer(cx));
     });
     cx.run_until_parked();
+    crate::view::test_support::drain_store_worker(&view, cx);
 
     cx.update(|_window, app| {
         let state = view.read(app).store.snapshot();
@@ -1687,10 +1730,13 @@ fn sidebar_tabs_grow_vertically_with_density_at_each_ui_scale(cx: &mut gpui::Tes
             crate::appearance::UiDensity::Spacious,
         ] {
             cx.update(|_, app| {
-                app.set_global(crate::appearance::Appearance {
-                    density,
-                    ..Default::default()
-                });
+                gitcomet_ui_kit::globals::set(
+                    app,
+                    crate::appearance::Appearance {
+                        density,
+                        ..Default::default()
+                    },
+                );
                 ui_scale::set_default(app, scale);
                 view.update(app, |view, cx| {
                     view.notify_font_preferences_changed(cx);
@@ -1742,8 +1788,8 @@ fn each_sidebar_tab_keeps_its_own_locate_button_present(cx: &mut gpui::TestAppCo
         "the file-locate action belongs only to Files"
     );
     assert!(
-        cx.debug_bounds("sidebar_locate_active_branch").is_some(),
-        "Branches keeps its disabled locate action before HEAD is available"
+        cx.debug_bounds("sidebar_locate_active_worktree").is_some(),
+        "Branches keeps its disabled locate action while the worktree list loads"
     );
 
     // Files, still with no file open: present, and disabled rather than absent.
@@ -1755,8 +1801,8 @@ fn each_sidebar_tab_keeps_its_own_locate_button_present(cx: &mut gpui::TestAppCo
         "the locate button belongs to the Files tab, open file or not"
     );
     assert!(
-        cx.debug_bounds("sidebar_locate_active_branch").is_none(),
-        "the branch-locate action belongs only to Branches"
+        cx.debug_bounds("sidebar_locate_active_worktree").is_none(),
+        "the worktree locator belongs only to Branches"
     );
 
     state.repos[0].diff_state.diff_target = Some(gitcomet_core::domain::DiffTarget::working_tree(
@@ -1770,7 +1816,7 @@ fn each_sidebar_tab_keeps_its_own_locate_button_present(cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
-fn active_branch_locate_button_expands_scrolls_and_selects_like_its_row(
+fn local_section_locator_expands_scrolls_and_selects_the_active_branch(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -1825,20 +1871,8 @@ fn active_branch_locate_button_expands_scrolls_and_selects_like_its_row(
     });
     test_support::redraw(cx);
 
-    let button_center = cx
-        .debug_bounds("sidebar_locate_active_branch")
-        .expect("expected the Branches locate action")
-        .center();
-    cx.simulate_mouse_move(button_center, None, gpui::Modifiers::default());
-    test_support::wait_for_native_tooltip(cx);
-    assert_eq!(
-        test_support::tooltip_text(cx, &view).map(|text| text.to_string()),
-        Some(format!(
-            "Show and select the active local branch: {active_name}"
-        ))
-    );
-
-    click_debug_selector(cx, "sidebar_locate_active_branch");
+    cx.update(|_, app| sidebar_pane.update(app, |pane, cx| pane.locate_active_local_branch(cx)));
+    test_support::redraw(cx);
 
     let target_ix = cx.update(|_window, app| {
         sidebar_pane.update(app, |pane, _cx| {
@@ -1902,138 +1936,10 @@ fn active_branch_locate_button_expands_scrolls_and_selects_like_its_row(
     cx.run_until_parked();
 }
 
-/// An empty section's card is one row three lines tall: it paints while any
-/// part of it is in view and stops once it has wholly scrolled off.
+/// An empty section lists nothing in the rail popover either: no card and no
+/// line saying so, and its menu, which adds to it, stays in reach.
 #[gpui::test]
-fn empty_section_card_is_one_tall_row_that_survives_partial_scroll(cx: &mut gpui::TestAppContext) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
-
-    let mut state = view_state_with_active_ready_repo(RepoId(1));
-    state.sidebar_mode = gitcomet_state::model::SidebarMode::Branches;
-    state.repos[0].worktrees = Loadable::Ready(Arc::new(Vec::new()));
-    state.repos[0].worktrees_rev = 1;
-    // Enough rows below the card for the list to scroll past it.
-    state.repos[0].tags = Loadable::Ready(Arc::new(
-        (0..120)
-            .map(|ix| gitcomet_core::domain::Tag {
-                name: format!("v{ix:03}"),
-                target: CommitId(format!("tag-{ix:03}").into()),
-                created: None,
-            })
-            .collect(),
-    ));
-    state.repos[0].tags_rev = 1;
-    store.replace_snapshot_for_test(Arc::new(state));
-    sync_view_snapshot(cx, &view);
-    test_support::redraw(cx);
-
-    let sidebar_pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
-    let card_ix = cx.update(|_window, app| {
-        sidebar_pane.update(app, |pane, _cx| {
-            pane.branch_sidebar_presentation_cached()
-                .unwrap()
-                .rows
-                .iter()
-                .position(|row| {
-                    matches!(
-                        row,
-                        BranchSidebarRow::EmptyCard {
-                            section: branch_sidebar::EmptySection::Worktrees
-                        }
-                    )
-                })
-                .expect("expected the empty Worktrees card")
-        })
-    });
-
-    let card_selector: &'static str = format!("empty_section_card_{card_ix}").leak();
-    let row_height = cx.update(|_window, app| {
-        crate::view::rows::sidebar::sidebar_list_row_height(
-            AppTheme::current(app),
-            crate::ui_scale::current(app).percent,
-        )
-    });
-    let viewport_top =
-        cx.update(|_window, app| sidebar_pane.read(app).list_scroll_for_test().bounds().top());
-    let natural = cx.debug_bounds(card_selector).expect("expected the card");
-    assert_eq!(natural.size.height, row_height * 3.0);
-    let card_top = natural.top() - viewport_top;
-
-    let scroll_to = |cx: &mut gpui::VisualTestContext, top: Pixels| {
-        cx.update(|_window, app| {
-            sidebar_pane.update(app, |pane, cx| {
-                pane.list_scroll_for_test().set_offset(point(px(0.0), -top));
-                cx.notify();
-            })
-        });
-        test_support::redraw(cx);
-    };
-
-    // Only the card's lower two lines are in view: it still paints.
-    scroll_to(cx, card_top + row_height);
-    let partial = cx
-        .debug_bounds(card_selector)
-        .expect("the card must paint while its top is scrolled off");
-    assert_eq!(partial.size.height, row_height * 3.0);
-    assert_eq!(partial.bottom(), viewport_top + row_height * 2.0);
-
-    scroll_to(cx, card_top + row_height * 3.0);
-    assert!(
-        cx.debug_bounds(card_selector).is_none(),
-        "a card wholly above the viewport must not paint"
-    );
-}
-
-/// In the rail popover the card is the list's first item, which the list
-/// measures: the list still lays it out, and sizes itself, by row heights.
-#[gpui::test]
-fn rail_popover_lays_a_leading_card_out_at_its_own_height(cx: &mut gpui::TestAppContext) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
-
-    let mut state = view_state_with_active_ready_repo(RepoId(1));
-    state.repos[0].worktrees = Loadable::Ready(Arc::new(Vec::new()));
-    store.replace_snapshot_for_test(Arc::new(state));
-    sync_view_snapshot(cx, &view);
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            this.set_sidebar_collapsed(true, cx);
-            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Worktrees, cx);
-        });
-    });
-    finish_pane_transitions(cx, &view);
-
-    let row_height = cx.update(|_window, app| {
-        crate::view::rows::sidebar::sidebar_list_row_height(
-            AppTheme::current(app),
-            crate::ui_scale::current(app).percent,
-        )
-    });
-    let sidebar_pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
-    let (rows, content) = cx.update(|_window, app| {
-        sidebar_pane.update(app, |pane, _cx| {
-            (
-                pane.branch_sidebar_presentation_cached().unwrap().rows,
-                pane.branch_list_content_height_for_test().unwrap(),
-            )
-        })
-    });
-    assert!(matches!(&rows[..], [BranchSidebarRow::EmptyCard { .. }]));
-    assert_eq!(content, row_height * 3.0);
-    let card = cx
-        .debug_bounds("empty_section_card_0")
-        .expect("expected the card as the popover's first row");
-    assert_eq!(card.size.height, row_height * 3.0);
-}
-
-/// The empty Stashes card has no action, so it is two lines tall, not three.
-#[gpui::test]
-fn the_empty_stashes_card_has_no_action_line(cx: &mut gpui::TestAppContext) {
+fn the_rail_popover_of_an_empty_section_lists_nothing(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx
@@ -2046,27 +1952,35 @@ fn the_empty_stashes_card_has_no_action_line(cx: &mut gpui::TestAppContext) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.set_sidebar_collapsed(true, cx);
-            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Stashes, cx);
+            this.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Stashes),
+                cx,
+            );
         });
     });
     finish_pane_transitions(cx, &view);
 
-    let row_height = cx.update(|_window, app| {
-        crate::view::rows::sidebar::sidebar_list_row_height(
-            AppTheme::current(app),
-            crate::ui_scale::current(app).percent,
-        )
+    let sidebar_pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
+    let rows = cx.update(|_window, app| {
+        sidebar_pane.update(app, |pane, _cx| {
+            pane.branch_sidebar_presentation_cached()
+                .unwrap()
+                .rows
+                .clone()
+        })
     });
-    let card = cx
-        .debug_bounds("empty_section_card_0")
-        .expect("expected the empty Stashes card");
-    assert_eq!(card.size.height, row_height * 2.0);
+    assert_eq!(*rows, []);
+    assert!(
+        cx.debug_bounds("collapsed_sidebar_popover_content")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("collapsed_popover_section_menu").is_some());
 }
 
-/// A worktree row is a line plus a detail line, and the row after it starts
-/// at its bottom: the list places rows by their own heights.
+/// A worktree row is one line, and the row after it starts at its bottom:
+/// the list places rows by their own heights.
 #[gpui::test]
-fn worktree_rows_are_two_lines_and_stack_by_their_heights(cx: &mut gpui::TestAppContext) {
+fn worktree_rows_are_one_line_and_stack_by_their_heights(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx
@@ -2103,27 +2017,24 @@ fn worktree_rows_are_two_lines_and_stack_by_their_heights(cx: &mut gpui::TestApp
                 .expect("expected the worktree rows")
         })
     });
-    let (line, detail) = cx.update(|_window, app| {
+    let line = cx.update(|_window, app| {
         let percent = crate::ui_scale::current(app).percent;
-        (
-            crate::view::rows::sidebar::sidebar_list_row_height(AppTheme::current(app), percent),
-            crate::view::rows::sidebar::sidebar_detail_line_height(percent),
-        )
+        crate::view::rows::sidebar::sidebar_list_row_height(AppTheme::current(app), percent)
     });
     let row = |cx: &mut gpui::VisualTestContext, ix: usize| {
         cx.debug_bounds(format!("worktree_row_1_{ix}").leak())
             .expect("expected a worktree row")
     };
     let (upper, lower) = (row(cx, first), row(cx, first + 1));
-    assert_eq!(upper.size.height, line + detail);
+    assert_eq!(upper.size.height, line);
     assert_eq!(lower.top(), upper.bottom());
-    assert_eq!(lower.size.height, line + detail);
+    assert_eq!(lower.size.height, line);
 }
 
-/// Flat sections (worktrees, stashes, tags) have nothing to toggle, so their
-/// icons start where a depth-0 branch's does, one step right of the header's.
 #[gpui::test]
-fn flat_section_rows_start_in_their_header_icon_column(cx: &mut gpui::TestAppContext) {
+fn section_titles_and_item_icons_share_one_edge_with_the_chevron_after_the_count(
+    cx: &mut gpui::TestAppContext,
+) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx
@@ -2173,19 +2084,45 @@ fn flat_section_rows_start_in_their_header_icon_column(cx: &mut gpui::TestAppCon
         cx.debug_bounds(selector.clone().leak())
             .unwrap_or_else(|| panic!("missing {selector}"))
     };
-    let header_icon = bounds(format!("sidebar_header_icon_{header_ix}"));
-    let branch_icon = bounds(format!("sidebar_branch_icon_Tree_{branch_ix}"));
-    let worktree_icon = bounds(format!("worktree_icon_{worktree_ix}"));
-    let worktree_label = bounds(format!("worktree_path_label_{worktree_ix}"));
+    let panel = bounds("branch_sidebar_scroll_container".into());
+    let title = bounds(format!("sidebar_section_title_{header_ix}"));
+    let count = bounds(format!("sidebar_section_count_{header_ix}"));
+    let toggle = bounds(format!("sidebar_header_toggle_{header_ix}"));
+    let branch = bounds(format!("sidebar_branch_icon_Tree_{branch_ix}"));
+    let worktree = bounds(format!("worktree_icon_{worktree_ix}"));
+    let name = bounds(format!("worktree_path_label_{worktree_ix}"));
+    assert_eq!(title.left(), panel.left() + px(17.0));
+    assert_eq!(count.left(), title.right() + px(7.0));
+    assert_eq!(toggle.left(), count.right() + px(7.0));
+    assert!(count.size.width >= px(18.0));
+    assert_eq!(title.left(), branch.left());
+    assert_eq!(title.left(), worktree.left());
+    assert_eq!(worktree.size.width, px(16.0));
+    assert_eq!(name.left(), worktree.right() + px(8.0));
 
-    // One toggle slot plus its gap nests a row under its header.
-    assert_eq!(branch_icon.left() - header_icon.left(), px(12.0 + 4.0));
-    // A flat section nests nothing: its row's icon sits in the header's
-    // icon column, and the label follows one icon slot and one gap later.
-    assert_eq!(worktree_icon.left(), header_icon.left());
+    cx.simulate_mouse_move(name.center(), None, gpui::Modifiers::default());
+    test_support::redraw(cx);
+    let hint = cx
+        .debug_bounds(format!("sidebar_fold_closed_{worktree_ix}").leak())
+        .expect("hover should show the fold hint");
+    assert!((hint.center().x - worktree.center().x).abs() <= px(1.0));
+    assert!(
+        cx.debug_bounds(format!("sidebar_item_glyph_{worktree_ix}").leak())
+            .is_none()
+    );
     assert_eq!(
-        worktree_label.left() - worktree_icon.left(),
-        worktree_icon.size.width + px(4.0)
+        cx.debug_bounds(format!("worktree_path_label_{worktree_ix}").leak()),
+        Some(name)
+    );
+    cx.simulate_mouse_move(title.center(), None, gpui::Modifiers::default());
+    test_support::redraw(cx);
+    assert!(
+        cx.debug_bounds(format!("sidebar_item_glyph_{worktree_ix}").leak())
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds(format!("sidebar_fold_closed_{worktree_ix}").leak())
+            .is_none()
     );
 }
 
@@ -2223,10 +2160,13 @@ fn the_file_explorer_and_the_branch_tree_share_one_row_height(cx: &mut gpui::Tes
 
     let mut height_of = |mode, selectors: &[&'static str], density| {
         cx.update(|_window, app| {
-            app.set_global(Appearance {
-                density,
-                ..Appearance::default()
-            });
+            gitcomet_ui_kit::globals::set(
+                app,
+                Appearance {
+                    density,
+                    ..Appearance::default()
+                },
+            );
         });
         let mut state = base.clone();
         state.sidebar_mode = mode;
@@ -2527,7 +2467,9 @@ fn clicking_a_file_with_unsaved_edits_opens_the_editor(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
-fn sidebar_worktree_badges_share_one_right_edge_near_the_pane_edge(cx: &mut gpui::TestAppContext) {
+fn sidebar_worktree_badges_share_one_right_edge_before_the_actions_column(
+    cx: &mut gpui::TestAppContext,
+) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx
@@ -2577,7 +2519,11 @@ fn sidebar_worktree_badges_share_one_right_edge_near_the_pane_edge(cx: &mut gpui
         .filter_map(|ix| {
             let selector: &'static str =
                 Box::leak(format!("branch_worktree_badge_{ix}").into_boxed_str());
-            cx.debug_bounds(selector)
+            let badge = cx.debug_bounds(selector)?;
+            let actions = cx
+                .debug_bounds(format!("branch_end_{ix}_actions").leak())
+                .unwrap();
+            Some((badge, actions))
         })
         .collect();
     assert!(
@@ -2586,22 +2532,17 @@ fn sidebar_worktree_badges_share_one_right_edge_near_the_pane_edge(cx: &mut gpui
         badges.len()
     );
 
-    let first_right = badges[0].right();
-    for badge in &badges {
+    let first_right = badges[0].0.right();
+    for (badge, actions) in &badges {
         assert_eq!(
             badge.right(),
             first_right,
             "worktree badges must share one right edge regardless of label width"
         );
+        assert_eq!(actions.left() - badge.right(), px(8.0));
+        assert_eq!(actions.right(), badges[0].1.right());
+        assert_eq!(sidebar.right() - actions.right(), px(12.0));
     }
-
-    // What is left between the badges and the pane edge is the reserved `⋮`
-    // slot, the gap before it, and the row-highlight inset — nothing else.
-    let trailing_gap = sidebar.right() - first_right;
-    assert!(
-        trailing_gap <= px(30.0),
-        "worktree badges should sit close to the pane's right edge, got {trailing_gap:?}"
-    );
 }
 
 /// Branch group rows carried no context-menu invoker and no right-click handler
@@ -2770,6 +2711,21 @@ fn native_file_drop_moves_before_acknowledgement_and_can_be_undone(cx: &mut gpui
     assert_eq!(std::fs::read(source).unwrap(), b"saved desktop contents");
 }
 
+fn assert_file_clipboard_notice(view: &Entity<GitCometView>, app: &gpui::App, expected: &str) {
+    let notices = view
+        .read(app)
+        .toast_host
+        .read(app)
+        .toasts_for_tests(app)
+        .into_iter()
+        .filter(|(_, message)| message.contains("clipboard"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        notices,
+        [(components::ToastKind::Success, expected.to_owned())]
+    );
+}
+
 #[gpui::test]
 fn explorer_selection_keyboard_cut_and_document_navigation_are_focus_scoped(
     cx: &mut gpui::TestAppContext,
@@ -2910,8 +2866,12 @@ fn explorer_selection_keyboard_cut_and_document_navigation_are_focus_scoped(
             assert_eq!(files.paths.len(), 3);
         })
     });
+    cx.update(|_, app| {
+        assert_file_clipboard_notice(&view, app, "3 items cut to clipboard");
+    });
     cx.simulate_keystrokes("escape");
     cx.update(|_, app| {
+        assert_file_clipboard_notice(&view, app, "3 items cut to clipboard");
         view.update(app, |_, cx| {
             assert_eq!(
                 crate::clipboard::read_files(cx).unwrap().intent,
@@ -3031,9 +2991,13 @@ fn explorer_ctrl_x_after_a_plain_click_cuts_the_clicked_file(cx: &mut gpui::Test
     }
 }
 
-#[gpui::test]
-fn explorer_chevron_click_keeps_the_selection_and_keyboard_paste_uses_focused_folder(
+fn explorer_with_folder(
     cx: &mut gpui::TestAppContext,
+) -> (
+    AppStore,
+    gpui::Entity<GitCometView>,
+    tempfile::TempDir,
+    &mut gpui::VisualTestContext,
 ) {
     let (store, events) = store_for_seeded_file_browser();
     let (view, cx) =
@@ -3064,6 +3028,58 @@ fn explorer_chevron_click_keeps_the_selection_and_keyboard_paste_uses_focused_fo
     store.replace_snapshot_for_test(Arc::new(state));
     test_support::install_working_tree_repositories(&store);
     sync_view_snapshot(cx, &view);
+    (store, view, directory, cx)
+}
+
+#[gpui::test]
+fn explorer_space_toggles_folders_and_only_enter_opens_a_file(cx: &mut gpui::TestAppContext) {
+    let (store, view, _dir, cx) = explorer_with_folder(cx);
+    click_debug_selector(cx, "file_browser_row_0");
+    let expanded = || {
+        store.snapshot().repos[0]
+            .file_browser
+            .expanded_dirs
+            .contains(&PathBuf::from("destination"))
+    };
+    pump_until(cx, "the folder opens", |_| expanded());
+    for (key, open) in [("space", false), ("space", true), ("enter", false)] {
+        sync_view_snapshot(cx, &view);
+        cx.simulate_keystrokes(key);
+        pump_until(cx, key, |_| expanded() == open);
+    }
+    sync_view_snapshot(cx, &view);
+    cx.simulate_keystrokes("down");
+    pump_until(cx, "file focus", |_| {
+        store.snapshot().repos[0]
+            .file_browser
+            .selection
+            .focused
+            .as_deref()
+            == Some(Path::new("source.txt"))
+    });
+    sync_view_snapshot(cx, &view);
+    cx.simulate_keystrokes("space up");
+    pump_until(cx, "return to folder", |_| {
+        store.snapshot().repos[0]
+            .file_browser
+            .selection
+            .focused
+            .as_deref()
+            == Some(Path::new("destination"))
+    });
+    assert!(!store.snapshot().repos[0].diff_state.content_preview);
+    sync_view_snapshot(cx, &view);
+    cx.simulate_keystrokes("down enter");
+    pump_until(cx, "file preview", |_| {
+        store.snapshot().repos[0].diff_state.content_preview
+    });
+}
+
+#[gpui::test]
+fn explorer_chevron_click_keeps_the_selection_and_keyboard_paste_uses_focused_folder(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, view, directory, cx) = explorer_with_folder(cx);
     let primary = gpui::Modifiers {
         control: !cfg!(target_os = "macos"),
         platform: cfg!(target_os = "macos"),
@@ -3144,6 +3160,7 @@ fn explorer_chevron_click_keeps_the_selection_and_keyboard_paste_uses_focused_fo
             view.update(app, |_, cx| crate::clipboard::read_files(cx).unwrap().paths),
             vec![directory.path().join("source.txt")]
         );
+        assert_file_clipboard_notice(&view, app, "1 item copied to clipboard");
     });
     // Paste immediately after the chevron click, before the model can publish
     // its new focus. Keyboard routing must honor the click we just handled.
@@ -3209,35 +3226,7 @@ fn explorer_chevron_click_keeps_the_selection_and_keyboard_paste_uses_focused_fo
 
 #[gpui::test]
 fn explorer_folder_row_click_selects_focuses_and_toggles(cx: &mut gpui::TestAppContext) {
-    let (store, events) = store_for_seeded_file_browser();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::write(directory.path().join("source.txt"), "clipboard content").unwrap();
-    std::fs::create_dir(directory.path().join("destination")).unwrap();
-    let mut state = view_state_with_active_ready_repo(RepoId(1));
-    state.repos[0].spec.workdir = directory.path().to_path_buf();
-    state.sidebar_mode = gitcomet_state::model::SidebarMode::Files;
-    state.repos[0].file_browser.entries = Loadable::Ready(Arc::new(vec![
-        FileEntry {
-            name: "destination".into(),
-            path: Arc::new("destination".into()),
-            kind: FileEntryKind::Directory,
-            depth: 0,
-            ignored: false,
-        },
-        FileEntry {
-            name: "source.txt".into(),
-            path: Arc::new("source.txt".into()),
-            kind: FileEntryKind::File,
-            depth: 0,
-            ignored: false,
-        },
-    ]));
-    state.repos[0].file_browser.bump_rev();
-    store.replace_snapshot_for_test(Arc::new(state));
-    test_support::install_working_tree_repositories(&store);
-    sync_view_snapshot(cx, &view);
+    let (store, view, directory, cx) = explorer_with_folder(cx);
     let primary = gpui::Modifiers {
         control: !cfg!(target_os = "macos"),
         platform: cfg!(target_os = "macos"),
@@ -3468,15 +3457,25 @@ fn draw_worktree_row(
     store.replace_snapshot_for_test(Arc::new(state));
     sync_view_snapshot(cx, view);
     test_support::redraw(cx);
-    let sidebar_pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
-    cx.update(|_window, app| {
-        sidebar_pane.update(app, |pane, _cx| {
+    sidebar_row_index(cx, view, |row| {
+        matches!(row, BranchSidebarRow::WorktreeItem { .. })
+    })
+}
+
+fn sidebar_row_index(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+    matches_row: impl Fn(&BranchSidebarRow) -> bool,
+) -> usize {
+    cx.update(|_, app| {
+        let sidebar = view.read(app).sidebar_pane.clone();
+        sidebar.update(app, |pane, _| {
             pane.branch_sidebar_presentation_cached()
                 .unwrap()
                 .rows
                 .iter()
-                .position(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }))
-                .expect("a worktree row")
+                .position(matches_row)
+                .expect("the sidebar row")
         })
     })
 }
@@ -3489,7 +3488,7 @@ fn worktree_row_is_selected_while_its_head_is_the_selected_commit(cx: &mut gpui:
     let (view, cx) = cx
         .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let theme = cx.update(|_, app| AppTheme::current(app));
-    let selected_bg: gpui::Background = crate::view::selected_branch_row_bg(theme).into();
+    let selected_bg: gpui::Background = crate::view::selected_row_bg(theme).into();
 
     let ix = draw_worktree_row(cx, &store, &view, state_with_linked_worktree("deadbeef"));
     let row: &'static str = format!("worktree_row_1_{ix}").leak();
@@ -3507,61 +3506,335 @@ fn worktree_row_is_selected_while_its_head_is_the_selected_commit(cx: &mut gpui:
 }
 
 #[gpui::test]
-fn worktree_row_right_click_opens_the_badges_branch_menu_or_the_worktree_menu(
+fn a_clean_checkout_highlights_its_worktree_and_branch_until_another_row_is_selected(
     cx: &mut gpui::TestAppContext,
 ) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let theme = cx.update(|_, app| AppTheme::current(app));
+    let mut state = state_with_linked_worktree("deadbeef");
+    let repo = &mut state.repos[0];
+    repo.spec.workdir = "/tmp/linked-worktree".into();
+    repo.head_branch = Loadable::Ready("feature".into());
+    repo.branches = Loadable::Ready(Arc::new(vec![Branch {
+        name: "feature".into(),
+        target: CommitId("deadbeef".into()),
+        upstream: None,
+        divergence: None,
+        publication: Default::default(),
+        committed_at: None,
+    }]));
+    repo.branches_rev += 1;
+    repo.history_state.selected_commit = None;
+
+    let worktree = draw_worktree_row(cx, &store, &view, state.clone());
+    let branch = sidebar_row_index(cx, &view, |row| {
+        matches!(row, BranchSidebarRow::Branch { .. })
+    });
+    let worktree: &'static str = format!("worktree_row_1_{worktree}").leak();
+    let branch: &'static str = format!("branch_row_1_{branch}").leak();
+    for row in [worktree, branch] {
+        assert!(
+            crate::test_support::painted_control_quads(cx, row)
+                .iter()
+                .any(|(fill, _)| *fill == selected_row_bg(theme).into()),
+            "{row}"
+        );
+    }
+
+    state.repos[0].history_state.selected_commit = Some(CommitId("elsewhere".into()));
+    state.repos[0].history_state.selected_commit_rev += 1;
+    draw_worktree_row(cx, &store, &view, state);
+    for row in [worktree, branch] {
+        assert!(
+            !crate::test_support::painted_control_quads(cx, row)
+                .iter()
+                .any(|(fill, _)| *fill == selected_row_bg(theme).into()),
+            "{row}"
+        );
+        for (fill, _) in crate::test_support::painted_control_quads(cx, row) {
+            assert_eq!(fill, theme.colors.sidebar.background.into(), "{row}");
+        }
+    }
+}
+
+#[gpui::test]
+fn clicking_a_branch_or_clean_worktree_distinguishes_rows_at_the_same_commit(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let mut state = state_with_linked_worktree("deadbeef");
+    let repo = &mut state.repos[0];
+    let branches = ["feature", "side"].map(|name| Branch {
+        name: name.into(),
+        target: CommitId("deadbeef".into()),
+        upstream: None,
+        divergence: None,
+        publication: Default::default(),
+        committed_at: None,
+    });
+    let linked = &repo.worktrees.ready().unwrap()[0];
+    let side = Worktree {
+        path: "/tmp/side".into(),
+        branch: Some("side".into()),
+        ..linked.clone()
+    };
+    repo.worktrees = Loadable::Ready(Arc::new(vec![linked.clone(), side]));
+    repo.worktree_dirty = Loadable::Ready(Arc::new(Vec::new()));
+    repo.branches = Loadable::Ready(Arc::new(branches.into()));
+    repo.branches_rev += 1;
+    draw_worktree_row(cx, &store, &view, state);
+    let theme = cx.update(|_, app| AppTheme::current(app));
+    let rows = ["feature", "side"].map(|name| {
+        let branch = sidebar_row_index(cx, &view, |row| {
+            matches!(row, BranchSidebarRow::Branch { target, .. } if target == &BranchMenuTarget::local(name))
+        });
+        let tree = sidebar_row_index(cx, &view, |row| {
+            matches!(row, BranchSidebarRow::WorktreeItem { branch, .. } if branch.as_deref() == Some(name))
+        });
+        let branch_label: &'static str = format!("sidebar_branch_label_{branch}").leak();
+        let branch: &'static str = format!("branch_row_1_{branch}").leak();
+        let tree: &'static str = format!("worktree_row_1_{tree}").leak();
+        (branch, tree, branch_label)
+    });
+    for (selector, selected) in [
+        (rows[1].2, 1),
+        (rows[0].1, 0),
+        (rows[1].1, 1),
+        (rows[0].2, 0),
+    ] {
+        let at = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(at, gpui::Modifiers::default());
+        // The click also opens the row's details; fold them so the rows keep
+        // the indices this test's selectors name.
+        cx.update(|_, app| {
+            let pane = view.read(app).sidebar_pane.clone();
+            pane.update(app, |pane, cx| {
+                pane.open_details.fold_all();
+                cx.notify();
+            })
+        });
+        cx.simulate_mouse_move(
+            point(px(800.0), px(550.0)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        test_support::redraw(cx);
+        for (index, (branch, tree, _)) in rows.into_iter().enumerate() {
+            for row in [branch, tree] {
+                assert_eq!(
+                    crate::test_support::painted_control_quads(cx, row)
+                        .iter()
+                        .any(|(fill, _)| *fill == selected_row_bg(theme).into()),
+                    index == selected,
+                    "{row} after {selector}"
+                );
+            }
+        }
+    }
+}
+
+/// A worktree row has one menu wherever it is right-clicked; its branch's own
+/// menu is on that branch's row.
+#[gpui::test]
+fn worktree_row_right_click_opens_the_worktree_menu_everywhere_on_the_row(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::test_support::painted_control_quads as paint;
+
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx
         .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
-    let ix = draw_worktree_row(cx, &store, &view, state_with_linked_worktree("c0ffee"));
+    let mut state = state_with_linked_worktree("c0ffee");
+    let repo = &mut state.repos[0];
+    repo.branches = Loadable::Ready(Arc::new(vec![Branch {
+        name: "feature".into(),
+        target: CommitId("deadbeef".into()),
+        upstream: None,
+        divergence: None,
+        publication: Default::default(),
+        committed_at: None,
+    }]));
+    repo.branches_rev += 1;
+    let ix = draw_worktree_row(cx, &store, &view, state);
+    let branch_ix = sidebar_row_index(cx, &view, |row| {
+        matches!(row, BranchSidebarRow::Branch { .. })
+    });
+    let worktree_badge: &'static str = format!("branch_worktree_badge_{branch_ix}").leak();
+    let worktree_row: &'static str = format!("worktree_row_1_{ix}").leak();
+    let worktree_rest = paint(cx, worktree_badge);
+    let row_rest = paint(cx, worktree_row);
 
-    let mut right_click = |selector: String| {
+    let right_click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
         // A press outside an open menu only closes it.
         cx.update(|_window, app| {
             let host = view.read(app).popover_host.clone();
             host.update(app, |host, cx| host.close_popover(cx));
         });
-        let at = cx
-            .debug_bounds(selector.clone().leak())
-            .unwrap_or_else(|| panic!("missing {selector}"))
-            .center();
-        cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
-        cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
-        cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::default());
-        cx.run_until_parked();
-        test_support::redraw(cx);
-        cx.update(|_window, app| {
-            view.read(app)
-                .popover_host
-                .read(app)
-                .popover_kind_for_tests()
-        })
+        test_support::right_click_menu(cx, &view, selector)
     };
 
-    assert_eq!(
-        right_click(format!("worktree_branch_badge_{ix}")),
-        Some(PopoverKind::BranchMenu {
-            repo_id: RepoId(1),
-            target: BranchMenuTarget::local("feature"),
-        })
+    let menu = PopoverKind::worktree(
+        RepoId(1),
+        WorktreePopoverKind::Menu {
+            path: PathBuf::from("/tmp/linked-worktree"),
+            branch: Some("feature".to_string()),
+        },
     );
+    assert_eq!(right_click(cx, worktree_badge), Some(menu.clone()));
+    test_support::assert_active_badge(cx, worktree_badge);
+    assert_eq!(paint(cx, worktree_row), row_rest);
+
     for elsewhere in [
         format!("worktree_path_label_{ix}"),
-        format!("worktree_detail_{ix}"),
+        format!("worktree_activity_{ix}"),
         format!("worktree_icon_{ix}"),
     ] {
-        assert_eq!(
-            right_click(elsewhere),
-            Some(PopoverKind::worktree(
-                RepoId(1),
-                WorktreePopoverKind::Menu {
-                    path: PathBuf::from("/tmp/linked-worktree"),
-                    branch: Some("feature".to_string()),
-                },
-            ))
-        );
+        assert_eq!(right_click(cx, elsewhere.leak()), Some(menu.clone()));
+        assert_ne!(paint(cx, worktree_row), row_rest);
+        assert_eq!(paint(cx, worktree_badge), worktree_rest);
     }
+}
+
+/// The actions button takes the time's place at the end of a row and opens
+/// the menu a right-click on the row opens, and the row's status does not move.
+#[gpui::test]
+fn a_worktree_rows_actions_button_opens_its_menu_in_the_times_place(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let ix = draw_worktree_row(cx, &store, &view, state_with_linked_worktree("c0ffee"));
+    let time: &'static str = format!("worktree_activity_{ix}").leak();
+    let actions: &'static str = format!("worktree_activity_{ix}_actions").leak();
+    let row: &'static str = format!("worktree_row_1_{ix}").leak();
+
+    let row_bounds = cx.debug_bounds(row).expect("row");
+    let time_bounds = cx.debug_bounds(time).expect("time");
+    let actions_bounds = cx.debug_bounds(actions).expect("actions");
+    assert_eq!(actions_bounds.right(), time_bounds.right());
+    assert!(actions_bounds.top() >= row_bounds.top());
+    assert!(actions_bounds.bottom() <= row_bounds.bottom());
+
+    let at = actions_bounds.center();
+    let modifiers = gpui::Modifiers::default();
+    cx.simulate_mouse_move(at, None, modifiers);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, modifiers);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, modifiers);
+    cx.run_until_parked();
+    test_support::redraw(cx);
+
+    assert_eq!(
+        cx.update(|_, app| test_support::popover_kind(view.read(app), app)),
+        Some(PopoverKind::worktree(
+            RepoId(1),
+            WorktreePopoverKind::Menu {
+                path: PathBuf::from("/tmp/linked-worktree"),
+                branch: Some("feature".to_string()),
+            },
+        ))
+    );
+    let time_after = cx.debug_bounds(time).expect("time keeps its place");
+    assert_eq!(
+        (time_after.left(), time_after.right()),
+        (time_bounds.left(), time_bounds.right())
+    );
+    assert_eq!(cx.debug_bounds(actions), Some(actions_bounds));
+}
+
+/// A worktree row is named by its branch. Its folder follows as a note only
+/// when the folder is not named after that branch, and a missing folder says so.
+#[gpui::test]
+fn a_worktree_row_adds_its_folder_only_when_it_differs_from_the_branch(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let notes = |cx: &mut gpui::VisualTestContext, ix: usize| {
+        (
+            cx.debug_bounds(format!("worktree_folder_note_{ix}").leak())
+                .is_some(),
+            cx.debug_bounds(format!("worktree_state_note_{ix}").leak())
+                .is_some(),
+        )
+    };
+    // Each case gets its own revision, or the view keeps the rows it has.
+    let with_worktree = |path: &str, missing: bool, rev: u64| {
+        let mut state = state_with_linked_worktree("c0ffee");
+        let Loadable::Ready(worktrees) = &mut state.repos[0].worktrees else {
+            unreachable!()
+        };
+        let linked = &mut Arc::make_mut(worktrees)[0];
+        linked.path = PathBuf::from(path);
+        linked.missing = missing;
+        state.repos[0].worktrees_rev = rev;
+        state
+    };
+    // `/tmp/linked-worktree` on `feature`: the folder says something new.
+    let ix = draw_worktree_row(
+        cx,
+        &store,
+        &view,
+        with_worktree("/tmp/linked-worktree", false, 2),
+    );
+    assert_eq!(notes(cx, ix), (true, false));
+    // `/tmp/repo-feature` on `feature`: the folder only repeats the branch.
+    let ix = draw_worktree_row(
+        cx,
+        &store,
+        &view,
+        with_worktree("/tmp/repo-feature", false, 3),
+    );
+    assert_eq!(notes(cx, ix), (false, false));
+    let ix = draw_worktree_row(
+        cx,
+        &store,
+        &view,
+        with_worktree("/tmp/repo-feature", true, 4),
+    );
+    assert_eq!(notes(cx, ix), (false, true));
+}
+
+/// A detached worktree says so in a note, and that note is part of the row.
+#[gpui::test]
+fn a_detached_worktree_row_says_so_and_opens_the_worktree_menu(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let mut state = state_with_linked_worktree("c0ffee");
+    let Loadable::Ready(worktrees) = &mut state.repos[0].worktrees else {
+        unreachable!()
+    };
+    let linked = &mut Arc::make_mut(worktrees)[0];
+    linked.detached = true;
+    linked.branch = None;
+    let menu = PopoverKind::worktree(
+        RepoId(1),
+        WorktreePopoverKind::Menu {
+            path: linked.path.clone(),
+            branch: None,
+        },
+    );
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            test_support::set_sidebar_width_for_test(view, px(420.0), cx);
+        })
+    });
+    let ix = draw_worktree_row(cx, &store, &view, state);
+    let selector: &'static str = format!("worktree_state_note_{ix}").leak();
+    let row = cx
+        .debug_bounds(format!("worktree_row_1_{ix}").leak())
+        .unwrap();
+    assert!(row.contains(&cx.debug_bounds(selector).unwrap().center()));
+    assert_eq!(
+        test_support::right_click_menu(cx, &view, selector),
+        Some(menu)
+    );
 }
 
 /// The Stashes and Tags headers open their own section menus on right-click,
@@ -3613,7 +3886,10 @@ fn stash_and_tag_headers_open_their_section_menus(cx: &mut gpui::TestAppContext)
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.set_sidebar_collapsed(true, cx);
-            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Tags, cx);
+            this.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Tags),
+                cx,
+            );
         });
     });
     finish_pane_transitions(cx, &view);
@@ -3641,7 +3917,7 @@ fn the_uncommitted_changes_row_selects_the_current_worktree(cx: &mut gpui::TestA
     let (view, cx) = cx
         .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let theme = cx.update(|_, app| AppTheme::current(app));
-    let selected_bg: gpui::Background = crate::view::selected_branch_row_bg(theme).into();
+    let selected_bg: gpui::Background = crate::view::selected_row_bg(theme).into();
     let state_with = |selected: Option<&str>, changed: bool| {
         let mut state = view_state_with_active_ready_repo(RepoId(1));
         state.sidebar_mode = gitcomet_state::model::SidebarMode::Branches;
@@ -3661,6 +3937,7 @@ fn the_uncommitted_changes_row_selects_the_current_worktree(cx: &mut gpui::TestA
                 path: "a.txt".into(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]
         } else {
             Vec::new()

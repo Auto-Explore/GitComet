@@ -987,7 +987,17 @@ launch_benches=(
   "app_launch/warm_single_repo"
   "app_launch/warm_twenty_repos"
 )
-launch_sidecar_validation_jq='.bench == $bench and (.metrics.first_paint_ms | type == "number") and (.metrics.first_interactive_ms | type == "number") and (.metrics.first_paint_alloc_ops | type == "number") and (.metrics.first_paint_alloc_bytes | type == "number") and (.metrics.first_interactive_alloc_ops | type == "number") and (.metrics.first_interactive_alloc_bytes | type == "number") and (.metrics.repos_loaded | type == "number")'
+launch_sidecar_validation_jq=$(cat <<'JQ'
+.bench == $bench and
+(.metrics.first_paint_ms | type == "number") and
+(.metrics.first_interactive_ms | type == "number") and
+(.metrics.first_paint_alloc_ops | type == "number") and
+(.metrics.first_paint_alloc_bytes | type == "number") and
+(.metrics.first_interactive_alloc_ops | type == "number") and
+(.metrics.first_interactive_alloc_bytes | type == "number") and
+(.metrics.repos_loaded | type == "number")
+JQ
+)
 
 report_mode=(--skip-missing)
 if [[ ${strict_report} -eq 1 ]]; then
@@ -1026,11 +1036,18 @@ record_environment() {
   python3 "${repo_root}/scripts/profiling/perf_metadata.py" "${metadata_args[@]}" ||
     echo "warning: could not record ${output}" >&2
 }
+
+finish_measured_run() {
+  local status=$?
+  record_environment "${run_dir}/environment-end.json"
+  finish_run "${status}"
+}
+
 if [[ ${dry_run} -ne 1 ]]; then
   # Machine state before and after: load, thermals and swap drift over a
   # multi-hour suite, and a busy start is reason enough to rerun.
   record_environment "${run_dir}/environment.json"
-  trap 'suite_exit=$?; record_environment "${run_dir}/environment-end.json"; finish_run "${suite_exit}"' EXIT
+  trap finish_measured_run EXIT
 fi
 
 echo "Running full performance suite from: ${repo_root}"

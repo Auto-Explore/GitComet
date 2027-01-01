@@ -109,7 +109,7 @@ mod tests {
     }
 
     #[test]
-    fn extension_patterns() {
+    fn a_pattern_matches_the_files_extension_and_needs_one() {
         assert_eq!(
             pattern_for_extension(Path::new("x/y.txt")).as_deref(),
             Some("*.txt")

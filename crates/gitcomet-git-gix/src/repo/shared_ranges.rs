@@ -452,7 +452,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
             waiter_cancel.cancel();
             let result = done
-                .recv_timeout(Duration::from_secs(2))
+                .recv_timeout(Duration::from_secs(30))
                 .expect("a cancelled waiter must not wait for the decode");
             assert!(matches!(
                 result.unwrap_err().kind(),

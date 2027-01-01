@@ -57,21 +57,17 @@ pub(super) fn cached(
                     components::PickerPromptItem::single(
                         submodule.path.display().to_string(),
                         components::TextTruncationProfile::Path,
-                    ),
+                    )
+                    .repository_badge(components::RepositoryBadge::for_name(
+                        &crate::view::path_display::repo_path_name(&submodule.path),
+                        true,
+                    )),
                     submodule.path.clone(),
                 )
             })
             .unzip();
         (items, payloads, None)
     })
-}
-
-pub(super) fn nav_targets(
-    this: &PopoverHost,
-    repo_id: RepoId,
-    query: &str,
-) -> Vec<std::path::PathBuf> {
-    cached(this, repo_id, query).filtered_payloads()
 }
 
 /// Opens the submodule, or the confirmation for removing it. Shared by the click

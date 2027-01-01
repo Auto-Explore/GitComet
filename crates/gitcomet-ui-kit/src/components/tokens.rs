@@ -17,6 +17,9 @@ pub const ICON_PAD_X_PX: f32 = 6.0;
 /// rounded background reads as an inset pill/card rather than a full-bleed band.
 pub const ROW_HIGHLIGHT_INSET_PX: f32 = 6.0;
 
+pub const SIDEBAR_INPUT_INSET_PX: f32 = 12.0;
+pub const SIDEBAR_COMPACT_WIDTH_PX: f32 = 240.0;
+
 /// Height of the divider between a split button's two halves. Deliberately far
 /// short of the control height: each half now draws its own hover border, so a
 /// full-height rule would read as a third frame rather than a seam.

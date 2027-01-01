@@ -146,12 +146,14 @@ jobs:
             exit 1
           fi
 
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "storage_account=$storage_account" >> "$GITHUB_OUTPUT"
-          echo "storage_container=$storage_container" >> "$GITHUB_OUTPUT"
-          echo "storage_prefix=$storage_prefix" >> "$GITHUB_OUTPUT"
-          echo "dry_run=$dry_run" >> "$GITHUB_OUTPUT"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "storage_account=$storage_account"
+            echo "storage_container=$storage_container"
+            echo "storage_prefix=$storage_prefix"
+            echo "dry_run=$dry_run"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Validate live publish credentials
         if: ${{ steps.norm.outputs.dry_run != 'true' }}
@@ -270,5 +272,7 @@ jobs:
               echo "- Prefix: \`${STORAGE_PREFIX}\`"
             fi
             echo "- Installers:"
-            sed 's#^#  - `#;s#$#`#' dist/windows-installers.txt
+            while IFS= read -r installer_path; do
+              echo "  - \`$installer_path\`"
+            done < dist/windows-installers.txt
           } >> "$GITHUB_STEP_SUMMARY"

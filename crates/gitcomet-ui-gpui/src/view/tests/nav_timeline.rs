@@ -15,6 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+mod diff_viewport;
 mod filesystem;
 mod history_visit_data;
 mod input_order;
@@ -325,8 +326,7 @@ fn open_window_with_extensions(
         ..AppState::test_default()
     }));
     test_support::install_working_tree_repositories(&store);
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| extension_host::window_opened(&view, app));
     settle(&view, cx);
     (view, cx)
@@ -355,7 +355,6 @@ fn settle(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
             "navigation still publishing after {publication}"
         );
     }
-    test_support::redraw(cx);
 }
 
 fn ready_store(
@@ -544,6 +543,25 @@ fn assert_review(
         );
     });
     cursor(view, cx)
+}
+
+#[gpui::test]
+fn navigation_buttons_explain_the_ends_of_the_timeline(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::hover_tooltip;
+
+    let (view, cx) = open_window(cx, 2);
+    assert_eq!(
+        hover_tooltip(cx, "global_nav_back").as_deref(),
+        Some("There is no earlier location in your navigation history.")
+    );
+    switch_tab(&view, cx, 2);
+    assert_eq!(
+        hover_tooltip(cx, "global_nav_forward").as_deref(),
+        Some("There is no later location in your navigation history.")
+    );
+    assert!(
+        hover_tooltip(cx, "global_nav_back").is_some_and(|text| text.starts_with("Navigate Back"))
+    );
 }
 
 #[gpui::test]
@@ -1144,8 +1162,8 @@ fn side_button(
     view: &gpui::Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
     direction: gpui::NavigationDirection,
+    inside: gpui::Point<gpui::Pixels>,
 ) {
-    let inside = gpui::point(px(200.0), px(200.0));
     cx.simulate_mouse_down(
         inside,
         gpui::MouseButton::Navigate(direction),
@@ -1204,15 +1222,22 @@ fn mouse_navigation_shows_the_queue_cached_review_and_unavailable_revision_file(
     views.respond(1, FILE, Show(Unavailable));
 
     use gpui::NavigationDirection::{Back, Forward};
-    for (direction, page, presentation, visit) in [
-        (Back, REVIEW, Cached, review),
-        (Back, QUEUE, Live, queue),
-        (Forward, REVIEW, Cached, review),
-        (Forward, FILE, Unavailable, file),
+    let header = cx.debug_bounds("sidebar_sticky_header_0").unwrap();
+    for inside in [
+        header.center(),
+        gpui::point(px(200.0), px(200.0)),
+        gpui::point(px(500.0), px(200.0)),
     ] {
-        side_button(&view, cx, direction);
-        assert_eq!(assert_review(&view, cx, 1, page, presentation), visit);
-        assert_eq!(views.displayed(), [(RepoId(1), page)]);
+        for (direction, page, presentation, visit) in [
+            (Back, REVIEW, Cached, review),
+            (Back, QUEUE, Live, queue),
+            (Forward, REVIEW, Cached, review),
+            (Forward, FILE, Unavailable, file),
+        ] {
+            side_button(&view, cx, direction, inside);
+            assert_eq!(assert_review(&view, cx, 1, page, presentation), visit);
+            assert_eq!(views.displayed(), [(RepoId(1), page)]);
+        }
     }
     assert_eq!(can_step(&view, cx), [true, false]);
 }

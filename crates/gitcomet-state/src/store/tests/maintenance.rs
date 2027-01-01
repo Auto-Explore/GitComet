@@ -6,9 +6,9 @@ use gitcomet_core::services::{GitRepository, Result};
 use std::sync::atomic::AtomicU64;
 
 /// A repository whose only real answer is its shared git directory.
-struct CommonDirRepo {
-    spec: RepoSpec,
-    common_dir: PathBuf,
+pub(super) struct CommonDirRepo {
+    pub(super) spec: RepoSpec,
+    pub(super) common_dir: PathBuf,
 }
 
 fn unsupported<T>() -> Result<T> {
@@ -118,7 +118,7 @@ impl GitRepository for CommonDirRepo {
         cancellation.check_cancelled()?;
         Ok(result)
     }
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         unsupported()
     }
     fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -151,7 +151,12 @@ impl GitRepository for CommonDirRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         unsupported()
     }
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported()
     }
 }

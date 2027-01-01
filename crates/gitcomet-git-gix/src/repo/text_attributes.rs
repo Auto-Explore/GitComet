@@ -1,5 +1,6 @@
 use super::GixRepo;
-use gitcomet_core::services::Result;
+use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::services::{CancellationToken, Result};
 use gitcomet_core::text_format::{
     AutoCrlf, EncodingAttr, EolPolicy, LineEnding, TabWidth, TabWidthSource, TextAttr,
     TextAttributes, TextConversion, parse_whitespace_tab_width,
@@ -8,6 +9,7 @@ use gix::attrs::StateRef;
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
+use std::sync::{Arc, Mutex, Weak};
 
 /// Attributes consulted, in the order `iter_selected` returns them.
 const TEXT_ATTRIBUTES: [&str; 9] = [
@@ -22,36 +24,95 @@ const TEXT_ATTRIBUTES: [&str; 9] = [
     "ident",
 ];
 
+#[derive(Default)]
+pub(super) struct AttributeIndex(Mutex<Option<AttributeSnapshot>>);
+
+struct AttributeSnapshot {
+    index: Weak<gix_fs::FileSnapshot<gix::index::File>>,
+    entries: Arc<gix::index::State>,
+}
+
+impl AttributeIndex {
+    pub(super) fn entries(
+        &self,
+        index: &gix::worktree::Index,
+        cancellation: Option<&CancellationToken>,
+    ) -> Result<Arc<gix::index::State>> {
+        let key = Arc::downgrade(index);
+        let cached = || self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(snapshot) = cached().as_ref().filter(|s| s.index.ptr_eq(&key)) {
+            return Ok(Arc::clone(&snapshot.entries));
+        }
+        let mut entries = gix::index::State::new(index.object_hash());
+        for batch in index.entries().chunks(4096) {
+            if let Some(token) = cancellation {
+                token.check_cancelled()?;
+            }
+            for entry in batch {
+                let path = entry.path(index);
+                let Some(start) = path.len().checked_sub(b".gitattributes".len()) else {
+                    continue;
+                };
+                if (start == 0 || path[start - 1] == b'/')
+                    && path[start..].eq_ignore_ascii_case(b".gitattributes")
+                {
+                    entries.dangerously_push_entry(
+                        entry.stat,
+                        entry.id,
+                        entry.flags,
+                        entry.mode,
+                        path,
+                    );
+                }
+            }
+        }
+        let entries = Arc::new(entries);
+        *cached() = Some(AttributeSnapshot {
+            index: key,
+            entries: Arc::clone(&entries),
+        });
+        Ok(entries)
+    }
+
+    pub(super) fn stack<'repo>(
+        &self,
+        repo: &'repo gix::Repository,
+        index: &gix::worktree::Index,
+    ) -> Result<gix::AttributeStack<'repo>> {
+        let entries = self.entries(index, None)?;
+        repo.attributes_only(
+            &entries,
+            gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
+        )
+        .map_err(|error| Error::new(ErrorKind::Backend(format!("read file attributes: {error}"))))
+    }
+}
+
 impl GixRepo {
     pub(super) fn text_attributes_impl(&self, path: &Path) -> Result<TextAttributes> {
         let repo_path = super::diff::to_repo_path(path, &self.spec.workdir)?;
         // Configuration snapshots belong to the opened handle. Attribute
         // refreshes must also observe config changes made while it was open.
-        Ok(resolve_text_attributes(
-            &self.repo_with_current_config()?,
-            &repo_path,
-        ))
+        Ok(self.resolve_text_attributes(&self.repo_with_current_config()?, &repo_path))
+    }
+
+    /// `.gitattributes` and config for `path` (repo-relative). Unreadable
+    /// attribute files or config degrade to defaults, as git does for invalid
+    /// values, rather than failing the load that asked.
+    pub(super) fn resolve_text_attributes(
+        &self,
+        repo: &gix::Repository,
+        path: &Path,
+    ) -> TextAttributes {
+        let matches = repo.index_or_empty().ok().and_then(|index| {
+            let mut stack = self.attribute_index.stack(repo, &index).ok()?;
+            selected_attribute_values(&mut stack, path)
+        });
+        text_attributes_from(repo, matches)
     }
 }
 
-/// `.gitattributes` and config for `path` (repo-relative). Unreadable
-/// attribute files or config degrade to defaults, as git does for invalid
-/// values, rather than failing the load that asked.
-pub(super) fn resolve_text_attributes(repo: &gix::Repository, path: &Path) -> TextAttributes {
-    let index = repo.index_or_empty().ok();
-    let matches = index.as_ref().and_then(|index| {
-        let mut stack = repo
-            .attributes_only(
-                index,
-                gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
-            )
-            .ok()?;
-        selected_attribute_values(&mut stack, path)
-    });
-    text_attributes_from(repo, matches)
-}
-
-/// [`resolve_text_attributes`] on an attribute stack the caller keeps
+/// [`GixRepo::resolve_text_attributes`] on an attribute stack the caller keeps
 /// across paths, so each path costs a lookup instead of a new stack.
 pub(super) fn resolve_text_attributes_on(
     repo: &gix::Repository,

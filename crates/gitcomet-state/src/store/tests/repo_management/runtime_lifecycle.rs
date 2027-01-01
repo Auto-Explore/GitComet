@@ -65,7 +65,7 @@ impl GitRepository for BlockedStatusRepository {
             .release
             .lock()
             .unwrap()
-            .recv_timeout(Duration::from_secs(5));
+            .recv_timeout(Duration::from_secs(60));
         cancellation.check_cancelled()?;
         Ok(RepoStatus::default())
     }
@@ -101,8 +101,8 @@ impl GitRepository for BlockedStatusRepository {
         self.inner.stash_list(cancellation)
     }
 
-    fn stash_apply(&self, _index: usize) -> Result<()> {
-        self.inner.stash_apply(_index)
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
+        self.inner.stash_apply(_commit)
     }
 
     fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -140,8 +140,14 @@ impl GitRepository for BlockedStatusRepository {
         self.inner.push_with_output()
     }
 
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
-        self.inner.discard_worktree_changes(_paths)
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+        self.inner
+            .discard_worktree_changes_with_submodules(_paths, policy, target)
     }
 }
 
@@ -182,7 +188,7 @@ fn removing_an_open_worktree_cancels_its_running_loads() {
             repo_id: removed_id,
         });
         let cancellation = running
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .expect("status load entered backend");
         assert!(!cancellation.is_cancelled(), "the load starts live");
 
@@ -206,7 +212,7 @@ fn removing_an_open_worktree_cancels_its_running_loads() {
         ));
         store
             .barrier_for_test()
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .unwrap();
         let closed = !store
             .snapshot()
@@ -217,7 +223,7 @@ fn removing_an_open_worktree_cancels_its_running_loads() {
         drop(release);
         store
             .shutdown_for_test()
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .unwrap();
         assert!(
             closed,

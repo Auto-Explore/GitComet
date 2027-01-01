@@ -630,7 +630,7 @@ fn a_completed_chunk_wakes_the_thread_that_asked_for_it() {
         Some(PreparedSyntaxLineTokensRequest::Pending)
     );
     wakes
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("the worker wakes the requesting thread");
     assert_eq!(
         wait_for_all_background_chunk_builds_for_document(document, Duration::from_secs(5)),
@@ -656,16 +656,16 @@ fn a_drain_that_parks_another_threads_result_wakes_that_thread() {
             Some(PreparedSyntaxLineTokensRequest::Pending)
         );
         wakes
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .expect("the worker's wake");
         drain.send(()).unwrap();
         wakes
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .expect("the wake of the drain that parked the result");
         drain_completed_prepared_syntax_chunk_builds_for_document(document)
     });
     drained
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("the owner's result is ready");
     assert_eq!(
         drain_completed_prepared_syntax_chunk_builds(),

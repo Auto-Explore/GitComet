@@ -226,7 +226,7 @@ fn provided_trait_methods_use_unsupported_fallback_behavior() {
     assert_unsupported(repo.rebase_continue_with_output());
     assert_unsupported(repo.rebase_abort_with_output());
     assert_unsupported(repo.merge_abort_with_output());
-    assert_unsupported(repo.create_tag_with_output("v1.0.0", "HEAD", None, false));
+    assert_unsupported(repo.create_tag_with_output("v1.0.0", "HEAD", &super::TagKind::Lightweight));
     assert_unsupported(repo.delete_tag_with_output("v1.0.0"));
     assert_unsupported(repo.prune_merged_branches_with_output());
     assert_unsupported(repo.maintenance_needed());
@@ -266,7 +266,7 @@ fn provided_trait_methods_use_unsupported_fallback_behavior() {
     assert_unsupported(repo.unset_upstream_branch_with_output("main"));
     assert_unsupported(repo.delete_remote_branch_with_output("origin", "main"));
     assert_unsupported(repo.pull_branch_with_output("origin", "main"));
-    assert_unsupported(repo.merge_ref_with_output("origin/main", super::MergeFastForward::Allow));
+    assert_unsupported(repo.merge_ref_with_output("origin/main", &super::MergeOptions::default()));
     assert_unsupported(repo.squash_ref_with_output("origin/main"));
     assert_unsupported(repo.reset_with_output("HEAD~1", ResetMode::Mixed));
     assert_unsupported(repo.blame_file(path, None));
@@ -274,7 +274,10 @@ fn provided_trait_methods_use_unsupported_fallback_behavior() {
     assert_unsupported(repo.accept_conflict_deletion(path));
     assert_unsupported(repo.checkout_conflict_base(path));
     assert_unsupported(repo.launch_mergetool(path));
+    let command = crate::external_tool::MergetoolCommand::parse("kdiff3 $1 $2 $3 -o $4").unwrap();
+    assert_unsupported(repo.launch_mergetool_with_command(path, &command));
     assert_unsupported(repo.export_patch_with_output(&commit, path));
+    assert_unsupported(repo.export_patch_series_with_output(std::slice::from_ref(&commit), path));
     assert_unsupported(repo.apply_patch_with_output(path));
     assert_unsupported(repo.apply_unified_patch_to_index_with_output(b"@@ -1 +1 @@", false));
     assert_unsupported(repo.apply_unified_patch_to_worktree_with_output(b"@@ -1 +1 @@", true));
@@ -286,6 +289,7 @@ fn provided_trait_methods_use_unsupported_fallback_behavior() {
         },
     ));
     assert_unsupported(repo.remove_worktree_with_output(path));
+    assert_unsupported(repo.unregister_missing_worktree(path));
     assert_unsupported(repo.force_remove_worktree_with_output(path));
     assert_unsupported(repo.list_submodules(&CancellationToken::new()));
     assert_unsupported(repo.check_submodule_add_trust(
@@ -542,7 +546,7 @@ impl GitRepository for RecordingHistoryModeRepo {
         Ok(result)
     }
 
-    fn stash_apply(&self, _index: usize) -> super::Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> super::Result<()> {
         unsupported()
     }
 
@@ -583,7 +587,12 @@ impl GitRepository for RecordingHistoryModeRepo {
         unsupported()
     }
 
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> super::Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: crate::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: crate::submodule_checkout::DiscardTarget,
+    ) -> super::Result<crate::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported()
     }
 }

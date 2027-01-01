@@ -40,22 +40,26 @@ fn status_file_right_click_opens_menu_without_opening_diff_or_changing_selection
                         path: staged.clone(),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     }]),
                     unstaged: std::sync::Arc::new(vec![
                         gitcomet_core::domain::FileStatus {
                             path: a.clone(),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+                            submodule: None,
                         },
                         gitcomet_core::domain::FileStatus {
                             path: b.clone(),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+                            submodule: None,
                         },
                         gitcomet_core::domain::FileStatus {
                             path: untracked.clone(),
                             kind: gitcomet_core::domain::FileStatusKind::Untracked,
                             conflict: None,
+                            submodule: None,
                         },
                     ]),
                 }
@@ -205,9 +209,7 @@ fn status_file_right_click_opens_menu_without_opening_diff_or_changing_selection
 #[gpui::test]
 fn stage_all_asks_before_staging_unresolved_conflicts(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(70615);
     let workdir = std::env::temp_dir().join(format!(
@@ -235,11 +237,13 @@ fn stage_all_asks_before_staging_unresolved_conflicts(cx: &mut gpui::TestAppCont
                             path: conflicted.clone(),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: Some(gitcomet_core::domain::FileConflictKind::BothModified),
+                            submodule: None,
                         },
                         gitcomet_core::domain::FileStatus {
                             path: clean.clone(),
                             kind: gitcomet_core::domain::FileStatusKind::Modified,
                             conflict: None,
+                            submodule: None,
                         },
                     ]),
                 }
@@ -318,9 +322,7 @@ fn stage_all_asks_before_staging_unresolved_conflicts(cx: &mut gpui::TestAppCont
 #[gpui::test]
 fn status_folder_stage_covers_the_subtree_and_ignores_the_selection(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(640);
     cx.update(|_window, app| {
@@ -376,9 +378,7 @@ fn status_folder_stage_covers_the_subtree_and_ignores_the_selection(cx: &mut gpu
 #[gpui::test]
 fn status_folder_paths_do_not_capture_a_name_prefixed_sibling(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(641);
     cx.update(|_window, app| {
@@ -414,9 +414,7 @@ fn status_folder_actions_keep_non_utf8_directory_paths(cx: &mut gpui::TestAppCon
     use std::os::unix::ffi::OsStrExt;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(642);
     let paths = [
         std::path::PathBuf::from(OsStr::from_bytes(b"bad\xff/nested/a.rs")),
@@ -432,6 +430,7 @@ fn status_folder_actions_keep_non_utf8_directory_paths(cx: &mut gpui::TestAppCon
                         path: path.clone(),
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     })
                     .collect(),
             );
@@ -480,9 +479,7 @@ fn folder_stage_button_stages(
     button: gpui::MouseButton,
 ) -> bool {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {

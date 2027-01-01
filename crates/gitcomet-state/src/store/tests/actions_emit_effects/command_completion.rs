@@ -1,5 +1,45 @@
 use super::*;
+use crate::msg::BranchOp;
 use crate::msg::WorktreeSaveBaseline;
+
+#[test]
+fn a_queued_resolution_cannot_write_into_a_reopened_repository() {
+    let repo_id = RepoId(1);
+    let new_tab = || {
+        RepoState::new_opening(
+            repo_id,
+            RepoSpec {
+                workdir: PathBuf::from("/tmp/reopened"),
+            },
+        )
+    };
+    let lifetime = new_tab().lifetime();
+    let mut state = AppState::test_default();
+    state.repos.push(new_tab());
+    let (reply, completed) = smol::channel::bounded(1);
+    let effects = reduce(
+        &mut RepositoryRuntimes::default(),
+        &AtomicU64::new(1),
+        &mut state,
+        Msg::SaveWorktreeFile {
+            repo_id,
+            path: "a.txt".into(),
+            contents: "old session".into(),
+            expected_contents: WorktreeSaveBaseline::Resolver {
+                lifetime,
+                contents: None,
+            },
+            stage: true,
+            completion: Some(reply),
+        },
+    );
+    assert!(effects.is_empty());
+    assert_eq!(state.repos[0].local_actions_in_flight, 0);
+    assert_eq!(
+        completed.try_recv(),
+        Ok(crate::msg::WorktreeSaveOutcome::WriteFailed)
+    );
+}
 
 #[test]
 fn markdown_save_uses_the_callers_disk_baseline_without_a_loaded_conflict() {
@@ -32,6 +72,54 @@ fn markdown_save_uses_the_callers_disk_baseline_without_a_loaded_conflict() {
         expected_contents: Some(baseline), contents, stage: false, ..
     })] if baseline == &original && contents == "- [x] ship it\n")
     );
+}
+
+/// The repository stayed busy for the life of its tab after a rule was added:
+/// the tab kept its spinner, and hunk staging and rebases were refused.
+#[test]
+fn a_finished_gitattributes_rule_releases_its_count() {
+    for result in [
+        Ok(CommandOutput::empty_success("gitattributes")),
+        Err(Error::new(ErrorKind::Backend("read-only".into()))),
+    ] {
+        let mut repos = RepositoryRuntimes::default();
+        let id_alloc = AtomicU64::new(1);
+        let mut state = AppState::test_default();
+        let repo_id = RepoId(1);
+        state.repos.push(RepoState::new_opening(
+            repo_id,
+            RepoSpec {
+                workdir: PathBuf::from("/tmp/repo"),
+            },
+        ));
+        let rule = "*.dat encoding=KOI8-R".to_string();
+        let effects = reduce(
+            &mut repos,
+            &id_alloc,
+            &mut state,
+            Msg::AppendGitattributesRule {
+                repo_id,
+                rule: rule.clone(),
+            },
+        );
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::RepoCommand(
+                RepoCommandEffect::AppendGitattributesRule { .. }
+            )]
+        ));
+        assert_eq!(state.repos[0].local_actions_in_flight, 1);
+
+        reduce(
+            &mut repos,
+            &id_alloc,
+            &mut state,
+            Msg::Internal(
+                RepoCommandKind::AppendGitattributesRule { rule }.finished(repo_id, result),
+            ),
+        );
+        assert_eq!(state.repos[0].local_actions_in_flight, 0);
+    }
 }
 
 #[test]
@@ -193,15 +281,15 @@ fn apply_pop_and_drop_stash_emit_effects() {
         &mut state,
         Msg::ApplyStash {
             repo_id: RepoId(1),
-            index: 0,
+            stash: stash_target(0),
         },
     );
     assert!(matches!(
         apply.as_slice(),
         [Effect::ApplyStash {
             repo_id: RepoId(1),
-            index: 0
-        }]
+            stash
+        }] if *stash == stash_target(0)
     ));
 
     let pop = reduce(
@@ -210,15 +298,15 @@ fn apply_pop_and_drop_stash_emit_effects() {
         &mut state,
         Msg::PopStash {
             repo_id: RepoId(1),
-            index: 0,
+            stash: stash_target(0),
         },
     );
     assert!(matches!(
         pop.as_slice(),
         [Effect::PopStash {
             repo_id: RepoId(1),
-            index: 0
-        }]
+            stash
+        }] if *stash == stash_target(0)
     ));
 
     let drop = reduce(
@@ -227,15 +315,15 @@ fn apply_pop_and_drop_stash_emit_effects() {
         &mut state,
         Msg::DropStash {
             repo_id: RepoId(1),
-            index: 0,
+            stash: stash_target(0),
         },
     );
     assert!(matches!(
         drop.as_slice(),
         [Effect::DropStash {
             repo_id: RepoId(1),
-            index: 0
-        }]
+            stash
+        }] if *stash == stash_target(0)
     ));
 
     let branch = reduce(
@@ -245,7 +333,7 @@ fn apply_pop_and_drop_stash_emit_effects() {
         Msg::StashBranch {
             repo_id: RepoId(1),
             name: "from-stash".into(),
-            index: 2,
+            stash: stash_target(2),
         },
     );
     assert!(matches!(
@@ -253,8 +341,8 @@ fn apply_pop_and_drop_stash_emit_effects() {
         [Effect::StashBranch {
             repo_id: RepoId(1),
             name,
-            index: 2
-        }] if name == "from-stash"
+            stash
+        }] if name == "from-stash" && *stash == stash_target(2)
     ));
 }
 
@@ -423,18 +511,20 @@ fn repo_operations_emit_effects() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetUpstreamBranch {
+        Msg::BranchOp {
             repo_id: RepoId(1),
-            branch: "feature/local".to_string(),
-            upstream: upstream_target("origin", "feature/foo"),
+            op: BranchOp::SetUpstream {
+                branch: "feature/local".to_string(),
+                upstream: upstream_target("origin", "feature/foo"),
+            },
         },
     );
     assert!(matches!(
         set_upstream_branch.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::SetUpstreamBranch {
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp {
             repo_id: RepoId(1),
-            branch,
-            upstream,
+            op: BranchOp::SetUpstream { branch, upstream },
+            auth: None,
         })] if branch == "feature/local" && upstream == &upstream_target("origin", "feature/foo")
     ));
 
@@ -442,16 +532,19 @@ fn repo_operations_emit_effects() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::UnsetUpstreamBranch {
+        Msg::BranchOp {
             repo_id: RepoId(1),
-            branch: "feature/foo".to_string(),
+            op: BranchOp::UnsetUpstream {
+                branch: "feature/foo".to_string(),
+            },
         },
     );
     assert!(matches!(
         unset_upstream.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::UnsetUpstreamBranch {
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp {
             repo_id: RepoId(1),
-            branch,
+            op: BranchOp::UnsetUpstream { branch },
+            auth: None,
         })] if branch == "feature/foo"
     ));
 
@@ -461,8 +554,10 @@ fn repo_operations_emit_effects() {
         &mut state,
         Msg::Stash {
             repo_id: RepoId(1),
-            message: "wip".to_string(),
-            include_untracked: true,
+            submission: crate::msg::StashSubmission::All {
+                message: "wip".to_string(),
+                include_untracked: true,
+            },
         },
     );
     assert!(matches!(
@@ -800,6 +895,7 @@ fn additional_routing_messages_emit_effects_and_update_counters() {
         Msg::DiscardWorktreeChangesPaths {
             repo_id,
             paths: vec![PathBuf::from("a.txt"), PathBuf::from("b.txt")],
+            target: gitcomet_core::submodule_checkout::DiscardTarget::Index,
         },
     );
     assert!(matches!(
@@ -814,18 +910,20 @@ fn additional_routing_messages_emit_effects_and_update_counters() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetUpstreamBranch {
+        Msg::BranchOp {
             repo_id,
-            branch: "feature/current".to_string(),
-            upstream: upstream_target("origin", "feature/current"),
+            op: BranchOp::SetUpstream {
+                branch: "feature/current".to_string(),
+                upstream: upstream_target("origin", "feature/current"),
+            },
         },
     );
     assert!(matches!(
         effects.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::SetUpstreamBranch {
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp {
             repo_id: RepoId(1),
-            branch,
-            upstream,
+            op: BranchOp::SetUpstream { branch, upstream },
+            auth: None,
         })] if branch == "feature/current" && upstream == &upstream_target("origin", "feature/current")
     ));
 
@@ -833,16 +931,19 @@ fn additional_routing_messages_emit_effects_and_update_counters() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::UnsetUpstreamBranch {
+        Msg::BranchOp {
             repo_id,
-            branch: "feature/current".to_string(),
+            op: BranchOp::UnsetUpstream {
+                branch: "feature/current".to_string(),
+            },
         },
     );
     assert!(matches!(
         effects.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::UnsetUpstreamBranch {
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp {
             repo_id: RepoId(1),
-            branch,
+            op: BranchOp::UnsetUpstream { branch },
+            auth: None,
         })] if branch == "feature/current"
     ));
 
@@ -857,16 +958,16 @@ fn additional_routing_messages_emit_effects_and_update_counters() {
         &mut state,
         Msg::ExportPatch {
             repo_id,
-            commit_id: CommitId("cafebabe".into()),
+            commit_ids: [CommitId("cafebabe".into()), CommitId("deadbeef".into())].into(),
             dest: PathBuf::from("out.patch"),
         },
     );
     assert!(matches!(
         effects.as_slice(),
         [Effect::RepoCommand(RepoCommandEffect::ExportPatch {
-            repo_id: RepoId(1),
-            ..
-        })]
+            repo_id: RepoId(1), commit_ids, dest
+        })] if commit_ids.as_ref() == [CommitId("cafebabe".into()), CommitId("deadbeef".into())]
+            && dest == &PathBuf::from("out.patch")
     ));
 
     let effects = reduce(
@@ -927,6 +1028,10 @@ fn additional_routing_messages_emit_effects_and_update_counters() {
         })] if path == &PathBuf::from("/tmp/repo/nested/worktree")
     ));
     assert_eq!(state.repos[0].worktrees_in_flight, 2);
+    assert_eq!(
+        running_removals(&state),
+        [PathBuf::from("/tmp/repo/nested/worktree")]
+    );
 
     let effects = reduce(
         &mut repos,
@@ -1075,18 +1180,20 @@ fn additional_routing_messages_emit_effects_and_update_counters() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetUpstreamBranch {
+        Msg::BranchOp {
             repo_id,
-            branch: "feature/current".to_string(),
-            upstream: upstream_target("origin", "feature/current"),
+            op: BranchOp::SetUpstream {
+                branch: "feature/current".to_string(),
+                upstream: upstream_target("origin", "feature/current"),
+            },
         },
     );
     assert!(matches!(
         effects.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::SetUpstreamBranch {
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp {
             repo_id: RepoId(1),
-            branch,
-            upstream,
+            op: BranchOp::SetUpstream { branch, upstream },
+            auth: None,
         })] if branch == "feature/current" && upstream == &upstream_target("origin", "feature/current")
     ));
 
@@ -1094,16 +1201,19 @@ fn additional_routing_messages_emit_effects_and_update_counters() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::UnsetUpstreamBranch {
+        Msg::BranchOp {
             repo_id,
-            branch: "feature/current".to_string(),
+            op: BranchOp::UnsetUpstream {
+                branch: "feature/current".to_string(),
+            },
         },
     );
     assert!(matches!(
         effects.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::UnsetUpstreamBranch {
+        [Effect::RepoCommand(RepoCommandEffect::BranchOp {
             repo_id: RepoId(1),
-            branch,
+            op: BranchOp::UnsetUpstream { branch },
+            auth: None,
         })] if branch == "feature/current"
     ));
 
@@ -1134,7 +1244,10 @@ fn additional_routing_messages_emit_effects_and_update_counters() {
         &mut state,
         Msg::LaunchMergetool {
             repo_id,
-            path: PathBuf::from("conflicted.txt"),
+            merge: crate::msg::MergetoolRequest {
+                path: PathBuf::from("conflicted.txt"),
+                command: None,
+            },
         },
     );
     assert!(matches!(
@@ -1183,16 +1296,16 @@ fn repo_command_finished_error_summaries_cover_additional_labels() {
             "Remote",
         ),
         (
-            RepoCommandKind::SetUpstreamBranch {
+            RepoCommandKind::BranchOp(BranchOp::SetUpstream {
                 branch: "feature/current".to_string(),
                 upstream: upstream_target("origin", "feature/current"),
-            },
+            }),
             "Set as tracking upstream",
         ),
         (
-            RepoCommandKind::UnsetUpstreamBranch {
+            RepoCommandKind::BranchOp(BranchOp::UnsetUpstream {
                 branch: "feature/current".to_string(),
-            },
+            }),
             "Unlink upstream branch",
         ),
         (
@@ -1223,7 +1336,10 @@ fn repo_command_finished_error_summaries_cover_additional_labels() {
         ),
         (
             RepoCommandKind::LaunchMergetool {
-                path: PathBuf::from("conflicted.txt"),
+                merge: crate::msg::MergetoolRequest {
+                    path: PathBuf::from("conflicted.txt"),
+                    command: None,
+                },
             },
             "Mergetool",
         ),
@@ -1236,7 +1352,7 @@ fn repo_command_finished_error_summaries_cover_additional_labels() {
         ),
         (
             RepoCommandKind::ExportPatch {
-                commit_id: CommitId("deadbeef".into()),
+                commit_ids: [CommitId("deadbeef".into())].into(),
                 dest: PathBuf::from("out.patch"),
             },
             "Patch",
@@ -1357,7 +1473,7 @@ fn repo_command_finished_success_summaries_cover_additional_commands() {
         ),
         (
             RepoCommandKind::ExportPatch {
-                commit_id: CommitId("deadbeef".into()),
+                commit_ids: [CommitId("deadbeef".into())].into(),
                 dest: PathBuf::from("out.patch"),
             },
             "Patch exported → out.patch",
@@ -1849,4 +1965,69 @@ fn stage_hunk_command_finished_reloads_commit_png_image_preview_only() {
             .all(|effect| !matches!(effect, Effect::LoadDiffFile { .. })),
         "png reload should not request text diff"
     );
+}
+
+#[test]
+fn stash_actions_reject_an_identical_reflog_in_a_replaced_or_inactive_repository() {
+    let repo_id = RepoId(93);
+    let same_tab = || {
+        let mut repo = RepoState::new_opening(
+            repo_id,
+            RepoSpec {
+                workdir: PathBuf::from("checkout"),
+            },
+        );
+        repo.open = Loadable::Ready(());
+        repo.stashes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::StashEntry {
+            index: 0,
+            id: CommitId("a".into()),
+            message: "same".into(),
+            created_at: None,
+        }]));
+        repo
+    };
+    let original = same_tab();
+    let stash = original.stash_targets().next().unwrap();
+    let other_id = RepoId(94);
+    let mut other = RepoState::new_opening(
+        other_id,
+        RepoSpec {
+            workdir: "other".into(),
+        },
+    );
+    other.open = Loadable::Ready(());
+    let mut state = AppState {
+        active_repo: Some(repo_id),
+        repos: vec![same_tab(), other],
+        ..AppState::test_default()
+    };
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(1);
+    let mut check = |state: &mut AppState| {
+        use crate::msg::StashAction;
+        let head = Some(CommitId("head".into()));
+        state.repos[0].set_detached_head_commit(head.clone());
+        for action in [
+            StashAction::Apply,
+            StashAction::Pop,
+            StashAction::Drop,
+            StashAction::Branch("from-stash".into()),
+        ] {
+            let msg = action.message(repo_id, stash.clone());
+            let effects = reduce(&mut repos, &ids, state, msg);
+            assert!(
+                effects.is_empty(),
+                "old action escaped into another opening or inactive tab: {effects:?}"
+            );
+            assert_eq!(state.repos[0].local_actions_in_flight, 0);
+            assert_eq!(state.repos[0].detached_head_commit, head);
+        }
+    };
+    check(&mut state);
+    assert!(state.repos[0].resolve_stash(&stash).is_none());
+    state.repos[0] = original;
+    state.active_repo = Some(other_id);
+    check(&mut state);
+    state.active_repo = None;
+    check(&mut state);
 }

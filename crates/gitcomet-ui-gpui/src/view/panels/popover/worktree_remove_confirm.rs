@@ -1,5 +1,6 @@
 use super::*;
 use crate::kit::interaction as controls;
+use crate::view::worktree_checkouts::{STALE_WORKTREE_STATUS, worktree_status_is_stale};
 
 pub(super) fn panel(
     this: &mut PopoverHost,
@@ -45,6 +46,10 @@ pub(super) fn panel(
         }
     }
 
+    let stale = worktree_status_is_stale(&this.state, repo_id, &path);
+    if stale {
+        dialog = dialog.note(theme, STALE_WORKTREE_STATUS);
+    }
     dialog.render(
         theme,
         dialog_cancel_button(
@@ -55,6 +60,7 @@ pub(super) fn panel(
         ),
         components::Button::new("worktree_remove_go", "Remove")
             .style(components::ButtonStyle::Danger)
+            .disabled_when(stale, STALE_WORKTREE_STATUS)
             .on_click(theme, cx, move |this, _e, _w, cx| {
                 this.store.dispatch(Msg::RemoveWorktree {
                     repo_id,

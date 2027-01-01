@@ -272,7 +272,7 @@ fn expanded_worktrees_load_independently_of_full_scans() {
                 WorktreeListRead::from_dirty_scan(),
                 Ok(listing("ok")),
             );
-            Ok(Vec::new())
+            Ok(Default::default())
         } else {
             Err(backend_error("unavailable"))
         };

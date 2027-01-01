@@ -8,7 +8,7 @@ use super::*;
 use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::view::rows::{CommitFileFilter, CommitFileSort, FileListRow, RowIx};
-use gitcomet_core::domain::{CommitFileChange, CommitId};
+use gitcomet_core::domain::{CommitFileChange, CommitId, DiffTarget};
 use gitcomet_extension_api::{
     ChangeSource, FileListMode, FileSelected, RepositoryHandle, StateSubscription, WindowHost,
     panes::FileListImpl,
@@ -45,6 +45,14 @@ pub(crate) struct FileListView {
     /// Lines up the visible paths' ellipses, as the status lists do.
     path_alignment_group: components::PathTruncationAlignmentGroup,
     _state: Option<StateSubscription>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::view) struct StreamedListRevision {
+    change_list: Option<(u64, Option<u64>)>,
+    projection_key: u64,
+    mode: FileListMode,
+    grouping_key: u64,
 }
 
 /// Marks an extension published, with what the rows need of them all.
@@ -309,6 +317,10 @@ impl FileListView {
             .toggle_dir(path.clone(), &[path], false);
     }
     #[cfg(test)]
+    pub(crate) fn test_apply_chip(&mut self, chip: usize) {
+        apply_chip(&mut self.controller.borrow_mut(), &self.chips[chip], true);
+    }
+    #[cfg(test)]
     pub(crate) fn test_collapse_group(&mut self, group: usize) {
         self.controller.borrow_mut().toggle_group(group);
     }
@@ -345,23 +357,18 @@ impl FileListView {
             let controller = self.controller.borrow();
             (layout_for(controller.mode), controller.sort)
         };
-        let layout_button = components::list_layout_button(
+        let layout_button = components::ListLayoutButton::new(
             format!("hosted_file_list_{list_id}_layout_button"),
             layout,
+        )
+        .render(
             theme,
             ui_scale,
-        )
-        .on_click(theme, cx, move |list, event, _window, cx| {
-            if event.standard_click() {
-                list.set_layout(layout.next(), cx);
-            }
-        })
-        .on_pointer_click(
-            gpui::MouseButton::Right,
-            cx.listener(move |list, event: &gpui::MouseDownEvent, _window, cx| {
-                cx.stop_propagation();
+            cx,
+            move |list, cx| list.set_layout(layout.next(), cx),
+            move |list, position, _, cx| {
                 let weak = cx.weak_entity();
-                let items = menu(
+                let items = super::choice_menu(
                     "Layout",
                     crate::view::FileListLayout::ALL.map(|option| {
                         let weak = weak.clone();
@@ -370,11 +377,9 @@ impl FileListView {
                         })
                     }),
                 );
-                let _ = list.host.open_menu(event.position, items, cx);
-            }),
-        )
-        .debug_selector(move || format!("hosted_file_list_{list_id}_layout_button"))
-        .gitcomet_tooltip(theme, layout.tooltip());
+                let _ = list.host.open_menu(position, items, cx);
+            },
+        );
 
         let sort_button = components::Button::new(format!("hosted_file_list_{list_id}_sort"), "")
             .style(components::ButtonStyle::Transparent)
@@ -388,7 +393,7 @@ impl FileListView {
                     return;
                 }
                 let weak = cx.weak_entity();
-                let items = menu(
+                let items = super::choice_menu(
                     "Sort files",
                     CommitFileSort::ALL.map(|option| {
                         let weak = weak.clone();
@@ -418,6 +423,56 @@ impl FileListView {
             .child(layout_button)
             .child(sort_button)
             .into_any_element()
+    }
+
+    pub(in crate::view) fn lists_changes_of(&self, repository: &RepositoryHandle) -> bool {
+        self.repository.repo_id() == repository.repo_id()
+            && self.repository.lifetime() == repository.lifetime()
+    }
+
+    pub(in crate::view) fn streamed_walk(&self) -> (DiffViewId, ChangeSource, Option<CommitId>) {
+        (self.view_id, self.source.clone(), self.base.clone())
+    }
+
+    pub(in crate::view) fn streamed_revision(&self) -> Option<StreamedListRevision> {
+        if self.loading {
+            return None;
+        }
+        let controller = self.controller.borrow();
+        Some(StreamedListRevision {
+            change_list: self.list_rev,
+            projection_key: controller.projection_key(),
+            mode: controller.mode,
+            grouping_key: controller.grouping_key(),
+        })
+    }
+
+    pub(in crate::view) fn streamed_files(&self) -> Vec<(CommitFileChange, DiffTarget)> {
+        self.controller
+            .borrow_mut()
+            .shown_changes()
+            .into_iter()
+            .map(|change| {
+                let target = self.source.target_for(&change, self.base.as_ref());
+                (change, target)
+            })
+            .collect()
+    }
+
+    pub(in crate::view) fn follow_streamed_file(
+        &mut self,
+        path: &Path,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.controller.borrow().selected.as_deref() == Some(path) {
+            return;
+        }
+        let revealed = self.controller.borrow_mut().select_revealed(path);
+        if let Some((_, row)) = revealed {
+            self.scroll
+                .scroll_to_item(row, gpui::ScrollStrategy::Nearest);
+            cx.notify();
+        }
     }
 
     fn pick(&mut self, change: CommitFileChange, cx: &mut gpui::Context<Self>) {
@@ -450,11 +505,14 @@ impl FileListView {
         let mark = published
             .and_then(|published| published.marks.rows.get(&change.path))
             .cloned();
-        let (row, tooltip) = crate::view::rows::changed_file_row(
+        let row = crate::view::rows::changed_file_row(
             crate::view::rows::ChangedFileRow {
-                element_id: ("hosted_file_list_file", ix).into(),
-                row_group: format!("hosted_file_list_{list_id}_row_{ix}").into(),
-                selector: move || format!("hosted_file_list_{list_id}_file_{}", path.display()),
+                id: crate::view::rows::ChangedFileRowId {
+                    element_id: ("hosted_file_list_file", ix).into(),
+                    row_group: format!("hosted_file_list_{list_id}_row_{ix}").into(),
+                    selector: move || format!("hosted_file_list_{list_id}_file_{}", path.display()),
+                },
+                tooltip_detail: None,
                 file: &change,
                 presentation: &presentation,
                 is_tree,
@@ -481,6 +539,12 @@ impl FileListView {
         );
         let picked = change.path.clone();
         let context_change = change.clone();
+        let mut menu_source = self.source.clone();
+        if let ChangeSource::Comparison { from, .. } = &mut menu_source
+            && let Some(base) = &self.base
+        {
+            from.clone_from(base);
+        }
         let label = mark
             .as_ref()
             .and_then(|mark| Some((mark.label.clone()?, mark.color)));
@@ -516,14 +580,13 @@ impl FileListView {
                     cx.stop_propagation();
                     let _ = list.host.open_file_context_menu(
                         &list.repository,
-                        list.source.clone(),
+                        menu_source.clone(),
                         context_change.clone(),
                         event.position,
                         cx,
                     );
                 }),
             )
-            .gitcomet_tooltip(theme, tooltip)
             .into_any_element(),
         )
     }
@@ -688,43 +751,6 @@ fn chip_active(
     }
 }
 
-fn mode_for(layout: crate::view::FileListLayout) -> FileListMode {
-    match layout {
-        crate::view::FileListLayout::Flat => FileListMode::Flat,
-        crate::view::FileListLayout::Tree => FileListMode::Tree,
-        crate::view::FileListLayout::Groups => FileListMode::Grouped,
-    }
-}
-
-fn layout_for(mode: FileListMode) -> crate::view::FileListLayout {
-    match mode {
-        FileListMode::Flat => crate::view::FileListLayout::Flat,
-        FileListMode::Grouped => crate::view::FileListLayout::Groups,
-        _ => crate::view::FileListLayout::Tree,
-    }
-}
-
-/// A choice menu: a header, then one entry per option, the current checked.
-fn menu<const N: usize>(
-    header: &'static str,
-    options: [(&'static str, bool, impl Fn(&mut App) + 'static); N],
-) -> Vec<gitcomet_extension_api::HostedMenuItem> {
-    use gitcomet_extension_api::{HostedAction, HostedMenuItem};
-    let mut items = vec![
-        HostedMenuItem::Header(header.into()),
-        HostedMenuItem::Separator,
-    ];
-    for (label, current, run) in options {
-        let item = HostedMenuItem::action(HostedAction::new(label, run));
-        items.push(if current {
-            item.with_icon("icons/check.svg")
-        } else {
-            item
-        });
-    }
-    items
-}
-
 /// A worktree source's counts and edits, which its change list does not
 /// carry: they come from the lane its status rows read, with that lane's
 /// revision. `None` for the other sources, or while the lane is unloaded.
@@ -748,23 +774,6 @@ fn worktree_line_stats<'a>(
         }
         _ => None,
     }
-}
-
-/// `files` with the counts and edits `stats` has for them. A new vector, so
-/// every cache keyed on the files sees them change.
-fn with_line_stats(
-    files: &[CommitFileChange],
-    stats: &rustc_hash::FxHashMap<std::path::PathBuf, gitcomet_core::domain::LineStats>,
-) -> Arc<Vec<CommitFileChange>> {
-    Arc::new(
-        files
-            .iter()
-            .map(|file| match stats.get(&file.path) {
-                Some(stats) => file.clone().with_line_stats(*stats),
-                None => file.clone(),
-            })
-            .collect(),
-    )
 }
 
 /// Applies `chip`'s filter, or clears it.
@@ -831,7 +840,8 @@ impl Render for FileListView {
                     Rc::new(move |list: gpui::UniformList| list.with_decoration(sticky.clone()))
                         as _
                 }),
-            )
+            );
+            body.show_scrollbar("hosted_file_list_scrollbar", theme);
         });
         div()
             .id(("hosted_file_list", self.view_id.0))
@@ -1001,6 +1011,15 @@ impl FileListImpl for HostedFileList {
             }
         });
     }
+
+    fn filter_chip_active(&self, label: &str, cx: &App) -> bool {
+        let list = self.entity.read(cx);
+        let controller = list.controller.borrow();
+        list.chips
+            .iter()
+            .any(|chip| chip.label().as_ref() == label && chip_active(&controller, chip))
+    }
+
     fn set_filter_chips(
         &self,
         chips: Vec<gitcomet_extension_api::FileListFilterChip>,

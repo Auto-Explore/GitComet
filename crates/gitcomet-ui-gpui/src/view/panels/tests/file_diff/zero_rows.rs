@@ -42,9 +42,7 @@ fn collapsed_commit_file_diff<'a>(
     &'a mut gpui::VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let target = gitcomet_core::domain::DiffTarget::commit(
         gitcomet_core::domain::CommitId("deadbeef".into()),
         PathBuf::from("new_name.rs"),
@@ -262,9 +260,7 @@ fn collapsed_diff_of_a_file_without_lines_keeps_the_diff_title(cx: &mut gpui::Te
 #[gpui::test]
 fn a_comparison_without_changes_says_no_changes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(967);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_zero_rows_comparison_root",

@@ -8,8 +8,9 @@ use gitcomet_core::domain::{CommitId, Remote, RemoteBranch, Upstream};
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use gitcomet_core::remote_url::{RemoteUrlPolicy, validate_remote_url_with_policy};
 use gitcomet_core::services::{
-    CancellationToken, CommandOutput, MergeFastForward, RemoteUrlKind, Result,
+    CancellationToken, CommandOutput, MergeOptions, RemoteUrlKind, Result,
 };
+use gitcomet_core::tag_push::{PushDestinations, RemoteListing};
 use gitcomet_core::text_utils::redact_url_userinfo;
 use gix::bstr::ByteSlice as _;
 use rustc_hash::FxHashSet;
@@ -22,6 +23,7 @@ const PENDING_UPSTREAM_CONFIG_KEY: &str = "gitcometPendingUpstream";
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum UpstreamBranch {
     Published,
+    FirstPush,
     /// A later push creates it.
     Pending,
 }
@@ -43,6 +45,17 @@ pub(super) fn write_branch_upstream_config(
     let merge_ref = format!("refs/heads/{}", upstream.branch);
     let rebase = auto_setup_rebase(&repo.config_snapshot());
     edit_local_config_strict(repo, |config| {
+        if upstream_branch == UpstreamBranch::FirstPush
+            && ["remote", "merge"].iter().any(|key| {
+                config
+                    .raw_value_by("branch", Some(gix::bstr::BStr::new(branch)), key)
+                    .is_ok()
+            })
+        {
+            return Err(Error::new(ErrorKind::Backend(
+                "The upstream changed during the push.".into(),
+            )));
+        }
         if let Ok(mut merges) =
             config.raw_values_mut_by("branch", Some(gix::bstr::BStr::new(branch)), "merge")
         {
@@ -105,6 +118,14 @@ struct FetchRemotes {
     explicit: bool,
 }
 
+pub(super) fn push_destinations(remote: &gix::Remote<'_>) -> PushDestinations {
+    PushDestinations::from_urls(
+        remote
+            .urls(gix::remote::Direction::Push)
+            .map(|url| url.to_bstring()),
+    )
+}
+
 /// Display label for `git remote add`; the URL is masked because the label
 /// ends up in the command log and error toasts, unlike the argv.
 fn remote_add_label(name: &str, url: &str) -> String {
@@ -128,10 +149,11 @@ fn parse_refname_set(output: &str) -> FxHashSet<String> {
         .collect()
 }
 
+/// Merged branches whose upstream Git reports as gone. Each line of
+/// `branches_output` is a branch and its `%(upstream:track,nobracket)`.
 fn branches_to_prune(
     branches_output: &str,
     merged: &FxHashSet<String>,
-    existing_tracking_refs: &FxHashSet<String>,
     current_branch: Option<&str>,
 ) -> Vec<String> {
     let mut candidates = Vec::new();
@@ -141,19 +163,14 @@ fn branches_to_prune(
         .map(str::trim)
         .filter(|line| !line.is_empty())
     {
-        let (branch, upstream) = line.split_once('\t').unwrap_or((line, ""));
-        if branch.is_empty() || upstream.is_empty() {
+        let (branch, upstream_track) = line.split_once('\t').unwrap_or((line, ""));
+        if branch.is_empty() || upstream_track != "gone" {
             continue;
         }
         if current_branch == Some(branch) {
             continue;
         }
         if !merged.contains(branch) {
-            continue;
-        }
-
-        let tracking_ref = format!("refs/remotes/{upstream}");
-        if existing_tracking_refs.contains(&tracking_ref) {
             continue;
         }
         candidates.push(branch.to_string());
@@ -163,8 +180,9 @@ fn branches_to_prune(
 }
 
 /// The branch `refs/remotes/<remote>/HEAD` points at, as `git remote set-head`
-/// records it. An unreadable HEAD reads as none: only the Add-worktree dialog's
-/// preselection depends on it, never the remote itself.
+/// records it. An unreadable HEAD reads as none: only presentation depends on
+/// it (the Add-worktree dialog's preselection and the commit card's badge
+/// order), never the remote itself.
 fn remote_default_branch(refs: &crate::refs::RefsView<'_>, remote: &str) -> Option<String> {
     let head = refs
         .find(format!("refs/remotes/{remote}/HEAD"))
@@ -294,6 +312,39 @@ fn normalize_remote_url(url: &str) -> String {
     // gix serializes Windows drive-letter file remotes as `file://C:/...`.
     let normalized_path = path.replace('\\', "/");
     format!("file:///{normalized_path}")
+}
+
+/// What [`GixRepo::run_integrating_git`] runs.
+#[derive(Clone, Copy)]
+pub(super) enum Integration {
+    MergeOrRebase,
+    /// `merge --squash`, which leaves no operation in progress.
+    Squash,
+}
+
+/// What a conflict stopped.
+#[derive(Clone, Copy)]
+enum Stopped {
+    Merge,
+    Rebase,
+    Squash,
+}
+
+/// The index's unmerged paths, read fresh: the cached index may predate the
+/// merge on a filesystem whose timestamps are too coarse to show the rewrite.
+fn unmerged_paths(repo: &gix::Repository) -> Vec<Vec<u8>> {
+    repo.open_index()
+        .map(|index| {
+            let mut paths: Vec<Vec<u8>> = index
+                .entries()
+                .iter()
+                .filter(|entry| entry.stage_raw() != 0)
+                .map(|entry| entry.path(&index).to_vec())
+                .collect();
+            paths.dedup();
+            paths
+        })
+        .unwrap_or_default()
 }
 
 /// `Some(is_rebase)` while a merge or rebase is in progress. An unreadable ref
@@ -522,6 +573,14 @@ fn configured_remote_upstream_of(
     })
 }
 
+fn local_branch_name(head: String) -> Option<String> {
+    match head.trim() {
+        "" | "HEAD" => None,
+        name if name.len() == head.len() => Some(head),
+        name => Some(name.to_owned()),
+    }
+}
+
 impl GixRepo {
     /// One open for the whole batch: each open re-parses every config file.
     fn best_effort_delete_references<'a>(&self, ref_names: impl IntoIterator<Item = &'a str>) {
@@ -571,12 +630,7 @@ impl GixRepo {
     }
 
     pub(super) fn current_branch_name(&self) -> Result<Option<String>> {
-        let head = self.current_branch_impl()?;
-        let head = head.trim();
-        if head.is_empty() || head == "HEAD" {
-            return Ok(None);
-        }
-        Ok(Some(head.to_string()))
+        self.current_branch_impl().map(local_branch_name)
     }
 
     /// A remote's configured fetch refspecs, grouped by what `--prune` would be
@@ -937,6 +991,19 @@ impl GixRepo {
     }
 
     pub(super) fn list_remotes_impl(&self) -> Result<Vec<Remote>> {
+        self.remote_listing(None)
+    }
+
+    pub(super) fn remote_listing_with_push_destinations(&self) -> Result<RemoteListing> {
+        let mut listing = RemoteListing::default();
+        listing.remotes = self.remote_listing(Some(&mut listing.push_destinations))?;
+        Ok(listing)
+    }
+
+    fn remote_listing(
+        &self,
+        mut targets: Option<&mut std::collections::BTreeMap<String, PushDestinations>>,
+    ) -> Result<Vec<Remote>> {
         let repo = self.reopen_repo()?;
         let refs = crate::refs::view(&repo).ok();
         let mut remotes = Vec::new();
@@ -957,6 +1024,9 @@ impl GixRepo {
                 .filter(|url| !url.is_empty());
 
             let name = name.to_str_lossy().into_owned();
+            if let Some(targets) = &mut targets {
+                targets.insert(name.clone(), push_destinations(&remote));
+            }
             let default_branch = refs
                 .as_ref()
                 .and_then(|refs| remote_default_branch(refs, &name));
@@ -1006,14 +1076,9 @@ impl GixRepo {
         cancellation.check_cancelled()?;
         // Fetch runs through the Git CLI; reopen so packed-refs is read fresh.
         let repo = self.reopen_repo()?;
-        let refs = crate::refs::view(&repo).map_err(|e| {
-            Error::new(ErrorKind::Backend(format!("gix references: {e}"))).with_source(e)
-        })?;
+        let refs = crate::refs::view_cancellable(&repo, cancellation)?;
         let mut fingerprint = std::hash::DefaultHasher::new();
-        let references = refs.all().map_err(|e| {
-            Error::new(ErrorKind::Backend(format!("gix references: {e}"))).with_source(e)
-        })?;
-        for reference in references {
+        for reference in refs.all()? {
             cancellation.check_cancelled()?;
             let reference = reference.map_err(|e| {
                 Error::new(ErrorKind::Backend(format!("gix ref iter: {e}"))).with_source(e)
@@ -1079,12 +1144,8 @@ impl GixRepo {
         // the UI. The open object store looks again for new packs when a tip
         // is missing.
         let repo = self.reopen_repo()?;
-        let refs = crate::refs::view(&repo).map_err(|e| {
-            Error::new(ErrorKind::Backend(format!("gix references: {e}"))).with_source(e)
-        })?;
-        let iter = refs.remote_branches().map_err(|e| {
-            Error::new(ErrorKind::Backend(format!("gix remote_branches: {e}"))).with_source(e)
-        })?;
+        let refs = crate::refs::view_cancellable(&repo, cancellation)?;
+        let iter = refs.remote_branches()?;
 
         let mut tracking_refs = Vec::with_capacity(iter.size_hint().0);
         for reference in iter {
@@ -1398,70 +1459,85 @@ impl GixRepo {
     pub(super) fn merge_ref_with_output_impl(
         &self,
         reference: &str,
-        fast_forward: MergeFastForward,
+        options: &MergeOptions,
+        require_commit: bool,
     ) -> Result<CommandOutput> {
         validate_ref_like_arg(reference, "reference")?;
         let reference_arg = crate::refs::local_branch_rev_arg(&self.repo(), reference)?;
 
-        let ff_flag = fast_forward.git_flag();
-        let command_str = format!("git merge {ff_flag} --no-edit {reference}");
+        let ff_flag = options.fast_forward.git_flag();
+        let mut command_str = format!("git merge {ff_flag} --no-edit");
         let mut cmd = self.git_workdir_cmd();
         cmd.args(NO_COLOR_CONFIG)
             .arg("--no-pager")
             .arg("merge")
             .arg(ff_flag)
-            .arg("--no-edit")
-            .arg("--")
-            .arg(reference_arg);
-        self.run_integrating_git(cmd, &command_str)
+            .arg("--no-edit");
+        if require_commit {
+            cmd.args(["--no-squash", "--commit"]);
+            command_str.push_str(" --no-squash --commit");
+        }
+        if options.hooks.skipped() {
+            cmd.arg("--no-verify");
+            command_str.push_str(" --no-verify");
+        }
+        if let Some(message) = &options.message {
+            cmd.arg("-m").arg(message);
+            command_str.push_str(" -m <message>");
+        }
+        cmd.arg("--").arg(reference_arg);
+        command_str.push(' ');
+        command_str.push_str(reference);
+        self.run_integrating_git(cmd, &command_str, Integration::MergeOrRebase)
     }
 
-    /// Runs a pull or merge. A failure that leaves a new merge or rebase
-    /// stopped at conflicts says so, instead of echoing git's fetch output.
-    pub(super) fn run_integrating_git(&self, cmd: Command, label: &str) -> Result<CommandOutput> {
-        // A merge or rebase already in progress makes git refuse; that stays a failure.
-        let integrating_before = integration_in_progress(&self.repo()).is_some();
+    /// Runs a pull, merge or squash. A failure that leaves a new merge or
+    /// rebase, or a squash, stopped at conflicts says so, instead of echoing
+    /// git's fetch output.
+    pub(super) fn run_integrating_git(
+        &self,
+        cmd: Command,
+        label: &str,
+        integration: Integration,
+    ) -> Result<CommandOutput> {
+        // A merge or rebase already in progress makes git refuse, as do
+        // unmerged files; that stays a failure.
+        let repo = self.repo();
+        let integrating_before =
+            integration_in_progress(&repo).is_some() || !unmerged_paths(&repo).is_empty();
+        drop(repo);
         run_git_with_output(cmd, label).map_err(|error| {
             if integrating_before {
                 error
             } else {
-                self.stopped_at_conflicts_error(error)
+                self.stopped_at_conflicts_error(error, integration)
             }
         })
     }
 
-    fn stopped_at_conflicts_error(&self, error: Error) -> Error {
+    fn stopped_at_conflicts_error(&self, error: Error, integration: Integration) -> Error {
         let ErrorKind::Git(failure) = error.kind() else {
             return error;
         };
         let repo = self.repo();
-        let Some(rebase) = integration_in_progress(&repo) else {
-            return error;
+        let stopped = match integration {
+            Integration::MergeOrRebase => match integration_in_progress(&repo) {
+                Some(true) => Stopped::Rebase,
+                Some(false) => Stopped::Merge,
+                None => return error,
+            },
+            Integration::Squash => Stopped::Squash,
         };
         if failure.id() != GitFailureId::CommandFailed {
             return error;
         }
-        // Read fresh: the cached index may predate the merge on a filesystem
-        // whose timestamps are too coarse to show the rewrite.
-        let unmerged: Vec<Vec<u8>> = repo
-            .open_index()
-            .map(|index| {
-                let mut paths: Vec<Vec<u8>> = index
-                    .entries()
-                    .iter()
-                    .filter(|entry| entry.stage_raw() != 0)
-                    .map(|entry| entry.path(&index).to_vec())
-                    .collect();
-                paths.dedup();
-                paths
-            })
-            .unwrap_or_default();
+        let unmerged = unmerged_paths(&repo);
         // rerere with autoUpdate stages the recorded resolutions, leaving no
         // unmerged entries, only MERGE_MSG's conflict list.
-        let (paths, rerere) = if unmerged.is_empty() {
-            (merge_msg_conflict_paths(repo.path()), true)
-        } else {
-            (unmerged, false)
+        let (paths, rerere) = match (unmerged.is_empty(), stopped) {
+            (false, _) => (unmerged, false),
+            (true, Stopped::Squash) => return error,
+            (true, _) => (merge_msg_conflict_paths(repo.path()), true),
         };
         if paths.is_empty() {
             return error;
@@ -1473,19 +1549,22 @@ impl GixRepo {
         } else {
             ("them", "conflicts")
         };
-        let lead = match (rebase, rerere) {
-            (false, false) => format!(
-                "Merge {} in {files}. Resolve {them}, then commit, or abort the merge.",
-                if one { "conflict" } else { "conflicts" }
+        let conflicts = if one { "conflict" } else { "conflicts" };
+        let lead = match (stopped, rerere) {
+            (Stopped::Merge, false) => format!(
+                "Merge {conflicts} in {files}. Resolve {them}, then commit, or abort the merge."
             ),
-            (false, true) => format!(
+            (Stopped::Merge, true) => format!(
                 "Merge conflicts in {files} were resolved from recorded resolutions. Review them, then commit, or abort the merge."
             ),
-            (true, false) => format!(
+            (Stopped::Rebase, false) => format!(
                 "Rebase stopped at {it_conflicts} in {files}. Resolve {them} and continue the rebase, or abort it."
             ),
-            (true, true) => format!(
+            (Stopped::Rebase, true) => format!(
                 "Rebase stopped at conflicts in {files}, resolved from recorded resolutions. Review them and continue the rebase, or abort it."
+            ),
+            (Stopped::Squash, _) => format!(
+                "Squash {conflicts} in {files}. Resolve {them}, then commit, or reset the changes."
             ),
         };
         let output = [failure.stdout(), failure.stderr()]
@@ -1526,7 +1605,13 @@ impl GixRepo {
             .arg("--no-commit")
             .arg("--")
             .arg(reference_arg);
-        run_git_with_output(cmd, &command_str)
+        self.run_integrating_git(cmd, &command_str, Integration::Squash)
+    }
+
+    pub(super) fn prepared_squash_message_impl(&self) -> Result<String> {
+        let path = self.repo().path().join("SQUASH_MSG");
+        std::fs::read_to_string(&path)
+            .map_err(|error| Error::from(error).with_context("read squash message", Some(&path)))
     }
 
     pub(super) fn add_remote_with_output_impl(
@@ -1685,17 +1770,26 @@ impl GixRepo {
             .arg(remote)
             .arg(format!("refs/heads/{branch}"));
         let output = run_git_with_output(cmd, &label)?;
+        Ok(self.forget_pushed_deletes(remote, &[branch.to_string()], output))
+    }
 
-        let deleted = [branch.to_string()];
+    /// After a push deleted `branches` on `remote`, removes their tracking
+    /// refs and unlinks the local branches that tracked them, noting both in
+    /// the push's output.
+    pub(super) fn forget_pushed_deletes(
+        &self,
+        remote: &str,
+        branches: &[String],
+        output: CommandOutput,
+    ) -> CommandOutput {
         let deleted_from_fetch =
-            self.prune_tracking_refs_after_successful_push_delete(remote, &deleted);
+            self.prune_tracking_refs_after_successful_push_delete(remote, branches);
         let unlinked =
             self.unlink_configured_remote_upstreams(UpstreamCleanupScope::RemoteBranches {
                 remote,
                 branches: &deleted_from_fetch,
             });
-
-        Ok(append_unlinked_upstreams(output, &unlinked))
+        append_unlinked_upstreams(output, &unlinked)
     }
 
     /// Delete several branches on `remote` with one `git push --delete`.
@@ -1724,16 +1818,7 @@ impl GixRepo {
         }
 
         match run_git_with_output(cmd, &label) {
-            Ok(output) => {
-                let deleted_from_fetch =
-                    self.prune_tracking_refs_after_successful_push_delete(remote, branches);
-                let unlinked =
-                    self.unlink_configured_remote_upstreams(UpstreamCleanupScope::RemoteBranches {
-                        remote,
-                        branches: &deleted_from_fetch,
-                    });
-                Ok(append_unlinked_upstreams(output, &unlinked))
-            }
+            Ok(output) => Ok(self.forget_pushed_deletes(remote, branches, output)),
             // How much a failed batch deleted depends on why it failed: a
             // refspec naming a ref the remote does not have is rejected before
             // anything is pushed, while a per-ref hook rejection lets the other
@@ -1825,33 +1910,20 @@ impl GixRepo {
         let merged = parse_refname_set(&merged_output);
 
         let mut branches_cmd = self.git_workdir_cmd();
+        // `%(upstream:track)` spells "gone" in the user's Git locale.
+        branches_cmd.env("LC_ALL", "C");
         branches_cmd
             .arg("for-each-ref")
-            .arg("--format=%(refname:lstrip=2)\t%(upstream:lstrip=2)")
+            .arg("--format=%(refname:lstrip=2)\t%(upstream:track,nobracket)")
             .arg("refs/heads");
         let branches_output = run_git_capture(
             branches_cmd,
-            "git for-each-ref --format=%(refname:lstrip=2)\\t%(upstream:lstrip=2) refs/heads",
+            "git for-each-ref --format=%(refname:lstrip=2)\\t%(upstream:track,nobracket) refs/heads",
         )?;
-
-        let mut refs_cmd = self.git_workdir_cmd();
-        refs_cmd
-            .arg("for-each-ref")
-            .arg("--format=%(refname)")
-            .arg("refs/remotes");
-        let tracking_refs_output = run_git_capture(
-            refs_cmd,
-            "git for-each-ref --format=%(refname) refs/remotes",
-        )?;
-        let existing_tracking_refs = parse_refname_set(&tracking_refs_output);
 
         let current_branch = self.current_branch_name()?;
-        let prune_candidates = branches_to_prune(
-            &branches_output,
-            &merged,
-            &existing_tracking_refs,
-            current_branch.as_deref(),
-        );
+        let prune_candidates =
+            branches_to_prune(&branches_output, &merged, current_branch.as_deref());
         let mut deleted: Vec<String> = Vec::new();
         let mut deleted_outputs: Vec<CommandOutput> = Vec::new();
 
@@ -1974,9 +2046,7 @@ fn remote_tracking_ref_names(
     refs: &crate::refs::RefsView<'_>,
     cancellation: &CancellationToken,
 ) -> Result<Vec<(gix::refs::FullName, gix::ObjectId)>> {
-    let iter = refs.remote_branches().map_err(|e| {
-        Error::new(ErrorKind::Backend(format!("gix remote_branches: {e}"))).with_source(e)
-    })?;
+    let iter = refs.remote_branches()?;
     let mut tracking_refs = Vec::new();
     for reference in iter {
         cancellation.check_cancelled()?;
@@ -2049,6 +2119,53 @@ mod tests {
     use rustc_hash::FxHashSet;
 
     #[test]
+    fn local_branch_name_keeps_the_allocation_when_already_trimmed() {
+        use super::local_branch_name;
+        for head in ["", "  ", "HEAD", " HEAD\n"] {
+            assert_eq!(local_branch_name(head.into()), None);
+        }
+        assert_eq!(
+            local_branch_name("  first\n".into()).as_deref(),
+            Some("first")
+        );
+        let name = String::from("feature/changes");
+        let buffer = name.as_ptr();
+        let normalized = local_branch_name(name).unwrap();
+        assert_eq!(normalized.as_ptr(), buffer);
+    }
+
+    #[test]
+    fn commit_outcomes_resolve_each_checkout_including_detached_head_and_errors() {
+        use crate::test_support::{git_success, init_test_repo, open_repo};
+        use gitcomet_core::services::GitHooks;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init_test_repo(root);
+        git_success(root, &["symbolic-ref", "HEAD", "refs/heads/first"]);
+        std::fs::write(root.join("file"), b"one").unwrap();
+        git_success(root, &["add", "file"]);
+        let repo = open_repo(root);
+        let first = repo.commit_with_outcome_impl("initial").unwrap();
+        assert_eq!(first.local_branch.as_deref(), Some("first"));
+        assert!(first.pre_head.is_none());
+
+        git_success(root, &["checkout", "--detach", "HEAD"]);
+        let detached = repo.commit_amend_with_outcome_impl("detached").unwrap();
+        assert_eq!(detached.local_branch, None);
+        assert_eq!(detached.pre_head, first.post_head);
+        git_success(root, &["checkout", "-b", "next"]);
+        let next = repo
+            .commit_with_identity_impl("attached", None, true, GitHooks::Run)
+            .unwrap();
+        assert_eq!(next.local_branch.as_deref(), Some("next"));
+        assert_eq!(next.pre_head, detached.post_head);
+
+        std::fs::write(root.join(".git/HEAD"), b"invalid head\n").unwrap();
+        assert!(repo.current_branch_name().is_err());
+        assert!(repo.commit_amend_with_outcome_impl("invalid").is_err());
+    }
+
+    #[test]
     fn parse_refname_set_trims_and_deduplicates_lines() {
         let output =
             "refs/remotes/origin/main\n\n refs/remotes/origin/main \nrefs/remotes/upstream/dev\n";
@@ -2061,25 +2178,24 @@ mod tests {
     #[test]
     fn branches_to_prune_filters_by_merge_state_tracking_and_current_branch() {
         let branches_output = "\
-feature/stale\torigin/feature/stale\n\
-feature/tracked\torigin/feature/tracked\n\
-feature/unmerged\torigin/feature/unmerged\n\
-feature/current\torigin/feature/current\n\
+feature/stale\tgone\n\
+feature/tracked\tahead 1\n\
+feature/in-sync\t\n\
+feature/unmerged\tgone\n\
+feature/current\tgone\n\
 feature/no-upstream\t\n";
-        let merged: FxHashSet<String> = ["feature/stale", "feature/tracked", "feature/current"]
-            .into_iter()
-            .map(ToOwned::to_owned)
-            .collect();
-        let tracking_refs: FxHashSet<String> = ["refs/remotes/origin/feature/tracked".to_string()]
-            .into_iter()
-            .collect();
+        let merged: FxHashSet<String> = [
+            "feature/stale",
+            "feature/tracked",
+            "feature/in-sync",
+            "feature/current",
+            "feature/no-upstream",
+        ]
+        .into_iter()
+        .map(ToOwned::to_owned)
+        .collect();
 
-        let prune = branches_to_prune(
-            branches_output,
-            &merged,
-            &tracking_refs,
-            Some("feature/current"),
-        );
+        let prune = branches_to_prune(branches_output, &merged, Some("feature/current"));
         assert_eq!(prune, vec!["feature/stale".to_string()]);
     }
 

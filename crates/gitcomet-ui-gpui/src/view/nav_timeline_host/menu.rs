@@ -121,7 +121,7 @@ impl GitCometView {
             .repos
             .iter()
             .find(|repo| repo_key(repo) == entry.repo)?;
-        let repo_name = repo_path_name(&repo.spec.workdir);
+        let repo_name = crate::view::repository_names::display_name(repo);
         let (label, view): (_, Option<SharedString>) = match (opens, &entry.destination) {
             (Opens::History { entry, .. }, _) => {
                 let root = if repo.is_bare() {

@@ -1,13 +1,17 @@
 use super::*;
+use crate::view::panels::layout::CommitAuthorSlot;
 
 pub(super) fn panel(
     this: &mut PopoverHost,
-    _repo_id: RepoId,
+    repo_id: RepoId,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
-    let can_commit = this.can_submit_commit_prompt(cx);
+    let disabled_reason = this.commit_prompt_disabled_reason(cx);
     let scaled_px = super::popover_scaled_px_fn(cx);
+    let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
+    let author = CommitAuthorSlot::for_commit(&this.state, repo, false)
+        .map(|slot| slot.render("commit_prompt_author_line", theme, cx).px_2());
 
     div()
         .flex()
@@ -17,12 +21,16 @@ pub(super) fn panel(
         .child(super::popover_rule(theme).debug_selector(|| "commit_prompt_rule".to_owned()))
         .child(
             div()
+                .flex()
+                .flex_col()
+                .gap_1()
                 .px_2()
                 .pt_2()
                 .pb_1()
                 .w_full()
                 .min_w(px(0.0))
-                .child(this.commit_prompt_message_input.clone()),
+                .child(this.commit_prompt_message_input.clone())
+                .children(author),
         )
         .child(
             super::prompt_footer_row()
@@ -42,7 +50,7 @@ pub(super) fn panel(
                             crate::kit::components::secondary_shortcut("Enter"),
                         ))
                         .style(components::ButtonStyle::Filled)
-                        .disabled(!can_commit)
+                        .disabled_reason(disabled_reason)
                         .on_click(theme, cx, move |this, _e, window, cx| {
                             this.submit_commit_prompt(window, cx);
                         }),

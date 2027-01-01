@@ -58,7 +58,7 @@ impl Default for Originals {
 
 #[derive(Default)]
 pub(super) struct SharedOriginals(pub Arc<Originals>);
-impl gpui::Global for SharedOriginals {}
+gitcomet_ui_kit::global_state!(SharedOriginals);
 
 impl Originals {
     fn get(&self, key: &OriginalKey) -> Option<Arc<source::Decoded>> {
@@ -139,6 +139,13 @@ impl Cache {
 
     pub fn peek(&self, key: &TileKey) -> Option<Arc<gpui::RenderImage>> {
         self.inner.lock().unwrap().tiles.get(key).cloned()
+    }
+
+    pub fn lookup(&self, keys: &[TileKey]) -> Vec<Option<Arc<gpui::RenderImage>>> {
+        let mut inner = self.inner.lock().unwrap();
+        keys.iter()
+            .map(|key| inner.tiles.get(key).cloned())
+            .collect()
     }
 
     /// Count the sources viewport sides show; release the pixels of the rest.

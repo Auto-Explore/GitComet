@@ -8,7 +8,7 @@ use gitcomet_core::domain::{
 };
 use rustc_hash::FxHasher;
 use smallvec::SmallVec;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -35,37 +35,65 @@ pub(super) struct HistoryBaseCache {
     /// called during layout, where a scan of a 50k-commit page is a scan too many.
     pub(super) visible_ix_by_commit: Arc<FxHashMap<CommitId, usize>>,
     pub(super) graph_rows: Arc<[history_graph::GraphRow]>,
+    pub(super) commit_lanes: Arc<lane_colors::CommitLanes>,
+    pub(super) graph_routes: Arc<history_graph::MergeRoutes>,
     pub(super) row_vms: Vec<HistoryBaseRowVm>,
 }
 
 #[derive(Clone, Debug)]
 pub(super) struct HistoryDecorationCache {
     pub(super) request: HistoryDecorationCacheRequest,
+    /// The displayed owner of the run above HEAD, even mid-checkout.
+    pub(super) reserved_head: Option<String>,
     pub(super) row_vms: Arc<[HistoryDecorationRowVm]>,
     /// Branch names referenced by [`HistoryDecorationRowVm::lane_branch`].
     pub(super) branch_names: Arc<[SharedString]>,
 }
 
-#[derive(Default)]
-pub(in crate::view) struct HistoryRemoteRefs {
-    pub(in crate::view) tips: Arc<FxHashSet<CommitId>>,
+#[derive(Debug, Default, Eq, PartialEq)]
+pub(in crate::view) struct HistoryGraphStyle {
+    pub(in crate::view) remote_tips: FxHashSet<CommitId>,
+    pub(in crate::view) tip_colors: lane_colors::TipColors,
 }
 
-impl HistoryRemoteRefs {
-    /// Only remote branches put a commit on a remote: a local branch's tip,
-    /// tracked or not, may hold commits it has not pushed.
-    pub(in crate::view) fn new(remotes: &[RemoteBranch]) -> Self {
+impl HistoryGraphStyle {
+    pub(in crate::view) fn for_repo(
+        repo: &RepoState,
+        colors: &lane_colors::BranchLaneColors,
+    ) -> Self {
+        let branches = repo
+            .branches
+            .ready()
+            .map_or(&[][..], |branches| branches.as_slice());
+        let remotes = repo
+            .remote_branches
+            .ready()
+            .map_or(&[][..], |remotes| remotes.as_slice());
+        let mut tips = colors.tip_colors(branches, repo.history_remote_branches_iter());
+        tips.worktree = colors.current_worktree(repo);
+        Self::new(remotes, tips)
+    }
+
+    #[cfg(any(test, feature = "benchmarks"))]
+    pub(in crate::view) fn for_branches(branches: &[Branch], remotes: &[RemoteBranch]) -> Self {
+        let colors = lane_colors::BranchLaneColors::new(branches, remotes);
+        Self::new(remotes, colors.tip_colors(branches, remotes))
+    }
+
+    fn new(remotes: &[RemoteBranch], tip_colors: lane_colors::TipColors) -> Self {
+        // Hidden remotes still tell us which commits are published.
         Self {
-            tips: Arc::new(remotes.iter().map(|remote| remote.target.clone()).collect()),
+            remote_tips: remotes.iter().map(|remote| remote.target.clone()).collect(),
+            tip_colors,
         }
     }
 
     pub(in crate::view) fn dotted_page(
-        tips: &FxHashSet<CommitId>,
+        &self,
         commits: &[Commit],
         visible_indices: &HistoryVisibleIndices,
     ) -> Vec<bool> {
-        if tips.is_empty() {
+        if self.remote_tips.is_empty() {
             return vec![true; visible_indices.len()];
         }
         let rows: FxHashMap<_, _> = commits
@@ -74,7 +102,7 @@ impl HistoryRemoteRefs {
             .map(|(row, commit)| (commit.id.as_ref(), row))
             .collect();
         let mut dotted = vec![true; commits.len()];
-        let mut pending: Vec<_> = tips.iter().map(AsRef::as_ref).collect();
+        let mut pending: Vec<_> = self.remote_tips.iter().map(AsRef::as_ref).collect();
         while let Some(id) = pending.pop() {
             if let Some(&row) = rows.get(id)
                 && std::mem::replace(&mut dotted[row], false)
@@ -99,7 +127,7 @@ pub(super) struct HistoryBaseCacheRequest {
     pub(super) branches_rev: u64,
     pub(super) remote_branches: HistoryRemoteBranchesKey,
     pub(super) stashes_rev: u64,
-    pub(super) line_tips: Arc<FxHashSet<CommitId>>,
+    pub(super) graph_style: Arc<HistoryGraphStyle>,
 }
 
 /// The remote branches the graph shows: the loaded list's revision and the
@@ -121,6 +149,7 @@ impl HistoryRemoteBranchesKey {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct HistoryDecorationCacheRequest {
+    pub(super) branch_colors: Arc<lane_colors::BranchLaneColors>,
     pub(super) base_request: HistoryBaseCacheRequest,
     pub(super) head_branch_rev: u64,
     pub(super) detached_head_commit: Option<CommitId>,
@@ -224,13 +253,6 @@ impl HistoryVisibleIndices {
         }
     }
 
-    pub(in crate::view) fn first(&self) -> Option<usize> {
-        match self {
-            Self::All { len } => (*len > 0).then_some(0),
-            Self::Filtered(indices) => indices.first().copied(),
-        }
-    }
-
     pub(in crate::view) fn get(&self, visible_ix: usize) -> Option<usize> {
         match self {
             Self::All { len } => (visible_ix < *len).then_some(visible_ix),
@@ -307,6 +329,26 @@ impl HistoryListPlan {
         self.show_working_tree_summary_row
     }
 
+    pub(in crate::view) fn commit_row_from(
+        &self,
+        list_ix: usize,
+        direction: i8,
+        len: usize,
+    ) -> Option<usize> {
+        let mut ix = list_ix;
+        while ix < len {
+            if matches!(self.row_at(ix), Some(HistoryListRow::Commit { .. })) {
+                return Some(ix);
+            }
+            ix = if direction.is_negative() {
+                ix.checked_sub(1)?
+            } else {
+                ix + 1
+            };
+        }
+        None
+    }
+
     /// Identity of the interleaving, for caches that store a `list_ix`.
     /// Two plans that place the same rows at the same indices hash equal.
     pub(in crate::view) fn fingerprint(&self) -> u64 {
@@ -328,6 +370,12 @@ impl HistoryListPlan {
 
     fn base_offset(&self) -> usize {
         usize::from(self.show_working_tree_summary_row)
+    }
+
+    /// The row a key enters the list at when the selection has no row: the
+    /// first one below "Uncommitted changes".
+    pub(in crate::view) fn entry_row(&self) -> usize {
+        self.base_offset()
     }
 
     /// Total rows for `visible_len` commits.
@@ -582,7 +630,7 @@ pub(in crate::view) const HISTORY_AUTHOR_RUN_MAX_LINK_ROWS: usize =
 
 pub(in crate::view) struct HistoryAuthorRunRow<'a> {
     pub(in crate::view) commit: &'a Commit,
-    pub(in crate::view) graph: &'a history_graph::GraphRow,
+    pub(in crate::view) lane: Option<history_graph::AuthorLane>,
     pub(in crate::view) is_stash: bool,
 }
 
@@ -592,16 +640,14 @@ pub(in crate::view) fn history_author_run_interiors(
     rows: &[HistoryAuthorRunRow<'_>],
     row_of: impl Fn(&CommitId) -> Option<usize>,
 ) -> Vec<bool> {
-    let ordinary = |row: &HistoryAuthorRunRow<'_>| {
-        !row.is_stash
-            && !row.graph.is_merge
-            && row.graph.joins_in.is_empty()
-            && row.graph.edges_out.is_empty()
-    };
     let mut neighbours = vec![0u8; rows.len()];
     for (ix, row) in rows.iter().enumerate() {
         let commit = row.commit;
-        if !ordinary(row) || commit.author.trim().is_empty() || commit.parent_ids.len() != 1 {
+        if row.is_stash
+            || row.lane.is_none()
+            || commit.author.trim().is_empty()
+            || commit.parent_ids.len() != 1
+        {
             continue;
         }
         let Some(parent_ix) = row_of(&commit.parent_ids[0]) else {
@@ -611,11 +657,7 @@ pub(in crate::view) fn history_author_run_interiors(
             continue;
         }
         let parent = &rows[parent_ix];
-        if ordinary(parent)
-            && row.graph.node_col == parent.graph.node_col
-            && row.graph.node_color_ix == parent.graph.node_color_ix
-            && commit.author == parent.commit.author
-        {
+        if !parent.is_stash && row.lane == parent.lane && commit.author == parent.commit.author {
             neighbours[ix] |= 1;
             neighbours[parent_ix] |= 2;
         }
@@ -631,7 +673,7 @@ pub(in crate::view) fn mark_history_author_runs(base: &mut HistoryBaseCache, pag
         .enumerate()
         .map(|(ix, commit_ix)| HistoryAuthorRunRow {
             commit: &page.commits[commit_ix],
-            graph: &base.graph_rows[ix],
+            lane: base.graph_rows[ix].author_lane(),
             is_stash: base.row_vms[ix].is_stash,
         })
         .collect::<Vec<_>>();
@@ -707,7 +749,7 @@ impl HistoryBranchSync {
         }
         match branch.publication {
             BranchPublication::Unpushed { commits } if commits > 0 => Self::Unpushed { commits },
-            BranchPublication::UpstreamGone => Self::UpstreamGone,
+            BranchPublication::UpstreamGone(_) => Self::UpstreamGone,
             BranchPublication::Unpushed { .. } | BranchPublication::NotMeasured => Self::Settled,
         }
     }
@@ -851,8 +893,8 @@ pub(in crate::view) fn next_history_stash_tip_for_commit_ix<'a>(
     Some(stash_tip)
 }
 
-type HistoryBranchNameBucket<'a> = SmallVec<[HistoryBranchNameRef<'a>; 2]>;
-type HistoryTagNameBucket<'a> = SmallVec<[&'a str; 1]>;
+type HistoryBranchNameBucket<'a> = SmallVec<HistoryBranchNameRef<'a>, 2>;
+type HistoryTagNameBucket<'a> = SmallVec<&'a str, 1>;
 
 #[derive(Clone, Copy, Debug)]
 enum HistoryBranchNameRef<'a> {
@@ -1175,7 +1217,7 @@ pub(in crate::view) fn build_history_branch_text_by_target<'a>(
 struct HistoryBranchChipGroup {
     has_local: bool,
     local_sync: HistoryBranchSync,
-    remote_targets: SmallVec<[BranchMenuTarget; 2]>,
+    remote_targets: SmallVec<BranchMenuTarget, 2>,
 }
 
 type HistoryBranchChipGroups = FxHashMap<String, HistoryBranchChipGroup>;
@@ -1749,13 +1791,44 @@ pub(super) struct HistoryListPlanCache {
     pub(super) plan: HistoryListPlan,
 }
 
-#[derive(Clone, Debug)]
-pub(super) struct HistoryWorktreeSummaryCache {
-    pub(super) repo_id: RepoId,
-    pub(super) worktree_status_rev: u64,
-    pub(super) staged_status_rev: u64,
-    pub(super) show_row: bool,
-    pub(super) counts: (usize, usize, usize),
+#[derive(Clone, Copy, Debug)]
+struct WorktreeSummary {
+    repo_id: RepoId,
+    status_rev: u64,
+    counts: (usize, usize, usize),
+}
+
+#[derive(Default)]
+pub(super) struct WorktreeSummaryCache(Cell<Option<WorktreeSummary>>);
+
+impl WorktreeSummaryCache {
+    pub(super) fn counts(&self, repo: &RepoState) -> Option<(usize, usize, usize)> {
+        let worktree = repo.worktree_status_entries();
+        let staged = repo.staged_status_entries();
+        if worktree.is_none() && staged.is_none() {
+            self.0.set(None);
+            return None;
+        }
+
+        let status_rev = repo.status_cache_rev();
+        if let Some(summary) = self.0.get()
+            && summary.repo_id == repo.id
+            && summary.status_rev == status_rev
+        {
+            return Some(summary.counts);
+        }
+
+        let count = gitcomet_core::domain::count_file_statuses;
+        let (added, modified, deleted) = worktree.map_or((0, 0, 0), count);
+        let (a, m, d) = staged.map_or((0, 0, 0), count);
+        let counts = (added + a, modified + m, deleted + d);
+        self.0.set(Some(WorktreeSummary {
+            repo_id: repo.id,
+            status_rev,
+            counts,
+        }));
+        Some(counts)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1773,8 +1846,22 @@ pub(in crate::view) struct HistoryWorktreeChip {
     pub(in crate::view) label: SharedString,
 }
 
+impl HistoryWorktreeChip {
+    pub(in crate::view) fn new(
+        path: &std::path::Path,
+        branch: Option<&str>,
+        detached: bool,
+    ) -> Self {
+        Self {
+            path: path.to_owned(),
+            branch: branch.map(str::to_owned),
+            label: super::rows::sidebar::worktree_origin_label(branch, detached, path),
+        }
+    }
+}
+
 pub(in crate::view) type HistoryWorktreeChipsByHead =
-    FxHashMap<CommitId, SmallVec<[HistoryWorktreeChip; 1]>>;
+    FxHashMap<CommitId, SmallVec<HistoryWorktreeChip, 1>>;
 
 /// Every other worktree with a HEAD, grouped by that commit in list order.
 pub(in crate::view) fn history_worktree_chips_by_head(
@@ -1792,15 +1879,11 @@ pub(in crate::view) fn history_worktree_chips_by_head(
         chips
             .entry(head.clone())
             .or_default()
-            .push(HistoryWorktreeChip {
-                path: worktree.path.clone(),
-                branch: worktree.branch.clone(),
-                label: super::rows::sidebar::worktree_origin_label(
-                    worktree.branch.as_deref(),
-                    worktree.detached,
-                    &worktree.path,
-                ),
-            });
+            .push(HistoryWorktreeChip::new(
+                &worktree.path,
+                worktree.branch.as_deref(),
+                worktree.detached,
+            ));
     }
     chips
 }
@@ -1811,7 +1894,7 @@ pub(in crate::view) fn history_commit_worktree_chips(
     chips: &HistoryWorktreeChipsByHead,
     commit_id: &CommitId,
     dirty: &[gitcomet_core::domain::WorktreeDirtySummary],
-) -> SmallVec<[HistoryWorktreeChip; 1]> {
+) -> SmallVec<HistoryWorktreeChip, 1> {
     chips
         .get(commit_id)
         .into_iter()
@@ -1835,7 +1918,7 @@ impl std::fmt::Display for HistoryNodeWorktree {
 }
 
 pub(in crate::view) type HistoryNodeWorktreesByHead =
-    FxHashMap<CommitId, SmallVec<[HistoryNodeWorktree; 1]>>;
+    FxHashMap<CommitId, SmallVec<HistoryNodeWorktree, 1>>;
 
 pub(super) fn history_node_worktrees_by_head(
     worktrees: &[gitcomet_core::domain::Worktree],

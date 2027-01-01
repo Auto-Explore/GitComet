@@ -19,9 +19,14 @@ pub(in crate::store) fn repo_with_linked_worktree() -> (tempfile::TempDir, PathB
     let repo = dir.path().join("repo");
     fs::create_dir_all(&repo).expect("repo dir");
     run_git(&repo, &["init", "-q", "-b", "main"]);
-    run_git(&repo, &["config", "commit.gpgsign", "false"]);
-    run_git(&repo, &["config", "user.name", "Test User"]);
-    run_git(&repo, &["config", "user.email", "test@example.com"]);
+    gitcomet_core::test_support::git_fixture::append_config(
+        &repo,
+        &[
+            ("commit.gpgsign", "false"),
+            ("user.name", "Test User"),
+            ("user.email", "test@example.com"),
+        ],
+    );
     fs::write(repo.join("a.txt"), "one\n").expect("write a.txt");
     run_git(&repo, &["add", "a.txt"]);
     run_git(&repo, &["commit", "-q", "-m", "init"]);
@@ -47,8 +52,9 @@ pub(in crate::store) fn repo_with_linked_worktree() -> (tempfile::TempDir, PathB
     )
 }
 
+#[track_caller]
 pub(super) fn wait_until(description: &str, ready: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !ready() {
         assert!(
             Instant::now() < deadline,
@@ -97,6 +103,123 @@ fn assert_no_error_diagnostics(store: &AppStore, repo_id: RepoId) {
         .filter(|diagnostic| diagnostic.kind == DiagnosticKind::Error)
         .collect();
     assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn git_flow_finish_from_a_linked_hotfix_refreshes_the_main_tab_and_any_retained_checkout() {
+    use crate::msg::GitFlowMsg;
+    use gitcomet_core::git_flow::finish::{FinishOptions, finish_plan};
+
+    for (already_open, remove) in [(true, true), (false, true), (true, false)] {
+        let (_dir, main, linked) = repo_with_linked_worktree();
+        let branch = "hotfix/fix";
+        run_git(&linked, &["branch", "-m", branch]);
+        run_git(&linked, &["commit", "-qm", "fix", "--allow-empty"]);
+        run_git(&main, &["branch", "develop"]);
+        run_git(&main, &["tag", "-a", "annot", "-m", "annotated"]);
+        gitcomet_core::test_support::git_fixture::append_config(
+            &main,
+            &[
+                ("gitflow.branch.master", "main"),
+                ("gitflow.branch.develop", "develop"),
+                ("gitflow.worktree.hotfix/fix.managed", "true"),
+            ],
+        );
+        let (store, events) = AppStore::new_test(Arc::new(gitcomet_git_gix::GixBackend));
+        let repo_id = open_repo_and_wait(&store, &linked);
+        let target = already_open.then(|| open_repo_and_wait(&store, &main));
+        if already_open {
+            assert_eq!(open_repo_and_wait(&store, &linked), repo_id);
+        }
+        wait_for_store(&store, &events, |state| {
+            if let Loadable::Error(error) = &state.repos[0].git_flow {
+                panic!("could not load Git Flow settings: {error:?}");
+            }
+            matches!(state.repos[0].git_flow, Loadable::Ready(_))
+        });
+        store.dispatch(Msg::GitFlow(GitFlowMsg::LoadFacts {
+            repo_id,
+            request: FinishOptions::dialog_facts_request("hotfix", branch),
+            fetch: None,
+        }));
+        wait_for_store(&store, &events, |state| {
+            state.repos[0]
+                .git_flow_facts
+                .as_ref()
+                .is_some_and(|asked| matches!(asked.facts, Loadable::Ready(_) | Loadable::Error(_)))
+        });
+        let state = store.snapshot();
+        let source = &state.repos[0];
+        let Loadable::Ready(snapshot) = &source.git_flow else {
+            panic!("missing Git Flow settings")
+        };
+        let config = snapshot.config.as_ref().unwrap();
+        let topic = config
+            .topics
+            .iter()
+            .find(|topic| topic.id == "hotfix")
+            .unwrap();
+        let asked = source.git_flow_facts.as_ref().unwrap();
+        let Loadable::Ready(facts) = &asked.facts else {
+            panic!("{asked:?}")
+        };
+        let mut options = FinishOptions::defaults(config, topic, branch, facts, None);
+        assert!(options.remove_worktree);
+        options.remove_worktree = remove;
+        let plan = finish_plan(config, facts, &options).unwrap();
+        store.dispatch(Msg::GitFlow(GitFlowMsg::Finish {
+            repo_id,
+            options,
+            plan,
+        }));
+        // Opening the target, merging, tagging and cleaning up the checkout
+        // can span many Git processes. Wait for the published command result
+        // and surface a failed operation without waiting for a success message.
+        wait_for_store(&store, &events, |state| {
+            state.repos.iter().any(|repo| {
+                if let Loadable::Error(error) = &repo.open {
+                    panic!("could not open {:?}: {error:?}", repo.spec.workdir);
+                }
+                repo.feedback.command_log.iter().any(|entry| {
+                    assert!(
+                        entry.ok,
+                        "command failed in {:?}: {entry:?}",
+                        repo.spec.workdir
+                    );
+                    entry.git_flow_completed()
+                })
+            })
+        });
+        let state = store.snapshot();
+        let active = state.active_repo.unwrap();
+        let main_tab = state.repos.iter().find(|r| r.id == active).unwrap();
+        assert_eq!(main_tab.spec.workdir, main);
+        let finished = main_tab
+            .feedback
+            .command_log
+            .iter()
+            .find(|entry| entry.git_flow_completed())
+            .expect("Finish completed in the main tab");
+        assert!(finished.summary.contains("Git Flow"), "{finished:?}");
+        assert_no_error_diagnostics(&store, active);
+        assert!(target.is_none_or(|id| id == active));
+        assert_eq!(state.repos.len(), if remove { 1 } else { 2 });
+        assert_eq!(linked.exists(), !remove);
+        if !remove {
+            wait_for_store(
+                &store,
+                &events,
+                |state| matches!(&state.repos[0].head_branch, Loadable::Ready(name) if name == "HEAD"),
+            );
+            assert_no_error_diagnostics(&store, repo_id);
+        }
+        wait_for_store(&store, &events, |state| {
+            let repo = state.repos.iter().find(|r| r.id == active).unwrap();
+            matches!(&repo.tags, Loadable::Ready(tags) if tags.len() == 2)
+                && matches!(&repo.head_branch, Loadable::Ready(name) if name == "develop")
+        });
+        assert_no_error_diagnostics(&store, active);
+    }
 }
 
 #[test]

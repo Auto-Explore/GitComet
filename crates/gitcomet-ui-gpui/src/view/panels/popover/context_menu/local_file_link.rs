@@ -29,7 +29,7 @@ fn model_for_local_file_link(
                 label: "Load image".into(),
                 icon: Some("icons/refresh.svg".into()),
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::LoadRemoteMarkdownImage {
                     url: image_url.to_owned().into(),
                 }),
@@ -41,7 +41,7 @@ fn model_for_local_file_link(
         label: format!("Open in {}", crate::view::product_name()).into(),
         icon: Some("icons/file.svg".into()),
         shortcut: None,
-        disabled: missing,
+        disabled_reason: (missing).then_some("The linked file could not be found.".into()),
         action: Box::new(match source {
             LocalFileLinkSource::Version(source) => ContextMenuAction::OpenFileContent {
                 repo_id,
@@ -75,9 +75,11 @@ mod tests {
                 ContextMenuItem::Entry {
                     label,
                     action,
-                    disabled,
+                    disabled_reason,
                     ..
-                } if label.as_ref() == "Open in GitComet" => Some((action.as_ref(), *disabled)),
+                } if label.as_ref() == "Open in GitComet" => {
+                    Some((action.as_ref(), disabled_reason.is_some()))
+                }
                 _ => None,
             })
             .expect("open entry")

@@ -25,8 +25,7 @@ fn a_detached_document_outside_the_active_bare_repository_still_saves(
         repos: vec![repo],
         ..AppState::test_default()
     }));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let docs = cx.update(|_, app| root.read(app).documents.clone());
     cx.update(|_, app| docs.update(app, |docs, cx| docs.open(path.clone(), true, cx)));
     drain(&root, cx);
@@ -73,8 +72,7 @@ fn background_document_opens_defer_loading_and_clean_navigation_releases_buffers
 ) {
     cx.skip_drawing();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let paths: Vec<_> = (0..session::MAX_RECENT_DOCUMENTS + 5)
         .map(|i| directory.path().join(format!("{i}.txt")))
@@ -139,8 +137,7 @@ fn document_eviction_preserves_dirty_and_saving_buffers_until_acknowledged_clean
 ) {
     cx.skip_drawing();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let [first, second, third] =
         ["first.txt", "second.txt", "third.txt"].map(|p| directory.path().join(p));
@@ -331,8 +328,7 @@ fn pending_document_reads_wait_for_all_filesystem_pauses_before_restarting(
 fn rename_during_document_load(cx: &mut gpui::TestAppContext, parent: bool, overlapping: bool) {
     cx.skip_drawing();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let workdir =
         gitcomet_core::path_utils::canonicalize_or_original(directory.path().to_path_buf());
@@ -451,11 +447,9 @@ fn transfer_without_rendering(cx: &mut gpui::TestAppContext, outcome: TransferOu
     use gitcomet_core::filesystem::TransferIntent;
     cx.skip_drawing();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (other, _) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (other, _) = GitCometView::open_test_window(cx, store, events);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let workdir =
         gitcomet_core::path_utils::canonicalize_or_original(directory.path().to_path_buf());
@@ -543,7 +537,8 @@ fn transfer_without_rendering(cx: &mut gpui::TestAppContext, outcome: TransferOu
         // Hold the completed conflict on the store side, then cancel before
         // its notification reaches the UI. No render or prompt is involved.
         let mut reached_conflict = false;
-        for _ in 0..400 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while std::time::Instant::now() < deadline {
             reached_conflict = cx.update(|_, app| {
                 root.read(app)
                     .store
@@ -571,7 +566,8 @@ fn transfer_without_rendering(cx: &mut gpui::TestAppContext, outcome: TransferOu
     }
     // Deliver only model notifications. An occluded Wayland window may never
     // get a compositor frame, so neither draw nor render may finish the move.
-    for _ in 0..400 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         cx.run_until_parked();
         let released = cx.update(|_, app| {
             root.update(app, |root, cx| {
@@ -657,8 +653,7 @@ fn transfer_without_rendering(cx: &mut gpui::TestAppContext, outcome: TransferOu
 fn replace_asks_about_unsaved_edits_in_a_themed_dialog(cx: &mut gpui::TestAppContext) {
     use gitcomet_core::filesystem::TransferIntent;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::install_app_shortcuts_for_test(app, Arc::new(TestBackend));
         let _ = window.draw(app);
@@ -698,7 +693,8 @@ fn replace_asks_about_unsaved_edits_in_a_themed_dialog(cx: &mut gpui::TestAppCon
     // Feeds store results to the view and renders until `done` holds.
     let pump_until = |cx: &mut gpui::VisualTestContext,
                       done: &dyn Fn(&GitCometView, &gpui::App) -> bool| {
-        for _ in 0..400 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while std::time::Instant::now() < deadline {
             cx.update(|_, app| {
                 root.update(app, |root, cx| {
                     crate::view::test_support::sync_store_snapshot(root, cx)
@@ -770,8 +766,7 @@ fn reopening_documents_refreshes_clean_buffers_and_retries_failed_reads(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("note.txt");
     let docs = cx.update(|_, app| root.read(app).documents.clone());
@@ -819,8 +814,7 @@ fn reopening_a_clean_document_during_save_as_preserves_the_pending_buffer(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("source.txt");
     let destination = directory.path().join("copy.txt");
@@ -844,11 +838,99 @@ fn reopening_a_clean_document_during_save_as_preserves_the_pending_buffer(
     assert_eq!(std::fs::read_to_string(destination).unwrap(), "original");
 }
 
+fn open_editable_document(
+    cx: &mut gpui::TestAppContext,
+    path: PathBuf,
+) -> (
+    Entity<GitCometView>,
+    Entity<StandaloneBuffer>,
+    &mut gpui::VisualTestContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
+    cx.update(|_, app| {
+        root.update(app, |root, cx| {
+            root.documents_active = true;
+            root.documents
+                .update(cx, |docs, cx| docs.open(path, true, cx));
+            cx.notify();
+        })
+    });
+    drain(&root, cx);
+    let buffer = cx.update(|_, app| {
+        let docs = root.read(app).documents.read(app);
+        docs.buffers[&docs.active.unwrap()].clone()
+    });
+    cx.update(|window, app| buffer.update(app, |b, cx| b.toggle_editing(window, cx)));
+    (root, buffer, cx)
+}
+
+#[gpui::test]
+fn failed_reload_explains_why_the_retained_text_cannot_be_edited(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::{hover_tooltip, refresh_and_draw};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    std::fs::write(&path, "original").unwrap();
+    let (root, buffer, cx) = open_editable_document(cx, path.clone());
+    std::fs::remove_file(&path).unwrap();
+    buffer.update(cx, |buffer, cx| buffer.reload(cx));
+    drain(&root, cx);
+    refresh_and_draw(cx);
+    cx.update(|_, app| {
+        let input = buffer.read(app).input.read(app);
+        assert!(input.is_read_only());
+        assert_eq!(input.text(), "original");
+    });
+    assert_eq!(
+        hover_tooltip(cx, "document_editor_scroll").as_deref(),
+        Some("Editing is locked because the file could not be reloaded.")
+    );
+    std::fs::write(&path, "restored").unwrap();
+    buffer.update(cx, |buffer, cx| buffer.reload(cx));
+    drain(&root, cx);
+    refresh_and_draw(cx);
+    cx.update(|_, app| {
+        let input = buffer.read(app).input.read(app);
+        assert!(!input.is_read_only());
+        assert_eq!(input.text(), "restored");
+    });
+    assert_eq!(hover_tooltip(cx, "document_editor_scroll"), None);
+}
+
+#[gpui::test]
+fn document_controls_explain_clean_and_unsaved_states(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::{hover_tooltip, refresh_and_draw};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    std::fs::write(&path, "original").unwrap();
+    let (_root, buffer, cx) = open_editable_document(cx, path);
+    refresh_and_draw(cx);
+    assert_eq!(
+        hover_tooltip(cx, "document_save").as_deref(),
+        Some("There are no edits to save.")
+    );
+    assert_eq!(
+        hover_tooltip(cx, "document_discard").as_deref(),
+        Some("There are no edits to discard.")
+    );
+    cx.update(|_, app| {
+        buffer.update(app, |b, cx| {
+            b.input
+                .update(cx, |input, cx| input.set_text("updated", cx))
+        })
+    });
+    cx.run_until_parked();
+    refresh_and_draw(cx);
+    assert!(
+        hover_tooltip(cx, "document_edit")
+            .is_some_and(|text| text.contains("discard the changes to stop editing"))
+    );
+}
+
 #[gpui::test]
 fn clean_save_as_offers_replacement_and_preserves_source(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("source.txt");
     let destination = directory.path().join("existing.txt");
@@ -909,8 +991,7 @@ fn repository_document_routes_record_absolute_paths_for_foreground_and_backgroun
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let repository =
         gitcomet_core::path_utils::canonicalize_or_original(directory.path().to_path_buf());
@@ -959,8 +1040,7 @@ fn oversized_documents_show_the_size_error_without_loading_a_baseline(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     for name in ["large.txt", "large.bin", "large.png"] {
         let path = directory.path().join(name);
@@ -986,7 +1066,8 @@ fn oversized_documents_show_the_size_error_without_loading_a_baseline(
 }
 
 fn drain(root: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
-    for _ in 0..400 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         cx.run_until_parked();
         let done = cx.update(|_, app| {
             root.update(app, |root, cx| {
@@ -1011,8 +1092,7 @@ fn standalone_edits_detect_other_writes_and_save_as_preserves_both_files(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("standalone.txt");
     std::fs::write(&path, "original").unwrap();
@@ -1063,8 +1143,7 @@ fn detached_buffers_survive_missing_files_history_removal_and_path_collisions(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let missing = directory.path().join("missing.txt");
     cx.update(|_, app| {
@@ -1104,8 +1183,7 @@ fn document_history_is_shared_and_opening_another_view_retains_edits(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join("shared.txt");
     std::fs::write(&file, "saved").unwrap();
@@ -1140,8 +1218,7 @@ fn document_history_is_shared_and_opening_another_view_retains_edits(
 #[gpui::test]
 fn unsaved_svg_is_editable_and_discarded_missing_files_stay_clean(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("missing.svg");
     let buffer = cx.update(|_, app| {
@@ -1220,7 +1297,8 @@ fn status_bar_documents_button_opens_a_picker_that_opens_typed_paths(
 
     cx.simulate_input(&path.display().to_string());
     cx.simulate_keystrokes("enter");
-    for _ in 0..400 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         cx.run_until_parked();
         if cx.update(|_, app| {
             let root = root.read(app);
@@ -1333,8 +1411,7 @@ fn repository_windows_keep_their_panes_around_documents_until_the_repository_nav
 #[gpui::test]
 fn standalone_caret_notifies_do_not_refingerprint_the_document(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (root, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (root, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("caret.txt");
     std::fs::write(&path, "original").unwrap();

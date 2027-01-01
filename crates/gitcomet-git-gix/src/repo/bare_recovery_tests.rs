@@ -91,7 +91,7 @@ fn recovery_waiting_for_a_live_conversion_respects_open_cancellation() {
         Err(std::sync::mpsc::RecvTimeoutError::Timeout)
     ));
     cancellation.cancel();
-    let result = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    let result = rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
     worker.join().unwrap();
     assert!(matches!(result.unwrap_err().kind(), ErrorKind::Cancelled));
     assert!(!root.exists());

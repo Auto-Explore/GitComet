@@ -146,6 +146,97 @@ fn native_single_worktree_rechecks_linked_registrations_each_time() {
     assert_listing(&repo, 0);
 }
 
+fn parent_with_named_submodule() -> (tempfile::TempDir, PathBuf) {
+    let (root, source) = committed_primary();
+    let parent = root.path().join("parent");
+    std::fs::create_dir(&parent).unwrap();
+    init_test_repo(&parent);
+    git_success(
+        &parent,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "--name",
+            "utilities",
+            source.spec.workdir.to_str().unwrap(),
+            "libs/checkout",
+        ],
+    );
+    git_success(&parent, &["commit", "-m", "add submodule"]);
+    (root, parent)
+}
+
+#[test]
+fn submodule_listing_uses_the_checkout_under_a_linked_parent() {
+    let (root, parent) = parent_with_named_submodule();
+    let linked = root.path().join("other parent");
+    git_success(
+        &parent,
+        &["worktree", "add", "--detach", linked.to_str().unwrap()],
+    );
+    git_success(
+        &linked,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "update",
+            "--init",
+        ],
+    );
+
+    let checkout = linked.join("libs/checkout");
+    let worktrees = open_repo(&checkout)
+        .list_worktrees(&CancellationToken::new())
+        .unwrap();
+    assert_eq!(worktrees.len(), 1);
+    assert_eq!(worktrees[0].path, canonicalize_or_original(checkout));
+}
+
+fn submodule_with_linked_worktree() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let (root, parent) = parent_with_named_submodule();
+    let checkout = parent.join("libs/checkout");
+    git_success(&checkout, &["checkout", "--detach"]);
+    let linked = root.path().join("linked");
+    git_success(
+        &checkout,
+        &["worktree", "add", "--detach", linked.to_str().unwrap()],
+    );
+    (root, checkout, linked)
+}
+
+#[test]
+fn submodule_listing_identifies_its_checkout_and_keeps_linked_worktrees_separate() {
+    let (_root, checkout, linked) = submodule_with_linked_worktree();
+    let repo = open_repo(&checkout);
+    let worktrees = repo.list_worktrees(&CancellationToken::new()).unwrap();
+    assert_eq!(worktrees.len(), 2);
+    assert_eq!(worktrees[0].path, canonicalize_or_original(checkout));
+    assert!(worktrees[0].detached);
+    let linked = canonicalize_or_original(linked);
+    assert_eq!(worktrees[1].path, linked);
+    assert_eq!(worktrees[0].head, worktrees[1].head);
+    let other = open_repo(&linked)
+        .list_worktrees(&CancellationToken::new())
+        .unwrap();
+    assert_eq!(without_activity(other), without_activity(worktrees));
+}
+
+#[test]
+fn submodule_listing_rejects_a_checkout_pointing_to_another_git_directory() {
+    let (_root, checkout, linked) = submodule_with_linked_worktree();
+    git_success(
+        &checkout,
+        &["config", "core.worktree", linked.to_str().unwrap()],
+    );
+
+    let repo = open_repo(&linked);
+    let worktrees = repo.list_worktrees(&CancellationToken::new()).unwrap();
+    assert_eq!(without_activity(worktrees), oracle(&repo));
+}
+
 #[test]
 fn native_single_worktree_keeps_git_for_unborn_and_separate_git_dirs() {
     let unborn = tempfile::tempdir().unwrap();

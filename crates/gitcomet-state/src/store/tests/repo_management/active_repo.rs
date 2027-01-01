@@ -358,7 +358,10 @@ fn inactive_open_result_does_not_schedule_refresh_or_tags() {
         }),
     );
 
-    assert!(effects.is_empty());
+    // Opening the second repository left this one and sent it to the tab
+    // sweep; that read is still out, so the open adds nothing.
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(state.tab_sweep, crate::model::TabSweep::Running);
     assert!(repos.has_repository(&inactive_repo));
     let repo_state = state
         .repos
@@ -956,6 +959,47 @@ fn ensure_sidebar_data_retries_requested_sections_after_repo_opened() {
     assert!(state.repos[0].worktrees.is_loading());
     assert!(state.repos[0].submodules.is_loading());
     assert!(state.repos[0].stashes.is_loading());
+}
+
+#[test]
+fn returning_to_a_tab_waits_for_current_sidebar_visibility_before_loading_lazy_rows() {
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    open_repo_ready(&mut repos, &ids, &mut state, "/tmp/repo1");
+    open_repo_ready(&mut repos, &ids, &mut state, "/tmp/repo2");
+    let repo_id = RepoId(2);
+    let request = SidebarDataRequest {
+        worktrees: true,
+        stashes: true,
+        ..Default::default()
+    };
+    let loads = reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::EnsureSidebarData { repo_id, request },
+    );
+    assert!(has_stash_load_effect(&loads, repo_id));
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::SetActiveRepo { repo_id: RepoId(1) },
+    );
+    let tab = state.repos.iter().find(|r| r.id == repo_id).unwrap();
+    assert!(matches!(tab.stashes, Loadable::NotLoaded));
+
+    // The global visibility or a shared fold can change in the other tab.
+    let effects = reduce(&mut repos, &ids, &mut state, Msg::SetActiveRepo { repo_id });
+    assert!(!has_stash_load_effect(&effects, repo_id));
+    let loads = reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::EnsureSidebarData { repo_id, request },
+    );
+    assert!(has_stash_load_effect(&loads, repo_id));
 }
 
 #[test]
@@ -1820,6 +1864,15 @@ fn acknowledging_navigation_publishes_the_request() {
 
 #[test]
 fn set_active_repo_reloads_cancelled_history_panes_but_resets_commit_selection() {
+    check_cancelled_history_activation(false);
+}
+
+#[test]
+fn set_active_repo_restarts_an_interrupted_file_history_continuation() {
+    check_cancelled_history_activation(true);
+}
+
+fn check_cancelled_history_activation(continuation: bool) {
     let mut repos: RepositoryRuntimes = Default::default();
     let id_alloc = AtomicU64::new(1);
     let mut state = AppState::test_default();
@@ -1830,6 +1883,7 @@ fn set_active_repo_reloads_cancelled_history_panes_but_resets_commit_selection()
     let repo1 = RepoId(1);
     let repo2 = RepoId(2);
     let history_path = PathBuf::from("src/lib.rs");
+    let opening = gitcomet_core::services::CancellationToken::new();
     let blame_path = PathBuf::from("src/main.rs");
     let selected_commit = CommitId("deadbeef".into());
 
@@ -1860,8 +1914,20 @@ fn set_active_repo_reloads_cancelled_history_panes_but_resets_commit_selection()
             .iter_mut()
             .find(|repo| repo.id == repo1)
             .expect("repo1 exists");
-        repo1_state.history_state.file_history_path = Some(history_path.clone());
-        repo1_state.history_state.file_history = Loadable::Loading;
+        repo1_state
+            .history_state
+            .begin_file_history(history_path.clone(), opening.clone());
+        if continuation {
+            repo1_state.history_state.file_history =
+                Loadable::Ready(Arc::new(gitcomet_core::domain::LogPage {
+                    commits: vec![],
+                    next_cursor: Some(gitcomet_core::domain::LogCursor {
+                        last_seen: CommitId("first".into()),
+                        resume_from: None,
+                        resume_token: None,
+                    }),
+                }));
+        }
         repo1_state.diff_state.blame_path = Some(blame_path.clone());
         repo1_state.diff_state.blame_source = Some(gitcomet_core::domain::BlameSource::Revision(
             Some("HEAD~1".to_string()),
@@ -1925,13 +1991,15 @@ fn set_active_repo_reloads_cancelled_history_panes_but_resets_commit_selection()
 
     assert!(reactivate_effects.iter().any(|effect| matches!(
         effect,
-        Effect::LoadFileHistory {
+        Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest {
+            cancellation,
             request: _,
             repo_id,
             path,
             limit: 200,
             cursor: None,
-        } if *repo_id == repo1 && path == &history_path
+        }) if *repo_id == repo1 && path == &history_path && opening.same_request(cancellation)
+            && !cancellation.is_cancelled()
     )));
     assert!(reactivate_effects.iter().any(|effect| matches!(
         effect,
@@ -2662,6 +2730,7 @@ fn exact_cross_tab_replay_consults_the_monitor_only_on_an_admitted_switch() {
         repo_id: target,
         lifetime: repo_ref(&state, target).lifetime(),
         target: crate::model::NavigationTarget::KeepHistory,
+        stream_file: None,
         cancellation: CancellationToken::new(),
     };
     let inputs = reducer::test_inputs::for_message(&state, &repos, request.clone().into());

@@ -1,5 +1,7 @@
 use super::*;
-use crate::view::RepoId;
+use crate::view::panes::ExplorerAction;
+use crate::view::{RepoId, StatusSection};
+use gitcomet_core::domain::DiffArea;
 
 const REPO: RepoId = RepoId(1);
 
@@ -72,8 +74,10 @@ fn icons_imply_their_tones() {
         ("icons/minus.svg", ContextMenuTone::Warning),
         ("icons/arrow_up.svg", ContextMenuTone::Success),
         ("icons/plus.svg", ContextMenuTone::Success),
-        ("icons/copy.svg", ContextMenuTone::Accent),
-        ("icons/cloud.svg", ContextMenuTone::Accent),
+        ("icons/refresh.svg", ContextMenuTone::Neutral),
+        ("icons/undo.svg", ContextMenuTone::Neutral),
+        ("icons/copy.svg", ContextMenuTone::Neutral),
+        ("icons/cloud.svg", ContextMenuTone::Neutral),
     ] {
         assert_eq!(icon_tone(Some(icon)), tone, "{icon}");
         assert_eq!(
@@ -82,7 +86,7 @@ fn icons_imply_their_tones() {
             "{icon}"
         );
     }
-    assert_eq!(icon_tone(None), ContextMenuTone::Accent);
+    assert_eq!(icon_tone(None), ContextMenuTone::Neutral);
 }
 
 #[test]
@@ -96,12 +100,41 @@ fn actions_whose_colour_is_not_their_icons_say_so() {
             ContextMenuTone::Danger,
         ),
         (
+            "icons/refresh.svg",
+            ContextMenuAction::DiscardWorktreeChangesSelectionOrPath {
+                repo_id: REPO,
+                area: DiffArea::Unstaged,
+                path: "a.txt".into(),
+            },
+            ContextMenuTone::Danger,
+        ),
+        (
+            "icons/refresh.svg",
+            ContextMenuAction::OpenPopover {
+                kind: PopoverKind::DiscardFolderChangesConfirm {
+                    repo_id: REPO,
+                    section: StatusSection::Unstaged,
+                    folder: std::path::Path::new("src").into(),
+                },
+            },
+            ContextMenuTone::Danger,
+        ),
+        (
+            "icons/refresh.svg",
+            ContextMenuAction::ApplyWorktreePatch {
+                repo_id: REPO,
+                patch: "discard patch".into(),
+                reverse: true,
+            },
+            ContextMenuTone::Danger,
+        ),
+        (
             "icons/undo.svg",
             ContextMenuAction::DiscardFileEdits {
                 repo_id: REPO,
                 path: "a.txt".into(),
             },
-            ContextMenuTone::Warning,
+            ContextMenuTone::Danger,
         ),
         (
             "icons/trash.svg",
@@ -110,7 +143,26 @@ fn actions_whose_colour_is_not_their_icons_say_so() {
                 path: "a.txt".into(),
                 action: ExplorerAction::Trash,
             },
-            ContextMenuTone::Accent,
+            ContextMenuTone::Danger,
+        ),
+        (
+            "icons/repo_tab_close.svg",
+            ContextMenuAction::CloseRepo { repo_id: REPO },
+            ContextMenuTone::Neutral,
+        ),
+        (
+            "icons/repo_tab_close.svg",
+            ContextMenuAction::OpenPopover {
+                kind: PopoverKind::CloseRepoGroupConfirm(
+                    crate::view::RepoGroupClose {
+                        key: std::path::Path::new("/work/app/.git").into(),
+                        name: "App".into(),
+                        tabs: Vec::new(),
+                    }
+                    .into(),
+                ),
+            },
+            ContextMenuTone::Neutral,
         ),
     ];
     for (icon, action, tone) in cases {
@@ -126,17 +178,17 @@ fn actions_whose_colour_is_not_their_icons_say_so() {
 fn icon_slots_come_from_the_icon_alone() {
     assert_eq!(
         entry_presentation("Copy", None, &fetch(), false),
-        (ContextMenuIconSlot::None, ContextMenuTone::Accent),
+        (ContextMenuIconSlot::None, ContextMenuTone::Neutral),
     );
     assert_eq!(
         entry_presentation("Copy", None, &fetch(), true),
-        (ContextMenuIconSlot::Reserved, ContextMenuTone::Accent),
+        (ContextMenuIconSlot::Reserved, ContextMenuTone::Neutral),
     );
     // An icon that is not an asset path keeps the column but draws nothing;
     // the label no longer picks one.
     assert_eq!(
         entry_presentation("Pull", Some("↓".into()), &fetch(), false),
-        (ContextMenuIconSlot::Reserved, ContextMenuTone::Accent),
+        (ContextMenuIconSlot::Reserved, ContextMenuTone::Neutral),
     );
 }
 
@@ -156,6 +208,26 @@ fn context_menu_icon_path_trims_and_keeps_paths_without_checking_assets() {
         assert_eq!(context_menu_icon_path(icon), Some(path), "{icon}");
     }
     assert_eq!(context_menu_icon_path("↓"), None);
+}
+
+#[test]
+fn destructive_extension_entries_without_icons_keep_a_warning_cue() {
+    for (label, icon) in [
+        ("Remove review", "icons/trash.svg"),
+        ("Delete draft", "icons/trash.svg"),
+        ("Discard", "icons/refresh.svg"),
+        ("Discard…", "icons/refresh.svg"),
+        ("Discard changes", "icons/refresh.svg"),
+        ("Force push review", "icons/warning.svg"),
+    ] {
+        assert_eq!(
+            entry_presentation(label, None, &hosted(label), false),
+            (
+                ContextMenuIconSlot::Icon(icon.into()),
+                ContextMenuTone::Danger
+            ),
+        );
+    }
 }
 
 #[test]
@@ -191,6 +263,6 @@ fn extension_entries_keep_their_label_colours_until_the_api_can_say() {
     );
     assert_eq!(
         entry_presentation("Copy review", None, &hosted("Copy review"), true),
-        (ContextMenuIconSlot::Reserved, ContextMenuTone::Accent),
+        (ContextMenuIconSlot::Reserved, ContextMenuTone::Neutral),
     );
 }

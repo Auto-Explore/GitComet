@@ -86,10 +86,21 @@ fn selected_path(
     })
 }
 
-fn open_file(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>, path: &str) {
-    cx.simulate_keystrokes("enter");
+fn wait_for_review_file(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>, path: &str) {
     wait_until_store_diff_target_path(cx, view, std::path::Path::new(path));
     sync_store_snapshot(cx, view);
+}
+
+fn wait_for_review_diff_to_close(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) {
+    wait_until(cx, "review diff to close", |cx| {
+        selected_path(cx, view).is_none()
+    });
+    sync_store_snapshot(cx, view);
+}
+
+fn open_file(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>, path: &str) {
+    cx.simulate_keystrokes("enter");
+    wait_for_review_file(cx, view, path);
     assert!(files_focused(cx, view));
     cx.simulate_keystrokes("enter");
     draw_and_drain_test_window(cx);
@@ -107,6 +118,7 @@ fn close_commit_details(
         path: "working.rs".into(),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     };
     repo.status = Loadable::Ready(
         gitcomet_core::domain::RepoStatus {
@@ -144,8 +156,7 @@ fn close_commit_details(
 #[gpui::test]
 fn review_close_commit_details_focuses_graph_when_status_is_empty(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     close_commit_details(cx, &view, None);
     assert!(graph_focused(cx, &view));
     cx.simulate_keystrokes("secondary-f");
@@ -156,8 +167,7 @@ fn review_close_commit_details_focuses_graph_when_status_is_empty(cx: &mut gpui:
 #[gpui::test]
 fn review_close_commit_details_preserves_and_focuses_open_diff(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     open_file(cx, &view, "a.rs");
     diff_content(cx, &view, false, false);
@@ -198,8 +208,7 @@ fn assert_close_focuses_status(
     section: StatusSection,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     close_commit_details(cx, &view, Some(area));
     assert!(cx.update(|window, app| {
         view.read(app)
@@ -241,6 +250,7 @@ fn working_copy_repo(staged: &[&str], unstaged: &[&str]) -> RepoState {
                     path: (*path).into(),
                     kind: FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 })
                 .collect(),
         )
@@ -275,8 +285,7 @@ fn focus_status(
 #[gpui::test]
 fn review_return_to_files_preserves_staged_area(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     let mut repo = working_copy_repo(&["both.rs"], &["both.rs"]);
     let target = DiffTarget::working_tree("both.rs".into(), DiffArea::Staged);
@@ -313,20 +322,17 @@ fn review_return_to_files_preserves_staged_area(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn review_mouse_selection_replaces_previous_keyboard_cursor(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     let mut repo = working_copy_repo(&[], &["a.rs", "b.rs", "c.rs"]);
     repo.diff_state.diff_target = Some(DiffTarget::working_tree("a.rs".into(), DiffArea::Unstaged));
     apply_state(cx, &view, app_state_with_active_repo(repo));
     focus_status(cx, &view, StatusSection::CombinedUnstaged);
     cx.simulate_keystrokes("down");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("b.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "b.rs");
     let row = cx.debug_bounds("status_row_9071_unstaged_2").unwrap();
     cx.simulate_click(row.center(), gpui::Modifiers::default());
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("c.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "c.rs");
     cx.simulate_keystrokes("up");
     wait_until_store_diff_target_path(cx, &view, std::path::Path::new("b.rs"));
 }
@@ -334,8 +340,7 @@ fn review_mouse_selection_replaces_previous_keyboard_cursor(cx: &mut gpui::TestA
 #[gpui::test]
 fn review_clicking_previewed_file_clears_directory_cursor(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     apply_state(
         cx,
@@ -350,8 +355,7 @@ fn review_clicking_previewed_file_clears_directory_cursor(cx: &mut gpui::TestApp
     });
     focus_status(cx, &view, StatusSection::CombinedUnstaged);
     cx.simulate_keystrokes("down down");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("src/a.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "src/a.rs");
     cx.simulate_keystrokes("left");
     draw_and_drain_test_window(cx);
     let row = cx.debug_bounds("status_row_9071_unstaged_1").unwrap();
@@ -369,8 +373,7 @@ fn review_clicking_previewed_file_clears_directory_cursor(cx: &mut gpui::TestApp
 #[gpui::test]
 fn review_staged_search_returns_focus_to_staged_results(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     let mut repo = working_copy_repo(&["a.rs", "b.rs"], &["unstaged.rs"]);
     repo.diff_state.diff_target = Some(DiffTarget::working_tree("a.rs".into(), DiffArea::Staged));
@@ -398,8 +401,7 @@ fn review_staged_search_returns_focus_to_staged_results(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn review_worktree_files_can_be_focused_from_root_navigation(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     let mut repo = working_copy_repo(&[], &[]);
     let linked = tempfile::tempdir().unwrap();
@@ -418,6 +420,7 @@ fn review_worktree_files_can_be_focused_from_root_navigation(cx: &mut gpui::Test
                 path: "a.rs".into(),
                 kind: FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }],
             line_stats: Default::default(),
         },
@@ -445,8 +448,7 @@ fn review_worktree_files_can_be_focused_from_root_navigation(cx: &mut gpui::Test
 #[gpui::test]
 fn review_search_does_not_leave_file_jump_pending(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     open_file(cx, &view, "a.rs");
     diff_content(cx, &view, false, false);
@@ -464,8 +466,7 @@ fn review_search_does_not_leave_file_jump_pending(cx: &mut gpui::TestAppContext)
         window.focus(&focus, app);
     });
     cx.simulate_keystrokes("alt-down");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("b.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "b.rs");
     diff_content(cx, &view, false, false);
     cx.simulate_keystrokes("escape alt-down");
     wait_until_store_diff_target_path(cx, &view, std::path::Path::new("c.png"));
@@ -474,8 +475,7 @@ fn review_search_does_not_leave_file_jump_pending(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn review_cycle_focuses_the_mounted_document_canvas(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     cx.update(|window, app| {
         view.update(app, |root, cx| {
@@ -567,8 +567,7 @@ fn diff_content(
 #[gpui::test]
 fn review_enter_escape_restores_each_pane_and_keeps_graph_selection(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     open_file(cx, &view, "a.rs");
     diff_content(cx, &view, false, false);
@@ -601,18 +600,14 @@ fn review_enter_escape_restores_each_pane_and_keeps_graph_selection(cx: &mut gpu
         Some(std::path::Path::new("a.rs"))
     );
     cx.simulate_keystrokes("escape");
-    wait_until(cx, "graph restored", |cx| {
-        sync_store_snapshot(cx, &view);
-        selected_path(cx, &view).is_none()
-    });
+    wait_for_review_diff_to_close(cx, &view);
     assert!(graph_focused(cx, &view));
     assert!(
         cx.debug_bounds("review_file_focus").is_none(),
         "the file outline disappears when focus returns to the graph"
     );
     cx.simulate_keystrokes("enter");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("a.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "a.rs");
     diff_content(cx, &view, false, false);
     assert_eq!(
         diff_selection_anchor(cx, &view),
@@ -620,10 +615,7 @@ fn review_enter_escape_restores_each_pane_and_keeps_graph_selection(cx: &mut gpu
         "return to the same block"
     );
     cx.simulate_keystrokes("escape");
-    wait_until(cx, "graph restored again", |cx| {
-        sync_store_snapshot(cx, &view);
-        selected_path(cx, &view).is_none()
-    });
+    wait_for_review_diff_to_close(cx, &view);
     cx.simulate_keystrokes("escape");
     draw_and_drain_test_window(cx);
     cx.update(|_, app| {
@@ -646,8 +638,7 @@ fn review_enter_escape_restores_each_pane_and_keeps_graph_selection(cx: &mut gpu
 #[gpui::test]
 fn review_arrows_cross_blocks_and_files_once_and_wait_for_loading(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     open_file(cx, &view, "a.rs");
     diff_content(cx, &view, false, false);
@@ -664,8 +655,7 @@ fn review_arrows_cross_blocks_and_files_once_and_wait_for_loading(cx: &mut gpui:
         Some(std::path::Path::new("a.rs"))
     );
     cx.simulate_keystrokes("down");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("b.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "b.rs");
     diff_content(cx, &view, true, false);
     cx.simulate_keystrokes("down down alt-down");
     draw_and_drain_test_window(cx);
@@ -676,8 +666,7 @@ fn review_arrows_cross_blocks_and_files_once_and_wait_for_loading(cx: &mut gpui:
     diff_content(cx, &view, false, false);
     assert_eq!(diff_selection_anchor(cx, &view), Some(first));
     cx.simulate_keystrokes("up");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("a.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "a.rs");
     diff_content(cx, &view, false, false);
     assert_eq!(
         diff_selection_anchor(cx, &view),
@@ -685,12 +674,10 @@ fn review_arrows_cross_blocks_and_files_once_and_wait_for_loading(cx: &mut gpui:
         "backward crossing lands on the last block"
     );
     cx.simulate_keystrokes("alt-down");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("b.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "b.rs");
     diff_content(cx, &view, false, false);
     cx.simulate_keystrokes("alt-down");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("c.png"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "c.png");
     diff_content(cx, &view, false, true);
     cx.simulate_keystrokes("down");
     draw_and_drain_test_window(cx);
@@ -700,8 +687,7 @@ fn review_arrows_cross_blocks_and_files_once_and_wait_for_loading(cx: &mut gpui:
         "outer edge never wraps"
     );
     cx.simulate_keystrokes("up");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("b.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "b.rs");
     diff_content(cx, &view, false, false);
     assert_eq!(diff_selection_anchor(cx, &view), Some(last));
     cx.simulate_keystrokes("escape");
@@ -717,12 +703,10 @@ fn review_arrows_cross_blocks_and_files_once_and_wait_for_loading(cx: &mut gpui:
 #[gpui::test]
 fn review_file_filter_and_context_menu_keep_keyboard_focus(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     cx.simulate_keystrokes("enter");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("a.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "a.rs");
     cx.simulate_keystrokes("secondary-f");
     draw_and_drain_test_window(cx);
     assert!(
@@ -741,8 +725,7 @@ fn review_file_filter_and_context_menu_keep_keyboard_focus(cx: &mut gpui::TestAp
         );
     });
     cx.simulate_keystrokes("enter");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("b.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "b.rs");
     cx.simulate_keystrokes("down");
     draw_and_drain_test_window(cx);
     assert!(files_focused(cx, &view));
@@ -761,8 +744,7 @@ fn review_file_filter_and_context_menu_keep_keyboard_focus(cx: &mut gpui::TestAp
 #[gpui::test]
 fn review_tree_and_pane_cycle_respect_focus_and_modals(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     let mut repo = review_repo();
     if let Loadable::Ready(details) = &mut repo.history_state.commit_details {
@@ -792,17 +774,14 @@ fn review_tree_and_pane_cycle_respect_focus_and_modals(cx: &mut gpui::TestAppCon
     draw_and_drain_test_window(cx);
     assert!(graph_focused(cx, &view));
     cx.simulate_keystrokes("enter");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("docs/a.md"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "docs/a.md");
     // Left selects the parent, then collapses it. Down moves to the next
     // folder; Right enters its first file without moving focus to the diff.
     cx.simulate_keystrokes("left left down right");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("src/a.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "src/a.rs");
     assert!(files_focused(cx, &view));
     cx.simulate_keystrokes("down");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("src/b.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "src/b.rs");
     cx.simulate_keystrokes("secondary-p");
     draw_and_drain_test_window(cx);
     assert!(cx.update(|_, app| view.read(app).command_palette_open));
@@ -830,8 +809,7 @@ fn review_search_input_focused(
 #[gpui::test]
 fn cmd_f_after_clicking_the_details_heading_opens_the_file_filter(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     assert!(graph_focused(cx, &view));
     // The heading is plain text: nothing in it takes focus of its own.
@@ -858,8 +836,7 @@ fn cmd_f_after_clicking_the_details_heading_opens_the_file_filter(cx: &mut gpui:
 #[gpui::test]
 fn pressing_the_committed_files_scrollbar_focuses_the_list(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     let mut repo = review_repo();
     if let Loadable::Ready(details) = &mut repo.history_state.commit_details {
@@ -890,12 +867,10 @@ fn pressing_the_committed_files_scrollbar_focuses_the_list(cx: &mut gpui::TestAp
 #[gpui::test]
 fn review_file_filter_steps_through_matches_and_honours_options(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     cx.simulate_keystrokes("enter");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("a.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "a.rs");
     cx.simulate_keystrokes("secondary-f");
     draw_and_drain_test_window(cx);
     let shown = |cx: &mut gpui::VisualTestContext| {
@@ -960,8 +935,7 @@ fn review_file_filter_steps_through_matches_and_honours_options(cx: &mut gpui::T
     // Enter steps a.rs -> b.rs; the narrow pane keeps ↑/↓ in the "⋮" menu,
     // whose Next wraps back to a.rs.
     cx.simulate_keystrokes("enter");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("b.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "b.rs");
     // Narrow the bar to its overflow tier (the width it was measured at is
     // unchanged, so it stays there).
     cx.update(|_, app| {
@@ -1003,19 +977,16 @@ fn review_file_filter_steps_through_matches_and_honours_options(cx: &mut gpui::T
 #[gpui::test]
 fn f3_steps_the_open_file_filter_and_f2_steps_back(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     cx.simulate_keystrokes("enter");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("a.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "a.rs");
     cx.simulate_keystrokes("secondary-f");
     draw_and_drain_test_window(cx);
     cx.simulate_input(".rs");
     draw_and_drain_test_window(cx);
     cx.simulate_keystrokes("f3");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("b.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "b.rs");
     cx.simulate_keystrokes("f2");
     wait_until_store_diff_target_path(cx, &view, std::path::Path::new("a.rs"));
     assert!(review_search_input_focused(cx, &view));
@@ -1067,15 +1038,13 @@ fn range_files_focused(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometV
 #[gpui::test]
 fn review_enter_escape_cross_the_comparison_file_list(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     prepare(cx, &view);
     apply_state(cx, &view, app_state_with_active_repo(comparison_repo()));
     draw_and_drain_test_window(cx);
 
     cx.simulate_keystrokes("enter");
-    wait_until_store_diff_target_path(cx, &view, std::path::Path::new("a.rs"));
-    sync_store_snapshot(cx, &view);
+    wait_for_review_file(cx, &view, "a.rs");
     assert!(
         range_files_focused(cx, &view),
         "Enter on the graph focuses the files"

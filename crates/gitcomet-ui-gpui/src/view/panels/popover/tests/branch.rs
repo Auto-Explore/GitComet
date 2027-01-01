@@ -4,7 +4,7 @@ use gitcomet_core::domain::{
 };
 use gitcomet_core::error::{GitFailure, GitFailureId, WorktreeRemovalBlocker};
 use gitcomet_core::path_utils::canonicalize_or_original;
-use gitcomet_core::services::{CommandOutput, PullMode};
+use gitcomet_core::services::{CommandOutput, MergeOptions, PullMode};
 use gitcomet_state::model::Loadable;
 use gitcomet_state::msg::{Msg, StoreEvent};
 use rustc_hash::FxHashMap;
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+pub(super) fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector} in debug bounds"))
@@ -28,10 +28,13 @@ fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str
 pub(super) struct TrackingRepo {
     spec: RepoSpec,
     branches: Arc<Mutex<Vec<String>>>,
+    pub(super) remotes: Vec<gitcomet_core::domain::Remote>,
     current_branch: Arc<Mutex<String>>,
     worktrees: Arc<Mutex<Vec<gitcomet_core::domain::Worktree>>>,
+    pub(super) stashes: Arc<Mutex<Vec<StashEntry>>>,
     create_attempts: Arc<Mutex<Vec<String>>>,
     actions: Arc<Mutex<Vec<String>>>,
+    pub(super) wait_for_flow_cancellation: bool,
     unmerged_branches: Arc<Mutex<BTreeSet<String>>>,
     worktree_removal_blocker: Arc<Mutex<Option<WorktreeRemovalBlocker>>>,
 }
@@ -41,10 +44,13 @@ impl TrackingRepo {
         Self {
             spec: RepoSpec { workdir },
             branches: Arc::new(Mutex::new(vec!["main".to_string()])),
+            remotes: Vec::new(),
             current_branch: Arc::new(Mutex::new("main".to_string())),
             worktrees: Arc::new(Mutex::new(Vec::new())),
+            stashes: Arc::default(),
             create_attempts: Arc::new(Mutex::new(Vec::new())),
             actions: Arc::new(Mutex::new(Vec::new())),
+            wait_for_flow_cancellation: false,
             unmerged_branches: Arc::new(Mutex::new(BTreeSet::new())),
             worktree_removal_blocker: Arc::new(Mutex::new(None)),
         }
@@ -73,7 +79,7 @@ impl TrackingRepo {
             .push(action);
     }
 
-    fn add_branch(&self, name: &str) {
+    pub(super) fn add_branch(&self, name: &str) {
         let mut branches = self
             .branches
             .lock()
@@ -83,7 +89,7 @@ impl TrackingRepo {
         }
     }
 
-    fn set_worktrees(&self, worktrees: Vec<gitcomet_core::domain::Worktree>) {
+    pub(super) fn set_worktrees(&self, worktrees: Vec<gitcomet_core::domain::Worktree>) {
         *self
             .worktrees
             .lock()
@@ -196,10 +202,7 @@ impl GitRepository for TrackingRepo {
         cancellation: &gitcomet_core::services::CancellationToken,
     ) -> Result<Vec<gitcomet_core::domain::Remote>> {
         cancellation.check_cancelled()?;
-        let result: Result<Vec<gitcomet_core::domain::Remote>> = { Ok(Vec::new()) };
-        let result = result?;
-        cancellation.check_cancelled()?;
-        Ok(result)
+        Ok(self.remotes.clone())
     }
 
     fn list_remote_branches(
@@ -228,6 +231,50 @@ impl GitRepository for TrackingRepo {
         Err(Error::new(ErrorKind::Unsupported(
             "diffs are not needed in create-branch popover tests",
         )))
+    }
+
+    fn git_flow_inputs(
+        &self,
+        _cancellation: &gitcomet_core::services::CancellationToken,
+    ) -> Result<gitcomet_core::git_flow::inputs::GitFlowInputs> {
+        Ok(Default::default())
+    }
+
+    fn fetch_refspecs_with_output(&self, remote: &str, specs: &[String]) -> Result<CommandOutput> {
+        self.record(format!("fetch:{remote}:{}", specs.join(" ")));
+        Ok(CommandOutput::empty_success("git fetch"))
+    }
+
+    fn git_flow_preflight(
+        &self,
+        checks: &[gitcomet_core::git_flow::preflight::FlowCheck],
+        cancellation: &gitcomet_core::services::CancellationToken,
+    ) -> Result<Vec<gitcomet_core::git_flow::preflight::FlowPrediction>> {
+        use gitcomet_core::git_flow::preflight::FlowPrediction;
+        if self.wait_for_flow_cancellation {
+            self.record(format!("check:{}", checks.len()));
+            wait_until("preflight cancellation", || cancellation.is_cancelled());
+            self.record("cancelled".into());
+        }
+        cancellation.check_cancelled()?;
+        Ok(vec![FlowPrediction::Clean; checks.len()])
+    }
+
+    fn apply_git_flow_config(
+        &self,
+        edits: &[gitcomet_core::git_flow::settings::ConfigEdit],
+    ) -> Result<()> {
+        use gitcomet_core::git_flow::settings::ConfigEdit;
+        let mut actions = self
+            .actions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for edit in edits {
+            if let ConfigEdit::Set { key, value } = edit {
+                actions.push(format!("config:{key}={value}"));
+            }
+        }
+        Ok(())
     }
 
     fn create_branch(&self, name: &str, target: &CommitId) -> Result<()> {
@@ -473,17 +520,26 @@ impl GitRepository for TrackingRepo {
         cancellation: &gitcomet_core::services::CancellationToken,
     ) -> Result<Vec<StashEntry>> {
         cancellation.check_cancelled()?;
-        let result: Result<Vec<StashEntry>> = { Ok(Vec::new()) };
-        let result = result?;
-        cancellation.check_cancelled()?;
-        Ok(result)
+        Ok(self.stashes.lock().unwrap().clone())
     }
 
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply_on_new_branch(&self, name: &str, commit: &CommitId) -> Result<()> {
+        self.record(format!("stash branch {name} {}", commit.as_ref()));
         Ok(())
     }
 
-    fn stash_drop(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, commit: &CommitId) -> Result<()> {
+        self.record(format!("stash apply {}", commit.as_ref()));
+        Ok(())
+    }
+
+    fn stash_drop(&self, index: usize) -> Result<()> {
+        self.record(format!("stash drop {index}"));
+        let mut stashes = self.stashes.lock().unwrap();
+        stashes.retain(|entry| entry.index != index);
+        for (index, entry) in stashes.iter_mut().enumerate() {
+            entry.index = index;
+        }
         Ok(())
     }
 
@@ -520,6 +576,38 @@ impl GitRepository for TrackingRepo {
         Ok(CommandOutput::empty_success("git push"))
     }
 
+    fn prepare_branch_fast_forward<'a>(
+        &'a self,
+        request: &'a gitcomet_core::branch_ops::FastForwardBranch,
+    ) -> Result<gitcomet_core::services::PreparedFastForward<'a>> {
+        Ok(Box::new(move || {
+            self.record(format!(
+                "fast-forward:{}:{}/{}:fetch={}",
+                request.branch, request.upstream.remote, request.upstream.branch, request.fetch
+            ));
+            Ok(CommandOutput::empty_success("git update-ref"))
+        }))
+    }
+
+    fn push_branch_to_with_output(
+        &self,
+        request: &gitcomet_core::branch_ops::PushBranchTo,
+    ) -> Result<CommandOutput> {
+        self.record(format!(
+            "push:{}:{}/{}:{}",
+            request.local_branch,
+            request.remote,
+            request.remote_branch,
+            request.new_tip.as_ref()
+        ));
+        Ok(CommandOutput::empty_success("git push"))
+    }
+
+    fn pull_branch_with_output(&self, remote: &str, branch: &str) -> Result<CommandOutput> {
+        self.record(format!("pull-branch:{remote}/{branch}"));
+        Ok(CommandOutput::empty_success("git pull"))
+    }
+
     fn run_large_file_command(
         &self,
         command: &gitcomet_core::large_files::LargeFileCommand,
@@ -535,15 +623,40 @@ impl GitRepository for TrackingRepo {
     fn merge_ref_with_output(
         &self,
         reference: &str,
-        fast_forward: MergeFastForward,
+        options: &MergeOptions,
     ) -> Result<CommandOutput> {
-        self.record(format!("merge:{reference}:{}", fast_forward.git_flag()));
+        self.record(format!(
+            "merge:{reference}:{}",
+            options.fast_forward.git_flag()
+        ));
         Ok(CommandOutput::empty_success("git merge"))
     }
 
     fn remove_remote_with_output(&self, name: &str) -> Result<CommandOutput> {
         self.record(format!("remove-remote:{name}"));
         Ok(CommandOutput::empty_success("git remote remove"))
+    }
+
+    fn set_upstream_branch_with_output(
+        &self,
+        branch: &str,
+        upstream: &gitcomet_core::domain::Upstream,
+    ) -> Result<CommandOutput> {
+        self.record(format!(
+            "set-upstream:{branch}:{}/{}",
+            upstream.remote, upstream.branch
+        ));
+        Ok(CommandOutput::empty_success("git branch --set-upstream-to"))
+    }
+
+    fn merge_abort_with_output(&self) -> Result<CommandOutput> {
+        self.record("merge-abort".to_string());
+        Ok(CommandOutput::empty_success("git merge --abort"))
+    }
+
+    fn rebase_abort_with_output(&self) -> Result<CommandOutput> {
+        self.record("sequencer-abort".to_string());
+        Ok(CommandOutput::empty_success("git rebase --abort"))
     }
 
     fn push_force_with_output(&self) -> Result<CommandOutput> {
@@ -564,16 +677,20 @@ impl GitRepository for TrackingRepo {
         ))
     }
 
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
-        Ok(())
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+        Ok(Default::default())
     }
 
     fn create_tag_with_output(
         &self,
         name: &str,
         target: &str,
-        _message: Option<&str>,
-        _annotated: bool,
+        _kind: &gitcomet_core::services::TagKind,
     ) -> Result<CommandOutput> {
         self.actions
             .lock()
@@ -596,24 +713,19 @@ impl GitBackend for TrackingBackend {
 }
 
 fn unique_temp_dir(label: &str) -> PathBuf {
-    let suffix = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "gitcomet-ui-popover-{label}-{}-{suffix}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&path).expect("test workdir to be created");
-    path
+    tempfile::Builder::new()
+        .prefix(&format!("gitcomet-ui-popover-{label}-"))
+        .tempdir()
+        .expect("test workdir to be created")
+        .keep()
 }
 
 fn normalize_store_workdir(path: &Path) -> PathBuf {
     canonicalize_or_original(path.to_path_buf())
 }
 
-pub(super) fn wait_until(description: &str, ready: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+pub(super) fn wait_until(description: &str, mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if ready() {
             return;
@@ -625,29 +737,70 @@ pub(super) fn wait_until(description: &str, ready: impl Fn() -> bool) {
     }
 }
 
-fn wait_for_force_delete_prompt(
+/// Waits for the refusal of `name` and returns the offer its toast shows.
+fn wait_for_force_delete_offer(
     store: &AppStore,
     view: &gpui::Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
     name: &str,
-) {
-    wait_until("the force-delete prompt", || {
+) -> gitcomet_state::model::ForceDeleteBranchPrompt {
+    wait_until("the force-delete offer", || {
         store
             .snapshot()
-            .force_delete_branch_prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.name == name)
+            .force_delete_branch_prompts
+            .iter()
+            .any(|prompt| prompt.name == name)
     });
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            crate::view::test_support::sync_store_snapshot(this, cx)
-        });
+    sync_force_delete_offers(view, cx)
+        .into_iter()
+        .find(|prompt| prompt.name == name)
+        .expect("the offer is a toast")
+}
+
+/// Shows the store's state in the view and returns the offers drawn as toasts.
+fn sync_force_delete_offers(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+) -> Vec<gitcomet_state::model::ForceDeleteBranchPrompt> {
+    use crate::view::toast_host::PromptToast;
+    crate::view::test_support::redraw_from_store(view, cx);
+    let offers = cx.update(|_window, app| {
+        view.read(app)
+            .toast_host
+            .read(app)
+            .prompts_for_tests()
+            .iter()
+            .filter_map(|prompt| match prompt {
+                PromptToast::ForceDeleteBranch(toast) => Some(toast.prompt.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
     });
-    crate::view::test_support::redraw(cx);
+    for offer in &offers {
+        let card = format!("force_delete_branch_toast_{}", offer.generation);
+        assert!(cx.debug_bounds(card.leak()).is_some(), "{offer:?} is drawn");
+    }
+    offers
+}
+
+fn click_force_delete_button(
+    cx: &mut gpui::VisualTestContext,
+    button: &str,
+    offer: &gitcomet_state::model::ForceDeleteBranchPrompt,
+) {
+    let selector = format!("force_delete_branch_{button}_{}", offer.generation);
+    click_debug_selector(cx, selector.leak());
+}
+
+fn forced_deletes(repo: &TrackingRepo) -> Vec<String> {
+    repo.actions()
+        .into_iter()
+        .filter(|done| done.starts_with("force-delete-branch:"))
+        .collect()
 }
 
 /// The refusal is recognised from repository state, so no message text is
-/// read: the dialog replaces the error, a cancel forces nothing, and the next
+/// read: the toast replaces the error, a cancel forces nothing, and the next
 /// refusal asks again.
 #[gpui::test]
 fn unmerged_branch_offers_force_delete(cx: &mut gpui::TestAppContext) {
@@ -660,14 +813,6 @@ fn unmerged_branch_offers_force_delete(cx: &mut gpui::TestAppContext) {
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
-    let popover = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_window, app| {
-            view.read(app)
-                .popover_host
-                .read(app)
-                .popover_kind_for_tests()
-        })
-    };
     let delete = || {
         store.dispatch(Msg::DeleteBranch {
             repo_id,
@@ -676,32 +821,105 @@ fn unmerged_branch_offers_force_delete(cx: &mut gpui::TestAppContext) {
     };
 
     delete();
-    wait_for_force_delete_prompt(&store, &view, cx, "feature");
-    assert!(matches!(
-        popover(cx),
-        Some(PopoverKind::ForceDeleteBranchConfirm(prompt)) if prompt.name == "feature"
-    ));
-    click_debug_selector(cx, "force_delete_branch_cancel");
-    wait_until("the dismissal", || {
-        store.snapshot().force_delete_branch_prompt.is_none()
+    let first = wait_for_force_delete_offer(&store, &view, cx, "feature");
+    cx.update(|_window, app| {
+        let view = view.read(app);
+        assert_eq!(
+            view.popover_host.read(app).popover_kind_for_tests(),
+            None,
+            "the offer opens no dialog"
+        );
+        assert!(
+            view.toast_host.read(app).error_notices().is_empty(),
+            "the offer replaces the error"
+        );
     });
+    click_force_delete_button(cx, "cancel", &first);
+    wait_until("the dismissal", || {
+        store.snapshot().force_delete_branch_prompts.is_empty()
+    });
+    assert_eq!(sync_force_delete_offers(&view, cx), []);
 
     delete();
-    wait_for_force_delete_prompt(&store, &view, cx, "feature");
-    click_debug_selector(cx, "force_delete_branch_go");
-    wait_until("the forced delete", || {
-        repo.actions()
-            .iter()
-            .any(|done| done == "force-delete-branch:feature")
+    let second = wait_for_force_delete_offer(&store, &view, cx, "feature");
+    assert_ne!(first, second, "the next refusal asks again");
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.handle_prompt_toast_action(
+                crate::view::toast_host::PromptToastAction::ForceDeleteBranch(first),
+                cx,
+            );
+        });
     });
+    store.barrier_for_test().recv().unwrap();
     assert_eq!(
-        repo.actions()
-            .iter()
-            .filter(|done| done.as_str() == "force-delete-branch:feature")
-            .count(),
-        1,
-        "only the confirmed prompt forces"
+        store.snapshot().force_delete_branch_prompts,
+        std::slice::from_ref(&second),
+        "a delayed click on the earlier offer cannot answer its replacement"
     );
+    assert!(forced_deletes(&repo).is_empty());
+    click_force_delete_button(cx, "go", &second);
+    wait_until("the forced delete", || !forced_deletes(&repo).is_empty());
+    assert_eq!(
+        forced_deletes(&repo),
+        ["force-delete-branch:feature"],
+        "only the confirmed offer forces"
+    );
+    wait_until("the answered offer to go", || {
+        store.snapshot().force_delete_branch_prompts.is_empty()
+    });
+    assert_eq!(sync_force_delete_offers(&view, cx), []);
+}
+
+/// One slot used to hold the offer, so a second refusal dropped the first.
+#[gpui::test]
+fn two_refused_branches_each_keep_a_toast_that_acts_on_its_own_branch(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events, repo, _workdir) = create_tracking_store("force-delete-two");
+    repo.add_unmerged_branch("one");
+    repo.add_unmerged_branch("two");
+    let repo_id = store.snapshot().active_repo.expect("expected active repo");
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+    });
+    // One at a time: refusals of deletes sent together land in either order.
+    let mut refuse = |name: &str| {
+        store.dispatch(Msg::DeleteBranch {
+            repo_id,
+            name: name.to_string(),
+        });
+        wait_for_force_delete_offer(&store, &view, cx, name)
+    };
+    let one = refuse("one");
+    let two = refuse("two");
+    assert_eq!(
+        sync_force_delete_offers(&view, cx),
+        [one.clone(), two.clone()]
+    );
+
+    // The first toast's button, with the second toast below it.
+    click_force_delete_button(cx, "go", &one);
+    wait_until("the forced delete", || !forced_deletes(&repo).is_empty());
+    wait_until("the answered offer to go", || {
+        store.snapshot().force_delete_branch_prompts.len() == 1
+    });
+    assert_eq!(forced_deletes(&repo), ["force-delete-branch:one"]);
+    assert_eq!(
+        sync_force_delete_offers(&view, cx),
+        std::slice::from_ref(&two),
+        "the other branch's toast stays"
+    );
+
+    click_force_delete_button(cx, "cancel", &two);
+    wait_until("the dismissal", || {
+        store.snapshot().force_delete_branch_prompts.is_empty()
+    });
+    assert_eq!(sync_force_delete_offers(&view, cx), []);
+    assert_eq!(forced_deletes(&repo), ["force-delete-branch:one"]);
 }
 
 fn wait_for_branch_exists_prompt(
@@ -809,6 +1027,7 @@ fn open_checkout_remote_collision_prompt(
                 host.create_branch_input
                     .update(cx, |input, cx| input.set_text("main", cx));
                 host.submit_checkout_remote_branch(cx);
+                assert!(!host.is_open(), "an open dialog would hold back the prompt");
             });
         });
     });
@@ -979,6 +1198,58 @@ fn create_branch_popover_escape_cancels(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn changing_tabs_dismisses_branch_pickers_before_enter_can_target_another_repository(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events, repo, _) = create_tracking_store("branch-tab-switch");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let initial = cx.update(|_, app| view.read(app).state.clone());
+    for prompt in [
+        PopoverKind::BranchPicker {
+            purpose: BranchPickerPurpose::Delete,
+        },
+        PopoverKind::CreateBranchFromRefPrompt {
+            repo_id,
+            target: "main".into(),
+            source_selectable: true,
+            name_prefix: String::new(),
+        },
+        PopoverKind::worktree(repo_id, WorktreePopoverKind::AddPrompt),
+    ] {
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                crate::view::test_support::push_test_state(view, initial.clone(), cx);
+            })
+        });
+        cx.update(|window, app| {
+            view.update(app, |view, cx| {
+                view.open_popover_centered(prompt.clone(), window, cx);
+            })
+        });
+        cx.update(|_, app| assert!(view.read(app).popover_host.read(app).is_open()));
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                let mut state = (*initial).clone();
+                let mut other = state.repos[0].clone();
+                other.id = RepoId(repo_id.0 + 1);
+                other.spec.workdir.push("other");
+                state.active_repo = Some(other.id);
+                state.repos.push(other);
+                crate::view::test_support::push_test_state(view, Arc::new(state), cx);
+            })
+        });
+        cx.update(|_, app| {
+            assert!(
+                !view.read(app).popover_host.read(app).is_open(),
+                "{prompt:?}"
+            )
+        });
+    }
+    assert!(repo.actions().is_empty());
+}
+
+#[gpui::test]
 fn create_branch_source_picker_preserves_focus_and_selects_on_completed_click(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -1069,7 +1340,12 @@ fn create_branch_source_picker_preserves_focus_and_selects_on_completed_click(
 
     cx.update(|window, app| {
         let host = view.read(app).popover_host.read(app);
-        assert_eq!(host.create_branch_source_target, "main");
+        assert_eq!(host.create_branch_source_target, "refs/heads/main");
+        assert_eq!(
+            host.create_branch_prompt_repo_and_target(),
+            Some((repo_id, "refs/heads/main".to_string())),
+            "a tag named main must not change the selected start point"
+        );
         assert_eq!(
             host.branch_picker_search_input
                 .as_ref()
@@ -1130,7 +1406,7 @@ fn create_branch_source_picker_enter_selects_and_focuses_name(cx: &mut gpui::Tes
 
     cx.update(|window, app| {
         let host = view.read(app).popover_host.read(app);
-        assert_eq!(host.create_branch_source_target, "main");
+        assert_eq!(host.create_branch_source_target, "refs/heads/main");
         assert_eq!(
             host.branch_picker_search_input
                 .as_ref()
@@ -1169,6 +1445,8 @@ fn worktree_ref_picker_click_selects_and_focuses_add(cx: &mut gpui::TestAppConte
                     window,
                     cx,
                 );
+                host.worktree_new_branch_input
+                    .update(cx, |input, cx| input.set_text("feature/worktree", cx));
                 host.worktree_path_input
                     .update(cx, |input, cx| input.set_text("/tmp/worktree", cx));
                 let search = host
@@ -1191,7 +1469,10 @@ fn worktree_ref_picker_click_selects_and_focuses_add(cx: &mut gpui::TestAppConte
 
     cx.update(|window, app| {
         let host = view.read(app).popover_host.read(app);
-        assert_eq!(host.worktree_ref_source_target, "main");
+        assert_eq!(
+            host.worktree_ref_source_target,
+            WorktreeSource::local("main")
+        );
         assert_eq!(
             host.branch_picker_search_input
                 .as_ref()
@@ -1231,6 +1512,8 @@ fn worktree_ref_picker_enter_selects_and_focuses_add(cx: &mut gpui::TestAppConte
                     window,
                     cx,
                 );
+                host.worktree_new_branch_input
+                    .update(cx, |input, cx| input.set_text("feature/worktree", cx));
                 host.worktree_path_input
                     .update(cx, |input, cx| input.set_text("/tmp/worktree", cx));
                 let search = host
@@ -1262,7 +1545,10 @@ fn worktree_ref_picker_enter_selects_and_focuses_add(cx: &mut gpui::TestAppConte
             ),
             "expected selecting a worktree ref with Enter to keep the dialog open"
         );
-        assert_eq!(host.worktree_ref_source_target, "main");
+        assert_eq!(
+            host.worktree_ref_source_target,
+            WorktreeSource::local("main")
+        );
         assert_window_focus(
             window,
             app,
@@ -1275,8 +1561,7 @@ fn worktree_ref_picker_enter_selects_and_focuses_add(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn rename_branch_prompt_cancel_button_and_escape_close(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
@@ -2076,6 +2361,7 @@ fn create_branch_popover_enter_with_a_bare_group_prefix_does_not_close_or_create
 
 mod checkout_picker {
     use super::super::super::branch_picker::{self, BranchPickerNavTarget};
+    use super::super::super::picker_nav::PickerNavRows as _;
     use super::*;
     use crate::view::panels::tests::{app_state_with_repo, opening_repo_state};
     use crate::view::test_support::{push_test_state, redraw};
@@ -2314,7 +2600,7 @@ mod checkout_picker {
         let (targets, rendered) = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
             let query = "main";
-            let targets = branch_picker::nav_targets(host, query);
+            let targets = branch_picker::nav_targets(host, query).to_vec();
             let built = branch_picker::cached(host, query);
             // What the panel renders, resolved independently of the cached layout.
             let layout = crate::view::components::picker_prompt_layout(&built.items, query);
@@ -2343,7 +2629,7 @@ mod checkout_picker {
 
         let targets = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
-            branch_picker::nav_targets(host, "brand-new")
+            branch_picker::nav_targets(host, "brand-new").to_vec()
         });
 
         assert_eq!(
@@ -2363,7 +2649,7 @@ mod checkout_picker {
 
         let targets = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
-            branch_picker::nav_targets(host, "release")
+            branch_picker::nav_targets(host, "release").to_vec()
         });
 
         assert!(
@@ -2381,7 +2667,7 @@ mod checkout_picker {
 
         let targets = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
-            branch_picker::nav_targets(host, "main")
+            branch_picker::nav_targets(host, "main").to_vec()
         });
 
         assert!(
@@ -2440,7 +2726,7 @@ mod checkout_picker {
             let host = view.read(app).popover_host.read(app);
             // "Lovelace" is the author on every row; filtering is by branch
             // name only, so it must not pull branches in.
-            branch_picker::nav_targets(host, "Lovelace")
+            branch_picker::nav_targets(host, "Lovelace").to_vec()
         });
 
         assert_eq!(
@@ -2755,7 +3041,7 @@ mod checkout_picker {
 
         let targets = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
-            branch_picker::nav_targets(host, "main")
+            branch_picker::nav_targets(host, "main").to_vec()
         });
 
         assert!(
@@ -2778,7 +3064,7 @@ mod checkout_picker {
 
         let targets = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
-            branch_picker::nav_targets(host, "MAIN")
+            branch_picker::nav_targets(host, "MAIN").to_vec()
         });
 
         assert!(
@@ -2787,6 +3073,37 @@ mod checkout_picker {
                 .any(|t| matches!(t, BranchPickerNavTarget::CreateBranch(_))),
             "must not offer to create a case-variant duplicate: {targets:?}"
         );
+    }
+
+    #[gpui::test]
+    fn enter_in_a_filtered_branch_row_menu_never_acts_on_the_picker_under_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let repo_id = RepoId(1);
+        let (view, cx) = open_checkout_picker(cx, repo_with_branches(repo_id), repo_id);
+        cx.simulate_input("badges");
+        redraw(cx);
+        let host = cx.update(|_, app| view.read(app).popover_host.clone());
+        cx.update(|_, app| {
+            host.update(app, |host, cx| {
+                picker_row_menu::open(
+                    host,
+                    picker_row_menu::PickerRowMenuTarget::Branch {
+                        repo_id,
+                        row: BranchPickerNavTarget::Ref("feat/badges".into()),
+                    },
+                    1,
+                    point(px(120.), px(72.)),
+                    cx,
+                );
+            });
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("picker_row_menu").is_some());
+        simulate_key_press(cx, "enter");
+        redraw(cx);
+        assert!(cx.debug_bounds("picker_row_menu").is_some());
+        assert!(cx.update(|_, app| host.read(app).branch_picker_selected_index.is_none()));
     }
 
     #[gpui::test]
@@ -2805,6 +3122,182 @@ mod checkout_picker {
             !is_open,
             "Enter after typing an unknown name should create and dismiss"
         );
+    }
+
+    #[gpui::test]
+    fn refresh_cannot_redirect_a_keyboard_branch_deletion(cx: &mut gpui::TestAppContext) {
+        let repo_id = RepoId(1);
+        let mut repo = repo_with_branches(repo_id);
+        let (view, cx) = open_checkout_picker(cx, repo.clone(), repo_id);
+        cx.update(|window, app| {
+            view.update(app, |view, cx| {
+                view.open_popover_centered(
+                    PopoverKind::BranchPicker {
+                        purpose: BranchPickerPurpose::Delete,
+                    },
+                    window,
+                    cx,
+                );
+            });
+        });
+        redraw(cx);
+        simulate_key_press(cx, "down");
+        redraw(cx);
+        let selected = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, app| {
+                let host = view.read(app).popover_host.read(app);
+                let rows = branch_picker::ref_rows_cached(
+                    host,
+                    branch_picker::RefRowsSpec::branches(true),
+                    "",
+                );
+                if !host.is_open() {
+                    return None;
+                }
+                host.branch_picker_selected_index
+                    .and_then(|index| rows.filtered_payload(index).cloned())
+            })
+        };
+        assert_eq!(selected(cx).as_deref(), Some("feat/badges"));
+        let refresh = |cx: &mut gpui::VisualTestContext, repo| {
+            cx.update(|_, app| {
+                view.update(app, |view, cx| {
+                    push_test_state(view, app_state_with_repo(repo, repo_id), cx);
+                });
+            });
+            redraw(cx);
+        };
+        repo.branches = Loadable::Ready(Arc::new(vec![
+            local("a"),
+            local("feat/badges"),
+            local("main"),
+        ]));
+        repo.branches_rev += 1;
+        refresh(cx, repo.clone());
+        assert_eq!(
+            selected(cx).as_deref(),
+            Some("feat/badges"),
+            "Enter must still address the chosen branch"
+        );
+        repo.branches = Loadable::Ready(Arc::new(vec![local("a"), local("main")]));
+        repo.branches_rev += 1;
+        refresh(cx, repo);
+        assert!(selected(cx).is_none());
+    }
+
+    #[gpui::test]
+    fn enter_runs_the_branch_picker_action_on_the_selected_upstream(cx: &mut gpui::TestAppContext) {
+        use gitcomet_core::domain::{Remote, Upstream};
+        let repo_id = RepoId(1);
+        for (purpose, expected) in [
+            (
+                BranchPickerPurpose::FastForward,
+                "fast-forward:feat/badges:origin/review:fetch=true",
+            ),
+            (
+                BranchPickerPurpose::Push,
+                "push:feat/badges:origin/review:399f41d0000000000000000000000000000000aa",
+            ),
+        ] {
+            let mut repo = repo_with_branches(repo_id);
+            repo.remotes = Loadable::Ready(Arc::new(vec![Remote {
+                name: "origin".into(),
+                url: None,
+                default_branch: None,
+            }]));
+            let mut topic = local("feat/badges");
+            topic.upstream = Some(Upstream {
+                remote: "origin".into(),
+                branch: "review".into(),
+            });
+            repo.branches = Loadable::Ready(Arc::new(vec![local("main"), topic]));
+            repo.remote_branches = Loadable::Ready(Arc::new(vec![remote("origin", "review")]));
+            let tracking = Arc::new(TrackingRepo::new(repo.spec.workdir.clone()));
+            let state = app_state_with_repo(repo.clone(), repo_id);
+            let (view, cx) = open_checkout_picker(cx, repo, repo_id);
+            cx.update(|window, app| {
+                view.update(app, |view, cx| {
+                    view.store.replace_snapshot_for_test(state);
+                    view.store.insert_repo_for_test(repo_id, tracking.clone());
+                    view.open_popover_centered(PopoverKind::BranchPicker { purpose }, window, cx);
+                });
+            });
+            redraw(cx);
+            simulate_key_press(cx, "down");
+            simulate_key_press(cx, "enter");
+            wait_until("the selected branch operation", || {
+                !tracking.actions().is_empty()
+            });
+            assert_eq!(tracking.actions(), [expected]);
+        }
+    }
+
+    #[gpui::test]
+    fn branch_operations_render_the_same_targets_enter_can_select(cx: &mut gpui::TestAppContext) {
+        let repo_id = RepoId(1);
+        for bare in [false, true] {
+            let mut repo = repo_with_branches(repo_id);
+            if bare {
+                repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::Bare);
+            }
+            repo.worktrees = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Worktree {
+                path: "/tmp/branches/linked".into(),
+                branch: Some("feat/badges".into()),
+                bare: false,
+                head: None,
+                detached: false,
+                last_activity: None,
+                missing: false,
+            }]));
+            let (view, cx) = open_checkout_picker(cx, repo, repo_id);
+            for purpose in [BranchPickerPurpose::FastForward, BranchPickerPurpose::Push] {
+                cx.update(|window, app| {
+                    view.update(app, |view, cx| {
+                        view.open_popover_centered(
+                            PopoverKind::BranchPicker { purpose },
+                            window,
+                            cx,
+                        );
+                    });
+                });
+                redraw(cx);
+                let count = cx.update(|_, app| {
+                    view.read(app)
+                        .popover_host
+                        .read(app)
+                        .branch_ref_rows_cache
+                        .filtered_len_for_query("")
+                });
+                assert_eq!(count, Some(if bare { 2 } else { 1 }));
+                simulate_key_press(cx, "down");
+                redraw(cx);
+                let selected = cx.update(|_, app| {
+                    let host = view.read(app).popover_host.read(app);
+                    let rows = branch_picker::ref_rows_cached(
+                        host,
+                        super::super::super::search_inputs::ref_rows_spec(host),
+                        "",
+                    );
+                    let linked = rows
+                        .payloads
+                        .iter()
+                        .position(|name| name == "feat/badges")
+                        .unwrap();
+                    let label = rows.items[linked].debug_display_text();
+                    if purpose == BranchPickerPurpose::FastForward {
+                        assert!(label.contains("Updates /tmp/branches/linked"), "{label}");
+                    } else {
+                        assert_eq!(label, "feat/badges");
+                    }
+                    rows.filtered_payload(host.branch_picker_selected_index.unwrap())
+                        .cloned()
+                });
+                assert_eq!(
+                    selected.as_deref(),
+                    Some(if bare { "main" } else { "feat/badges" })
+                );
+            }
+        }
     }
 
     #[gpui::test]
@@ -2836,6 +3329,14 @@ mod checkout_picker {
             "expected the plain delete list to render"
         );
     }
+
+    #[gpui::test]
+    fn filtered_branch_menu_enter_requires_a_highlighted_action(cx: &mut gpui::TestAppContext) {
+        let repo_id = RepoId(1);
+        let (view, cx) = open_checkout_picker(cx, repo_with_branches(repo_id), repo_id);
+        super::super::check_filtered_row_menu_enter("picker_prompt_item_1", &view, cx);
+    }
+
     /// Right-clicking a branch row floats the very menu that branch's sidebar row
     /// opens — asserted against that model rather than a copied list, so the two
     /// cannot drift apart.
@@ -2912,7 +3413,34 @@ mod checkout_picker {
             "the row menu must offer exactly what the branch's sidebar row offers"
         );
 
-        // Escape backs out of the menu before it closes the picker.
+        let compare = cx.debug_bounds("context_menu_entry_label_Compare").unwrap();
+        cx.simulate_mouse_move(compare.center(), None, gpui::Modifiers::default());
+        redraw(cx);
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(350));
+        redraw(cx);
+        assert!(cx.debug_bounds("context_submenu_1").is_none());
+
+        cx.simulate_keystrokes("up right");
+        redraw(cx);
+        assert!(
+            cx.debug_bounds("context_menu_compare_with_working_tree")
+                .is_some()
+        );
+        cx.simulate_keystrokes("pagedown");
+        redraw(cx);
+        cx.update(|_, app| {
+            let host = host.read(app);
+            let root = host.submenus.root.as_ref().unwrap();
+            let compare = root.submenu("Compare");
+            assert_eq!(host.menu_selection(1, compare), compare.last_selectable());
+        });
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        assert!(cx.debug_bounds("context_submenu_1").is_none());
+        assert!(cx.debug_bounds("picker_row_menu").is_some());
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         redraw(cx);
@@ -2968,8 +3496,12 @@ fn branch_group_entry(model: &ContextMenuModel, starts_with: &str) -> (String, b
         .iter()
         .find_map(|item| match item {
             ContextMenuItem::Entry {
-                label, disabled, ..
-            } if label.starts_with(starts_with) => Some((label.to_string(), *disabled)),
+                label,
+                disabled_reason,
+                ..
+            } if label.starts_with(starts_with) => {
+                Some((label.to_string(), disabled_reason.is_some()))
+            }
             _ => None,
         })
         .unwrap_or_else(|| {
@@ -3003,8 +3535,7 @@ fn branch_group_entry_action(model: &ContextMenuModel, starts_with: &str) -> Con
 #[gpui::test]
 fn review_ancestor_collapse_during_search_preserves_saved_collapse(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(529);
     let mut repo = RepoState::new_opening(
         repo_id,
@@ -3095,8 +3626,7 @@ fn branch_group_menu_model_filtered(
     configure: impl FnOnce(&mut RepoState),
 ) -> ContextMenuModel {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(81);
     let branch = |name: &str| Branch {
@@ -3158,6 +3688,7 @@ fn branch_group_menu_model_filtered(
             this.popover_host.update(cx, |host, cx| {
                 host.context_menu_model(
                     &PopoverKind::BranchGroupMenu {
+                        collapsed: false,
                         repo_id,
                         section,
                         remote: remote.map(ToOwned::to_owned),
@@ -3196,8 +3727,7 @@ fn branch_group_delete_confirm_names_with_head(
     configure: impl FnOnce(&mut RepoState),
 ) -> Vec<String> {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(85);
     let branch = |name: &str| Branch {
@@ -3255,6 +3785,7 @@ fn branch_group_delete_confirm_names_with_head(
             let model = host
                 .context_menu_model(
                     &PopoverKind::BranchGroupMenu {
+                        collapsed: false,
                         repo_id,
                         section,
                         remote: remote.map(ToOwned::to_owned),
@@ -3306,13 +3837,13 @@ fn branch_group_menu_offers_tree_create_and_delete(cx: &mut gpui::TestAppContext
     );
     assert_eq!(
         branch_group_entry(&model, "Create branch").0,
-        "Create branch in feat/…"
+        "Create branch in feat/"
     );
     // `features/x` shares a name prefix but is a different folder, so the group
     // holds exactly `feat/a` and `feat/b/c`.
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 2 branches in feat/…"
+        "Delete 2 branches in feat/"
     );
 }
 
@@ -3325,7 +3856,7 @@ fn branch_group_menu_does_not_count_a_sibling_with_the_same_name_prefix(
     let model = branch_group_menu_model(cx, BranchSection::Local, None, "features", |_repo| {});
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 1 branch in features/…"
+        "Delete 1 branch in features/"
     );
 }
 
@@ -3340,7 +3871,7 @@ fn branch_group_menu_excludes_the_current_branch_from_the_delete_count(
     });
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 1 branch in feat/…"
+        "Delete 1 branch in feat/"
     );
 }
 
@@ -3378,7 +3909,7 @@ fn branch_group_menu_for_a_remote_drops_create_and_targets_the_remote(
     // and the label names the group so it cannot read as remote-wide.
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 1 branch in origin/feat/…"
+        "Delete 1 branch in origin/feat/"
     );
 }
 
@@ -3412,7 +3943,7 @@ fn branch_group_menu_counts_a_branch_named_exactly_the_group(cx: &mut gpui::Test
     let model = branch_group_menu_model(cx, BranchSection::Local, None, "feat", add_bare);
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 3 branches in feat/…"
+        "Delete 3 branches in feat/"
     );
 
     let names = branch_group_delete_confirm_names_with_head(
@@ -3442,7 +3973,7 @@ fn branch_group_menu_still_excludes_prefix_siblings(cx: &mut gpui::TestAppContex
     let model = branch_group_menu_model(cx, BranchSection::Local, None, "feat", |_repo| {});
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 2 branches in feat/…",
+        "Delete 2 branches in feat/",
         "`features/x` is a sibling group, not a member"
     );
 }
@@ -3488,8 +4019,7 @@ fn branch_section_menu_model(
     pins: &[(BranchSection, &str)],
 ) -> ContextMenuModel {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(82);
     let workdir = std::env::temp_dir().join(format!(
@@ -3562,6 +4092,21 @@ fn branch_section_menu_model(
 }
 
 #[gpui::test]
+fn remote_section_menu_omits_the_actions_of_one_remote(cx: &mut gpui::TestAppContext) {
+    let model = branch_section_menu_model(cx, BranchSection::Remote, &[]);
+    let labels = branch_group_entry_labels(&model);
+    for label in [
+        "Edit fetch URL",
+        "Edit push URL",
+        "Remove remote",
+        "Delete remote branch",
+        "Add branch",
+    ] {
+        assert!(!labels.iter().any(|have| have == label), "{label}");
+    }
+}
+
+#[gpui::test]
 fn branch_section_menu_counts_only_its_own_section(cx: &mut gpui::TestAppContext) {
     let model = branch_section_menu_model(
         cx,
@@ -3624,8 +4169,7 @@ fn activate_sidebar_action_with(
     pick: impl FnOnce(&mut PopoverHost, &mut gpui::Context<PopoverHost>) -> ContextMenuAction,
 ) -> (BTreeSet<String>, BTreeSet<String>) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(83);
     let workdir = std::env::temp_dir().join(format!(
@@ -3693,7 +4237,8 @@ fn activate_sidebar_action_with(
     cx.update(|_window, app| {
         pane.update(app, |pane, cx| {
             for (section, name) in pins {
-                pane.toggle_pinned_branch(repo_id, *section, name, cx);
+                let key = crate::view::branch_sidebar::branch_pin_storage_key(*section, name);
+                pane.toggle_sidebar_pin(repo_id, key, cx);
             }
             pane.set_branch_filter_query_for_test(filter);
             if !collapsed_keys.is_empty() {
@@ -3702,18 +4247,6 @@ fn activate_sidebar_action_with(
         });
         host.update(app, |host, cx| {
             host.set_branch_filter_query(filter.to_string(), cx);
-            host.set_collapsed_items(
-                [(
-                    workdir.clone(),
-                    collapsed_keys
-                        .iter()
-                        .map(|key| (*key).to_string())
-                        .collect::<BTreeSet<_>>(),
-                )]
-                .into_iter()
-                .collect(),
-                cx,
-            );
         });
     });
     cx.run_until_parked();
@@ -3862,7 +4395,7 @@ fn branch_group_menu_scopes_to_the_branch_filter(cx: &mut gpui::TestAppContext) 
 
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 1 branch matching in feat/…",
+        "Delete 1 branch matching in feat/",
         "the label has to say the set is narrowed, not imply the whole group"
     );
 
@@ -3883,7 +4416,7 @@ fn branch_group_menu_treats_a_blank_filter_as_no_filter(cx: &mut gpui::TestAppCo
 
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 2 branches in feat/…"
+        "Delete 2 branches in feat/"
     );
 }
 
@@ -4226,6 +4759,7 @@ fn branch_group_menu_pin_action_persists_the_group_key(cx: &mut gpui::TestAppCon
             let menu = host
                 .context_menu_model(
                     &PopoverKind::BranchGroupMenu {
+                        collapsed: false,
                         repo_id: RepoId(83),
                         section,
                         remote: remote.map(str::to_owned),

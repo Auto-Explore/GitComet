@@ -14,9 +14,7 @@ fn xorshift(state: &mut u64) -> u64 {
 /// with sub-pixel edges, joins, connectors, node positions and selections.
 #[test]
 fn displayed_column_coalescing_matches_generic_coalescing() {
-    let margin_x = px(HISTORY_GRAPH_MARGIN_X_PX);
-    let col_gap = px(HISTORY_GRAPH_COL_GAP_PX);
-    let margin_right = px(HISTORY_GRAPH_MARGIN_RIGHT_PX);
+    let grid = GraphGrid::for_scale(1.0, ui_scale::UiScale::from_percent(100));
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
     for case in 0..4000usize {
         let len = (xorshift(&mut state) % 48) as usize + if case % 9 == 0 { 400 } else { 0 };
@@ -31,9 +29,10 @@ fn displayed_column_coalescing_matches_generic_coalescing() {
             })
             .collect();
         let width = px((xorshift(&mut state) % 8000) as f32 / 10.0 + 4.0);
-        let edge_x = graph_edge_x(margin_x, margin_right, width);
-        let x_for_col = |col: usize| graph_col_x(col, margin_x, col_gap, edge_x);
-        let pin_col = pinned_from_col(margin_x, col_gap, edge_x);
+        let columns = grid.columns(width);
+        let edge_x = columns.edge;
+        let x_for_col = |col: usize| columns.x(col);
+        let pin_col = columns.pin_col;
         for col in 0..len.max(pin_col.saturating_add(2).min(len + 2)) {
             assert_eq!(
                 x_for_col(col) == edge_x,
@@ -54,18 +53,11 @@ fn displayed_column_coalescing_matches_generic_coalescing() {
         let connect = xorshift(&mut state)
             .is_multiple_of(2)
             .then(|| (xorshift(&mut state) % len.max(1) as u64) as usize);
-        let selection: Option<u8> = match xorshift(&mut state) % 3 {
-            0 => None,
-            1 => Some((xorshift(&mut state) % 6) as u8),
-            // A colour absent from the frontier: the scan must run out cleanly.
-            _ => Some(9),
-        };
-        let paints_last = |col: usize, color_ix: u8| {
-            edge_paint_last(same_x(x_for_col(col), edge_x), || {
-                selection == Some(color_ix)
-            })
-        };
-        let selection_possible = selection.is_some();
+        let selection = xorshift(&mut state)
+            .is_multiple_of(2)
+            .then(|| (xorshift(&mut state) % (len as u64 + 1)) as usize);
+        let paints_last =
+            |col: usize| edge_paint_last(same_x(x_for_col(col), edge_x), || selection == Some(col));
 
         let include = |col: usize, lane: LanePaint| {
             lane.is_active() && (lane.incoming() || connect == Some(col)) && !joins_out_of(col)
@@ -77,16 +69,9 @@ fn displayed_column_coalescing_matches_generic_coalescing() {
                 .enumerate()
                 .filter(|&(col, lane)| include(col, lane)),
             |(col, _)| x_key(x_for_col(col)),
-            |(col, lane)| paints_last(col, lane.color_ix),
+            |(col, _)| paints_last(col),
         );
-        let actual = coalesced_lanes(
-            &lanes,
-            pin_col,
-            selection_possible,
-            include,
-            |col, lane| paints_last(col, lane.color_ix),
-            (None, None),
-        );
+        let actual = coalesced_lanes(&lanes, pin_col, selection, include, None);
         assert_eq!(
             actual.as_slice(),
             expected.as_slice(),
@@ -119,15 +104,14 @@ fn displayed_column_coalescing_matches_generic_coalescing() {
                     lane.starts_at_node() && !same_x(node_x, x_for_col(col)),
                 )
             },
-            |(col, lane)| paints_last(col, lane.color_ix),
+            |(col, _)| paints_last(col),
         );
         let actual = continuing_winners(
             &row,
             pin_col,
             same_x(node_x, edge_x),
             true,
-            selection_possible,
-            |col, lane| paints_last(col, lane.color_ix),
+            selection,
             leaves_node,
         );
         assert_eq!(
@@ -147,7 +131,7 @@ fn displayed_column_coalescing_matches_generic_coalescing() {
                     }
                 }),
                 |segment| x_key(x_for_col(segment.col)),
-                |segment| paints_last(segment.col, segment.color_ix),
+                |segment| paints_last(segment.col),
             )
             .into_iter()
             .map(|segment| (segment.col, segment.color_ix))
@@ -155,13 +139,12 @@ fn displayed_column_coalescing_matches_generic_coalescing() {
             let actual: Vec<(usize, u8)> = coalesced_lanes(
                 &lanes,
                 pin_col,
-                selection_possible,
+                selection,
                 |col, lane| {
                     lane.is_active()
                         && (lane.incoming() || connect == Some(col) || (!top && col == node_col))
                 },
-                |col, lane| paints_last(col, lane.color_ix),
-                (None, None),
+                None,
             )
             .into_iter()
             .map(|(col, lane)| (col, lane.color_ix))
@@ -175,14 +158,8 @@ fn displayed_column_coalescing_matches_generic_coalescing() {
 /// frontier no longer costs every lane, in either pass, selected or not.
 #[test]
 fn displayed_column_coalescing_visits_only_displayed_columns_and_the_edge_winner() {
-    let margin_x = px(HISTORY_GRAPH_MARGIN_X_PX);
-    let col_gap = px(HISTORY_GRAPH_COL_GAP_PX);
-    let edge_x = graph_edge_x(
-        margin_x,
-        px(HISTORY_GRAPH_MARGIN_RIGHT_PX),
-        px(crate::view::HISTORY_COL_GRAPH_PX),
-    );
-    let pin_col = pinned_from_col(margin_x, col_gap, edge_x);
+    let grid = GraphGrid::for_scale(1.0, ui_scale::UiScale::from_percent(100));
+    let pin_col = grid.columns(px(HISTORY_COL_GRAPH_PX)).pin_col;
     assert!(
         pin_col < 8,
         "default width shows a handful of columns: {pin_col}"
@@ -190,22 +167,21 @@ fn displayed_column_coalescing_visits_only_displayed_columns_and_the_edge_winner
     let lanes: Vec<LanePaint> = (0..5261)
         .map(|col| LanePaint::lane((col % 64) as u8, true, false))
         .collect();
-    let last_color = lanes.last().unwrap().color_ix;
-    for selection in [None, Some(last_color)] {
+    for selection in [None, Some(0), Some(pin_col), Some(2713), Some(5260)] {
         let visited = std::cell::Cell::new(0usize);
         let winners = coalesced_lanes(
             &lanes,
             pin_col,
-            selection.is_some(),
+            selection,
             |_, lane| {
                 visited.set(visited.get() + 1);
                 lane.is_active() && lane.incoming()
             },
-            |col, lane| col >= pin_col && selection == Some(lane.color_ix),
-            (None, None),
+            None,
         );
         assert_eq!(winners.len(), pin_col + 1, "{selection:?}");
-        assert_eq!(winners.last().map(|(col, _)| *col), Some(5260));
+        let expected = selection.filter(|&col| col >= pin_col).unwrap_or(5260);
+        assert_eq!(winners.last().map(|(col, _)| *col), Some(expected));
         assert!(
             visited.get() <= pin_col + 1,
             "{selection:?}: visited {} lanes",
@@ -222,15 +198,7 @@ fn displayed_column_coalescing_visits_only_displayed_columns_and_the_edge_winner
             is_merge: false,
             from_node_cols: Default::default(),
         };
-        let continuing = continuing_winners(
-            &row,
-            pin_col,
-            false,
-            true,
-            selection.is_some(),
-            |col, lane| col >= pin_col && selection == Some(lane.color_ix),
-            |_, _| false,
-        );
+        let continuing = continuing_winners(&row, pin_col, false, true, selection, |_, _| false);
         assert_eq!(continuing.len(), pin_col + 1, "{selection:?}");
     }
 }

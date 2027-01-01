@@ -1,3 +1,6 @@
+pub(in crate::view) mod patch;
+
+use super::branch_sidebar::worktree_sort::WorktreeSort;
 use super::*;
 use gitcomet_core::domain::HistoryMode;
 use gitcomet_state::model::GitLogTagFetchMode;
@@ -10,12 +13,18 @@ pub(in crate::view) struct FileListDefaults {
     pub(in crate::view) layout: FileListLayout,
     pub(in crate::view) sort: crate::view::rows::CommitFileSort,
 }
-
-impl gpui::Global for FileListDefaults {}
+gitcomet_ui_kit::global_state!(FileListDefaults);
 
 impl FileListDefaults {
     pub(in crate::view) fn current(cx: &App) -> Self {
-        cx.try_global::<Self>().copied().unwrap_or_default()
+        cx.try_read_global::<Self>().copied().unwrap_or_default()
+    }
+    pub(in crate::view) fn set(
+        layout: FileListLayout,
+        sort: crate::view::rows::CommitFileSort,
+        cx: &mut App,
+    ) {
+        gitcomet_ui_kit::globals::set(cx, Self { layout, sort });
     }
 }
 
@@ -27,6 +36,29 @@ pub(super) struct WindowPreferences {
     pub(super) sidebar_width: Option<u32>,
     pub(super) details_width: Option<u32>,
     pub(super) sidebar_collapsed: bool,
+    pub(super) diff_placement: DiffPlacement,
+    /// Design units.
+    pub(super) history_split_height: Option<u32>,
+    pub(super) external_diff_window: Option<session::PortableWindowPlacement>,
+}
+
+impl From<&session::UiSession> for WindowPreferences {
+    fn from(session: &session::UiSession) -> Self {
+        Self {
+            width: session.window_width,
+            height: session.window_height,
+            sidebar_width: session.sidebar_width,
+            details_width: session.details_width,
+            sidebar_collapsed: session.sidebar_collapsed.unwrap_or(false),
+            diff_placement: session
+                .diff_placement
+                .as_deref()
+                .and_then(DiffPlacement::from_key)
+                .unwrap_or_default(),
+            history_split_height: session.history_split_height,
+            external_diff_window: session.external_diff_window.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -40,6 +72,7 @@ pub(super) struct AppearancePreferences {
     /// Hovered repository tabs show a close button. Middle-click and the
     /// tab's context menu close a tab either way.
     pub(super) show_repo_tab_close_button: bool,
+    pub(super) group_worktree_tabs: bool,
 }
 
 impl Default for AppearancePreferences {
@@ -56,6 +89,7 @@ impl Default for AppearancePreferences {
             timezone: Timezone::default(),
             show_timezone: true,
             show_repo_tab_close_button: true,
+            group_worktree_tabs: true,
         }
     }
 }
@@ -79,6 +113,8 @@ pub(super) struct FileListPreferences {
 pub(super) struct DiffPreferences {
     pub(super) scroll_sync: DiffScrollSync,
     pub(super) content_mode: DiffContentMode,
+    /// Every file of the list stacked in one stream, not one at a time.
+    pub(super) stream: bool,
     pub(super) whitespace_mode: DiffWhitespaceMode,
     pub(super) case_mode: DiffCaseMode,
     pub(super) layout_mode: DiffLayoutMode,
@@ -99,6 +135,7 @@ impl Default for DiffPreferences {
         Self {
             scroll_sync: DiffScrollSync::default(),
             content_mode: DiffContentMode::default(),
+            stream: false,
             whitespace_mode: DiffWhitespaceMode::default(),
             case_mode: DiffCaseMode::default(),
             layout_mode: DiffLayoutMode::default(),
@@ -110,6 +147,43 @@ impl Default for DiffPreferences {
             lens: false,
             tab_size: crate::view::tab_width::DEFAULT_TAB_WIDTH,
             show_line_numbers: true,
+        }
+    }
+}
+
+impl DiffPreferences {
+    pub(super) fn from_ui_session(session: &session::UiSession) -> Self {
+        Self {
+            scroll_sync: keyed(&session.diff_scroll_sync, DiffScrollSync::from_key),
+            content_mode: keyed(&session.diff_content_mode, DiffContentMode::from_key),
+            stream: session.diff_stream.unwrap_or(false),
+            whitespace_mode: keyed(&session.diff_whitespace_mode, DiffWhitespaceMode::from_key),
+            case_mode: keyed(&session.diff_case_mode, DiffCaseMode::from_key),
+            layout_mode: keyed(&session.diff_layout_mode, DiffLayoutMode::from_key),
+            engine: keyed(&session.diff_engine, DiffEngine::from_key),
+            view_mode: session
+                .diff_view_mode
+                .as_deref()
+                .and_then(DiffViewMode::from_key)
+                .unwrap_or(DiffViewMode::Split),
+            annotate_enabled: session.annotate_enabled.unwrap_or(false),
+            reveal_whitespace_chars: session.diff_reveal_whitespace_chars.unwrap_or(false),
+            word_wrap: session.diff_word_wrap.unwrap_or(false),
+            lens: session.diff_lens.unwrap_or(false),
+            tab_size: session
+                .diff_tab_size
+                .filter(|size| (1..=crate::view::tab_width::MAX_TAB_WIDTH).contains(size))
+                .unwrap_or(crate::view::tab_width::DEFAULT_TAB_WIDTH),
+            show_line_numbers: session.diff_show_line_numbers.unwrap_or(true),
+        }
+    }
+
+    /// What the diff viewer leaves out when it compares, as these settings say.
+    pub(super) fn comparison(&self) -> DiffComparison {
+        DiffComparison {
+            whitespace: self.whitespace_mode,
+            case: self.case_mode,
+            layout: self.layout_mode,
         }
     }
 }
@@ -265,17 +339,55 @@ impl Default for HistoryPreferences {
     }
 }
 
-/// What staging, unstaging and discarding do to the open diff.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct CommitMessageLimits {
+    pub(super) summary_warning: usize,
+    pub(super) line_limit: usize,
+}
+
+impl CommitMessageLimits {
+    pub(super) fn new(summary_warning: usize, line_limit: usize) -> Option<Self> {
+        (summary_warning > 0 && summary_warning <= line_limit).then_some(Self {
+            summary_warning,
+            line_limit,
+        })
+    }
+
+    fn from_session(session: &session::UiSession) -> Self {
+        let defaults = Self::default();
+        Self::new(
+            session
+                .commit_summary_warning
+                .unwrap_or(defaults.summary_warning),
+            session.commit_line_limit.unwrap_or(defaults.line_limit),
+        )
+        .unwrap_or_default()
+    }
+}
+
+impl Default for CommitMessageLimits {
+    fn default() -> Self {
+        Self {
+            summary_warning: gitcomet_core::commit_message::SUMMARY_SOFT_LIMIT,
+            line_limit: gitcomet_core::commit_message::LINE_LIMIT,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct StagingPreferences {
     /// Open the next file once the open one has no changes left in its list.
     pub(super) open_next_file_after_last_change: bool,
+    pub(super) commit_message_limits: CommitMessageLimits,
+    pub(super) commit_message_auto_wrap: bool,
 }
 
 impl Default for StagingPreferences {
     fn default() -> Self {
         Self {
             open_next_file_after_last_change: true,
+            commit_message_limits: CommitMessageLimits::default(),
+            commit_message_auto_wrap: true,
         }
     }
 }
@@ -338,6 +450,43 @@ impl Default for MaintenancePreferences {
     }
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(super) struct SidebarPreferences {
+    /// Keys of the hidden sections; every other section shows.
+    pub(super) hidden_sections: Arc<std::collections::BTreeSet<String>>,
+    pub(super) section_order: super::branch_sidebar::section_order::SectionOrder,
+    pub(super) worktree_sort: WorktreeSort,
+}
+
+impl SidebarPreferences {
+    fn from_ui_session(session: &session::UiSession) -> Self {
+        Self {
+            hidden_sections: Arc::new(session.sidebar_hidden_sections.clone()),
+            section_order: super::branch_sidebar::section_order::SectionOrder::from_keys(
+                &session.sidebar_section_order,
+            ),
+            worktree_sort: session
+                .sidebar_worktree_sort
+                .as_deref()
+                .and_then(WorktreeSort::from_key)
+                .unwrap_or_default(),
+        }
+    }
+
+    pub(super) fn same_sections(&self, other: &Self) -> bool {
+        self.hidden_sections == other.hidden_sections && self.section_order == other.section_order
+    }
+
+    /// Preferences that hide `hidden`, with the sections in the default order.
+    #[cfg(test)]
+    pub(super) fn hiding(hidden: std::collections::BTreeSet<String>) -> Self {
+        Self {
+            hidden_sections: Arc::new(hidden),
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct ActivityPreferences {
     pub(super) auto_open: gitcomet_state::model::GitActivityAutoOpen,
@@ -363,6 +512,8 @@ pub(super) struct UiPreferences {
     pub(super) repository: RepositoryPreferences,
     pub(super) remotes: RemotePreferences,
     pub(super) maintenance: MaintenancePreferences,
+    pub(super) submodules: gitcomet_state::model::SubmoduleSettings,
+    pub(super) sidebar: SidebarPreferences,
     pub(super) activity: ActivityPreferences,
     pub(super) terminal: TerminalPreferences,
     pub(super) large_files: gitcomet_state::model::LargeFileSettings,
@@ -374,15 +525,20 @@ fn keyed<T: Default>(key: &Option<String>, from_key: impl Fn(&str) -> Option<T>)
 }
 
 impl UiPreferences {
-    pub(super) fn from_session(session: &session::UiSession) -> Self {
+    pub(super) fn for_window(session: &session::UiSession, cx: &gpui::App) -> Self {
+        let mut preferences = Self::from_session(session);
+        if let Some(enabled) = super::preference_sync::current_tab_grouping(cx) {
+            preferences.appearance.group_worktree_tabs = enabled;
+        }
+        if let Some(sidebar) = super::panes::section_preferences::current_sidebar_preferences(cx) {
+            preferences.sidebar = sidebar;
+        }
+        preferences
+    }
+
+    fn from_session(session: &session::UiSession) -> Self {
         Self {
-            window: WindowPreferences {
-                width: session.window_width,
-                height: session.window_height,
-                sidebar_width: session.sidebar_width,
-                details_width: session.details_width,
-                sidebar_collapsed: session.sidebar_collapsed.unwrap_or(false),
-            },
+            window: WindowPreferences::from(session),
             appearance: AppearancePreferences {
                 metrics: crate::session_ui::appearance(session),
                 theme_mode: session
@@ -403,6 +559,7 @@ impl UiPreferences {
                     .unwrap_or_default(),
                 show_timezone: session.show_timezone.unwrap_or(true),
                 show_repo_tab_close_button: session.show_repo_tab_close_button.unwrap_or(true),
+                group_worktree_tabs: session.group_worktree_tabs.unwrap_or(true),
             },
             change_tracking: ChangeTrackingPreferences {
                 view: session
@@ -417,6 +574,8 @@ impl UiPreferences {
                 open_next_file_after_last_change: session
                     .open_next_file_after_last_change
                     .unwrap_or(true),
+                commit_message_auto_wrap: session.commit_message_auto_wrap.unwrap_or(true),
+                commit_message_limits: CommitMessageLimits::from_session(session),
             },
             file_lists: FileListPreferences {
                 layout: session
@@ -430,28 +589,7 @@ impl UiPreferences {
                     .and_then(crate::view::rows::CommitFileSort::from_key)
                     .unwrap_or_default(),
             },
-            diff: DiffPreferences {
-                scroll_sync: keyed(&session.diff_scroll_sync, DiffScrollSync::from_key),
-                content_mode: keyed(&session.diff_content_mode, DiffContentMode::from_key),
-                whitespace_mode: keyed(&session.diff_whitespace_mode, DiffWhitespaceMode::from_key),
-                case_mode: keyed(&session.diff_case_mode, DiffCaseMode::from_key),
-                layout_mode: keyed(&session.diff_layout_mode, DiffLayoutMode::from_key),
-                engine: keyed(&session.diff_engine, DiffEngine::from_key),
-                view_mode: session
-                    .diff_view_mode
-                    .as_deref()
-                    .and_then(DiffViewMode::from_key)
-                    .unwrap_or(DiffViewMode::Split),
-                annotate_enabled: session.annotate_enabled.unwrap_or(false),
-                reveal_whitespace_chars: session.diff_reveal_whitespace_chars.unwrap_or(false),
-                word_wrap: session.diff_word_wrap.unwrap_or(false),
-                lens: session.diff_lens.unwrap_or(false),
-                tab_size: session
-                    .diff_tab_size
-                    .filter(|size| (1..=crate::view::tab_width::MAX_TAB_WIDTH).contains(size))
-                    .unwrap_or(crate::view::tab_width::DEFAULT_TAB_WIDTH),
-                show_line_numbers: session.diff_show_line_numbers.unwrap_or(true),
-            },
+            diff: DiffPreferences::from_ui_session(session),
             security: SecurityPreferences {
                 remote_markdown_images: session
                     .remote_markdown_image_policy
@@ -517,6 +655,12 @@ impl UiPreferences {
             maintenance: MaintenancePreferences {
                 recommend: session.recommend_repo_maintenance.unwrap_or(true),
             },
+            submodules: gitcomet_state::model::SubmoduleSettings {
+                follow_pointers: session
+                    .follow_submodule_pointers
+                    .unwrap_or(gitcomet_state::model::SubmoduleSettings::default().follow_pointers),
+            },
+            sidebar: SidebarPreferences::from_ui_session(session),
             activity: ActivityPreferences {
                 auto_open: session.git_activity_auto_open.unwrap_or_default(),
             },
@@ -544,6 +688,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn worktree_sort_restores_saved_choices_and_defaults_to_git_order() {
+        for (raw, expected) in [
+            (None, WorktreeSort::GitOrder),
+            (Some("future_mode"), WorktreeSort::GitOrder),
+            (Some("git_order"), WorktreeSort::GitOrder),
+            (Some("activity_newest"), WorktreeSort::ActivityNewest),
+            (Some("activity_oldest"), WorktreeSort::ActivityOldest),
+            (Some("branch_ascending"), WorktreeSort::BranchAscending),
+            (Some("branch_descending"), WorktreeSort::BranchDescending),
+            (Some("folder_ascending"), WorktreeSort::FolderAscending),
+            (Some("folder_descending"), WorktreeSort::FolderDescending),
+        ] {
+            let preferences = UiPreferences::from_session(&session::UiSession {
+                sidebar_worktree_sort: raw.map(str::to_owned),
+                ..Default::default()
+            });
+            assert_eq!(preferences.sidebar.worktree_sort, expected);
+        }
+    }
+
+    #[test]
     fn history_branch_names_restores_modes_and_defaults_unknown_values() {
         for (raw, expected) in [
             (None, HistoryBranchNamesMode::SeparateColumn),
@@ -563,6 +728,26 @@ mod tests {
     }
 
     #[test]
+    fn commit_limits_restore_together_and_ignore_invalid_pairs() {
+        for (warning, limit, expected) in [
+            (None, None, (50, 72)),
+            (Some(60), Some(90), (60, 90)),
+            (Some(0), Some(90), (50, 72)),
+            (Some(90), Some(60), (50, 72)),
+        ] {
+            let session = session::UiSession {
+                commit_summary_warning: warning,
+                commit_line_limit: limit,
+                ..Default::default()
+            };
+            let limits = UiPreferences::from_session(&session)
+                .staging
+                .commit_message_limits;
+            assert_eq!((limits.summary_warning, limits.line_limit), expected);
+        }
+    }
+
+    #[test]
     fn session_defaults_are_resolved_once() {
         let preferences = UiPreferences::from_session(&session::UiSession::default());
         assert_eq!(preferences, UiPreferences::default());
@@ -572,6 +757,7 @@ mod tests {
         assert!(preferences.history.show_graph);
         assert!(preferences.history.show_graph_gradient);
         assert!(preferences.appearance.show_repo_tab_close_button);
+        assert!(preferences.appearance.group_worktree_tabs);
         // The store carries its own default for the reducer; the two must agree
         // or the Files tab would follow the selection until the first sync.
         assert_eq!(
@@ -585,6 +771,10 @@ mod tests {
         assert_eq!(
             preferences.maintenance.recommend,
             gitcomet_state::model::MaintenanceSettings::default().recommend
+        );
+        assert_eq!(
+            preferences.submodules,
+            gitcomet_state::model::SubmoduleSettings::default()
         );
         assert_eq!(
             preferences.security.remote_markdown_images,

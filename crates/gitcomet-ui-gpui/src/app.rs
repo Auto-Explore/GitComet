@@ -22,11 +22,11 @@ use gitcomet_state::session;
 use gitcomet_state::store::AppStore;
 
 use gpui::{
-    Action, AnyWindowHandle, App, AppContext, BorrowAppContext, Bounds, DisplayId, KeyBinding,
-    Pixels, Size, TitlebarOptions, Unbind, Window, WindowBounds, WindowDecorations, WindowId,
-    WindowOptions, actions, point, px, size,
+    Action, AnyWindowHandle, App, Bounds, DisplayId, KeyBinding, Pixels, Size, TitlebarOptions,
+    Unbind, Window, WindowBounds, WindowDecorations, WindowId, WindowOptions, actions,
+    context::AppContextEntity, point, px, size,
 };
-#[cfg(target_os = "macos")]
+#[cfg(any(test, target_os = "macos"))]
 use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 use rustc_hash::{FxHashMap, FxHashSet};
 #[cfg(target_os = "macos")]
@@ -47,6 +47,8 @@ pub(super) const FOCUSED_MERGETOOL_EXIT_SUCCESS: i32 = 0;
 pub(super) const FOCUSED_MERGETOOL_EXIT_ERROR: i32 = 2;
 
 mod bindings;
+#[cfg(feature = "component-gallery")]
+pub mod gallery;
 mod launch;
 mod menus;
 mod placement;
@@ -67,6 +69,7 @@ actions!(
     [
         NewWindow,
         OpenSettings,
+        OpenRepositorySettings,
         OpenInCodeEditor,
         OpenRepository,
         CloneRepository,

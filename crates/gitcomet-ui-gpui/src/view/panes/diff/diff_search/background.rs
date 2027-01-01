@@ -295,7 +295,7 @@ impl DiffRenderer {
             conflict: (
                 self.conflict_resolver.conflict_rev,
                 self.conflict_resolver.source_hash,
-                self.conflict_resolver.resolver_pending_recompute_seq,
+                self.conflict_edits.preview.generation,
                 self.conflict_resolver.view_mode,
                 self.conflict_resolver.hide_resolved,
             ),
@@ -537,6 +537,14 @@ impl DiffRenderer {
                     // Provider pages are cached, so reading rows through them
                     // would keep the whole patch materialized.
                     let patch_line = |ix: usize| -> Option<FileDiffLineText> {
+                        if source_lines || wrapped {
+                            return match &patch {
+                                Some(provider) => provider.content_line_text(ix),
+                                None => patch_rows
+                                    .get(ix)
+                                    .map(crate::view::diff_utils::diff_content_line_text),
+                            };
+                        }
                         match &patch {
                             Some(provider) => provider.line_text(ix).map(Into::into),
                             None => patch_rows.get(ix).map(|row| row.text.clone().into()),
@@ -578,26 +586,18 @@ impl DiffRenderer {
                             })
                         }
                     } else if view == DiffViewMode::Inline {
-                        if source_lines {
-                            return match &patch {
-                                Some(provider) => provider.content_line_text(ix),
-                                None => patch_rows
-                                    .get(ix)
-                                    .map(crate::view::diff_utils::diff_content_line_text),
-                            };
-                        }
-                        if let Some(header) = headers.get(&ix) {
+                        if !source_lines && let Some(header) = headers.get(&ix) {
                             return Some(header.as_ref().into());
                         }
-                        return patch_line(ix).map(|line| {
-                            if line.as_ref().contains('\t') {
+                        let line = patch_line(ix)?;
+                        if !source_lines && !wrapped && line.has_tabs_without_loading() {
+                            return Some(
                                 crate::view::tab_width::expand_patch_tabs(tab_width, line.as_ref())
                                     .into_owned()
-                                    .into()
-                            } else {
-                                line
-                            }
-                        });
+                                    .into(),
+                            );
+                        }
+                        Some(line)
                     } else {
                         match split
                             .as_ref()
@@ -673,9 +673,28 @@ impl DiffRenderer {
         }))
     }
 
-    pub(super) fn diff_search_start_background(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(in crate::view::panes::diff) fn diff_search_start_background(
+        &mut self,
+        cx: &mut gpui::Context<Self>,
+    ) {
         if self.diff_search_worker_running || self.diff_search_pending_previous_query.is_none() {
             return;
+        }
+        // The file build and the first wrapped layout both change the row
+        // numbers. Each resumes the pending search once its rows are ready.
+        if matches!(
+            self.diff_search_pending_finalize,
+            DiffSearchFinalizeMode::RevealLine(_)
+        ) {
+            if self.diff_surface().wants_file_diff && self.file_diff_cache_inflight.is_some() {
+                return;
+            }
+            if self.diff_word_wrap && self.file_diff_cache_error.is_none() {
+                self.ensure_diff_visible_indices_for_search();
+                if !self.diff_wrap_projection_active() && self.diff_source_visible_len() > 0 {
+                    return;
+                }
+            }
         }
         self.diff_search_pending_previous_query.take();
         if !self.diff_search_active {
@@ -738,14 +757,7 @@ impl DiffRenderer {
                     this.file_editor_search_rev = this.file_editor_search_rev.wrapping_add(1);
                     this.diff_search_finalize_matches(finalize);
                     let step = std::mem::take(&mut this.diff_search_pending_navigation);
-                    let len = this.diff_search_matches.len();
-                    if len > 0 && step != 0 {
-                        let current = this.diff_search_match_ix.unwrap_or(0).min(len - 1);
-                        let offset = step.rem_euclid(len as isize) as usize;
-                        let ix = (current + offset) % len;
-                        this.diff_search_match_ix = Some(ix);
-                        this.diff_search_scroll_to_visible_ix(this.diff_search_matches[ix]);
-                    }
+                    this.advance_diff_match(step);
                     cx.notify();
                 } else if this.diff_search_active && this.diff_search_debounce_seq == sequence {
                     // A resize/projection change can happen while the worker

@@ -39,6 +39,17 @@ pub fn identity() -> ProductIdentity {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn example_clipboard_actions_use_the_ui_kit() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let offenders =
+            gitcomet_ui_kit::test_support::source_guards::direct_clipboard_access(&src, &[]);
+        assert!(
+            offenders.is_empty(),
+            "Direct clipboard access in {offenders:?}"
+        );
+    }
+
+    #[test]
     fn identity_is_neutral() {
         let identity = super::identity();
         assert_eq!(identity.display_name(), "Comet Example");

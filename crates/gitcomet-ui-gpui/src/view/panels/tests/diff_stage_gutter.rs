@@ -93,9 +93,7 @@ fn open_stage_gutter_view(
     &mut gpui::VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_stage_gutter",
         std::process::id()
@@ -832,9 +830,7 @@ fn open_generated_diff_view_with_status(
     );
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1600.0), px(1000.0)));
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_generated_diff_{}",
@@ -858,12 +854,14 @@ fn open_generated_diff_view_with_status(
                 path: format!("src/gen/file_{ix:06}.rs").into(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             })
             .collect();
         unstaged.push(gitcomet_core::domain::FileStatus {
             path: path.clone(),
             kind: gitcomet_core::domain::FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         });
         unstaged.sort_by(|a, b| a.path.cmp(&b.path));
         repo.status = Loadable::Ready(
@@ -907,7 +905,7 @@ fn open_generated_diff_view_with_status(
 ///
 /// `GITCOMET_BENCH_DIFF_LINES` (3000) lines, every fifth one changed;
 /// `GITCOMET_BENCH_DIFF_SPLIT` set draws the split view. Run with
-/// `--ignored --nocapture` and one test thread for clean allocation counts.
+/// `--ignored --nocapture` and one test thread for clean timings.
 #[gpui::test]
 #[ignore]
 fn diff_view_real_frame_benchmark(cx: &mut gpui::TestAppContext) {

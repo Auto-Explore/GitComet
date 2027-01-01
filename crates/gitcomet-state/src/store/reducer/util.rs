@@ -1,4 +1,7 @@
 use super::conflict_load::{start_conflict_target_reload, start_current_conflict_target_reload};
+pub(super) use crate::diff_session::preview::{
+    DiffTargetPreviewFlags, diff_target_preview_flags, probed_image, probes_image_content,
+};
 use crate::model::LoadKind;
 use crate::model::{
     AppNotification, AppNotificationKind, AppState, CommandLogEntry, CommandLogKind,
@@ -9,13 +12,11 @@ use crate::msg::{ReferenceEffect, StatusEffect};
 use crate::store::reducer::prepared::ReducerInputs;
 #[cfg(test)]
 use gitcomet_core::domain::Upstream;
-use gitcomet_core::domain::{
-    CommitId, DiffArea, DiffTarget, FileStatus, FileStatusKind, SignatureFormats,
-};
+use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, FileStatus, SignatureFormats};
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use gitcomet_core::services::{CommandOutput, UPSTREAM_CONFIG_WRITE_FAILED};
 use rustc_hash::FxHashSet;
-use smallvec::{Array, SmallVec};
+use smallvec::SmallVec;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -140,7 +141,7 @@ pub(super) fn set_commit_signature_targets(
 const DIFF_RELOAD_MAX_EFFECTS: usize = 3;
 const PRIMARY_REFRESH_MAX_EFFECTS: usize = 5;
 const FULL_REFRESH_MAX_EFFECTS: usize = 8;
-const BACKGROUND_METADATA_MAX_EFFECTS: usize = 3;
+const BACKGROUND_METADATA_MAX_EFFECTS: usize = 4;
 
 pub(super) trait EffectAccumulator {
     fn push_effect(&mut self, effect: Effect);
@@ -152,25 +153,9 @@ impl EffectAccumulator for Vec<Effect> {
     }
 }
 
-impl<A> EffectAccumulator for SmallVec<A>
-where
-    A: Array<Item = Effect>,
-{
+impl<const N: usize> EffectAccumulator for SmallVec<Effect, N> {
     fn push_effect(&mut self, effect: Effect) {
         self.push(effect);
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct DiffTargetPreviewFlags {
-    pub wants_image: bool,
-    pub is_svg: bool,
-}
-
-impl DiffTargetPreviewFlags {
-    /// Whether the target has text to read: not an image, unless an SVG.
-    pub(super) fn reads_text(self) -> bool {
-        !self.wants_image || self.is_svg
     }
 }
 
@@ -189,89 +174,6 @@ pub(super) struct SelectedDiffLoadPlan {
 pub(super) enum SelectedConflictTarget<'a> {
     Current,
     Path(&'a Path),
-}
-
-fn path_preview_flags(path: &Path) -> DiffTargetPreviewFlags {
-    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
-        return DiffTargetPreviewFlags::default();
-    };
-
-    match ext.as_bytes() {
-        [a, b, c] => match (
-            a.to_ascii_lowercase(),
-            b.to_ascii_lowercase(),
-            c.to_ascii_lowercase(),
-        ) {
-            (b's', b'v', b'g') => DiffTargetPreviewFlags {
-                wants_image: true,
-                is_svg: true,
-            },
-            (b'p', b'n', b'g')
-            | (b'j', b'p', b'g')
-            | (b'g', b'i', b'f')
-            | (b'b', b'm', b'p')
-            | (b'i', b'c', b'o')
-            | (b't', b'i', b'f') => DiffTargetPreviewFlags {
-                wants_image: true,
-                is_svg: false,
-            },
-            _ => DiffTargetPreviewFlags::default(),
-        },
-        [a, b, c, d] => match (
-            a.to_ascii_lowercase(),
-            b.to_ascii_lowercase(),
-            c.to_ascii_lowercase(),
-            d.to_ascii_lowercase(),
-        ) {
-            (b'j', b'p', b'e', b'g') | (b'w', b'e', b'b', b'p') => DiffTargetPreviewFlags {
-                wants_image: true,
-                is_svg: false,
-            },
-            (b't', b'i', b'f', b'f') => DiffTargetPreviewFlags {
-                wants_image: true,
-                is_svg: false,
-            },
-            _ => DiffTargetPreviewFlags::default(),
-        },
-        _ => DiffTargetPreviewFlags::default(),
-    }
-}
-
-/// Whether `target` is a file whose name does not say if it is an image: one
-/// without an extension. Its bytes are loaded to look.
-pub(super) fn probes_image_content(target: &DiffTarget) -> bool {
-    target
-        .file_path()
-        .is_some_and(|path| path.extension().is_none())
-}
-
-/// Whether `bytes` start with the signature of an image the image view
-/// decodes. Only signatures no text file starts with count, which leaves out
-/// BMP's and ICO's two bytes.
-pub(super) fn has_image_signature(bytes: &[u8]) -> bool {
-    const SIGNATURES: [&[u8]; 6] = [
-        b"\x89PNG\r\n\x1a\n",
-        b"\xff\xd8\xff",
-        b"GIF87a",
-        b"GIF89a",
-        b"II*\0",
-        b"MM\0*",
-    ];
-    SIGNATURES
-        .iter()
-        .any(|signature| bytes.starts_with(signature))
-        || (bytes.get(..4) == Some(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
-}
-
-pub(super) fn diff_target_preview_flags(target: &DiffTarget) -> DiffTargetPreviewFlags {
-    match target {
-        DiffTarget::WorkingTree { path, .. } => path_preview_flags(path),
-        DiffTarget::Commit { path, .. }
-        | DiffTarget::CommitRange {
-            path: Some(path), ..
-        } => path_preview_flags(path),
-        _ => DiffTargetPreviewFlags::default(),
-    }
 }
 
 #[cfg(test)]
@@ -294,7 +196,34 @@ fn classify_diff_target(
     repo_state: &RepoState,
     target: &DiffTarget,
 ) -> DiffTargetClassification {
-    let is_submodule = match target {
+    let diff = &repo_state.diff_state;
+    if matches!(target, DiffTarget::Commit { .. })
+        && diff.diff_target.as_ref() == Some(target)
+        && repo_state.history_state.listed_files(target).is_none()
+    {
+        if !matches!(diff.submodule_summary, Loadable::NotLoaded) {
+            return DiffTargetClassification::Submodule;
+        }
+        if !diff.content_preview {
+            return DiffTargetClassification::Ordinary(diff.one_sided_side);
+        }
+    }
+    if diff_target_is_submodule(inputs, repo_state, target) {
+        return DiffTargetClassification::Submodule;
+    }
+    if diff.content_preview {
+        return DiffTargetClassification::Ordinary(None);
+    }
+    DiffTargetClassification::Ordinary(repo_state.one_sided_change_side(target))
+}
+
+/// Whether `target` is a submodule, shown as a summary and never as a diff.
+pub(super) fn diff_target_is_submodule(
+    inputs: &ReducerInputs,
+    repo_state: &RepoState,
+    target: &DiffTarget,
+) -> bool {
+    match target {
         DiffTarget::WorkingTree { path, area, .. } => {
             match repo_state.status_entries_for_area(*area) {
                 // A resumed tab plans its kept selection before status reloads.
@@ -319,14 +248,7 @@ fn classify_diff_target(
             .committed_file_change(target)
             .is_some_and(|file| file.is_submodule),
         DiffTarget::CommitRange { .. } => false,
-    };
-    if is_submodule {
-        return DiffTargetClassification::Submodule;
     }
-    if repo_state.diff_state.content_preview {
-        return DiffTargetClassification::Ordinary(None);
-    }
-    DiffTargetClassification::Ordinary(repo_state.one_sided_change_side(target))
 }
 
 pub(super) fn selected_diff_load_plan(
@@ -564,27 +486,14 @@ pub(super) fn selected_conflict_target<'a>(
     repo_state: &RepoState,
     target: &'a DiffTarget,
 ) -> Option<SelectedConflictTarget<'a>> {
-    let DiffTarget::WorkingTree { path, area, .. } = target else {
-        return None;
-    };
-    if *area != DiffArea::Unstaged {
-        return None;
-    }
-
-    if repo_state.conflict_state.conflict_file_path.as_deref() == Some(path.as_path()) {
-        return Some(SelectedConflictTarget::Current);
-    }
-
-    // Fast path: skip the full scan when status has no unstaged conflicts.
-    if !repo_state.has_unstaged_conflicts {
-        return None;
-    }
-
-    repo_state
-        .worktree_status_entries()?
-        .iter()
-        .find(|entry| entry.path == *path && entry.kind == FileStatusKind::Conflicted)
-        .map(|_| SelectedConflictTarget::Path(path.as_path()))
+    let path = repo_state.conflict_target_path(target)?;
+    Some(
+        if repo_state.conflict_state.conflict_file_path.as_deref() == Some(path) {
+            SelectedConflictTarget::Current
+        } else {
+            SelectedConflictTarget::Path(path)
+        },
+    )
 }
 
 pub(super) fn diff_reload_effect_count(
@@ -619,6 +528,8 @@ pub(super) fn replan_one_sided_change(
     inputs: &ReducerInputs,
     repo_state: &mut RepoState,
 ) -> Vec<Effect> {
+    let restoring = repo_state.navigation.awaiting_diff_stream();
+    super::diff_selection::resume_restored_stream(inputs, repo_state);
     let mut effects = super::diff_session::record_one_sided_sides(repo_state);
     let Some(target) = repo_state.diff_state.diff_target.clone() else {
         return effects;
@@ -631,11 +542,14 @@ pub(super) fn replan_one_sided_change(
     let listed_side = (!repo_state.diff_state.content_preview)
         .then(|| repo_state.one_sided_change_side(&target))
         .flatten();
-    if listed_side == repo_state.diff_state.one_sided_side {
+    if !restoring && listed_side == repo_state.diff_state.one_sided_side {
         return effects;
     }
     let plan = selected_diff_load_plan(inputs, repo_state, &target);
-    if plan.one_sided_side == repo_state.diff_state.one_sided_side {
+    let summary = !matches!(repo_state.diff_state.submodule_summary, Loadable::NotLoaded);
+    if plan.one_sided_side == repo_state.diff_state.one_sided_side
+        && plan.load_submodule_summary == summary
+    {
         return effects;
     }
     apply_selected_diff_load_plan_state(repo_state, plan);
@@ -956,19 +870,7 @@ pub(super) fn append_refresh_primary_effects(
         return;
     }
 
-    if repo_state.loads_in_flight.request(LoadKind::HeadBranch) {
-        effects.push_effect(Effect::References(ReferenceEffect::LoadHeadBranch {
-            repo_id,
-        }));
-    }
-    if repo_state
-        .loads_in_flight
-        .request(LoadKind::UpstreamDivergence)
-    {
-        effects.push_effect(Effect::References(
-            ReferenceEffect::LoadUpstreamDivergence { repo_id },
-        ));
-    }
+    append_tracking_refresh_effects(repo_state, effects);
     append_requested_rebase_and_merge_refresh_effects(repo_state, effects);
     append_requested_status_refresh_effects(repo_state, effects);
     if let Some(effect) = request_log_effect(repo_state, log_request) {
@@ -1001,10 +903,28 @@ pub(super) fn append_refresh_full_effects(
     _git_log_settings: GitLogSettings,
     effects: &mut impl EffectAccumulator,
 ) {
-    let repo_id = repo_state.id;
-
     // Prioritize UI-critical loads (status + log) early. The executor is a FIFO queue, so this
     // ordering can materially impact perceived responsiveness when switching repositories.
+    append_tracking_refresh_effects(repo_state, effects);
+    append_requested_status_refresh_effects(repo_state, effects);
+    append_history_and_branch_effects(repo_state, effects);
+    append_requested_rebase_and_merge_refresh_effects(repo_state, effects);
+}
+
+/// Updating another branch or publishing a commit leaves this checkout alone.
+/// A linked checkout that actually moved gets its own full refresh.
+pub(super) fn refresh_branch_effects(repo_state: &mut RepoState) -> Vec<Effect> {
+    let mut effects = Vec::with_capacity(6);
+    append_tracking_refresh_effects(repo_state, &mut effects);
+    append_history_and_branch_effects(repo_state, &mut effects);
+    effects
+}
+
+fn append_tracking_refresh_effects(
+    repo_state: &mut RepoState,
+    effects: &mut impl EffectAccumulator,
+) {
+    let repo_id = repo_state.id;
     if repo_state.loads_in_flight.request(LoadKind::HeadBranch) {
         effects.push_effect(Effect::References(ReferenceEffect::LoadHeadBranch {
             repo_id,
@@ -1018,7 +938,13 @@ pub(super) fn append_refresh_full_effects(
             ReferenceEffect::LoadUpstreamDivergence { repo_id },
         ));
     }
-    append_requested_status_refresh_effects(repo_state, effects);
+}
+
+fn append_history_and_branch_effects(
+    repo_state: &mut RepoState,
+    effects: &mut impl EffectAccumulator,
+) {
+    let repo_id = repo_state.id;
     let log_request = refresh_log_request(repo_state);
     if let Some(effect) = request_log_effect(repo_state, log_request) {
         repo_state.set_log_loading_more(false);
@@ -1037,7 +963,6 @@ pub(super) fn append_refresh_full_effects(
             repo_id,
         }));
     }
-    append_requested_rebase_and_merge_refresh_effects(repo_state, effects);
 }
 
 pub(super) fn append_auto_background_metadata_effects(
@@ -1050,6 +975,11 @@ pub(super) fn append_auto_background_metadata_effects(
     }
 
     let repo_id = repo_state.id;
+    if repo_state.pending.git_flow_reload
+        && let Some(effect) = super::git_flow::request_load(repo_state)
+    {
+        effects.push_effect(effect);
+    }
     append_tag_load_effects(repo_state, git_log_settings, effects);
 
     if matches!(
@@ -1177,18 +1107,19 @@ pub(super) fn push_command_log(
             RepoCommandKind::Pull { .. } | RepoCommandKind::PullBranch { .. } => {
                 CommandLogKind::Pull
             }
+            RepoCommandKind::GitFlow(command) if command.push_failed() => {
+                CommandLogKind::GitFlowPushFailed
+            }
+            RepoCommandKind::GitFlow(command) if ok && command.offers_undo() => {
+                CommandLogKind::GitFlowUndoableFinish
+            }
+            RepoCommandKind::GitFlow(command) if command.changes_head() => CommandLogKind::GitFlow,
             _ => CommandLogKind::Other,
         },
         command: command_text,
         summary,
         stdout: command_log_text(&output.stdout),
-        stderr: if output.stderr.is_empty() {
-            error
-                .map(format_error_for_user)
-                .map_or_else(|| Arc::from(""), |text| command_log_text(&text))
-        } else {
-            command_log_text(&output.stderr)
-        },
+        stderr: command_log_text(&command_stderr(output, error)),
         announce_success: command_success_is_worth_announcing(command),
         handled_by_prompt,
         failure_id: error.and_then(|error| match error.kind() {
@@ -1198,6 +1129,40 @@ pub(super) fn push_command_log(
         hook_operation_id: repo_state.feedback.command_log_operation_id,
     };
     repo_state.feedback_mut().push_command_result(entry);
+}
+
+/// What the command printed to stderr, then its error, one per line.
+fn command_stderr(output: &CommandOutput, error: Option<&Error>) -> String {
+    match error.map(format_error_for_user) {
+        None => output.stderr.clone(),
+        Some(error) if output.stderr.is_empty() => error,
+        Some(error) => format!("{}\n{error}", output.stderr.trim_end()),
+    }
+}
+
+/// Logs a failed command with what it printed before failing: a Git Flow
+/// run whose push alone failed keeps its local steps' output.
+pub(super) fn push_failed_command_log(
+    inputs: &ReducerInputs,
+    repo_state: &mut RepoState,
+    command: &RepoCommandKind,
+    error: &Error,
+    handled_by_prompt: bool,
+) {
+    let nothing = CommandOutput::default();
+    let printed = match command {
+        RepoCommandKind::GitFlow(command) => command.finished_locally(),
+        _ => None,
+    };
+    push_command_log(
+        inputs,
+        repo_state,
+        false,
+        command,
+        printed.unwrap_or(&nothing),
+        Some(error),
+        handled_by_prompt,
+    );
 }
 
 pub(super) fn push_action_log(
@@ -1358,15 +1323,133 @@ fn sequencer_operation_label(output: &CommandOutput, error: Option<&Error>) -> &
         .unwrap_or("Rebase")
 }
 
+fn branch_op_summary(op: &crate::msg::BranchOp, output: &CommandOutput) -> String {
+    use crate::msg::BranchOp;
+    match op {
+        BranchOp::SetUpstream { branch, upstream } => {
+            format!(
+                "Branch {branch}: Upstream set to {}/{}",
+                upstream.remote, upstream.branch
+            )
+        }
+        BranchOp::UnsetUpstream { branch } => format!("Branch {branch}: Upstream unlinked"),
+        BranchOp::FastForward(request) if output.stdout.contains("already up to date") => {
+            format!("Branch {}: Already up to date", request.branch)
+        }
+        BranchOp::FastForward(request) => format!(
+            "Branch {}: Fast-forwarded to {}/{}",
+            request.branch, request.upstream.remote, request.upstream.branch
+        ),
+        BranchOp::Push(_) => format!("{}: {}", op.detail(), push_outcome_or(output, "Pushed")),
+    }
+}
+
 /// How a push ended, from its stderr. One that sets an upstream (`-u`, or
 /// `push.autoSetupRemote`) exits 0 when only saving the upstream failed.
 fn push_outcome(output: &CommandOutput) -> &'static str {
+    push_outcome_or(output, "Completed")
+}
+
+fn push_outcome_or(output: &CommandOutput, success: &'static str) -> &'static str {
     if output.stderr.contains(UPSTREAM_CONFIG_WRITE_FAILED) {
         "Pushed, but the upstream was not saved"
     } else if output.stderr.contains("Everything up-to-date") {
         "Everything up-to-date"
     } else {
-        "Completed"
+        success
+    }
+}
+
+/// What a failed command's log entry names it.
+fn failure_label(
+    command: &RepoCommandKind,
+    output: &CommandOutput,
+    error: Option<&Error>,
+) -> &'static str {
+    use gitcomet_core::services::ConflictSide;
+
+    match command {
+        RepoCommandKind::FetchAll
+        | RepoCommandKind::FetchRemote { .. }
+        | RepoCommandKind::FetchRefspecs { .. } => "Fetch",
+        RepoCommandKind::PruneMergedBranches => "Prune merged branches",
+        RepoCommandKind::PruneLocalTags => "Prune local tags",
+        RepoCommandKind::RunMaintenance => "Maintenance",
+        RepoCommandKind::Pull { .. } => "Pull",
+        RepoCommandKind::PullBranch { .. } => "Pull",
+        RepoCommandKind::MergeRef { .. } => "Merge",
+        RepoCommandKind::SquashRef { .. } => "Squash",
+        RepoCommandKind::PushWithTags { push } => push.request.mode.label(),
+        RepoCommandKind::Push => "Push",
+        RepoCommandKind::PushAfterCommit { .. } => "Push after commit",
+        RepoCommandKind::ForcePush => "Force push",
+        RepoCommandKind::ForcePushWithLease { .. } => "Force push with lease",
+        RepoCommandKind::PushSetUpstream { .. } => "Push",
+        RepoCommandKind::PushSubmodules { .. } => "Push submodules",
+        RepoCommandKind::BranchOp(crate::msg::BranchOp::SetUpstream { .. }) => {
+            "Set as tracking upstream"
+        }
+        RepoCommandKind::BranchOp(crate::msg::BranchOp::UnsetUpstream { .. }) => {
+            "Unlink upstream branch"
+        }
+        RepoCommandKind::DeleteRemoteBranch { .. } => "Delete remote branch",
+        RepoCommandKind::DeleteRemoteBranches { .. } => "Delete remote branches",
+        RepoCommandKind::PushTag { .. } => "Push tag",
+        RepoCommandKind::BranchOp(op) => op.label(),
+        RepoCommandKind::DeleteRemoteTag { .. } => "Delete remote tag",
+        RepoCommandKind::Reset { .. } => "Reset",
+        RepoCommandKind::SquashCommits { .. } => "Squash",
+        RepoCommandKind::RewordCommit { .. } => "Edit commit message",
+        RepoCommandKind::Rebase { .. } => "Rebase",
+        RepoCommandKind::RebaseContinue | RepoCommandKind::RebaseAbort => {
+            sequencer_operation_label(output, error)
+        }
+        RepoCommandKind::InteractiveRebase { interactive, .. } => {
+            if *interactive {
+                "Interactive rebase"
+            } else {
+                "Rebase"
+            }
+        }
+        RepoCommandKind::InteractiveCherryPick { .. } => "Cherry-pick",
+        RepoCommandKind::CherryPick { .. } => "Cherry-pick",
+        RepoCommandKind::Revert { .. } => "Revert",
+        RepoCommandKind::ApplyFileChange { .. } => "Apply change",
+        RepoCommandKind::MergeAbort => "Merge",
+        RepoCommandKind::CreateTag { .. } => "Tag",
+        RepoCommandKind::DeleteTag { .. } => "Tag",
+        RepoCommandKind::AddRemote { .. } => "Remote",
+        RepoCommandKind::RemoveRemote { .. } => "Remote",
+        RepoCommandKind::SetRemoteUrl { .. } => "Remote",
+        RepoCommandKind::CheckoutConflict { side, .. } => match side {
+            ConflictSide::Ours => "Checkout ours",
+            ConflictSide::Theirs => "Checkout theirs",
+        },
+        RepoCommandKind::AcceptConflictDeletion { .. } => "Accept deletion",
+        RepoCommandKind::CheckoutConflictBase { .. } => "Checkout base",
+        RepoCommandKind::LaunchMergetool { .. } => "Mergetool",
+        RepoCommandKind::SaveWorktreeFile { .. } => "Save file",
+        RepoCommandKind::AppendGitignorePatterns { .. } => "Update .gitignore",
+        RepoCommandKind::LargeFile { command } => command.label(),
+        RepoCommandKind::GitFlow(command) => command.label(),
+        RepoCommandKind::AppendGitattributesRule { .. } => "Update .gitattributes",
+        RepoCommandKind::ExportPatch { .. } | RepoCommandKind::ApplyPatch { .. } => "Patch",
+        RepoCommandKind::AddWorktree { .. }
+        | RepoCommandKind::RemoveWorktree { .. }
+        | RepoCommandKind::ForceRemoveWorktree { .. } => "Worktree",
+        RepoCommandKind::AddSubmodule { .. }
+        | RepoCommandKind::UpdateSubmodules { .. }
+        | RepoCommandKind::LoadSubmodule { .. }
+        | RepoCommandKind::ChangeSubmodulePointer { .. }
+        | RepoCommandKind::RemoveSubmodule { .. } => "Submodule",
+        RepoCommandKind::StageHunk | RepoCommandKind::UnstageHunk => "Hunk",
+        RepoCommandKind::ApplyWorktreePatch { reverse } => {
+            if *reverse {
+                "Discard"
+            } else {
+                "Patch"
+            }
+        }
     }
 }
 
@@ -1379,82 +1462,7 @@ fn summarize_command(
     use gitcomet_core::services::ConflictSide;
 
     if !ok {
-        let label = match command {
-            RepoCommandKind::FetchAll
-            | RepoCommandKind::FetchRemote { .. }
-            | RepoCommandKind::FetchRefspecs { .. } => "Fetch",
-            RepoCommandKind::PruneMergedBranches => "Prune merged branches",
-            RepoCommandKind::PruneLocalTags => "Prune local tags",
-            RepoCommandKind::RunMaintenance => "Maintenance",
-            RepoCommandKind::Pull { .. } => "Pull",
-            RepoCommandKind::PullBranch { .. } => "Pull",
-            RepoCommandKind::MergeRef { .. } => "Merge",
-            RepoCommandKind::SquashRef { .. } => "Squash",
-            RepoCommandKind::PushWithTags { request } => request.mode.label(),
-            RepoCommandKind::Push => "Push",
-            RepoCommandKind::PushAfterCommit { .. } => "Push after commit",
-            RepoCommandKind::ForcePush => "Force push",
-            RepoCommandKind::ForcePushWithLease { .. } => "Force push with lease",
-            RepoCommandKind::PushSetUpstream { .. } => "Push",
-            RepoCommandKind::SetUpstreamBranch { .. } => "Set as tracking upstream",
-            RepoCommandKind::UnsetUpstreamBranch { .. } => "Unlink upstream branch",
-            RepoCommandKind::DeleteRemoteBranch { .. } => "Delete remote branch",
-            RepoCommandKind::DeleteRemoteBranches { .. } => "Delete remote branches",
-            RepoCommandKind::PushTag { .. } => "Push tag",
-            RepoCommandKind::DeleteRemoteTag { .. } => "Delete remote tag",
-            RepoCommandKind::Reset { .. } => "Reset",
-            RepoCommandKind::SquashCommits { .. } => "Squash",
-            RepoCommandKind::RewordCommit { .. } => "Edit commit message",
-            RepoCommandKind::Rebase { .. } => "Rebase",
-            RepoCommandKind::RebaseContinue | RepoCommandKind::RebaseAbort => {
-                sequencer_operation_label(output, error)
-            }
-            RepoCommandKind::InteractiveRebase { interactive, .. } => {
-                if *interactive {
-                    "Interactive rebase"
-                } else {
-                    "Rebase"
-                }
-            }
-            RepoCommandKind::InteractiveCherryPick { .. } => "Cherry-pick",
-            RepoCommandKind::CherryPick { .. } => "Cherry-pick",
-            RepoCommandKind::Revert { .. } => "Revert",
-            RepoCommandKind::ApplyFileChange { .. } => "Apply change",
-            RepoCommandKind::MergeAbort => "Merge",
-            RepoCommandKind::CreateTag { .. } => "Tag",
-            RepoCommandKind::DeleteTag { .. } => "Tag",
-            RepoCommandKind::AddRemote { .. } => "Remote",
-            RepoCommandKind::RemoveRemote { .. } => "Remote",
-            RepoCommandKind::SetRemoteUrl { .. } => "Remote",
-            RepoCommandKind::CheckoutConflict { side, .. } => match side {
-                ConflictSide::Ours => "Checkout ours",
-                ConflictSide::Theirs => "Checkout theirs",
-            },
-            RepoCommandKind::AcceptConflictDeletion { .. } => "Accept deletion",
-            RepoCommandKind::CheckoutConflictBase { .. } => "Checkout base",
-            RepoCommandKind::LaunchMergetool { .. } => "Mergetool",
-            RepoCommandKind::SaveWorktreeFile { .. } => "Save file",
-            RepoCommandKind::AppendGitignorePatterns { .. } => "Update .gitignore",
-            RepoCommandKind::LargeFile { command } => command.label(),
-            RepoCommandKind::AppendGitattributesRule { .. } => "Update .gitattributes",
-            RepoCommandKind::ExportPatch { .. } | RepoCommandKind::ApplyPatch { .. } => "Patch",
-            RepoCommandKind::AddWorktree { .. }
-            | RepoCommandKind::RemoveWorktree { .. }
-            | RepoCommandKind::ForceRemoveWorktree { .. } => "Worktree",
-            RepoCommandKind::AddSubmodule { .. }
-            | RepoCommandKind::UpdateSubmodules { .. }
-            | RepoCommandKind::LoadSubmodule { .. }
-            | RepoCommandKind::ChangeSubmodulePointer { .. }
-            | RepoCommandKind::RemoveSubmodule { .. } => "Submodule",
-            RepoCommandKind::StageHunk | RepoCommandKind::UnstageHunk => "Hunk",
-            RepoCommandKind::ApplyWorktreePatch { reverse } => {
-                if *reverse {
-                    "Discard"
-                } else {
-                    "Patch"
-                }
-            }
-        };
+        let label = failure_label(command, output, error);
         if error.is_some_and(|error| matches!(error.kind(), ErrorKind::Cancelled)) {
             return (
                 output.command.clone().if_empty_else(|| label.to_string()),
@@ -1570,23 +1578,17 @@ fn summarize_command(
         RepoCommandKind::ForcePushWithLease { .. } => {
             format!("Force push with lease: {}", push_outcome(output))
         }
-        RepoCommandKind::PushWithTags { request } => format!(
+        RepoCommandKind::PushWithTags { push } => format!(
             "{} to {}/{}: Completed",
-            request.mode.label(),
-            request.remote,
-            request.branch
+            push.request.mode.label(),
+            push.request.remote,
+            push.request.branch
         ),
         RepoCommandKind::PushSetUpstream { remote, branch } => {
             format!("Push -u {remote}/{branch}: {}", push_outcome(output))
         }
-        RepoCommandKind::SetUpstreamBranch { branch, upstream } => {
-            format!(
-                "Branch {branch}: Upstream set to {}/{}",
-                upstream.remote, upstream.branch
-            )
-        }
-        RepoCommandKind::UnsetUpstreamBranch { branch } => {
-            format!("Branch {branch}: Upstream unlinked")
+        RepoCommandKind::PushSubmodules { .. } => {
+            format!("Push submodules: {}", push_outcome(output))
         }
         RepoCommandKind::DeleteRemoteBranch { remote, branch } => {
             format!("Remote branch {remote}/{branch}: Deleted")
@@ -1605,6 +1607,7 @@ fn summarize_command(
         RepoCommandKind::DeleteRemoteTag { remote, name } => {
             format!("Tag {name} on {remote}: Deleted")
         }
+        RepoCommandKind::BranchOp(op) => branch_op_summary(op, output),
         RepoCommandKind::CheckoutConflict { side, .. } => match side {
             ConflictSide::Ours => "Resolved using ours".to_string(),
             ConflictSide::Theirs => "Resolved using theirs".to_string(),
@@ -1615,8 +1618,8 @@ fn summarize_command(
         RepoCommandKind::CheckoutConflictBase { path } => {
             format!("Resolved using base → {}", path.display())
         }
-        RepoCommandKind::LaunchMergetool { path } => {
-            format!("Mergetool: Resolved {}", path.display())
+        RepoCommandKind::LaunchMergetool { merge } => {
+            format!("Mergetool: Resolved {}", merge.path.display())
         }
         RepoCommandKind::SaveWorktreeFile { path, stage } => {
             if *stage {
@@ -1803,6 +1806,7 @@ fn summarize_command(
             }
         }
         RepoCommandKind::MergeAbort => "Merge: Aborted".to_string(),
+        RepoCommandKind::GitFlow(command) => command.success_summary(),
         RepoCommandKind::CreateTag { name, target, .. } => {
             format!("Tag {name} → {target}: Created")
         }

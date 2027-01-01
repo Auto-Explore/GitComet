@@ -4,13 +4,13 @@
 )]
 
 use super::panes::diff::TextDecodeRequest;
-use super::panes::diff::file_editor::{file_editor_gutter_width, file_editor_line_for_visual_row};
 use super::panes::diff::helpers::state::FileImagePreviewAnimationSide;
 use super::panes::diff::preflight_worktree_file_for_editing;
 use super::panes::diff::read_worktree_file_version_for_editing;
 use super::*;
-use crate::kit::{TextInput, TextInputOptions, TextInputTab};
+use crate::kit::{TextInput, TextInputChrome, TextInputOptions, TextInputTab, WrapProjection};
 use buffers::{BufferId, BufferSave, DocumentBuffer, DocumentOwner, SaveOrigin};
+use editor::EditorViewport;
 use gitcomet_core::filesystem::{DiskVersion, DocumentIdentity, Operation, OperationId, Request};
 use gitcomet_core::text_format::{SideKind, SideTextFormat};
 use gitcomet_state::model::SidebarMode;
@@ -21,6 +21,7 @@ pub(crate) mod buffers;
 #[cfg(test)]
 mod diagram_tests;
 pub(in crate::view) mod disk;
+pub(in crate::view) mod editor;
 mod image_preview;
 mod picker;
 mod presenters;
@@ -30,19 +31,19 @@ pub(crate) use picker::DocumentPicker;
 use text::{encode_for_save, file_editor_text_fingerprint};
 
 struct RecentDocuments(Entity<RecentDocumentList>);
-impl gpui::Global for RecentDocuments {}
+gitcomet_ui_kit::global_state!(RecentDocuments);
 struct RecentDocumentList {
     paths: Vec<PathBuf>,
 }
 
 fn shared_recents(cx: &mut gpui::App) -> Entity<RecentDocumentList> {
-    if let Some(recents) = cx.try_global::<RecentDocuments>() {
+    if let Some(recents) = cx.try_read_global::<RecentDocuments>() {
         return recents.0.clone();
     }
     let list = cx.new(|_| RecentDocumentList {
         paths: session::load().recent_documents,
     });
-    cx.set_global(RecentDocuments(list.clone()));
+    gitcomet_ui_kit::globals::set(cx, RecentDocuments(list.clone()));
     list
 }
 
@@ -325,7 +326,7 @@ impl Render for DocumentsView {
                         "Open any file to view or edit it here.",
                     )
                     .child(
-                        components::Button::new("documents_empty_open_file", "Open File…")
+                        components::Button::new("documents_empty_open_file", "Open File")
                             .style(components::ButtonStyle::Outlined)
                             .on_click(theme, cx, |this, _, _, cx| {
                                 let _ = this
@@ -368,7 +369,7 @@ struct StandaloneBuffer {
     gutter_scroll: gpui::UniformListScrollHandle,
     gutter_row_height: Pixels,
     /// First gutter row of each line while wrapping; empty otherwise.
-    wrap_row_starts: Vec<usize>,
+    wrap_projection: WrapProjection,
     wrap: bool,
     syntax_key: Option<(u64, u64)>,
     syntax_serial: u64,
@@ -453,11 +454,11 @@ impl StandaloneBuffer {
         let theme = AppTheme::current(cx);
         let scroll = gpui::ScrollHandle::new();
         let input = cx.new(|cx| {
-            let mut input = TextInput::new_inert(
+            let mut input = TextInput::new(
                 TextInputOptions {
                     multiline: true,
                     read_only: initial.is_none(),
-                    chromeless: true,
+                    chrome: TextInputChrome::None,
                     tab: TextInputTab::Insert,
                     ..Default::default()
                 },
@@ -468,7 +469,7 @@ impl StandaloneBuffer {
             input
         });
         let path_input = cx.new(|cx| {
-            let mut input = TextInput::new_inert(TextInputOptions::selectable(), cx);
+            let mut input = TextInput::new(TextInputOptions::selectable(), cx);
             // Inherits the header's muted label style.
             input.set_display_text(cx);
             input.set_text(path.display().to_string(), cx);
@@ -526,7 +527,7 @@ impl StandaloneBuffer {
             scroll,
             gutter_scroll: gpui::UniformListScrollHandle::new(),
             gutter_row_height: theme.editor_row_height(ui_scale::current(cx).percent),
-            wrap_row_starts: Vec::new(),
+            wrap_projection: Default::default(),
             wrap,
             syntax_key: None,
             syntax_serial: 0,
@@ -559,35 +560,20 @@ impl StandaloneBuffer {
         state: &AppState,
         cx: &mut gpui::Context<Self>,
     ) -> Option<OperationId> {
-        let pending = self.saving()?;
+        let operation = self.document.read().saving().as_ref()?.operation;
         let result = state
             .filesystem
             .completed
             .iter()
-            .find(|r| r.id == pending.operation)
-            .cloned()?;
-        let outcome = if result.succeeded() {
-            Ok(result.saved_version.clone())
-        } else {
-            Err(result
-                .items
-                .iter()
-                .filter_map(|item| match &item.outcome {
-                    gitcomet_core::filesystem::ItemOutcome::Failed(message) => {
-                        Some(message.as_str())
-                    }
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-                .into())
-        };
+            .find(|r| r.id == operation)?;
+        let outcome = buffers::save_outcome(result);
+        let succeeded = outcome.is_ok();
         self.document.capture_fingerprint(
             file_editor_text_fingerprint(&self.input.read(cx).text_snapshot()),
             cx,
         );
         self.document.finish_save(result.id, outcome, cx);
-        if result.succeeded() {
+        if succeeded {
             self.path_input.update(cx, |input, cx| {
                 input.set_text(self.identity().0.display().to_string(), cx)
             });
@@ -678,12 +664,18 @@ impl StandaloneBuffer {
                         this.image_animation = Default::default();
                         this.image_timer = Default::default();
                         // Text that cannot be written back as it was read is view-only.
-                        let read_only =
-                            !this.editing || format.is_some_and(|format| !format.is_writable());
+                        let read_only_format = format.is_some_and(|format| !format.is_writable());
                         this.input.update(cx, |input, cx| {
                             input.set_line_ending(TextInput::detect_line_ending(&text));
                             input.set_text(text, cx);
-                            input.set_read_only(read_only, cx);
+                            if this.editing {
+                                input.set_edit_disabled_reason(
+                                    read_only_format.then_some(ENCODING_READ_ONLY),
+                                    cx,
+                                );
+                            } else {
+                                input.set_read_only(true, cx);
+                            }
                         });
                         let fingerprint =
                             file_editor_text_fingerprint(&this.input.read(cx).text_snapshot());
@@ -696,7 +688,19 @@ impl StandaloneBuffer {
                         );
                         this.document.seat_text(fingerprint, None, cx);
                     }
-                    Err(error) => this.document.fail_read(generation, error.into(), cx),
+                    Err(error) => {
+                        this.document.fail_read(generation, error.into(), cx);
+                        if this.editing && this.has_text() {
+                            this.input.update(cx, |input, cx| {
+                                input.set_edit_disabled_reason(
+                                    Some(
+                                        "Editing is locked because the file could not be reloaded.",
+                                    ),
+                                    cx,
+                                );
+                            });
+                        }
+                    }
                 }
                 // A restyle asked for while loading waited for this; unchanged
                 // text emits no change event, and a failed read keeps the text.
@@ -707,18 +711,34 @@ impl StandaloneBuffer {
         cx.notify();
     }
 
+    fn save_content_blocker(&self) -> Option<&'static str> {
+        if self.loading() {
+            return Some("Wait for the file to load.");
+        }
+        if self.image {
+            return Some("Image previews cannot be saved from the text editor.");
+        }
+        None
+    }
+
+    fn save_disabled_reason(&self, copy: bool) -> Option<&'static str> {
+        if !self.document.read().pauses().is_empty() {
+            return Some("Wait for the current file operation to finish.");
+        }
+        if self.saving().is_some() {
+            return Some("Wait for the current save to finish.");
+        }
+        self.save_content_blocker()
+            .or_else(|| (!copy && !self.dirty()).then_some("There are no edits to save."))
+    }
+
     fn save(
         &mut self,
         destination: Option<PathBuf>,
         overwrite: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self.document.read().pauses().is_empty()
-            || self.loading()
-            || self.image
-            || self.saving().is_some()
-            || (!self.dirty() && destination.is_none())
-        {
+        if self.save_disabled_reason(destination.is_some()).is_some() {
             return;
         }
         let text = SharedString::from(self.input.read(cx).text().to_string());
@@ -766,21 +786,39 @@ impl StandaloneBuffer {
         self.reload(cx);
     }
 
-    fn can_edit(&self) -> bool {
-        let editable_image = self
-            .identity()
-            .0
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"));
-        !((self.image && !editable_image)
-            || self.loading()
-            || (self.error().is_some() && self.version().is_none() && !self.dirty())
-            || self
-                .text_format()
-                .is_some_and(|format| !format.is_writable()))
+    fn edit_disabled_reason(&self) -> Option<&'static str> {
+        if self.image
+            && !self
+                .identity()
+                .0
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+        {
+            return Some("The text editor cannot edit this image format.");
+        }
+        if self.loading() {
+            return Some("Wait for the file to load.");
+        }
+        if self.error().is_some() && self.version().is_none() && !self.dirty() {
+            return Some("The file could not be loaded for editing.");
+        }
+        self.text_format()
+            .is_some_and(|format| !format.is_writable())
+            .then_some(ENCODING_READ_ONLY)
     }
 
-    /// Enters edit mode, or leaves it once nothing is left to save.
+    fn edit_toggle_disabled_reason(&self, save_shortcut: &str) -> Option<SharedString> {
+        if !self.editing {
+            return self.edit_disabled_reason().map(Into::into);
+        }
+        if self.saving().is_some() {
+            return Some("Wait for the current save to finish.".into());
+        }
+        self.dirty().then(|| {
+            format!("Save ({save_shortcut}) or discard the changes to stop editing").into()
+        })
+    }
+
     fn toggle_editing(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
         if self.editing {
             if self.dirty() || self.saving().is_some() || self.has_edits(cx) {
@@ -792,7 +830,7 @@ impl StandaloneBuffer {
             cx.notify();
             return;
         }
-        if !self.can_edit() {
+        if self.edit_disabled_reason().is_some() {
             return;
         }
         self.editing = true;
@@ -992,24 +1030,10 @@ impl StandaloneBuffer {
                     .child(self.path_input.clone()),
             );
 
-        let can_edit = self.can_edit();
-        let edit_locked = self.editing && unsaved;
-        let edit_tooltip: SharedString = if edit_locked {
-            format!("Save ({save_shortcut}) or discard the changes to stop editing").into()
-        } else if self.editing {
-            "Stop editing".into()
-        } else if !can_edit {
-            if self
-                .text_format()
-                .is_some_and(|format| !format.is_writable())
-            {
-                "This file's encoding cannot be written back; it opens read-only".into()
-            } else {
-                "This file cannot be edited".into()
-            }
-        } else {
-            "Edit this file".into()
-        };
+        let save_copy_blocker = self.save_content_blocker().or_else(|| {
+            (self.version().is_none() && !self.dirty())
+                .then_some("The file has no loaded content to copy.")
+        });
         let mut controls = div()
             .flex_none()
             .flex()
@@ -1018,7 +1042,6 @@ impl StandaloneBuffer {
             .when(!self.image && !self.loading(), |controls| {
                 controls.child(
                     components::Button::new("document_wrap", "Wrap")
-                        .style(components::ButtonStyle::Subtle)
                         .borderless()
                         .selected(self.wrap)
                         .on_click(theme, cx, |this, _, _, cx| {
@@ -1037,14 +1060,17 @@ impl StandaloneBuffer {
             })
             .child(
                 components::Button::new("document_edit", if unsaved { "Edit •" } else { "Edit" })
-                    .style(components::ButtonStyle::Subtle)
                     .borderless()
                     .selected(self.editing)
-                    .disabled(if self.editing { edit_locked } else { !can_edit })
+                    .disabled_reason(self.edit_toggle_disabled_reason(&save_shortcut))
+                    .tooltip(if self.editing {
+                        "Stop editing"
+                    } else {
+                        "Edit this file"
+                    })
                     .on_click(theme, cx, |this, _, window, cx| {
                         this.toggle_editing(window, cx)
-                    })
-                    .gitcomet_tooltip(theme, edit_tooltip),
+                    }),
             );
         if !self.loading()
             && let Some(kind @ RenderedPreviewKind::Diagram) =
@@ -1057,7 +1083,7 @@ impl StandaloneBuffer {
                 } else {
                     self.preview_mode
                 },
-                self.editing,
+                self.editing.then_some(rendered_preview::EDITING_REASON),
                 theme,
                 cx,
                 |this, mode, _, cx| {
@@ -1070,32 +1096,32 @@ impl StandaloneBuffer {
             controls = controls
                 .child(
                     components::Button::new("document_discard", "Discard")
-                        .style(components::ButtonStyle::Subtle)
                         .borderless()
-                        .disabled(!self.dirty() || self.saving().is_some())
-                        .on_click(theme, cx, |this, _, _, cx| this.discard(cx))
-                        .gitcomet_tooltip(theme, "Throw away the unsaved changes".into()),
+                        .disabled_reason(if self.saving().is_some() {
+                            Some("Wait for the current save to finish.")
+                        } else {
+                            (!self.dirty()).then_some("There are no edits to discard.")
+                        })
+                        .tooltip("Throw away the unsaved changes")
+                        .on_click(theme, cx, |this, _, _, cx| this.discard(cx)),
                 )
                 .child(
                     components::Button::new("document_save", "Save")
                         .style(components::ButtonStyle::Outlined)
-                        .disabled(!self.dirty() || self.saving().is_some())
-                        .on_click(theme, cx, |this, _, _, cx| this.save(None, false, cx))
-                        .gitcomet_tooltip(theme, format!("Save ({save_shortcut})").into()),
+                        .disabled_reason(self.save_disabled_reason(false))
+                        .tooltip_keyed("Save", vec![save_shortcut.into()])
+                        .on_click(theme, cx, |this, _, _, cx| this.save(None, false, cx)),
                 );
         }
         controls = controls
             .child(
-                components::Button::new("document_save_as", "Save As…")
-                    .style(components::ButtonStyle::Subtle)
+                components::Button::new("document_save_as", "Save As")
                     .borderless()
-                    .disabled(
-                        self.image || self.loading() || (self.version().is_none() && !self.dirty()),
-                    )
+                    .disabled_reason(save_copy_blocker)
+                    .tooltip("Save a copy under another name")
                     .on_click(theme, cx, |this, _, window, cx| {
                         this.prompt_save_as(window, cx)
-                    })
-                    .gitcomet_tooltip(theme, "Save a copy under another name".into()),
+                    }),
             )
             .child(
                 components::Button::new("document_close", "")
@@ -1170,7 +1196,7 @@ impl StandaloneBuffer {
             )
             .when(self.dirty() || self.failed_destination().is_some(), |d| {
                 d.child(
-                    components::Button::new("document_replace_disk", "Replace disk contents…")
+                    components::Button::new("document_replace_disk", "Replace disk contents")
                         .style(components::ButtonStyle::Outlined)
                         .on_click(theme, cx, |_this, _, window, cx| {
                             let answer = window.prompt(
@@ -1196,34 +1222,6 @@ impl StandaloneBuffer {
             })
     }
 
-    /// Refresh the wrapped-row projection and return the gutter's row count.
-    /// Falls back to one row per line until the input's wrap pass catches up.
-    fn rebuild_wrap_row_starts(
-        &mut self,
-        line_count: usize,
-        cx: &mut gpui::Context<Self>,
-    ) -> usize {
-        let mut starts = std::mem::take(&mut self.wrap_row_starts);
-        starts.clear();
-        let total = self.input.read_with(cx, |input, _| {
-            let rows_per_line = input.wrap_row_counts();
-            if rows_per_line.len() != line_count {
-                return None;
-            }
-            let mut total = 0usize;
-            for rows in rows_per_line {
-                starts.push(total);
-                total = total.saturating_add((*rows).max(1));
-            }
-            Some(total)
-        });
-        if total.is_none() {
-            starts.clear();
-        }
-        self.wrap_row_starts = starts;
-        total.unwrap_or(line_count)
-    }
-
     fn render_gutter_rows(
         this: &mut Self,
         range: Range<usize>,
@@ -1234,8 +1232,7 @@ impl StandaloneBuffer {
         let row_height = this.gutter_row_height;
         range
             .map(|visual_ix| {
-                let (ix, is_continuation) =
-                    file_editor_line_for_visual_row(&this.wrap_row_starts, visual_ix);
+                let (ix, is_continuation) = this.wrap_projection.line_for_visual_row(visual_ix);
                 let row = div();
                 #[cfg(test)]
                 let row = row.debug_selector(move || format!("document_gutter_row_{visual_ix}"));
@@ -1271,162 +1268,35 @@ impl StandaloneBuffer {
             .input
             .read_with(cx, |input, _| input.text_snapshot().line_count())
             .max(1);
-        let gutter_rows = if wrap {
-            self.rebuild_wrap_row_starts(line_count, cx)
+        self.wrap_projection = if wrap {
+            self.input.read(cx).wrap_projection(line_count)
         } else {
-            self.wrap_row_starts.clear();
-            line_count
+            WrapProjection::unwrapped(line_count)
         };
-        let gutter_width = file_editor_gutter_width(
+        let gutter_rows = self.wrap_projection.total_rows();
+        let gutter_width = editor::gutter_width(
             line_count,
             true,
             ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
         );
-        let editor_scroll = self.scroll.clone();
-        let gutter_scroll = self.gutter_scroll.clone();
-        let scrollbar_gutter = components::Scrollbar::gutter(components::ScrollbarAxis::Vertical);
-        let horizontal_gutter = if wrap {
-            px(0.0)
-        } else {
-            components::Scrollbar::gutter(components::ScrollbarAxis::Horizontal)
-        };
-        // The editor is the master: its offset is copied into the virtualized
-        // gutter before layout, and again after prepaint for caret autoscroll.
-        {
-            let target_y = editor_scroll.offset().y;
-            let base = gutter_scroll.0.borrow().base_handle.clone();
-            if base.offset().y != target_y {
-                base.set_offset(point(px(0.0), target_y));
-            }
-        }
         let gutter = uniform_list(
             "document_gutter_list",
             gutter_rows,
             cx.processor(Self::render_gutter_rows),
-        )
-        .h_full()
-        .min_h(px(0.0))
-        .track_scroll(&self.gutter_scroll);
-
-        div()
-            .on_children_prepainted({
-                let editor_scroll = editor_scroll.clone();
-                let gutter_scroll = gutter_scroll.clone();
-                move |_bounds, _window, _cx| {
-                    let target_y = editor_scroll.offset().y;
-                    let base = gutter_scroll.0.borrow().base_handle.clone();
-                    if base.offset().y != target_y {
-                        base.set_offset(point(px(0.0), target_y));
-                    }
-                }
-            })
-            .id("document_text")
-            .relative()
-            .flex()
-            .size_full()
-            .min_h(px(0.0))
-            .min_w(px(0.0))
-            .bg(theme.colors.editor.background)
-            .font_family(crate::font_preferences::current_editor_font_family(cx))
-            .child(
-                div()
-                    .id("document_gutter")
-                    .debug_selector(|| "document_gutter".into())
-                    .w(gutter_width)
-                    .h_full()
-                    .pb(horizontal_gutter)
-                    .min_h(px(0.0))
-                    .flex_shrink_0()
-                    .bg(theme.colors.editor.gutter_background)
-                    .border_r_1()
-                    .border_color(theme.colors.editor.indent_guide)
-                    // A wheel over the numbers moves the text, not the gutter.
-                    .on_scroll_wheel({
-                        let editor_scroll = editor_scroll.clone();
-                        cx.listener(move |_, event: &gpui::ScrollWheelEvent, window, cx| {
-                            let delta = event.delta.pixel_delta(window.line_height());
-                            let offset = editor_scroll.offset();
-                            let max_y = editor_scroll.max_offset().y.max(px(0.0));
-                            let next_y = (offset.y + delta.y).clamp(-max_y, px(0.0));
-                            if next_y != offset.y {
-                                editor_scroll.set_offset(point(offset.x, next_y));
-                                cx.notify();
-                            }
-                            cx.stop_propagation();
-                        })
-                    })
-                    .child(gutter),
-            )
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .h_full()
-                    .pb(horizontal_gutter)
-                    .min_h(px(0.0))
-                    .child(
-                        div()
-                            .id("document_editor_scroll")
-                            .debug_selector(|| "document_editor_scroll".into())
-                            // A column, so a content-width input overflows to
-                            // the right and gives the container a horizontal range.
-                            .flex()
-                            .flex_col()
-                            .when(wrap, |d| d.items_stretch())
-                            .when(!wrap, |d| d.items_start())
-                            .w_full()
-                            .min_w(px(0.0))
-                            .h_full()
-                            .min_h(px(0.0))
-                            .pl_2()
-                            .pr(scrollbar_gutter)
-                            .when(wrap, |d| {
-                                restrict_scroll_to_vertical_axis(
-                                    d.overflow_hidden().overflow_y_scroll(),
-                                )
-                            })
-                            .when(!wrap, |d| d.overflow_scroll())
-                            .track_scroll(&self.scroll)
-                            .child(self.input.clone()),
-                    )
-                    // Outside the moving surface, or the offset moves the track too.
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .bottom(horizontal_gutter)
-                            .w(scrollbar_gutter)
-                            .child(
-                                components::Scrollbar::new(
-                                    "document_editor_scrollbar",
-                                    editor_scroll.clone(),
-                                )
-                                .render(theme),
-                            ),
-                    )
-                    .when(!wrap, |container| {
-                        container.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right(scrollbar_gutter)
-                                .bottom_0()
-                                .h(horizontal_gutter)
-                                .child(
-                                    components::Scrollbar::horizontal(
-                                        "document_editor_hscrollbar",
-                                        editor_scroll.clone(),
-                                    )
-                                    .render(theme),
-                                ),
-                        )
-                    }),
-            )
-            .into_any_element()
+        );
+        EditorViewport {
+            id: "document_text",
+            gutter_id: "document_gutter",
+            scroll_id: "document_editor_scroll",
+            vertical_id: "document_editor_scrollbar",
+            horizontal_id: "document_editor_hscrollbar",
+            input: &self.input,
+            scroll: &self.scroll,
+            gutter_scroll: &self.gutter_scroll,
+            wrap,
+        }
+        .render(div().size_full(), Some((gutter_width, gutter)), theme, cx)
+        .into_any_element()
     }
 }
 
@@ -1536,7 +1406,7 @@ impl GitCometView {
     /// The bar draws the Documents button's state. Notified by id: the bar's
     /// own buttons reach these methods from inside its update.
     fn notify_bottom_status_bar(&self, cx: &mut gpui::Context<Self>) {
-        gpui::AppContext::notify(cx, self.bottom_status_bar.entity_id());
+        gpui::context::AppContextEntity::notify(cx, self.bottom_status_bar.entity_id());
     }
 
     /// Drops any queued foreground open so a late reply cannot steal focus.
@@ -1571,6 +1441,9 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.close_confirmation_open_or_queued(cx) {
+            return;
+        }
         self.dismiss_hover_popovers(cx);
         self.document_picker
             .update(cx, |picker, cx| picker.toggle(anchor, window, cx));

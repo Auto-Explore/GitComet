@@ -14,6 +14,7 @@ fn status_repo(repo_id: RepoId, entries: usize) -> RepoState {
                 FileStatusKind::Modified
             },
             conflict: None,
+            submodule: None,
         })
         .collect();
     repo.diff_state.diff_target = files
@@ -31,8 +32,7 @@ fn fixture(
 ) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let repo_id = repo.id;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             push_test_state(this, app_state_with_repo(repo, repo_id), cx);
@@ -141,21 +141,25 @@ fn status_footer_invalidates_for_source_sort_layout_and_line_stats(cx: &mut gpui
             path: selected.into(),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         },
         FileStatus {
             path: "src/a.rs".into(),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         },
         FileStatus {
             path: "src/a.rs".into(),
             kind: FileStatusKind::Untracked,
             conflict: None,
+            submodule: None,
         },
         FileStatus {
             path: "z.rs".into(),
             kind: FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         },
     ]));
     repo.diff_state.diff_target = Some(DiffTarget::working_tree(
@@ -403,6 +407,7 @@ fn status_footer_uses_ready_split_source_then_legacy_fallback(cx: &mut gpui::Tes
                 path: path.clone(),
                 kind: FileStatusKind::Added,
                 conflict: None,
+                submodule: None,
             }]));
             repo.staged_status_rev += 1;
             repo.diff_state.diff_target = Some(DiffTarget::working_tree(path, DiffArea::Staged));
@@ -416,7 +421,7 @@ fn status_footer_uses_ready_split_source_then_legacy_fallback(cx: &mut gpui::Tes
 
 /// Measures the real caller and DetailsPaneView cache acquisition, with the old
 /// lookup as its baseline in the same process. Run alone with --ignored
-/// --nocapture --test-threads=1 in release for timing and allocation evidence.
+/// --nocapture --test-threads=1 in release for timing evidence.
 #[gpui::test]
 #[ignore = "timing probe"]
 fn timing_status_footer_lookup_with_large_status(cx: &mut gpui::TestAppContext) {

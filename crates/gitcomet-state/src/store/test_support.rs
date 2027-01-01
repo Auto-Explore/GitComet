@@ -10,6 +10,10 @@ use std::sync::{Arc, Mutex, mpsc};
 
 #[derive(Default)]
 pub(super) struct TestTasks {
+    #[cfg(test)]
+    pub(super) event_failures: std::sync::atomic::AtomicU64,
+    #[cfg(test)]
+    pub(super) after_publication: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     state: Mutex<(usize, Vec<mpsc::Sender<()>>)>,
 }
 
@@ -77,7 +81,7 @@ impl AppStore {
     /// Acknowledge queued reductions and return their publication sequence.
     /// Effects scheduled by those reductions can still finish afterwards.
     pub fn barrier_for_test(&self) -> mpsc::Receiver<u64> {
-        self.msg_tx.barrier_for_test()
+        self.msg_tx.barrier()
     }
 
     /// Pause the FIFO worker without taking a state lock. Dropping the guard resumes it.
@@ -168,13 +172,38 @@ impl AppStore {
 
     #[doc(hidden)]
     pub fn replace_snapshot_for_test(&self, state: Arc<AppState>) {
-        // Reduce what is already queued first (a new view's settings
-        // bootstrap), so a slow worker cannot apply it over the replacement.
+        self.reduce_queued_for_test();
+        self.set_test_snapshot(state);
+    }
+
+    /// Drain earlier reductions and keep the worker parked until the caller
+    /// has read this exact snapshot. The guard does not hold a state lock.
+    #[must_use]
+    pub fn pause_with_snapshot_for_test(&self, state: Arc<AppState>) -> impl Drop + use<> {
+        let paused = self.pause_worker_for_test();
+        self.set_test_snapshot(state);
+        paused
+    }
+
+    fn set_test_snapshot(&self, state: Arc<AppState>) {
+        *self.state.write().unwrap_or_else(|e| e.into_inner()) = state;
+    }
+
+    /// Changes the state in place. A test that replaces it with a changed copy
+    /// loses whatever the worker reduced after the copy was made.
+    #[doc(hidden)]
+    pub fn update_snapshot_for_test(&self, change: impl FnOnce(&mut AppState)) {
+        self.reduce_queued_for_test();
+        let mut current = self.state.write().unwrap_or_else(|e| e.into_inner());
+        change(Arc::make_mut(&mut current));
+    }
+
+    /// Reduces what is already queued (a new view's settings bootstrap), so a
+    /// slow worker cannot apply it over the state a test sets next.
+    fn reduce_queued_for_test(&self) {
         self.barrier_for_test()
             .recv()
             .expect("store worker acknowledged the queued reductions");
-        let mut current = self.state.write().unwrap_or_else(|e| e.into_inner());
-        *current = state;
     }
 
     #[doc(hidden)]

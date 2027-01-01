@@ -28,9 +28,7 @@ fn another_surface_taking_the_selection_clears_the_diff_text_selection(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70512);
     let commit_id = CommitId("fedcba0987654323".into());
@@ -71,9 +69,7 @@ fn commit_diff_target_change_clears_text_selection_and_ctrl_c_copies_new_selecti
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70511);
     let commit_id = CommitId("fedcba0987654322".into());
@@ -151,6 +147,16 @@ fn commit_diff_target_change_clears_text_selection_and_ctrl_c_copies_new_selecti
         !copied.is_empty() && copied != "old selection",
         "Ctrl-C must replace old clipboard content with the new file's selection, got {copied:?}"
     );
+    cx.update(|_, app| {
+        let notices = view.read(app).toast_host.read(app).toasts_for_tests(app);
+        assert_eq!(
+            notices,
+            [(
+                components::ToastKind::Success,
+                "Selected text copied to clipboard".to_owned()
+            )]
+        );
+    });
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -178,9 +184,7 @@ fn commit_diff_target_change_clears_text_selection_and_ctrl_c_copies_new_selecti
 #[gpui::test]
 fn commit_message_text_input_secondary_enter_commits_staged_changes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(705315);
     let commit_id = CommitId("8899aabbccddef10".into());
@@ -197,6 +201,7 @@ fn commit_message_text_input_secondary_enter_commits_staged_changes(cx: &mut gpu
                 path: staged_path,
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: std::sync::Arc::new(vec![]),
         }
@@ -208,8 +213,8 @@ fn commit_message_text_input_secondary_enter_commits_staged_changes(cx: &mut gpu
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input.update(cx, |input, cx| {
-                    input.set_text("hello shortcut".to_string(), cx);
+                pane.commit_message_editor.update(cx, |input, cx| {
+                    input.set_text("hello shortcut", cx);
                 });
             });
         });
@@ -231,9 +236,9 @@ fn commit_message_text_input_secondary_enter_commits_staged_changes(cx: &mut gpu
         let focus = root
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
             .read(app)
-            .focus_handle();
+            .focus_handle(app);
         assert!(
             focus.is_focused(window),
             "expected commit-message input to keep focus after secondary-enter commit"
@@ -241,9 +246,9 @@ fn commit_message_text_input_secondary_enter_commits_staged_changes(cx: &mut gpu
         assert_eq!(
             root.details_pane
                 .read(app)
-                .commit_message_input
+                .commit_message_editor
                 .read(app)
-                .text(),
+                .text(app),
             "hello shortcut",
             "expected a failed commit to keep the commit message"
         );
@@ -255,9 +260,7 @@ fn commit_message_text_input_secondary_enter_commits_staged_changes(cx: &mut gpu
 #[gpui::test]
 fn diff_toolbar_and_commit_box_icons_follow_ui_scale(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70547);
     let commit_id = CommitId("1122334455667747".into());
@@ -332,9 +335,7 @@ fn diff_toolbar_and_commit_box_icons_follow_ui_scale(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn reveal_whitespace_toggle_invalidates_wrapped_diff_rows(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -348,9 +349,8 @@ fn reveal_whitespace_toggle_invalidates_wrapped_diff_rows(cx: &mut gpui::TestApp
                     projection_rev: 0,
                     diff_cache_rev: 0,
                     file_diff_cache_seq: 0,
-                    inline_columns: 8,
-                    split_columns: 8,
-                    preview_columns: 8,
+                    text_width: px(8.),
+                    metrics: rows::DiffWrapMetrics::monospace(pane.display_tab_width),
                     preview_content_rev: 0,
                     reveal_whitespace_chars: false,
                 });
@@ -383,9 +383,7 @@ fn reveal_whitespace_toggle_invalidates_wrapped_diff_rows(cx: &mut gpui::TestApp
 #[gpui::test]
 fn diff_view_toolbar_toggle_restores_diff_panel_focus(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70547);
     let commit_id = CommitId("1122334455667747".into());
@@ -482,9 +480,7 @@ fn commit_message_text_input_view_and_whitespace_shortcuts_do_not_fallback(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(7056);
     let commit_id = CommitId("1111222233335555".into());
@@ -564,9 +560,7 @@ fn commit_message_text_input_view_and_whitespace_shortcuts_do_not_fallback(
 #[gpui::test]
 fn commit_message_text_input_space_does_not_stage_or_advance_diff(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(7058);
     let commit_id = CommitId("1111222233337777".into());
@@ -607,9 +601,7 @@ fn commit_message_text_input_space_does_not_stage_or_advance_diff(cx: &mut gpui:
 #[gpui::test]
 fn detached_window_focus_uses_global_diff_shortcut_fallback(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(70563);
     let commit_id = CommitId("abcdef0011223377".into());
@@ -738,9 +730,7 @@ fn dismissing_change_tracking_settings_with_escape_restores_diff_panel_focus(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = RepoId(706);
     let commit_id = CommitId("8765432187654321".into());
@@ -758,6 +748,7 @@ fn dismissing_change_tracking_settings_with_escape_restores_diff_panel_focus(
                 path: path.clone(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
         }
         .into(),
@@ -800,9 +791,7 @@ fn authentication_prompt_waits_while_the_commit_message_is_being_typed(
 
     for kind in [AuthPromptKind::Passphrase, AuthPromptKind::UsernamePassword] {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            super::super::super::GitCometView::new(store, events, None, window, cx)
-        });
+        let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
         // Typing reaches only an active window.
         cx.update(|window, _app| window.activate());
         cx.run_until_parked();
@@ -858,9 +847,9 @@ fn authentication_prompt_waits_while_the_commit_message_is_being_typed(
             let commit_message = view
                 .details_pane
                 .read(app)
-                .commit_message_input
+                .commit_message_editor
                 .read(app)
-                .text()
+                .text(app)
                 .to_string();
             assert!(
                 commit_message.ends_with("age"),
@@ -878,9 +867,7 @@ fn authentication_prompt_waits_while_the_commit_message_is_being_typed(
 #[gpui::test]
 fn commit_message_secondary_shift_enter_commits_staged_changes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = RepoId(705316);
     let commit_id = CommitId("8899aabbccddef11".into());
     let workdir = std::env::temp_dir().join(format!(
@@ -894,6 +881,7 @@ fn commit_message_secondary_shift_enter_commits_staged_changes(cx: &mut gpui::Te
                 path: "src/lib.rs".into(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             }]),
             unstaged: std::sync::Arc::new(vec![]),
         }
@@ -904,8 +892,8 @@ fn commit_message_secondary_shift_enter_commits_staged_changes(cx: &mut gpui::Te
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                pane.commit_message_input.update(cx, |input, cx| {
-                    input.set_text("commit and push".to_string(), cx);
+                pane.commit_message_editor.update(cx, |input, cx| {
+                    input.set_text("commit and push", cx);
                 });
             });
         });

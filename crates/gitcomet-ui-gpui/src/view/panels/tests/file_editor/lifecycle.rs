@@ -1,11 +1,85 @@
 use super::*;
 
 #[gpui::test]
+fn leaving_a_detached_editor_flushes_only_auto_saved_edits_and_clears_input_focus(
+    cx: &mut gpui::TestAppContext,
+) {
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let directory = tempfile::tempdir().unwrap();
+    let workdir = directory.path().canonicalize().unwrap();
+    let path = Path::new("edited.txt");
+    std::fs::write(workdir.join(path), "original").unwrap();
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            push_test_state(view, editor_state(RepoId(1947), &workdir, path), cx);
+        });
+    });
+    let pane = cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.set_diff_placement(crate::view::DiffPlacement::ExternalWindow, cx);
+            let pane = &view.diff_renderer;
+            pane.update(cx, |pane, cx| {
+                pane.auto_save_file_edits = false;
+                pane.ensure_file_editor_loaded(cx);
+            });
+            pane.clone()
+        })
+    });
+    cx.run_until_parked();
+    let handle = cx.update(|_, app| {
+        view.read(app)
+            .main_pane
+            .read(app)
+            .external_diff_window()
+            .unwrap()
+    });
+    let mut external = gpui::VisualTestContext::from_window(handle, cx);
+    external.update(|window, app| {
+        window.activate();
+        let _ = window.draw(app);
+    });
+    external.run_until_parked();
+    let input = external.update(|window, app| {
+        pane.update(app, |pane, cx| {
+            let input = pane.file_editor_input.read(cx).focus_handle().clone();
+            window.focus(&input, cx);
+            pane.file_editor_input.update(cx, |input, cx| {
+                assert_eq!(input.text(), "original");
+                input.replace_utf8_range(0..0, "edited ", cx);
+            });
+            input
+        })
+    });
+    external.run_until_parked();
+    assert!(external.update(|window, _| input.is_focused(window)));
+    external.deactivate_window();
+    finish_editor_saves(&view, cx);
+    assert_eq!(
+        std::fs::read_to_string(workdir.join(path)).unwrap(),
+        "original"
+    );
+    external.update(|window, app| {
+        window.activate();
+        pane.update(app, |pane, _| pane.auto_save_file_edits = true);
+        window.focus(&input, app);
+    });
+    external.run_until_parked();
+    external.deactivate_window();
+    finish_editor_saves(&view, cx);
+    assert_eq!(
+        std::fs::read_to_string(workdir.join(path)).unwrap(),
+        "edited original"
+    );
+    assert!(!external.update(|window, _| input.is_focused(window)));
+}
+
+#[gpui::test]
 fn discarding_an_inactive_pending_save_never_restores_empty_edits(cx: &mut gpui::TestAppContext) {
     cx.skip_drawing();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let workdir = directory.path().canonicalize().unwrap();
     let repo = RepoId(1943);
@@ -79,8 +153,7 @@ fn a_save_receipt_before_the_discard_read_cannot_turn_the_placeholder_into_an_ed
     use gitcomet_core::filesystem::{ItemOutcome, ItemResult, OperationResult};
     cx.skip_drawing();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let workdir = directory.path().canonicalize().unwrap();
     let path = Path::new("file.txt");
@@ -106,12 +179,7 @@ fn a_save_receipt_before_the_discard_read_cannot_turn_the_placeholder_into_an_ed
     cx.update(|_, app| {
         pane.update(app, |pane, cx| {
             pane.save_file_editor_buffer(cx);
-            let operation = pane.editor_documents.pending()[0]
-                .read()
-                .saving()
-                .as_ref()
-                .unwrap()
-                .operation;
+            let operation = *pane.editor_documents.pending().keys().next().unwrap();
             pane.discard_file_editor_buffer(cx);
             let generation = pane.file_editor_reread_seq();
             let mut state = (*pane.store.snapshot().expect("window store")).clone();
@@ -162,9 +230,7 @@ async fn closing_a_repository_retains_its_unsaved_buffer_in_documents(
     // messages for a repo it no longer has), and the retry raised the dialog
     // again — the window could never be closed.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(956);
     let workdir = unique_workdir("file_editor_closed_repo");
@@ -236,9 +302,7 @@ async fn closing_a_repository_retains_its_unsaved_buffer_in_documents(
 }
 
 #[gpui::test]
-async fn review_regression_confirmed_noop_move_skips_destructive_guards(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn noop_move_skips_destructive_guards(cx: &mut gpui::TestAppContext) {
     let repo_id = gitcomet_state::model::RepoId(965);
     let workdir = unique_workdir("file_editor_noop_move_target");
     let file = std::path::PathBuf::from("main.rs");
@@ -247,9 +311,7 @@ async fn review_regression_confirmed_noop_move_skips_destructive_guards(
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             push_test_state(this, editor_state(repo_id, &workdir, &file), cx);
@@ -294,13 +356,9 @@ async fn review_regression_confirmed_noop_move_skips_destructive_guards(
 }
 
 #[gpui::test]
-async fn review_regression_followup_saving_before_a_move_only_writes_the_moved_repository(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn saving_before_a_move_only_writes_the_moved_repository(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let first_id = gitcomet_state::model::RepoId(963);
     let second_id = gitcomet_state::model::RepoId(964);
@@ -403,55 +461,49 @@ async fn review_regression_followup_saving_before_a_move_only_writes_the_moved_r
 }
 
 #[gpui::test]
-fn pr530_close_requested_during_move_drain_is_retried(cx: &mut gpui::TestAppContext) {
+fn close_requested_during_move_drain_is_retried(cx: &mut gpui::TestAppContext) {
     check_shutdown_requested_during_move_drain(cx, false);
 }
 
 #[gpui::test]
-fn pr530_quit_requested_during_move_drain_is_retried(cx: &mut gpui::TestAppContext) {
+fn quit_requested_during_move_drain_is_retried(cx: &mut gpui::TestAppContext) {
     check_shutdown_requested_during_move_drain(cx, true);
 }
 
 #[gpui::test]
-fn review_regression_move_waits_for_dispatched_manual_saves(cx: &mut gpui::TestAppContext) {
+fn move_waits_for_dispatched_manual_saves(cx: &mut gpui::TestAppContext) {
     check_move_waits_for_existing_saves(cx, false, true);
 }
 
 #[gpui::test]
-fn review_regression_failed_dispatched_manual_save_keeps_move_recovery(
-    cx: &mut gpui::TestAppContext,
-) {
+fn failed_dispatched_manual_save_keeps_move_recovery(cx: &mut gpui::TestAppContext) {
     check_move_waits_for_existing_saves(cx, false, false);
 }
 
 #[gpui::test]
-fn review_regression_move_waits_for_dispatched_auto_saves(cx: &mut gpui::TestAppContext) {
+fn move_waits_for_dispatched_auto_saves(cx: &mut gpui::TestAppContext) {
     check_move_waits_for_existing_saves(cx, true, true);
 }
 
 #[gpui::test]
-fn review_regression_failed_dispatched_auto_save_keeps_move_recovery(
-    cx: &mut gpui::TestAppContext,
-) {
+fn failed_dispatched_auto_save_keeps_move_recovery(cx: &mut gpui::TestAppContext) {
     check_move_waits_for_existing_saves(cx, true, false);
 }
 
 #[gpui::test]
-fn review_regression_discard_after_save_timeout_closes_once_written(cx: &mut gpui::TestAppContext) {
+fn discard_after_save_timeout_closes_once_written(cx: &mut gpui::TestAppContext) {
     check_discard_after_save_timeout(cx, |window_id, _, _, _| {
         UnsavedFileEditsAction::CloseWindow(window_id)
     });
 }
 
 #[gpui::test]
-fn review_regression_discard_after_save_timeout_quits_once_written(cx: &mut gpui::TestAppContext) {
+fn discard_after_save_timeout_quits_once_written(cx: &mut gpui::TestAppContext) {
     check_discard_after_save_timeout(cx, |_, _, _, _| UnsavedFileEditsAction::QuitApp);
 }
 
 #[gpui::test]
-fn review_regression_discard_after_save_timeout_deletes_workspace_once_written(
-    cx: &mut gpui::TestAppContext,
-) {
+fn discard_after_save_timeout_deletes_workspace_once_written(cx: &mut gpui::TestAppContext) {
     check_discard_after_save_timeout(cx, |window_id, _, _, app| {
         UnsavedFileEditsAction::DeleteWorkspace {
             window_id,
@@ -463,9 +515,7 @@ fn review_regression_discard_after_save_timeout_deletes_workspace_once_written(
 }
 
 #[gpui::test]
-fn review_regression_discard_after_save_timeout_still_waits_before_move(
-    cx: &mut gpui::TestAppContext,
-) {
+fn discard_after_save_timeout_still_waits_before_move(cx: &mut gpui::TestAppContext) {
     check_discard_after_save_timeout(cx, |window_id, repo_id, path, _| {
         UnsavedFileEditsAction::MoveRepo {
             window_id,
@@ -479,9 +529,7 @@ fn review_regression_discard_after_save_timeout_still_waits_before_move(
 #[gpui::test]
 async fn unsaved_edits_are_reported_and_discardable_per_file(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(960);
     let workdir = unique_workdir("file_editor_unsaved_paths");
@@ -598,14 +646,10 @@ async fn unsaved_edits_are_reported_and_discardable_per_file(cx: &mut gpui::Test
 /// A long action in another repository must not hold a close whose own
 /// write has already landed.
 #[gpui::test]
-async fn review_regression_unrelated_repo_action_does_not_block_close(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn unrelated_repo_action_does_not_block_close(cx: &mut gpui::TestAppContext) {
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let (edited, busy) = (
         gitcomet_state::model::RepoId(971),
@@ -647,15 +691,11 @@ async fn review_regression_unrelated_repo_action_does_not_block_close(
 }
 
 #[gpui::test]
-async fn review_regression_confirmed_failed_save_aborts_repository_move(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn failed_save_aborts_repository_move(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(966);
     let workdir = unique_workdir("file_editor_failed_move_save");
@@ -774,7 +814,7 @@ fn request_action_with_dirty_auto_saved_buffer(
         })
     });
     // Start the drain waiter before the clock moves.
-    cx.run_until_parked();
+    crate::view::test_support::drain_store_worker(view, cx);
     action
 }
 
@@ -784,11 +824,14 @@ fn advance_file_edit_drain(
     total: std::time::Duration,
 ) {
     crate::view::test_support::drain_store_worker(view, cx);
+    let store = cx.update(|_, app| view.read(app).store.clone());
     let step = std::time::Duration::from_millis(25);
     let mut elapsed = std::time::Duration::ZERO;
     while elapsed < total {
         cx.executor().advance_clock(step);
         cx.run_until_parked();
+        // A busy store would put the action off at every step.
+        let _ = store.barrier_for_test().recv();
         elapsed += step;
     }
 }
@@ -797,9 +840,7 @@ fn check_shutdown_requested_during_move_drain(cx: &mut gpui::TestAppContext, qui
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| crate::app::install_app_shortcuts_for_test(app, backend));
     let directory = tempfile::tempdir().unwrap();
     let workdir = directory.path().canonicalize().unwrap();
@@ -855,9 +896,7 @@ fn check_move_waits_for_existing_saves(
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(976);
     let directory = tempfile::tempdir().unwrap();
     let workdir = directory.path().canonicalize().unwrap();
@@ -990,9 +1029,7 @@ fn check_discard_after_save_timeout(
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
     cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
     let (store, events) = AppStore::new_test(Arc::clone(&backend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(973);
     let directory = tempfile::tempdir().unwrap();
@@ -1062,15 +1099,20 @@ fn check_discard_after_save_timeout(
         });
     });
     cx.run_until_parked();
+    // While the store is busy with the discard, the action is put off.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while cx.update(|_, app| view.read(app).pending_unsaved_file_edits_flush.is_none()) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the retried action waits for the queued write"
+        );
+        advance_file_edit_drain(&view, cx, std::time::Duration::from_millis(25));
+    }
     cx.cx.update(|app| {
         assert!(
             app.windows()
                 .iter()
                 .any(|window| window.window_id() == window_id)
-        );
-        assert!(
-            view.read(app).pending_unsaved_file_edits_flush.is_some(),
-            "the retried action waits for the queued write"
         );
     });
     if matches!(action, UnsavedFileEditsAction::MoveRepo { .. }) {
@@ -1144,4 +1186,123 @@ fn check_discard_after_save_timeout(
             assert_ne!(owners[0], window_id);
         }
     });
+}
+
+/// "Quit anyway" during a worktree removal, with an edit still to write: the
+/// quit runs again once the write lands, and the removal it was already
+/// asked about must not raise the delete dialog a second time.
+fn check_quit_anyway_asks_about_a_running_removal_once(
+    cx: &mut gpui::TestAppContext,
+    save_all: bool,
+) {
+    use crate::app::PendingRestart;
+    use gitcomet_state::model::{WorktreeRemovalRecord, WorktreeRemovalStatus};
+
+    let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
+    cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
+    let (store, events) = AppStore::new_test(Arc::clone(&backend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    let repo_id = gitcomet_state::model::RepoId(974);
+    let directory = tempfile::tempdir().unwrap();
+    let workdir = directory.path().canonicalize().unwrap();
+    let file = std::path::PathBuf::from("main.rs");
+    std::fs::write(workdir.join(&file), "fn main() {}\n").expect("write fixture");
+    let mut state = AppState::clone(&editor_state(repo_id, &workdir, &file));
+    state.worktree_removals.records = vec![WorktreeRemovalRecord {
+        id: 1,
+        repo_id,
+        path: workdir.join("wt"),
+        status: WorktreeRemovalStatus::Running,
+    }];
+
+    let pane = crate::view::test_support::diff_renderer(cx, &view);
+    cx.update(|window, app| {
+        crate::app::install_app_shortcuts_for_test(app, backend);
+        gitcomet_ui_kit::globals::set(app, PendingRestart::Restart { executable: None });
+        view.update(app, |this, cx| {
+            let state = Arc::new(state);
+            this.store.replace_snapshot_for_test(state.clone());
+            push_test_state(this, state, cx);
+        });
+        pane.update(app, |pane, cx| {
+            pane.auto_save_file_edits = !save_all;
+            pane.ensure_file_editor_loaded(cx);
+        });
+        let _ = window.draw(app);
+    });
+    cx.run_until_parked();
+    cx.update(|_window, app| {
+        pane.update(app, |pane, cx| {
+            pane.file_editor_input.update(cx, |input, cx| {
+                input.replace_utf8_range(0..0, "// edited\n", cx);
+            });
+        });
+    });
+    crate::view::test_support::drain_store_worker(&view, cx);
+
+    let shown = |cx: &mut gpui::VisualTestContext| {
+        crate::view::test_support::redraw(cx);
+        cx.update(|_, app| {
+            view.read(app)
+                .popover_host
+                .read(app)
+                .popover_kind_for_tests()
+        })
+    };
+    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+        crate::view::test_support::redraw(cx);
+        let center = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} must be drawn"))
+            .center();
+        cx.simulate_click(center, gpui::Modifiers::default());
+        cx.run_until_parked();
+    };
+    use crate::view::test_support::quit_is_pending;
+
+    cx.cx.update(crate::app::quit_app_or_warn);
+    cx.run_until_parked();
+    assert_eq!(shown(cx), Some(PopoverKind::CloseDeletesConfirm));
+    click(cx, "close_deletes_anyway");
+
+    if save_all {
+        assert!(matches!(
+            shown(cx),
+            Some(PopoverKind::UnsavedFileEditsConfirm(_))
+        ));
+        click(cx, "unsaved_file_edits_save");
+    }
+    assert!(
+        cx.update(|_, app| view.read(app).pending_unsaved_file_edits_flush.is_some()),
+        "the quit waits for the write"
+    );
+    assert!(quit_is_pending(cx));
+
+    finish_editor_saves(&view, cx);
+    advance_file_edit_drain(&view, cx, std::time::Duration::from_millis(200));
+
+    assert_eq!(
+        cx.update(|_, app| view.read(app).state.worktree_removals.running().count()),
+        1,
+        "the removal still runs"
+    );
+    assert_eq!(shown(cx), None, "the removal was asked about once");
+    assert!(!quit_is_pending(cx), "the quit went through");
+    assert!(
+        std::fs::read_to_string(workdir.join(&file))
+            .unwrap()
+            .starts_with("// edited\n")
+    );
+}
+
+#[gpui::test]
+fn quit_anyway_with_a_pending_auto_save_asks_about_a_running_removal_once(
+    cx: &mut gpui::TestAppContext,
+) {
+    check_quit_anyway_asks_about_a_running_removal_once(cx, false);
+}
+
+#[gpui::test]
+fn quit_anyway_then_save_all_asks_about_a_running_removal_once(cx: &mut gpui::TestAppContext) {
+    check_quit_anyway_asks_about_a_running_removal_once(cx, true);
 }

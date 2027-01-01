@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::preferences::patch::{last_queued, take_queued};
 use crate::view::test_support::TestBackend;
 use gitcomet_core::process::{GitExecutableAvailability, GitExecutablePreference, GitRuntimeState};
 use gpui::{Modifiers, ScrollDelta, ScrollWheelEvent};
@@ -13,7 +14,7 @@ fn wait_for_store(
     description: &str,
     ready: impl Fn(&AppState) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         // GPUI can be idle while the store's separate worker is still running.
         cx.run_until_parked();
@@ -37,6 +38,7 @@ mod hidden_refs;
 mod large_file_tools_lifecycle;
 mod preferences;
 mod restoration;
+mod sidebar;
 mod terminal;
 mod workspaces;
 

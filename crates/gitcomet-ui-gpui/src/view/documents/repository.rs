@@ -102,11 +102,21 @@ impl RepositoryDocuments {
             .collect()
     }
 
-    pub fn pending(&self) -> Vec<DocumentBuffer> {
+    pub fn has_pending(&self) -> bool {
         self.buffers
             .values()
-            .filter(|buffer| buffer.read().saving().is_some())
-            .cloned()
+            .any(|buffer| buffer.read().saving().is_some())
+    }
+
+    /// Match each acknowledgement to the operation that owned the buffer
+    /// at the start of this batch. Autosave can enqueue another while draining it.
+    pub fn pending(&self) -> BTreeMap<OperationId, DocumentBuffer> {
+        self.buffers
+            .values()
+            .filter_map(|buffer| {
+                let id = buffer.read().saving().as_ref()?.operation;
+                Some((id, buffer.clone()))
+            })
             .collect()
     }
 

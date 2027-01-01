@@ -1,72 +1,18 @@
 use super::super::*;
+use super::paged_rows::{PageCursor, PageLoader};
 use crate::view::diff_utils::diff_content_line_text;
+use gitcomet_core::diff::UnifiedLineNumbers;
+#[cfg(test)]
 use gitcomet_core::domain::DiffRowProvider;
 use smallvec::SmallVec;
 
 pub(in crate::view) const PATCH_DIFF_PAGE_SIZE: usize = 256;
 
-#[derive(Clone, Copy, Debug, Default)]
-struct DiffLineNumberState {
-    old_line: Option<u32>,
-    new_line: Option<u32>,
-}
-
-pub(crate) struct PagedPatchDiffRowsSliceIter<'a> {
-    provider: &'a PagedPatchDiffRows,
-    next_ix: usize,
-    end_ix: usize,
-    current_page_ix: Option<usize>,
-    current_page: Option<Arc<[AnnotatedDiffLine]>>,
-}
-
-impl<'a> PagedPatchDiffRowsSliceIter<'a> {
-    fn empty(provider: &'a PagedPatchDiffRows) -> Self {
-        Self {
-            provider,
-            next_ix: 0,
-            end_ix: 0,
-            current_page_ix: None,
-            current_page: None,
-        }
-    }
-
-    fn new(provider: &'a PagedPatchDiffRows, start: usize, end: usize) -> Self {
-        Self {
-            provider,
-            next_ix: start,
-            end_ix: end,
-            current_page_ix: None,
-            current_page: None,
-        }
-    }
-}
-
-impl Iterator for PagedPatchDiffRowsSliceIter<'_> {
-    type Item = AnnotatedDiffLine;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.next_ix >= self.end_ix {
-            return None;
-        }
-
-        let page_ix = self.next_ix / self.provider.page_size;
-        if self.current_page_ix != Some(page_ix) {
-            self.current_page = self.provider.load_page(page_ix);
-            self.current_page_ix = Some(page_ix);
-        }
-
-        let page_row_ix = self.next_ix % self.provider.page_size;
-        let row = self.current_page.as_ref()?.get(page_row_ix)?.clone();
-        self.next_ix += 1;
-        Some(row)
-    }
-}
-
 #[derive(Debug)]
 pub(in crate::view) struct PagedPatchDiffRows {
     pub(super) diff: Arc<gitcomet_core::domain::Diff>,
     page_size: usize,
-    page_start_states: std::sync::Mutex<Vec<DiffLineNumberState>>,
+    page_start_states: std::sync::Mutex<Vec<UnifiedLineNumbers>>,
     pages: std::sync::Mutex<FxHashMap<usize, Arc<[AnnotatedDiffLine]>>>,
 }
 
@@ -76,12 +22,12 @@ impl PagedPatchDiffRows {
         Self {
             diff,
             page_size,
-            page_start_states: std::sync::Mutex::new(vec![DiffLineNumberState::default()]),
+            page_start_states: std::sync::Mutex::new(vec![UnifiedLineNumbers::default()]),
             pages: std::sync::Mutex::new(FxHashMap::default()),
         }
     }
 
-    fn ensure_page_start_state(&self, page_ix: usize) -> Option<DiffLineNumberState> {
+    fn ensure_page_start_state(&self, page_ix: usize) -> Option<UnifiedLineNumbers> {
         let page_count = self.diff.lines.len().div_ceil(self.page_size);
         if page_ix >= page_count {
             return None;
@@ -99,114 +45,22 @@ impl PagedPatchDiffRows {
             let start = prev_ix * self.page_size;
             let end = (start + self.page_size).min(self.diff.lines.len());
             for line in &self.diff.lines[start..end] {
-                state = Self::advance_state(state, line);
+                state.advance(line);
             }
             states.push(state);
         }
         Some(states[page_ix])
     }
 
-    fn page_bounds(&self, page_ix: usize) -> Option<(usize, usize)> {
-        let start = page_ix.saturating_mul(self.page_size);
-        (start < self.diff.lines.len()).then(|| {
-            let end = start
-                .saturating_add(self.page_size)
-                .min(self.diff.lines.len());
-            (start, end)
-        })
-    }
-
-    fn parse_hunk_start(text: &str) -> Option<(u32, u32)> {
-        let text = text.strip_prefix("@@")?.trim_start();
-        let text = text.split("@@").next()?.trim();
-        let mut it = text.split_whitespace();
-        let old = it.next()?.strip_prefix('-')?;
-        let new = it.next()?.strip_prefix('+')?;
-        let old_start = old.split(',').next()?.parse::<u32>().ok()?;
-        let new_start = new.split(',').next()?.parse::<u32>().ok()?;
-        Some((old_start, new_start))
-    }
-
-    fn advance_state(
-        mut state: DiffLineNumberState,
-        line: &gitcomet_core::domain::DiffLine,
-    ) -> DiffLineNumberState {
-        if line.text.raw_bytes().starts_with(b"\\") {
-            return state;
-        }
-        match line.kind {
-            gitcomet_core::domain::DiffLineKind::Hunk => {
-                if let Some((old_start, new_start)) = Self::parse_hunk_start(line.text.as_ref()) {
-                    state.old_line = Some(old_start);
-                    state.new_line = Some(new_start);
-                } else {
-                    state.old_line = None;
-                    state.new_line = None;
-                }
-            }
-            gitcomet_core::domain::DiffLineKind::Context => {
-                if let Some(v) = state.old_line.as_mut() {
-                    *v += 1;
-                }
-                if let Some(v) = state.new_line.as_mut() {
-                    *v += 1;
-                }
-            }
-            gitcomet_core::domain::DiffLineKind::Remove => {
-                if let Some(v) = state.old_line.as_mut() {
-                    *v += 1;
-                }
-            }
-            gitcomet_core::domain::DiffLineKind::Add => {
-                if let Some(v) = state.new_line.as_mut() {
-                    *v += 1;
-                }
-            }
-            gitcomet_core::domain::DiffLineKind::Header => {}
-        }
-        state
-    }
-
     fn build_page(&self, page_ix: usize) -> Option<Arc<[AnnotatedDiffLine]>> {
-        let (start, end) = self.page_bounds(page_ix)?;
+        let range = self.page_bounds(page_ix)?;
         let mut state = self.ensure_page_start_state(page_ix)?;
-        let mut rows = Vec::with_capacity(end - start);
-
-        for line in &self.diff.lines[start..end] {
-            let (old_line, new_line) = match line.kind {
-                _ if line.text.raw_bytes().starts_with(b"\\") => (None, None),
-                gitcomet_core::domain::DiffLineKind::Context => (state.old_line, state.new_line),
-                gitcomet_core::domain::DiffLineKind::Remove => (state.old_line, None),
-                gitcomet_core::domain::DiffLineKind::Add => (None, state.new_line),
-                gitcomet_core::domain::DiffLineKind::Header
-                | gitcomet_core::domain::DiffLineKind::Hunk => (None, None),
-            };
-            rows.push(AnnotatedDiffLine {
-                kind: line.kind,
-                text: line.text.clone(),
-                old_line,
-                new_line,
-            });
-            state = Self::advance_state(state, line);
-        }
-
-        Some(Arc::from(rows))
-    }
-
-    fn load_page(&self, page_ix: usize) -> Option<Arc<[AnnotatedDiffLine]>> {
-        if let Ok(pages) = self.pages.lock()
-            && let Some(page) = pages.get(&page_ix)
-        {
-            return Some(Arc::clone(page));
-        }
-
-        let page = self.build_page(page_ix)?;
-        if let Ok(mut pages) = self.pages.lock() {
-            return Some(Arc::clone(
-                pages.entry(page_ix).or_insert_with(|| Arc::clone(&page)),
-            ));
-        }
-        Some(page)
+        Some(
+            self.diff.lines[range]
+                .iter()
+                .map(|line| state.annotate(line))
+                .collect(),
+        )
     }
 
     /// A line's text without building (and caching) its page.
@@ -227,16 +81,6 @@ impl PagedPatchDiffRows {
         ))
     }
 
-    fn row_at(&self, ix: usize) -> Option<AnnotatedDiffLine> {
-        if ix >= self.diff.lines.len() {
-            return None;
-        }
-        let page_ix = ix / self.page_size;
-        let row_ix = ix % self.page_size;
-        let page = self.load_page(page_ix)?;
-        page.get(row_ix).cloned()
-    }
-
     #[cfg(any(test, feature = "benchmarks"))]
     pub(in crate::view) fn cached_page_count(&self) -> usize {
         self.pages.lock().map(|pages| pages.len()).unwrap_or(0)
@@ -251,10 +95,32 @@ impl PagedPatchDiffRows {
     }
 }
 
+impl PageLoader for PagedPatchDiffRows {
+    fn page_size(&self) -> usize {
+        self.page_size
+    }
+
+    fn load_page(&self, page_ix: usize) -> Option<Arc<[AnnotatedDiffLine]>> {
+        if let Ok(pages) = self.pages.lock()
+            && let Some(page) = pages.get(&page_ix)
+        {
+            return Some(Arc::clone(page));
+        }
+
+        let page = self.build_page(page_ix)?;
+        if let Ok(mut pages) = self.pages.lock() {
+            return Some(Arc::clone(
+                pages.entry(page_ix).or_insert_with(|| Arc::clone(&page)),
+            ));
+        }
+        Some(page)
+    }
+}
+
 impl gitcomet_core::domain::DiffRowProvider for PagedPatchDiffRows {
     type RowRef = AnnotatedDiffLine;
     type SliceIter<'a>
-        = PagedPatchDiffRowsSliceIter<'a>
+        = PageCursor<'a, Self>
     where
         Self: 'a;
 
@@ -267,24 +133,79 @@ impl gitcomet_core::domain::DiffRowProvider for PagedPatchDiffRows {
     }
 
     fn slice(&self, start: usize, end: usize) -> Self::SliceIter<'_> {
-        if start >= end || start >= self.diff.lines.len() {
-            return PagedPatchDiffRowsSliceIter::empty(self);
+        PageCursor::new(self, start, end)
+    }
+}
+
+/// Source indices for a contiguous edit. Pair by position just as the split
+/// view does, without loading annotated rows or computing any word diffs.
+#[derive(Debug, Default)]
+pub(in crate::view::panes::diff) struct PatchEdit {
+    sources: Range<usize>,
+    removed: Vec<usize>,
+    added: Vec<usize>,
+}
+
+impl PatchEdit {
+    fn read_from(
+        &mut self,
+        start: usize,
+        kind: impl Fn(usize) -> Option<gitcomet_core::domain::DiffLineKind>,
+    ) {
+        use gitcomet_core::domain::DiffLineKind as DK;
+
+        self.removed.clear();
+        self.added.clear();
+        let mut ix = start;
+        loop {
+            match kind(ix) {
+                Some(DK::Remove) => self.removed.push(ix),
+                Some(DK::Add) => self.added.push(ix),
+                _ => break,
+            }
+            ix += 1;
         }
-        let end = end.min(self.diff.lines.len());
-        PagedPatchDiffRowsSliceIter::new(self, start, end)
+        self.sources = start..ix;
+    }
+
+    fn len(&self) -> usize {
+        self.removed.len().max(self.added.len())
+    }
+
+    /// The first line visited can be on either side or midway through an edit.
+    /// Keep its indices while scrolling within that edit.
+    pub(super) fn pair_for(
+        &mut self,
+        src_ix: usize,
+        kind: impl Fn(usize) -> Option<gitcomet_core::domain::DiffLineKind>,
+    ) -> Option<(usize, usize)> {
+        use gitcomet_core::domain::DiffLineKind as DK;
+
+        if !self.sources.contains(&src_ix) {
+            let mut first = src_ix;
+            while first > 0 && matches!(kind(first - 1), Some(DK::Remove | DK::Add)) {
+                first -= 1;
+            }
+            self.read_from(first, &kind);
+        }
+        let side = match kind(src_ix)? {
+            DK::Remove => &self.removed,
+            DK::Add => &self.added,
+            _ => return None,
+        };
+        let row = side.binary_search(&src_ix).ok()?;
+        Some((*self.removed.get(row)?, *self.added.get(row)?))
     }
 }
 
 #[derive(Debug, Default)]
 struct PatchSplitMaterializationState {
-    rows: SmallVec<[PatchSplitRow; PATCH_DIFF_PAGE_SIZE]>,
-    /// Logical index of `rows[0]`. Rows before this index were skipped via
-    /// the fast-forward scan and are not stored.
-    row_base: usize,
+    /// Each visited page contains a prefix through its last requested row.
+    pages: Vec<Vec<PatchSplitRow>>,
+    next_row: usize,
     next_src_ix: usize,
-    pending_removes: SmallVec<[(usize, AnnotatedDiffLine); 8]>,
-    pending_adds: SmallVec<[(usize, AnnotatedDiffLine); 8]>,
-    done: bool,
+    edit: PatchEdit,
+    next_pair: usize,
 }
 
 #[derive(Debug)]
@@ -340,250 +261,169 @@ impl PagedPatchSplitRows {
         out
     }
 
-    /// Lightweight scan using only `DiffLineKind` to find the last block
-    /// boundary at or before `target_split_row`. A block boundary is a
-    /// position where both pending-removes and pending-adds are empty,
-    /// meaning full materialization can start cleanly from that source index.
-    ///
-    /// Returns `(src_ix, split_row_count)` at the boundary. This avoids
-    /// page-cache overhead and `Arc<str>` cloning — only the `kind` field
-    /// of each `DiffLine` is inspected.
-    fn scan_to_block_boundary(
-        lines: &[gitcomet_core::domain::DiffLine],
-        target_split_row: usize,
-    ) -> (usize, usize) {
+    /// Keep a partially visited edit as indices so the alignment of a large
+    /// replacement does not require building both sides of every row.
+    fn in_edit(&self, state: &mut PatchSplitMaterializationState) -> bool {
         use gitcomet_core::domain::DiffLineKind as DK;
 
-        let mut row_count = 0usize;
-        let mut pending_removes = 0usize;
-        let mut pending_adds = 0usize;
-        let mut best_src_ix = 0usize;
-        let mut best_row_count = 0usize;
+        if state.next_pair < state.edit.len() {
+            return true;
+        }
+        let source = &self.source.diff.lines;
+        let kind = |ix: usize| source.get(ix).map(|line| line.kind);
+        if !matches!(kind(state.next_src_ix), Some(DK::Remove | DK::Add)) {
+            return false;
+        }
+        state.edit.read_from(state.next_src_ix, kind);
+        state.next_src_ix = state.edit.sources.end;
+        state.next_pair = 0;
+        true
+    }
 
-        for (src_ix, line) in lines.iter().enumerate() {
-            match line.kind {
-                DK::Remove => pending_removes += 1,
-                DK::Add => pending_adds += 1,
-                DK::Context | DK::Header | DK::Hunk => {
-                    row_count += pending_removes.max(pending_adds);
-                    pending_removes = 0;
-                    pending_adds = 0;
-
-                    if row_count > target_split_row {
-                        return (best_src_ix, best_row_count);
-                    }
-
-                    best_src_ix = src_ix;
-                    best_row_count = row_count;
-
-                    row_count += 1;
-
-                    if row_count > target_split_row {
-                        return (best_src_ix, best_row_count);
-                    }
-
-                    best_src_ix = src_ix + 1;
-                    best_row_count = row_count;
-                }
+    /// Resume at a split page boundary. Between distant viewports we only
+    /// inspect source line kinds, never the text or the annotated row pages.
+    fn seek_to(&self, state: &mut PatchSplitMaterializationState, target: usize) {
+        if target < state.next_row {
+            state.next_row = 0;
+            state.next_src_ix = 0;
+            state.next_pair = state.edit.len();
+        }
+        while state.next_row < target {
+            if self.in_edit(state) {
+                let skip = (target - state.next_row).min(state.edit.len() - state.next_pair);
+                state.next_pair += skip;
+                state.next_row += skip;
+            } else {
+                state.next_src_ix += 1;
+                state.next_row += 1;
             }
         }
-
-        row_count += pending_removes.max(pending_adds);
-        if row_count > target_split_row {
-            return (best_src_ix, best_row_count);
-        }
-
-        (best_src_ix, best_row_count)
     }
 
-    fn flush_pending(state: &mut PatchSplitMaterializationState) {
-        let pairs = state.pending_removes.len().max(state.pending_adds.len());
-        for i in 0..pairs {
-            let left = state.pending_removes.get(i);
-            let right = state.pending_adds.get(i);
-            let kind = match (left.is_some(), right.is_some()) {
-                (true, true) => gitcomet_core::file_diff::FileDiffRowKind::Modify,
-                (true, false) => gitcomet_core::file_diff::FileDiffRowKind::Remove,
-                (false, true) => gitcomet_core::file_diff::FileDiffRowKind::Add,
-                (false, false) => gitcomet_core::file_diff::FileDiffRowKind::Context,
-            };
-            state.rows.push(PatchSplitRow::Aligned {
-                row: FileDiffRow {
-                    kind,
-                    old_line: left.and_then(|(_, line)| line.old_line),
-                    new_line: right.and_then(|(_, line)| line.new_line),
-                    old: left.map(|(_, line)| diff_content_line_text(line)),
-                    new: right.map(|(_, line)| diff_content_line_text(line)),
-                    eof_newline: None,
-                },
-                old_src_ix: left.map(|(ix, _)| *ix),
-                new_src_ix: right.map(|(ix, _)| *ix),
-            });
-        }
-        state.pending_removes.clear();
-        state.pending_adds.clear();
-    }
+    fn change_row(&self, edit: &PatchEdit, offset: usize) -> PatchSplitRow {
+        use gitcomet_core::file_diff::FileDiffRowKind as K;
 
-    fn push_context_row(
-        state: &mut PatchSplitMaterializationState,
-        src_ix: usize,
-        line: AnnotatedDiffLine,
-    ) {
-        let text = diff_content_line_text(&line);
-        state.rows.push(PatchSplitRow::Aligned {
+        let old_src_ix = edit.removed.get(offset).copied();
+        let new_src_ix = edit.added.get(offset).copied();
+        let (old_line, old) = old_src_ix
+            .and_then(|ix| {
+                self.source.map_row(ix, |line| {
+                    (line.old_line, Some(diff_content_line_text(line)))
+                })
+            })
+            .unwrap_or_default();
+        let (new_line, new) = new_src_ix
+            .and_then(|ix| {
+                self.source.map_row(ix, |line| {
+                    (line.new_line, Some(diff_content_line_text(line)))
+                })
+            })
+            .unwrap_or_default();
+        let kind = match (old_src_ix, new_src_ix) {
+            (Some(_), Some(_)) => K::Modify,
+            (Some(_), None) => K::Remove,
+            (None, Some(_)) => K::Add,
+            (None, None) => unreachable!("a split edit row has at least one side"),
+        };
+        PatchSplitRow::Aligned {
             row: FileDiffRow {
-                kind: gitcomet_core::file_diff::FileDiffRowKind::Context,
-                old_line: line.old_line,
-                new_line: line.new_line,
-                old: Some(text.clone()),
-                new: Some(text),
+                kind,
+                old_line,
+                new_line,
+                old,
+                new,
                 eof_newline: None,
             },
-            old_src_ix: Some(src_ix),
-            new_src_ix: Some(src_ix),
-        });
+            old_src_ix,
+            new_src_ix,
+        }
     }
 
-    fn materialize_source_line(
-        state: &mut PatchSplitMaterializationState,
-        src_ix: usize,
-        line: AnnotatedDiffLine,
-    ) {
+    fn next_row(&self, state: &mut PatchSplitMaterializationState) -> Option<PatchSplitRow> {
         use gitcomet_core::domain::DiffLineKind as DK;
 
-        match line.kind {
-            DK::Header if line.text.starts_with("diff --git ") => {
-                Self::flush_pending(state);
-                state.rows.push(PatchSplitRow::Raw {
-                    src_ix,
-                    click_kind: DiffClickKind::FileHeader,
-                });
-            }
-            DK::Hunk => {
-                Self::flush_pending(state);
-                state.rows.push(PatchSplitRow::Raw {
-                    src_ix,
-                    click_kind: DiffClickKind::HunkHeader,
-                });
-            }
-            DK::Context => {
-                Self::flush_pending(state);
-                Self::push_context_row(state, src_ix, line);
-            }
-            DK::Remove => state.pending_removes.push((src_ix, line)),
-            DK::Add => state.pending_adds.push((src_ix, line)),
-            DK::Header => {
-                Self::flush_pending(state);
-                state.rows.push(PatchSplitRow::Raw {
-                    src_ix,
-                    click_kind: DiffClickKind::Line,
-                });
-            }
+        if self.in_edit(state) {
+            let row = self.change_row(&state.edit, state.next_pair);
+            state.next_pair += 1;
+            return Some(row);
         }
-        state.next_src_ix = src_ix.saturating_add(1);
+        let src_ix = state.next_src_ix;
+        let line = self.source.diff.lines.get(src_ix)?;
+        state.next_src_ix += 1;
+        if line.kind == DK::Context {
+            let (old_line, new_line, text) = self.source.map_row(src_ix, |line| {
+                (line.old_line, line.new_line, diff_content_line_text(line))
+            })?;
+            return Some(PatchSplitRow::Aligned {
+                row: FileDiffRow {
+                    kind: gitcomet_core::file_diff::FileDiffRowKind::Context,
+                    old_line,
+                    new_line,
+                    old: Some(text.clone()),
+                    new: Some(text),
+                    eof_newline: None,
+                },
+                old_src_ix: Some(src_ix),
+                new_src_ix: Some(src_ix),
+            });
+        }
+        let click_kind = match line.kind {
+            DK::Header if line.text.starts_with("diff --git ") => DiffClickKind::FileHeader,
+            DK::Hunk => DiffClickKind::HunkHeader,
+            _ => DiffClickKind::Line,
+        };
+        Some(PatchSplitRow::Raw { src_ix, click_kind })
     }
 
-    fn materialize_until(&self, target_ix: usize) {
-        if target_ix >= self.len_hint {
-            return;
+    /// Populate a page only up to the requested row. A scrollbar jump must
+    /// not materialize all the pages between the old and new viewports.
+    fn cached_row(
+        &self,
+        state: &mut PatchSplitMaterializationState,
+        ix: usize,
+    ) -> Option<PatchSplitRow> {
+        let page = ix / PATCH_DIFF_PAGE_SIZE;
+        let offset = ix % PATCH_DIFF_PAGE_SIZE;
+        if let Some(row) = state.pages.get(page).and_then(|rows| rows.get(offset)) {
+            return Some(row.clone());
         }
 
-        let mut state = match self.state.lock() {
-            Ok(state) => state,
-            Err(_) => return,
-        };
-
-        // If the target is before the skip window, reset and rematerialize
-        // from the beginning (handles backward-scroll in production).
-        if target_ix < state.row_base {
-            state.rows.clear();
-            state.row_base = 0;
-            state.next_src_ix = 0;
-            state.pending_removes.clear();
-            state.pending_adds.clear();
-            state.done = false;
+        if page >= state.pages.len() {
+            state.pages.resize_with(page + 1, Vec::new);
         }
-
-        let logical_len = |s: &PatchSplitMaterializationState| s.row_base + s.rows.len();
-
-        // Already materialized far enough.
-        if logical_len(&state) > target_ix {
-            return;
+        let start = page * PATCH_DIFF_PAGE_SIZE + state.pages[page].len();
+        if start != state.next_row {
+            self.seek_to(state, start);
         }
-
-        self.maybe_fast_forward_to(&mut state, target_ix);
-
-        if state.rows.is_empty() {
-            let reserve_rows = target_ix
-                .saturating_sub(state.row_base)
-                .saturating_add(1)
-                .min(self.len_hint.saturating_sub(state.row_base));
-            state.rows.reserve(reserve_rows);
+        while state.next_row <= ix {
+            let row = self.next_row(state)?;
+            state.pages[page].push(row);
+            state.next_row += 1;
         }
-
-        while logical_len(&state) <= target_ix && !state.done {
-            let src_start = state.next_src_ix;
-            let src_len = self.source.len_hint();
-            if src_start >= src_len {
-                Self::flush_pending(&mut state);
-                state.done = true;
-                break;
-            }
-
-            // Batch-load source rows to amortize page-cache lock overhead.
-            let batch_end = (src_start + self.source.page_size).min(src_len);
-            let batch = self.source.slice(src_start, batch_end);
-
-            for (offset, line) in batch.enumerate() {
-                let src_ix = src_start + offset;
-                Self::materialize_source_line(&mut state, src_ix, line);
-                if logical_len(&state) > target_ix {
-                    break;
-                }
-            }
-        }
+        state.pages[page].get(offset).cloned()
     }
 
     fn row_at(&self, ix: usize) -> Option<PatchSplitRow> {
-        self.materialize_until(ix);
-        self.state.lock().ok().and_then(|state| {
-            if ix < state.row_base {
-                return None;
-            }
-            state.rows.get(ix - state.row_base).cloned()
-        })
+        if ix >= self.len_hint {
+            return None;
+        }
+        let mut state = self.state.lock().ok()?;
+        self.cached_row(&mut state, ix)
     }
 
     #[cfg(any(test, feature = "benchmarks"))]
     pub(in crate::view) fn materialized_row_count(&self) -> usize {
-        self.state.lock().map(|state| state.rows.len()).unwrap_or(0)
-    }
-
-    fn maybe_fast_forward_to(&self, state: &mut PatchSplitMaterializationState, target_ix: usize) {
-        // On a fresh deep access, skip directly to the last clean block
-        // boundary before the requested row so we only materialize rows that
-        // can actually land in the requested window.
-        if !state.rows.is_empty()
-            || state.next_src_ix != 0
-            || state.row_base != 0
-            || target_ix <= self.source.page_size
-        {
-            return;
-        }
-
-        let (skip_src, skip_rows) =
-            Self::scan_to_block_boundary(&self.source.diff.lines, target_ix);
-        if skip_rows > 0 {
-            state.row_base = skip_rows;
-            state.next_src_ix = skip_src;
-        }
+        self.state
+            .lock()
+            .map(|state| state.pages.iter().map(Vec::len).sum())
+            .unwrap_or(0)
     }
 }
 
 impl gitcomet_core::domain::DiffRowProvider for PagedPatchSplitRows {
     type RowRef = PatchSplitRow;
     type SliceIter<'a>
-        = smallvec::IntoIter<[PatchSplitRow; PATCH_DIFF_PAGE_SIZE]>
+        = smallvec::IntoIter<PatchSplitRow, PATCH_DIFF_PAGE_SIZE>
     where
         Self: 'a;
 
@@ -596,37 +436,14 @@ impl gitcomet_core::domain::DiffRowProvider for PagedPatchSplitRows {
     }
 
     fn slice(&self, start: usize, end: usize) -> Self::SliceIter<'_> {
-        if start >= end || start >= self.len_hint {
-            return SmallVec::<[PatchSplitRow; PATCH_DIFF_PAGE_SIZE]>::new().into_iter();
-        }
+        let mut rows = SmallVec::<PatchSplitRow, PATCH_DIFF_PAGE_SIZE>::new();
         let end = end.min(self.len_hint);
-
-        if let Ok(mut state) = self.state.lock() {
-            if start < state.row_base {
-                state.rows.clear();
-                state.row_base = 0;
-                state.next_src_ix = 0;
-                state.pending_removes.clear();
-                state.pending_adds.clear();
-                state.done = false;
-            }
-            self.maybe_fast_forward_to(&mut state, start);
+        if start < end
+            && let Ok(mut state) = self.state.lock()
+        {
+            rows.extend((start..end).map_while(|ix| self.cached_row(&mut state, ix)));
         }
-
-        self.materialize_until(end.saturating_sub(1));
-
-        if let Ok(state) = self.state.lock() {
-            let local_start = start.saturating_sub(state.row_base);
-            let local_end = end.saturating_sub(state.row_base).min(state.rows.len());
-            if local_start < local_end {
-                let mut rows = SmallVec::<[PatchSplitRow; PATCH_DIFF_PAGE_SIZE]>::with_capacity(
-                    local_end - local_start,
-                );
-                rows.extend(state.rows[local_start..local_end].iter().cloned());
-                return rows.into_iter();
-            }
-        }
-        SmallVec::<[PatchSplitRow; PATCH_DIFF_PAGE_SIZE]>::new().into_iter()
+        rows.into_iter()
     }
 }
 
@@ -748,11 +565,32 @@ impl PatchInlineVisibleMap {
     }
 }
 
+// Whole-file edits still count for change navigation, but have no scrollbar marker.
+const WHOLE_FILE_CHANGE: u8 = 4;
+
 #[derive(Debug, Default)]
 pub(super) struct PatchSplitVisibleMeta {
     pub(super) visible_indices: Vec<usize>,
     pub(super) visible_flags: Vec<u8>,
     pub(super) total_rows: usize,
+    no_newline: Vec<usize>,
+}
+
+impl PatchSplitVisibleMeta {
+    fn push(&mut self, flag: u8) {
+        self.visible_indices.push(self.total_rows);
+        self.visible_flags.push(flag);
+        self.total_rows += 1;
+    }
+
+    /// Use the same alignment as the scrollbar without materializing split rows.
+    pub(super) fn change_blocks(&self) -> Vec<Range<usize>> {
+        crate::view::diff_navigation::change_block_ranges_with_transparent_rows(
+            self.visible_flags.len(),
+            |ix| self.visible_flags[ix] != 0,
+            |ix| self.no_newline.binary_search(&ix).is_ok(),
+        )
+    }
 }
 
 pub(super) fn should_hide_unified_diff_header_raw(
@@ -766,163 +604,56 @@ pub(super) fn should_hide_unified_diff_header_raw(
 pub(super) fn build_patch_split_visible_meta_from_src(
     line_kinds: &[gitcomet_core::domain::DiffLineKind],
     visual_line_kinds: &[gitcomet_core::domain::DiffLineKind],
-    click_kinds: &[DiffClickKind],
     hide_unified_header_for_src_ix: &[bool],
+    is_no_newline: impl Fn(usize) -> bool,
+    one_sided_file: impl Fn(usize) -> bool,
 ) -> PatchSplitVisibleMeta {
     use gitcomet_core::domain::DiffLineKind as DK;
 
-    let src_len = line_kinds
-        .len()
-        .min(click_kinds.len())
-        .min(hide_unified_header_for_src_ix.len());
+    let src_len = line_kinds.len().min(hide_unified_header_for_src_ix.len());
 
-    let mut visible_indices = Vec::with_capacity(src_len);
-    let mut visible_flags = Vec::with_capacity(src_len);
-    let mut row_ix = 0usize;
-    let mut src_ix = 0usize;
-    let mut pending_removes = Vec::new();
-    let mut pending_adds = Vec::new();
-
-    let flush_pending = |visible_indices: &mut Vec<usize>,
-                         visible_flags: &mut Vec<u8>,
-                         row_ix: &mut usize,
-                         pending_removes: &mut Vec<bool>,
-                         pending_adds: &mut Vec<bool>| {
-        let pairs = pending_removes.len().max(pending_adds.len());
-        for pair_ix in 0..pairs {
-            let has_remove = pending_removes.get(pair_ix).copied().unwrap_or(false);
-            let has_add = pending_adds.get(pair_ix).copied().unwrap_or(false);
-            let flag = match (has_remove, has_add) {
-                (true, true) => 3,
-                (true, false) => 2,
-                (false, true) => 1,
-                (false, false) => 0,
-            };
-            visible_indices.push(*row_ix);
-            visible_flags.push(flag);
-            *row_ix = row_ix.saturating_add(1);
-        }
-        pending_removes.clear();
-        pending_adds.clear();
+    let mut meta = PatchSplitVisibleMeta {
+        visible_indices: Vec::with_capacity(src_len),
+        visible_flags: Vec::with_capacity(src_len),
+        ..Default::default()
     };
-
-    let push_raw = |visible_indices: &mut Vec<usize>,
-                    visible_flags: &mut Vec<u8>,
-                    row_ix: &mut usize,
-                    hide: bool| {
-        if !hide {
-            visible_indices.push(*row_ix);
-            visible_flags.push(0);
-        }
-        *row_ix = row_ix.saturating_add(1);
-    };
-
-    while src_ix < src_len {
-        let kind = line_kinds[src_ix];
-        let is_file_header = matches!(click_kinds[src_ix], DiffClickKind::FileHeader);
-        let hide = hide_unified_header_for_src_ix[src_ix];
-
-        if is_file_header {
-            flush_pending(
-                &mut visible_indices,
-                &mut visible_flags,
-                &mut row_ix,
-                &mut pending_removes,
-                &mut pending_adds,
-            );
-            push_raw(&mut visible_indices, &mut visible_flags, &mut row_ix, hide);
-            src_ix += 1;
-            continue;
-        }
-
-        if matches!(kind, DK::Hunk) {
-            flush_pending(
-                &mut visible_indices,
-                &mut visible_flags,
-                &mut row_ix,
-                &mut pending_removes,
-                &mut pending_adds,
-            );
-            push_raw(&mut visible_indices, &mut visible_flags, &mut row_ix, hide);
-            src_ix += 1;
-
-            while src_ix < src_len {
-                let kind = line_kinds[src_ix];
-                let hide = hide_unified_header_for_src_ix[src_ix];
-                let is_next_file_header = matches!(click_kinds[src_ix], DiffClickKind::FileHeader);
-                if is_next_file_header || matches!(kind, DK::Hunk) {
-                    break;
-                }
-
-                match kind {
-                    DK::Context => {
-                        flush_pending(
-                            &mut visible_indices,
-                            &mut visible_flags,
-                            &mut row_ix,
-                            &mut pending_removes,
-                            &mut pending_adds,
-                        );
-                        push_raw(&mut visible_indices, &mut visible_flags, &mut row_ix, hide);
-                    }
-                    DK::Remove => pending_removes.push(matches!(
-                        visual_line_kinds.get(src_ix).copied().unwrap_or(DK::Remove),
-                        DK::Remove
-                    )),
-                    DK::Add => pending_adds.push(matches!(
-                        visual_line_kinds.get(src_ix).copied().unwrap_or(DK::Add),
-                        DK::Add
-                    )),
-                    DK::Header | DK::Hunk => {
-                        flush_pending(
-                            &mut visible_indices,
-                            &mut visible_flags,
-                            &mut row_ix,
-                            &mut pending_removes,
-                            &mut pending_adds,
-                        );
-                        push_raw(&mut visible_indices, &mut visible_flags, &mut row_ix, hide);
-                    }
-                }
-
-                src_ix += 1;
+    let mut edit = PatchEdit::default();
+    let mut ix = 0;
+    while ix < src_len {
+        let kind = line_kinds[ix];
+        if matches!(kind, DK::Remove | DK::Add) {
+            edit.read_from(ix, |ix| line_kinds[..src_len].get(ix).copied());
+            let whole_file = one_sided_file(ix);
+            // A suppressed change still takes its slot in the original pair.
+            for row in 0..edit.len() {
+                let changed = |src: &usize| {
+                    visual_line_kinds
+                        .get(*src)
+                        .is_none_or(|v| *v == line_kinds[*src])
+                };
+                let removed = edit.removed.get(row).is_some_and(changed);
+                let added = edit.added.get(row).is_some_and(changed);
+                let flag = u8::from(removed) * 2 + u8::from(added);
+                meta.push(if whole_file && flag != 0 {
+                    WHOLE_FILE_CHANGE
+                } else {
+                    flag
+                });
             }
-
-            flush_pending(
-                &mut visible_indices,
-                &mut visible_flags,
-                &mut row_ix,
-                &mut pending_removes,
-                &mut pending_adds,
-            );
+            ix = edit.sources.end;
             continue;
         }
-
-        push_raw(&mut visible_indices, &mut visible_flags, &mut row_ix, hide);
-        src_ix += 1;
+        if hide_unified_header_for_src_ix[ix] {
+            meta.total_rows += 1;
+        } else {
+            if kind == DK::Context && is_no_newline(ix) {
+                meta.no_newline.push(meta.visible_flags.len());
+            }
+            meta.push(0);
+        }
+        ix += 1;
     }
-
-    flush_pending(
-        &mut visible_indices,
-        &mut visible_flags,
-        &mut row_ix,
-        &mut pending_removes,
-        &mut pending_adds,
-    );
-
-    PatchSplitVisibleMeta {
-        visible_indices,
-        visible_flags,
-        total_rows: row_ix,
-    }
-}
-
-pub(super) fn scrollbar_markers_from_visible_flags(
-    visible_flags: &[u8],
-) -> Vec<components::ScrollbarMarker> {
-    scrollbar_markers_from_flags(visible_flags.len(), |visible_ix| {
-        visible_flags.get(visible_ix).copied().unwrap_or(0)
-    })
+    meta
 }
 
 #[cfg(test)]
@@ -934,21 +665,6 @@ mod tests {
     fn split_visible_meta_for_diff(diff: &Diff) -> PatchSplitVisibleMeta {
         let line_kinds = diff.lines.iter().map(|line| line.kind).collect::<Vec<_>>();
         let visual_line_kinds = line_kinds.clone();
-        let click_kinds = diff
-            .lines
-            .iter()
-            .map(|line| {
-                if matches!(line.kind, gitcomet_core::domain::DiffLineKind::Hunk) {
-                    DiffClickKind::HunkHeader
-                } else if matches!(line.kind, gitcomet_core::domain::DiffLineKind::Header)
-                    && line.text.starts_with("diff --git ")
-                {
-                    DiffClickKind::FileHeader
-                } else {
-                    DiffClickKind::Line
-                }
-            })
-            .collect::<Vec<_>>();
         let hidden = diff
             .lines
             .iter()
@@ -957,9 +673,68 @@ mod tests {
         build_patch_split_visible_meta_from_src(
             line_kinds.as_slice(),
             visual_line_kinds.as_slice(),
-            click_kinds.as_slice(),
             hidden.as_slice(),
+            |ix| super::super::is_unified_no_newline_marker(&diff.lines[ix].text),
+            |_| false,
         )
+    }
+
+    #[test]
+    fn unified_header_compatibility_across_display_paging_and_planning() {
+        for (text, expected) in [
+            ("@@ -8 +9 @@", Some((8_u32, 1, 9_u32, 1))),
+            ("@@ -12,4 +15,5 @@ heading", Some((12, 4, 15, 5))),
+            ("@@ -0,0 +1,2 @@", Some((0, 0, 1, 2))),
+            ("@@ -3,0 +4,2 @@", Some((3, 0, 4, 2))),
+            ("@@@ -1,2 -4,2 +7,3 @@@ title", None),
+            ("@@ -1,2 +3,4", None),
+            ("@@ -1,x +3,4 @@", None),
+            ("@@ -1,2,3 +4 @@", None),
+            ("@@ -1 +2 extra @@", None),
+            ("@@ -1 @@", None),
+            ("@@ -4294967295,0 +1,1 @@", Some((u32::MAX, 0, 1, 1))),
+            ("@@ -4294967296,0 +1,1 @@", None),
+        ] {
+            let display = parse_unified_hunk_header_for_display(text);
+            assert_eq!(
+                display.map(|h| (
+                    h.old_start_line,
+                    h.old_line_count,
+                    h.new_start_line,
+                    h.new_line_count
+                )),
+                expected,
+                "{text}"
+            );
+            let slice = |line: u32, count: u32| {
+                let start = if count == 0 { line } else { line - 1 } as usize;
+                start..start + count as usize
+            };
+            assert_eq!(
+                gitcomet_core::diff::two_way_hunk_ranges(text.as_bytes()),
+                expected.map(|(a, b, c, d)| [slice(a, b), slice(c, d)]),
+                "{text}"
+            );
+            let change = if expected.is_some_and(|(_, count, _, _)| count == 0) {
+                "+new"
+            } else {
+                "-old\n+new"
+            };
+            let diff = Arc::new(Diff::from_unified(
+                DiffTarget::working_tree("example".into(), DiffArea::Unstaged),
+                &format!("{text}\n{change}\n"),
+            ));
+            let paged = PagedPatchDiffRows::new(diff.clone(), 1);
+            let eager = gitcomet_core::diff::annotate_unified(&diff);
+            for (ix, row) in eager.iter().enumerate() {
+                assert_eq!(&paged.row_at(ix).unwrap(), row, "{text} row {ix}");
+            }
+            assert_eq!(
+                eager.last().unwrap().new_line,
+                expected.map(|(_, _, start, _)| start),
+                "{text}"
+            );
+        }
     }
 
     #[test]
@@ -968,6 +743,8 @@ mod tests {
             DiffTarget::working_tree("query.sql".into(), DiffArea::Unstaged),
             "@@ -7 +8 @@\n-SELECT name\n\\ No newline at end of file\n+select name\n\\ No newline at end of file\n",
         ));
+        let meta = split_visible_meta_for_diff(&diff);
+        assert_eq!(meta.change_blocks(), vec![1..5]);
         let rows = PagedPatchDiffRows::new(diff.clone(), 3);
         let added = rows.row_at(3).unwrap();
         assert_eq!((added.old_line, added.new_line), (None, Some(8)));
@@ -1138,6 +915,104 @@ index 1111111..2222222 100644\n\
     }
 
     #[test]
+    fn split_jump_into_an_unbalanced_replacement_reads_only_its_window() {
+        let mut text = String::from("@@ -1,771 +1,801 @@\n");
+        for ix in 0..770 {
+            text.push_str(&format!("-old {ix}\n"));
+        }
+        for ix in 0..800 {
+            text.push_str(&format!("+new {ix}\n"));
+        }
+        text.push_str(" end\n");
+        let diff = Arc::new(Diff::from_unified(
+            DiffTarget::working_tree("file.txt".into(), DiffArea::Unstaged),
+            &text,
+        ));
+        let source = Arc::new(PagedPatchDiffRows::new(diff, 32));
+        let split = PagedPatchSplitRows::new(source.clone());
+
+        let rows: Vec<_> = split.slice(768, 778).collect();
+        assert_eq!(rows.len(), 10);
+        assert_eq!(split.materialized_row_count(), 10);
+        assert!(source.cached_page_count() <= 4);
+        for (ix, row) in (768..778).zip(rows) {
+            let PatchSplitRow::Aligned {
+                row,
+                old_src_ix,
+                new_src_ix,
+            } = row
+            else {
+                panic!("expected an aligned row");
+            };
+            assert_eq!(old_src_ix, (ix <= 770).then_some(ix));
+            assert_eq!(new_src_ix, Some(770 + ix));
+            assert_eq!(row.old_line, (ix <= 770).then_some(ix as u32));
+            assert_eq!(row.new_line, Some(ix as u32));
+        }
+        // Returning above the first range must not skip the start of a slice.
+        assert_eq!(split.slice(0, split.len_hint()).count(), 802);
+        let PatchSplitRow::Aligned { row, .. } = split.row_at(801).unwrap() else {
+            panic!("expected the trailing context");
+        };
+        assert_eq!((row.old_line, row.new_line), (Some(771), Some(801)));
+    }
+
+    #[test]
+    fn split_pages_match_eager_rows_after_scrolling_both_ways() {
+        let mut text = String::from("diff --git a/file b/file\n@@ -1,2000 +1,2000 @@\n");
+        for group in 0..400 {
+            text.push_str(&format!(" context {group}\n-old {group}\n+new {group}\n"));
+            if group % 2 == 0 {
+                text.push_str("-extra removal\n");
+            } else {
+                text.push_str("+extra addition\n");
+            }
+        }
+        let diff = Arc::new(Diff::from_unified(
+            DiffTarget::working_tree("file".into(), DiffArea::Unstaged),
+            &text,
+        ));
+        let expected = build_patch_split_rows(&annotate_unified(&diff));
+        let source = Arc::new(PagedPatchDiffRows::new(diff, 32));
+        let split = PagedPatchSplitRows::new(source);
+        assert_eq!(split.len_hint(), expected.len());
+
+        for start in [0, 980, 498, 765, 210, 838, 471, 1130, 0] {
+            let end = (start + 90).min(expected.len());
+            let actual: Vec<_> = split.slice(start, end).collect();
+            assert_eq!(actual.len(), end - start);
+            for (ix, row) in (start..end).zip(actual) {
+                match (row, &expected[ix]) {
+                    (
+                        PatchSplitRow::Aligned {
+                            row,
+                            old_src_ix,
+                            new_src_ix,
+                        },
+                        PatchSplitRow::Aligned {
+                            row: want,
+                            old_src_ix: old,
+                            new_src_ix: new,
+                        },
+                    ) => assert_eq!(
+                        (&row, old_src_ix, new_src_ix),
+                        (want, *old, *new),
+                        "row {ix}"
+                    ),
+                    (
+                        PatchSplitRow::Raw { src_ix, click_kind },
+                        PatchSplitRow::Raw {
+                            src_ix: src,
+                            click_kind: click,
+                        },
+                    ) => assert_eq!((src_ix, click_kind), (*src, *click)),
+                    _ => panic!("wrong split row type at {ix}"),
+                }
+            }
+        }
+    }
+
+    #[test]
     fn patch_inline_visible_map_matches_eager_visible_indices() {
         let diff = Diff::from_unified(
             DiffTarget::working_tree(PathBuf::from("src/lib.rs"), DiffArea::Unstaged),
@@ -1291,11 +1166,13 @@ index 1111111..2222222 100644\n\
         let meta = split_visible_meta_for_diff(&diff);
         assert_eq!(meta.visible_flags, expected_visible_flags);
 
-        let markers = scrollbar_markers_from_visible_flags(meta.visible_flags.as_slice());
-        assert!(!markers.is_empty());
+        let changes = meta.change_blocks();
+        assert!(!changes.is_empty());
         assert_eq!(
-            markers,
-            scrollbar_markers_from_visible_flags(expected_visible_flags.as_slice())
+            changes,
+            crate::view::diff_navigation::change_block_ranges(expected_visible_flags.len(), |ix| {
+                expected_visible_flags[ix] != 0
+            })
         );
     }
 }

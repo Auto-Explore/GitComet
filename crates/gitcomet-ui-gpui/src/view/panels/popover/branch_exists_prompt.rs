@@ -19,7 +19,9 @@ fn worktree_note(
     operation: &BranchExistsPromptOperation,
 ) -> Option<String> {
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id)?;
-    let path = crate::view::rows::listed_worktree_paths_by_branch(repo).remove(name)?;
+    let checkouts =
+        crate::view::worktree_checkouts::WorktreeCheckouts::new(repo, &this.state.repos);
+    let path = checkouts.elsewhere.get(name)?;
     let mut note = format!(
         "'{name}' is checked out in the worktree at {}. Checkout existing opens that worktree; overwriting applies there and opens it.",
         path.display()
@@ -135,8 +137,7 @@ pub(super) fn panel(
                             BranchExistsChoice::CheckoutExisting,
                         );
                         this.close_popover(cx);
-                    })
-                    .debug_selector(|| "branch_exists_checkout_existing".to_string()),
+                    }),
             )
             .child(
                 components::Button::new("branch_exists_overwrite", overwrite_label)
@@ -146,8 +147,7 @@ pub(super) fn panel(
                             BranchExistsChoice::OverwriteAndCheckout,
                         );
                         this.close_popover(cx);
-                    })
-                    .debug_selector(|| "branch_exists_overwrite".to_string()),
+                    }),
             ),
         cx,
     )

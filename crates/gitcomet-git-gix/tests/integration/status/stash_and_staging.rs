@@ -1,5 +1,11 @@
 use super::*;
 
+fn newest_stash(repo: &dyn gitcomet_core::services::GitRepository) -> CommitId {
+    repo.stash_list(&CancellationToken::new()).unwrap()[0]
+        .id
+        .clone()
+}
+
 #[test]
 fn stash_create_list_apply_and_drop_work() {
     test_git_env::ensure_initialized();
@@ -7,9 +13,7 @@ fn stash_create_list_apply_and_drop_work() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
@@ -33,7 +37,10 @@ fn stash_create_list_apply_and_drop_work() {
     assert_eq!(stashes[0].index, 0);
     assert!(stashes[0].message.contains("wip"));
 
-    opened.stash_apply(0).unwrap();
+    for invalid in ["--index", "stash@{0}", &stashes[0].id.as_ref()[..8]] {
+        assert!(opened.stash_apply(&CommitId(invalid.into())).is_err());
+    }
+    opened.stash_apply(&stashes[0].id).unwrap();
     assert_eq!(
         fs::read_to_string(repo.join("a.txt")).unwrap(),
         "one\ntwo\n"
@@ -55,9 +62,7 @@ fn stash_branch_checks_out_the_stash_base_with_the_stash_applied() {
     let repo = dir.path();
 
     run_git(repo, &["init", "-b", "main"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
     run_git(repo, &["commit", "-m", "init"]);
@@ -71,8 +76,14 @@ fn stash_branch_checks_out_the_stash_base_with_the_stash_applied() {
     run_git(repo, &["add", "b.txt"]);
     run_git(repo, &["commit", "-m", "later"]);
 
-    assert!(opened.stash_branch("-bad", 0).is_err());
-    opened.stash_branch("from-stash", 0).unwrap();
+    let id = newest_stash(opened.as_ref());
+    assert!(opened.stash_apply_on_new_branch("-bad", &id).is_err());
+    assert!(
+        opened
+            .stash_apply_on_new_branch("restore", &CommitId("stash@{0}".into()))
+            .is_err()
+    );
+    opened.stash_apply_on_new_branch("from-stash", &id).unwrap();
 
     assert_eq!(
         run_git_output(repo, &["rev-parse", "--abbrev-ref", "HEAD"]).trim(),
@@ -83,12 +94,7 @@ fn stash_branch_checks_out_the_stash_base_with_the_stash_applied() {
         fs::read_to_string(repo.join("a.txt")).unwrap(),
         "one\nstashed\n"
     );
-    assert!(
-        opened
-            .stash_list(&gitcomet_core::services::CancellationToken::new())
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(newest_stash(opened.as_ref()), id);
 }
 
 #[test]
@@ -98,9 +104,7 @@ fn stash_apply_conflict_is_mergeable() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\nline\n");
     run_git(repo, &["add", "a.txt"]);
@@ -129,7 +133,7 @@ fn stash_apply_conflict_is_mergeable() {
     );
 
     let err = opened
-        .stash_apply(0)
+        .stash_apply(&newest_stash(opened.as_ref()))
         .expect_err("stash apply conflict should report failure");
     assert_git_failure(&err, "git stash apply", GitFailureId::StashApplyConflict);
     assert!(
@@ -164,9 +168,7 @@ fn stash_apply_still_errors_when_merge_does_not_start() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\nline\n");
     run_git(repo, &["add", "a.txt"]);
@@ -184,7 +186,7 @@ fn stash_apply_still_errors_when_merge_does_not_start() {
     write(repo, "a.txt", "base\nlocal-uncommitted-change\n");
 
     let err = opened
-        .stash_apply(0)
+        .stash_apply(&newest_stash(opened.as_ref()))
         .expect_err("stash apply should fail when local edits would be overwritten");
     assert_git_failure(
         &err,
@@ -215,9 +217,7 @@ fn stash_apply_tracked_payload_overwriting_untracked_file_is_worktree_overwrite(
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\n");
     run_git(repo, &["add", "a.txt"]);
@@ -235,9 +235,11 @@ fn stash_apply_tracked_payload_overwriting_untracked_file_is_worktree_overwrite(
 
     write(repo, "new.txt", "local untracked\n");
 
-    let err = opened.stash_apply(0).expect_err(
-        "stash apply should fail when tracked stash payload would overwrite an untracked file",
-    );
+    let err = opened
+        .stash_apply(&newest_stash(opened.as_ref()))
+        .expect_err(
+            "stash apply should fail when tracked stash payload would overwrite an untracked file",
+        );
     assert_git_failure(
         &err,
         "git stash apply",
@@ -271,9 +273,7 @@ fn stash_apply_staged_overlap_still_merges_into_conflict() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\nline\n");
     run_git(repo, &["add", "a.txt"]);
@@ -292,7 +292,7 @@ fn stash_apply_staged_overlap_still_merges_into_conflict() {
     run_git(repo, &["add", "a.txt"]);
 
     let err = opened
-        .stash_apply(0)
+        .stash_apply(&newest_stash(opened.as_ref()))
         .expect_err("stash apply should report a conflict when only the index overlaps");
     assert_git_failure(&err, "git stash apply", GitFailureId::StashApplyConflict);
 
@@ -332,9 +332,7 @@ fn stash_apply_never_merges_an_untracked_file_through_a_symlink() {
         let repo = repo.as_path();
 
         run_git(repo, &["init"]);
-        run_git(repo, &["config", "user.email", "you@example.com"]);
-        run_git(repo, &["config", "user.name", "You"]);
-        run_git(repo, &["config", "commit.gpgsign", "false"]);
+        crate::git_cli::configure_test_commits(repo);
         write(repo, "a.txt", "base\n");
         run_git(repo, &["add", "a.txt"]);
         run_git(repo, &["commit", "-m", "init"]);
@@ -349,7 +347,7 @@ fn stash_apply_never_merges_an_untracked_file_through_a_symlink() {
         run_git(repo, &["commit", "-m", "upstream adds a symlink"]);
 
         let err = opened
-            .stash_apply(0)
+            .stash_apply(&newest_stash(opened.as_ref()))
             .expect_err("the untracked file cannot be restored over the symlink");
         assert_git_failure(
             &err,
@@ -378,9 +376,7 @@ fn stash_apply_allows_merge_when_only_untracked_restore_fails() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\nline\n");
     run_git(repo, &["add", "a.txt"]);
@@ -396,11 +392,17 @@ fn stash_apply_allows_merge_when_only_untracked_restore_fails() {
     write(repo, "Cargo.toml.orig", "from stash\n");
     opened.stash_create("wip", true).unwrap();
 
+    let captured = newest_stash(opened.as_ref());
+    // Another client replaces slot zero. Both the apply and the conflict
+    // markers must still use the captured stash and its untracked parent.
+    write(repo, "a.txt", "intervening client\n");
+    opened.stash_create("intervening", false).unwrap();
+
     // Existing untracked file blocks restoration of untracked payload from stash.
     write(repo, "Cargo.toml.orig", "local copy\n");
 
     let err = opened
-        .stash_apply(0)
+        .stash_apply(&captured)
         .expect_err("stash apply should report untracked restore failure");
     assert_git_failure(
         &err,
@@ -448,9 +450,7 @@ fn stash_apply_preserves_original_error_when_untracked_merge_markers_fail() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\nline\n");
     run_git(repo, &["add", "a.txt"]);
@@ -469,7 +469,7 @@ fn stash_apply_preserves_original_error_when_untracked_merge_markers_fail() {
     write(repo, "Cargo.toml.orig", local_binary);
 
     let err = opened
-        .stash_apply(0)
+        .stash_apply(&newest_stash(opened.as_ref()))
         .expect_err("stash apply should still report the original untracked restore failure");
     assert_git_failure(
         &err,
@@ -493,9 +493,7 @@ fn stash_apply_allows_untracked_restore_failure_when_stash_has_tracked_payload()
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\nline\n");
     run_git(repo, &["add", "a.txt"]);
@@ -531,7 +529,7 @@ fn stash_apply_allows_untracked_restore_failure_when_stash_has_tracked_payload()
     write(repo, "Cargo.toml.orig", "local copy\n");
 
     let err = opened
-        .stash_apply(0)
+        .stash_apply(&newest_stash(opened.as_ref()))
         .expect_err("stash apply should report untracked restore failure");
     assert_git_failure(
         &err,
@@ -578,9 +576,7 @@ fn stash_apply_merges_when_only_untracked_restore_fails_without_tracked_changes(
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\nline\n");
     run_git(repo, &["add", "a.txt"]);
@@ -598,7 +594,7 @@ fn stash_apply_merges_when_only_untracked_restore_fails_without_tracked_changes(
     write(repo, "Cargo.toml.orig", "local copy\n");
 
     let err = opened
-        .stash_apply(0)
+        .stash_apply(&newest_stash(opened.as_ref()))
         .expect_err("stash apply should report untracked restore failure");
     assert_git_failure(
         &err,
@@ -634,9 +630,7 @@ fn stash_list_reports_reflog_indices_for_drop() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
@@ -677,9 +671,7 @@ fn checkout_commit_detaches_head_at_target() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
@@ -729,9 +721,7 @@ fn discard_worktree_changes_reverts_to_index_version() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
@@ -775,9 +765,7 @@ fn discard_worktree_changes_reverts_modified_file_to_head() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
@@ -810,9 +798,7 @@ fn discard_worktree_changes_removes_staged_new_file() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
@@ -851,9 +837,7 @@ fn discard_worktree_changes_removes_untracked_file() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     run_git(repo, &["add", "a.txt"]);
@@ -890,9 +874,7 @@ fn discard_worktree_changes_supports_mixed_selection() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     write(repo, "b.txt", "two\n");
@@ -933,9 +915,7 @@ fn discard_worktree_changes_reads_glob_characters_in_names_literally() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     write(repo, "[a].txt", "one\n");
@@ -979,9 +959,7 @@ fn stage_and_unstage_read_glob_characters_in_names_literally() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "one\n");
     write(repo, "[a].txt", "one\n");
@@ -1031,9 +1009,7 @@ fn stage_and_unstage_read_glob_characters_in_names_literally() {
 /// holding the untracked `foo/new.txt`.
 fn init_file_replaced_by_directory(repo: &Path) {
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "foo", "tracked file\n");
     run_git(repo, &["add", "foo"]);
@@ -1167,9 +1143,7 @@ fn discarding_a_file_whose_directory_was_replaced_by_a_file_keeps_that_file() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "dir/a.txt", "tracked file\n");
     run_git(repo, &["add", "dir/a.txt"]);
@@ -1209,9 +1183,7 @@ fn conflict_side_checkout_reads_glob_characters_in_names_literally() {
     let repo = dir.path();
 
     run_git(repo, &["init", "-b", "main"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\n");
     write(repo, "[a].txt", "base\n");
@@ -1258,9 +1230,7 @@ fn file_history_reads_glob_characters_in_names_literally() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "sibling\n");
     run_git(repo, &["add", "a.txt"]);
@@ -1599,9 +1569,7 @@ fn stage_hunk_applies_only_part_of_a_file_to_index() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     let mut base = String::new();
     for i in 1..=30 {
@@ -1702,9 +1670,7 @@ fn unstage_hunk_reverts_only_that_part_in_index() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     let mut base = String::new();
     for i in 1..=30 {
@@ -1823,9 +1789,7 @@ fn unstage_all_leaves_conflicted_paths_and_the_merge_alone() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "c.txt", "base\n");
     write(repo, "other.txt", "other\n");
@@ -1896,6 +1860,150 @@ fn unstage_all_leaves_conflicted_paths_and_the_merge_alone() {
     );
 }
 
+#[test]
+fn unstaging_a_rename_by_its_destination_resets_only_that_rename() {
+    test_git_env::ensure_initialized();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    init_on_main(repo);
+    write(repo, "old.txt", "first\n");
+    write(repo, "other.txt", "second\n");
+    run_git(repo, &["add", "."]);
+    run_git(repo, &["commit", "-qm", "base"]);
+    run_git(repo, &["mv", "old.txt", "new.txt"]);
+    run_git(repo, &["mv", "other.txt", "kept.txt"]);
+    write(repo, "new.txt", "working copy\n");
+
+    let opened = GixBackend.open(repo).unwrap();
+    let status = opened.status(&CancellationToken::new()).unwrap();
+    assert_eq!(status.staged.len(), 2);
+    assert!(
+        status
+            .staged
+            .iter()
+            .all(|file| file.kind == FileStatusKind::Renamed)
+    );
+    opened.unstage(&[Path::new("new.txt")]).unwrap();
+
+    let staged = run_git_output(repo, &["diff", "--cached", "--no-renames", "--name-only"]);
+    assert_eq!(
+        staged.lines().collect::<Vec<_>>(),
+        ["kept.txt", "other.txt"]
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("new.txt")).unwrap(),
+        "working copy\n"
+    );
+    assert!(!repo.join("old.txt").exists());
+
+    opened.unstage(&[Path::new("kept.txt")]).unwrap();
+    assert!(run_git_output(repo, &["diff", "--cached", "--name-only"]).is_empty());
+}
+
+#[test]
+fn unstaging_a_hunk_keeps_the_rename_and_other_edits_at_the_destination() {
+    use gitcomet_core::partial_patch::build_unified_patch_for_hunk;
+
+    test_git_env::ensure_initialized();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    init_on_main(repo);
+    run_git(repo, &["config", "core.autocrlf", "false"]);
+    let original = "first\none\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nlast\n";
+    let staged = original.replace("first", "FIRST").replace("last", "LAST");
+    write(repo, "old.txt", original);
+    run_git(repo, &["add", "."]);
+    run_git(repo, &["commit", "-qm", "base"]);
+    let path = "new name.txt";
+    run_git(repo, &["mv", "old.txt", path]);
+    write(repo, path, &staged);
+    run_git(repo, &["add", path]);
+
+    let opened = GixBackend.open(repo).unwrap();
+    let target = DiffTarget::working_tree(path.into(), DiffArea::Staged);
+    let diff = opened
+        .diff_parsed(&target, None, &CancellationToken::new())
+        .unwrap();
+    let hunks: Vec<_> = diff
+        .lines
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, line)| (line.kind == DiffLineKind::Hunk).then_some(ix))
+        .collect();
+    assert_eq!(hunks.len(), 2);
+    let patch = build_unified_patch_for_hunk(&diff.lines, hunks[0]).unwrap();
+    opened
+        .apply_unified_patch_to_index_with_output(&patch, true)
+        .unwrap();
+
+    assert_eq!(run_git_output(repo, &["ls-files"]), path);
+    assert_eq!(
+        run_git_output(repo, &["show", ":new name.txt"]),
+        original.replace("last", "LAST").trim_end()
+    );
+    assert_eq!(fs::read_to_string(repo.join(path)).unwrap(), staged);
+}
+
+#[test]
+fn unstaging_a_rename_refuses_to_reset_over_an_unmerged_path() {
+    test_git_env::ensure_initialized();
+    for (old, conflict) in [("old", "old/other"), ("other/old", "other")] {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        init_on_main(repo);
+        write(repo, old, "moved\n");
+        run_git(repo, &["add", "."]);
+        run_git(repo, &["commit", "-qm", "base"]);
+        run_git(repo, &["mv", old, "new"]);
+        let ours = hash_blob(repo, b"ours\n");
+        let theirs = hash_blob(repo, b"theirs\n");
+        set_unmerged_stages(repo, conflict, None, Some(&ours), Some(&theirs));
+        let opened = GixBackend.open(repo).unwrap();
+        let before = run_git_output(repo, &["ls-files", "--stage"]);
+        assert_eq!(run_git_output(repo, &["ls-files", "-u"]).lines().count(), 2);
+        for paths in [&[Path::new("new")][..], &[]] {
+            let result = opened.unstage(paths);
+            assert_eq!(run_git_output(repo, &["ls-files", "--stage"]), before);
+            let error = result.unwrap_err();
+            assert!(
+                error.to_string().replace('\\', "/").contains(conflict),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unstaging_a_rename_does_not_remove_another_staged_file_at_its_old_path() {
+    test_git_env::ensure_initialized();
+    for (old, other) in [("old", "old/other"), ("other/old", "other")] {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        init_on_main(repo);
+        write(repo, old, "first\n");
+        run_git(repo, &["add", "."]);
+        run_git(repo, &["commit", "-qm", "base"]);
+        run_git(repo, &["mv", old, "new"]);
+        if repo.join(other).is_dir() {
+            fs::remove_dir(repo.join(other)).unwrap();
+        }
+        write(repo, other, "staged\n");
+        run_git(repo, &["add", other]);
+        write(repo, other, "unstaged\n");
+
+        let opened = GixBackend.open(repo).unwrap();
+        let before = run_git_output(repo, &["ls-files", "--stage"]);
+        let error = opened.unstage(&[Path::new("new")]).unwrap_err();
+        assert!(error.to_string().contains(other), "{error}");
+        assert_eq!(run_git_output(repo, &["ls-files", "--stage"]), before);
+
+        opened
+            .unstage(&[Path::new("new"), Path::new(other)])
+            .unwrap();
+        assert!(run_git_output(repo, &["diff", "--cached", "--name-only"]).is_empty());
+    }
+}
+
 /// The conflict-safe unstage-all resets named paths rather than everything, so
 /// it has to name *both* sides of a staged rename. The status list reports only
 /// the destination, and resetting that alone leaves the source path staged as
@@ -1907,9 +2015,7 @@ fn unstage_all_during_a_merge_resets_both_sides_of_a_staged_rename() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "c.txt", "base\n");
     // Long enough that rename detection scores the move as a rename.
@@ -1988,9 +2094,7 @@ fn unstage_line_patch_must_describe_the_index_side() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(
         repo,
@@ -2069,9 +2173,7 @@ fn line_level_staging_round_trips_a_path_containing_spaces() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     let rel = "src/rules - Copy.rs";
     write(repo, rel, "context one\nold one\nold two\ncontext two\n");
@@ -2144,9 +2246,7 @@ fn resolve_conflict_write_and_stage_clears_conflict() {
     let theirs_content = "header\ntheirs-version\nfooter\n";
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "doc.txt", base_content);
     run_git(repo, &["add", "doc.txt"]);
@@ -2333,9 +2433,7 @@ fn autosolve_safe_resolves_trivial_conflict_regions_end_to_end() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "seed.txt", "seed\n");
     run_git(repo, &["add", "seed.txt"]);
@@ -2427,9 +2525,7 @@ fn conflict_session_modify_delete_keep_resolves_conflict() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base content\n");
     run_git(repo, &["add", "a.txt"]);
@@ -2561,9 +2657,7 @@ fn conflict_session_both_deleted_restore_from_base_resolves_conflict() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "seed.txt", "seed\n");
     run_git(repo, &["add", "seed.txt"]);
@@ -2661,9 +2755,7 @@ fn conflict_session_added_by_us_keep_resolves_conflict() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "seed.txt", "seed\n");
     run_git(repo, &["add", "seed.txt"]);
@@ -2746,9 +2838,7 @@ fn conflict_session_added_by_them_keep_resolves_conflict() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "seed.txt", "seed\n");
     run_git(repo, &["add", "seed.txt"]);
@@ -2839,9 +2929,7 @@ fn conflict_session_deleted_by_them_keep_ours_resolves_conflict() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base content\n");
     run_git(repo, &["add", "a.txt"]);
@@ -2937,8 +3025,10 @@ fn repository_entered_at_sub() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
     run_git(repo, &["init", "-b", "main"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
+    append_config(
+        repo,
+        &[("user.email", "you@example.com"), ("user.name", "You")],
+    );
     write(repo, "root.txt", "one\n");
     write(repo, "sub/inner.txt", "one\n");
     run_git(repo, &["add", "."]);

@@ -45,8 +45,7 @@ enum ScanPaths {
 
 #[derive(Clone, Default)]
 struct PendingScans(Rc<RefCell<FxHashMap<ScanKey, Rc<()>>>>);
-
-impl gpui::Global for PendingScans {}
+gitcomet_ui_kit::global_state!(PendingScans);
 
 impl PendingScans {
     fn current(&self, key: &ScanKey, token: &Rc<()>) -> bool {
@@ -184,7 +183,7 @@ pub(in crate::view) fn check<T: StageOwner>(
         lifetime: repo.lifetime_id(),
         paths: Arc::new(paths),
     };
-    let pending = cx.default_global::<PendingScans>().clone();
+    let pending = gitcomet_ui_kit::globals::read_default::<PendingScans, _>(cx, Clone::clone);
     if pending.0.borrow().contains_key(&key) {
         return;
     }

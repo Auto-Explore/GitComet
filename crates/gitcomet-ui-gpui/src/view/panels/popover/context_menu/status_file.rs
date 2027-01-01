@@ -3,90 +3,71 @@
     reason = "tells a folder entry from a file while the menu is built"
 )]
 use super::*;
+use gitcomet_core::domain::FileStatusKind;
 use gitcomet_core::permalink;
+use gitcomet_state::msg::RepoPathList;
 
 use crate::kit::components::secondary_shortcut;
+
+fn file_permalink(repo: &RepoState, path: &std::path::Path) -> Option<String> {
+    let remotes = repo.remotes.ready()?;
+    let head = repo.head_branch.ready()?;
+    if head.is_empty()
+        || head == "HEAD"
+        || repo.remote_branches.ready().is_some_and(|branches| {
+            !permalink::branch_exists_on_permalink_remote(remotes, branches, head)
+        })
+    {
+        return None;
+    }
+    permalink::file_permalink(remotes, &repo.ssh_config, head, &path.display().to_string())
+}
 
 pub(super) fn model(
     this: &PopoverHost,
     repo_id: RepoId,
     area: DiffArea,
     path: &std::path::Path,
+    row_kind: Option<FileStatusKind>,
     cx: &gpui::Context<PopoverHost>,
 ) -> ContextMenuModel {
-    let (use_selection, selected_count) = {
-        let pane = this.details_pane.read(cx);
-        let selection = pane
-            .status_multi_selection
-            .get(&repo_id)
-            .map(|sel| sel.selected_paths_for_area(area))
-            .unwrap_or(&[]);
+    let (paths, use_selection) = this.status_paths_for_action(repo_id, area, &path.to_owned(), cx);
+    let selected_count = paths.len();
 
-        let use_selection = selection.len() > 1 && selection.iter().any(|p| p.as_path() == path);
-        let selected_count = if use_selection { selection.len() } else { 1 };
-        (use_selection, selected_count)
+    let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
+    let kind = |requested| {
+        if requested == area && row_kind.is_some() {
+            return row_kind;
+        }
+        repo.and_then(|repo| repo.status_entry_for_path(requested, path))
+            .map(|entry| entry.kind)
     };
+    let unstaged = kind(DiffArea::Unstaged);
+    let staged = kind(DiffArea::Staged);
+    let change = match area {
+        DiffArea::Staged => staged,
+        DiffArea::Unstaged => unstaged,
+    };
+    let is_deleted = change == Some(FileStatusKind::Deleted);
+    let is_unstaged_conflicted = unstaged == Some(FileStatusKind::Conflicted);
+    let is_conflicted = is_unstaged_conflicted || staged == Some(FileStatusKind::Conflicted);
+    let file_type = repo.and_then(|repo| worktree_file_type(repo, path));
 
-    // A file git reports as deleted has nothing on disk to open in the editor.
-    let is_deleted = this
-        .state
-        .repos
-        .iter()
-        .find(|r| r.id == repo_id)
-        .is_some_and(|repo| {
-            matches!(
-                repo.status_entry_for_path(area, path).map(|s| s.kind),
-                Some(gitcomet_core::domain::FileStatusKind::Deleted)
-            )
-        });
+    let submodule_menu_state = change.and_then(|kind| {
+        if kind == FileStatusKind::Untracked {
+            return None;
+        }
 
-    let (is_conflicted, is_unstaged_conflicted) = this
-        .state
-        .repos
-        .iter()
-        .find(|r| r.id == repo_id)
-        .map(|repo| {
-            let unstaged_kind = repo
-                .status_entry_for_path(DiffArea::Unstaged, path)
-                .map(|status| status.kind);
-            let staged_kind = repo
-                .status_entry_for_path(DiffArea::Staged, path)
-                .map(|status| status.kind);
-
-            (
-                matches!(
-                    unstaged_kind,
-                    Some(gitcomet_core::domain::FileStatusKind::Conflicted)
-                ) || matches!(
-                    staged_kind,
-                    Some(gitcomet_core::domain::FileStatusKind::Conflicted)
-                ),
-                matches!(
-                    unstaged_kind,
-                    Some(gitcomet_core::domain::FileStatusKind::Conflicted)
-                ),
-            )
-        })
-        .unwrap_or((false, false));
-
-    let submodule_menu_state = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(|repo| {
-            let status_entry = repo.status_entry_for_path(area, path)?;
-            if status_entry.kind == gitcomet_core::domain::FileStatusKind::Untracked {
-                return None;
-            }
-
-            let menu_state = submodule::menu_state(this, repo_id, path);
-            if menu_state.status.is_some() || repo.spec.workdir.join(path).is_dir() {
-                Some(menu_state)
-            } else {
-                None
-            }
-        });
+        let menu_state = submodule::menu_state(this, repo_id, path);
+        if menu_state.status.is_some()
+            || (file_type.is_some_and(|kind| kind.is_dir())
+                && (menu_state.can_open || (area == DiffArea::Unstaged && !is_deleted)))
+        {
+            Some(menu_state)
+        } else {
+            None
+        }
+    });
 
     if let Some(submodule_menu_state) = submodule_menu_state {
         return submodule_status_model(
@@ -94,13 +75,14 @@ pub(super) fn model(
             repo_id,
             area,
             path,
-            use_selection,
+            (&paths, use_selection),
             selected_count,
             is_conflicted,
             submodule_menu_state,
         );
     }
 
+    let paths = RepoPathList::new(paths);
     // Same helper the dialog seeds itself from, so the entry can never offer an
     // action the dialog would then refuse.
     let can_add_to_gitignore = this
@@ -123,34 +105,43 @@ pub(super) fn model(
             label: "Resolve conflicts".into(),
             icon: Some("icons/pencil.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SelectConflictDiff {
                 repo_id,
                 path: path.to_path_buf(),
             }),
         });
+        if area == DiffArea::Unstaged && is_unstaged_conflicted {
+            items.push(external_merge_entry(
+                repo_id,
+                path,
+                use_selection,
+                file_type,
+            ));
+        }
     }
 
     items.push(ContextMenuItem::Entry {
         label: "Open file".into(),
         icon: Some("icons/file.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenFile {
             repo_id,
             path: path.to_path_buf(),
         }),
     });
-    items.push(ContextMenuItem::Entry {
-        label: "Edit file".into(),
-        icon: Some("icons/pencil.svg".into()),
-        shortcut: None,
-        disabled: is_deleted || crate::view::should_bypass_text_file_preview_for_path(path),
-        action: Box::new(ContextMenuAction::EditFile {
-            repo_id,
-            path: path.to_path_buf(),
-        }),
-    });
+    items.push(super::diff_editor::file_edit_entry(
+        this,
+        repo_id,
+        path,
+        if is_deleted {
+            Some("The file has been deleted.".into())
+        } else {
+            super::edit_file_disabled_reason(path)
+        },
+        cx,
+    ));
     // Shown only while the editor is holding unsaved text for this file, so it
     // cannot be mistaken for the "Discard changes" that reverts the file itself.
     if this
@@ -162,7 +153,7 @@ pub(super) fn model(
             label: "Discard unsaved edits".into(),
             icon: Some("icons/undo.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::DiscardFileEdits {
                 repo_id,
                 path: path.to_path_buf(),
@@ -173,45 +164,26 @@ pub(super) fn model(
         label: "Open file location".into(),
         icon: Some("icons/folder.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenFileLocation {
             repo_id,
             path: path.to_path_buf(),
         }),
     });
     if this.external_editor_available() {
-        items.push(ContextMenuItem::Entry {
-            label: "Open in code editor".into(),
-            icon: Some("icons/open_external.svg".into()),
-            shortcut: Some(secondary_shortcut("E").into()),
-            disabled: false,
-            action: Box::new(ContextMenuAction::OpenInCodeEditor {
-                repo_id: Some(repo_id),
-                path: path.to_path_buf(),
-            }),
-        });
+        items.push(super::diff_editor::external_editor_entry(repo_id, path));
     }
-    items.push(ContextMenuItem::Entry {
-        label: "File history".into(),
-        icon: Some("icons/refresh.svg".into()),
-        shortcut: Some(secondary_shortcut("H").into()),
-        disabled: false,
-        action: Box::new(ContextMenuAction::OpenFileHistory {
+    if !is_conflicted && let Some(kind) = change {
+        items.push(external_diff_entry(
             repo_id,
-            path: path.to_path_buf(),
-        }),
-    });
+            DiffTarget::working_tree(path.to_path_buf(), area),
+            kind,
+        ));
+    }
+    items.push(file_history_entry(repo_id, path));
     if is_conflicted {
         items.push(ContextMenuItem::Separator);
-        push_conflict_resolve_entries(
-            &mut items,
-            repo_id,
-            area,
-            path,
-            use_selection,
-            selected_count,
-            is_unstaged_conflicted,
-        );
+        push_conflict_resolve_entries(&mut items, repo_id, area, path, selected_count);
     } else {
         match area {
             DiffArea::Unstaged => items.push(ContextMenuItem::Entry {
@@ -222,7 +194,7 @@ pub(super) fn model(
                 },
                 icon: Some("icons/plus.svg".into()),
                 shortcut: Some(secondary_shortcut("S").into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::StageSelectionOrPath {
                     repo_id,
                     area,
@@ -237,7 +209,7 @@ pub(super) fn model(
                 },
                 icon: Some("icons/minus.svg".into()),
                 shortcut: Some(secondary_shortcut("U").into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::UnstageSelectionOrPath {
                     repo_id,
                     area,
@@ -245,6 +217,20 @@ pub(super) fn model(
                 }),
             }),
         };
+        items.push(ContextMenuItem::Entry {
+            label: format!("Stash selected changes ({selected_count})").into(),
+            icon: Some(crate::view::icons::STASH_ICON_PATH.into()),
+            shortcut: None,
+            disabled_reason: (paths.is_empty())
+                .then_some("Select at least one change to stash.".into()),
+            action: Box::new(ContextMenuAction::OpenPopover {
+                kind: PopoverKind::StashPrompt(StashSeed::Selected {
+                    repo_id,
+                    area,
+                    paths: paths.clone(),
+                }),
+            }),
+        });
     }
 
     // Unstaged lists only: Discard shares Ctrl/Cmd+U with the staged list's
@@ -268,13 +254,13 @@ pub(super) fn model(
     if can_add_to_gitignore {
         items.push(ContextMenuItem::Entry {
             label: if use_selection {
-                format!("Add {selected_count} files to .gitignore…").into()
+                format!("Add {selected_count} files to .gitignore").into()
             } else {
-                "Add to .gitignore…".into()
+                "Add to .gitignore".into()
             },
             icon: Some("icons/unlink.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::AddToGitignoreSelectionOrPath {
                 repo_id,
                 area,
@@ -283,27 +269,14 @@ pub(super) fn model(
         });
     }
 
-    if let Some(repo) = this.state.repos.iter().find(|r| r.id == repo_id) {
-        let paths = if use_selection {
-            this.details_pane
-                .read(cx)
-                .status_multi_selection
-                .get(&repo_id)
-                .map(|sel| sel.selected_paths_for_area(area).to_vec())
-                .unwrap_or_default()
-        } else {
-            vec![path.to_path_buf()]
-        };
-        let is_untracked = matches!(
-            repo.status_entry_for_path(area, path).map(|s| s.kind),
-            Some(gitcomet_core::domain::FileStatusKind::Untracked)
-        );
+    if let Some(repo) = repo {
+        let is_untracked = change == Some(FileStatusKind::Untracked);
         items.extend(super::large_file::status_file_items(
             &this.state,
             repo,
             area,
             path,
-            &paths,
+            paths.as_slice(),
             is_untracked,
         ));
         items.extend(super::annex::status_file_items(
@@ -311,58 +284,19 @@ pub(super) fn model(
             repo,
             area,
             path,
-            &paths,
+            paths.as_slice(),
             is_untracked,
         ));
     }
 
     items.push(ContextMenuItem::Separator);
-    // The working-tree file is referenced by the current branch: a permalink
-    // points at the last committed version, which is what reviewers can open.
-    let file_permalink = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(
-            |repo| match (&repo.remotes, &repo.head_branch, &repo.remote_branches) {
-                (Loadable::Ready(remotes), Loadable::Ready(head), remote_branches)
-                    if !head.is_empty() && head != "HEAD" =>
-                {
-                    // A `blob/<branch>` permalink only resolves while the branch
-                    // exists on the permalink's remote; a local-only branch would
-                    // point at a nonexistent source, so skip the action there.
-                    let branch_is_pushed = match remote_branches {
-                        Loadable::Ready(remote_branches) => {
-                            permalink::branch_exists_on_permalink_remote(
-                                remotes,
-                                remote_branches,
-                                head,
-                            )
-                        }
-                        // Remote branches not loaded yet: keep offering the
-                        // permalink rather than hiding it on incomplete data.
-                        _ => true,
-                    };
-                    branch_is_pushed.then(|| {
-                        permalink::file_permalink(
-                            remotes,
-                            &repo.ssh_config,
-                            head,
-                            &path.display().to_string(),
-                        )
-                    })?
-                }
-                _ => None,
-            },
-        );
-    if let Some(permalink) = file_permalink {
+    if let Some(permalink) = repo.and_then(|repo| file_permalink(repo, path)) {
         items.push(ContextMenuItem::Entry {
             label: "Copy file permalink".into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::CopyText { text: permalink }),
+            disabled_reason: None,
+            action: Box::new(ContextMenuAction::copy_text("File link", permalink)),
         });
     }
     // The diff panel's Ctrl+Shift+C has always copied the repo-relative path,
@@ -375,11 +309,53 @@ pub(super) fn model(
         Some(secondary_shortcut("Shift+C").into()),
     );
 
-    ContextMenuModel::new(items)
+    let extension_slot = items.len();
+    if let Some(repo) = repo
+        && !is_conflicted
+        && !is_deleted
+        && file_type.is_some_and(|kind| kind.is_file() || kind.is_symlink())
+    {
+        items.push(ContextMenuItem::Separator);
+        items.push(delete_entry(this, repo, area, paths, use_selection));
+    }
+    ContextMenuModel::new(items).with_extension_slot(extension_slot)
 }
 
-/// The menu the "Resolve…" button on a conflicted row opens: only the ways
-/// to resolve it. A submodule keeps its full menu.
+fn delete_entry(
+    this: &PopoverHost,
+    repo: &RepoState,
+    area: DiffArea,
+    paths: RepoPathList,
+    use_selection: bool,
+) -> ContextMenuItem {
+    let selected_count = paths.len();
+    ContextMenuItem::Entry {
+        label: if use_selection {
+            format!("Delete {selected_count} files").into()
+        } else {
+            "Delete file".into()
+        },
+        icon: Some("icons/trash.svg".into()),
+        shortcut: None,
+        disabled_reason: trash_files_confirm::disabled_reason(
+            this,
+            &this.state,
+            repo,
+            area,
+            &paths,
+        )
+        .map(Into::into),
+        action: Box::new(ContextMenuAction::OpenPopover {
+            kind: PopoverKind::TrashFilesConfirm {
+                repo_id: repo.id,
+                lifetime: repo.lifetime(),
+                area,
+                paths,
+            },
+        }),
+    }
+}
+
 pub(super) fn conflict_model(
     this: &PopoverHost,
     repo_id: RepoId,
@@ -388,17 +364,18 @@ pub(super) fn conflict_model(
     cx: &gpui::Context<PopoverHost>,
 ) -> ContextMenuModel {
     let Some(repo) = this.state.repos.iter().find(|r| r.id == repo_id) else {
-        return model(this, repo_id, area, path, cx);
+        return model(this, repo_id, area, path, None, cx);
     };
     let is_unstaged_conflicted = matches!(
         repo.status_entry_for_path(DiffArea::Unstaged, path)
             .map(|status| status.kind),
         Some(gitcomet_core::domain::FileStatusKind::Conflicted)
     );
+    let file_type = worktree_file_type(repo, path);
     let is_submodule = submodule::menu_state(this, repo_id, path).status.is_some()
-        || repo.spec.workdir.join(path).is_dir();
+        || file_type.is_some_and(|kind| kind.is_dir());
     if !is_unstaged_conflicted || is_submodule {
-        return model(this, repo_id, area, path, cx);
+        return model(this, repo_id, area, path, None, cx);
     }
 
     let selection_len = {
@@ -424,15 +401,15 @@ pub(super) fn conflict_model(
         components::ContextMenuText::path_single_line(path.display().to_string()),
     ));
     items.push(ContextMenuItem::Separator);
-    push_conflict_resolve_entries(
-        &mut items,
-        repo_id,
-        area,
-        path,
-        use_selection,
-        selected_count,
-        true,
-    );
+    push_conflict_resolve_entries(&mut items, repo_id, area, path, selected_count);
+    if area == DiffArea::Unstaged {
+        items.push(external_merge_entry(
+            repo_id,
+            path,
+            use_selection,
+            file_type,
+        ));
+    }
     items.push(ContextMenuItem::Separator);
     items.push(discard_changes_entry(
         repo_id,
@@ -445,18 +422,24 @@ pub(super) fn conflict_model(
     ContextMenuModel::new(items)
 }
 
-/// Ours, theirs and mergetool: shared by the row menu and the "Resolve…"
-/// menu so the two cannot drift apart. Opening the resolver is the row's
-/// left click, so this does not offer it.
+fn worktree_file_type(repo: &RepoState, path: &std::path::Path) -> Option<std::fs::FileType> {
+    let path = gitcomet_core::path_utils::validated_repo_relative_path(path).ok()?;
+    repo.spec
+        .workdir
+        .join(path)
+        .symlink_metadata()
+        .ok()
+        .map(|metadata| metadata.file_type())
+}
+
 fn push_conflict_resolve_entries(
     items: &mut Vec<ContextMenuItem>,
     repo_id: RepoId,
     area: DiffArea,
     path: &std::path::Path,
-    use_selection: bool,
     selected_count: usize,
-    is_unstaged_conflicted: bool,
 ) {
+    let use_selection = selected_count > 1;
     let n = selected_count;
     items.push(ContextMenuItem::Entry {
         label: if use_selection {
@@ -466,7 +449,7 @@ fn push_conflict_resolve_entries(
         },
         icon: Some("icons/arrow_left.svg".into()),
         shortcut: Some(secondary_shortcut("O").into()),
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::CheckoutConflictSideSelectionOrPath {
             repo_id,
             area,
@@ -482,7 +465,7 @@ fn push_conflict_resolve_entries(
         },
         icon: Some("icons/arrow_right.svg".into()),
         shortcut: Some(secondary_shortcut("T").into()),
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::CheckoutConflictSideSelectionOrPath {
             repo_id,
             area,
@@ -490,23 +473,33 @@ fn push_conflict_resolve_entries(
             side: gitcomet_core::services::ConflictSide::Theirs,
         }),
     });
+}
 
-    if area == DiffArea::Unstaged && is_unstaged_conflicted {
-        let can_launch_external_mergetool = !use_selection;
-        items.push(ContextMenuItem::Entry {
-            label: if can_launch_external_mergetool {
-                "Open external mergetool".into()
-            } else {
-                "Open external mergetool (select 1 file)".into()
-            },
-            icon: Some("icons/open_external.svg".into()),
-            shortcut: None,
-            disabled: !can_launch_external_mergetool,
-            action: Box::new(ContextMenuAction::LaunchMergetool {
-                repo_id,
-                path: path.to_path_buf(),
-            }),
-        });
+fn external_merge_entry(
+    repo_id: RepoId,
+    path: &std::path::Path,
+    use_selection: bool,
+    file_type: Option<std::fs::FileType>,
+) -> ContextMenuItem {
+    ContextMenuItem::Entry {
+        label: if use_selection {
+            format!("{EXTERNAL_MERGE_LABEL} (select 1 file)").into()
+        } else {
+            EXTERNAL_MERGE_LABEL.into()
+        },
+        icon: Some("icons/open_external.svg".into()),
+        shortcut: None,
+        disabled_reason: if use_selection {
+            Some("Select one file to open the merge tool.".into())
+        } else {
+            file_type
+                .is_some_and(|kind| kind.is_symlink())
+                .then_some("The merge tool cannot edit symbolic links.".into())
+        },
+        action: Box::new(ContextMenuAction::LaunchMergetool {
+            repo_id,
+            path: path.to_path_buf(),
+        }),
     }
 }
 
@@ -516,7 +509,7 @@ fn discard_changes_entry(
     path: &std::path::Path,
     use_selection: bool,
     selected_count: usize,
-    disabled: bool,
+    conflicted_submodule: bool,
 ) -> ContextMenuItem {
     ContextMenuItem::Entry {
         label: if use_selection {
@@ -525,8 +518,10 @@ fn discard_changes_entry(
             "Discard changes".into()
         },
         icon: Some("icons/refresh.svg".into()),
-        shortcut: Some(secondary_shortcut("U").into()),
-        disabled,
+        // In the staged list, Ctrl/Cmd+U is Unstage.
+        shortcut: (area == DiffArea::Unstaged).then(|| secondary_shortcut("U").into()),
+        disabled_reason: conflicted_submodule
+            .then_some("Resolve the submodule conflict before discarding changes.".into()),
         action: Box::new(ContextMenuAction::DiscardWorktreeChangesSelectionOrPath {
             repo_id,
             area,
@@ -541,23 +536,27 @@ fn submodule_status_model(
     repo_id: RepoId,
     area: DiffArea,
     path: &std::path::Path,
-    use_selection: bool,
+    // The action's paths and whether they are the selection, as
+    // `status_paths_for_action` gives them.
+    (paths, use_selection): (&[std::path::PathBuf], bool),
     selected_count: usize,
     is_conflicted: bool,
     submodule_menu_state: submodule::SubmoduleMenuState,
 ) -> ContextMenuModel {
+    let discard_selection =
+        super::discard_changes_confirm::discard_takes_selection(area, paths, path);
     let mut items = vec![ContextMenuItem::Header("Submodule".into())];
     items.push(ContextMenuItem::Label(path.display().to_string().into()));
-    if let Some(status_label) = submodule::status_label(submodule_menu_state.status) {
+    if let Some(status_label) = submodule::status_label(&submodule_menu_state) {
         items.push(ContextMenuItem::Label(status_label.into()));
     }
     items.push(ContextMenuItem::Separator);
 
     items.push(ContextMenuItem::Entry {
         label: "Open submodule".into(),
-        icon: Some("icons/open_external.svg".into()),
+        icon: Some(crate::view::icons::SUBMODULE_ICON_PATH.into()),
         shortcut: None,
-        disabled: !submodule_menu_state.can_open,
+        disabled_reason: submodule_menu_state.disabled_reason(),
         action: Box::new(ContextMenuAction::OpenRepo {
             path: submodule_menu_state.open_path.clone().unwrap_or_default(),
         }),
@@ -567,7 +566,7 @@ fn submodule_status_model(
             label: "Open in code editor".into(),
             icon: Some("icons/open_external.svg".into()),
             shortcut: Some(secondary_shortcut("E").into()),
-            disabled: !submodule_menu_state.can_open,
+            disabled_reason: submodule_menu_state.disabled_reason(),
             action: Box::new(ContextMenuAction::OpenInCodeEditor {
                 repo_id: Some(repo_id),
                 path: path.to_path_buf(),
@@ -579,7 +578,7 @@ fn submodule_status_model(
             label: "Load submodule".into(),
             icon: Some("icons/plus.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::LoadSubmodule {
                 repo_id,
                 path: path.to_path_buf(),
@@ -587,10 +586,10 @@ fn submodule_status_model(
         });
     }
     items.push(ContextMenuItem::Entry {
-        label: "Change pointer…".into(),
+        label: "Change pointer".into(),
         icon: Some("icons/swap.svg".into()),
         shortcut: None,
-        disabled: !submodule_menu_state.can_change_pointer,
+        disabled_reason: submodule_menu_state.disabled_reason(),
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::submodule(
                 repo_id,
@@ -601,10 +600,10 @@ fn submodule_status_model(
         }),
     });
     items.push(ContextMenuItem::Entry {
-        label: "Remove…".into(),
+        label: "Remove".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::submodule(
                 repo_id,
@@ -626,7 +625,7 @@ fn submodule_status_model(
                 },
                 icon: Some("icons/plus.svg".into()),
                 shortcut: Some(secondary_shortcut("S").into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::StageSelectionOrPath {
                     repo_id,
                     area,
@@ -641,7 +640,7 @@ fn submodule_status_model(
                 },
                 icon: Some("icons/minus.svg".into()),
                 shortcut: Some(secondary_shortcut("U").into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::UnstageSelectionOrPath {
                     repo_id,
                     area,
@@ -651,17 +650,16 @@ fn submodule_status_model(
         }
     }
 
-    // Unstaged list only, as in the file menu: Ctrl/Cmd+U is Unstage there.
-    if area == DiffArea::Unstaged {
-        items.push(discard_changes_entry(
-            repo_id,
-            area,
-            path,
-            use_selection,
-            selected_count,
-            is_conflicted,
-        ));
-    }
+    // Unlike a file's, a staged submodule pointer discards too: the pointer
+    // goes back to HEAD's and the submodule is checked out there.
+    items.push(discard_changes_entry(
+        repo_id,
+        area,
+        path,
+        discard_selection,
+        selected_count,
+        is_conflicted,
+    ));
 
     items.push(ContextMenuItem::Separator);
     push_copy_path_entries(

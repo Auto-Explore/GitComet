@@ -1,11 +1,13 @@
 use super::super::auth::{
     clear_staged_git_auth_env, detect_auth_prompt_kind, detect_auth_prompt_kind_from_message,
-    stage_git_auth_env,
+    prepare_staged_git_auth, stage_git_auth_env,
 };
 use super::*;
 use crate::model::{AppNotificationKind, DiagnosticKind};
+use crate::msg::BranchOp;
 use crate::msg::RepoCommandKind;
 use gitcomet_core::auth::SSH_PASSPHRASE_PROMPT_MARKER;
+use gitcomet_core::domain::FileStatusKind;
 use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, RepoSpec};
 use gitcomet_core::error::{GitFailure, GitFailureId};
 use gitcomet_core::services::{MergeFastForward, PullMode, RemoteUrlKind, ResetMode};
@@ -155,6 +157,7 @@ fn duplicate_worktree_paths_preserve_first_submodule_and_first_eligible_preview(
                         path: path.clone(),
                         kind,
                         conflict: None,
+                        submodule: None,
                     })
                     .collect(),
             ),
@@ -300,11 +303,13 @@ fn preview_only_svg_still_loads_file_text_for_the_code_view() {
                 path: svg_path.clone(),
                 kind: FileStatusKind::Untracked,
                 conflict: None,
+                submodule: None,
             },
             FileStatus {
                 path: png_path.clone(),
                 kind: FileStatusKind::Untracked,
                 conflict: None,
+                submodule: None,
             },
         ]),
         staged: std::sync::Arc::new(vec![]),
@@ -641,19 +646,19 @@ fn summarize_command_failure_covers_error_labels() {
             "Push",
         ),
         (
-            RepoCommandKind::SetUpstreamBranch {
+            RepoCommandKind::BranchOp(BranchOp::SetUpstream {
                 branch: "main".into(),
                 upstream: Upstream {
                     remote: "origin".into(),
                     branch: "main".into(),
                 },
-            },
+            }),
             "Set as tracking upstream",
         ),
         (
-            RepoCommandKind::UnsetUpstreamBranch {
+            RepoCommandKind::BranchOp(BranchOp::UnsetUpstream {
                 branch: "main".into(),
-            },
+            }),
             "Unlink upstream branch",
         ),
         (
@@ -981,13 +986,13 @@ fn summarize_command_success_covers_status_variants() {
     );
 
     let (_, set_upstream_summary) = summarize_command(
-        &RepoCommandKind::SetUpstreamBranch {
+        &RepoCommandKind::BranchOp(BranchOp::SetUpstream {
             branch: "feature".into(),
             upstream: Upstream {
                 remote: "origin".into(),
                 branch: "feature".into(),
             },
-        },
+        }),
         &command_output(
             "git branch --set-upstream-to origin/feature feature",
             "",
@@ -1002,9 +1007,9 @@ fn summarize_command_success_covers_status_variants() {
     );
 
     let (_, unset_upstream_summary) = summarize_command(
-        &RepoCommandKind::UnsetUpstreamBranch {
+        &RepoCommandKind::BranchOp(BranchOp::UnsetUpstream {
             branch: "feature".into(),
-        },
+        }),
         &command_output("git branch --unset-upstream feature", "", ""),
         true,
         None,
@@ -1574,7 +1579,12 @@ fn detect_auth_prompt_kind_classifies_username_password_passphrase_and_host_veri
 
 #[test]
 fn stage_git_auth_env_stages_and_clears_shared_auth_slot() {
-    let _lock = crate::store::tests::staged_auth_test_lock();
+    if !gitcomet_core::test_support::child_test::in_isolated_auth_test(
+        module_path!(),
+        "stage_git_auth_env_stages_and_clears_shared_auth_slot",
+    ) {
+        return;
+    }
     gitcomet_core::auth::clear_staged_git_auth();
     stage_git_auth_env(
         crate::model::AuthPromptKind::UsernamePassword,
@@ -1583,7 +1593,26 @@ fn stage_git_auth_env_stages_and_clears_shared_auth_slot() {
     )
     .expect("staging auth");
 
-    let staged = gitcomet_core::auth::take_staged_git_auth().expect("staged auth to exist");
+    let staged = std::thread::spawn(|| {
+        use gitcomet_core::auth::{ScopedStagedGitAuth, take_staged_git_auth};
+        // A worker with its own operation must leave the handoff alone,
+        // including after it consumes its own input.
+        {
+            let local = prepare_staged_git_auth(
+                crate::model::AuthPromptKind::HostVerification,
+                None,
+                "yes",
+            )
+            .unwrap();
+            let _scope = ScopedStagedGitAuth::stage(local.clone());
+            assert_eq!(take_staged_git_auth(), Some(local));
+            assert!(take_staged_git_auth().is_none());
+        }
+        take_staged_git_auth()
+    })
+    .join()
+    .unwrap()
+    .expect("staged auth to cross threads");
     assert_eq!(staged.username.as_deref(), Some("alice"));
     assert_eq!(staged.secret, "secret-token");
     assert_eq!(

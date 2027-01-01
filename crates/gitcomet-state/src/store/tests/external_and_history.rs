@@ -1,6 +1,7 @@
 use super::*;
 
 mod history;
+mod paged_growth;
 use crate::history_filter::HistoryFilterMsg;
 use crate::msg::{
     ControlEffect, PersistenceEffect, ReferenceEffect, StatusEffect, WorktreeSaveBaseline,
@@ -126,7 +127,10 @@ fn activation_refresh_scans_worktrees_once_and_real_follow_up_changes_are_retain
             Msg::Internal(crate::msg::InternalMsg::WorktreeDirtyLoaded {
                 repo_id: RepoId(1),
                 scope: crate::model::WorktreeDirtyScope::All,
-                result: Ok(Vec::new()),
+                result: Ok(crate::model::WorktreeDirtyScan {
+                    dirty: Vec::new(),
+                    ..Default::default()
+                }),
             })
         };
         assert_eq!(
@@ -1123,6 +1127,11 @@ fn external_git_state_refresh_is_coalesced_and_replayed_once() {
 
 #[test]
 fn external_worktree_refresh_replays_coalesced_change_then_settles() {
+    // A watcher event that names its file reloads status alone.
+    let change = crate::msg::RepoExternalChange {
+        paths: crate::msg::ChangedPaths::known(vec!["a.txt".into()]),
+        ..crate::msg::RepoExternalChange::worktree()
+    };
     let mut repos: RepositoryRuntimes = Default::default();
     let id_alloc = AtomicU64::new(1);
     let mut state = AppState::test_default();
@@ -1142,7 +1151,7 @@ fn external_worktree_refresh_replays_coalesced_change_then_settles() {
         &mut state,
         Msg::RepoExternallyChanged {
             repo_id,
-            change: crate::msg::RepoExternalChange::Worktree,
+            change: change.clone(),
         },
     );
     assert!(
@@ -1156,7 +1165,7 @@ fn external_worktree_refresh_replays_coalesced_change_then_settles() {
         &mut state,
         Msg::RepoExternallyChanged {
             repo_id,
-            change: crate::msg::RepoExternalChange::Worktree,
+            change: change.clone(),
         },
     );
     assert!(
@@ -1402,7 +1411,7 @@ fn reload_repo_reloads_requested_sidebar_data() {
         tags: false,
     });
     state.repos[0].set_worktrees(Loadable::Ready(Vec::new()));
-    state.repos[0].set_stashes(Loadable::Ready(Vec::new()));
+    state.repos[0].set_stashes(Loadable::Ready(Default::default()));
     state.active_repo = Some(repo_id);
 
     let effects = reduce(
@@ -1727,6 +1736,7 @@ fn status_loaded_replans_a_selected_file_that_lost_a_side() {
             path: path.clone(),
             kind,
             conflict: None,
+            submodule: None,
         }]),
     };
     let land = |repos: &mut RepositoryRuntimes, state: &mut AppState, kind| {
@@ -2526,7 +2536,10 @@ fn an_index_only_change_does_not_rescan_the_other_worktrees() {
             Msg::Internal(crate::msg::InternalMsg::WorktreeDirtyLoaded {
                 repo_id,
                 scope: crate::model::WorktreeDirtyScope::All,
-                result: Ok(Vec::new()),
+                result: Ok(crate::model::WorktreeDirtyScan {
+                    dirty: Vec::new(),
+                    ..Default::default()
+                }),
             }),
         );
     };
@@ -2815,6 +2828,7 @@ fn line_stats_completion_replays_one_pending_refresh_then_settles() {
             path: PathBuf::from("changed.txt"),
             kind: gitcomet_core::domain::FileStatusKind::Modified,
             conflict: None,
+            submodule: None,
         }]),
     })));
     state.repos[0].loads_in_flight.invalidate_line_stats();
@@ -2922,6 +2936,7 @@ fn external_worktree_change_bumps_worktree_change_rev() {
     let (mut repos, id_alloc, mut state) = open_repo_showing_working_tree_file();
     let rev = |state: &AppState| state.repos[0].worktree_change_rev;
     let before = rev(&state);
+    let checkout = state.repos[0].external_checkout_rev;
 
     for change in [
         crate::msg::RepoExternalChange::Index,
@@ -2965,6 +2980,7 @@ fn external_worktree_change_bumps_worktree_change_rev() {
         },
     );
     assert_eq!(rev(&state), before + 2);
+    assert_eq!(state.repos[0].external_checkout_rev, checkout + 4);
     assert_eq!(
         state.repos[0].local_worktree_write_rev, 0,
         "an external change is not a GitComet command"

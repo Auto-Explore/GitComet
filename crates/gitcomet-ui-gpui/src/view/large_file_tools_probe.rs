@@ -7,17 +7,16 @@ use gitcomet_core::services::CancellationToken;
 /// Validity for deferred Settings publications, independent of worker lifetime.
 #[derive(Default)]
 struct SettingsToolProbeGeneration(u64);
-
-impl gpui::Global for SettingsToolProbeGeneration {}
+gitcomet_ui_kit::global_state!(SettingsToolProbeGeneration);
 
 pub(super) fn settings_tool_probe_generation(cx: &App) -> u64 {
-    cx.try_global::<SettingsToolProbeGeneration>()
+    cx.try_read_global::<SettingsToolProbeGeneration>()
         .map_or(0, |generation| generation.0)
 }
 
 pub(super) fn supersede_settings_tool_probe(cx: &mut App) -> u64 {
     let generation = settings_tool_probe_generation(cx).wrapping_add(1);
-    cx.set_global(SettingsToolProbeGeneration(generation));
+    gitcomet_ui_kit::globals::set(cx, SettingsToolProbeGeneration(generation));
     generation
 }
 
@@ -120,9 +119,8 @@ pub(super) struct LargeFileToolsProbeRequest {
 pub(super) struct NativeLargeFileToolsDetectorForTest(
     pub(super) std::sync::Arc<dyn Fn() -> std::process::Command + Send + Sync>,
 );
-
 #[cfg(test)]
-impl gpui::Global for NativeLargeFileToolsDetectorForTest {}
+gitcomet_ui_kit::global_state!(NativeLargeFileToolsDetectorForTest);
 
 #[cfg(test)]
 pub(super) struct HeldLargeFileToolsDetector {
@@ -220,7 +218,7 @@ impl GitCometView {
         // production completion method. Ordinary tests never enable discovery.
         #[cfg(test)]
         let native_factory = cx
-            .try_global::<NativeLargeFileToolsDetectorForTest>()
+            .try_read_global::<NativeLargeFileToolsDetectorForTest>()
             .map(|factory| std::sync::Arc::clone(&factory.0));
         #[cfg(test)]
         if let Some(driver) = &mut self.large_file_tools_detector_for_test {

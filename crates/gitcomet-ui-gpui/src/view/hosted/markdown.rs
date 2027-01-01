@@ -392,7 +392,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    fn copy(&self, cx: &mut gpui::Context<Self>) {
+    fn copy(&self, window: &Window, cx: &mut gpui::Context<Self>) {
         let Some(document) = &self.document else {
             return;
         };
@@ -416,10 +416,11 @@ impl MarkdownView {
                 row.text.get(range).map(str::to_owned)
             })
             .collect();
-        crate::clipboard::write_text(
-            cx,
-            lines.join("\n"),
+        crate::clipboard::copy_selected_text(
+            window.window_handle().window_id(),
+            Some(lines.join("\n")),
             crate::clipboard::CopySource::Extension,
+            cx,
         );
     }
 
@@ -643,7 +644,6 @@ impl Render for MarkdownView {
             scroll: self.scroll.clone(),
             diagram_heights: crate::view::diagram_preview::block::DiagramHeights::new(cx),
             hovered_link: self.hovered_link.clone(),
-            change_extents: None,
             tasks_editable: false,
             disclosures: Some(self.disclosures.clone()),
             flush_left: self.text_style == gitcomet_extension_api::MarkdownTextStyle::Interface,
@@ -658,8 +658,8 @@ impl Render for MarkdownView {
                 this.select_all(window, cx);
                 cx.stop_propagation();
             }))
-            .on_action(cx.listener(|this, _: &crate::kit::Copy, _, cx| {
-                this.copy(cx);
+            .on_action(cx.listener(|this, _: &crate::kit::Copy, window, cx| {
+                this.copy(window, cx);
                 cx.stop_propagation();
             }))
             .debug_selector(|| "hosted_markdown".to_string())

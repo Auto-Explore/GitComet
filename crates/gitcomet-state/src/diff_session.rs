@@ -6,6 +6,8 @@
 //! completion for a retargeted, closed, or reopened session is dropped, and
 //! each session's cancellation token stops only its own loads.
 
+pub(crate) mod preview;
+
 use crate::model::{Loadable, RepoId, Shared};
 use gitcomet_core::domain::{
     BlameSource, CommitFileChange, CommitId, Diff, DiffArea, DiffLineKind, DiffPreviewTextFile,
@@ -16,6 +18,7 @@ use gitcomet_core::services::BlameLine;
 use gitcomet_core::services::ComparisonOptions;
 use gitcomet_core::services::{CancellationToken, Result};
 use gitcomet_core::text_format::{TextAttributes, TextEncoding, TextOverride};
+pub use preview::load_snapshot_image;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -49,6 +52,7 @@ pub struct DiffSession {
     /// The complete diff state, shared with the built-in pane.
     pub diff_state: crate::model::DiffState,
     pub(crate) patch_side: Option<DiffPreviewTextSide>,
+    pub(crate) stream_owner: Option<StreamOwner>,
     /// Once requested, blame follows subsequent reloads and retargets.
     pub(crate) blame_requested: bool,
     /// An external change during a load requests one more load on completion.
@@ -84,6 +88,7 @@ impl DiffSession {
                 ..Default::default()
             },
             patch_side: None,
+            stream_owner: None,
             blame_requested: false,
             refresh_queued: false,
             pending: DiffSessionLoads::default(),
@@ -146,26 +151,6 @@ impl DiffSession {
             .filter(|side| *side == DiffPreviewTextSide::New)
     }
 
-    fn loaded_file_side(&self) -> Option<DiffPreviewTextSide> {
-        let (old, new) = if let Some(file) = self.diff_file.ready().and_then(Option::as_ref) {
-            (
-                file.old.is_some() || file.old_source.is_some() || file.old_large.is_some(),
-                file.new.is_some() || file.new_source.is_some() || file.new_large.is_some(),
-            )
-        } else {
-            let image = self.diff_file_image.ready()?.as_ref()?;
-            (
-                image.old.is_some() || image.old_large.is_some(),
-                image.new.is_some() || image.new_large.is_some(),
-            )
-        };
-        match (old, new) {
-            (true, false) => Some(DiffPreviewTextSide::Old),
-            (false, true) => Some(DiffPreviewTextSide::New),
-            _ => None,
-        }
-    }
-
     /// Whether the target follows the working tree, so external edits
     /// reload it.
     pub fn follows_worktree(&self) -> bool {
@@ -180,6 +165,18 @@ impl DiffSession {
             )
     }
 
+    pub fn stream_owner(&self) -> Option<StreamOwner> {
+        self.stream_owner
+    }
+
+    pub(crate) fn is_stream_section(&self) -> bool {
+        self.stream_owner.is_some()
+    }
+
+    pub(crate) fn shares_selection_stream_override(&self) -> bool {
+        self.stream_owner == Some(StreamOwner::Selection)
+    }
+
     pub fn is_loading(&self) -> bool {
         self.pending.patch
             || self.pending.file_text
@@ -189,23 +186,9 @@ impl DiffSession {
             || self.pending.attributes
     }
 
-    /// The blame the target's newer side reads, if it names one file.
     pub fn blame_source(&self) -> Option<(PathBuf, BlameSource)> {
-        let path = self.target.file_path()?.to_path_buf();
-        let source = match &self.target {
-            DiffTarget::WorkingTree { area, .. } => BlameSource::WorkingTree(*area),
-            DiffTarget::Commit { commit_id, .. } => {
-                BlameSource::Revision(Some(commit_id.as_ref().to_string()))
-            }
-            DiffTarget::CommitRange {
-                to_commit_id: Some(to),
-                ..
-            } => BlameSource::Revision(Some(to.as_ref().to_string())),
-            DiffTarget::CommitRange {
-                to_commit_id: None, ..
-            } => BlameSource::WorkingTree(DiffArea::Unstaged),
-        };
-        Some((path, source))
+        self.target
+            .blame_target(self.present_file_side().unwrap_or(DiffPreviewTextSide::New))
     }
 }
 
@@ -403,11 +386,50 @@ impl Refreshable for ChangeListSession {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StreamOwner {
+    Selection,
+    HostedPane,
+}
+
+#[derive(Debug)]
+pub enum DiffStreamMsg {
+    SetMode {
+        mode: crate::model::DiffSelectionMode,
+    },
+    Window {
+        repo_id: RepoId,
+        lifetime: u64,
+        owner: StreamOwner,
+        open: Vec<(DiffViewId, DiffTarget)>,
+        close: Vec<DiffViewId>,
+    },
+    Viewed {
+        repo_id: RepoId,
+        lifetime: u64,
+        target: DiffTarget,
+        request: u64,
+    },
+    Empty {
+        repo_id: RepoId,
+        lifetime: u64,
+        request: u64,
+        status_rev: u64,
+    },
+}
+
+impl From<DiffStreamMsg> for crate::msg::Msg {
+    fn from(stream: DiffStreamMsg) -> Self {
+        Self::DiffSession(DiffSessionMsg::Stream(stream))
+    }
+}
+
 /// Messages for diff sessions. `Loaded` comes from the store's own workers.
 // Inline like `Msg`, so a load does not allocate; Windows paths tip it over.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum DiffSessionMsg {
+    Stream(DiffStreamMsg),
     /// Opens `view` on `target`, or retargets it if already open.
     Open {
         repo_id: RepoId,
@@ -584,24 +606,26 @@ impl DiffSessionEffect {
                 preview_text_side,
                 ..
             } => {
-                let text = error.to_string();
-                let error =
-                    || Error::new(ErrorKind::Backend(text.clone())).with_source(error.clone());
+                let error = if matches!(error.kind(), ErrorKind::Cancelled) {
+                    error
+                } else {
+                    Error::new(ErrorKind::Backend(error.to_string())).with_source(error)
+                };
                 let mut replies = Vec::new();
                 if target.file_path().is_some() {
-                    replies.push(reply(DiffSessionContent::Attributes(Err(error()))));
+                    replies.push(reply(DiffSessionContent::Attributes(Err(error.clone()))));
                 }
                 if patch {
-                    replies.push(reply(DiffSessionContent::Patch(Err(error()))));
+                    replies.push(reply(DiffSessionContent::Patch(Err(error.clone()))));
                 }
                 if file_text {
-                    replies.push(reply(DiffSessionContent::FileText(Err(error()))));
+                    replies.push(reply(DiffSessionContent::FileText(Err(error.clone()))));
                 }
                 if image {
-                    replies.push(reply(DiffSessionContent::Image(Err(error()))));
+                    replies.push(reply(DiffSessionContent::Image(Err(error.clone()))));
                 }
                 if preview_text_side.is_some() {
-                    replies.push(reply(DiffSessionContent::PreviewText(Err(error()))));
+                    replies.push(reply(DiffSessionContent::PreviewText(Err(error.clone()))));
                 }
                 replies
             }

@@ -11,7 +11,7 @@ use std::sync::atomic::AtomicU64;
 fn commit(id: &str, parent: &str) -> Commit {
     Commit {
         id: CommitId(id.into()),
-        parent_ids: smallvec::smallvec![CommitId(parent.into())],
+        parent_ids: smallvec::SmallVec::from([CommitId(parent.into())]),
         summary: id.into(),
         author: "Tester".into(),
         time: std::time::SystemTime::UNIX_EPOCH,
@@ -797,6 +797,7 @@ fn clearing_the_commit_selection_closes_the_comparisons_file_diff() {
         Msg::ClearCommitSelection {
             request_id: None,
             repo_id,
+            close_diff: false,
         },
     );
     assert_eq!(repo(&state, repo_id).history_state.range_selection, None);
@@ -998,6 +999,7 @@ fn state_with_uncommitted_changes(repo_id: RepoId) -> AppState {
         path: "a.txt".into(),
         kind: FileStatusKind::Modified,
         conflict: None,
+        submodule: None,
     }]));
     state
 }

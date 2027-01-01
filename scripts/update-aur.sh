@@ -2,7 +2,6 @@
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=scripts/lib/cli.sh
 source "$script_dir/lib/cli.sh"
 template="$script_dir/../packaging/linux/PKGBUILD.in"
 

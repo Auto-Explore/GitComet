@@ -5,9 +5,13 @@ use super::wrap::*;
 use super::*;
 use crate::text_layout::TextLayoutExt as _;
 
+mod chrome;
+mod commit_message;
 mod editing_history;
 mod focus_events;
+mod hard_wrap;
 mod highlighting;
+mod key_reports;
 mod layout;
 mod line_starts;
 mod scrolling;
@@ -23,7 +27,6 @@ fn multiline_input(
                 multiline: true,
                 ..Default::default()
             },
-            window,
             cx,
         );
         window.focus(&input.focus_handle, cx);

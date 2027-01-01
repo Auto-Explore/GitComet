@@ -13,7 +13,7 @@ pub(super) fn model(forward: bool, rows: &[NavigationRow]) -> ContextMenuModel {
         label: row.label.clone(),
         icon: None,
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::NavigateTo {
             forward,
             row: row.clone(),

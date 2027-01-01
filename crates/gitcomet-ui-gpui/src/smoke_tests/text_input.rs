@@ -1,25 +1,6 @@
 use super::*;
 
 #[gpui::test]
-fn text_input_constructs_without_panicking(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        cx.open_window(Default::default(), |window, cx| {
-            cx.new(|cx| {
-                components::TextInput::new(
-                    components::TextInputOptions {
-                        placeholder: "Commit message".into(),
-                        ..Default::default()
-                    },
-                    window,
-                    cx,
-                )
-            })
-        })
-        .unwrap();
-    });
-}
-
-#[gpui::test]
 fn text_input_focus_after_initial_draw_accepts_typed_input(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(TextInputHostView::new);
 
@@ -88,6 +69,22 @@ fn text_input_supports_basic_clipboard_and_word_shortcuts(cx: &mut gpui::TestApp
     cx.simulate_keystrokes("ctrl-x");
     let text = cx.update(|_window, app| view.read(app).input.read(app).text().to_string());
     assert_eq!(text, "");
+    cx.simulate_keystrokes("ctrl-c ctrl-x");
+    cx.update(|_, app| {
+        assert_eq!(
+            view.read(app).clipboard_notices,
+            [
+                (
+                    components::ToastKind::Success,
+                    "Selected text copied to clipboard".to_owned()
+                ),
+                (
+                    components::ToastKind::Success,
+                    "Selected text cut to clipboard".to_owned()
+                ),
+            ]
+        );
+    });
 
     cx.write_to_clipboard(ClipboardItem::new_string("abc".to_string()));
     cx.simulate_keystrokes("ctrl-v");
@@ -529,6 +526,15 @@ fn text_input_right_click_context_menu_supports_copy(cx: &mut gpui::TestAppConte
         cx.read_from_clipboard().and_then(|item| item.text()),
         Some("hello world".into())
     );
+    cx.update(|_, app| {
+        assert_eq!(
+            view.read(app).clipboard_notices,
+            [(
+                components::ToastKind::Success,
+                "Selected text copied to clipboard".to_owned()
+            )]
+        );
+    });
 }
 
 #[gpui::test]
@@ -999,7 +1005,7 @@ fn text_input_supports_up_down_with_sticky_column(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
-fn text_input_supports_shift_up_down_selection(cx: &mut gpui::TestAppContext) {
+fn text_input_select_up_and_down_extend_the_selection_by_a_line(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(SmokeView::new);
 
     cx.update(|window, app| {
@@ -1162,7 +1168,6 @@ impl TextInputCursorScrollView {
                         soft_wrap: true,
                         ..Default::default()
                     },
-                    window,
                     cx,
                 );
                 input.set_vertical_scroll_handle(Some(scroll_handle.clone()));
@@ -1219,16 +1224,7 @@ impl gpui::Render for TextInputCursorScrollView {
 impl TextInputHostView {
     fn new(window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> Self {
         window.activate();
-        let input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Enter".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let input = components::TextInput::single_line("Enter", cx);
 
         Self {
             theme: AppTheme::gitcomet_dark(),

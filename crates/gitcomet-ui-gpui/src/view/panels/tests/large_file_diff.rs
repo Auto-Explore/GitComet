@@ -6,9 +6,7 @@ use palette::IntoColor;
 #[gpui::test]
 fn source_backed_pair_text_tracks_accepted_file_diff_generation(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(881);
     let workdir = std::env::temp_dir().join(format!(
@@ -74,6 +72,24 @@ fn source_backed_pair_text_tracks_accepted_file_diff_generation(cx: &mut gpui::T
         });
     };
 
+    let request_right = |cx: &mut gpui::VisualTestContext| {
+        let renderer = diff_renderer(cx, &view);
+        cx.update(|_, app| {
+            renderer.update(app, |pane, cx| {
+                pane.request_file_diff_click_syntax_document(DiffTextRegion::SplitRight, cx);
+            });
+        });
+        wait_for_main_pane_condition(
+            cx,
+            &view,
+            "source-backed syntax document",
+            |pane| {
+                pane.file_diff_split_prepared_syntax_document(DiffTextRegion::SplitRight)
+                    .is_some()
+            },
+            |pane| format!("pending={:?}", pane.file_diff_click_syntax_inflight),
+        );
+    };
     push_generation(cx, 1, base_text, first_text, "old-1", "new-1");
     wait_for_main_pane_condition(
         cx,
@@ -88,10 +104,11 @@ fn source_backed_pair_text_tracks_accepted_file_diff_generation(cx: &mut gpui::T
         },
     );
 
+    request_right(cx);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.diff_renderer.update(cx, |pane, _cx| {
-                pane.file_diff_pair_syntax_document(DiffTextRegion::SplitRight)
+                pane.file_diff_split_prepared_syntax_document(DiffTextRegion::SplitRight)
                     .expect("the first source generation should parse on click");
                 assert_eq!(
                     pane.file_diff_pair_syntax_text
@@ -117,10 +134,11 @@ fn source_backed_pair_text_tracks_accepted_file_diff_generation(cx: &mut gpui::T
         },
     );
 
+    request_right(cx);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.diff_renderer.update(cx, |pane, _cx| {
-                pane.file_diff_pair_syntax_document(DiffTextRegion::SplitRight)
+                pane.file_diff_split_prepared_syntax_document(DiffTextRegion::SplitRight)
                     .expect("the replacement source generation should parse on click");
                 assert_eq!(
                     pane.file_diff_pair_syntax_text
@@ -136,8 +154,8 @@ fn source_backed_pair_text_tracks_accepted_file_diff_generation(cx: &mut gpui::T
     std::fs::remove_dir_all(&workdir).expect("cleanup source-backed generation fixture");
 }
 
-/// Source-backed sides have no resident full text. A syntax-sized side above
-/// the small synchronous-click allowance must still become interactive, but its
+/// Source-backed sides have no resident full text. A large syntax-sized side
+/// must still become interactive, but its
 /// disk read and full parse must happen after the input event rather than
 /// blocking it.
 #[gpui::test]
@@ -147,9 +165,7 @@ fn source_backed_diff_click_syntax_prepares_a_two_megabyte_document_off_thread(
     let tab_width = 4;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(882);
     let workdir = std::env::temp_dir().join(format!(
@@ -245,7 +261,7 @@ fn source_backed_diff_click_syntax_prepares_a_two_megabyte_document_off_thread(
             this.diff_renderer.update(cx, |pane, cx| {
                 pane.diff_view = DiffViewMode::Inline;
                 assert!(
-                    pane.file_diff_pair_syntax_document(DiffTextRegion::SplitRight)
+                    pane.file_diff_pair_syntax_document(DiffTextRegion::SplitRight, None)
                         .is_none(),
                     "a cold multi-megabyte click must not finish its parse on the input path"
                 );
@@ -316,7 +332,7 @@ fn source_backed_diff_click_syntax_prepares_a_two_megabyte_document_off_thread(
         view.update(app, |this, cx| {
             this.diff_renderer.update(cx, |pane, _cx| {
                 let document = pane
-                    .file_diff_pair_syntax_document(DiffTextRegion::SplitRight)
+                    .file_diff_split_prepared_syntax_document(DiffTextRegion::SplitRight)
                     .expect("a two-megabyte source-backed side should be cached after its worker");
                 let line_ix = target_line - 1;
                 let pair = rows::prepared_diff_syntax_pair_at_display_offset(
@@ -355,9 +371,7 @@ fn source_backed_diff_click_syntax_prepares_a_two_megabyte_document_off_thread(
 #[gpui::test]
 fn source_backed_syntax_rs_mouse_click_lights_syntax(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(883);
     let workdir = std::env::temp_dir().join(format!(
@@ -555,9 +569,7 @@ fn large_file_diff_keeps_prepared_syntax_documents_above_old_line_gate(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(53);
     let workdir = std::env::temp_dir().join(format!(
@@ -856,9 +868,7 @@ index 1111111..2222222 100644
     }
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(88);
     let workdir = std::env::temp_dir().join(format!(
@@ -1023,9 +1033,7 @@ index 1111111..2222222 100644
 #[gpui::test]
 fn source_backed_diff_colours_cross_line_constructs_without_a_click(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(889);
     let workdir = std::env::temp_dir().join(format!(
@@ -1205,9 +1213,7 @@ fn source_backed_diff_colours_cross_line_constructs_without_a_click(cx: &mut gpu
 #[gpui::test]
 fn source_backed_template_diff_click_lights_whole_tags(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(890);
     let workdir = std::env::temp_dir().join(format!(
@@ -1362,9 +1368,7 @@ fn file_diff_word_highlight_caches_stay_bounded_for_sparse_deep_rows(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -1397,9 +1401,7 @@ fn file_diff_word_highlight_caches_stay_bounded_for_sparse_deep_rows(
 #[gpui::test]
 fn split_file_diff_scroll_sync_matrix_covers_all_modes_and_axes(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(214);
     let workdir = std::env::temp_dir().join(format!(
@@ -1597,9 +1599,7 @@ fn large_file_diff_renders_plain_text_then_upgrades_after_background_syntax(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(61);
     let workdir = std::env::temp_dir().join(format!(
@@ -1863,9 +1863,7 @@ fn edited_large_file_diff_reparses_incrementally_in_background_after_timeout(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(64);
     let workdir = std::env::temp_dir().join(format!(
@@ -2267,9 +2265,7 @@ fn file_diff_background_left_syntax_upgrade_preserves_right_cached_rows(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(65);
     let workdir = std::env::temp_dir().join(format!(
@@ -2667,9 +2663,7 @@ fn revision_only_refresh_completes_the_pending_syntax_click(cx: &mut gpui::TestA
 
 fn assert_revision_only_refresh_completes_the_pending_syntax_click(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(884);
     let workdir = std::env::temp_dir().join(format!(
@@ -2682,9 +2676,7 @@ fn assert_revision_only_refresh_completes_the_pending_syntax_click(cx: &mut gpui
     let old_source_path = source_dir.join("old.rs");
     let new_source_path = source_dir.join("new.rs");
 
-    // Past `DIFF_CLICK_FOREGROUND_COMPLETION_MAX_TEXT_BYTES`, so the click is
-    // answered by the background worker rather than synchronously -- which is
-    // the only path that takes the marker.
+    // Exercise a large source-backed document with an outstanding request.
     let filler: String = (0..48_000)
         .map(|ix| format!("fn filler{ix}() {{ let v = {ix}; }}\n"))
         .collect();
@@ -2861,9 +2853,7 @@ fn assert_revision_only_refresh_completes_the_pending_syntax_click(cx: &mut gpui
 #[gpui::test]
 fn superseded_click_syntax_worker_preserves_a_new_generation_marker(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(888);
     let workdir = std::env::temp_dir().join(format!(
@@ -3004,9 +2994,7 @@ fn superseded_click_syntax_worker_preserves_a_new_generation_marker(cx: &mut gpu
 #[gpui::test]
 fn click_syntax_worker_rejects_a_source_changed_after_parse(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(887);
     let workdir = std::env::temp_dir().join(format!(
@@ -3019,8 +3007,7 @@ fn click_syntax_worker_rejects_a_source_changed_after_parse(cx: &mut gpui::TestA
     let old_source_path = source_dir.join("old.rs");
     let new_source_path = source_dir.join("new.rs");
 
-    // Exceed the foreground allowance so request_file_diff_click_syntax_document
-    // owns the parse. The completion hook then makes a same-length edit, which
+    // The completion hook makes a same-length edit after parsing. This
     // preserves all line starts and isolates source identity as the guard.
     let filler: String = (0..48_000)
         .map(|ix| format!("fn filler{ix}() {{ let v = {ix}; }}\n"))
@@ -3150,9 +3137,7 @@ fn click_syntax_worker_rejects_a_source_changed_after_parse(cx: &mut gpui::TestA
 #[gpui::test]
 fn same_shape_worktree_edit_is_not_answered_from_the_indexed_body(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(885);
     let workdir = std::env::temp_dir().join(format!(
@@ -3277,7 +3262,7 @@ fn same_shape_worktree_edit_is_not_answered_from_the_indexed_body(cx: &mut gpui:
         view.update(app, |this, cx| {
             this.diff_renderer.update(cx, |pane, _cx| {
                 let document = pane
-                    .file_diff_pair_syntax_document(DiffTextRegion::SplitRight)
+                    .file_diff_split_prepared_syntax_document(DiffTextRegion::SplitRight)
                     .expect("the indexed source should have a prepared document");
                 pane.cache_file_diff_pair_syntax_document_for_tests(
                     DiffTextRegion::SplitRight,
@@ -3316,21 +3301,13 @@ fn same_shape_worktree_edit_is_not_answered_from_the_indexed_body(cx: &mut gpui:
     let _ = std::fs::remove_dir_all(&workdir);
 }
 
-/// A click whose parse blows its budget defers to the worker instead of
-/// finishing on the UI thread.
-///
-/// The budget is the whole of what a mouse press may spend in front of the user.
-/// Timing out used to fall through to the same parse with no budget at all: a
-/// 900 KiB C++ file spent its 50 ms, threw that away, and then held the UI
-/// thread for a further 210 ms before the press returned. The click still has to
-/// be answered, so this pins both halves -- nothing resolves synchronously, and
-/// the pair is there once the worker lands.
+/// A template-heavy C++ fixture previously spent a full foreground budget
+/// before repeating the parse. The first pointer event must now return with
+/// the click pending. The worker supplies the pair.
 #[gpui::test]
-fn a_click_too_slow_to_parse_in_budget_defers_instead_of_blocking(cx: &mut gpui::TestAppContext) {
+fn a_click_in_template_heavy_cpp_defers_instead_of_blocking(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(886);
     let workdir = std::env::temp_dir().join(format!(
@@ -3343,8 +3320,7 @@ fn a_click_too_slow_to_parse_in_budget_defers_instead_of_blocking(cx: &mut gpui:
     let old_source_path = source_dir.join("old.cpp");
     let new_source_path = source_dir.join("new.cpp");
 
-    // Templates, so the parse is slow enough to blow a 50 ms budget, and under
-    // 1 MiB so the click reads it synchronously and only the *parse* defers.
+    // Keep this below the former 1 MiB synchronous read threshold.
     let mut filler = String::new();
     let mut ix = 0usize;
     while filler.len() < 900 * 1024 {
@@ -3357,7 +3333,7 @@ fn a_click_too_slow_to_parse_in_budget_defers_instead_of_blocking(cx: &mut gpui:
     let new_text = format!("int f() {{ return g([1]); }}\n{filler}");
     assert!(
         new_text.len() < 1024 * 1024,
-        "the fixture must stay under the synchronous read ceiling, got {}",
+        "the fixture must stay under the old synchronous read ceiling, got {}",
         new_text.len()
     );
     std::fs::write(&old_source_path, &old_text).expect("write old source");
@@ -3450,7 +3426,7 @@ fn a_click_too_slow_to_parse_in_budget_defers_instead_of_blocking(cx: &mut gpui:
                     "a parse this slow must not be finished on the UI thread"
                 );
                 assert!(
-                    pane.diff_text_pending_syntax_click.is_some()
+                    pane.syntax_clicks.pending.is_some()
                         && pane
                             .file_diff_click_syntax_inflight
                             .contains_key(&DiffTextRegion::SplitRight),
@@ -3551,9 +3527,7 @@ fn seed_source_backed_file_diff(
 #[gpui::test]
 fn source_backed_whole_view_passes_read_each_side_once(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_source_backed_whole_view_passes",
         std::process::id()
@@ -3626,9 +3600,7 @@ fn source_backed_whole_view_passes_read_each_side_once(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn source_backed_long_lines_are_not_reread_every_frame(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_source_backed_long_lines",
         std::process::id()
@@ -3701,9 +3673,7 @@ fn one_hunk_texts(lines: usize, changed: usize) -> (String, String, String) {
 #[gpui::test]
 fn collapsed_source_backed_passes_read_only_visible_rows(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_collapsed_source_backed_passes",
         std::process::id()
@@ -3799,9 +3769,7 @@ fn collapsed_source_backed_passes_read_only_visible_rows(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn typing_a_search_in_a_collapsed_file_diff_finds_its_rows(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_collapsed_typed_search",
         std::process::id()
@@ -3924,9 +3892,7 @@ fn assert_source_backed_syntax_pending_worker_refresh_deterministic(
     std::fs::write(&new_source_path, &new_text).unwrap();
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(1754);
     let path = std::path::PathBuf::from("src/fixture.rs");
     let mut repo = opening_repo_state(repo_id, &workdir);

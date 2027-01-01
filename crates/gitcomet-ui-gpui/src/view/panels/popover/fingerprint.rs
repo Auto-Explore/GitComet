@@ -90,6 +90,9 @@ pub(super) fn notify_fingerprint(
             for repo in &state.repos {
                 repo.id.hash(&mut hasher);
                 repo.spec.workdir.hash(&mut hasher);
+                crate::view::repository_names::custom_name(repo).hash(&mut hasher);
+                repo.is_linked_worktree.hash(&mut hasher);
+                repo.is_submodule().hash(&mut hasher);
                 view_fingerprint::hash_loadable_kind(&repo.open, &mut hasher);
             }
         }
@@ -101,7 +104,7 @@ pub(super) fn notify_fingerprint(
                 let diff = binding
                     .and_then(|binding| binding.diff(repo))
                     .unwrap_or(&repo.diff_state);
-                hash_repo_for_popover(repo, diff, popover, &mut hasher);
+                hash_repo_for_popover(state, repo, diff, popover, &mut hasher);
             } else {
                 state.active_repo.hash(&mut hasher);
             }
@@ -149,7 +152,7 @@ pub(super) fn notify_fingerprint(
                 let diff = binding
                     .and_then(|binding| binding.diff(repo))
                     .unwrap_or(&repo.diff_state);
-                hash_repo_for_popover(repo, diff, popover, &mut hasher);
+                hash_repo_for_popover(state, repo, diff, popover, &mut hasher);
             } else {
                 state.active_repo.hash(&mut hasher);
             }
@@ -168,24 +171,26 @@ fn repo_for_popover<'a>(
         PopoverKind::RepoPicker { .. }
         | PopoverKind::NavigationMenu { .. }
         | PopoverKind::CloneRepo
-        | PopoverKind::DiffContentModeSettings
         | PopoverKind::TextFormatMenu { .. }
         | PopoverKind::CommitFileSortMenu { .. }
         | PopoverKind::WebLinkMenu { .. }
-        | PopoverKind::DiffActionMenu
+        | PopoverKind::DiffMenu
+        | PopoverKind::DiffStructuralMenu { .. }
         | PopoverKind::MergetoolSettingsMenu
         | PopoverKind::ChangeTrackingSettings
         | PopoverKind::UiScalePicker
         | PopoverKind::Hosted { .. }
         | PopoverKind::ErrorDetails { .. }
         | PopoverKind::KeyboardShortcuts
+        | PopoverKind::RepoTabGroupMenu(_)
+        | PopoverKind::CloseRepoGroupConfirm(_)
         | PopoverKind::FilesystemConflict(_)
         | PopoverKind::DeletePermanentlyConfirm(_)
         | PopoverKind::FilesystemUnsavedEditsConfirm(_) => None,
 
         // Popovers that implicitly use the currently active repo.
         PopoverKind::BranchPicker { .. }
-        | PopoverKind::StashPrompt
+        | PopoverKind::StashPrompt(StashSeed::All)
         | PopoverKind::PullPicker
         | PopoverKind::PushPicker
         | PopoverKind::AppMenu
@@ -195,6 +200,7 @@ fn repo_for_popover<'a>(
         | PopoverKind::InteractiveRebaseAutosquashMenu
         | PopoverKind::TerminalShutdownConfirm(_)
         | PopoverKind::CloseGuardConfirm(_)
+        | PopoverKind::CloseDeletesConfirm
         | PopoverKind::UnsavedFileEditsConfirm(_)
         | PopoverKind::ConflictResolverInputRowMenu { .. }
         | PopoverKind::ConflictResolverChunkMenu { .. }
@@ -204,9 +210,10 @@ fn repo_for_popover<'a>(
 
         // Popovers that carry an explicit repo id.
         PopoverKind::CommitPrompt { repo_id }
+        | PopoverKind::StashPrompt(StashSeed::Selected { repo_id, .. })
         | PopoverKind::StashPickerPrompt { repo_id, .. }
         | PopoverKind::FileHistoryFilePicker { repo_id }
-        | PopoverKind::UpstreamPicker { repo_id, .. }
+        | PopoverKind::RemoteBranchPicker(RemoteBranchPickerSpec { repo_id, .. })
         | PopoverKind::CreateBranchFromRefPrompt { repo_id, .. }
         | PopoverKind::RenameBranchPrompt { repo_id, .. }
         | PopoverKind::ResetPrompt { repo_id, .. }
@@ -229,13 +236,22 @@ fn repo_for_popover<'a>(
         | PopoverKind::MergeCommitConfirm { repo_id, .. }
         | PopoverKind::MergeAbortConfirm { repo_id }
         | PopoverKind::BranchExistsPrompt { repo_id, .. }
-        | PopoverKind::ForceDeleteBranchConfirm(gitcomet_state::model::ForceDeleteBranchPrompt {
+        | PopoverKind::UnpushedSubmodulesConfirm(
+            gitcomet_state::model::UnpushedSubmodulesPrompt { repo_id, .. },
+        )
+        | PopoverKind::LinkedPushConfirm(gitcomet_state::model::LinkedPushPrompt {
+            child: repo_id,
+            ..
+        })
+        | PopoverKind::SubmoduleCheckoutConfirm(gitcomet_state::model::SubmoduleCheckoutPrompt {
             repo_id,
             ..
         })
-        | PopoverKind::ForceRemoveWorktreeConfirm(
-            gitcomet_state::model::ForceRemoveWorktreePrompt { repo_id, .. },
-        )
+        | PopoverKind::SubmoduleLeaveBehindConfirm(crate::view::SubmoduleLeaveBehindPrompt {
+            repo_id,
+            ..
+        })
+        | PopoverKind::TrashFilesConfirm { repo_id, .. }
         | PopoverKind::DiscardChangesConfirm { repo_id, .. }
         | PopoverKind::DiscardFolderChangesConfirm { repo_id, .. }
         | PopoverKind::FileListFolderMenu { repo_id, .. }
@@ -254,10 +270,10 @@ fn repo_for_popover<'a>(
         | PopoverKind::BranchGroupMenu { repo_id, .. }
         | PopoverKind::SidebarPinnedOverflow { repo_id, .. }
         | PopoverKind::SidebarAncestorMenu { repo_id, .. }
+        | PopoverKind::SidebarSectionMenu { repo_id, .. }
         | PopoverKind::DeleteBranchesConfirm { repo_id, .. }
-        | PopoverKind::CommitFileMenu { repo_id, .. }
+        | PopoverKind::ChangeFileMenu { repo_id, .. }
         | PopoverKind::WorktreeFileMenu { repo_id, .. }
-        | PopoverKind::CommitRangeFileMenu { repo_id, .. }
         | PopoverKind::FileBrowserFileMenu { repo_id, .. }
         | PopoverKind::FileBrowserFolderMenu { repo_id, .. }
         | PopoverKind::ExplorerSettingsMenu { repo_id }
@@ -288,7 +304,60 @@ fn hash_branch_refs(repo: &RepoState, hasher: &mut impl Hasher) {
     repo.remote_branches_rev.hash(hasher);
 }
 
+fn hash_stash_prompt(repo: &RepoState, hasher: &mut impl Hasher) {
+    repo.ops_rev.hash(hasher);
+    repo.stashes_rev.hash(hasher);
+    repo.status_cache_rev().hash(hasher);
+    repo.staged_line_stats_rev.hash(hasher);
+    repo.unstaged_line_stats_rev.hash(hasher);
+}
+
+fn hash_status_file_menu(repo: &RepoState, hasher: &mut impl Hasher) {
+    repo.lifetime().hash(hasher);
+    repo.status_cache_rev().hash(hasher);
+    repo.submodules_rev.hash(hasher);
+    repo.git_operation_in_flight().hash(hasher);
+    repo.local_actions_in_flight.hash(hasher);
+}
+
+fn hash_discard_changes(
+    repo: &RepoState,
+    diff: &gitcomet_state::model::DiffState,
+    hasher: &mut impl Hasher,
+) {
+    diff.diff_rev.hash(hasher);
+    if let Some(target) = diff.diff_target.as_ref() {
+        view_fingerprint::hash_diff_target(target, hasher);
+    }
+    view_fingerprint::hash_loadable_arc(&diff.diff, hasher);
+    diff.diff_file_rev.hash(hasher);
+    view_fingerprint::hash_loadable_kind(&diff.diff_file, hasher);
+    view_fingerprint::hash_loadable_kind(&diff.diff_file_image, hasher);
+
+    // Working tree diff popovers need status for file-kind/conflict decisions.
+    if matches!(diff.diff_target, Some(DiffTarget::WorkingTree { .. })) {
+        repo.status_cache_rev().hash(hasher);
+    }
+}
+
+fn hash_file_picker(
+    repo: &RepoState,
+    diff: &gitcomet_state::model::DiffState,
+    hasher: &mut impl Hasher,
+) {
+    repo.file_browser.file_browser_rev.hash(hasher);
+    repo.status_rev.hash(hasher);
+    diff.diff_target_rev.hash(hasher);
+}
+
+fn hash_worktree_status(repo: &RepoState, hasher: &mut impl Hasher) {
+    // Both the worktree list and the last status scan determine whether removal is safe.
+    repo.worktrees_rev.hash(hasher);
+    repo.worktree_dirty_rev.hash(hasher);
+}
+
 fn hash_repo_for_popover<H: Hasher>(
+    state: &AppState,
     repo: &RepoState,
     diff: &gitcomet_state::model::DiffState,
     popover: &PopoverKind,
@@ -298,15 +367,20 @@ fn hash_repo_for_popover<H: Hasher>(
 
     match popover {
         PopoverKind::BranchPicker { .. }
-        | PopoverKind::UpstreamPicker { .. }
+        | PopoverKind::RemoteBranchPicker(_)
         | PopoverKind::CreateBranchFromRefPrompt { .. }
         | PopoverKind::RenameBranchPrompt { .. }
         // The pinned list's "Unpin all (N)" reads the live branch lists, so a
         // refresh landing while it is up has to repaint it.
         | PopoverKind::SidebarPinnedOverflow { .. }
-        | PopoverKind::ForceDeleteBranchConfirm(_)
         | PopoverKind::PushSetUpstreamPrompt { .. } => {
             hash_branch_refs(repo, hasher);
+            if matches!(popover, PopoverKind::BranchPicker { purpose: BranchPickerPurpose::FastForward }) {
+                hash_worktree_status(repo, hasher);
+            }
+            if matches!(popover, PopoverKind::CreateBranchFromRefPrompt { .. }) {
+                repo.git_flow_rev.hash(hasher);
+            }
             repo.tags_rev.hash(hasher);
             repo.annex_refs_hidden.hash(hasher);
             // The checkout picker's rows carry each ref's author, date and
@@ -318,19 +392,17 @@ fn hash_repo_for_popover<H: Hasher>(
         // File counts come from the lists' files, and Apply follows the busy
         // state. Collapse state is view-local and only changes by closing it.
         PopoverKind::DiscardFolderChangesConfirm { .. } => {
-            repo.history_rewrite_busy().hash(hasher);
+            history_rewrite_disabled_reason(repo).hash(hasher);
             repo.history_state.commit_details_rev.hash(hasher);
             repo.history_state.range_files_rev.hash(hasher);
             repo.worktree_status_cache_rev().hash(hasher);
             repo.staged_status_cache_rev().hash(hasher);
         }
 
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::Remote(_),
-            ..
-        } => {
-            repo.remotes_rev.hash(hasher);
-            repo.remote_branches_rev.hash(hasher);
+        PopoverKind::Repo { kind, .. } => hash_repo_popover_kind(repo, kind, hasher),
+
+        PopoverKind::CommitPrompt { .. } => {
+            (state.commit_identity_resolver_installed, repo.commit_authors_rev).hash(hasher);
         }
 
         // Its worktree note reads the worktree list and HEAD.
@@ -339,71 +411,17 @@ fn hash_repo_for_popover<H: Hasher>(
             repo.head_branch_rev.hash(hasher);
         }
 
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::Worktree(_),
-            ..
-        } => {
-            repo.worktrees_rev.hash(hasher);
-            // The badge picker's create row reads HEAD for its "Based off <ref>"
-            // line (`worktree_badge_picker::create_base_ref`), so a checkout landing
-            // while the picker is open has to repaint it — otherwise the row keeps
-            // promising a base the Add dialog will no longer use.
-            repo.head_branch_rev.hash(hasher);
-            // The Add dialog refuses a new branch name that already exists.
-            repo.branches_rev.hash(hasher);
-            // A history row's worktree menu leaves out dirty worktrees.
-            repo.worktree_dirty_rev.hash(hasher);
-        }
-
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::Submodule(_),
-            ..
-        } => {
-            repo.submodules_rev.hash(hasher);
-        }
-
-        // Annex menus list repositories and remotes from the support summary.
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::Annex(_),
-            ..
-        } => {
-            repo.large_file_support_rev.hash(hasher);
-            repo.annex_unused_rev.hash(hasher);
-        }
-
-        PopoverKind::StashPrompt => {
-            repo.stashes_rev.hash(hasher);
-            repo.status_cache_rev().hash(hasher);
-        }
+        PopoverKind::StashPrompt(_) => hash_stash_prompt(repo, hasher),
         PopoverKind::StashDropConfirm { .. }
         | PopoverKind::StashPickerPrompt { .. }
         | PopoverKind::StashBranchPrompt { .. } => {
             repo.stashes_rev.hash(hasher);
         }
-        PopoverKind::FileHistoryFilePicker { .. } => {
-            repo.file_browser.file_browser_rev.hash(hasher);
-            repo.status_rev.hash(hasher);
-            diff.diff_target_rev.hash(hasher);
+        PopoverKind::FileHistoryFilePicker { .. } => hash_file_picker(repo, diff, hasher),
+        PopoverKind::TrashFilesConfirm { .. } | PopoverKind::StatusFileMenu { .. } => {
+            hash_status_file_menu(repo, hasher);
         }
-
-        PopoverKind::DiscardChangesConfirm { .. } => {
-            diff.diff_rev.hash(hasher);
-            if let Some(t) = diff.diff_target.as_ref() {
-                view_fingerprint::hash_diff_target(t, hasher)
-            }
-            view_fingerprint::hash_loadable_arc(&diff.diff, hasher);
-            diff.diff_file_rev.hash(hasher);
-            view_fingerprint::hash_loadable_kind(&diff.diff_file, hasher);
-            view_fingerprint::hash_loadable_kind(&diff.diff_file_image, hasher);
-
-            // Working tree diff popovers need status for file-kind/conflict decisions.
-            if matches!(
-                diff.diff_target,
-                Some(DiffTarget::WorkingTree { .. })
-            ) {
-                repo.status_cache_rev().hash(hasher);
-            }
-        }
+        PopoverKind::DiscardChangesConfirm { .. } => hash_discard_changes(repo, diff, hasher),
 
         PopoverKind::HistoryAuthorFilter { .. } => {
             repo.history_state.history_author_filter.hash(hasher);
@@ -428,9 +446,7 @@ fn hash_repo_for_popover<H: Hasher>(
             repo.branches_rev.hash(hasher);
         }
 
-        PopoverKind::HookActivity { .. } => {
-            repo.feedback.hook_activity_rev.hash(hasher);
-        }
+        PopoverKind::HookActivity { .. } => repo.feedback.hook_activity_rev.hash(hasher),
 
         // The parent list arrives from a lookup issued on open, and the
         // buttons follow the repo's busy state.
@@ -447,13 +463,13 @@ fn hash_repo_for_popover<H: Hasher>(
             repo.branches_rev.hash(hasher);
             repo.remote_branches_rev.hash(hasher);
             repo.staged_status_rev.hash(hasher);
-            repo.history_rewrite_busy().hash(hasher);
+            history_rewrite_disabled_reason(repo).hash(hasher);
         }
 
         // The buttons follow the repo's busy state.
         PopoverKind::ApplyFileChangeConfirm { .. }
         | PopoverKind::InteractiveCherryPickConfirm { .. } => {
-            repo.history_rewrite_busy().hash(hasher);
+            history_rewrite_disabled_reason(repo).hash(hasher);
         }
 
         // Most prompt-style popovers don't require live state updates.
@@ -467,28 +483,25 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::ResetPrompt { .. }
         | PopoverKind::CheckoutRemoteBranchPrompt { .. }
         | PopoverKind::CreateTagPrompt { .. }
-        | PopoverKind::ForceRemoveWorktreeConfirm(_)
         // Its member list is resolved when it opens and carried on the kind, so
         // it must not change under the user mid-confirmation.
         | PopoverKind::DeleteBranchesConfirm { .. }
         | PopoverKind::FileBrowserFileMenu { .. }
         | PopoverKind::BrowseHistoryMenu { .. }
         | PopoverKind::SubmoduleInnerDiffMenu { .. }
-        | PopoverKind::StatusFileMenu { .. }
         | PopoverKind::StatusConflictMenu { .. }
         | PopoverKind::StageConflictMarkersConfirm { .. }
         // Its contents are computed once when it opens and then owned by the
         // text input. Re-hashing status would rebuild the dialog under the
         // user's cursor when a refresh lands mid-edit.
         | PopoverKind::AddToGitignorePrompt { .. }
-        | PopoverKind::DiffContentModeSettings
         | PopoverKind::TextFormatMenu { .. }
         | PopoverKind::CommitFileSortMenu { .. }
         | PopoverKind::FileListLayoutMenu { .. }
         | PopoverKind::WebLinkMenu { .. }
         | PopoverKind::LocalFileLinkMenu { .. }
         | PopoverKind::CommitShaLinkMenu { .. }
-        | PopoverKind::DiffActionMenu
+        | PopoverKind::DiffMenu
         | PopoverKind::MergetoolSettingsMenu
         | PopoverKind::ChangeTrackingSettings
         | PopoverKind::UiScalePicker
@@ -499,7 +512,10 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::AddRepoMenu
         | PopoverKind::TerminalShutdownConfirm(_)
         | PopoverKind::CloseGuardConfirm(_)
+        | PopoverKind::CloseDeletesConfirm
         | PopoverKind::UnsavedFileEditsConfirm(_)
+        | PopoverKind::RepoTabGroupMenu(_)
+        | PopoverKind::CloseRepoGroupConfirm(_)
         | PopoverKind::FilesystemConflict(_)
         | PopoverKind::DeletePermanentlyConfirm(_)
         | PopoverKind::FilesystemUnsavedEditsConfirm(_)
@@ -510,22 +526,19 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::ErrorDetails { .. }
         | PopoverKind::KeyboardShortcuts
         | PopoverKind::Hosted { .. }
-        | PopoverKind::CommitPrompt { .. }
         // A menu repaints when its model changes, whatever state that read.
-        | PopoverKind::Repo {
-            kind: RepoPopoverKind::RepositoryModeMenu,
-            ..
-        }
         | PopoverKind::BranchMenu { .. }
         | PopoverKind::BranchSectionMenu { .. }
         | PopoverKind::BranchGroupMenu { .. }
         | PopoverKind::SidebarAncestorMenu { .. }
+        | PopoverKind::SidebarSectionMenu { .. }
         | PopoverKind::FileBrowserFolderMenu { .. }
         | PopoverKind::FileListFolderMenu { .. }
         | PopoverKind::StashMenu { .. }
         | PopoverKind::StashSectionMenu { .. }
         | PopoverKind::TagSectionMenu { .. }
         | PopoverKind::DiffHunkMenu { .. }
+        | PopoverKind::DiffStructuralMenu { .. }
         | PopoverKind::DiffEditorMenu { .. }
         | PopoverKind::HistoryBranchFilter { .. }
         | PopoverKind::PullPicker
@@ -535,23 +548,58 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::CommitMenu { .. }
         | PopoverKind::FileHistoryCommitMenu { .. }
         | PopoverKind::TagMenu { .. }
-        | PopoverKind::CommitFileMenu { .. }
+        | PopoverKind::ChangeFileMenu { .. }
         | PopoverKind::WorktreeFileMenu { .. }
-        | PopoverKind::CommitRangeFileMenu { .. }
-        | PopoverKind::ExplorerSettingsMenu { .. } => {}
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::DisableBareModeConfirm,
-            ..
-        } => {
-            match &repo.bare_mode_conversion {
-                gitcomet_state::model::BareModeConversionState::AwaitingConfirmation(preview) => Arc::as_ptr(preview).hash(hasher),
-                gitcomet_state::model::BareModeConversionState::Failed(error) => Arc::as_ptr(error).hash(hasher),
-                gitcomet_state::model::BareModeConversionState::Idle
-                | gitcomet_state::model::BareModeConversionState::Previewing
-                | gitcomet_state::model::BareModeConversionState::Converting
-                | gitcomet_state::model::BareModeConversionState::Reopening => {}
-            }
+        | PopoverKind::ExplorerSettingsMenu { .. }
+        | PopoverKind::UnpushedSubmodulesConfirm(_)
+        | PopoverKind::LinkedPushConfirm(_)
+        | PopoverKind::SubmoduleCheckoutConfirm(_)
+        | PopoverKind::SubmoduleLeaveBehindConfirm(_) => {}
+    }
+}
+
+fn hash_repo_popover_kind<H: Hasher>(repo: &RepoState, kind: &RepoPopoverKind, hasher: &mut H) {
+    use gitcomet_state::model::BareModeConversionState;
+    match kind {
+        RepoPopoverKind::Remote(_) => {
+            repo.remotes_rev.hash(hasher);
+            repo.remote_branches_rev.hash(hasher);
         }
+        RepoPopoverKind::Worktree(_) => {
+            hash_worktree_status(repo, hasher);
+            // The badge picker's create row reads HEAD for its "Based off <ref>"
+            // line (`worktree_badge_picker::create_base_ref`), so a checkout landing
+            // while the picker is open has to repaint it — otherwise the row keeps
+            // promising a base the Add dialog will no longer use.
+            repo.head_branch_rev.hash(hasher);
+            // The Add dialog refuses a new branch name that already exists.
+            repo.branches_rev.hash(hasher);
+        }
+        RepoPopoverKind::Submodule(_) => repo.submodules_rev.hash(hasher),
+        // Annex menus list repositories and remotes from the support summary.
+        RepoPopoverKind::Annex(_) => {
+            repo.large_file_support_rev.hash(hasher);
+            repo.annex_unused_rev.hash(hasher);
+        }
+        // The dialogs read the snapshot and the branch lists for their checks.
+        RepoPopoverKind::GitFlow(_) => {
+            repo.git_flow_rev.hash(hasher);
+            repo.git_flow_facts_rev.hash(hasher);
+            repo.branches_rev.hash(hasher);
+            repo.remote_branches_rev.hash(hasher);
+        }
+        // A menu repaints when its model changes, whatever state that read.
+        RepoPopoverKind::RepositoryModeMenu => {}
+        RepoPopoverKind::DisableBareModeConfirm => match &repo.bare_mode_conversion {
+            BareModeConversionState::AwaitingConfirmation(preview) => {
+                Arc::as_ptr(preview).hash(hasher)
+            }
+            BareModeConversionState::Failed(error) => Arc::as_ptr(error).hash(hasher),
+            BareModeConversionState::Idle
+            | BareModeConversionState::Previewing
+            | BareModeConversionState::Converting
+            | BareModeConversionState::Reopening => {}
+        },
     }
 }
 
@@ -629,6 +677,43 @@ mod tests {
     }
 
     #[test]
+    fn worktree_removal_prompt_follows_status_changes() {
+        use crate::view::panels::tests::{app_state_with_repo, opening_repo_state};
+
+        let repo_id = RepoId(9);
+        let repo = opening_repo_state(repo_id, std::path::Path::new("/tmp/main"));
+        let mut state = app_state_with_repo(repo, repo_id);
+        let prompt = PopoverKind::worktree(
+            repo_id,
+            WorktreePopoverKind::RemoveConfirm {
+                path: std::path::PathBuf::from("/tmp/worktree"),
+                branch: None,
+            },
+        );
+        let before = notify_fingerprint(&state, &prompt, None);
+        Arc::make_mut(&mut state).repos[0].worktree_dirty_rev += 1;
+        assert_ne!(before, notify_fingerprint(&state, &prompt, None));
+    }
+
+    #[test]
+    fn create_branch_repaints_when_git_flow_options_change() {
+        use crate::view::panels::tests::{app_state_with_repo, opening_repo_state};
+
+        let repo_id = RepoId(9);
+        let repo = opening_repo_state(repo_id, std::path::Path::new("/tmp/main"));
+        let mut state = app_state_with_repo(repo, repo_id);
+        let prompt = PopoverKind::CreateBranchFromRefPrompt {
+            repo_id,
+            target: "main".to_owned(),
+            source_selectable: false,
+            name_prefix: String::new(),
+        };
+        let before = notify_fingerprint(&state, &prompt, None);
+        Arc::make_mut(&mut state).repos[0].git_flow_rev += 1;
+        assert_ne!(before, notify_fingerprint(&state, &prompt, None));
+    }
+
+    #[test]
     fn remote_picker_fingerprint_changes_when_remotes_change() {
         let repo_id = RepoId(9);
         let repo = RepoState::new_opening(
@@ -685,6 +770,22 @@ mod tests {
             &PopoverKind::remote(RepoId(2), RemotePopoverKind::OpenInBrowserMenu),
             None
         ));
+    }
+
+    #[test]
+    fn commit_prompt_repaints_when_the_author_or_the_resolver_changes() {
+        use crate::view::panels::tests::{app_state_with_repo, opening_repo_state};
+
+        let repo_id = RepoId(9);
+        let repo = opening_repo_state(repo_id, std::path::Path::new("/tmp/main"));
+        let mut state = (*app_state_with_repo(repo, repo_id)).clone();
+        let prompt = PopoverKind::CommitPrompt { repo_id };
+        let empty = notify_fingerprint(&state, &prompt, None);
+        state.repos[0].commit_authors_rev += 1;
+        let answered = notify_fingerprint(&state, &prompt, None);
+        assert_ne!(empty, answered);
+        state.commit_identity_resolver_installed = true;
+        assert_ne!(answered, notify_fingerprint(&state, &prompt, None));
     }
 
     #[test]

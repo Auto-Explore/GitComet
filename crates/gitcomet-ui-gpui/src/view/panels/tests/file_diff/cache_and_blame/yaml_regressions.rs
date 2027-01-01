@@ -454,9 +454,7 @@ fn yaml_file_diff_keeps_consistent_highlighting_for_added_paths_and_keys(
     }
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(80);
     let workdir = std::env::temp_dir().join(format!(
@@ -1204,9 +1202,7 @@ fn yaml_file_diff_fallback_matches_prepared_document_for_deployment_ci(
     }
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let theme = cx.update(|_window, app| view.read(app).diff_renderer.read(app).theme);
 
     let repo_id = gitcomet_state::model::RepoId(180);
@@ -1731,9 +1727,7 @@ fn yaml_file_diff_keeps_consistent_highlighting_for_build_release_artifacts(
     }
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let theme = cx.update(|_window, app| view.read(app).diff_renderer.read(app).theme);
 
     let repo_id = gitcomet_state::model::RepoId(84);
@@ -2171,9 +2165,7 @@ fn yaml_file_diff_matches_prepared_document_for_build_release_artifacts(
     }
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let theme = cx.update(|_window, app| view.read(app).diff_renderer.read(app).theme);
 
     let repo_id = gitcomet_state::model::RepoId(184);
@@ -2711,9 +2703,7 @@ fn yaml_same_content_rev_refresh_invalidates_cached_heuristic_file_diff_rows(
     }
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let theme = cx.update(|_window, app| view.read(app).diff_renderer.read(app).theme);
     let repo_id = gitcomet_state::model::RepoId(87);

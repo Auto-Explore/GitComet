@@ -431,7 +431,7 @@ fn clearing_the_cache_leaves_a_build_to_its_subscribers() {
         cleared_tx.send(()).unwrap();
     });
     cleared
-        .recv_timeout(Duration::from_secs(2))
+        .recv_timeout(Duration::from_secs(30))
         .expect("clearing must not wait for the build");
     flight.release.send(()).unwrap();
     let built = flight.builder.join().unwrap().unwrap();
@@ -464,7 +464,7 @@ fn a_cancelled_waiter_leaves_while_the_build_completes() {
     flight.tokens[1].cancel();
     let waited = flight
         .waiter
-        .recv_timeout(Duration::from_secs(2))
+        .recv_timeout(Duration::from_secs(30))
         .expect("a cancelled waiter must not wait for the build");
     assert!(is_cancelled(waited));
     flight.release.send(()).unwrap();

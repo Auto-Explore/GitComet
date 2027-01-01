@@ -1,6 +1,7 @@
 use super::*;
 use crate::kit::text_model::TextModelSnapshot;
 use gitcomet_core::domain::Diff;
+use gitcomet_extension_api::{DiffLineSide, DiffScrollAnchor};
 use memchr::memchr2_iter;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -125,6 +126,11 @@ pub(in crate::view) enum DiffSearchQueryReuse {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) enum DiffSearchFinalizeMode {
     ScrollToFirst,
+    /// Full and Collapsed can put the same match at very different rows.
+    RevealLine(DiffScrollAnchor),
+    /// Count only: no match is focused and nothing scrolls. A stream reads
+    /// a file's matches this way, on or off screen.
+    Unfocused,
     PreserveCurrent {
         previous_match_ix: Option<usize>,
         previous_visible_ix: Option<usize>,
@@ -159,7 +165,7 @@ impl DiffSearchVisibleTrigramIndex {
         &mut self,
         visible_ix: u32,
         text: &str,
-        trigrams: &mut SmallVec<[u32; 64]>,
+        trigrams: &mut SmallVec<u32, 64>,
     ) {
         collect_unique_ascii_folded_byte_trigrams(text.as_bytes(), trigrams);
         for trigram in trigrams.iter().copied() {
@@ -182,7 +188,7 @@ impl DiffSearchVisibleTrigramIndex {
             return DiffSearchVisibleCandidates::All;
         }
 
-        let mut trigrams = SmallVec::<[u32; 64]>::new();
+        let mut trigrams = SmallVec::<u32, 64>::new();
         collect_unique_ascii_folded_byte_trigrams(needle, &mut trigrams);
 
         let mut best: Option<&[u32]> = None;
@@ -269,7 +275,7 @@ pub(in crate::view) fn diff_search_query_reuse(
     DiffSearchQueryReuse::None
 }
 
-fn collect_unique_ascii_folded_byte_trigrams(bytes: &[u8], trigrams: &mut SmallVec<[u32; 64]>) {
+fn collect_unique_ascii_folded_byte_trigrams(bytes: &[u8], trigrams: &mut SmallVec<u32, 64>) {
     trigrams.clear();
     if bytes.len() < 3 {
         return;
@@ -1203,7 +1209,7 @@ impl DiffRenderer {
         let query = self.diff_search_query_or_empty();
         let options = self.diff_search_options_or_default();
         self.sync_diff_text_query_overlay_cache(query.as_ref(), options);
-        self.diff_text_query_cache_matcher_shared.clone()
+        self.query_overlay.matcher.clone()
     }
 
     pub(super) fn diff_search_current_matcher(&mut self) -> DiffSearchMatcher {
@@ -1369,6 +1375,37 @@ impl DiffRenderer {
         }
         // The edited text invalidates the editor's byte ranges: clear them.
         self.diff_search_queue_recompute(self.diff_search_query.clone(), true, cx);
+    }
+
+    pub(super) fn diff_search_layout_anchor(&self) -> Option<DiffScrollAnchor> {
+        let row = self.diff_search_current_match_row()?;
+        if self.is_stream_section()
+            || !matches!(
+                self.diff_surface().body,
+                DiffBody::Patch | DiffBody::FileDiff
+            )
+            || self.rendered_markdown_preview_owns_view()
+        {
+            return None;
+        }
+        self.diff_line_anchor(row)
+    }
+
+    pub(super) fn diff_search_after_layout_change(
+        &mut self,
+        anchor: Option<DiffScrollAnchor>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(anchor) = anchor
+            && !self.diff_surface().toggle_kind.is_some_and(|kind| {
+                self.rendered_preview_modes.get(kind) == RenderedPreviewMode::Rendered
+            })
+        {
+            self.diff_search_pending_finalize = DiffSearchFinalizeMode::RevealLine(anchor);
+            self.diff_search_queue_recompute(self.diff_search_query.clone(), true, cx);
+        } else if self.diff_search_has_query() {
+            self.diff_search_recompute_matches_preserving_current();
+        }
     }
 
     /// A worker result for the current query is still to come. A worker whose
@@ -1974,7 +2011,7 @@ impl DiffRenderer {
 
         if self.diff_search_inline_patch_trigram_index.is_none() {
             let mut index = DiffSearchVisibleTrigramIndex::default();
-            let mut trigrams = SmallVec::<[u32; 64]>::new();
+            let mut trigrams = SmallVec::<u32, 64>::new();
             if let Some(map) = self.diff_visible_inline_map.as_ref() {
                 map.for_each_visible_src_ix(|visible_ix, src_ix| {
                     if let Some(text) = inline_patch_diff_search_text(
@@ -2311,6 +2348,27 @@ impl DiffRenderer {
             .map(|ix| self.diff_search_matches[ix.min(len - 1)])
     }
 
+    fn diff_search_match_on_line(&self, anchor: DiffScrollAnchor) -> Option<usize> {
+        // A raw patch has no reverse line index. Only read its matched rows.
+        if !self.lists_file_diff_rows() {
+            return self
+                .diff_search_matches
+                .iter()
+                .position(|&row| self.diff_line_anchor(row) == Some(anchor));
+        }
+        let (old, new, _) = self.current_file_diff_line_to_row_maps();
+        let lines = match anchor.side {
+            DiffLineSide::Old => old,
+            DiffLineSide::New => new,
+        };
+        let row = lines.get(anchor.line.checked_sub(1)? as usize)?;
+        let source = self.diff_source_visible_ix_for_mapped_ix(row)?;
+        let start = self.diff_visual_ix_for_source_visible_ix(source);
+        let ix = self.diff_search_matches.partition_point(|&row| row < start);
+        let &row = self.diff_search_matches.get(ix)?;
+        (self.diff_source_visible_ix_for_visible_ix(row) == Some(source)).then_some(ix)
+    }
+
     fn diff_search_finalize_matches(&mut self, mode: DiffSearchFinalizeMode) {
         if self.diff_search_matches.is_empty() {
             self.diff_search_match_ix = None;
@@ -2318,10 +2376,16 @@ impl DiffRenderer {
         }
 
         match mode {
+            DiffSearchFinalizeMode::Unfocused => self.diff_search_match_ix = None,
             DiffSearchFinalizeMode::ScrollToFirst => {
                 self.diff_search_match_ix = Some(0);
                 let first = self.diff_search_matches[0];
                 self.diff_search_scroll_to_visible_ix(first);
+            }
+            DiffSearchFinalizeMode::RevealLine(anchor) => {
+                let ix = self.diff_search_match_on_line(anchor).unwrap_or(0);
+                self.diff_search_match_ix = Some(ix);
+                self.diff_search_scroll_to_visible_ix(self.diff_search_matches[ix]);
             }
             DiffSearchFinalizeMode::PreserveCurrent {
                 previous_match_ix,
@@ -2329,6 +2393,13 @@ impl DiffRenderer {
             } => {
                 let had_previous_match =
                     previous_match_ix.is_some() || previous_visible_ix.is_some();
+                // A stream file recounting its rows (a reload, another
+                // layout) focuses no match of its own: the stream steps
+                // through matches, across its files.
+                if !had_previous_match && self.is_stream_section() {
+                    self.diff_search_match_ix = None;
+                    return;
+                }
                 let next_ix = previous_visible_ix
                     .and_then(|visible_ix| {
                         diff_search_resume_match_ix(Some(visible_ix), &self.diff_search_matches)
@@ -2347,62 +2418,128 @@ impl DiffRenderer {
         }
     }
 
-    pub(in super::super::super) fn diff_search_prev_match(&mut self) {
+    /// This stream file's matches for the stream's query, once they are
+    /// known: `None` while the file loads or a worker still searches it. The
+    /// search runs on the worker the pane's own typing uses, never in the
+    /// frame that asks. A file with no text rows (an image, a failed load)
+    /// has none to find.
+    pub(in crate::view) fn stream_search_count(
+        &mut self,
+        query: &SharedString,
+        options: DiffSearchOptions,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<usize> {
+        if self.is_file_preview_active() {
+            self.ensure_selected_file_preview_loaded(cx);
+            if self.is_markdown_preview_active() {
+                self.ensure_single_markdown_preview_cache(cx);
+                if matches!(self.worktree_markdown.document, Loadable::Error(_)) {
+                    return Some(0);
+                }
+            }
+        } else {
+            self.ensure_file_diff_cache(cx);
+            if self.is_markdown_preview_active() && self.stream_file_loaded() {
+                self.ensure_file_markdown_preview_cache(cx);
+                if matches!(self.diff_markdown.preview, Loadable::Error(_))
+                    || matches!(
+                        self.rendered_file_diff_loadable(),
+                        Some(Loadable::Ready(None))
+                    )
+                {
+                    return Some(0);
+                }
+            }
+        }
+        match self.stream_file_search() {
+            super::review_navigation::StreamFileSearch::Loading => None,
+            super::review_navigation::StreamFileSearch::NoText => Some(0),
+            super::review_navigation::StreamFileSearch::Rows => {
+                self.stream_search_apply(query, options, cx)
+            }
+        }
+    }
+
+    /// Searches this stream file for the stream's query. Returns its
+    /// matches once they are in; `None` while a worker still has them.
+    pub(in crate::view) fn stream_search_apply(
+        &mut self,
+        query: &SharedString,
+        options: DiffSearchOptions,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<usize> {
+        if !self.diff_search_active
+            || self.diff_search_query != *query
+            || self.diff_search_options != options
+        {
+            let previous = std::mem::replace(&mut self.diff_search_query, query.clone());
+            self.diff_search_options = options;
+            self.diff_search_active = true;
+            self.clear_diff_text_query_overlay_cache();
+            // Reading a file for the stream's count moves nothing: no match
+            // is focused, and the stream is not asked to scroll to one.
+            self.diff_search_pending_finalize = DiffSearchFinalizeMode::Unfocused;
+            self.diff_search_queue_recompute(previous, true, cx);
+            self.stream.scroll_request = None;
+        }
+        (!self.diff_search_result_pending()).then_some(self.diff_search_matches.len())
+    }
+
+    /// Drops the stream's query from this file.
+    pub(in crate::view) fn stream_search_clear(&mut self) {
         if !self.diff_search_active {
             return;
         }
+        self.diff_search_cancel_pending_query_recompute();
+        self.diff_search_active = false;
+        self.diff_search_document = None;
+        self.diff_search_query = SharedString::default();
+        self.diff_search_matches.clear();
+        self.diff_search_match_ix = None;
+        self.clear_diff_text_query_overlay_cache();
+    }
 
-        if self.diff_search_result_pending() {
-            self.diff_search_pending_navigation =
-                self.diff_search_pending_navigation.saturating_sub(1);
+    /// Focuses match `ix` of this file and asks for it to be shown.
+    pub(in crate::view) fn stream_search_select(&mut self, ix: usize) {
+        let Some(&target) = self.diff_search_matches.get(ix) else {
             return;
-        }
-
-        if self.diff_search_matches.is_empty() {
-            self.diff_search_recompute_matches();
-        }
-        let len = self.diff_search_matches.len();
-        if len == 0 {
-            return;
-        }
-
-        let current = self
-            .diff_search_match_ix
-            .unwrap_or(0)
-            .min(len.saturating_sub(1));
-        let next_ix = if current == 0 { len - 1 } else { current - 1 };
-        self.diff_search_match_ix = Some(next_ix);
-        let target = self.diff_search_matches[next_ix];
+        };
+        self.diff_search_match_ix = Some(ix);
         self.diff_search_scroll_to_visible_ix(target);
     }
 
-    pub(in super::super::super) fn diff_search_next_match(&mut self) {
+    pub(in crate::view) fn diff_search_step(&mut self, forward: bool) {
         if !self.diff_search_active {
             return;
         }
+        if self.stream_body().is_some() {
+            self.stream.search_step = Some(forward);
+            return;
+        }
 
+        let step = if forward { 1 } else { -1 };
         if self.diff_search_result_pending() {
             self.diff_search_pending_navigation =
-                self.diff_search_pending_navigation.saturating_add(1);
+                self.diff_search_pending_navigation.saturating_add(step);
             return;
         }
 
         if self.diff_search_matches.is_empty() {
             self.diff_search_recompute_matches();
         }
+        self.advance_diff_match(step);
+    }
+
+    fn advance_diff_match(&mut self, step: isize) {
         let len = self.diff_search_matches.len();
-        if len == 0 {
+        if len == 0 || step == 0 {
             return;
         }
-
-        let current = self
-            .diff_search_match_ix
-            .unwrap_or(0)
-            .min(len.saturating_sub(1));
-        let next_ix = (current + 1) % len;
-        self.diff_search_match_ix = Some(next_ix);
-        let target = self.diff_search_matches[next_ix];
-        self.diff_search_scroll_to_visible_ix(target);
+        let current = self.diff_search_match_ix.unwrap_or(0).min(len - 1);
+        let offset = step.rem_euclid(len as isize) as usize;
+        let ix = (current + offset) % len;
+        self.diff_search_match_ix = Some(ix);
+        self.diff_search_scroll_to_visible_ix(self.diff_search_matches[ix]);
     }
 
     fn diff_search_scroll_to_visible_ix(&mut self, visible_ix: usize) {
@@ -2442,6 +2579,7 @@ impl DiffRenderer {
         }
 
         if self.is_file_preview_active() {
+            self.cancel_history_viewport();
             self.worktree_preview_scroll
                 .scroll_to_item_strict(visible_ix, gpui::ScrollStrategy::Center);
             // Vertical here; the sideways half needs the row's painted geometry
@@ -2464,14 +2602,23 @@ impl DiffRenderer {
                     super::helpers::DIFF_SEARCH_HORIZONTAL_REVEAL_ATTEMPTS,
                 ));
             } else {
-                self.diff_scroll
-                    .scroll_to_item_strict(visible_ix, gpui::ScrollStrategy::Center);
+                self.reveal_diff_list_row(
+                    visible_ix,
+                    gpui::ScrollStrategy::Center,
+                    super::scroll::RevealColumns::Primary,
+                );
             }
             return;
         }
 
-        self.diff_scroll
-            .scroll_to_item_strict(visible_ix, gpui::ScrollStrategy::Center);
+        // The list applies a jump during layout. Waiting for scroll sync
+        // would leave the other column on the previous match for a frame.
+        let columns = if self.diff_scroll_sync.includes_vertical() {
+            super::scroll::RevealColumns::Both
+        } else {
+            super::scroll::RevealColumns::Primary
+        };
+        self.reveal_diff_list_row(visible_ix, gpui::ScrollStrategy::Center, columns);
         self.diff_search_horizontal_reveal = Some((
             visible_ix,
             super::helpers::DIFF_SEARCH_HORIZONTAL_REVEAL_ATTEMPTS,
@@ -2492,7 +2639,8 @@ impl DiffRenderer {
         // A wrapped line owns several rows; land on the first of them and let the
         // input's own caret autoscroll close the gap once the selection lands.
         let visual_row = self
-            .file_editor_wrap_row_starts
+            .file_editor_wrap
+            .line_starts()
             .get(line_ix)
             .copied()
             .unwrap_or(line_ix);

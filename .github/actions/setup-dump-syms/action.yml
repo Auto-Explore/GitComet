@@ -18,10 +18,17 @@ runs:
       shell: bash
       env:
         TOOLING_ROOT: ${{ github.action_path }}/../../..
+        TRIPLE: ${{ inputs.triple }}
       run: |
-        echo "version=$("${TOOLING_ROOT}/scripts/dump-syms-pins.sh" --version)" >> "$GITHUB_OUTPUT"
-        echo "asset=$("${TOOLING_ROOT}/scripts/dump-syms-pins.sh" --asset "${{ inputs.triple }}")" >> "$GITHUB_OUTPUT"
-        echo "sha256=$("${TOOLING_ROOT}/scripts/dump-syms-pins.sh" --sha256 "${{ inputs.triple }}")" >> "$GITHUB_OUTPUT"
+        pins="$TOOLING_ROOT/scripts/dump-syms-pins.sh"
+        version="$("$pins" --version)"
+        asset="$("$pins" --asset "$TRIPLE")"
+        sha256="$("$pins" --sha256 "$TRIPLE")"
+        {
+          echo "version=$version"
+          echo "asset=$asset"
+          echo "sha256=$sha256"
+        } >> "$GITHUB_OUTPUT"
 
     - name: Install dump_syms
       if: runner.os != 'Windows'

@@ -50,6 +50,7 @@ impl Render for ComparisonControls {
                 theme,
                 cx,
                 |_, _, _, _, _, _| {},
+                |_, _, _, _| {},
             ))
     }
 }
@@ -101,10 +102,12 @@ fn linked_toolbar_controls_fit_narrow_panes(cx: &mut gpui::TestAppContext) {
     let (view, group, cx) = comparison(cx, 2);
     cx.update(|_, app| {
         // Include the extra animation control and a longer sampling label.
-        app.set_global(Preferences {
+        Preferences {
             mode: ImageSamplingMode::Smooth,
             filter: ImageSmoothFilter::Robidoux,
-        });
+            ..Preferences::default()
+        }
+        .set(app);
         group.update(app, |group, cx| {
             group.sides[0].input.preview = Some(Arc::new(gpui::RenderImage::new(vec![
                 image::Frame::new(image::RgbaImage::new(16, 16)),
@@ -229,6 +232,21 @@ fn unlinked_zoom_menu_keeps_its_pane_and_does_not_apply_to_another_file(
         });
         apply_menu_zoom(Zoom::Scale(8.0), window, app);
         assert!(group.read(app).sides.iter().all(|side| side.camera.fit));
+    });
+}
+
+#[gpui::test]
+fn sampling_dismisses_the_previous_zoom_target_in_this_window(cx: &mut gpui::TestAppContext) {
+    let (_, group, cx) = comparison(cx, 2);
+    click(cx, "image_native");
+    click(cx, "image_link");
+    click(cx, "image_zoom_1");
+    click(cx, "image_sampling");
+    cx.update(|window, app| {
+        apply_menu_zoom(Zoom::Scale(4.0), window, app);
+        let group = group.read(app);
+        assert_eq!(group.zoom_label_for(0), "100%");
+        assert_eq!(group.zoom_label_for(1), "100%");
     });
 }
 

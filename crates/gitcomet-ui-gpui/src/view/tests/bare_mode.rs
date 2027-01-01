@@ -43,8 +43,7 @@ fn open(
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let initial = state(RepositoryMode::Bare);
     store.replace_snapshot_for_test(initial.clone());
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             test_support::push_test_state(view, initial, cx)
@@ -148,10 +147,13 @@ fn bare_badge_and_confirmation_fit_minimum_width_at_every_density(cx: &mut gpui:
     for density in UiDensity::ALL {
         for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
             cx.update(|_, app| {
-                app.set_global(Appearance {
-                    density,
-                    ..Default::default()
-                });
+                gitcomet_ui_kit::globals::set(
+                    app,
+                    Appearance {
+                        density,
+                        ..Default::default()
+                    },
+                );
                 view.update(app, |view, cx| {
                     view.set_theme(theme, cx);
                     view.notify_font_preferences_changed(cx);
@@ -288,6 +290,7 @@ fn bare_palette_refuses_working_file_actions_but_keeps_repository_and_tool_prere
         repo_uses_lfs: true,
         repo_uses_annex: true,
         annex_initialized: true,
+        uses_git_flow: true,
         ..Default::default()
     };
     let reason = |command: Command, context: &PaletteContext| {
@@ -316,6 +319,15 @@ fn bare_palette_refuses_working_file_actions_but_keeps_repository_and_tool_prere
         Command::AnnexAdjustUnlocked,
         Command::AnnexLeaveAdjusted,
         Command::AnnexWebapp,
+        Command::SetUpGitFlow,
+        Command::GitFlowSettings,
+        Command::StartGitFlowBranch,
+        Command::FinishGitFlowBranch,
+        Command::UpdateGitFlowBranch,
+        Command::IntegrateGitFlowBranch,
+        Command::ContinueGitFlow,
+        Command::AbortGitFlow,
+        Command::UndoGitFlowFinish,
     ] {
         assert_eq!(
             reason(command, &context),
@@ -340,6 +352,7 @@ fn bare_palette_refuses_working_file_actions_but_keeps_repository_and_tool_prere
         Command::AnnexSync,
         Command::AnnexFsck,
         Command::AnnexRestage,
+        Command::GitFlowNextAction,
     ] {
         assert_eq!(reason(command, &context), None, "{command:?}");
     }
@@ -479,11 +492,14 @@ fn bare_mode_visual_capture() {
         ] {
             for font_size in [14, 20] {
                 cx.update(|app| {
-                    app.set_global(Appearance {
-                        density,
-                        ui_font_size_px: font_size,
-                        ..Default::default()
-                    })
+                    gitcomet_ui_kit::globals::set(
+                        app,
+                        Appearance {
+                            density,
+                            ui_font_size_px: font_size,
+                            ..Default::default()
+                        },
+                    )
                 });
                 handle
                     .update(&mut cx, |view, _, cx| {
@@ -602,10 +618,13 @@ fn bare_mode_visual_capture() {
         .unwrap();
     cx.run_until_parked();
     cx.update(|app| {
-        app.set_global(Appearance {
-            density: UiDensity::Comfortable,
-            ..Default::default()
-        })
+        gitcomet_ui_kit::globals::set(
+            app,
+            Appearance {
+                density: UiDensity::Comfortable,
+                ..Default::default()
+            },
+        )
     });
     handle
         .update(&mut cx, |view, _, cx| {

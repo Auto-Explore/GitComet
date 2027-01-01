@@ -5,8 +5,7 @@ use super::{
     },
 };
 use crate::util::{
-    push_literal_paths, push_read_only_diff_flags, run_git_parsed_stdout,
-    run_git_parsed_stdout_cancellable,
+    push_literal_paths, push_read_only_diff_flags, run_git_parsed_stdout_cancellable,
 };
 use gitcomet_core::conflict_session::{
     ConflictPayload, ConflictResolverStrategy, ConflictSession, canonicalize_stage_parts,
@@ -20,23 +19,40 @@ use gitcomet_core::path_utils::strip_windows_verbatim_prefix;
 use gitcomet_core::services::{CancellationToken, ConflictFileStages, Result};
 use gitcomet_core::text_format::{TextConversion, TextEncoding};
 use rustc_hash::FxHasher;
+use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
+mod external;
 pub(super) mod text_conversion;
+mod unstaged;
 
 #[cfg(not(test))]
 const MAX_IMAGE_DIFF_SIDE_BYTES: u64 = 64 * 1024 * 1024;
 #[cfg(test)]
 const MAX_IMAGE_DIFF_SIDE_BYTES: u64 = 1024;
 
+const IN_PROCESS_BLOB_READ_MAX_BYTES: u64 = super::large_files::LARGE_FILE_TEXT_DIFF_MAX_BYTES;
+
+/// Keep the size check, cache identity and read on the same resolved object.
+struct PreviewBlob {
+    repo: gix::Repository,
+    id: gix::ObjectId,
+    header: gix::odb::find::Header,
+}
+
 impl GixRepo {
     #[cfg(test)]
     pub(super) fn diff_file_text_impl(&self, target: &DiffTarget) -> Result<Option<FileDiffText>> {
-        self.diff_file_text_impl_cancellable(target, [None, None], &CancellationToken::new())
+        self.diff_file_text_impl_cancellable(
+            target,
+            self.diff_source_path(target).as_deref(),
+            [None, None],
+            &CancellationToken::new(),
+        )
     }
 
     #[cfg(test)]
@@ -45,7 +61,9 @@ impl GixRepo {
         blob_id: gix::ObjectId,
         path: &Path,
     ) -> Result<Option<PathBuf>> {
-        self.cached_preview_blob_file_path_cancellable(blob_id, path, &CancellationToken::new())
+        Ok(self
+            .file_diff_source_from_blob_id(blob_id, path, None, &CancellationToken::new())?
+            .map(|source| source.path))
     }
     #[cfg(test)]
     pub(super) fn cached_git_normalized_worktree_file_source(
@@ -60,8 +78,25 @@ impl GixRepo {
         )
     }
 
+    pub(super) fn diff_source_path<'a>(&self, target: &'a DiffTarget) -> Option<Cow<'a, Path>> {
+        let DiffTarget::WorkingTree {
+            path,
+            area: DiffArea::Staged,
+            ..
+        } = target
+        else {
+            return target.old_file_path().map(Cow::Borrowed);
+        };
+        let path = to_repo_path(path, &self.spec.workdir).ok()?;
+        self.staged_rename_source(&path).map(Cow::Owned)
+    }
+
     fn build_unified_diff_command(&self, target: &DiffTarget) -> Command {
-        self.build_unified_diff_command_with_policy(target, false)
+        self.build_unified_diff_command_with_policy(
+            target,
+            self.diff_source_path(target).as_deref(),
+            false,
+        )
     }
 
     /// The unified diff command for `target`, and the index it reads when that
@@ -109,6 +144,7 @@ impl GixRepo {
     pub(super) fn build_unified_diff_command_with_policy(
         &self,
         target: &DiffTarget,
+        source: Option<&Path>,
         exact: bool,
     ) -> Command {
         let mut cmd = self.git_workdir_cmd();
@@ -147,7 +183,10 @@ impl GixRepo {
         match target {
             DiffTarget::WorkingTree { path, area, .. } => {
                 if exact {
-                    cmd.args(["--unified=3", "--no-renames"]);
+                    cmd.arg("--unified=3");
+                    if source.is_none() {
+                        cmd.arg("--no-renames");
+                    }
                 }
                 if matches!(area, DiffArea::Unstaged) && !exact {
                     // Match the staged view on Windows by suppressing CR-at-EOL-only
@@ -156,6 +195,11 @@ impl GixRepo {
                 }
                 if matches!(area, DiffArea::Staged) {
                     cmd.arg("--cached");
+                    if let Some(source) = source {
+                        cmd.arg("--find-renames");
+                        push_literal_paths(&mut cmd, [source, path.as_path()]);
+                        return cmd;
+                    }
                 }
                 push_literal_paths(&mut cmd, [path]);
             }
@@ -181,6 +225,9 @@ impl GixRepo {
                 old_path,
                 ..
             } => {
+                if to_commit_id.is_some() && path.is_none() {
+                    cmd.arg("--ignore-submodules=none");
+                }
                 cmd.arg(from_commit_id.as_ref());
                 // `None` tip: `git diff <from>` compares against the working tree.
                 if let Some(to_commit_id) = to_commit_id {
@@ -208,18 +255,83 @@ impl GixRepo {
     }
 
     pub(super) fn diff_unified_impl(&self, target: &DiffTarget) -> Result<String> {
+        let (bytes, _) = self.read_unified_patch(target, &CancellationToken::new())?;
+        String::from_utf8(bytes).map_err(|err| {
+            Error::new(ErrorKind::Backend(format!(
+                "unified diff is not valid UTF-8: {err}"
+            )))
+            .with_source(err)
+            .with_context("read unified Git diff output", None)
+        })
+    }
+
+    fn read_unified_patch(
+        &self,
+        target: &DiffTarget,
+        cancellation: &CancellationToken,
+    ) -> Result<(Vec<u8>, Option<String>)> {
         let (command, _index) = self.unified_diff_command(target);
-        run_git_parsed_stdout(command, "git diff", true, |stdout| {
-            Diff::read_unified_text(stdout)
-                .map(|(text, _notice)| text)
-                .map_err(|err| {
+        let (mut bytes, notice) =
+            run_git_parsed_stdout_cancellable(command, "git diff", true, cancellation, |stdout| {
+                Diff::read_unified_bytes(stdout).map_err(|err| {
                     Error::new(ErrorKind::Backend(format!(
                         "failed to read unified git diff output: {err}"
                     )))
                     .with_source(err)
                     .with_context("read unified Git diff output", None)
                 })
-        })
+            })?;
+        cancellation.check_cancelled()?;
+        if let Some(section) = self.rewrite_section(target, &bytes) {
+            bytes = section.to_vec();
+        }
+        Ok((bytes, notice))
+    }
+
+    pub(super) fn rewrite_section<'a>(
+        &self,
+        target: &DiffTarget,
+        bytes: &'a [u8],
+    ) -> Option<&'a [u8]> {
+        use gix::bstr::ByteSlice;
+        if target.old_file_path().is_none()
+            && !matches!(
+                target,
+                DiffTarget::WorkingTree {
+                    area: DiffArea::Staged,
+                    ..
+                }
+            )
+        {
+            return None;
+        }
+        let mut ends = bytes
+            .find_iter(b"\ndiff --git ")
+            .map(|ix| ix + 1)
+            .peekable();
+        ends.peek()?;
+        let path = to_repo_path(target.file_path()?, &self.spec.workdir).ok()?;
+        let mut start = 0;
+        for end in ends.chain([bytes.len()]) {
+            let section = &bytes[start..end];
+            let destination = section
+                .lines()
+                .take_while(|line| !line.starts_with(b"@@"))
+                .find_map(|line| {
+                    line.strip_prefix(b"rename to ")
+                        .or_else(|| line.strip_prefix(b"copy to "))
+                });
+            if let Some(raw) = destination
+                && let Ok((name, _)) = gix::quote::ansi_c::undo(raw.into())
+                && let Ok(file) =
+                    crate::util::path_buf_from_git_bytes(name.as_ref(), "diff destination")
+                && file == path
+            {
+                return Some(section);
+            }
+            start = end;
+        }
+        None
     }
 
     /// File text with both sides decoded to UTF-8 (see `text_decode`).
@@ -235,13 +347,15 @@ impl GixRepo {
         };
         // Unreadable attributes read as none, like an attribute Git rejects.
         let attributes = self.text_attributes_impl(path).unwrap_or_default();
-        let old_attributes = target
-            .old_file_path()
+        let source = self.diff_source_path(target);
+        let old_attributes = source
+            .as_deref()
             .filter(|old| *old != path)
             .map(|old| self.text_attributes_impl(old).unwrap_or_default());
         let sides = [old_attributes.as_ref().unwrap_or(&attributes), &attributes];
         let Some(text) = self.diff_file_text_impl_cancellable(
             target,
+            source.as_deref(),
             sides.map(|side| side.textconv.as_ref()),
             cancellation,
         )?
@@ -264,36 +378,36 @@ impl GixRepo {
             return Ok(None);
         };
         let old_path = target.old_file_path().unwrap_or(&path);
+        let lookup = |revision: &str, path: &Path| match gix_revision_path_blob_object_id_optional(
+            &repo, revision, path,
+        )? {
+            Some(id) => self.preview_blob(id, cancellation),
+            None => Ok(None),
+        };
         let old = match base {
-            Some(base) => gix_revision_path_blob_entry_optional(&repo, &base, old_path)?,
+            Some(base) => lookup(&base, old_path)?,
             None => None,
         };
-        let new = gix_revision_path_blob_entry_optional(&repo, &tip, &path)?;
+        let new = lookup(&tip, &path)?;
         if old
             .iter()
             .chain(&new)
-            .any(|entry| entry.size > max_blob_bytes)
+            .any(|blob| blob.header.size() > max_blob_bytes)
         {
             return Ok(None);
         }
-        let source =
-            |entry: Option<RevisionPathBlobEntry>,
-             path: &Path,
-             attributes: &gitcomet_core::text_format::TextAttributes| match entry {
-                Some(entry) => self.file_diff_source_from_blob_id(
-                    entry.object_id,
-                    path,
-                    attributes.textconv.as_ref(),
-                    cancellation,
-                ),
-                None => Ok(None),
-            };
         let attributes = self.text_attributes_impl(&path).unwrap_or_default();
         let old_attributes =
             (old_path != path).then(|| self.text_attributes_impl(old_path).unwrap_or_default());
         let sides = [old_attributes.as_ref().unwrap_or(&attributes), &attributes];
-        let old = source(old, old_path, sides[0])?;
-        let new = source(new, &path, sides[1])?;
+        let old = self.file_diff_source_from_blob(
+            old,
+            old_path,
+            sides[0].textconv.as_ref(),
+            cancellation,
+        )?;
+        let new =
+            self.file_diff_source_from_blob(new, &path, sides[1].textconv.as_ref(), cancellation)?;
         // Prefetch converts only to learn whether a side changes. A converted
         // side is dropped, so no converted text outlives a commit nobody opened.
         if old.iter().chain(&new).any(|source| {
@@ -330,27 +444,14 @@ impl GixRepo {
                 .is_some_and(|attr| attr.encoding.is_some())
         });
         let default_reading = encoding.is_none() && !attribute_encoding;
-        if default_reading && let Some(diff) = self.synthetic_simple_commit_path_diff(target)? {
+        if default_reading
+            && let Some(diff) = self.synthetic_simple_commit_path_diff(target, cancellation)?
+        {
             cancellation.check_cancelled()?;
             return Ok(diff);
         }
 
-        let (command, _index) = self.unified_diff_command(target);
-        let (bytes, notice) = run_git_parsed_stdout_cancellable(
-            command,
-            "git diff",
-            true,
-            cancellation,
-            move |stdout| {
-                Diff::read_unified_bytes(stdout).map_err(|err| {
-                    Error::new(ErrorKind::Backend(format!(
-                        "failed to read unified git diff output: {err}"
-                    )))
-                    .with_source(err)
-                    .with_context("read unified Git diff output", None)
-                })
-            },
-        )?;
+        let (bytes, notice) = self.read_unified_patch(target, cancellation)?;
         // Plain UTF-8 output keeps the zero-copy parse; only other bytes, or an
         // explicit encoding, pay for decoding.
         let bytes = if default_reading {
@@ -410,6 +511,20 @@ impl GixRepo {
             .with_large_sides(old_large, new_large)
     }
 
+    fn preview_blob(
+        &self,
+        blob_id: gix::ObjectId,
+        cancellation: &CancellationToken,
+    ) -> Result<Option<PreviewBlob>> {
+        cancellation.check_cancelled()?;
+        let mut repo = self.large_file_read_repo();
+        // On gix upgrades, recheck whether object reads follow replacement chains
+        // and see ref edits made since the store opened. gix 0.91 does neither.
+        let id = crate::refs::resolve_replacement(&repo, blob_id, cancellation)?;
+        repo.objects.ignore_replacements = true;
+        Ok(gix_blob_header_optional(&repo, id)?.map(|header| PreviewBlob { repo, id, header }))
+    }
+
     fn file_diff_source_from_blob_id(
         &self,
         blob_id: gix::ObjectId,
@@ -417,12 +532,23 @@ impl GixRepo {
         conversion: Option<&TextConversion>,
         cancellation: &CancellationToken,
     ) -> Result<Option<FileDiffTextSource>> {
-        cancellation.check_cancelled()?;
+        let blob = self.preview_blob(blob_id, cancellation)?;
+        self.file_diff_source_from_blob(blob, logical_path, conversion, cancellation)
+    }
+
+    fn file_diff_source_from_blob(
+        &self,
+        blob: Option<PreviewBlob>,
+        logical_path: &Path,
+        conversion: Option<&TextConversion>,
+        cancellation: &CancellationToken,
+    ) -> Result<Option<FileDiffTextSource>> {
+        let Some(blob) = blob else {
+            return Ok(None);
+        };
+        let blob_id = blob.id;
         let lease = match conversion {
             Some(conversion) => {
-                if !gix_object_id_is_blob(&self.large_file_read_repo(), blob_id)? {
-                    return Ok(None);
-                }
                 let path = to_repo_path(logical_path, &self.spec.workdir)?;
                 let lease = self.converted_blob_lease(blob_id, &path, conversion, cancellation)?;
                 if let Some(converted) = lease.path() {
@@ -436,11 +562,8 @@ impl GixRepo {
             }
             None => None,
         };
-        let Some(path) =
-            self.cached_preview_blob_file_path_cancellable(blob_id, logical_path, cancellation)?
-        else {
-            return Ok(None);
-        };
+        let path =
+            self.cached_preview_blob_file_path_cancellable(&blob, logical_path, cancellation)?;
         let source = FileDiffTextSource::with_identity(path, format!("blob:{blob_id}"));
         Ok(Some(match lease {
             Some(unchanged) => source.with_lease(unchanged),
@@ -587,8 +710,8 @@ impl GixRepo {
         // inside mtime granularity would otherwise be missed.
         // Recording requires the same identity again after the complete read.
         let file_stamp = DiskFileStamp::read_for_verification_memo(&full);
-        let attributes_fingerprint =
-            file_stamp.and_then(|_| worktree_attributes_fingerprint(repo, path));
+        let attributes_fingerprint = file_stamp
+            .and_then(|_| worktree_attributes_fingerprint(&self.attribute_index, repo, path));
         if let (Some(file_stamp), Some(attributes_fingerprint)) =
             (file_stamp, attributes_fingerprint)
             && let Some(hit) = self
@@ -619,8 +742,12 @@ impl GixRepo {
             attributes_fingerprint.and_then(|_| DiskFileStamp::read_for_verification_memo(&full));
         #[cfg(test)]
         WORKTREE_FILTER_RUNS.with(|runs| runs.set(runs.get() + 1));
-        let attributes = super::text_attributes::resolve_text_attributes(repo, path);
-        let (mut pipeline, index) = repo.filter_pipeline(None).map_err(|e| {
+        let index = repo.index_or_empty().map_err(|error| {
+            Error::new(ErrorKind::Backend(format!("read filter index: {error}")))
+        })?;
+        let mut stack = self.attribute_index.stack(repo, &index)?;
+        let attributes = super::text_attributes::resolve_text_attributes_on(repo, &mut stack, path);
+        let mut pipeline = gix::filter::Pipeline::new(repo, stack.detach()).map_err(|e| {
             Error::new(ErrorKind::Backend(format!(
                 "gix worktree filter pipeline: {e}"
             )))
@@ -650,10 +777,7 @@ impl GixRepo {
             }
             gix::filter::plumbing::pipeline::convert::ToGitOutcome::Buffer(bytes) => {
                 bytes.hash(&mut content_hasher);
-                for chunk in bytes.chunks(64 * 1024) {
-                    cancellation.check_cancelled()?;
-                    tmp_file.write_all(chunk).map_err(Error::from)?;
-                }
+                write_buffer_cancellable(&mut tmp_file, bytes, cancellation)?;
             }
         }
         cancellation.check_cancelled()?;
@@ -708,6 +832,7 @@ impl GixRepo {
     pub(super) fn diff_file_text_impl_cancellable(
         &self,
         target: &DiffTarget,
+        old_path: Option<&Path>,
         [old_conversion, new_conversion]: [Option<&TextConversion>; 2],
         cancellation: &CancellationToken,
     ) -> Result<Option<FileDiffText>> {
@@ -755,7 +880,7 @@ impl GixRepo {
                         let old = self.file_diff_source_from_revision_path(
                             &repo,
                             "HEAD",
-                            &repo_path,
+                            old_path.unwrap_or(&repo_path),
                             old_conversion,
                             cancellation,
                         )?;
@@ -783,10 +908,7 @@ impl GixRepo {
                 )))
             }
             DiffTarget::Commit {
-                commit_id,
-                path,
-                old_path,
-                ..
+                commit_id, path, ..
             } => {
                 let parent = gix_first_parent_optional(&repo, commit_id.as_ref())?;
 
@@ -794,7 +916,7 @@ impl GixRepo {
                     Some(parent) => self.file_diff_source_from_revision_path(
                         &repo,
                         &parent,
-                        old_path.as_ref().unwrap_or(path),
+                        old_path.unwrap_or(path),
                         old_conversion,
                         cancellation,
                     )?,
@@ -816,7 +938,6 @@ impl GixRepo {
                 from_commit_id,
                 to_commit_id,
                 path,
-                old_path,
                 ..
             } => {
                 let Some(path) = path else {
@@ -826,7 +947,7 @@ impl GixRepo {
                 let old = self.file_diff_source_from_revision_path(
                     &repo,
                     from_commit_id.as_ref(),
-                    old_path.as_ref().unwrap_or(path),
+                    old_path.unwrap_or(path),
                     old_conversion,
                     cancellation,
                 )?;
@@ -867,18 +988,16 @@ impl GixRepo {
         let Some(logical_path) = target.file_path() else {
             return Ok(None);
         };
-        let path = match side {
-            DiffPreviewTextSide::Old => target.old_file_path().unwrap_or(logical_path),
-            DiffPreviewTextSide::New => logical_path,
+        let source = match side {
+            DiffPreviewTextSide::Old => self.diff_source_path(target),
+            DiffPreviewTextSide::New => None,
         };
-        let path = to_repo_path(path, &self.spec.workdir)?;
-        if matches!(target, DiffTarget::WorkingTree { .. })
-            && self.spec.workdir.join(&path).is_dir()
-        {
-            return Ok(None);
-        }
+        let path = to_repo_path(
+            source.as_deref().unwrap_or(logical_path),
+            &self.spec.workdir,
+        )?;
         let repo = self.repo_with_current_config()?;
-        let attrs = super::text_attributes::resolve_text_attributes(&repo, &path);
+        let attrs = self.resolve_text_attributes(&repo, &path);
         let conversion = attrs.textconv.as_ref();
         let revision = |rev: &str| {
             self.file_diff_source_from_revision_path(&repo, rev, &path, conversion, cancellation)
@@ -893,10 +1012,21 @@ impl GixRepo {
                     to_commit_id: None, ..
                 },
                 DiffPreviewTextSide::New,
-            ) => (
-                self.worktree_preview_source(&repo, &path, conversion, cancellation)?,
-                true,
-            ),
+            ) => {
+                if self
+                    .spec
+                    .workdir
+                    .join(&path)
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_dir())
+                {
+                    return Ok(None);
+                }
+                (
+                    self.worktree_preview_source(&repo, &path, conversion, cancellation)?,
+                    true,
+                )
+            }
             (
                 DiffTarget::WorkingTree {
                     area: DiffArea::Staged,
@@ -953,31 +1083,38 @@ impl GixRepo {
         Ok(Some(source.into_preview(side, None)))
     }
 
-    pub(super) fn cached_preview_blob_file_path_cancellable(
+    fn cached_preview_blob_file_path_cancellable(
         &self,
-        blob_id: gix::ObjectId,
+        blob: &PreviewBlob,
         logical_path: &Path,
         cancellation: &CancellationToken,
-    ) -> Result<Option<std::path::PathBuf>> {
+    ) -> Result<PathBuf> {
         cancellation.check_cancelled()?;
-        let repo = self.large_file_read_repo();
-        if !gix_object_id_is_blob(&repo, blob_id)? {
-            return Ok(None);
+        let cache_path = preview_blob_cache_path(&self.spec.workdir, logical_path, &blob.id);
+        if self.cached_preview_blob_matches(&blob.repo, &cache_path, blob.id, cancellation) {
+            return Ok(cache_path);
         }
 
-        let cache_path = preview_blob_cache_path(&self.spec.workdir, logical_path, &blob_id);
-        if self.cached_preview_blob_matches(&repo, &cache_path, blob_id, cancellation) {
-            return Ok(Some(cache_path));
-        }
-
-        let mut command = self.git_workdir_cmd();
-        command.arg("cat-file").arg("blob").arg(blob_id.to_string());
-        let tmp_file = copy_git_stdout_to_temp_file(command, "git cat-file", cancellation)?;
-
+        cancellation.check_cancelled()?;
+        let tmp_file =
+            if let Some(bytes) = try_read_preview_bytes(&blob.repo, blob.id, blob.header)? {
+                cancellation.check_cancelled()?;
+                let mut file = tempfile::NamedTempFile::new_in(std::env::temp_dir())?;
+                write_buffer_cancellable(&mut file, &bytes, cancellation)?;
+                file.flush()?;
+                file
+            } else {
+                let mut command = self.git_workdir_cmd();
+                command
+                    .args(["--no-replace-objects", "cat-file", "blob"])
+                    .arg(blob.id.to_string());
+                copy_git_stdout_to_temp_file(command, "git cat-file", cancellation)?
+            };
+        cancellation.check_cancelled()?;
         let _ = persist_worktree_git_cache_file(tmp_file, &cache_path)?;
         // Do not memoize newly materialized files. They must be hashed again
         // outside the timestamp race window before their stamp can be trusted.
-        Ok(Some(cache_path))
+        Ok(cache_path)
     }
 
     pub(super) fn diff_file_image_impl_cancellable(
@@ -1055,24 +1192,13 @@ impl GixRepo {
                         (old, new)
                     }
                     DiffArea::Staged => {
-                        let old =
-                            gix_revision_path_image_blob_bytes_optional(&repo, "HEAD", &repo_path)?;
-                        let new = match gix_index_unconflicted_image_blob_bytes_optional(
-                            &repo, &repo_path,
-                        )? {
-                            IndexUnconflictedBlob::Present(bytes) => Some(bytes),
-                            IndexUnconflictedBlob::Missing => None,
-                            IndexUnconflictedBlob::Unmerged => {
-                                match gix_index_stage_image_blob_bytes_optional(
-                                    &repo, &repo_path, 2,
-                                )? {
-                                    Some(ours) => Some(ours),
-                                    None => gix_index_stage_image_blob_bytes_optional(
-                                        &repo, &repo_path, 3,
-                                    )?,
-                                }
-                            }
-                        };
+                        let source = self.diff_source_path(target);
+                        let old = gix_revision_path_image_blob_bytes_optional(
+                            &repo,
+                            "HEAD",
+                            source.as_deref().unwrap_or(&repo_path),
+                        )?;
+                        let new = staged_image_bytes(&repo, &repo_path)?;
                         (old, new)
                     }
                 };
@@ -1164,7 +1290,7 @@ impl GixRepo {
         } else {
             self.spec.workdir.join(path)
         };
-        if std::fs::metadata(&full_path).is_ok_and(|m| m.is_dir()) {
+        if std::fs::symlink_metadata(&full_path).is_ok_and(|m| m.is_dir()) {
             return Ok(None);
         }
 
@@ -1191,7 +1317,7 @@ impl GixRepo {
         let Some(conflict_kind) = stage_data.conflict_kind else {
             return Ok(None);
         };
-        let attributes = super::text_attributes::resolve_text_attributes(&repo, &repo_path);
+        let attributes = self.resolve_text_attributes(&repo, &repo_path);
         let [
             (base, base_format),
             (ours, ours_format),
@@ -1205,23 +1331,23 @@ impl GixRepo {
             &attributes,
             encoding,
         );
-        let (mut current, current_format) = match std::fs::read(self.spec.workdir.join(&repo_path))
-        {
-            Ok(bytes) => {
-                let (payload, format) = ConflictPayload::decode(
-                    Some(Arc::from(bytes)),
-                    None,
-                    SideKind::Worktree,
-                    &attributes,
-                    encoding,
-                );
-                (Some(payload), format)
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                (Some(ConflictPayload::Absent), None)
-            }
-            Err(_) => (None, None),
-        };
+        let (mut current, current_format) =
+            match gitcomet_core::filesystem::read_worktree_file_if_present(
+                &self.spec.workdir,
+                &repo_path,
+            ) {
+                Ok(bytes) => {
+                    let (payload, format) = ConflictPayload::decode(
+                        bytes.map(Arc::from),
+                        None,
+                        SideKind::Worktree,
+                        &attributes,
+                        encoding,
+                    );
+                    (Some(payload), format)
+                }
+                Err(_) => (None, None),
+            };
 
         let is_binary = base.is_binary() || ours.is_binary() || theirs.is_binary();
         let strategy = ConflictResolverStrategy::for_conflict(conflict_kind, is_binary);
@@ -1352,7 +1478,11 @@ impl GixRepo {
         Ok(Some(session))
     }
 
-    fn synthetic_simple_commit_path_diff(&self, target: &DiffTarget) -> Result<Option<Diff>> {
+    fn synthetic_simple_commit_path_diff(
+        &self,
+        target: &DiffTarget,
+        cancellation: &CancellationToken,
+    ) -> Result<Option<Diff>> {
         // The fast path reads one path on both sides; a rename is neither a
         // pure addition nor a deletion, so Git pairs it instead.
         if target.old_file_path().is_some() {
@@ -1370,32 +1500,27 @@ impl GixRepo {
         let new = gix_revision_path_blob_entry_optional(&repo, &new_revision, &path)?;
 
         let (prefix, blob) = match (old, new) {
-            (None, Some(new)) => (
-                UnifiedBlobPrefix::Add,
-                UnifiedBlobDiff {
-                    object_id: new.object_id,
-                    size: new.size,
-                    mode: new.mode,
-                    short_id: new.short_id,
-                },
-            ),
-            (Some(old), None) => (
-                UnifiedBlobPrefix::Remove,
-                UnifiedBlobDiff {
-                    object_id: old.object_id,
-                    size: old.size,
-                    mode: old.mode,
-                    short_id: old.short_id,
-                },
-            ),
+            (None, Some(new)) => (UnifiedBlobPrefix::Add, new),
+            (Some(old), None) => (UnifiedBlobPrefix::Remove, old),
             _ => return Ok(None),
         };
         // Check the cheap header before asking gix to inflate the blob.
-        if !Diff::fits_unified_limits(blob.size, 0) {
+        if !Diff::fits_unified_limits(blob.header.size(), 0) {
             return Ok(None);
         }
-        let Some(body_bytes) = gix_blob_bytes_from_object_id_optional(&repo, blob.object_id)?
-        else {
+        // Let Git produce the patch if either the store or live refs replace
+        // this blob. They can disagree after a ref edit.
+        if repo
+            .objects
+            .store_ref()
+            .replacements()
+            .any(|(id, _)| id == blob.object_id)
+            || crate::refs::resolve_replacement(&repo, blob.object_id, cancellation)?
+                != blob.object_id
+        {
+            return Ok(None);
+        }
+        let Some(body_bytes) = try_read_preview_bytes(&repo, blob.object_id, blob.header)? else {
             return Ok(None);
         };
         // Binary blob: `git diff` answers with "Binary files ... differ". Text
@@ -1685,15 +1810,9 @@ enum IndexUnconflictedBlobId {
 }
 
 struct RevisionPathBlobEntry {
+    tree_id: gix::ObjectId,
     object_id: gix::ObjectId,
-    size: u64,
-    mode: gix::objs::tree::EntryMode,
-    short_id: String,
-}
-
-struct UnifiedBlobDiff {
-    object_id: gix::ObjectId,
-    size: u64,
+    header: gix::odb::find::Header,
     mode: gix::objs::tree::EntryMode,
     short_id: String,
 }
@@ -1704,14 +1823,32 @@ enum UnifiedBlobPrefix {
     Remove,
 }
 
+/// Return `None` to let Git stream the blob or produce the patch.
+fn try_read_preview_bytes(
+    repo: &gix::Repository,
+    id: gix::ObjectId,
+    header: gix::odb::find::Header,
+) -> Result<Option<Vec<u8>>> {
+    use gix::error::{Class, ResourceExhaustionKind};
+
+    // Recheck this on gix upgrades. In 0.91, decoding a delta needs two
+    // buffers sized for the largest base or result plus the instructions.
+    let is_delta = header.num_deltas().is_some_and(|count| count > 0);
+    if is_delta || header.size() > IN_PROCESS_BLOB_READ_MAX_BYTES {
+        return Ok(None);
+    }
+    let alloc_limit = Class::ResourceExhaustion(ResourceExhaustionKind::AllocationLimit);
+    match gix_blob_bytes_from_object_id_optional(repo, id) {
+        Err(error) if error.dominant_class() == Some(alloc_limit) => Ok(None),
+        result => result.map_err(blob_read_error),
+    }
+}
+
 fn gix_blob_bytes_from_object_id_optional(
     repo: &gix::Repository,
     object_id: gix::ObjectId,
-) -> Result<Option<Vec<u8>>> {
-    let Some(object) = repo
-        .try_find_object(object_id)
-        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix try_find_object: {e}"))))?
-    else {
+) -> gix::Result<Option<Vec<u8>>> {
+    let Some(object) = repo.try_find_object(object_id)? else {
         return Ok(None);
     };
 
@@ -1721,14 +1858,18 @@ fn gix_blob_bytes_from_object_id_optional(
     })
 }
 
-fn gix_object_id_is_blob(repo: &gix::Repository, object_id: gix::ObjectId) -> Result<bool> {
-    let Some(header) = repo
+fn blob_read_error(error: gix::Error) -> Error {
+    super::object_store::gix_error("gix try_find_object", error)
+}
+
+fn gix_blob_header_optional(
+    repo: &gix::Repository,
+    object_id: gix::ObjectId,
+) -> Result<Option<gix::odb::find::Header>> {
+    let header = repo
         .try_find_header(object_id)
-        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix try_find_header: {e}"))))?
-    else {
-        return Ok(false);
-    };
-    Ok(header.kind() == gix::objs::Kind::Blob)
+        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix try_find_header: {e}"))))?;
+    Ok(header.filter(|header| header.kind() == gix::objs::Kind::Blob))
 }
 
 fn gix_image_blob_bytes_from_object_id_optional(
@@ -1736,17 +1877,11 @@ fn gix_image_blob_bytes_from_object_id_optional(
     object_id: gix::ObjectId,
     path: &Path,
 ) -> Result<Option<Vec<u8>>> {
-    let Some(header) = repo
-        .try_find_header(object_id)
-        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix try_find_header: {e}"))))?
-    else {
+    let Some(header) = gix_blob_header_optional(repo, object_id)? else {
         return Ok(None);
     };
-    if header.kind() != gix::objs::Kind::Blob {
-        return Ok(None);
-    }
     ensure_image_diff_side_size(path, header.size())?;
-    gix_blob_bytes_from_object_id_optional(repo, object_id)
+    gix_blob_bytes_from_object_id_optional(repo, object_id).map_err(blob_read_error)
 }
 
 fn gix_revision_id_optional(
@@ -1756,11 +1891,11 @@ fn gix_revision_id_optional(
     crate::refs::resolve(repo, revision)
 }
 
-fn gix_revision_path_blob_object_id_optional(
-    repo: &gix::Repository,
+fn gix_revision_path_entry_optional<'repo>(
+    repo: &'repo gix::Repository,
     revision: &str,
     path: &Path,
-) -> Result<Option<gix::ObjectId>> {
+) -> Result<Option<(gix::ObjectId, gix::object::tree::Entry<'repo>)>> {
     let Some(object_id) = gix_revision_id_optional(repo, revision)? else {
         return Ok(None);
     };
@@ -1781,7 +1916,15 @@ fn gix_revision_path_blob_object_id_optional(
         return Ok(None);
     };
 
-    Ok(Some(entry.object_id()))
+    Ok(Some((tree.id, entry)))
+}
+
+fn gix_revision_path_blob_object_id_optional(
+    repo: &gix::Repository,
+    revision: &str,
+    path: &Path,
+) -> Result<Option<gix::ObjectId>> {
+    Ok(gix_revision_path_entry_optional(repo, revision, path)?.map(|(_, entry)| entry.object_id()))
 }
 
 fn gix_revision_path_image_blob_bytes_optional(
@@ -1800,43 +1943,34 @@ fn gix_revision_path_blob_entry_optional(
     revision: &str,
     path: &Path,
 ) -> Result<Option<RevisionPathBlobEntry>> {
-    let Some(object_id) = gix_revision_id_optional(repo, revision)? else {
+    let Some((tree_id, entry)) = gix_revision_path_entry_optional(repo, revision, path)? else {
         return Ok(None);
     };
-
-    let object = match repo.find_object(object_id) {
-        Ok(object) => object,
-        Err(_) => return Ok(None),
-    };
-    let tree = match object.peel_to_tree() {
-        Ok(tree) => tree,
-        Err(_) => return Ok(None),
-    };
-
-    let Some(entry) = tree
-        .lookup_entry_by_path(path)
-        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix lookup_entry_by_path: {e}"))))?
-    else {
-        return Ok(None);
-    };
-
     let object_id = entry.object_id();
-    let Some(header) = repo
-        .try_find_header(object_id)
-        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix try_find_header: {e}"))))?
-    else {
+    let Some(header) = gix_blob_header_optional(repo, object_id)? else {
         return Ok(None);
     };
-    if header.kind() != gix::objs::Kind::Blob {
-        return Ok(None);
-    }
 
     Ok(Some(RevisionPathBlobEntry {
+        tree_id,
         object_id,
-        size: header.size(),
+        header,
         mode: entry.mode(),
         short_id: entry.id().shorten_or_id().to_string(),
     }))
+}
+
+fn staged_image_bytes(repo: &gix::Repository, path: &Path) -> Result<Option<Vec<u8>>> {
+    match gix_index_unconflicted_image_blob_bytes_optional(repo, path)? {
+        IndexUnconflictedBlob::Present(bytes) => Ok(Some(bytes)),
+        IndexUnconflictedBlob::Missing => Ok(None),
+        IndexUnconflictedBlob::Unmerged => {
+            match gix_index_stage_image_blob_bytes_optional(repo, path, 2)? {
+                Some(ours) => Ok(Some(ours)),
+                None => gix_index_stage_image_blob_bytes_optional(repo, path, 3),
+            }
+        }
+    }
 }
 
 fn gix_index_unconflicted_image_blob_bytes_optional(
@@ -1949,6 +2083,18 @@ fn read_chunk_cancellable(
             result => return result.map_err(Error::from),
         }
     }
+}
+
+fn write_buffer_cancellable(
+    writer: &mut impl Write,
+    bytes: &[u8],
+    cancellation: &CancellationToken,
+) -> Result<()> {
+    for chunk in bytes.chunks(64 * 1024) {
+        cancellation.check_cancelled()?;
+        writer.write_all(chunk)?;
+    }
+    cancellation.check_cancelled()
 }
 
 fn copy_and_hash(
@@ -2077,14 +2223,13 @@ pub(super) const WORKTREE_CONVERSION_CONFIG: [&str; 4] = [
 /// without any input we can stamp changing. `filter=lfs` is the exception: its
 /// clean output is the sha256 of the bytes, so the file stamp already covers it.
 /// Annex is also safe here: background readers strip its filter entirely.
-fn worktree_attributes_fingerprint(repo: &gix::Repository, path: &Path) -> Option<u64> {
+fn worktree_attributes_fingerprint(
+    cache: &super::text_attributes::AttributeIndex,
+    repo: &gix::Repository,
+    path: &Path,
+) -> Option<u64> {
     let index = repo.index_or_empty().ok()?;
-    let mut attributes = repo
-        .attributes_only(
-            &index,
-            gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
-        )
-        .ok()?;
+    let mut attributes = cache.stack(repo, &index).ok()?;
     let mut outcome = gix::attrs::search::Outcome::default();
     attributes
         .at_path(path, None)
@@ -2265,7 +2410,7 @@ fn build_simple_commit_path_diff(
     path: &Path,
     body_text: &str,
     prefix: UnifiedBlobPrefix,
-    blob: &UnifiedBlobDiff,
+    blob: &RevisionPathBlobEntry,
 ) -> Option<Diff> {
     let path_text = path.to_string_lossy();
     let line_count = unified_body_line_count(body_text);

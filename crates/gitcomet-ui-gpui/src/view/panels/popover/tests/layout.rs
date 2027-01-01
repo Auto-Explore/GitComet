@@ -19,8 +19,7 @@ fn mergetool_settings_menu_is_wider_than_diff_actions() {
     let scale = ui_scale::UiScale::from_percent(100);
     let mergetool =
         popover_width_spec(&PopoverKind::MergetoolSettingsMenu).expect("mergetool menu width");
-    let diff_actions =
-        popover_width_spec(&PopoverKind::DiffActionMenu).expect("diff actions menu width");
+    let diff_actions = popover_width_spec(&PopoverKind::DiffMenu).expect("diff actions menu width");
 
     assert_eq!(mergetool.preferred_px(scale), px(320.0));
     assert!(mergetool.preferred_px(scale) > diff_actions.preferred_px(scale));
@@ -37,8 +36,8 @@ fn sort_menu_is_wider_than_the_narrow_menus_it_used_to_share() {
         list: crate::view::rows::FileListId::CommitFiles,
     })
     .expect("sort menu width");
-    let narrow = popover_width_spec(&PopoverKind::DiffContentModeSettings)
-        .expect("a still-narrow menu for contrast");
+    let narrow =
+        popover_width_spec(&PopoverKind::UiScalePicker).expect("a still-narrow menu for contrast");
 
     assert!(sort.preferred_px(scale) > narrow.preferred_px(scale));
     assert!(sort.max_px(scale) > narrow.max_px(scale));
@@ -110,8 +109,7 @@ fn choose_popover_anchor_corner_prefers_side_with_more_space() {
 #[gpui::test]
 fn reword_dialog_with_long_squash_message_stays_within_viewport(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
 
     let description = (0..120)
         .map(|ix| format!("Squashed commit message {ix}"))

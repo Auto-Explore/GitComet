@@ -482,10 +482,16 @@ def split_binary_list(messages):
     (messages.parent / "binaries.json").write_text(listing[0] + "\n", encoding="utf-8")
 
 
-def compile_tests(context, profile, test_targets=()):
+def compiler_options(profile):
+    if profile != "ci-test" or os.environ.get("CI_BUILD_EXPERIMENT") != "reduced-optimization":
+        return []
+    return [arg for package in ("gitcomet-state", "gitcomet-git-gix", "gitcomet-ui-media")
+            for arg in ("--config", f"profile.ci-test.package.{package}.opt-level=0")]
+
+
+def compile_tests(context, profile):
     directory = paths(context)
     selection = CONTEXTS[context]
-    targets = [arg for target in test_targets for arg in ("--test", target)]
     # Metadata cannot select packages, but must use the same feature switches.
     features = feature_args(selection)
     run(f"{context}-metadata", ["cargo", "metadata", "--format-version", "1", "--locked", *features],
@@ -494,19 +500,25 @@ def compile_tests(context, profile, test_targets=()):
         "--edges", "normal,build,dev", "--prefix", "none", "--format", "{p}|{f}"],
         output=directory / "features.txt")
     messages = directory / "cargo-messages.jsonl"
-    run(f"{context}-compile", ["cargo", "nextest", "list", *selection, *targets,
-        "--locked", "--cargo-profile", profile, "--timings",
+    experiment = os.environ.get("CI_BUILD_EXPERIMENT", "baseline")
+    env = windows_linker_environment()
+    if experiment == "fingerprints":
+        env = dict(os.environ if env is None else env, CARGO_LOG="cargo::compiler::fingerprint=info")
+    run(f"{context}-compile", ["cargo", "nextest", "list", *selection,
+        "--locked", "--cargo-profile", profile, *compiler_options(profile), "--timings",
         "--list-type", "binaries-only", "--message-format", "json",
         "--cargo-message-format", "json-render-diagnostics"],
-        output=messages, env=windows_linker_environment())
+        output=messages, env=env)
     split_binary_list(messages)
     prepare_runtime_binaries(context)
     run(f"{context}-inventory", ["cargo", "nextest", "list", *reuse_args(context),
         "--message-format", "json", "--ignore-default-filter"], output=directory / "tests.json")
     packages = package_names(context)
     entries = []
-    batched = batched_test_names(pure_batches(inventory(context)["rust-suites"]))
-    for binary_id, suite in inventory(context)["rust-suites"].items():
+    listing = inventory(context)
+    suites = listing["rust-suites"]
+    batched = batched_test_names(pure_batches(suites))
+    for binary_id, suite in suites.items():
         package = packages[suite["package-id"]]
         for name, test in suite["testcases"].items():
             entries.append(dict(package=package, binary=binary_id, test=name,
@@ -514,8 +526,8 @@ def compile_tests(context, profile, test_targets=()):
     if not entries:
         raise RuntimeError(f"No tests discovered for {context}")
     (directory / "coverage.json").write_text(json.dumps({
-        "context": context, "selection": [*selection, *targets], "profile": profile,
-        "rustc": subprocess.check_output(["rustc", "-vV"], text=True),
+        **compiled_fingerprints(context, suites), "selection": selection, "profile": profile,
+        "build_experiment": experiment, "rustc": subprocess.check_output(["rustc", "-vV"], text=True),
         "tests": entries,
     }, indent=2) + "\n", encoding="utf-8")
     print(f"Inventoried {len(entries)} tests ({sum(t['ignored'] for t in entries)} ignored)")
@@ -575,6 +587,11 @@ def run_suite(context, binary_id, suite, *, test_filter=None, exact=False, env_o
         command += ["--exact"]
     for prefix in skip_prefixes:
         command += ["--skip", prefix]
+    timeout = 180 if test_filter else 600
+    # On Windows ARM64 and on a slow Intel macOS runner the single GPUI library process
+    # can take over ten minutes to run 5,500+ tests even while reporting steady progress.
+    if binary_id == UI and test_filter is None:
+        timeout = 900
     with ExitStack() as cleanup:
         env = suite_env(context, suite, cleanup=cleanup)
         env.update(env_overrides or {})
@@ -582,7 +599,7 @@ def run_suite(context, binary_id, suite, *, test_filter=None, exact=False, env_o
         if env_overrides:
             name += "-" + env_overrides["XDG_SESSION_TYPE"] + "-" + env_overrides["XDG_CURRENT_DESKTOP"]
         code = run(name, command, cwd=suite["cwd"], env=env, check=False,
-                   timeout=180 if test_filter else 600, live=live, cancel=cancel, dots=dots, resources=resources,
+                   timeout=timeout, live=live, cancel=cancel, dots=dots, resources=resources,
                    isolate_stderr=True)
     log_name = re.sub(r"[^a-zA-Z0-9_.-]", "-", name)
     log = (REPORTS / f"{log_name}.log").read_text(encoding="utf-8", errors="replace")
@@ -845,30 +862,67 @@ def isolated_nextest_config(context):
     return config_file
 
 
-_BINARY_HASHES = {}
-
-
-def execution_fingerprints(suites):
+def execution_fingerprints(suites, build=None):
     names = {binary: {"kind": suite.get("kind"), "tests": {
         name: test["ignored"] for name, test in suite.get("testcases", {}).items()}}
         for binary, suite in suites.items()}
     inventory_hash = hashlib.sha256(json.dumps(names, sort_keys=True).encode()).hexdigest()
+    binaries = {name: Path(suite["binary-path"]) for name, suite in suites.items() if suite.get("binary-path")}
+    for outputs in (build or {}).get("non-test-binaries", {}).values():
+        for output in outputs:
+            path = Path(output["path"])
+            binaries[f"auxiliary/{path.as_posix()}"] = Path(build["target-directory"]) / path
     hashes = {}
-    for binary, suite in sorted(suites.items()):
-        if not (path := suite.get("binary-path")):
-            continue
-        path = Path(path)
-        stat = path.stat()
-        identity = (str(path.resolve()), stat.st_size, stat.st_mtime_ns)
-        if identity not in _BINARY_HASHES:
-            with path.open("rb") as source:
-                _BINARY_HASHES[identity] = hashlib.file_digest(source, "sha256").hexdigest()
-        hashes[binary] = _BINARY_HASHES[identity]
+    for binary, path in binaries.items():
+        with path.open("rb") as source:
+            hashes[binary] = hashlib.file_digest(source, "sha256").hexdigest()
     return inventory_hash, hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+
+
+def compiled_fingerprints(context, suites, *, expected=None):
+    metadata = (paths(context) / "binaries.json").read_bytes()
+    metadata_hash = hashlib.sha256(metadata).hexdigest()
+    if expected is not None and expected.get("metadata_sha256") != metadata_hash:
+        raise RuntimeError(f"Binary metadata changed, recompile {context}")
+    inventory_hash, binaries_hash = execution_fingerprints(suites, json.loads(metadata)["rust-build-meta"])
+    return {"context": context, "inventory_sha256": inventory_hash, "binaries_sha256": binaries_hash,
+            "metadata_sha256": metadata_hash}
+
+
+def verify_inventory(context, suites, batches):
+    coverage = paths(context) / "coverage.json"
+    try:
+        document = json.loads(coverage.read_bytes())
+        fingerprints = compiled_fingerprints(context, suites, expected=document)
+    except FileNotFoundError as error:
+        raise RuntimeError(f"Missing {error.filename}, recompile {context}") from error
+    for key, value in fingerprints.items():
+        if document.get(key) != value:
+            raise RuntimeError(f"Compiled {key} changed, recompile {context}")
+    all_batched = {(binary, name) for binary, suite, prefix in batches
+                   for name in suite["testcases"] if name.startswith(prefix)}
+    for test in document["tests"]:
+        test["runner"] = runner_label(test["package"], test["binary"], test["test"], all_batched)
+    coverage.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    return fingerprints
+
+
+def use_runner_temp():
+    """The manual `runner-temp` trial: test fixtures go beside the checkout, off the system temp directory."""
+    if os.environ.get("CI_BUILD_EXPERIMENT") != "runner-temp":
+        return
+    if not os.environ.get("RUNNER_TEMP"):
+        raise RuntimeError("the runner-temp experiment needs RUNNER_TEMP, which GitHub Actions sets")
+    directory = Path(os.environ["RUNNER_TEMP"]) / "gitcomet-ci-tmp"
+    directory.mkdir(parents=True, exist_ok=True)
+    # Windows reads TMP then TEMP; other hosts read TMPDIR.
+    for name in ("TMP", "TEMP", "TMPDIR"):
+        os.environ[name] = str(directory)
 
 
 def execute(context, schedule="serial", nextest_threads=None, nextest_profile="ci", ui_threads=None,
             batch_pure_tests="auto", pure_threads=None, resource_stats=False):
+    use_runner_temp()
     batch_pure_enabled(batch_pure_tests)
     if schedule not in ("serial", "balanced"):
         raise ValueError(f"Unsupported schedule: {schedule}")
@@ -882,20 +936,12 @@ def execute(context, schedule="serial", nextest_threads=None, nextest_profile="c
     suites = inventory(context)["rust-suites"]
     batches = pure_batches(suites, batch_pure_tests)
     batched, has_nextest = validate_partition(suites, packages, batches)
-    coverage = paths(context) / "coverage.json"
-    if coverage.exists():
-        document = json.loads(coverage.read_text(encoding="utf-8"))
-        all_batched = {(binary, name) for binary, suite, prefix in batches
-                       for name in suite["testcases"] if name.startswith(prefix)}
-        for test in document["tests"]:
-            test["runner"] = runner_label(test["package"], test["binary"], test["test"], all_batched)
-        coverage.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    fingerprints = verify_inventory(context, suites, batches)
     cpus = available_cpus()
     libtest = [(binary, suite) for binary, suite in suites.items() if uses_libtest(packages[suite["package-id"]])]
     families = (["ui"] if libtest else []) + (["nextest"] if has_nextest else []) + (["pure"] if batches else [])
     balanced = schedule == "balanced" and len(families) > 1 and cpus >= len(families)
     budgets = thread_budgets(cpus, families, overrides) if balanced else {}
-    inventory_hash, binaries_hash = execution_fingerprints(suites)
     config_file = isolated_nextest_config(context) if has_nextest else None
     resources = None
     if resource_stats:
@@ -963,7 +1009,7 @@ def execute(context, schedule="serial", nextest_threads=None, nextest_profile="c
             "effective_ui_threads": budgets.get("ui", ui_threads if ui_threads is not None else int(default_ui) if default_ui.isdecimal() else None),
             "effective_nextest_threads": budgets.get("nextest", nextest_threads or cpus),
             "effective_pure_threads": budgets.get("pure", pure_threads or nextest_threads or cpus),
-            "inventory_sha256": inventory_hash, "binaries_sha256": binaries_hash,
+            **fingerprints,
             "resource_stats": resources.summary() if resources else None,
             "cpus": cpus, "seconds": round(time.monotonic() - start, 3), "success": succeeded,
         }, indent=2) + "\n", encoding="utf-8")
@@ -981,11 +1027,12 @@ def smoke(context, target, selector, *, exact=False, env=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=["compile", "test", "watcher-stress", "doc", "display", "cmd-smoke", "command"])
+    parser.add_argument("phase", choices=["compile", "test", "watcher-stress", "doc", "display", "command"])
     parser.add_argument("--context", choices=CONTEXTS, default="workspace")
+    parser.add_argument("--display-target", choices=["all", "git", "ui"], default="all",
+                        help="For display checks, all uses workspace and app, git uses core and app, "
+                             "and ui uses workspace")
     parser.add_argument("--cargo-profile", default="ci-test")
-    parser.add_argument("--test-target", action="append", default=[],
-                        help="Compile only this integration target; repeat for multiple smoke targets")
     parser.add_argument("--name", default="command")
     parser.add_argument("--iterations", type=int, default=10, help="Independent watcher-stress repetitions")
     parser.add_argument("--schedule", choices=["serial", "balanced"], default="serial")
@@ -997,8 +1044,6 @@ def main():
     parser.add_argument("--batch-pure-tests", choices=("auto", "on", "off"), default="auto",
                         help="Batch audited pure tests in libtest (auto enables on Windows)")
     args, extra = parser.parse_known_args()
-    if args.test_target and args.phase != "compile":
-        parser.error("--test-target requires compile")
     if args.resource_stats and args.phase != "test":
         parser.error("--resource-stats requires test")
     for option in ("nextest", "ui", "pure"):
@@ -1011,7 +1056,7 @@ def main():
         parser.error("--iterations must be positive")
     os.chdir(ROOT)
     if args.phase == "compile":
-        compile_tests(args.context, args.cargo_profile, args.test_target)
+        compile_tests(args.context, args.cargo_profile)
     elif args.phase == "test":
         execute(args.context, args.schedule, args.nextest_threads, args.nextest_profile,
                 args.ui_threads, args.batch_pure_tests, args.pure_threads, args.resource_stats)
@@ -1023,23 +1068,26 @@ def main():
             # Cargo adds native library paths to rustdoc's Windows PATH, which
             # can exceed CMD's limit. Resolve LLD before entering that environment.
             run(f"{args.context}-doctests", ["cargo", "test", *CONTEXTS[args.context],
-                "--doc", "--locked", "--profile", args.cargo_profile, "--no-fail-fast"],
+                "--doc", "--locked", "--profile", args.cargo_profile, *compiler_options(args.cargo_profile),
+                "--no-fail-fast"],
                 env=windows_linker_environment())
     elif args.phase == "display":
         for name, values in DISPLAY_PROFILES.items():
             env = dict(zip(["DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP"], values))
             print(f"Display profile: {name}: {env}", flush=True)
-            # Keep the headless app context; the workspace already includes the
-            # UI's default features and its complete test suite.
-            for target in ("mergetool_git_integration", "difftool_git_integration"):
-                smoke("app", target, "gui_default", env=env)
-            smoke("workspace", "gitcomet_ui_gpui", "smoke_tests::component_rendering::smoke_view_renders_without_panicking", exact=True, env=env)
-    elif args.phase == "cmd-smoke":
-        smoke("app", "standalone_tool_mode_integration", "help_flag_exits_zero", exact=True)
+            if args.display_target in ("all", "git"):
+                context = "workspace" if args.display_target == "all" else "core"
+                smoke(context, "git_tool_contracts", "gui_default", env=env)
+                smoke("app", "difftool_git_integration", "gui_default", env=env)
+            if args.display_target in ("all", "ui"):
+                smoke("workspace", "gitcomet_ui_gpui",
+                      "smoke_tests::component_rendering::smoke_view_renders_without_panicking", exact=True, env=env)
     else:
         command = extra[1:] if extra[:1] == ["--"] else extra
         if not command:
             parser.error("command requires an executable after --")
+        if command[:2] == ["cargo", "build"] and "--profile" in command[:-1]:
+            command.extend(compiler_options(command[command.index("--profile") + 1]))
         run(args.name, command)
 
 

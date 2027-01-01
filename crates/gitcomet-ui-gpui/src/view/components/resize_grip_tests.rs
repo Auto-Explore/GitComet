@@ -42,8 +42,8 @@ impl gpui::Render for CachedFeedbackRoot {
 #[gpui::test]
 fn review_pointer_presses_do_not_redraw_unrelated_cached_views(cx: &mut gpui::TestAppContext) {
     let theme = AppTheme::from_key("gitcomet_light").unwrap();
-    let (root, cx) = cx.add_window_view(|window, cx| CachedFeedbackRoot {
-        feedback: cx.new(|cx| DragFeedbackView::new(theme, ScrollbarAxis::Vertical, window, cx)),
+    let (root, cx) = cx.add_window_view(|_, cx| CachedFeedbackRoot {
+        feedback: cx.new(|cx| DragFeedbackView::new(theme, ScrollbarAxis::Vertical, cx)),
         sibling: cx.new(|_| CachedSibling::default()),
     });
     draw(cx);
@@ -62,14 +62,9 @@ fn review_pointer_presses_do_not_redraw_unrelated_cached_views(cx: &mut gpui::Te
 }
 
 impl DragFeedbackView {
-    fn new(
-        theme: AppTheme,
-        axis: ScrollbarAxis,
-        window: &mut Window,
-        cx: &mut gpui::Context<Self>,
-    ) -> Self {
+    fn new(theme: AppTheme, axis: ScrollbarAxis, cx: &mut gpui::Context<Self>) -> Self {
         let input = cx.new(|cx| {
-            let mut input = TextInput::new(TextInputOptions::default(), window, cx);
+            let mut input = TextInput::new(TextInputOptions::default(), cx);
             input.set_text("Drag a text selection across the divider", cx);
             input
         });
@@ -154,12 +149,7 @@ impl gpui::Render for DragFeedbackView {
                             .track_scroll(&self.scroll)
                             .child(div().w(px(1200.0)).h(px(1200.0)).flex_none()),
                     )
-                    .child(
-                        scrollbar
-                            .always_visible()
-                            .debug_selector("feedback_scrollbar")
-                            .render(self.theme),
-                    ),
+                    .child(scrollbar.render(self.theme)),
             )
             .child(grip("feedback_vertical_grip", ResizeGripAxis::Vertical, cx))
             .child(grip(
@@ -222,8 +212,7 @@ fn scrollbar_drag_uses_the_accent_and_suppresses_other_resize_grips(cx: &mut gpu
     for key in ["gitcomet_light", "gitcomet_dark", "amber_dark"] {
         for axis in [ScrollbarAxis::Vertical, ScrollbarAxis::Horizontal] {
             let theme = AppTheme::from_key(key).unwrap();
-            let (view, cx) =
-                cx.add_window_view(|window, cx| DragFeedbackView::new(theme, axis, window, cx));
+            let (view, cx) = cx.add_window_view(|_, cx| DragFeedbackView::new(theme, axis, cx));
             draw(cx);
             let vertical = cx.debug_bounds("feedback_vertical_grip").unwrap().center();
             let horizontal = cx
@@ -331,9 +320,8 @@ fn resize_grips_suppress_text_and_gpui_drags_and_recover_after_a_missed_release(
     cx: &mut gpui::TestAppContext,
 ) {
     let theme = AppTheme::gitcomet_dark();
-    let (_view, cx) = cx.add_window_view(|window, cx| {
-        DragFeedbackView::new(theme, ScrollbarAxis::Vertical, window, cx)
-    });
+    let (_view, cx) =
+        cx.add_window_view(|_, cx| DragFeedbackView::new(theme, ScrollbarAxis::Vertical, cx));
     draw(cx);
     let target = cx.debug_bounds("feedback_vertical_grip").unwrap().center();
     let input_point = point(px(20.0), px(175.0));

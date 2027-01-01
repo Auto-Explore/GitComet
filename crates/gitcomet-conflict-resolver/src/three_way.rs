@@ -1,5 +1,8 @@
 use super::*;
 
+mod marker_map;
+pub use marker_map::*;
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ThreeWayConflictMaps {
     /// Per-side conflict ranges indexed by [base, ours, theirs].

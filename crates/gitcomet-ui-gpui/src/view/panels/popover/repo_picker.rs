@@ -1,6 +1,8 @@
 use super::super::super::path_display;
+use super::picker_nav::NavRows;
 use super::*;
 use crate::kit::interaction as controls;
+use crate::view::repository_names::{self, RepositoryNames};
 use std::collections::BTreeSet;
 
 impl PopoverHost {
@@ -212,11 +214,18 @@ fn sort_rows(rows: &mut [SortableRow], sort: RepoPickerSort) {
 
 /// A repo row rendered as `name - parent path`, mirroring the recent-repository
 /// picker so both switchers read the same way.
-fn repo_picker_item(workdir: &std::path::Path) -> components::PickerPromptItem {
-    match (
-        workdir.file_name().and_then(|n| n.to_str()),
-        workdir.parent(),
-    ) {
+fn repo_picker_item(
+    workdir: &std::path::Path,
+    alias: Option<&str>,
+) -> components::PickerPromptItem {
+    let (name, detail) = match alias {
+        Some(alias) => (Some(alias), Some(workdir)),
+        None => (
+            workdir.file_name().and_then(|n| n.to_str()),
+            workdir.parent(),
+        ),
+    };
+    match (name, detail) {
         (Some(name), Some(parent)) => components::PickerPromptItem::from_parts([
             components::PickerPromptItemPart::new(name.to_owned())
                 .profile(components::TextTruncationProfile::End)
@@ -286,13 +295,22 @@ pub(super) fn entries(
         .iter()
         .enumerate()
         .map(|(pin_ix, path)| {
-            let entry = match open_repo_for(path) {
+            let open = open_repo_for(path);
+            let entry = match open {
                 Some(repo) => RepoPickerEntry::Open(repo.id),
                 None => RepoPickerEntry::Closed(path.clone()),
             };
             // Unpinning is a context-menu action, so a pinned row has no `x`:
             // one trailing button cannot mean both "unpin" and "forget".
-            sortable_row(entry, path, PINNED_SECTION, last_pin - pin_ix, false)
+            sortable_row(
+                entry,
+                path,
+                &this.repository_names,
+                open,
+                PINNED_SECTION,
+                last_pin - pin_ix,
+                false,
+            )
         })
         .collect::<Vec<_>>();
 
@@ -318,6 +336,8 @@ pub(super) fn entries(
             sortable_row(
                 RepoPickerEntry::Open(repo.id),
                 &repo.spec.workdir,
+                &this.repository_names,
+                Some(repo),
                 OPEN_SECTION,
                 recency,
                 false,
@@ -336,6 +356,8 @@ pub(super) fn entries(
             sortable_row(
                 RepoPickerEntry::Closed(path.clone()),
                 path,
+                &this.repository_names,
+                None,
                 RECENTLY_CLOSED_SECTION,
                 recency,
                 // Only recents can be forgotten; open repositories leave the
@@ -394,24 +416,31 @@ fn workspace_row(workspace: session::Workspace, recency: usize) -> SortableRow {
 fn sortable_row(
     entry: RepoPickerEntry,
     workdir: &std::path::Path,
+    names: &RepositoryNames,
+    open: Option<&RepoState>,
     section: &'static str,
     recency: usize,
     removable: bool,
 ) -> SortableRow {
+    let (name, linked) = match names.target(workdir) {
+        Some(target) => (target.custom_name.as_deref(), target.linked),
+        None => (
+            open.and_then(repository_names::custom_name),
+            open.is_some_and(|repo| repo.is_linked_worktree),
+        ),
+    };
+    let alias = name.map(|name| repository_names::label(workdir, Some(name), linked));
+    let folder = path_display::repo_path_name(workdir);
+    let item = repo_picker_item(workdir, alias.as_deref())
+        .repository_badge(components::RepositoryBadge::for_name(
+            name.unwrap_or(&folder),
+            open.map_or_else(|| names.is_submodule(workdir), RepoState::is_submodule),
+        ))
+        .section(section);
     SortableRow {
         entry,
-        item: {
-            let repository_name = path_display::repo_path_name(workdir);
-            let item = repo_picker_item(workdir)
-                .repository_initials(repository_name.as_ref())
-                .section(section);
-            if removable { item.removable() } else { item }
-        },
-        name_key: workdir
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default()
-            .to_lowercase(),
+        item: if removable { item.removable() } else { item },
+        name_key: alias.as_ref().unwrap_or(&folder).to_lowercase(),
         path_key: workdir.display().to_string().to_lowercase(),
         recency,
     }
@@ -429,6 +458,7 @@ fn rows_signature(this: &PopoverHost, query: &str) -> u64 {
 
     super::rows_cache::signature(|hasher| {
         this.repo_picker_sort.hash(hasher);
+        this.repository_names.label_revision.hash(hasher);
         scope(this).hash(hasher);
         // Search changes the model only when there are workspace rows to omit.
         // Later query edits reuse the repository rows without building them again.
@@ -446,6 +476,9 @@ fn rows_signature(this: &PopoverHost, query: &str) -> u64 {
         for repo in &this.state.repos {
             repo.id.hash(hasher);
             repo.spec.workdir.hash(hasher);
+            repository_names::custom_name(repo).hash(hasher);
+            repo.is_linked_worktree.hash(hasher);
+            repo.is_submodule().hash(hasher);
             // The open section ranks by last activation, so a bump reorders it.
             repo.last_active_at.hash(hasher);
         }
@@ -492,14 +525,65 @@ pub(super) fn cached(
     })
 }
 
+/// Keeps an open "all repositories" picker's labels current.
+pub(super) fn observe_names(cx: &mut gpui::Context<PopoverHost>) {
+    gitcomet_ui_kit::globals::subscribe::<RepositoryNames, _>(cx, names_changed).detach();
+}
+
+fn names_changed(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>) {
+    if !matches!(
+        this.popover,
+        Some(PopoverKind::RepoPicker {
+            scope: RepoPickerScope::All
+        })
+    ) {
+        return;
+    }
+    let names = RepositoryNames::snapshot(cx);
+    if names.label_revision == this.repository_names.label_revision {
+        return;
+    }
+    if this.repo_picker_sort_menu_open {
+        this.repository_names = names;
+        return;
+    }
+    let previous = this
+        .picker_row_menu
+        .as_ref()
+        .map(|menu| menu.display_index)
+        .or(this.repo_picker_selected_index);
+    let next = if this.picker_row_menu.is_some() {
+        this.repository_names = names;
+        picker_row_menu::relocate(this, cx)
+    } else {
+        let query = &this.repo_picker_search_query;
+        let selection = previous.and_then(|ix| cached(this, query).filtered_payload(ix).cloned());
+        this.repository_names = names;
+        let rows = cached(this, query);
+        this.repo_picker_selected_index = selection
+            .and_then(|entry| rows.position(&entry))
+            .or_else(|| (!query.is_empty() && rows.filtered_len() > 0).then_some(0));
+        this.repo_picker_selected_index
+    };
+    if next != previous
+        && let Some(index) = next
+    {
+        this.reveal_repo_picker_row(index, cx);
+    }
+    cx.notify();
+}
+
 /// The picker rows in display order for the current query, paired with the
 /// scroll-child index each row occupies (section headers take child slots too).
+#[cfg(test)]
 pub(super) fn filtered_layout(
     this: &PopoverHost,
     query: &str,
 ) -> (Vec<RepoPickerEntry>, components::PickerPromptLayout) {
+    use super::picker_nav::PickerNavRows as _;
+
     let rows = cached(this, query);
-    (rows.filtered_payloads(), (*rows.layout).clone())
+    (rows.to_vec(), (*rows.layout).clone())
 }
 
 /// Open a workspace row from this picker's window: an empty window adopts it,
@@ -534,24 +618,14 @@ pub(super) fn nav_targets(
     this: &PopoverHost,
     query: &str,
     cx: &gpui::Context<PopoverHost>,
-) -> Vec<RepoPickerNavTarget> {
-    if let Some(actions) = picker_row_menu::nav_actions(this, cx) {
-        return (0..actions.len())
-            .map(RepoPickerNavTarget::RowAction)
-            .collect();
+) -> NavRows<RepoPickerNavTarget> {
+    if let Some(nav_len) = picker_row_menu::nav_len(this, cx) {
+        NavRows::row_menu(nav_len, RepoPickerNavTarget::RowAction)
+    } else if this.repo_picker_sort_menu_open {
+        NavRows::fixed(&RepoPickerSort::ALL, RepoPickerNavTarget::Sort)
+    } else {
+        NavRows::rows(cached(this, query), RepoPickerNavTarget::Entry)
     }
-    if this.repo_picker_sort_menu_open {
-        return RepoPickerSort::ALL
-            .into_iter()
-            .map(RepoPickerNavTarget::Sort)
-            .collect();
-    }
-
-    cached(this, query)
-        .filtered_payloads()
-        .into_iter()
-        .map(RepoPickerNavTarget::Entry)
-        .collect()
 }
 
 pub(super) fn activate_nav_target(
@@ -602,7 +676,7 @@ pub(super) fn apply_sort(
     cx.notify();
 }
 
-/// The `Sort ▾` toggle that sits at the right edge of the query row.
+/// The Sort menu toggle at the right edge of the query row.
 fn sort_toggle(this: &PopoverHost, cx: &mut gpui::Context<PopoverHost>) -> impl IntoElement {
     let theme = AppTheme::current(cx);
     let ui_scale = super::popover_ui_scale(cx);
@@ -727,7 +801,7 @@ pub(super) fn forget(
     if this.cached_pinned_repos.iter().any(|pin| pin == path) {
         return;
     }
-    let _ = crate::session_writes::remove_recent_repo(path);
+    this.store.forget_recent_repo(path);
     this.cached_recent_repos.retain(|recent| recent != path);
     // The rows below the removed one shift up, so a stale selection would
     // point at a different repository than the one it highlighted.
@@ -746,7 +820,7 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
         // Match the Create Branch search field: a chromeless input, here with a
         // leading magnifier to read as a search box, sitting in the popover card.
         search.update(cx, |input, cx| {
-            input.set_chromeless(true, cx);
+            input.set_chrome(components::TextInputChrome::None, cx);
             input.set_leading_icon(Some("icons/zoom.svg"), cx);
         });
 
@@ -895,9 +969,7 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
                     if is_path {
                         components::ContextMenuText::path_single_line(label)
                     } else {
-                        components::ContextMenuText::new(label)
-                            .max_lines(1)
-                            .tooltip_mode(components::TruncatedTextTooltipMode::FullTextIfTruncated)
+                        components::ContextMenuText::single_line_with_tooltip(label)
                     },
                 )
                 .tooltip_host(this.tooltip_host.clone())

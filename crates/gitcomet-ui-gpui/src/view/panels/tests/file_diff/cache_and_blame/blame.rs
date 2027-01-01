@@ -7,9 +7,7 @@ use super::*;
 #[gpui::test]
 fn blame_toggle_keeps_split_view(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(281);
 
     push_unstaged_text_diff_for_blame_toggle(
@@ -50,9 +48,7 @@ fn blame_toggle_keeps_split_view(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn blame_toggle_keeps_inline_view(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(282);
 
     push_unstaged_text_diff_for_blame_toggle(
@@ -79,9 +75,7 @@ fn blame_toggle_keeps_inline_view(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn split_annotate_reserves_the_annotation_column(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(283);
 
     push_unstaged_text_diff_for_blame_toggle(

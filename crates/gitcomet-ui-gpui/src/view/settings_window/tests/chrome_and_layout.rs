@@ -13,13 +13,31 @@ fn restart_cancellation_only_applies_to_application_close_prompts(cx: &mut gpui:
         );
     });
     let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
-    for (scope, click_cancel) in [
-        (CloseScope::Window, false),
-        (CloseScope::Window, true),
-        (CloseScope::Application, false),
-        (CloseScope::Application, true),
+    use crate::app::PendingRestart;
+    let into = || PendingRestart::Restart {
+        executable: Some("/opt/example/example-app".into()),
+    };
+    for (scope, click_cancel, pending) in [
+        (
+            CloseScope::Window,
+            false,
+            PendingRestart::Restart { executable: None },
+        ),
+        (CloseScope::Window, true, into()),
+        (
+            CloseScope::Application,
+            false,
+            PendingRestart::Restart { executable: None },
+        ),
+        (
+            CloseScope::Application,
+            true,
+            PendingRestart::Restart { executable: None },
+        ),
+        (CloseScope::Application, false, into()),
+        (CloseScope::Application, true, into()),
     ] {
-        cx.update(|_, app| app.set_global(crate::app::PendingRestart(true)));
+        cx.update(|_, app| gitcomet_ui_kit::globals::set(app, pending));
         settings.update(cx, |view, cx| {
             view.confirm_close(scope, vec!["Running operation".into()], cx)
         });
@@ -35,7 +53,9 @@ fn restart_cancellation_only_applies_to_application_close_prompts(cx: &mut gpui:
         cx.run_until_parked();
         cx.update(|_, app| {
             assert_eq!(
-                app.global::<crate::app::PendingRestart>().0,
+                app.try_read_global::<crate::app::PendingRestart>()
+                    .expect("PendingRestart global")
+                    .is_pending(),
                 scope == CloseScope::Window
             );
             assert!(settings.read(app).extension_dialog.is_none());
@@ -44,9 +64,13 @@ fn restart_cancellation_only_applies_to_application_close_prompts(cx: &mut gpui:
     }
 }
 
-#[test]
-fn settings_window_titlebar_options_match_platform_chrome_strategy() {
-    let options = settings_window_titlebar_options();
+#[gpui::test]
+fn settings_window_titlebar_options_match_platform_chrome_strategy(cx: &mut gpui::TestAppContext) {
+    let options = cx.update(|app| {
+        settings_window_options(settings_window_title(), 100, app)
+            .titlebar
+            .unwrap()
+    });
     assert_eq!(
         options.appears_transparent,
         cfg!(any(target_os = "macos", target_os = "windows")),
@@ -54,7 +78,7 @@ fn settings_window_titlebar_options_match_platform_chrome_strategy() {
     );
     assert_eq!(
         options.title.as_ref().map(ToString::to_string),
-        Some("Settings: GitComet".to_string()),
+        Some("GitComet Global Settings".to_string()),
         "settings window titlebar should keep the OS-visible title"
     );
     assert_eq!(
@@ -83,15 +107,30 @@ fn settings_window_frame_strategy_matches_platform_chrome() {
 }
 
 #[test]
-fn settings_window_options_request_client_chrome_and_resize_behavior() {
-    let bounds = Bounds::new(
-        point(px(12.0), px(24.0)),
-        size(
-            px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX),
-            px(SETTINGS_WINDOW_DEFAULT_HEIGHT_PX),
-        ),
+fn settings_windows_open_at_the_larger_default_size_before_display_fitting() {
+    assert_eq!(
+        settings_window_default_size_for_percent(100),
+        size(px(1120.), px(860.))
     );
-    let options = settings_window_options(bounds);
+    assert_eq!(
+        settings_window_default_size_for_percent(125),
+        size(px(1400.), px(1075.))
+    );
+}
+
+#[gpui::test]
+fn settings_window_options_request_client_chrome_and_resize_behavior(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (options, bounds) = cx.update(|app| {
+        let options = settings_window_options(settings_window_title(), 100, app);
+        let size = crate::app::fit_default_window_size(
+            settings_window_default_size_for_percent(100),
+            settings_window_min_size_for_percent(100),
+            app,
+        );
+        (options, Bounds::centered(None, size, app))
+    });
 
     assert_eq!(
         options.window_bounds,
@@ -108,7 +147,7 @@ fn settings_window_options_request_client_chrome_and_resize_behavior() {
     );
     assert_eq!(
         options.window_decorations,
-        Some(WindowDecorations::Client),
+        Some(gpui::WindowDecorations::Client),
         "settings window should request client-side decorations"
     );
     assert!(
@@ -118,6 +157,10 @@ fn settings_window_options_request_client_chrome_and_resize_behavior() {
     assert!(
         options.is_movable,
         "settings window should remain movable with custom chrome"
+    );
+    assert!(
+        options.app_owns_titlebar_drag,
+        "the header drags the window itself, so AppKit must not also move it from the title bar"
     );
     assert!(
         options.is_resizable,
@@ -157,8 +200,7 @@ fn settings_window_blur_requires_deliberate_input_focus(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn settings_window_sets_platform_title(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -178,7 +220,7 @@ fn settings_window_sets_platform_title(cx: &mut gpui::TestAppContext) {
 
     assert_eq!(
         settings_cx.window_title().as_deref(),
-        Some("Settings: GitComet"),
+        Some("GitComet Global Settings"),
         "expected settings window to expose the native OS title"
     );
 }
@@ -188,8 +230,7 @@ fn expanded_diff_content_mode_section_renders_before_scroll_sync_row(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -237,8 +278,7 @@ fn expanded_diff_content_mode_section_renders_before_scroll_sync_row(
 #[gpui::test]
 fn expanded_history_columns_section_renders_detail_container(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -279,8 +319,7 @@ fn expanded_git_log_default_mode_section_renders_modes_in_order_and_updates_sele
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -369,8 +408,7 @@ fn expanded_git_log_default_mode_section_renders_before_history_columns_row(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -414,8 +452,7 @@ fn expanded_git_log_default_mode_section_renders_before_history_columns_row(
 #[gpui::test]
 fn settings_window_open_source_licenses_row_switches_content(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -478,7 +515,7 @@ fn settings_window_open_source_licenses_row_switches_content(cx: &mut gpui::Test
 
     assert_eq!(
         settings_cx.window_title().as_deref(),
-        Some("Settings: GitComet"),
+        Some("GitComet Global Settings"),
         "expected the settings window to keep its OS title"
     );
     assert!(
@@ -525,8 +562,7 @@ fn settings_window_professional_edition_upgrade_row_opens_editions_page(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -576,10 +612,64 @@ fn settings_window_professional_edition_upgrade_row_opens_editions_page(
 }
 
 #[gpui::test]
+fn short_settings_windows_scroll_the_navigation_without_squeezing_rows(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let mut row_size = None;
+    for (height, scrollable) in [(860., false), (460., true), (860., false)] {
+        cx.simulate_resize(size(px(620.), px(height)));
+        cx.run_until_parked();
+        crate::view::test_support::redraw(cx);
+        let row = cx.debug_bounds("settings_window_nav_general").unwrap();
+        assert_eq!(*row_size.get_or_insert(row.size), row.size);
+        let nav = cx.debug_bounds("settings_window_nav").unwrap();
+        assert_eq!(nav.right() - row.right(), components::Scrollbar::gutter());
+        assert_eq!(
+            cx.update(|_, app| settings.read(app).nav_scroll.max_offset().y > px(0.)),
+            scrollable
+        );
+    }
+}
+
+#[gpui::test]
+fn settings_content_keeps_its_width_when_sections_start_and_stop_scrolling(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.simulate_resize(size(
+        px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX),
+        px(SETTINGS_WINDOW_MIN_HEIGHT_PX),
+    ));
+    for (category, scrollable) in [
+        (SettingsCategory::Tags, false),
+        (SettingsCategory::GitLog, true),
+        (SettingsCategory::Tags, false),
+    ] {
+        settings.update(cx, |view, cx| view.select_category(category, cx));
+        cx.run_until_parked();
+        for _ in 0..2 {
+            crate::view::test_support::redraw(cx);
+            let pane = cx.debug_bounds("settings_window_content_pane").unwrap();
+            let content = cx.debug_bounds("settings_window_scroll").unwrap();
+            assert_eq!(
+                cx.update(
+                    |_, app| settings.read(app).settings_window_scroll.max_offset().y > px(0.)
+                ),
+                scrollable
+            );
+            assert_eq!(
+                pane.right() - content.right(),
+                components::Scrollbar::gutter(),
+            );
+        }
+    }
+}
+
+#[gpui::test]
 fn settings_window_root_view_renders_visible_scrollbar(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -641,8 +731,7 @@ fn settings_window_root_view_renders_visible_scrollbar(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn settings_window_rows_clamp_under_lilex_at_minimum_width(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -737,6 +826,14 @@ fn settings_window_rows_clamp_under_lilex_at_minimum_width(cx: &mut gpui::TestAp
         assert_debug_bounds_within(&mut settings_cx, row_selector, value_selector);
     }
 
+    let value = settings_cx
+        .debug_bounds("settings_window_overflow_link_value")
+        .unwrap();
+    let icon = settings_cx
+        .debug_bounds("settings_window_overflow_link_icon")
+        .unwrap();
+    assert!((value.center().y - icon.center().y).abs() <= px(1.));
+
     // Executables stack the version under the program name, so a long version
     // never competes with the name and status for one line on narrow windows.
     for (row_selector, label_selector, status_selector, version_selector) in [
@@ -773,8 +870,7 @@ fn settings_window_containers_fill_available_width_when_content_wraps(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (_main_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main_view, cx) = GitCometView::open_test_window(cx, store, events);
 
     cx.update(|window, app| {
         let _ = window.draw(app);

@@ -1,6 +1,7 @@
 use super::super::*;
 use super::support::*;
 use crate::test_support::refresh_and_draw;
+use crate::view::test_support::terminal_instance;
 use alacritty_terminal::event_loop::Msg as PtyMsg;
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::Point as GridPoint;
@@ -33,7 +34,7 @@ fn recording_instance(
         events,
     );
     let (sender, messages) = PtySender::recording();
-    let mut instance = test_terminal_instance(session_seq, None, cx);
+    let mut instance = terminal_instance(session_seq, None, cx);
     instance.pty_sender = Some(sender.clone());
     instance.viewport.update(cx, |viewport, _| {
         viewport.term_lock = Some(term.clone());
@@ -468,6 +469,18 @@ fn terminal_menu_actions_restore_focus_and_share_clipboard_commands(cx: &mut gpu
                 TerminalCommand::Copy => {
                     cx.update(|_, app| {
                         assert_eq!(
+                            fixture
+                                .root
+                                .read(app)
+                                .toast_host
+                                .read(app)
+                                .toasts_for_tests(app),
+                            [(
+                                crate::kit::components::ToastKind::Success,
+                                "Terminal selection copied to clipboard".to_string()
+                            )]
+                        );
+                        assert_eq!(
                             app.read_from_clipboard()
                                 .and_then(|item| item.text())
                                 .as_deref(),
@@ -828,6 +841,43 @@ fn terminal_session_disappearance_dismisses_menu_and_rejects_late_actions(
 }
 
 #[gpui::test]
+fn terminal_copy_shortcut_without_a_selection_confirms_the_visible_screen(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (fixture, cx) = fixture(cx);
+    cx.update(|_, app| {
+        fixture.viewport.update(app, |viewport, _| {
+            viewport.selection_start = None;
+            viewport.selection_end = None;
+        });
+    });
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-shift-c"
+    });
+    cx.update(|_, app| {
+        let text = app
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap();
+        assert!(text.contains("line"));
+        assert_eq!(
+            fixture
+                .root
+                .read(app)
+                .toast_host
+                .read(app)
+                .toasts_for_tests(app),
+            [(
+                crate::kit::components::ToastKind::Success,
+                "Terminal screen copied to clipboard".to_string()
+            )]
+        );
+    });
+}
+
+#[gpui::test]
 fn terminal_clipboard_shortcuts_keep_full_buffer_copy_and_bracketed_paste(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -840,6 +890,18 @@ fn terminal_clipboard_shortcuts_keep_full_buffer_copy_and_bracketed_paste(
     cx.simulate_keystrokes(select_all);
     cx.simulate_keystrokes(copy);
     let copied = cx.update(|_, app| {
+        assert_eq!(
+            fixture
+                .root
+                .read(app)
+                .toast_host
+                .read(app)
+                .toasts_for_tests(app),
+            [(
+                crate::kit::components::ToastKind::Success,
+                "Terminal selection copied to clipboard".to_string()
+            )]
+        );
         let text = app
             .read_from_clipboard()
             .and_then(|item| item.text())
@@ -869,6 +931,10 @@ fn terminal_clearing_is_disabled_without_a_buffer(cx: &mut gpui::TestAppContext)
         })
     });
     refresh_and_draw(cx);
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(cx, "terminal_clear").as_deref(),
+        Some("There is no active terminal buffer.")
+    );
     let clear = cx.debug_bounds("terminal_clear").unwrap().center();
     cx.simulate_click(clear, gpui::Modifiers::default());
     assert!(fixture.take_input().is_empty());

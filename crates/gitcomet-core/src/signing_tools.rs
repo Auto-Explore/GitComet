@@ -110,12 +110,6 @@ impl SigningToolsState {
     }
 }
 
-/// Probes the signing programs of the currently installed Git runtime. Blocks
-/// for a few process spawns, so call it off the UI thread.
-pub fn detect_signing_tools() -> SigningToolsState {
-    detect_signing_tools_cancellable(&CancellationToken::new())
-}
-
 pub fn detect_signing_tools_cancellable(cancellation: &CancellationToken) -> SigningToolsState {
     let runtime = current_git_runtime();
     if !runtime.is_available() || cancellation.is_cancelled() {
@@ -477,7 +471,6 @@ mod tests {
     mod with_git {
         use super::*;
         use std::fs;
-        use std::os::unix::fs::PermissionsExt as _;
         use std::path::PathBuf;
 
         struct Fixture {
@@ -510,10 +503,10 @@ mod tests {
 
             fn script(&self, name: &str, body: &str) -> PathBuf {
                 let path = self.bin.join(name);
-                fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write script");
-                let mut permissions = fs::metadata(&path).expect("metadata").permissions();
-                permissions.set_mode(0o700);
-                fs::set_permissions(&path, permissions).expect("chmod script");
+                crate::test_support::script::write_executable(
+                    &path,
+                    &format!("#!/bin/sh\n{body}\n"),
+                );
                 path
             }
 

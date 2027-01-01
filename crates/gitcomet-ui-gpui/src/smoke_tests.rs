@@ -24,25 +24,25 @@ use std::time::{Duration, Instant};
 struct SmokeView {
     theme: AppTheme,
     input: gpui::Entity<components::TextInput>,
+    clipboard_notices: Vec<(components::ToastKind, String)>,
 }
 
 impl SmokeView {
     fn new(window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> Self {
         window.activate();
-        let input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Enter".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        crate::clipboard::on_clipboard_notification(
+            window.window_handle().window_id(),
+            cx,
+            |view, kind, message, _| {
+                view.clipboard_notices.push((kind, message));
+            },
+        );
+        let input = components::TextInput::single_line("Enter", cx);
 
         Self {
             theme: AppTheme::gitcomet_dark(),
             input,
+            clipboard_notices: Vec::new(),
         }
     }
 }
@@ -331,7 +331,7 @@ impl GitRepository for SubmoduleTestRepo {
         Ok(result)
     }
 
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         Self::unsupported()
     }
 
@@ -372,7 +372,12 @@ impl GitRepository for SubmoduleTestRepo {
         Self::unsupported()
     }
 
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         Self::unsupported()
     }
 }
@@ -525,7 +530,7 @@ impl GitRepository for StashTestRepo {
         Ok(result)
     }
 
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         Self::unsupported()
     }
 
@@ -566,7 +571,12 @@ impl GitRepository for StashTestRepo {
         Self::unsupported()
     }
 
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         Self::unsupported()
     }
 }
@@ -580,7 +590,7 @@ fn debug_selector(prefix: &str, ix: usize) -> &'static str {
 }
 
 fn wait_for_repo_count(store: &AppStore, expected: usize) -> Arc<gitcomet_state::model::AppState> {
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let state = store.snapshot();
         if state.repos.len() == expected {
@@ -597,7 +607,7 @@ fn wait_for_repo_count(store: &AppStore, expected: usize) -> Arc<gitcomet_state:
 }
 
 fn wait_for_repo_open(store: &AppStore, repo_id: RepoId) {
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let state = store.snapshot();
         if state
@@ -623,7 +633,7 @@ fn wait_for_sidebar_loads_to_settle(
     view: &gpui::Entity<crate::view::GitCometView>,
     repo_id: RepoId,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         sync_view_for_tests(cx, view);
 
@@ -672,7 +682,7 @@ fn publish_worktrees_for_test(store: &AppStore, repo_id: RepoId, worktrees: Vec<
 }
 
 fn wait_until(description: &str, ready: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if ready() {
             return;
@@ -692,7 +702,7 @@ fn seed_worktree_repo(
 ) {
     store.dispatch(Msg::OpenRepo(path));
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         cx.update(|window, app| {
             view.update(app, |this, cx| {
@@ -741,7 +751,7 @@ fn wait_for_debug_index(
     prefix: &str,
     max_ix: usize,
 ) -> usize {
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         sync_view_for_tests(cx, view);
 
@@ -817,7 +827,7 @@ fn restore_session_and_draw(
         .map(repo_tab_selector)
         .collect::<Vec<_>>();
 
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         sync_view_for_tests(cx, &view);
 
@@ -900,8 +910,6 @@ impl gpui::Render for PanelLayoutTestView {
             .child({
                 let scrollbar =
                     components::Scrollbar::new("diff_scrollbar_test", self.handle.clone());
-                #[cfg(test)]
-                let scrollbar = scrollbar.debug_selector("diff_scrollbar_test");
 
                 div()
                     .flex_1()

@@ -798,7 +798,8 @@ fn side_by_side_diagrams_settle_on_a_large_screen(cx: &mut gpui::TestAppContext)
     cx.simulate_resize(gpui::size(px(2560.0), px(1440.0)));
     let rasterized = |cx: &mut gpui::VisualTestContext| {
         cx.update(|_, app| {
-            app.global::<AppDiagramCache>()
+            app.try_read_global::<AppDiagramCache>()
+                .expect("AppDiagramCache global")
                 .0
                 .rasterizations
                 .load(Ordering::Relaxed)
@@ -1100,16 +1101,17 @@ fn embedded_diagram_uses_preview_code_and_markdown_source_fallback(cx: &mut gpui
             });
             cx.run_until_parked();
             let ready = cx.update(|_, app| {
-                app.try_global::<AppDiagramCache>().is_some_and(|cache| {
-                    cache
-                        .0
-                        .inner
-                        .lock()
-                        .unwrap()
-                        .entries
-                        .peek(&DiagramKey::new(DiagramKind::Mermaid, source.clone()))
-                        .is_some_and(|result| result.is_ok() == success)
-                })
+                app.try_read_global::<AppDiagramCache>()
+                    .is_some_and(|cache| {
+                        cache
+                            .0
+                            .inner
+                            .lock()
+                            .unwrap()
+                            .entries
+                            .peek(&DiagramKey::new(DiagramKind::Mermaid, source.clone()))
+                            .is_some_and(|result| result.is_ok() == success)
+                    })
             });
             if ready && cx.debug_bounds("diagram_loading").is_none() {
                 cx.update(|window, app| {
@@ -1128,7 +1130,8 @@ fn embedded_diagram_uses_preview_code_and_markdown_source_fallback(cx: &mut gpui
     wait(cx, source.clone(), true);
     let bounds = cx.debug_bounds("diagram_viewport").unwrap();
     let facts = cx.update(|_, app| {
-        app.global::<AppDiagramCache>()
+        app.try_read_global::<AppDiagramCache>()
+            .expect("AppDiagramCache global")
             .0
             .scene_facts(&DiagramKey::new(DiagramKind::Mermaid, source.clone()))
     });
@@ -1159,7 +1162,10 @@ fn embedded_diagram_uses_preview_code_and_markdown_source_fallback(cx: &mut gpui
         });
         cx.run_until_parked();
         let ready = cx.update(|_, app| {
-            let cache = &app.global::<AppDiagramCache>().0;
+            let cache = &app
+                .try_read_global::<AppDiagramCache>()
+                .expect("AppDiagramCache global")
+                .0;
             assert_eq!(cache.preparations.load(Ordering::Relaxed), 1);
             cached_tiles_for_tests(app)
                 .iter()

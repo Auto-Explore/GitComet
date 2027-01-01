@@ -16,6 +16,37 @@ fn heuristic_ruby_hash_comment() {
     );
 }
 
+/// Rust writes a lifetime, and F# a type variable, with a single `'`. It
+/// opened a string that ran to the end of the line and hid the real ones.
+#[test]
+fn a_lifetime_or_type_variable_tick_does_not_open_a_string() {
+    use DiffSyntaxLanguage::{FSharp, Rust};
+    for (line, language, strings) in [
+        (r#"const NAME: &'static str = "x";"#, Rust, vec![r#""x""#]),
+        ("fn longest<'a>(x: &'a str) -> &'a str {", Rust, vec![]),
+        ("impl<'de> Deserialize<'de> for Value {}", Rust, vec![]),
+        ("'outer: loop { break 'outer; }", Rust, vec![]),
+        ("let id (x: 'a) : 'a = x", FSharp, vec![]),
+        ("let c = 'x';", Rust, vec!["'x'"]),
+        ("let b = b'x';", Rust, vec!["'x'"]),
+        (r"let newline = b'\n';", Rust, vec![r"'\n'"]),
+        (r"let quote = '\'';", Rust, vec![r"'\''"]),
+        ("let accented = 'é';", Rust, vec!["'é'"]),
+        ("let pair = ('a', 'b');", Rust, vec!["'a'", "'b'"]),
+        ("let c = 'x'", FSharp, vec!["'x'"]),
+    ] {
+        assert_eq!(
+            heuristic_string_spans(line, language),
+            strings,
+            "{language:?}: {line}"
+        );
+    }
+    assert!(
+        !heuristic_keywords("fn name() -> &'static str {", Rust).contains(&"static"),
+        "`'static` is a lifetime, not the keyword"
+    );
+}
+
 #[test]
 fn heuristic_python_hash_comment() {
     let tokens = syntax_tokens_for_line_heuristic("x = 1 # note", DiffSyntaxLanguage::Python);

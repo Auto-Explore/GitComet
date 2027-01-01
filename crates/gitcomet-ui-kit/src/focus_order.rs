@@ -30,7 +30,7 @@
 //! at its ends.
 
 use gpui::prelude::*;
-use gpui::{App, Div, FocusHandle, Global, KeyBinding, KeyContext, Window, div};
+use gpui::{App, Div, FocusHandle, KeyBinding, KeyContext, Window, div};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
@@ -70,6 +70,19 @@ pub enum Direction {
     Previous,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, gpui::Action)]
+#[action(no_json, no_register)]
+pub(crate) struct TabEntry(pub Direction);
+
+fn notify_tab_entry(direction: Direction, window: &mut Window, cx: &mut App) {
+    let entry = TabEntry(direction);
+    if let Some(field) = window.focused(cx)
+        && window.is_action_available_in(&entry, &field)
+    {
+        field.dispatch_action(&entry, window, cx);
+    }
+}
+
 /// Tab and Shift-Tab, for the host's keymap. They apply wherever no
 /// enclosing key context carries [`CAPTURES_TAB`].
 pub fn key_bindings() -> [KeyBinding; 2] {
@@ -80,18 +93,17 @@ pub fn key_bindings() -> [KeyBinding; 2] {
 }
 
 struct Installed;
-
-impl Global for Installed {}
+crate::global_state!(Installed);
 
 /// Installs the window-wide focus movement every window falls back on, and
 /// Tab from a window with nothing focused. A focus ring then also stays shown
 /// while the pointer moves, until its next press. Call once at launch, beside
 /// binding [`key_bindings`]; later calls do nothing.
 pub fn install(cx: &mut App) {
-    if cx.has_global::<Installed>() {
+    if cx.try_read_global::<Installed>().is_some() {
         return;
     }
-    cx.set_global(Installed);
+    crate::globals::set(cx, Installed);
     cx.on_action(|_: &FocusNext, cx| move_focus_in_current_window(Direction::Next, cx));
     cx.on_action(|_: &FocusPrevious, cx| move_focus_in_current_window(Direction::Previous, cx));
     crate::window_focus::observe_tab_navigation(cx).detach();
@@ -117,14 +129,14 @@ pub(crate) fn move_focus_from_outside_forms(
     if !enter_shown_modal(direction, window, cx) {
         move_focus(direction, window, cx);
     }
+    notify_tab_entry(direction, window, cx);
 }
 
 /// The live [`TabScope::modal`]s of every window. Dead ones are dropped as
 /// new ones register, so it holds no more than are alive plus one.
 #[derive(Default)]
 struct ModalScopes(Vec<WeakTabScope>);
-
-impl Global for ModalScopes {}
+crate::global_state!(ModalScopes);
 
 struct WeakTabScope {
     container: gpui::WeakFocusHandle,
@@ -148,7 +160,7 @@ impl WeakTabScope {
 /// shown: to its first or last field, or to the form itself when it has none,
 /// so that keys stay off what it covers.
 fn enter_shown_modal(direction: Direction, window: &mut Window, cx: &mut App) -> bool {
-    let top = cx.try_global::<ModalScopes>().and_then(|scopes| {
+    let top = cx.try_read_global::<ModalScopes>().and_then(|scopes| {
         scopes
             .0
             .iter()
@@ -266,14 +278,15 @@ impl TabScope {
     /// window, the one painted last takes it.
     pub fn modal(cx: &mut App) -> Self {
         let scope = Self::new(cx);
-        let scopes = &mut cx.default_global::<ModalScopes>().0;
-        // Dialogs make a scope each time they open; keep only the live ones.
-        scopes.retain(|scope| scope.upgrade().is_some());
-        scopes.push(WeakTabScope {
-            container: scope.container.downgrade(),
-            end: scope.end.downgrade(),
-            group: scope.group,
-            painted: Rc::clone(&scope.painted),
+        crate::globals::update_default::<ModalScopes, _>(cx, |scopes| {
+            // Dialogs make a scope each time they open; keep only the live ones.
+            scopes.0.retain(|scope| scope.upgrade().is_some());
+            scopes.0.push(WeakTabScope {
+                container: scope.container.downgrade(),
+                end: scope.end.downgrade(),
+                group: scope.group,
+                painted: Rc::clone(&scope.painted),
+            });
         });
         scope
     }
@@ -313,7 +326,9 @@ impl TabScope {
                 Some(before) => window.focus(&before, cx),
                 None => window.blur(cx),
             }
+            return;
         }
+        notify_tab_entry(direction, window, cx);
     }
 
     /// Focuses the form's first or last field, answering whether it has one.

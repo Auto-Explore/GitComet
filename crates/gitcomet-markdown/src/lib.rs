@@ -196,7 +196,7 @@ impl Default for MarkdownPreviewRow {
             alert_kind: None,
             starts_alert: false,
             image: None,
-            inline_images: Arc::from(Vec::new()),
+            inline_images: Arc::default(),
             styled_text_cache: MarkdownPreviewRowStyledTextCache::default(),
             table: None,
             task: None,

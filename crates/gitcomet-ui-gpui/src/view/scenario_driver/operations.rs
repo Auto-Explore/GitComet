@@ -29,7 +29,7 @@ pub(super) struct Operation {
 
 impl Driver {
     pub(super) async fn minimize_activity(&mut self, cx: &mut AsyncApp) -> Result<(), String> {
-        let deadline = Instant::now() + DEFAULT_WITNESS_TIMEOUT;
+        let deadline = Deadline::after(DEFAULT_WITNESS_TIMEOUT);
         loop {
             let (open, pending) = cx.update(|cx| {
                 let view = self.view.read(cx);
@@ -54,7 +54,7 @@ impl Driver {
                     Ok(())
                 };
             }
-            if Instant::now() >= deadline {
+            if deadline.passed() {
                 return Err("activity dialog did not become ready to minimize".into());
             }
             self.sleep(WITNESS_POLL, cx).await;
@@ -187,7 +187,7 @@ impl Driver {
             store.dispatch(msg);
         }
         // Prove acceptance before claiming subsequent gestures overlapped it.
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Deadline::after(Duration::from_secs(15));
         loop {
             if self.operation_status(cx).is_some() {
                 record(
@@ -196,7 +196,7 @@ impl Driver {
                 );
                 return Ok(());
             }
-            if Instant::now() > deadline {
+            if deadline.passed() {
                 return Err(format!("{name} was not accepted"));
             }
             self.sleep(WITNESS_POLL, cx).await;
@@ -302,7 +302,7 @@ impl Driver {
         if self.operation.is_none() {
             return Err("no operation to witness".into());
         }
-        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        let deadline = Deadline::after(Duration::from_millis(timeout_ms));
         loop {
             match self.operation_status(cx) {
                 Some(Ok(Some(was_cancelled))) => {
@@ -319,7 +319,7 @@ impl Driver {
                 }
                 _ => {}
             }
-            if Instant::now() > deadline {
+            if deadline.passed() {
                 return Err(format!("operation did not finish within {timeout_ms} ms"));
             }
             self.sleep(WITNESS_POLL, cx).await;

@@ -1,10 +1,13 @@
 //! Hosted controls and list-boundary projection for the shared diff renderer.
+use super::helpers::state::CollapsedDiffVisibleRow;
 use super::*;
 use gitcomet_extension_api::{
-    DiffAnnotations, DiffGlyph, DiffHostedView, DiffInset, DiffLineRange, DiffLineSide,
-    DiffPaneOptions, DiffPlacement,
+    DiffAnnotations, DiffFileDecor, DiffGlyph, DiffGutterAction, DiffHostedView, DiffInset,
+    DiffLineRange, DiffLineSide, DiffPaneOptions, DiffPlacement, DiffRowDecorProvider,
+    DiffScrollAnchor, DiffSelectionAction,
 };
 use palette::IntoColor;
+use std::rc::Rc;
 
 /// The lane beside each row that draws its annotation or decoration.
 const GUTTER_LANE_WIDTH: f32 = 12.0;
@@ -16,17 +19,132 @@ enum DisplayRow {
     View { view: usize, row: usize },
 }
 
+/// A selection control decorates an existing separator or file line. It
+/// never inserts rows or changes how the renderer compares the two texts.
+#[derive(Clone, Copy)]
+pub(in crate::view) enum PatchControlTarget {
+    Hunk(usize),
+    Lines { old: Option<u32>, new: Option<u32> },
+}
+
+type PatchControl = dyn Fn(&DiffRenderer, PatchControlTarget, &mut gpui::App) -> Option<gpui::Div>;
+
+/// Draw the selection controls over the list's left padding. The list
+/// provides the exact visible range and snapped pitch, so empty rows need
+/// no wrappers and checkboxes never participate in sizing the text.
+struct PatchControls {
+    pane: Entity<DiffRenderer>,
+    side: Option<DiffLineSide>,
+    width: Pixels,
+}
+
+impl gpui::UniformListDecoration for PatchControls {
+    fn compute(
+        &self,
+        visible: Range<usize>,
+        _bounds: gpui::Bounds<Pixels>,
+        offset: gpui::Point<Pixels>,
+        pitch: Pixels,
+        _count: usize,
+        _window: &mut Window,
+        app: &mut gpui::App,
+    ) -> AnyElement {
+        self.pane.update(app, |pane, cx| {
+            let Some(control) = pane
+                .hosted_decor
+                .as_ref()
+                .and_then(|decor| decor.patch_control.as_ref())
+            else {
+                return div().into_any_element();
+            };
+            let controls = visible.filter_map(|row| {
+                let target = pane.patch_control_source(row, self.side)?;
+                let lane = control(pane, target, cx)?;
+                let scroll = match target {
+                    PatchControlTarget::Hunk(_) => offset.x,
+                    PatchControlTarget::Lines { .. } => px(0.0),
+                };
+                Some(
+                    lane.absolute()
+                        .left(-self.width - scroll)
+                        .top(pitch * row)
+                        .w(self.width)
+                        .h(pitch),
+                )
+            });
+            div()
+                .relative()
+                .size_full()
+                .children(controls)
+                .into_any_element()
+        })
+    }
+}
+
+/// What the owner gave for the file a renderer shows, as the renderer
+/// reads it.
+#[derive(Clone, Default)]
+pub(in crate::view) struct FileDecor {
+    annotations: Arc<DiffAnnotations>,
+    insets: Arc<[DiffInset]>,
+    views: Arc<[DiffHostedView]>,
+    actions: FileActions,
+}
+
+/// What a file's rows and selections run, from its owner's decoration.
+#[derive(Clone, Default)]
+pub(in crate::view) struct FileActions {
+    row_decor: Option<DiffRowDecorProvider>,
+    on_gutter_click: Option<DiffGutterAction>,
+    on_annotation_click: Option<DiffGutterAction>,
+    selection_actions: Rc<[DiffSelectionAction]>,
+    context_actions: Rc<[DiffSelectionAction]>,
+}
+
+impl From<DiffFileDecor> for FileDecor {
+    fn from(decor: DiffFileDecor) -> Self {
+        let mut seen = rustc_hash::FxHashSet::default();
+        Self {
+            annotations: decor.annotations,
+            insets: decor.insets.into(),
+            views: decor
+                .views
+                .into_iter()
+                .filter(|view| seen.insert(view.view().entity_id()))
+                .collect(),
+            actions: FileActions {
+                row_decor: decor.row_decor,
+                on_gutter_click: decor.on_gutter_click,
+                on_annotation_click: decor.on_annotation_click,
+                selection_actions: decor.selection_actions.into(),
+                context_actions: decor.context_actions.into(),
+            },
+        }
+    }
+}
+
+/// The same view at the same place.
+fn same_view(a: &DiffHostedView, b: &DiffHostedView) -> bool {
+    a.anchor() == b.anchor()
+        && a.placement() == b.placement()
+        && a.view().entity_id() == b.view().entity_id()
+}
+
 #[derive(Default)]
 pub(in crate::view) struct HostedDiffDecor {
+    patch_control: Option<std::rc::Rc<PatchControl>>,
     pub view_id: u64,
     pub options: DiffPaneOptions,
-    layout_before_one_sided: Option<DiffViewMode>,
-    pub annotations: Arc<DiffAnnotations>,
+    pub(super) stream_scroll: Option<gpui::ScrollHandle>,
+    annotations: Arc<DiffAnnotations>,
     /// The most people one annotation names, which the rows make room for.
     most_people: Option<usize>,
-    pub insets: Arc<[DiffInset]>,
+    insets: Arc<[DiffInset]>,
     projected_insets: Arc<[DiffInset]>,
     pub(super) views: super::hosted_views::HostedViews,
+    /// Each view's notifies, which measure it again before it next draws.
+    view_observers: FxHashMap<gpui::EntityId, gpui::Subscription>,
+    actions: FileActions,
     pub(super) row_height: Pixels,
     pub file_cache: Option<Arc<diff_cache::SharedFileDiffCache>>,
     pub(super) key: Option<(u64, u64, u64, usize, DiffViewMode, usize)>,
@@ -51,36 +169,38 @@ impl HostedDiffDecor {
 }
 
 impl DiffRenderer {
-    pub(in crate::view) fn hosted_one_sided_diff(&self) -> bool {
+    pub(in crate::view) fn set_patch_control(&mut self, control: std::rc::Rc<PatchControl>) {
         self.hosted_decor
-            .as_ref()
-            .is_some_and(|decor| decor.layout_before_one_sided.is_some())
+            .as_mut()
+            .expect("hosted diff")
+            .patch_control = Some(control);
     }
 
-    pub(in crate::view) fn sync_hosted_layout(
-        &mut self,
-        requested: Option<DiffViewMode>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let one_sided = self.one_sided_change_side().is_some();
-        let Some(decor) = &mut self.hosted_decor else {
-            return;
-        };
-        let layout = requested
-            .or(decor.layout_before_one_sided)
-            .unwrap_or(self.diff_view);
-        if one_sided != decor.layout_before_one_sided.is_some() {
-            self.diff_surface_memo.get_mut().take();
-        }
-        decor.layout_before_one_sided = one_sided.then_some(layout);
-        self.set_diff_view_mode(
-            if one_sided {
-                DiffViewMode::Inline
-            } else {
-                layout
-            },
-            cx,
-        );
+    pub(in crate::view) fn has_patch_controls(&self) -> bool {
+        self.hosted_decor
+            .as_ref()
+            .is_some_and(|decor| decor.patch_control.is_some())
+    }
+
+    pub(in crate::view) fn is_stream_section(&self) -> bool {
+        self.stream_scroll().is_some()
+    }
+
+    pub(in crate::view) fn stream_scroll(&self) -> Option<&gpui::ScrollHandle> {
+        self.hosted_decor.as_ref()?.stream_scroll.as_ref()
+    }
+
+    /// The height a stream section lays each row out at: the editor row
+    /// height, snapped as gpui will snap it.
+    pub(in crate::view) fn stream_section_row_pitch(
+        &self,
+        window: &Window,
+        cx: &mut App,
+    ) -> Pixels {
+        let asked = self
+            .theme
+            .editor_row_height(ui_scale::UiScale::current(cx).percent());
+        device_snapped(asked, window.scale_factor())
     }
 
     /// The hosted decoration when the list's rows are its projection's.
@@ -145,7 +265,7 @@ impl DiffRenderer {
         );
         let target = self.rendered_diff_target().cloned();
         decor
-            .options
+            .actions
             .context_actions
             .iter()
             .map(|action| {
@@ -162,7 +282,7 @@ impl DiffRenderer {
                                 && pane.rendered_diff_target() == target.as_ref()
                                 && pane.hosted_decor.as_ref().is_some_and(|decor| {
                                     decor
-                                        .options
+                                        .actions
                                         .context_actions
                                         .iter()
                                         .any(|action| std::rc::Rc::ptr_eq(&action.run, &run))
@@ -271,7 +391,7 @@ impl DiffRenderer {
         side: Option<DiffLineSide>,
     ) -> Option<gpui::Rgba> {
         let decor = self.hosted_decor.as_ref()?;
-        let provider = decor.options.decor.as_ref()?;
+        let provider = decor.actions.row_decor.as_ref()?;
         let (old, new) = self.hosted_line_numbers(row);
         let old = old.map(|line| (DiffLineSide::Old, line));
         let new = new.map(|line| (DiffLineSide::New, line));
@@ -400,9 +520,7 @@ impl DiffRenderer {
         })
     }
 
-    pub(in crate::view) fn hosted_scroll_anchor(
-        &self,
-    ) -> Option<gitcomet_extension_api::DiffScrollAnchor> {
+    pub(in crate::view) fn hosted_scroll_anchor(&self) -> Option<DiffScrollAnchor> {
         let display = self.hosted_scroll_top(&self.diff_scroll);
         let document = self
             .hosted_projection()
@@ -414,13 +532,17 @@ impl DiffRenderer {
                 })
             })
             .unwrap_or(display);
-        let (old, new) = self.hosted_line_numbers(document);
-        new.map(|line| gitcomet_extension_api::DiffScrollAnchor {
+        self.diff_line_anchor(document)
+    }
+
+    pub(super) fn diff_line_anchor(&self, row: usize) -> Option<DiffScrollAnchor> {
+        let (old, new) = self.hosted_line_numbers(row);
+        new.map(|line| DiffScrollAnchor {
             side: DiffLineSide::New,
             line,
         })
         .or_else(|| {
-            old.map(|line| gitcomet_extension_api::DiffScrollAnchor {
+            old.map(|line| DiffScrollAnchor {
                 side: DiffLineSide::Old,
                 line,
             })
@@ -465,24 +587,31 @@ impl DiffRenderer {
         true
     }
 
-    pub(in crate::view) fn set_hosted_decor(
-        &mut self,
-        view_id: u64,
-        options: DiffPaneOptions,
-        annotations: Arc<DiffAnnotations>,
-        insets: Arc<[DiffInset]>,
-        views: Arc<[DiffHostedView]>,
-    ) {
+    pub(in crate::view) fn set_hosted_options(&mut self, view_id: u64, options: DiffPaneOptions) {
         self.store.set_policy(options.policy);
         self.diff_show_line_numbers = options.policy.line_numbers;
-        let reset = self
-            .hosted_decor
-            .as_ref()
-            .is_none_or(|decor| !Arc::ptr_eq(&decor.insets, &insets));
         let decor = self.hosted_decor.get_or_insert_with(Default::default);
         decor.view_id = view_id;
         decor.options = options;
-        if !Arc::ptr_eq(&decor.annotations, &annotations) {
+    }
+
+    /// Shows `file`'s decoration in place of the one shown. What is the same
+    /// as before stays as it was: its rows are not placed again, and a view
+    /// that stays keeps its measured size and focus.
+    pub(in crate::view) fn set_file_decor(
+        &mut self,
+        file: FileDecor,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let renderer = cx.weak_entity();
+        let decor = self.hosted_decor.get_or_insert_with(Default::default);
+        let FileDecor {
+            annotations,
+            insets,
+            views,
+            actions,
+        } = file;
+        if *decor.annotations != *annotations {
             decor.most_people = annotations
                 .iter()
                 .filter_map(|(_, _, annotation)| match &annotation.glyph {
@@ -490,13 +619,50 @@ impl DiffRenderer {
                     _ => None,
                 })
                 .max();
+            decor.annotations = annotations;
         }
-        decor.annotations = annotations;
-        decor.insets = insets;
-        let reset = decor.views.set(views) || reset;
+        let mut reset = false;
+        if *decor.insets != *insets {
+            decor.insets = insets;
+            reset = true;
+        }
+        let shown = decor.views.views();
+        if shown.len() != views.len()
+            || !shown.iter().zip(views.iter()).all(|(a, b)| same_view(a, b))
+        {
+            let ids: rustc_hash::FxHashSet<_> =
+                views.iter().map(|view| view.view().entity_id()).collect();
+            decor.view_observers.retain(|id, _| ids.contains(id));
+            for view in views.iter() {
+                let id = view.view().entity_id();
+                let renderer = renderer.clone();
+                decor.view_observers.entry(id).or_insert_with(|| {
+                    view.observe(
+                        move |cx| {
+                            let _ = renderer.update(cx, |renderer, cx| {
+                                renderer.mark_hosted_view_notified(id);
+                                cx.notify();
+                            });
+                        },
+                        cx,
+                    )
+                });
+            }
+            reset |= decor.views.set(views);
+        }
+        decor.actions = actions;
         if reset {
             decor.key = None;
         }
+        cx.notify();
+    }
+
+    /// The selection actions of the file shown.
+    pub(in crate::view) fn hosted_selection_actions(&self) -> Option<Rc<[DiffSelectionAction]>> {
+        self.hosted_decor
+            .as_ref()
+            .map(|decor| decor.actions.selection_actions.clone())
+            .filter(|actions| !actions.is_empty())
     }
 
     // The hosted reads refresh the row index themselves: the host pane reads
@@ -633,11 +799,22 @@ impl DiffRenderer {
         );
         decor.line_rows = anchors;
         decor.key = Some(key);
+        self.invalidate_marker_rows();
     }
 
-    /// The column a hosted pane's rows start past, wide enough for its
-    /// largest group of people; zero in a pane that names none.
-    pub(in crate::view) fn hosted_people_column_width(&self, scale: ui_scale::UiScale) -> Pixels {
+    /// The column a hosted pane's rows start past.
+    pub(in crate::view) fn hosted_gutter_width(&self, scale: ui_scale::UiScale) -> Pixels {
+        if self.has_patch_controls() {
+            // The hunk button shares a row with the first line button
+            // when the comparison starts without a separator.
+            return scale.px(
+                if self.is_collapsed_diff_projection_active() && !self.structural_diff_active() {
+                    44.0
+                } else {
+                    28.0
+                },
+            );
+        }
         self.hosted_decor
             .as_ref()
             .and_then(|decor| decor.most_people)
@@ -709,6 +886,69 @@ impl DiffRenderer {
         let _syntax_pass = this.viewport_syntax.file.new.begin();
         Self::render_projected(this, range, Some(DiffLineSide::New), window, cx)
     }
+    pub(in crate::view) fn has_collapsed_hunk_header(&self, src_ix: usize) -> bool {
+        self.collapsed_diff_hunk_ix_by_src_ix
+            .get(&src_ix)
+            .and_then(|&ix| self.collapsed_diff_hunk_visible_indices.get(ix))
+            .and_then(|&visible| self.collapsed_visible_row(visible))
+            .and_then(|row| row.header_display_src_ix())
+            == Some(src_ix)
+    }
+
+    fn patch_control_source(
+        &self,
+        visible: usize,
+        side: Option<DiffLineSide>,
+    ) -> Option<PatchControlTarget> {
+        let source = self.diff_source_visible_ix_for_visible_ix(visible)?;
+        if visible > 0 && self.diff_source_visible_ix_for_visible_ix(visible - 1) == Some(source) {
+            return None;
+        }
+        if self.is_collapsed_diff_projection_active()
+            && let Some(CollapsedDiffVisibleRow::HunkHeader { display_src_ix, .. }) =
+                self.collapsed_visible_row(source)
+        {
+            // A structural block index is not a Git hunk. The trailing
+            // disclosure arrow has no hunk of its own.
+            return (side != Some(DiffLineSide::New) && !self.structural_diff_active())
+                .then_some(PatchControlTarget::Hunk(display_src_ix?));
+        }
+        let (old, new) = self.hosted_source_line_numbers(source);
+        Some(PatchControlTarget::Lines {
+            old: old.filter(|_| side != Some(DiffLineSide::New)),
+            new: new.filter(|_| side != Some(DiffLineSide::Old)),
+        })
+    }
+
+    fn hosted_display_row(&self, display: usize) -> DisplayRow {
+        self.hosted_projection()
+            .and_then(|d| d.display.get(display))
+            .copied()
+            .unwrap_or(DisplayRow::Document(display))
+    }
+
+    pub(in crate::view) fn with_patch_controls(
+        &self,
+        list: gpui::UniformList,
+        region: DiffTextRegion,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::UniformList {
+        if !self.has_patch_controls() {
+            return list;
+        }
+        let width = self.hosted_gutter_width(ui_scale::UiScale::current(cx));
+        let side = match region {
+            DiffTextRegion::Inline => None,
+            DiffTextRegion::SplitLeft => Some(DiffLineSide::Old),
+            DiffTextRegion::SplitRight => Some(DiffLineSide::New),
+        };
+        list.pl(width).with_decoration(PatchControls {
+            pane: cx.entity(),
+            side,
+            width,
+        })
+    }
+
     fn render_projected(
         this: &mut Self,
         range: Range<usize>,
@@ -721,7 +961,7 @@ impl DiffRenderer {
             Some(DiffLineSide::Old) => Self::render_diff_split_left_rows,
             Some(DiffLineSide::New) => Self::render_diff_split_right_rows,
         };
-        if this.hosted_decor.is_none() {
+        if this.hosted_decor.is_none() || this.has_patch_controls() {
             return render(this, range, window, cx);
         }
         this.forget_hosted_line_ends(side);
@@ -730,16 +970,9 @@ impl DiffRenderer {
         this.theme = this.row_theme();
         let document_rows: Vec<_> = range
             .clone()
-            .filter_map(|display| {
-                match this
-                    .hosted_projection()
-                    .and_then(|d| d.display.get(display))
-                    .copied()
-                    .unwrap_or(DisplayRow::Document(display))
-                {
-                    DisplayRow::Document(row) => Some(row),
-                    _ => None,
-                }
+            .filter_map(|display| match this.hosted_display_row(display) {
+                DisplayRow::Document(row) => Some(row),
+                _ => None,
             })
             .collect();
         let mut rendered_rows = std::collections::VecDeque::new();
@@ -761,12 +994,7 @@ impl DiffRenderer {
         let first = range.start;
         range
             .map(|display| {
-                let row = this
-                    .hosted_projection()
-                    .and_then(|d| d.display.get(display))
-                    .copied()
-                    .unwrap_or(DisplayRow::Document(display));
-                match row {
+                match this.hosted_display_row(display) {
                     DisplayRow::View { view, row } => {
                         this.render_hosted_view_row(view, row, side, display == first, cx)
                     }
@@ -836,27 +1064,27 @@ impl DiffRenderer {
                                 .or_else(|| old.map(|n| (DiffLineSide::Old, n))),
                         };
                         let scale = ui_scale::UiScale::current(cx);
-                        let column = this.hosted_people_column_width(scale);
+                        let column = this.hosted_gutter_width(scale);
+                        let decor = this.hosted_decor.as_ref().unwrap();
                         let lane_width = scale.px(GUTTER_LANE_WIDTH);
                         let Some((side, line)) = anchor else {
                             return row_with_lane(element, None, column, lane_width);
                         };
-                        let decor = this.hosted_decor.as_ref().unwrap();
                         let mark = decor
-                            .options
-                            .decor
+                            .actions
+                            .row_decor
                             .as_ref()
                             .and_then(|provider| provider(side, line));
                         let annotation = decor.annotations.get(side, line);
                         if mark.is_none()
                             && annotation.is_none()
-                            && decor.options.on_gutter_click.is_none()
+                            && decor.actions.on_gutter_click.is_none()
                         {
                             return row_with_lane(element, None, column, lane_width);
                         }
                         // The lane draws the annotation, so a click there is on it.
                         let on_annotation =
-                            annotation.and(decor.options.on_annotation_click.clone());
+                            annotation.and(decor.actions.on_annotation_click.clone());
                         // The annotation's people or glyph in its colour, or its
                         // colour filling the lane; with none, the decoration's
                         // tint and gutter text. The annotation's label is the
@@ -883,7 +1111,7 @@ impl DiffRenderer {
                         let tooltip = annotation.and_then(|a| a.label.clone());
                         let theme = this.theme;
                         let action = on_annotation
-                            .or_else(|| decor.options.on_gutter_click.clone())
+                            .or_else(|| decor.actions.on_gutter_click.clone())
                             .filter(|_| decor.options.policy.line_action);
 
                         let lane = div()
@@ -974,16 +1202,17 @@ impl DiffRenderer {
 fn row_with_lane(
     element: AnyElement,
     lane: Option<gpui::Stateful<gpui::Div>>,
-    people_column: Pixels,
+    column: Pixels,
     lane_width: Pixels,
 ) -> AnyElement {
-    if people_column > px(0.0) {
+    if column > px(0.0) {
         let lane = match lane {
-            Some(lane) => lane.flex_none().w(people_column).into_any_element(),
-            None => div().flex_none().w(people_column).into_any_element(),
+            Some(lane) => lane.flex_none().w(column).into_any_element(),
+            None => div().flex_none().w(column).into_any_element(),
         };
         return div()
             .flex()
+            .w_full()
             .child(lane)
             .child(div().flex_grow(1.0).child(element))
             .into_any_element();

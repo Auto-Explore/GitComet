@@ -3,6 +3,7 @@ use super::AnnotArea;
 use super::DiffStageHover;
 use super::StageGutterSpec;
 use super::annotation::AnnotHitboxes;
+use crate::view::pane_store::BlameNavigation;
 use gitcomet_core::domain::DiffLineKind;
 use gpui::App;
 use gpui::Bounds;
@@ -17,8 +18,7 @@ use std::hash::Hasher;
 /// Register hover handling for a row's stage-gutter button: on every mouse move
 /// it resolves whether the cursor is over this row (which reveals the button) and
 /// whether it is on the button itself (which brightens it and shows a tooltip),
-/// updating the view only when that changes. `column_bounds` narrows the row to
-/// one side in split views, where both columns paint their own button.
+/// updating the view only when that changes. Each split column has its own hitbox.
 pub(super) fn install_stage_gutter_hover_handler(
     window: &mut Window,
     view: &Entity<DiffRenderer>,
@@ -26,20 +26,18 @@ pub(super) fn install_stage_gutter_hover_handler(
     spec: StageGutterSpec,
     hitbox: &Hitbox,
     row_hitbox: &Hitbox,
-    column_bounds: Option<Bounds<Pixels>>,
 ) {
     window.on_mouse_event({
         let view = view.clone();
         let hitbox = hitbox.clone();
         let row_hitbox = row_hitbox.clone();
-        move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+        move |_: &gpui::MouseMoveEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble {
                 return;
             }
             // Hover follows the hit test, so a panel painted over the diff hides
             // the button underneath instead of revealing it through the overlay.
-            let on_row = row_hitbox.is_hovered(window)
-                && column_bounds.is_none_or(|bounds| bounds.contains(&event.position));
+            let on_row = row_hitbox.is_hovered(window);
             let next = on_row.then(|| DiffStageHover {
                 visible_ix,
                 slot: spec.slot,
@@ -85,24 +83,24 @@ pub(super) fn install_blame_annotation_mouse_handler(
     prior_enabled: bool,
     browse_enabled: bool,
 ) {
+    let historical_path = source_path.unwrap_or_else(|| path.clone());
+    let prior = match prior_commit {
+        Some(base) => BlameNavigation::File(base, historical_path.clone()),
+        None => BlameNavigation::Parent(commit_id.clone(), historical_path.clone()),
+    };
     for (name, hitbox, enabled, action) in [
         (
             "details",
             message_hitbox,
             message_enabled,
-            BlameClickAction::OpenDetails,
+            BlameNavigation::Commit(commit_id.clone()),
         ),
-        (
-            "prior",
-            prior_icon_hitbox,
-            prior_enabled,
-            BlameClickAction::PriorRevision,
-        ),
+        ("prior", prior_icon_hitbox, prior_enabled, prior),
         (
             "browse",
             browse_icon_hitbox,
             browse_enabled,
-            BlameClickAction::Browse,
+            BlameNavigation::File(commit_id.clone(), historical_path),
         ),
     ] {
         if !enabled {
@@ -113,9 +111,6 @@ pub(super) fn install_blame_annotation_mouse_handler(
             (&scope, name, commit_id.as_ref(), &path),
         );
         let view = view.clone();
-        let commit_id = commit_id.clone();
-        let historical_path = source_path.as_deref().unwrap_or(&path).to_path_buf();
-        let prior_commit = prior_commit.clone();
         crate::kit::click::on_canvas_click(
             window,
             target,
@@ -124,45 +119,15 @@ pub(super) fn install_blame_annotation_mouse_handler(
             true,
             move |_, _, cx| {
                 view.update(cx, |this, cx| {
-                    let Some(repo_id) = this.active_repo_id() else {
+                    let Some(repo) = this.active_repo() else {
                         return;
                     };
-                    let msg = match action {
-                        BlameClickAction::Browse => Msg::OpenFileAtCommit {
-                            repo_id,
-                            commit_id: commit_id.clone(),
-                            path: historical_path.clone(),
-                        },
-                        BlameClickAction::PriorRevision => match prior_commit.clone() {
-                            Some(base) => Msg::OpenFileAtCommit {
-                                repo_id,
-                                commit_id: base,
-                                path: historical_path.clone(),
-                            },
-                            None => Msg::OpenFileAtCommitParent {
-                                repo_id,
-                                commit_id: commit_id.clone(),
-                                path: historical_path.clone(),
-                            },
-                        },
-                        BlameClickAction::OpenDetails => Msg::SelectCommit {
-                            request_id: None,
-                            repo_id,
-                            commit_id: commit_id.clone(),
-                        },
-                    };
-                    this.store.dispatch(msg);
+                    this.store.navigate_blame(repo, action.clone());
                     cx.notify();
                 });
             },
         );
     }
-}
-
-enum BlameClickAction {
-    OpenDetails,
-    PriorRevision,
-    Browse,
 }
 
 /// Register hover handling for a row's annotation column. On every mouse move it
@@ -229,69 +194,23 @@ pub(super) fn install_blame_annotation_hover_handler(
     });
 }
 
-#[derive(Clone, Debug)]
-pub(super) enum DiffRowTextRegions {
-    Single {
-        region: DiffTextRegion,
-        bounds: Bounds<Pixels>,
-    },
-    Split {
-        left_bounds: Bounds<Pixels>,
-        right_bounds: Bounds<Pixels>,
-    },
+/// A canvas covers one column, including in the split layout.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DiffRowTextRegion {
+    pub(super) region: DiffTextRegion,
+    pub(super) bounds: Bounds<Pixels>,
 }
 
-impl DiffRowTextRegions {
-    pub(super) fn single(region: DiffTextRegion, bounds: Bounds<Pixels>) -> Self {
-        Self::Single { region, bounds }
-    }
-
-    pub(super) fn split(left_bounds: Bounds<Pixels>, right_bounds: Bounds<Pixels>) -> Self {
-        Self::Split {
-            left_bounds,
-            right_bounds,
-        }
-    }
-
-    fn region_at(&self, position: gpui::Point<Pixels>) -> Option<DiffTextRegion> {
-        match self {
-            Self::Single { region, bounds } => bounds.contains(&position).then_some(*region),
-            Self::Split {
-                left_bounds,
-                right_bounds,
-            } => {
-                if left_bounds.contains(&position) {
-                    Some(DiffTextRegion::SplitLeft)
-                } else if right_bounds.contains(&position) {
-                    Some(DiffTextRegion::SplitRight)
-                } else {
-                    None
-                }
-            }
-        }
+impl DiffRowTextRegion {
+    fn region_at(self, position: gpui::Point<Pixels>) -> Option<DiffTextRegion> {
+        self.bounds.contains(&position).then_some(self.region)
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum DiffRowRightClickBehavior {
-    OpenContextMenu,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum DiffRowMouseUpBehavior {
-    None,
-    HandlePatchRowClick,
-}
-
-#[derive(Clone, Debug)]
 pub(super) struct DiffRowMouseHandlers {
     pub(super) row_hitbox: Hitbox,
-    pub(super) regions: DiffRowTextRegions,
-    pub(super) right_click: DiffRowRightClickBehavior,
-    pub(super) mouse_up: DiffRowMouseUpBehavior,
-    /// Stage/unstage buttons painted in this row's gutter(s): one per column, so
-    /// at most two in split views and at most one anywhere else.
-    pub(super) stage: Vec<StageGutterMouse>,
+    pub(super) text: DiffRowTextRegion,
+    pub(super) stage: Option<StageGutterMouse>,
 }
 
 /// Click routing for one stage/unstage button.
@@ -299,15 +218,6 @@ pub(super) struct DiffRowMouseHandlers {
 pub(super) struct StageGutterMouse {
     pub(super) hitbox: Hitbox,
     pub(super) kind: DiffLineKind,
-}
-
-impl StageGutterMouse {
-    fn hovered(buttons: &[Self], window: &Window) -> Option<DiffLineKind> {
-        buttons
-            .iter()
-            .find(|button| button.hitbox.is_hovered(window))
-            .map(|button| button.kind)
-    }
 }
 
 /// Row mouse handlers are window-level listeners: they see every event, whatever
@@ -360,15 +270,13 @@ pub(super) fn install_diff_row_mouse_handlers(
 ) {
     let DiffRowMouseHandlers {
         row_hitbox,
-        regions,
-        right_click,
-        mouse_up,
+        text,
         stage,
     } = handlers;
-    if mouse_up != DiffRowMouseUpBehavior::None {
+    {
         let target = diff_canvas_click_target(view, visible_ix, "row", cx);
         let view = view.clone();
-        let stage = stage.clone();
+        let stage = stage.as_ref().map(|button| button.hitbox.clone());
         crate::kit::click::on_canvas_click(
             window,
             target,
@@ -376,7 +284,10 @@ pub(super) fn install_diff_row_mouse_handlers(
             gpui::MouseButton::Left,
             false,
             move |event, window, cx| {
-                if StageGutterMouse::hovered(&stage, window).is_some() {
+                if stage
+                    .as_ref()
+                    .is_some_and(|hitbox| hitbox.is_hovered(window))
+                {
                     return;
                 }
                 view.update(cx, |this, cx| {
@@ -393,8 +304,7 @@ pub(super) fn install_diff_row_mouse_handlers(
         );
     }
     let text_hitbox = row_hitbox.clone();
-    let text_regions = regions.clone();
-    let stage_for_down = stage.clone();
+    let stage_for_down = stage.as_ref().map(|button| button.hitbox.clone());
     window.on_mouse_event({
         let view = view.clone();
         move |event: &gpui::MouseDownEvent, phase, window, cx| {
@@ -405,10 +315,13 @@ pub(super) fn install_diff_row_mouse_handlers(
             }
             let focus = view.read(cx).diff_panel_focus_handle.clone();
             window.focus(&focus, cx);
-            if StageGutterMouse::hovered(&stage_for_down, window).is_some() {
+            if stage_for_down
+                .as_ref()
+                .is_some_and(|hitbox| hitbox.is_hovered(window))
+            {
                 return;
             }
-            if let Some(region) = text_regions.region_at(event.position) {
+            if let Some(region) = text.region_at(event.position) {
                 view.update(cx, |this, cx| {
                     this.handle_diff_text_mouse_down(
                         visible_ix,
@@ -432,29 +345,25 @@ pub(super) fn install_diff_row_mouse_handlers(
         gpui::MouseButton::Right,
         true,
         move |event, window, cx| {
-            if let Some(region) = regions.region_at(event.position()) {
-                match right_click {
-                    DiffRowRightClickBehavior::OpenContextMenu => {
-                        menu_view.update(cx, |this, cx| {
-                            this.open_diff_editor_context_menu(
-                                visible_ix,
-                                region,
-                                event.position(),
-                                window,
-                                cx,
-                            );
-                            cx.notify();
-                        })
-                    }
-                }
+            if let Some(region) = text.region_at(event.position()) {
+                menu_view.update(cx, |this, cx| {
+                    this.open_diff_editor_context_menu(
+                        visible_ix,
+                        region,
+                        event.position(),
+                        window,
+                        cx,
+                    );
+                    cx.notify();
+                });
             }
         },
     );
-    for (slot, button) in stage.into_iter().enumerate() {
+    if let Some(button) = stage {
         let target = diff_canvas_click_target(
             view,
             visible_ix,
-            ("stage", slot, std::mem::discriminant(&button.kind)),
+            ("stage", text.region, std::mem::discriminant(&button.kind)),
             cx,
         );
         let view = view.clone();

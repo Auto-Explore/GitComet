@@ -417,6 +417,9 @@ class ScenarioTests(unittest.TestCase):
 
 class TransportFailureTests(unittest.TestCase):
     def response(self, server):
+        # A 500 response can arrive before the handler records the failure.
+        # Have server_close() join this test's handler before we read records.
+        server.daemon_threads = False
         with closing(http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)) as connection:
             connection.request("GET", "/remote.git/info/refs?service=git-upload-pack")
             reply = connection.getresponse()

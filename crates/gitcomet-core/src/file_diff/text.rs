@@ -93,10 +93,10 @@ fn count_slice_bytes_read(_bytes: usize) {
     FILE_SLICE_BYTES_READ.with(|read| read.set(read.get() + _bytes));
 }
 
-fn open_slice_file(path: &PathBuf) -> std::io::Result<File> {
+fn open_slice_file(path: &std::path::Path) -> std::io::Result<File> {
     #[cfg(any(test, feature = "test-support"))]
     FILE_SLICE_OPENS.with(|opens| opens.set(opens.get() + 1));
-    File::open(path)
+    crate::filesystem::open_regular_read_source(path)
 }
 
 /// While the guard lives, source-backed line slices read on this thread come
@@ -298,10 +298,9 @@ pub(super) fn read_utf8_file_subslice_with_range(
         return Some((Arc::from(""), resolved_range));
     }
 
-    String::from_utf8(bytes[local_start..local_end].to_vec())
+    std::str::from_utf8(&bytes[local_start..local_end])
         .ok()
-        .map(Arc::from)
-        .map(|text| (text, resolved_range))
+        .map(|text| (Arc::from(text), resolved_range))
 }
 
 impl FileDiffLineText {

@@ -11,114 +11,18 @@ pub(in crate::view) fn diff_text_display_len(tab_width: usize, text: &str) -> us
     crate::view::tab_width::expanded_len(tab_width, text)
 }
 
-fn scrollbar_markers_from_bucket_flags(buckets: &[u8]) -> Vec<components::ScrollbarMarker> {
-    let bucket_count = buckets.len();
-    if bucket_count == 0 {
-        return Vec::new();
-    }
-
-    let mut out = Vec::with_capacity(bucket_count);
-    let mut ix = 0usize;
-    while ix < bucket_count {
-        let flag = buckets[ix];
-        if flag == 0 {
-            ix += 1;
-            continue;
-        }
-
-        let start = ix;
-        ix += 1;
-        while ix < bucket_count && buckets[ix] == flag {
-            ix += 1;
-        }
-        let end = ix; // exclusive
-
-        let kind = match flag {
-            1 => components::ScrollbarMarkerKind::Add,
-            2 => components::ScrollbarMarkerKind::Remove,
-            _ => components::ScrollbarMarkerKind::Modify,
-        };
-
-        out.push(components::ScrollbarMarker {
-            start: start as f32 / bucket_count as f32,
-            end: end as f32 / bucket_count as f32,
-            kind,
-        });
-    }
-
-    out
-}
-
-pub(super) fn scrollbar_markers_from_flags(
-    len: usize,
-    mut flag_at_index: impl FnMut(usize) -> u8,
-) -> Vec<components::ScrollbarMarker> {
-    if len == 0 {
-        return Vec::new();
-    }
-
-    let bucket_count = 240usize.min(len).max(1);
-    let mut buckets = vec![0u8; bucket_count];
-    for ix in 0..len {
-        let flag = flag_at_index(ix);
-        if flag == 0 {
-            continue;
-        }
-        let b = (ix * bucket_count) / len;
-        if let Some(cell) = buckets.get_mut(b) {
-            *cell |= flag;
-        }
-    }
-
-    scrollbar_markers_from_bucket_flags(buckets.as_slice())
-}
-
-pub(super) fn scrollbar_markers_from_visible_ranges(
-    len: usize,
-    ranges: impl IntoIterator<Item = (usize, usize, u8)>,
-) -> Vec<components::ScrollbarMarker> {
-    if len == 0 {
-        return Vec::new();
-    }
-
-    let bucket_count = 240usize.min(len).max(1);
-    let mut buckets = vec![0u8; bucket_count];
-    for (start, end, flag) in ranges {
-        if flag == 0 || start >= end || start >= len {
-            continue;
-        }
-        let clamped_end = end.min(len);
-        if clamped_end <= start {
-            continue;
-        }
-
-        let bucket_start = start.saturating_mul(bucket_count) / len;
-        let bucket_end = clamped_end.saturating_sub(1).saturating_mul(bucket_count) / len;
-        for bucket_ix in bucket_start..=bucket_end.min(bucket_count.saturating_sub(1)) {
-            if let Some(cell) = buckets.get_mut(bucket_ix) {
-                *cell |= flag;
-            }
-        }
-    }
-
-    scrollbar_markers_from_bucket_flags(buckets.as_slice())
+// A context record can also be a Git notice, such as a missing newline.
+// Remove a patch prefix only when the corresponding sign is present.
+fn diff_content_start(kind: gitcomet_core::domain::DiffLineKind, text: &str) -> usize {
+    use gitcomet_core::domain::DiffLineKind::{Add, Context, Remove};
+    usize::from(matches!(
+        (kind, text.as_bytes().first()),
+        (Add, Some(b'+')) | (Remove, Some(b'-')) | (Context, Some(b' '))
+    ))
 }
 
 pub(super) fn diff_content_text(line: &AnnotatedDiffLine) -> &str {
-    match line.kind {
-        gitcomet_core::domain::DiffLineKind::Add => {
-            line.text.strip_prefix('+').unwrap_or(&line.text)
-        }
-        gitcomet_core::domain::DiffLineKind::Remove => {
-            line.text.strip_prefix('-').unwrap_or(&line.text)
-        }
-        gitcomet_core::domain::DiffLineKind::Context => {
-            line.text.strip_prefix(' ').unwrap_or(&line.text)
-        }
-        gitcomet_core::domain::DiffLineKind::Header | gitcomet_core::domain::DiffLineKind::Hunk => {
-            &line.text
-        }
-    }
+    &line.text[diff_content_start(line.kind, &line.text)..]
 }
 
 pub(super) fn diff_content_line_text(
@@ -131,14 +35,7 @@ pub(super) fn diff_content_line_slice(
     kind: gitcomet_core::domain::DiffLineKind,
     text: &gitcomet_core::domain::SharedLineText,
 ) -> gitcomet_core::file_diff::FileDiffLineText {
-    let content_start = match kind {
-        gitcomet_core::domain::DiffLineKind::Add
-        | gitcomet_core::domain::DiffLineKind::Remove
-        | gitcomet_core::domain::DiffLineKind::Context => 1,
-        gitcomet_core::domain::DiffLineKind::Header | gitcomet_core::domain::DiffLineKind::Hunk => {
-            0
-        }
-    };
+    let content_start = diff_content_start(kind, text);
     text.slice(content_start..text.len())
         .unwrap_or_else(|| text.clone())
         .into()
@@ -186,10 +83,6 @@ pub(super) fn image_format_for_bytes(bytes: &[u8]) -> Option<gpui::ImageFormat> 
 const SVG_PREVIEW_MIN_RASTER_WIDTH_PX: f32 = 1024.0;
 const SVG_PREVIEW_MAX_RASTER_EDGE_PX: f32 = 4096.0;
 
-pub(in crate::view) fn fill_svg_viewport_white(pixmap: &mut resvg::tiny_skia::Pixmap) {
-    pixmap.fill(resvg::tiny_skia::Color::WHITE);
-}
-
 pub(in crate::view) fn rasterize_svg_png(
     svg_bytes: &[u8],
     target_width_px: f32,
@@ -221,7 +114,6 @@ pub(in crate::view) fn rasterize_svg_png(
     let raster_height = raster_height.max(1.0) as u32;
 
     let mut pixmap = resvg::tiny_skia::Pixmap::new(raster_width, raster_height)?;
-    fill_svg_viewport_white(&mut pixmap);
     let transform = resvg::tiny_skia::Transform::from_scale(
         raster_width as f32 / svg_width,
         raster_height as f32 / svg_height,
@@ -239,80 +131,69 @@ pub(super) fn rasterize_svg_preview_png(svg_bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct ParsedHunkHeader {
-    pub(super) old: String,
-    pub(super) new: String,
-    pub(super) heading: Option<String>,
+pub(super) struct ParsedHunkHeader<'a> {
+    pub(super) old: &'a str,
+    pub(super) new: &'a str,
+    pub(super) heading: Option<&'a str>,
     pub(super) old_start_line: u32,
     pub(super) old_line_count: u32,
     pub(super) new_start_line: u32,
     pub(super) new_line_count: u32,
 }
 
-pub(super) fn parse_unified_hunk_header_for_display(text: &str) -> Option<ParsedHunkHeader> {
-    fn parse_range(token: &str, prefix: char) -> Option<(String, u32, u32)> {
-        let body = token.strip_prefix(prefix)?;
-        let (start_text, count_text) = body.split_once(',').unwrap_or((body, "1"));
-        let start_line = start_text.parse::<u32>().ok()?;
-        let line_count = count_text.parse::<u32>().ok()?;
-        Some((token.to_string(), start_line, line_count))
-    }
-
-    let text = text.strip_prefix("@@")?.trim_start();
-    let (ranges, rest) = text.split_once("@@")?;
-    let ranges = ranges.trim();
-    let heading = rest.trim();
-
-    let mut it = ranges.split_whitespace();
-    let (old, old_start_line, old_line_count) = parse_range(it.next()?.trim(), '-')?;
-    let (new, new_start_line, new_line_count) = parse_range(it.next()?.trim(), '+')?;
-
+pub(super) fn parse_unified_hunk_header_for_display(text: &str) -> Option<ParsedHunkHeader<'_>> {
+    let header = gitcomet_core::diff::parse_unified_hunk_header(text.as_bytes())?;
+    let [old, new] = header.two_way()?;
+    let heading = std::str::from_utf8(header.heading).ok()?.trim();
     Some(ParsedHunkHeader {
-        old,
-        new,
-        heading: (!heading.is_empty()).then_some(heading.to_string()),
-        old_start_line,
-        old_line_count,
-        new_start_line,
-        new_line_count,
+        old: old.label,
+        new: new.label,
+        heading: (!heading.is_empty()).then_some(heading),
+        old_start_line: old.start,
+        old_line_count: old.count,
+        new_start_line: new.start,
+        new_line_count: new.count,
     })
 }
 
-pub(super) fn compute_diff_file_stats(
-    diff: &[impl UnifiedDiffLine],
-) -> Vec<Option<(usize, usize)>> {
-    let mut stats: Vec<Option<(usize, usize)>> = vec![None; diff.len()];
+#[derive(Clone, Copy, Default)]
+pub(super) struct PatchFileStats {
+    pub(super) header: usize,
+    pub(super) added: usize,
+    pub(super) removed: usize,
+    pub(super) side: Option<gitcomet_core::domain::DiffPreviewTextSide>,
+}
 
-    let mut current_file_header_ix: Option<usize> = None;
-    let mut adds = 0usize;
-    let mut removes = 0usize;
+pub(super) fn compute_diff_file_stats(diff: &[impl UnifiedDiffLine]) -> Vec<PatchFileStats> {
+    use gitcomet_core::domain::{DiffLineKind, DiffPreviewTextSide};
 
+    let mut files = Vec::new();
     for (ix, line) in diff.iter().enumerate() {
-        let is_file_header = matches!(line.kind(), gitcomet_core::domain::DiffLineKind::Header)
-            && line.text().starts_with("diff --git ");
-
-        if is_file_header {
-            if let Some(header_ix) = current_file_header_ix.take() {
-                stats[header_ix] = Some((adds, removes));
-            }
-            current_file_header_ix = Some(ix);
-            adds = 0;
-            removes = 0;
+        if line.kind() == DiffLineKind::Header && line.text().starts_with("diff --git ") {
+            files.push(PatchFileStats {
+                header: ix,
+                ..Default::default()
+            });
             continue;
         }
-
+        let Some(file) = files.last_mut() else {
+            continue;
+        };
         match line.kind() {
-            gitcomet_core::domain::DiffLineKind::Add => adds += 1,
-            gitcomet_core::domain::DiffLineKind::Remove => removes += 1,
+            DiffLineKind::Add => file.added += 1,
+            DiffLineKind::Remove => file.removed += 1,
+            DiffLineKind::Header => {
+                let text = line.text();
+                if text.starts_with("new file mode ") || text == "--- /dev/null" {
+                    file.side = Some(DiffPreviewTextSide::New);
+                } else if text.starts_with("deleted file mode ") || text == "+++ /dev/null" {
+                    file.side = Some(DiffPreviewTextSide::Old);
+                }
+            }
             _ => {}
         }
     }
-
-    if let Some(header_ix) = current_file_header_ix {
-        stats[header_ix] = Some((adds, removes));
-    }
-
-    stats
+    files
 }
 
 pub(super) fn compute_diff_file_for_src_ix(diff: &[impl UnifiedDiffLine]) -> Vec<Option<Arc<str>>> {

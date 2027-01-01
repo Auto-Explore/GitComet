@@ -38,7 +38,7 @@ const DATE_BUCKET_SECS: u64 = 60;
 pub(in crate::view) enum RowsCacheOwner {
     BranchCheckout,
     BranchRefs,
-    Upstream,
+    RemoteBranch,
     Workspace,
     RepoPicker,
     Stash,
@@ -137,10 +137,44 @@ pub(in crate::view) fn loadable_kind<T>(loadable: &Loadable<T>) -> u8 {
 
 /// Coarsens a clock reading for signatures whose rows show relative dates, so
 /// they rebuild at most once a bucket rather than on every frame.
-pub(in crate::view) fn date_bucket(now: SystemTime) -> u64 {
+fn date_bucket(now: SystemTime) -> u64 {
     now.duration_since(SystemTime::UNIX_EPOCH)
         .map(|since| since.as_secs() / DATE_BUCKET_SECS)
         .unwrap_or(0)
+}
+
+/// The bucket of the current clock reading.
+pub(in crate::view) fn current_date_bucket() -> u64 {
+    #[cfg(test)]
+    if let Some(held) = HELD_DATE_BUCKET.get() {
+        return held;
+    }
+    date_bucket(SystemTime::now())
+}
+
+#[cfg(test)]
+thread_local! {
+    static HELD_DATE_BUCKET: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Keeps this thread's bucket still until dropped, so that a test's cached rows
+/// do not rebuild when the minute turns.
+#[cfg(test)]
+pub(in crate::view) struct HeldDateBucket(());
+
+#[cfg(test)]
+impl HeldDateBucket {
+    pub(in crate::view) fn hold() -> Self {
+        HELD_DATE_BUCKET.set(Some(date_bucket(SystemTime::now())));
+        Self(())
+    }
+}
+
+#[cfg(test)]
+impl Drop for HeldDateBucket {
+    fn drop(&mut self) {
+        HELD_DATE_BUCKET.set(None);
+    }
 }
 
 /// A built row model plus the layout that filtering produced for it.
@@ -176,11 +210,18 @@ impl<T> CachedRows<T> {
     }
 
     pub(in crate::view) fn filtered_len(&self) -> usize {
-        self.layout.item_indices.len()
+        self.layout.row_count()
     }
 
     pub(in crate::view) fn filtered_payload(&self, index: usize) -> Option<&T> {
-        self.payloads.get(*self.layout.item_indices.get(index)?)
+        self.payloads.get(self.layout.original_index(index)?)
+    }
+
+    pub(in crate::view) fn position(&self, target: &T) -> Option<usize>
+    where
+        T: Eq,
+    {
+        (0..self.filtered_len()).find(|&ix| self.filtered_payload(ix) == Some(target))
     }
 
     /// Used when there is no repository to build rows from.
@@ -194,9 +235,7 @@ impl<T> CachedRows<T> {
         })
     }
 
-    /// Payloads of the rows that survived the filter, in the order the picker
-    /// renders them — the list keyboard navigation walks, so Enter can never
-    /// land on a different row than the highlighted one.
+    #[cfg(test)]
     pub(in crate::view) fn filtered_payloads(&self) -> Vec<T>
     where
         T: Clone,
@@ -222,6 +261,36 @@ impl<T> Default for RowsCache<T> {
 }
 
 impl<T> RowsCache<T> {
+    /// Reconcile a keyboard cursor with a refresh of the same search.
+    /// Use the payload the user saw, even when filtering had clamped the
+    /// cursor. A new row at the old index must never inherit Enter.
+    pub(super) fn refreshed_selection(
+        &self,
+        query: &str,
+        index: usize,
+        current: impl FnOnce() -> Rc<CachedRows<T>>,
+    ) -> Option<usize>
+    where
+        T: Eq,
+    {
+        let previous = self
+            .slot
+            .borrow()
+            .as_ref()
+            .filter(|(key, _)| key.query == query)
+            .map(|(_, rows)| Rc::clone(rows))?;
+        let rows = current();
+        if Rc::ptr_eq(&previous, &rows) {
+            return Some(index);
+        }
+        let old_index = index.min(previous.filtered_len().saturating_sub(1));
+        let target = previous.filtered_payload(old_index)?;
+        if rows.filtered_payload(old_index) == Some(target) {
+            return Some(old_index);
+        }
+        rows.position(target)
+    }
+
     /// Observe completed filtering without doing the work being measured.
     pub(in crate::view) fn filtered_len_for_query(&self, query: &str) -> Option<usize> {
         self.slot
@@ -441,6 +510,8 @@ mod tests {
 
     #[test]
     fn filtered_payloads_follow_the_layout_order() {
+        use super::super::picker_nav::PickerNavRows as _;
+
         let items = vec![
             components::PickerPromptItem::plain("zulu-a"),
             components::PickerPromptItem::plain("alpha"),
@@ -456,8 +527,64 @@ mod tests {
 
         // "alpha" matches at index 0 and sorts ahead of "zulu-a"'s later hit, so
         // the payloads come back in render order, not declaration order.
-        assert_eq!(cached.filtered_payloads(), vec![20u8, 10u8]);
+        assert_eq!(Rc::new(cached).to_vec(), vec![20u8, 10u8]);
     }
+    #[test]
+    fn large_picker_clones_only_the_enter_target() {
+        use super::super::picker_nav::{
+            PickerNavKeys, PickerNavOutcome, PickerNavRows, handle_picker_nav,
+        };
+        use std::{cell::Cell, path::PathBuf};
+        struct CountedPath(PathBuf, Rc<Cell<usize>>);
+        impl Clone for CountedPath {
+            fn clone(&self) -> Self {
+                self.1.set(self.1.get() + 1);
+                Self(self.0.clone(), self.1.clone())
+            }
+        }
+        let clones = Rc::new(Cell::new(0));
+        let cache = RowsCache::default();
+        let key = RowsCacheKey::new(RowsCacheOwner::FileHistory, 1, "");
+        let rows = get_or_build(&cache, key, |_| {
+            let (items, paths) = (0..50_000)
+                .map(|i| {
+                    let name = format!("src/file-{i:05}.rs");
+                    let path = CountedPath(PathBuf::from(&name), clones.clone());
+                    (components::PickerPromptItem::plain(name), path)
+                })
+                .unzip();
+            (items, paths, None)
+        });
+        let mut selected = None;
+        let down = PickerNavKeys {
+            arrow_down: true,
+            ..Default::default()
+        };
+        for _ in 0..100 {
+            let list = rows.clone();
+            assert!(matches!(
+                handle_picker_nav(&down, &mut selected, list.len(), 10),
+                PickerNavOutcome::Navigated
+            ));
+        }
+        assert_eq!(selected, Some(99));
+        assert_eq!(clones.get(), 0);
+        let enter = PickerNavKeys {
+            enter: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            handle_picker_nav(&enter, &mut selected, rows.len(), 10),
+            PickerNavOutcome::Enter
+        ));
+        assert_eq!(
+            rows.selected(selected).unwrap().0,
+            PathBuf::from("src/file-00099.rs")
+        );
+        assert_eq!(clones.get(), 1);
+        assert!(rows.get(rows.len()).is_none());
+    }
+
     #[test]
     fn filtering_shares_models_but_invalidates_geometry_and_data_changes_rebuild() {
         let cache = RowsCache::default();

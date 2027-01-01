@@ -870,21 +870,21 @@ fn chip_sync(chips: &HistoryBranchChips) -> HistoryBranchSync {
 /// Each row of the pill-state table, from the branch data the backend lists.
 #[test]
 fn branch_chip_sync_follows_upstream_divergence_and_publication() {
-    let unmeasured = BranchPublication::NotMeasured;
+    use BranchPublication::NotMeasured;
     let cases = [
         (
-            sync_branch("a", &commit_id("a"), true, Some((0, 0)), unmeasured),
+            sync_branch("a", &commit_id("a"), true, Some((0, 0)), NotMeasured),
             HistoryBranchSync::Settled,
         ),
         (
-            sync_branch("a", &commit_id("a"), true, Some((2, 0)), unmeasured),
+            sync_branch("a", &commit_id("a"), true, Some((2, 0)), NotMeasured),
             HistoryBranchSync::Tracking {
                 ahead: 2,
                 behind: 0,
             },
         ),
         (
-            sync_branch("a", &commit_id("a"), true, Some((2, 3)), unmeasured),
+            sync_branch("a", &commit_id("a"), true, Some((2, 3)), NotMeasured),
             HistoryBranchSync::Tracking {
                 ahead: 2,
                 behind: 3,
@@ -892,7 +892,7 @@ fn branch_chip_sync_follows_upstream_divergence_and_publication() {
         ),
         // A pending upstream has no divergence yet.
         (
-            sync_branch("a", &commit_id("a"), true, None, unmeasured),
+            sync_branch("a", &commit_id("a"), true, None, NotMeasured),
             HistoryBranchSync::Settled,
         ),
         (
@@ -917,7 +917,7 @@ fn branch_chip_sync_follows_upstream_divergence_and_publication() {
         ),
         // No remote at all.
         (
-            sync_branch("a", &commit_id("a"), false, None, unmeasured),
+            sync_branch("a", &commit_id("a"), false, None, NotMeasured),
             HistoryBranchSync::Settled,
         ),
         (
@@ -926,7 +926,13 @@ fn branch_chip_sync_follows_upstream_divergence_and_publication() {
                 &commit_id("a"),
                 false,
                 None,
-                BranchPublication::UpstreamGone,
+                BranchPublication::UpstreamGone(
+                    Upstream {
+                        remote: "origin".into(),
+                        branch: "a".into(),
+                    }
+                    .into(),
+                ),
             ),
             HistoryBranchSync::UpstreamGone,
         ),
@@ -985,17 +991,17 @@ fn refs_hover_says_the_sync_state_in_words() {
             .as_ref()
             .map(|s| s.to_string())
     };
-    let unmeasured = BranchPublication::NotMeasured;
+    use BranchPublication::NotMeasured;
     assert_eq!(
-        status(sync_branch("side", &tip, true, Some((1, 0)), unmeasured)).as_deref(),
+        status(sync_branch("side", &tip, true, Some((1, 0)), NotMeasured)).as_deref(),
         Some("1 commit not pushed to origin/side")
     );
     assert_eq!(
-        status(sync_branch("side", &tip, true, Some((0, 3)), unmeasured)).as_deref(),
+        status(sync_branch("side", &tip, true, Some((0, 3)), NotMeasured)).as_deref(),
         Some("3 commits to pull from origin/side")
     );
     assert_eq!(
-        status(sync_branch("side", &tip, true, Some((2, 3)), unmeasured)).as_deref(),
+        status(sync_branch("side", &tip, true, Some((2, 3)), NotMeasured)).as_deref(),
         Some("2 commits not pushed and 3 to pull from origin/side")
     );
     assert_eq!(
@@ -1026,13 +1032,19 @@ fn refs_hover_says_the_sync_state_in_words() {
             &tip,
             false,
             None,
-            BranchPublication::UpstreamGone
+            BranchPublication::UpstreamGone(
+                Upstream {
+                    remote: "origin".into(),
+                    branch: "side".into(),
+                }
+                .into()
+            )
         ))
         .as_deref(),
         Some("Its remote branch was deleted.")
     );
     assert_eq!(
-        status(sync_branch("side", &tip, true, Some((0, 0)), unmeasured)),
+        status(sync_branch("side", &tip, true, Some((0, 0)), NotMeasured)),
         None
     );
 }

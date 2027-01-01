@@ -209,7 +209,7 @@ pub(super) fn status_navigation_context<'a>(
 
 /// Which section a working-tree diff target belongs to. Shared so the order
 /// looked up for navigation is the order navigation then walks.
-pub(super) fn status_navigation_section(
+fn status_navigation_section(
     repo: &RepoState,
     path: &std::path::Path,
     area: DiffArea,
@@ -217,20 +217,7 @@ pub(super) fn status_navigation_section(
 ) -> Option<StatusSection> {
     #[cfg(test)]
     DetailsPaneView::record_status_footer_work(|work| work.section_resolutions += 1);
-    Some(match area {
-        DiffArea::Staged => StatusSection::Staged,
-        DiffArea::Unstaged => match change_tracking_view {
-            ChangeTrackingView::Combined => StatusSection::CombinedUnstaged,
-            ChangeTrackingView::SplitUntracked => {
-                let entry = repo.status_entry_for_path(DiffArea::Unstaged, path)?;
-                if entry.kind == gitcomet_core::domain::FileStatusKind::Untracked {
-                    StatusSection::Untracked
-                } else {
-                    StatusSection::Unstaged
-                }
-            }
-        },
-    })
+    StatusSection::for_path(repo, path, area, change_tracking_view)
 }
 
 /// The section F1/F4 step through: the open file's, or once its last change
@@ -657,6 +644,15 @@ impl DiffRenderer {
         if self.hosted_decor.is_some() {
             return None;
         }
+        if let Some(stream) = self.stream_body() {
+            let stream = stream.read(cx);
+            let (index, count) = stream.file_position()?;
+            return Some(DiffFilePlace {
+                index,
+                count,
+                context: stream.title(),
+            });
+        }
         if let Some(inline) = self.active_inline_submodule_diff() {
             let worktree = matches!(
                 inline.origin,
@@ -785,6 +781,23 @@ impl DiffRenderer {
                 return true;
             }
             return false;
+        }
+        if let Some(stream) = self.stream_body().cloned() {
+            if !stream.update(cx, |stream, cx| stream.step_file(delta, review_landing, cx)) {
+                return false;
+            }
+            if focus_diff_panel {
+                window.focus(&self.diff_panel_focus_handle, cx);
+            }
+            if self.active_repo().is_some_and(|repo| {
+                matches!(
+                    repo.diff_state.stream_scope,
+                    Some(gitcomet_state::model::StreamScope::Worktree { .. })
+                )
+            }) {
+                self.clear_status_multi_selection(repo_id, cx);
+            }
+            return true;
         }
         if let Some((selected_ix, entries_len, drawn_order)) =
             self.inline_diff_file_state(repo_id, cx)

@@ -19,8 +19,7 @@ fn fixture(
     &mut gpui::VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
-    let (main, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (main, cx) = GitCometView::open_test_window(cx, store, events);
     crate::view::test_support::drain_store_worker(&main, cx);
     cx.update(|_, app| open_settings_window(app));
     cx.run_until_parked();

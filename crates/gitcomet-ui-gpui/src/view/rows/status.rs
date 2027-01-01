@@ -262,6 +262,20 @@ pub(super) fn apply_status_multi_selection_click(
     }
 }
 
+fn status_submodule(
+    repo: &RepoState,
+    lookup: &FxHashMap<&std::path::Path, SubmoduleStatus>,
+    entry: &FileStatus,
+) -> (bool, Option<SubmoduleStatus>) {
+    if entry.kind == FileStatusKind::Untracked {
+        return (false, None);
+    }
+    let status = lookup.get(entry.path.as_path()).copied();
+    let deleted =
+        entry.kind == FileStatusKind::Deleted && repo.head_gitlink_paths.contains(&entry.path);
+    (status.is_some() || deleted, status)
+}
+
 fn submodule_status_lookup(repo: &RepoState) -> FxHashMap<&std::path::Path, SubmoduleStatus> {
     let mut lookup = FxHashMap::default();
     if let Loadable::Ready(submodules) = &repo.submodules {
@@ -594,10 +608,8 @@ fn render_status_rows_for_section(
                     _ => false,
                 })
             };
-            let submodule_status = (entry.kind != FileStatusKind::Untracked)
-                .then(|| submodule_statuses.get(entry.path.as_path()).copied())
-                .flatten();
-            let is_submodule = submodule_status.is_some();
+            let (is_submodule, submodule_status) =
+                status_submodule(repo, &submodule_statuses, entry);
             Some(status_row(
                 StatusRowCtx {
                     theme,
@@ -626,6 +638,19 @@ fn render_status_rows_for_section(
             ))
         })
         .collect()
+}
+
+pub(in crate::view) fn status_file_menu(
+    repo_id: RepoId,
+    section: StatusSection,
+    path: &std::path::Path,
+) -> PopoverRequest {
+    PopoverKind::StatusFileMenu {
+        repo_id,
+        area: section.diff_area(),
+        path: path.to_path_buf(),
+    }
+    .invoked_by(status_file_menu_invoker(repo_id, section, path))
 }
 
 fn status_file_menu_invoker(
@@ -797,7 +822,7 @@ fn status_row(
                 theme.colors.accent.foreground
             }
         };
-        ("icons/box.svg", color)
+        (crate::view::icons::SUBMODULE_ICON_PATH, color)
     } else if entry.kind == FileStatusKind::Untracked && area == DiffArea::Staged {
         // An untracked path in the staged lane is an anomaly, not a file type
         // worth naming -- keep flagging it.
@@ -816,19 +841,13 @@ fn status_row(
     let path_for_row = Arc::clone(&path);
     let path_for_menu = Arc::clone(&path);
     let is_conflicted = entry.kind == FileStatusKind::Conflicted;
-    let stage_label = if is_conflicted {
-        "Resolve…"
+    let (stage_label, stage_tooltip) = if is_conflicted {
+        ("Resolve", "Resolve conflict")
     } else {
         match area {
-            DiffArea::Unstaged => "Stage",
-            DiffArea::Staged => "Unstage",
+            DiffArea::Unstaged => ("Stage", "Stage file"),
+            DiffArea::Staged => ("Unstage", "Unstage file"),
         }
-    };
-    let stage_tooltip: SharedString = match stage_label {
-        "Stage" => "Stage file".into(),
-        "Unstage" => "Unstage file".into(),
-        "Resolve…" => "Resolve conflict".into(),
-        _ => format!("{stage_label} file").into(),
     };
     // The invoker string is only needed when a menu is open (to mark its row)
     // or when this row opens one; the handlers build it on demand instead of
@@ -843,7 +862,7 @@ fn status_row(
         .style(components::ButtonStyle::Solid)
         .on_click(theme, cx, move |this, e, window, cx| {
             cx.stop_propagation();
-            this.focus_diff_panel(window, cx);
+            this.focus_diff_panel_in_window(window, cx);
 
             if is_conflicted {
                 this.open_popover_at(
@@ -894,7 +913,7 @@ fn status_row(
                 ix
             )
         })
-        .gitcomet_tooltip(theme, stage_tooltip.clone())
+        .gitcomet_tooltip(theme, stage_tooltip.into())
         // Sits in the row rather than filling it, so the row keeps some air.
         .h(components::in_row_control_height(
             crate::ui_scale::UiScale::current(cx).with_appearance(theme.metrics),
@@ -903,8 +922,6 @@ fn status_row(
     let interaction =
         crate::view::rows::FileRowInteraction::new(theme, tint, selected, context_menu_active);
     let badge_disc = interaction.badge_disc(row_group.clone());
-
-    let path_display_for_label = path_display.clone();
 
     div()
         .id(ix)
@@ -934,16 +951,7 @@ fn status_row(
                 // right-clicked row is marked separately via the context menu invoker.
 
                 this.open_popover_at(
-                    (PopoverKind::StatusFileMenu {
-                        repo_id,
-                        area,
-                        path: (*path_for_menu).clone(),
-                    })
-                    .invoked_by(status_file_menu_invoker(
-                        repo_id,
-                        section,
-                        &path_for_menu,
-                    )),
+                    status_file_menu(repo_id, section, &path_for_menu),
                     e.position,
                     window,
                     cx,
@@ -968,25 +976,10 @@ fn status_row(
                 .flex_1()
                 .min_w(px(0.0))
                 .child(
-                    match path_alignment_group {
-                        Some(group) => components::TruncatedText::aligned_path(
-                            path_display_for_label.clone(),
-                            theme.ui_text(14.0),
-                            group,
-                        ),
-                        // A tree row's label is a bare file name, so there is no
-                        // path to align against.
-                        None => components::TruncatedText::new(
-                            path_display_for_label.clone(),
-                            theme.ui_text(14.0),
-                        ),
-                    }
-                    .id(("status_row_path", ix))
-                    // The folders recede; the file name keeps full contrast.
-                    .text_color(theme.colors.foreground.secondary)
-                    .path_leaf_color(theme.colors.foreground.primary)
-                    .full_text_tooltip(tooltip_host)
-                    .render(cx),
+                    super::file_list::changed_file_path(path_display, path_alignment_group, theme)
+                        .id(("status_row_path", ix))
+                        .full_text_tooltip(tooltip_host)
+                        .render(cx),
                 ),
         )
         .when_some(large_file, |row, state| {

@@ -5,7 +5,7 @@ use gitcomet_core::large_files::{AnnexAdjustMode, LargeFileCommand};
 use gitcomet_core::patch_action::{PatchOperation, SourceLineSelection};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
-    ComparisonOptions, GitHooks, GitRepository, MergeFastForward, PullMode, RebaseRange, ResetMode,
+    ComparisonOptions, GitHooks, GitRepository, MergeOptions, PullMode, RebaseRange, ResetMode,
     Result, WorktreeCheckout,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,9 +14,14 @@ use std::sync::Arc;
 fn fixture() -> (tempfile::TempDir, Arc<dyn GitRepository>) {
     let dir = tempfile::tempdir().unwrap();
     init_bare(dir.path(), true);
-    run_git(dir.path(), &["config", "user.name", "Test"]);
-    run_git(dir.path(), &["config", "user.email", "test@example.com"]);
-    run_git(dir.path(), &["config", "commit.gpgsign", "false"]);
+    gitcomet_core::test_support::git_fixture::append_config_file(
+        &dir.path().join("config"),
+        &[
+            ("user.name", "Test"),
+            ("user.email", "test@example.com"),
+            ("commit.gpgsign", "false"),
+        ],
+    );
     let repo = GixBackend.open(dir.path()).unwrap();
     (dir, repo)
 }
@@ -103,7 +108,7 @@ fn direct_worktree_mutations_and_reads_refuse_bare_without_changing_git_data() {
         gitcomet_core::services::PullFetchScope::UpstreamBranch
     ));
     reject!(repo.pull_branch_with_output("origin", "main"));
-    reject!(repo.merge_ref_with_output("HEAD", MergeFastForward::Allow));
+    reject!(repo.merge_ref_with_output("HEAD", &MergeOptions::default()));
     reject!(repo.squash_ref_with_output("HEAD"));
     reject!(repo.merge_abort_with_output());
     reject!(repo.rebase_with_output("HEAD"));
@@ -119,7 +124,8 @@ fn direct_worktree_mutations_and_reads_refuse_bare_without_changing_git_data() {
     reject!(repo.reset_with_output("HEAD", ResetMode::Mixed));
     reject!(repo.reset_with_output("HEAD", ResetMode::Hard));
     reject!(repo.stash_create("blocked", true));
-    reject!(repo.stash_apply(0));
+    reject!(repo.stash_apply(&head));
+    reject!(repo.stash_apply_on_new_branch("restore", &head));
     reject!(repo.stash_drop(0));
     reject!(repo.apply_patch_with_output(Path::new("missing.patch")));
     reject!(repo.apply_unified_patch_to_index_with_output(b"", false));
@@ -132,6 +138,9 @@ fn direct_worktree_mutations_and_reads_refuse_bare_without_changing_git_data() {
     reject!(repo.checkout_conflict_base(Path::new("config")));
     reject!(repo.accept_conflict_deletion(Path::new("config")));
     reject!(repo.launch_mergetool(Path::new("config")));
+    let tool =
+        gitcomet_core::external_tool::MergetoolCommand::parse("kdiff3 $1 $2 $3 -o $4").unwrap();
+    reject!(repo.launch_mergetool_with_command(Path::new("config"), &tool));
     reject!(repo.list_worktree_files());
     reject!(repo.diff_unified(&target));
     reject!(repo.diff_parsed(&target, None, &cancel));
@@ -198,8 +207,12 @@ fn bare_history_refs_and_committed_files_remain_usable() {
     repo.create_branch("topic", &head).unwrap();
     repo.rename_branch("topic", "renamed").unwrap();
     repo.delete_branch_force("renamed").unwrap();
-    repo.create_tag_with_output("bare-tag", head.as_ref(), None, false)
-        .unwrap();
+    repo.create_tag_with_output(
+        "bare-tag",
+        head.as_ref(),
+        &gitcomet_core::services::TagKind::Lightweight,
+    )
+    .unwrap();
     assert_eq!(repo.list_tags(&cancel).unwrap().len(), 1);
     repo.delete_tag_with_output("bare-tag").unwrap();
     let export = tempfile::tempdir().unwrap();

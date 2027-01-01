@@ -1,5 +1,97 @@
 use super::*;
+use gitcomet_ui_terminal::{TerminalBackendEvent, TerminalViewportView};
 use std::time::Duration;
+
+pub(in crate::view) fn terminal_instance(
+    session_seq: u64,
+    events_rx: Option<smol::channel::Receiver<TerminalBackendEvent>>,
+    cx: &mut gpui::Context<GitCometView>,
+) -> TerminalInstance {
+    let focus_handle = cx.focus_handle().tab_index(0).tab_stop(false);
+    let viewport =
+        cx.new(|cx| TerminalViewportView::with_backend(focus_handle.clone(), None, None, cx));
+    TerminalInstance {
+        focus_handle,
+        pty_sender: None,
+        child_pid: None,
+        events_rx,
+        connected: true,
+        viewport,
+        session_seq,
+        title: format!("terminal-{session_seq}"),
+        pending_input: None,
+    }
+}
+
+impl GitCometView {
+    /// Opens a window and lets its store finish the startup work, so that a
+    /// test can close it: see [`drain_store_worker`].
+    pub(crate) fn open_test_window(
+        cx: &mut gpui::TestAppContext,
+        store: AppStore,
+        events: smol::channel::Receiver<StoreEvent>,
+    ) -> (Entity<Self>, &mut gpui::VisualTestContext) {
+        let (view, cx) =
+            cx.add_window_view(|window, cx| Self::new(store, events, None, window, cx));
+        drain_store_worker(&view, cx);
+        (view, cx)
+    }
+}
+
+pub(in crate::view) fn stash_target(
+    index: usize,
+    id: &str,
+    message: &str,
+    created_at: Option<std::time::SystemTime>,
+) -> StashTarget {
+    let entry = gitcomet_core::domain::StashEntry {
+        index,
+        id: CommitId(id.into()),
+        message: message.into(),
+        created_at,
+    };
+    StashTarget::at(&[entry], index).unwrap()
+}
+
+pub(in crate::view) fn diff_renderer(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+) -> Entity<DiffRenderer> {
+    cx.update(|_, app| view.read(app).diff_renderer.clone())
+}
+
+pub(in crate::view) fn marker_tick_centers(
+    cx: &mut gpui::VisualTestContext,
+    id: &'static str,
+) -> Vec<gpui::Point<gpui::Pixels>> {
+    let bar = cx.debug_bounds(id).unwrap();
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        let scale = window.scale_factor();
+        let mut points = window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| {
+                let x = quad.bounds.left().0 / scale;
+                x >= f32::from(bar.left())
+                    && x < f32::from(bar.left()) + crate::kit::MINIMAP_COLUMN_WIDTH_PX
+                    && ((quad.bounds.size.width.0 == 6. * scale
+                        && quad.bounds.size.height.0 == 2. * scale)
+                        || (quad.bounds.size.width.0 == 14. * scale
+                            && quad.bounds.size.height.0 == 3. * scale))
+            })
+            .map(|quad| {
+                gpui::point(
+                    bar.left() + gpui::px(10.),
+                    gpui::px((quad.bounds.top().0 + quad.bounds.size.height.0 * 0.5) / scale),
+                )
+            })
+            .collect::<Vec<_>>();
+        points.sort_by(|a, b| f32::from(a.y).total_cmp(&f32::from(b.y)));
+        points.dedup();
+        points
+    })
+}
 
 /// Hides `remotes` from the history graph, as the repository's shared
 /// preferences would after the menu toggle.
@@ -76,12 +168,20 @@ fn fixture_repository_survives_refresh_after_its_lifetime_changes() {
     });
     store
         .barrier_for_test()
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     let retained = store
         .repository(repo_id, lifetime)
         .expect("fixture backend remains open");
     assert!(Arc::ptr_eq(&retained, &backend));
+}
+
+/// Whether a quit or restart is waiting on its close guards.
+pub(in crate::view) fn quit_is_pending(cx: &mut gpui::VisualTestContext) -> bool {
+    cx.cx.update(|app| {
+        app.try_read_global::<crate::app::PendingRestart>()
+            .is_some_and(crate::app::PendingRestart::is_pending)
+    })
 }
 
 pub(crate) fn push_test_state(
@@ -252,6 +352,40 @@ pub(in crate::view) fn popover_kind(view: &GitCometView, app: &App) -> Option<Po
     view.popover_host.read(app).popover_kind_for_tests()
 }
 
+pub(in crate::view) fn right_click_menu(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+    selector: &'static str,
+) -> Option<PopoverKind> {
+    let at = cx.debug_bounds(selector).expect(selector).center();
+    let modifiers = gpui::Modifiers::default();
+    cx.simulate_mouse_move(at, None, modifiers);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, modifiers);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, modifiers);
+    cx.simulate_mouse_move(point(px(2.0), px(2.0)), None, modifiers);
+    cx.run_until_parked();
+    redraw(cx);
+    cx.update(|_, app| popover_kind(view.read(app), app))
+}
+
+pub(in crate::view) fn assert_active_badge(
+    cx: &mut gpui::VisualTestContext,
+    selector: &'static str,
+) {
+    let open = cx.update(|_, app| lane_colors::ChipColors::menu_open(AppTheme::current(app)));
+    let quads = crate::test_support::painted_control_quads(cx, selector);
+    assert!(
+        quads.iter().any(|(fill, _)| *fill == open.bg.into()),
+        "{selector} fill"
+    );
+    assert!(
+        quads
+            .iter()
+            .any(|(_, border)| *border == open.border.into()),
+        "{selector} outline"
+    );
+}
+
 pub(crate) fn click_with(
     cx: &mut gpui::VisualTestContext,
     selector: &'static str,
@@ -283,6 +417,13 @@ pub(crate) fn shift() -> gpui::Modifiers {
     }
 }
 
+/// Deliver the store's current state to the UI model and draw the frame it produces.
+/// Callers that just dispatched a message must first wait for the worker.
+pub(crate) fn redraw_from_store(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+    cx.update(|_, app| view.update(app, |view, cx| sync_store_snapshot(view, cx)));
+    redraw(cx);
+}
+
 pub(crate) fn redraw(cx: &mut gpui::VisualTestContext) {
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -307,37 +448,45 @@ pub(crate) fn scheduled_frames_show(
     cx.debug_bounds(selector).is_some()
 }
 
-/// Blocks until the store worker has reduced every message dispatched so far.
+/// Blocks until the store worker has reduced every message dispatched so far,
+/// and those it sent itself while handling their effects, such as the failure
+/// of an action whose repository has no backend.
 ///
 /// GPUI's test executor does not drive the worker thread, so a snapshot read
 /// right after a dispatch may predate it. A plain message sent now is reduced
 /// strictly after everything already queued (only control messages overtake,
 /// and only internal ones), so its acknowledgment covers every earlier
-/// dispatch without changing preferences.
-/// Messages the worker itself sends while handling a command's effects can
-/// still land later; wait on their own state when a test depends on them.
+/// dispatch without changing preferences. The worker's own messages were
+/// queued by then, so a second one covers them.
+/// What a task on another thread sends can still land later; wait on its own
+/// state when a test depends on it.
+///
+/// Call this before a test closes a window, deletes its workspace or quits.
+/// The app puts that off while the store is busy, and tries again on GPUI's
+/// clock, which stands still in tests.
 pub(crate) fn drain_store_worker(
     view: &gpui::Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
 ) {
     let store = cx.update(|_window, app| view.read(app).store.clone());
-    let barrier = store.barrier_for_test();
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    loop {
-        redraw(cx);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    for _ in 0..2 {
         cx.run_until_parked();
-        match barrier.try_recv() {
-            Ok(_) => return,
-            Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                panic!("store worker stopped before its barrier")
+        let barrier = store.barrier_for_test();
+        loop {
+            match barrier.recv_timeout(Duration::from_millis(10)) {
+                Ok(_) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!("store worker stopped before its barrier")
+                }
             }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the store worker did not acknowledge its barrier"
+            );
+            cx.run_until_parked();
         }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the store worker did not acknowledge its barrier"
-        );
-        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -383,6 +532,19 @@ pub(crate) fn inspect_render<R>(
         },
     );
     result.expect("render inspection should run while drawing the test frame")
+}
+
+/// Publishes `state` to the window as the store would, and draws it.
+pub(crate) fn publish_state(
+    view: &gpui::Entity<GitCometView>,
+    state: AppState,
+    cx: &mut gpui::VisualTestContext,
+) {
+    cx.update(|_window, app| {
+        view.update(app, |view, cx| push_test_state(view, Arc::new(state), cx));
+    });
+    cx.run_until_parked();
+    redraw(cx);
 }
 
 pub(crate) fn wait_for_native_tooltip(cx: &mut gpui::VisualTestContext) {
@@ -465,6 +627,103 @@ pub(in crate::view) fn assert_italic_comments(view: &GitCometView, app: &App, en
     .expect("highlight for the comment");
     assert_eq!(style.font_style, Some(expected));
     assert_eq!(style.font_weight, Some(gpui::FontWeight::NORMAL));
+}
+
+fn click_menu_over_copy_notice(
+    cx: &mut gpui::VisualTestContext,
+    selector: impl FnOnce(&mut gpui::VisualTestContext) -> &'static str,
+    open: impl FnOnce(gpui::Point<gpui::Pixels>, &mut gpui::Window, &mut gpui::App),
+) -> &'static str {
+    cx.update(|window, app| {
+        crate::clipboard::copy_text(
+            window.window_handle().window_id(),
+            "previous".into(),
+            crate::clipboard::CopySource::FileName,
+            "File name",
+            app,
+        );
+    });
+    redraw(cx);
+    let close = cx.debug_bounds("toast_close_1").unwrap().center();
+    let anchor = gpui::point(close.x - px(142.0), close.y + px(26.0));
+    cx.update(|window, app| open(anchor, window, app));
+    cx.run_until_parked();
+    redraw(cx);
+    let selector = selector(cx);
+    let action = cx.debug_bounds(selector).unwrap();
+    assert!(
+        action.contains(&close),
+        "{action:?} should overlap {close:?}"
+    );
+    cx.simulate_click(close, gpui::Modifiers::default());
+    cx.run_until_parked();
+    selector
+}
+
+pub(in crate::view) fn path_menu_edit_enabled(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+    path: &'static str,
+) -> bool {
+    click_with(cx, path, gpui::Modifiers::default());
+    cx.run_until_parked();
+    let enabled = cx.update(|_, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| {
+            let enabled = host.menu_edit_enabled(cx);
+            host.close_popover(cx);
+            enabled
+        })
+    });
+    redraw(cx);
+    enabled
+}
+
+pub(in crate::view) fn assert_diff_menu_over_copy_notice(
+    cx: &mut gpui::VisualTestContext,
+    diff: &Entity<DiffRenderer>,
+    selector: impl FnOnce(&mut gpui::VisualTestContext) -> &'static str,
+) {
+    let selector = click_menu_over_copy_notice(cx, selector, |anchor, window, app| {
+        diff.update(app, |pane, cx| {
+            pane.open_popover_at(PopoverKind::DiffMenu, anchor, window, cx);
+        });
+    });
+    redraw(cx);
+    assert!(cx.debug_bounds("toast_close_1").is_some());
+    assert!(cx.debug_bounds(selector).is_none());
+}
+
+pub(in crate::view) fn assert_hosted_menu_over_copy_notice(
+    cx: &mut gpui::VisualTestContext,
+    host: gitcomet_extension_api::WindowHost,
+    selector: &'static str,
+) {
+    use gitcomet_extension_api::{HostedAction, HostedMenuItem};
+    click_menu_over_copy_notice(
+        cx,
+        |_| selector,
+        |anchor, _, app| {
+            let id = host.id();
+            let action = HostedAction::new("Copy path", move |app| {
+                crate::clipboard::copy_text(
+                    id,
+                    "next".into(),
+                    crate::clipboard::CopySource::Extension,
+                    "Path",
+                    app,
+                );
+            });
+            host.open_menu(anchor, vec![HostedMenuItem::action(action)], app)
+                .unwrap();
+        },
+    );
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("next")
+    );
 }
 
 /// No-op backend shared by view tests: `open` always fails as unsupported.

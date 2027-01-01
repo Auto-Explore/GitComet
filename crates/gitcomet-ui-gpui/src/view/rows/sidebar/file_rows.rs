@@ -3,7 +3,7 @@
 //! selection, and click action.
 
 use super::*;
-use gitcomet_core::domain::{ApplyChangeSource, CommitFileChange};
+use gitcomet_core::domain::ApplyChangeSource;
 use std::path::Path;
 
 /// Which changed-file list a row belongs to: its element and selector ids,
@@ -39,21 +39,14 @@ impl ChangedFileList {
         row_group: "range_file_row",
         list: crate::view::rows::FileListId::RangeFiles,
     };
-}
 
-/// One file row's inputs in a details-pane list.
-struct ChangedFileRow<'a> {
-    list: ChangedFileList,
-    repo_id: RepoId,
-    ix: usize,
-    file: &'a CommitFileChange,
-    presentation: &'a crate::view::rows::CommitFileRowPresentation,
-    is_tree: bool,
-    depth: usize,
-    selected: bool,
-    context_menu_active: bool,
-    path_alignment_group: Option<components::PathTruncationAlignmentGroup>,
-    diff_stat: bool,
+    fn row_id(self, repo_id: RepoId, ix: usize) -> ChangedFileRowId<impl FnOnce() -> String> {
+        ChangedFileRowId {
+            element_id: (self.file_id, ix).into(),
+            row_group: format!("{}_{ix}", self.row_group).into(),
+            selector: move || format!("{}_{}_{}", self.file_id, repo_id.0, ix),
+        }
+    }
 }
 
 impl DetailsPaneView {
@@ -168,48 +161,6 @@ impl DetailsPaneView {
         )
     }
 
-    /// A file row's body; the caller adds its click action and tooltip (the
-    /// returned label).
-    fn changed_file_row(
-        row: ChangedFileRow<'_>,
-        theme: AppTheme,
-        ui_scale_percent: u32,
-        cx: &mut gpui::Context<Self>,
-    ) -> (gpui::Stateful<gpui::Div>, SharedString) {
-        let ChangedFileRow {
-            list,
-            repo_id,
-            ix,
-            file,
-            presentation,
-            is_tree,
-            depth,
-            selected,
-            context_menu_active,
-            path_alignment_group,
-            diff_stat,
-        } = row;
-        crate::view::rows::changed_file_row(
-            crate::view::rows::ChangedFileRow {
-                element_id: (list.file_id, ix).into(),
-                row_group: format!("{}_{ix}", list.row_group).into(),
-                selector: move || format!("{}_{}_{}", list.file_id, repo_id.0, ix),
-                file,
-                presentation,
-                is_tree,
-                depth,
-                selected,
-                context_menu_active,
-                path_alignment_group,
-                diff_stat,
-                leading: None,
-            },
-            theme,
-            ui_scale_percent,
-            cx,
-        )
-    }
-
     pub(in crate::view) fn render_commit_file_rows(
         this: &mut Self,
         range: Range<usize>,
@@ -287,48 +238,25 @@ impl DetailsPaneView {
                 let source_ix = *projection.source_indices.get(ordinal.0)?;
                 let (f, presentation) =
                     details.files.get(source_ix).zip(file_rows.get(source_ix))?;
-                let commit_id = details.id.clone();
-
-                let context_menu_active = has_active_menu && {
-                    let invoker: SharedString = format!(
-                        "commit_file_menu_{}_{}_{}",
-                        repo_id.0,
-                        commit_id.as_ref(),
-                        f.path.display()
-                    )
-                    .into();
-                    this.active_context_menu_invoker.as_ref() == Some(&invoker)
-                };
+                let target = DiffTarget::commit_change(details.id.clone(), f);
+                let context_menu_active = has_active_menu
+                    && this.active_context_menu_invoker.as_ref()
+                        == Some(&change_file_menu_invoker(repo_id, &target));
                 let selected = match &multi_selected {
                     Some(paths) => paths.contains(f.path.as_path()),
-                    None => repo
-                        .diff_state
-                        .diff_target
-                        .as_ref()
-                        .is_some_and(|t| match t {
-                            DiffTarget::Commit {
-                                commit_id: t_commit_id,
-                                path: t_path,
-                                ..
-                            } => t_commit_id == &commit_id && t_path == &f.path,
-                            _ => false,
-                        }),
+                    None => repo.diff_state.diff_target.as_ref() == Some(&target),
                 };
                 let display_position = plan.display_position(ordinal);
+                let target_for_click = Arc::new(target);
+                let target_for_menu = Arc::clone(&target_for_click);
+                let kind = f.kind;
+                let is_submodule = f.is_submodule;
 
-                let commit_id_for_click = commit_id.clone();
-                let commit_id_for_menu = commit_id.clone();
-                // One owned copy shared by both handlers instead of one each.
-                let path_for_click: Arc<std::path::PathBuf> = Arc::new(f.path.clone());
-                let path_for_menu = Arc::clone(&path_for_click);
-                // A rename's old side loads from where the file came from.
-                let old_path_for_click = f.old_path.clone();
-
-                let (row, tooltip) = Self::changed_file_row(
+                let row = changed_file_row(
                     ChangedFileRow {
-                        list: ChangedFileList::COMMIT,
-                        repo_id,
-                        ix,
+                        id: ChangedFileList::COMMIT.row_id(repo_id, ix),
+                        tooltip_detail: None,
+                        leading: None,
                         file: f,
                         presentation,
                         is_tree,
@@ -342,65 +270,47 @@ impl DetailsPaneView {
                     ui_scale_percent,
                     cx,
                 );
-                let row = row
-                    .on_activate(
-                        false,
-                        controls::ControlActivation::Composite,
-                        cx.listener(move |this, e: &ClickEvent, window, cx| {
-                            if !e.standard_click() {
-                                return;
-                            }
-                            let list = crate::view::rows::FileListId::CommitFiles;
-                            if select_file_list_row(
-                                this,
-                                repo_id,
-                                list,
-                                &path_for_click,
-                                display_position,
-                                e.modifiers(),
-                            ) {
-                                cx.notify();
-                                return;
-                            }
-                            let target = DiffTarget::commit(
-                                commit_id_for_click.clone(),
-                                (*path_for_click).clone(),
-                            )
-                            .with_old_path(old_path_for_click.clone());
-                            let selected = this.active_repo().is_some_and(|repo| {
-                                repo.id == repo_id
-                                    && repo.diff_state.diff_target.as_ref() == Some(&target)
-                            });
-
-                            if selected {
-                                this.file_list_selection.remove(&(repo_id, list));
-                                this.store.dispatch(Msg::ClearDiffSelection { repo_id });
-                            } else {
-                                this.focus_diff_panel(window, cx);
-                                this.store.dispatch(Msg::SelectDiff { repo_id, target });
-                            }
+                let row = row.on_activate(
+                    false,
+                    controls::ControlActivation::Composite,
+                    cx.listener(move |this, e: &ClickEvent, window, cx| {
+                        if !e.standard_click() {
+                            return;
+                        }
+                        let list = crate::view::rows::FileListId::CommitFiles;
+                        if select_file_list_row(
+                            this,
+                            repo_id,
+                            list,
+                            target_for_click.file_path().expect("commit file"),
+                            display_position,
+                            e.modifiers(),
+                        ) {
                             cx.notify();
-                        }),
-                    )
-                    .gitcomet_tooltip(theme, tooltip.clone());
+                            return;
+                        }
+                        let target = (*target_for_click).clone();
+                        let selected = this.active_repo().is_some_and(|repo| {
+                            repo.id == repo_id
+                                && repo.diff_state.diff_target.as_ref() == Some(&target)
+                        });
+
+                        if selected {
+                            this.file_list_selection.remove(&(repo_id, list));
+                            this.store.dispatch(Msg::ClearDiffSelection { repo_id });
+                        } else {
+                            this.focus_diff_panel(window, cx);
+                            this.store.dispatch(Msg::SelectDiff { repo_id, target });
+                        }
+                        cx.notify();
+                    }),
+                );
                 let row = row.on_pointer_click(
                     MouseButton::Right,
                     cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        let invoker: SharedString = format!(
-                            "commit_file_menu_{}_{}_{}",
-                            repo_id.0,
-                            commit_id_for_menu.as_ref(),
-                            path_for_menu.display()
-                        )
-                        .into();
                         this.open_popover_at(
-                            (PopoverKind::CommitFileMenu {
-                                repo_id,
-                                commit_id: commit_id_for_menu.clone(),
-                                path: (*path_for_menu).clone(),
-                            })
-                            .invoked_by(invoker),
+                            change_file_menu(repo_id, &target_for_menu, kind, is_submodule),
                             e.position,
                             window,
                             cx,
@@ -516,7 +426,9 @@ impl DetailsPaneView {
             this.worktree_files_path_alignment_group
                 .visible_rows(visible_signature)
         });
-        let worktree_path = summary.path.clone();
+        // Shared by every row's handlers; a row copies the path only when its
+        // menu opens.
+        let worktree_path: Arc<Path> = Arc::from(summary.path.as_path());
 
         let rows: Vec<(usize, crate::view::rows::FileListRow)> = range
             .filter_map(|row_ix| {
@@ -549,19 +461,15 @@ impl DetailsPaneView {
                 let source_ix = *projection.source_indices.get(ordinal.0)?;
                 let (f, presentation) = files.get(source_ix).zip(file_rows.get(source_ix))?;
                 let selected = selected_ix_now == Some(source_ix);
-                let target_for_click = inputs.entries.get(source_ix)?.target.clone();
-                let target_for_menu = target_for_click.clone();
-                let worktree_path_for_menu = worktree_path.clone();
-                let menu_invoker =
-                    worktree_file_menu_invoker(repo_id, &worktree_path, &target_for_click);
+                let target = &inputs.entries.get(source_ix)?.target;
+                let menu_invoker = worktree_file_menu_invoker(repo_id, &worktree_path, target);
                 let context_menu_active = active_menu.as_ref() == Some(&menu_invoker);
-                let worktree_path_for_click = worktree_path.clone();
 
-                let (row, tooltip) = Self::changed_file_row(
+                let row = changed_file_row(
                     ChangedFileRow {
-                        list: ChangedFileList::WORKTREE,
-                        repo_id,
-                        ix,
+                        id: ChangedFileList::WORKTREE.row_id(repo_id, ix),
+                        tooltip_detail: None,
+                        leading: None,
                         file: f,
                         presentation,
                         is_tree,
@@ -576,47 +484,77 @@ impl DetailsPaneView {
                     ui_scale_percent,
                     cx,
                 );
-                let row = row
-                    .on_activate(
-                        false,
-                        controls::ControlActivation::Composite,
-                        cx.listener(move |this, e: &ClickEvent, window, cx| {
-                            if !e.standard_click() {
-                                return;
-                            }
-                            this.open_worktree_file_diff(
-                                repo_id,
-                                &worktree_path_for_click,
-                                &target_for_click,
-                                window,
-                                cx,
-                            );
-                            cx.notify();
-                        }),
-                    )
-                    .gitcomet_tooltip(theme, tooltip.clone())
-                    .on_pointer_click(
-                        MouseButton::Right,
-                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.open_popover_at(
-                                PopoverKind::WorktreeFileMenu {
-                                    repo_id,
-                                    worktree_path: worktree_path_for_menu.clone(),
-                                    target: target_for_menu.clone(),
-                                }
-                                .invoked_by(menu_invoker.clone()),
-                                e.position,
-                                window,
-                                cx,
-                            );
-                            cx.notify();
-                        }),
-                    );
+                let row = Self::with_worktree_file_handlers(
+                    row,
+                    repo_id,
+                    source_ix,
+                    &inputs.entries,
+                    &worktree_path,
+                    menu_invoker,
+                    cx,
+                );
 
                 Some(row.into_any_element())
             })
             .collect()
+    }
+
+    /// The handlers read the target from the list's entries, which they share,
+    /// instead of each holding a copy of it.
+    fn with_worktree_file_handlers(
+        row: gpui::Stateful<gpui::Div>,
+        repo_id: RepoId,
+        source_ix: usize,
+        entries: &Arc<[gitcomet_state::model::InlineSubmoduleDiffEntry]>,
+        worktree_path: &Arc<Path>,
+        menu_invoker: SharedString,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let entries_for_click = Arc::clone(entries);
+        let entries_for_menu = Arc::clone(entries);
+        let worktree_path_for_click = Arc::clone(worktree_path);
+        let worktree_path_for_menu = Arc::clone(worktree_path);
+        row.on_activate(
+            false,
+            controls::ControlActivation::Composite,
+            cx.listener(move |this, e: &ClickEvent, window, cx| {
+                if !e.standard_click() {
+                    return;
+                }
+                let Some(entry) = entries_for_click.get(source_ix) else {
+                    return;
+                };
+                this.open_worktree_file_diff(
+                    repo_id,
+                    &worktree_path_for_click,
+                    &entry.target,
+                    window,
+                    cx,
+                );
+                cx.notify();
+            }),
+        )
+        .on_pointer_click(
+            MouseButton::Right,
+            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                let Some(entry) = entries_for_menu.get(source_ix) else {
+                    return;
+                };
+                this.open_popover_at(
+                    PopoverKind::WorktreeFileMenu {
+                        repo_id,
+                        worktree_path: worktree_path_for_menu.to_path_buf(),
+                        target: entry.target.clone(),
+                    }
+                    .invoked_by(menu_invoker.clone()),
+                    e.position,
+                    window,
+                    cx,
+                );
+                cx.notify();
+            }),
+        )
     }
 
     /// Render the changed-file rows for an active two-point comparison. Mirrors
@@ -699,6 +637,8 @@ impl DetailsPaneView {
                 let source_ix = *projection.source_indices.get(ordinal.0)?;
                 let (f, presentation) = files.get(source_ix).zip(file_rows.get(source_ix))?;
                 let target = DiffTarget::commit_range(from.clone(), to.clone(), None).for_change(f);
+                let change_kind = f.kind;
+                let is_submodule = f.is_submodule;
                 let selected = match &multi_selected {
                     Some(paths) => paths.contains(f.path.as_path()),
                     None => repo.diff_state.diff_target.as_ref() == Some(&target),
@@ -707,16 +647,16 @@ impl DetailsPaneView {
                 let path_for_click = Arc::new(f.path.clone());
                 let context_menu_active = has_active_menu
                     && this.active_context_menu_invoker.as_ref()
-                        == Some(&range_file_menu_invoker(repo_id, &target));
+                        == Some(&change_file_menu_invoker(repo_id, &target));
                 // One owned copy shared by both handlers instead of one each.
                 let target_for_click = Arc::new(target);
                 let target_for_menu = Arc::clone(&target_for_click);
 
-                let (row, tooltip) = Self::changed_file_row(
+                let row = changed_file_row(
                     ChangedFileRow {
-                        list: ChangedFileList::RANGE,
-                        repo_id,
-                        ix,
+                        id: ChangedFileList::RANGE.row_id(repo_id, ix),
+                        tooltip_detail: None,
+                        leading: None,
                         file: f,
                         presentation,
                         is_tree,
@@ -730,66 +670,48 @@ impl DetailsPaneView {
                     ui_scale_percent,
                     cx,
                 );
-                let row = row
-                    .on_activate(
-                        false,
-                        controls::ControlActivation::Composite,
-                        cx.listener(move |this, e: &ClickEvent, window, cx| {
-                            if !e.standard_click() {
-                                return;
-                            }
-                            let list = crate::view::rows::FileListId::RangeFiles;
-                            if select_file_list_row(
-                                this,
-                                repo_id,
-                                list,
-                                &path_for_click,
-                                display_position,
-                                e.modifiers(),
-                            ) {
-                                cx.notify();
-                                return;
-                            }
-                            let selected = this.active_repo().is_some_and(|repo| {
-                                repo.id == repo_id
-                                    && repo.diff_state.diff_target.as_ref()
-                                        == Some(&*target_for_click)
-                            });
-                            if selected {
-                                this.file_list_selection.remove(&(repo_id, list));
-                                this.store.dispatch(Msg::ClearDiffSelection { repo_id });
-                            } else {
-                                this.focus_diff_panel(window, cx);
-                                this.store.dispatch(Msg::SelectDiff {
-                                    repo_id,
-                                    target: (*target_for_click).clone(),
-                                });
-                            }
+                let row = row.on_activate(
+                    false,
+                    controls::ControlActivation::Composite,
+                    cx.listener(move |this, e: &ClickEvent, window, cx| {
+                        if !e.standard_click() {
+                            return;
+                        }
+                        let list = crate::view::rows::FileListId::RangeFiles;
+                        if select_file_list_row(
+                            this,
+                            repo_id,
+                            list,
+                            &path_for_click,
+                            display_position,
+                            e.modifiers(),
+                        ) {
                             cx.notify();
-                        }),
-                    )
-                    .gitcomet_tooltip(theme, tooltip.clone());
+                            return;
+                        }
+                        let selected = this.active_repo().is_some_and(|repo| {
+                            repo.id == repo_id
+                                && repo.diff_state.diff_target.as_ref() == Some(&*target_for_click)
+                        });
+                        if selected {
+                            this.file_list_selection.remove(&(repo_id, list));
+                            this.store.dispatch(Msg::ClearDiffSelection { repo_id });
+                        } else {
+                            this.focus_diff_panel(window, cx);
+                            this.store.dispatch(Msg::SelectDiff {
+                                repo_id,
+                                target: (*target_for_click).clone(),
+                            });
+                        }
+                        cx.notify();
+                    }),
+                );
                 let row = row.on_pointer_click(
                     MouseButton::Right,
                     cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        let DiffTarget::CommitRange {
-                            from_commit_id,
-                            to_commit_id,
-                            path: Some(path),
-                            ..
-                        } = &*target_for_menu
-                        else {
-                            return;
-                        };
-                        let kind = PopoverKind::CommitRangeFileMenu {
-                            repo_id,
-                            from_commit_id: from_commit_id.clone(),
-                            to_commit_id: to_commit_id.clone(),
-                            path: path.clone(),
-                        };
                         this.open_popover_at(
-                            kind.invoked_by(range_file_menu_invoker(repo_id, &target_for_menu)),
+                            change_file_menu(repo_id, &target_for_menu, change_kind, is_submodule),
                             e.position,
                             window,
                             cx,
@@ -836,28 +758,47 @@ fn select_file_list_row(
     modifiers.shift || modifiers.control || modifiers.platform
 }
 
-/// Identifies the comparison file row whose menu is open, so the row can show
-/// it as active.
-fn range_file_menu_invoker(repo_id: RepoId, target: &DiffTarget) -> SharedString {
-    let DiffTarget::CommitRange {
-        from_commit_id,
-        to_commit_id,
-        path,
-        ..
-    } = target
-    else {
-        return SharedString::default();
-    };
-    format!(
-        "range_file_menu_{}_{}_{}_{}",
-        repo_id.0,
-        from_commit_id.as_ref(),
-        to_commit_id.as_ref().map_or("worktree", |to| to.as_ref()),
-        path.as_deref()
-            .unwrap_or(std::path::Path::new(""))
-            .display()
-    )
-    .into()
+pub(in crate::view) fn change_file_menu(
+    repo_id: RepoId,
+    target: &DiffTarget,
+    kind: FileStatusKind,
+    is_submodule: bool,
+) -> PopoverRequest {
+    PopoverKind::ChangeFileMenu {
+        repo_id,
+        target: target.clone(),
+        kind,
+        is_submodule,
+    }
+    .invoked_by(change_file_menu_invoker(repo_id, target))
+}
+
+fn change_file_menu_invoker(repo_id: RepoId, target: &DiffTarget) -> SharedString {
+    match target {
+        DiffTarget::Commit {
+            commit_id, path, ..
+        } => format!(
+            "commit_file_menu_{}_{}_{}",
+            repo_id.0,
+            commit_id.as_ref(),
+            path.display()
+        )
+        .into(),
+        DiffTarget::CommitRange {
+            from_commit_id,
+            to_commit_id,
+            path: Some(path),
+            ..
+        } => format!(
+            "range_file_menu_{}_{}_{}_{}",
+            repo_id.0,
+            from_commit_id.as_ref(),
+            to_commit_id.as_ref().map_or("worktree", |to| to.as_ref()),
+            path.display()
+        )
+        .into(),
+        _ => SharedString::default(),
+    }
 }
 
 fn worktree_file_menu_invoker(

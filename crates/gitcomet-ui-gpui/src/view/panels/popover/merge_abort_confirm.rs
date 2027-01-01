@@ -1,3 +1,4 @@
+use super::abort_wait::AbortOperation;
 use super::*;
 use gitcomet_core::services::SequencerState;
 
@@ -35,6 +36,12 @@ pub(super) fn panel(
         .map(abort_mode)
         .unwrap_or(AbortMode::Merge);
 
+    let operation = match mode {
+        AbortMode::Merge => AbortOperation::Merge,
+        AbortMode::RebaseOrApply | AbortMode::CherryPick | AbortMode::Revert => {
+            AbortOperation::Sequencer
+        }
+    };
     let (title, body, command, button_id, button_label) = match mode {
         AbortMode::Merge => (
             "Abort merge?",
@@ -66,23 +73,22 @@ pub(super) fn panel(
         ),
     };
 
+    let abort =
+        components::Button::new(button_id, button_label).style(components::ButtonStyle::Danger);
+    let abort = this.abort_button(abort, repo_id, theme, cx).on_click(
+        theme,
+        cx,
+        move |this, _e, window, cx| {
+            this.confirm_abort(repo_id, operation, window, cx);
+        },
+    );
     ConfirmDialog::new(title, DIALOG_360_WIDTH)
         .text(theme, body)
         .command(theme, command)
         .render(
             theme,
             dialog_cancel_button("merge_abort_cancel", "merge_abort_cancel_hint", theme, cx),
-            components::Button::new(button_id, button_label)
-                .style(components::ButtonStyle::Danger)
-                .on_click(theme, cx, move |this, _e, _w, cx| {
-                    match mode {
-                        AbortMode::Merge => this.store.dispatch(Msg::MergeAbort { repo_id }),
-                        AbortMode::RebaseOrApply | AbortMode::CherryPick | AbortMode::Revert => {
-                            this.store.dispatch(Msg::RebaseAbort { repo_id })
-                        }
-                    }
-                    this.close_popover(cx);
-                }),
+            abort,
             cx,
         )
 }

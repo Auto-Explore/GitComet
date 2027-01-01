@@ -1,12 +1,16 @@
+use super::GixRepo;
+use super::conflict_stages::{
+    gix_blob_bytes_from_object_id_optional, gix_index_conflict_stage_ids,
+};
 use super::mergetool_builtin::{
     BuiltinMergeCommand, MergetoolFiles, builtin_merge_command, builtin_tool_key,
     builtin_tool_program,
 };
-use super::{GixRepo, conflict_stages::gix_index_stage_blob_bytes_optional};
 use crate::util::{
     bytes_to_text_preserving_utf8, fnv1a_64, push_literal_paths, run_git_simple, stable_path_bytes,
 };
-use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
+use gitcomet_core::external_tool::MergetoolCommand;
 use gitcomet_core::path_utils::{
     canonicalize_or_original, symlink_free_write_target, validated_repo_relative_path,
 };
@@ -25,23 +29,11 @@ use std::sync::{Mutex, OnceLock};
 
 impl GixRepo {
     /// Launch an external mergetool for a conflicted file.
-    ///
-    /// The implementation:
-    /// 1. Reads `merge.tool` from git config to determine the tool name.
-    ///    Repository-local configuration that decides *what gets executed* —
-    ///    `merge.tool`/`merge.guitool` naming a tool outside git's built-in
-    ///    table, `mergetool.<tool>.path`, and `mergetool.<tool>.cmd` — is
-    ///    blocked by default unless explicitly trusted via a GitComet global
-    ///    consent key.
-    /// 2. Extracts conflict stages (`:1:`, `:2:`, `:3:`) into temp files.
-    /// 3. Invokes the tool with the BASE, LOCAL, REMOTE and MERGED files, using
-    ///    git's built-in argument convention for the tool (see
-    ///    [`super::mergetool_builtin`]) so it opens in merge mode rather than as
-    ///    a read-only diff.
-    /// 4. Reads trust-exit config to decide success semantics:
-    ///    `mergetool.<tool>.trustExitCode`, then `mergetool.trustExitCode`.
-    /// 5. Reads back the merged file and stages it on success.
-    pub(super) fn launch_mergetool_impl(&self, path: &Path) -> Result<MergetoolResult> {
+    pub(super) fn launch_mergetool_impl(
+        &self,
+        path: &Path,
+        command: Option<&MergetoolCommand>,
+    ) -> Result<MergetoolResult> {
         let workdir = &self.spec.workdir;
         // Keep the caller's slash-separated repository path for index and Git
         // operations. Rebuilding it is only for filesystem access, where
@@ -50,97 +42,39 @@ impl GixRepo {
         reject_symlink_conflict(workdir, &filesystem_path, path)?;
         let merged_path = mergetool_worktree_target(workdir, &filesystem_path)?;
         let repo = self.reopen_repo()?;
-        let MergetoolConfig {
-            tool_name,
-            tool_cmd,
-            tool_path,
-            trust_exit_code,
-            write_to_temp,
-            keep_temporaries,
-        } = resolve_mergetool_config(&repo, env_has_display())?;
-        let stage_paths = materialize_mergetool_stage_files(
+        let config = match command {
+            Some(command) => MergetoolConfig {
+                tool_name: command.program().to_owned(),
+                tool_cmd: None,
+                tool_path: None,
+                trust_exit_code: false,
+                write_to_temp: true,
+                keep_temporaries: false,
+            },
+            None => resolve_mergetool_config(&repo, env_has_display())?,
+        };
+        let stages = materialize_mergetool_stage_files(
             &repo,
             workdir,
             path,
-            write_to_temp,
-            keep_temporaries,
+            config.write_to_temp,
+            config.keep_temporaries,
         )?;
-
-        let base_path = &stage_paths.base;
-        let local_path = &stage_paths.local;
-        let remote_path = &stage_paths.remote;
-        // 4. Snapshot merged contents before tool invocation so we can
-        //    detect actual content changes when trustExitCode is false.
-        let pre_merged_state = if trust_exit_code {
+        let pre_merged_state = if config.trust_exit_code {
             None
         } else {
             Some(read_merged_file_state(&merged_path)?)
         };
-
-        // Build and invoke the mergetool command
-        let output = if let Some(ref custom_cmd) = tool_cmd {
-            run_custom_mergetool_command(
-                custom_cmd,
-                workdir,
-                base_path,
-                local_path,
-                remote_path,
-                &merged_path,
-            )?
-        } else {
-            // No custom command — use the argument convention git's built-in
-            // definition for this tool would use. Passing bare positional paths
-            // leaves tools such as KDiff3 in read-only 3-way diff mode because
-            // nothing tells them where to write the merge result.
-            // `mergetool.<tool>.path` wins; otherwise a few built-ins are
-            // invoked through a command that is not the tool name (`vscode` runs
-            // `code`, `bc` runs `bcomp`, ...), exactly as git translates them.
-            let builtin_program = match tool_path {
-                Some(_) => None,
-                None => builtin_tool_program(&tool_name),
-            };
-            let tool_executable = tool_path
-                .as_deref()
-                .or(builtin_program.as_deref())
-                .unwrap_or(&tool_name);
-            let args = match builtin_merge_command(
-                &tool_name,
-                &MergetoolFiles {
-                    base: base_path,
-                    local: local_path,
-                    remote: remote_path,
-                    merged: &merged_path,
-                    merged_label: path,
-                    base_present: stage_paths.base_present,
-                },
-            ) {
-                BuiltinMergeCommand::Args(args) => args,
-                BuiltinMergeCommand::Unsupported(message) => {
-                    return Err(Error::new(ErrorKind::Backend(message)));
-                }
-                // Not a git built-in: keep the generic convention, which is what
-                // a tool configured only through `mergetool.<tool>.path` gets.
-                BuiltinMergeCommand::Unknown => vec![
-                    local_path.into(),
-                    base_path.into(),
-                    remote_path.into(),
-                    merged_path.clone().into_os_string(),
-                ],
-            };
-
-            no_window_command(tool_executable)
-                .args(&args)
-                .current_dir(workdir)
-                .output()
-                .map_err(|e| {
-                    Error::new(ErrorKind::Backend(format!(
-                        "Failed to launch mergetool '{tool_name}' ({tool_executable}): {e}"
-                    )))
-                    .with_source(e)
-                    .with_context("launch mergetool", Some(Path::new(tool_executable)))
-                })?
+        let files = MergetoolFiles {
+            base: &stages.base,
+            local: &stages.local,
+            remote: &stages.remote,
+            merged: &merged_path,
+            merged_label: path,
+            base_present: stages.base_present,
         };
-
+        let output = config.run(workdir, &files, command)?;
+        let tool_name = config.tool_name;
         let stdout = bytes_to_text_preserving_utf8(&output.stdout);
         let stderr = bytes_to_text_preserving_utf8(&output.stderr);
         let exit_code = output.status.code();
@@ -152,7 +86,6 @@ impl GixRepo {
             exit_code,
         };
 
-        // 5. Determine success
         // The tool may leave a symlink here, so re-check before reading. It has
         // already run: report that rather than losing its output.
         let post_merged_state = match mergetool_worktree_target(workdir, &filesystem_path) {
@@ -166,12 +99,11 @@ impl GixRepo {
                 });
             }
         };
-        let tool_success = if trust_exit_code {
-            output.status.success()
-        } else {
-            // When trustExitCode is false (default), require an actual
-            // merged-output delta (bytes change or file deletion/creation).
-            pre_merged_state.as_ref() != Some(&post_merged_state)
+        let tool_success = match pre_merged_state {
+            None => output.status.success(),
+            Some(before) => {
+                before != post_merged_state && (command.is_none() || output.status.success())
+            }
         };
 
         if !tool_success {
@@ -183,7 +115,7 @@ impl GixRepo {
             });
         }
 
-        // 6. Stage tool output. For deleted output, stage deletion instead
+        // Stage tool output. For deleted output, stage deletion instead
         // of reading/staging file contents.
         let merged_contents = match post_merged_state {
             MergedFileState::Present(bytes) => {
@@ -243,11 +175,63 @@ struct MergetoolConfig {
     keep_temporaries: bool,
 }
 
+impl MergetoolConfig {
+    fn run(
+        &self,
+        workdir: &Path,
+        files: &MergetoolFiles<'_>,
+        command: Option<&MergetoolCommand>,
+    ) -> Result<std::process::Output> {
+        let tool_name = &self.tool_name;
+        let mut process = if let Some(command) = command {
+            command.command([files.base, files.local, files.remote, files.merged])
+        } else if let Some(custom) = &self.tool_cmd {
+            return run_custom_mergetool_command(
+                custom,
+                workdir,
+                files.base,
+                files.local,
+                files.remote,
+                files.merged,
+            );
+        } else {
+            let executable = self
+                .tool_path
+                .clone()
+                .or_else(|| builtin_tool_program(tool_name))
+                .unwrap_or_else(|| tool_name.clone());
+            let args = match builtin_merge_command(tool_name, files) {
+                BuiltinMergeCommand::Args(args) => args,
+                BuiltinMergeCommand::Unsupported(message) => {
+                    return Err(Error::new(ErrorKind::Backend(message)));
+                }
+                BuiltinMergeCommand::Unknown => vec![
+                    files.local.into(),
+                    files.base.into(),
+                    files.remote.into(),
+                    files.merged.into(),
+                ],
+            };
+            let mut process = no_window_command(executable);
+            process.args(args);
+            process
+        };
+        process.current_dir(workdir).output().map_err(|e| {
+            let executable = Path::new(process.get_program());
+            Error::new(ErrorKind::Backend(format!(
+                "Failed to launch mergetool '{tool_name}' ({}): {e}",
+                executable.display()
+            )))
+            .with_source(e)
+            .with_context("launch mergetool", Some(executable))
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum GitConfigScope {
+pub(super) enum GitConfigScope {
     Any,
     Global,
-    Local,
     /// Every scope the repository cannot write: installation, system, global
     /// and process-level overrides.
     Trusted,
@@ -363,19 +347,22 @@ fn choose_mergetool_name(
         return Ok(tool);
     }
 
-    Err(Error::new(ErrorKind::Backend(
-        "No merge.tool or merge.guitool configured. Set one with: \
-         git config merge.tool <toolname> or git config merge.guitool <toolname>"
-            .to_string(),
-    )))
+    Err(Error::new(ErrorKind::Git(GitFailure::new(
+        "git mergetool",
+        GitFailureId::MergetoolNotConfigured,
+        None,
+        Vec::new(),
+        Vec::new(),
+        Some("No merge.tool or merge.guitool configured.".into()),
+    ))))
 }
 
 fn resolve_mergetool_config(repo: &gix::Repository, has_display: bool) -> Result<MergetoolConfig> {
     let gui_default = parse_gui_default(git_config_get(repo, "mergetool.guiDefault")?.as_deref())?;
 
     let tool_name = resolve_mergetool_name_with_trust_mode(repo, gui_default, has_display)?;
-    let tool_cmd = resolve_mergetool_command_with_trust_mode(repo, &tool_name)?;
-    let tool_path = resolve_mergetool_path_with_trust_mode(repo, &tool_name)?;
+    let tool_cmd = resolve_mergetool_setting(repo, &tool_name, "cmd")?;
+    let tool_path = resolve_mergetool_setting(repo, &tool_name, "path")?;
     let trust_exit_code =
         match git_config_get_bool(repo, &format!("mergetool.{tool_name}.trustExitCode"))? {
             Some(value) => value,
@@ -392,31 +379,6 @@ fn resolve_mergetool_config(repo: &gix::Repository, has_display: bool) -> Result
         write_to_temp,
         keep_temporaries,
     })
-}
-
-fn resolve_mergetool_command_with_trust_mode(
-    repo: &gix::Repository,
-    tool_name: &str,
-) -> Result<Option<String>> {
-    let cmd_key = format!("mergetool.{tool_name}.cmd");
-    let global_cmd = git_config_get_with_scope(repo, &cmd_key, GitConfigScope::Global)?;
-    let local_cmd = git_config_get_with_scope(repo, &cmd_key, GitConfigScope::Local)?;
-
-    let Some(local_cmd) = local_cmd else {
-        return Ok(global_cmd);
-    };
-
-    if repo_local_mergetool_command_allowed(repo, tool_name)? {
-        return Ok(Some(local_cmd));
-    }
-
-    if global_cmd.is_some() {
-        return Ok(global_cmd);
-    }
-
-    Err(untrusted_repo_local_mergetool_config_error(
-        repo, tool_name, &cmd_key, &local_cmd,
-    ))
 }
 
 /// Pick the merge tool the way git does — repository config overrides the
@@ -476,33 +438,24 @@ fn resolve_mergetool_name_with_trust_mode(
     ))
 }
 
-/// `mergetool.<tool>.path` names the executable outright, so a
-/// repository-local value is gated exactly like a repository-local `.cmd`.
-fn resolve_mergetool_path_with_trust_mode(
+fn resolve_mergetool_setting(
     repo: &gix::Repository,
     tool_name: &str,
+    field: &str,
 ) -> Result<Option<String>> {
-    let path_key = format!("mergetool.{tool_name}.path");
-    let trusted_path = git_config_get_with_scope(repo, &path_key, GitConfigScope::Trusted)?;
-    let local_path = git_config_get_with_scope(repo, &path_key, GitConfigScope::Repository)?;
-
-    let Some(local_path) = local_path else {
-        return Ok(trusted_path);
+    let key = format!("mergetool.{tool_name}.{field}");
+    let trusted = git_config_get_with_scope(repo, &key, GitConfigScope::Trusted)?;
+    let Some(local) = git_config_get_with_scope(repo, &key, GitConfigScope::Repository)? else {
+        return Ok(trusted);
     };
-
     if repo_local_mergetool_command_allowed(repo, tool_name)? {
-        return Ok(Some(local_path));
+        return Ok(Some(local));
     }
-
-    if trusted_path.is_some() {
-        return Ok(trusted_path);
+    if trusted.is_some() {
+        return Ok(trusted);
     }
-
     Err(untrusted_repo_local_mergetool_config_error(
-        repo,
-        tool_name,
-        &path_key,
-        &local_path,
+        repo, tool_name, &key, &local,
     ))
 }
 
@@ -571,7 +524,7 @@ fn test_repo_local_mergetool_command_allowed(consent_key: &str) -> bool {
         .contains(consent_key)
 }
 
-fn stable_repo_tool_fingerprint(workdir: &Path, tool_name: &str) -> String {
+pub(super) fn stable_repo_tool_fingerprint(workdir: &Path, tool_name: &str) -> String {
     let repo_path = canonicalize_or_original(workdir.to_path_buf());
     let mut bytes = stable_path_bytes(&repo_path);
     bytes.push(0);
@@ -613,29 +566,24 @@ fn materialize_mergetool_stage_files(
     write_to_temp: bool,
     keep_temporaries: bool,
 ) -> Result<StagePaths> {
+    let [base, ours, theirs] = gix_index_conflict_stage_ids(repo, conflict_path)?;
+    if base.is_none() && ours.is_none() && theirs.is_none() {
+        return Err(Error::new(ErrorKind::Backend(format!(
+            "{} is no longer conflicted.",
+            conflict_path.display()
+        ))));
+    }
     let mut stage_paths =
         build_stage_paths(workdir, conflict_path, write_to_temp, keep_temporaries)?;
-    let base_bytes = gix_index_stage_blob_bytes_optional(repo, conflict_path, 1)?;
-    stage_paths.base_present = base_bytes.is_some();
-    write_stage_bytes(
-        workdir,
-        &stage_paths.base,
-        base_bytes.as_deref().unwrap_or(b""),
-    )?;
-    write_stage_bytes(
-        workdir,
-        &stage_paths.local,
-        gix_index_stage_blob_bytes_optional(repo, conflict_path, 2)?
-            .as_deref()
-            .unwrap_or(b""),
-    )?;
-    write_stage_bytes(
-        workdir,
-        &stage_paths.remote,
-        gix_index_stage_blob_bytes_optional(repo, conflict_path, 3)?
-            .as_deref()
-            .unwrap_or(b""),
-    )?;
+    stage_paths.base_present = base.is_some();
+    for (stage, id, path) in [
+        (1, base, &stage_paths.base),
+        (2, ours, &stage_paths.local),
+        (3, theirs, &stage_paths.remote),
+    ] {
+        let bytes = gix_blob_bytes_from_object_id_optional(repo, conflict_path, stage, id)?;
+        write_stage_bytes(workdir, path, bytes.as_deref().unwrap_or_default())?;
+    }
     Ok(stage_paths)
 }
 
@@ -819,7 +767,7 @@ fn git_config_get(repo: &gix::Repository, key: &str) -> Result<Option<String>> {
 }
 
 /// Read a git config value from a specific scope. Returns `Ok(None)` if the key is not set.
-fn git_config_get_with_scope(
+pub(super) fn git_config_get_with_scope(
     repo: &gix::Repository,
     key: &str,
     scope: GitConfigScope,
@@ -839,14 +787,14 @@ fn git_config_get_with_scope(
 /// Read a git config boolean value.
 ///
 /// Supports git-style boolean literals: true/false, yes/no, on/off, 1/0.
-fn git_config_get_bool(repo: &gix::Repository, key: &str) -> Result<Option<bool>> {
+pub(super) fn git_config_get_bool(repo: &gix::Repository, key: &str) -> Result<Option<bool>> {
     git_config_get_bool_with_scope(repo, key, GitConfigScope::Any)
 }
 
 /// Read a git config boolean value from a specific scope.
 ///
 /// Supports git-style boolean literals: true/false, yes/no, on/off, 1/0.
-fn git_config_get_bool_with_scope(
+pub(super) fn git_config_get_bool_with_scope(
     repo: &gix::Repository,
     key: &str,
     scope: GitConfigScope,
@@ -880,7 +828,6 @@ fn git_config_scope_filter(scope: GitConfigScope) -> Option<GitConfigFilter> {
     match scope {
         GitConfigScope::Any => None,
         GitConfigScope::Global => Some(config_value_is_global),
-        GitConfigScope::Local => Some(config_value_is_local),
         GitConfigScope::Trusted => Some(config_value_is_trusted),
         GitConfigScope::Repository => Some(config_value_is_repository),
     }
@@ -896,10 +843,6 @@ fn config_value_is_trusted(meta: &gix::config::file::Metadata) -> bool {
 
 fn config_value_is_global(meta: &gix::config::file::Metadata) -> bool {
     meta.source.kind() == gix::config::source::Kind::Global
-}
-
-fn config_value_is_local(meta: &gix::config::file::Metadata) -> bool {
-    meta.source == gix::config::Source::Local
 }
 
 fn parse_git_bool(value: &str) -> Option<bool> {

@@ -4,7 +4,7 @@ use crate::msg::{PersistenceEffect, ReferenceEffect};
 use crate::store::repository_runtime::RepositoryRuntimes;
 
 #[test]
-fn pr530_observed_open_failures_are_released_without_losing_newer_failures() {
+fn observed_open_failures_are_released_without_losing_newer_failures() {
     let mut repos = RepositoryRuntimes::default();
     let id_alloc = AtomicU64::new(1);
     let mut state = AppState::test_default();

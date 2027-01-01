@@ -4,12 +4,22 @@ pub(super) use super::main::{next_conflict_diff_split_ratio, show_external_merge
 pub(super) use super::*;
 pub(super) use crate::view::panes::diff::helpers::state::PreparedSyntaxViewMode;
 pub(super) use crate::view::show_diff_file_navigation;
-pub(super) use crate::view::test_support::TestBackend;
+pub(super) use crate::view::test_support::{TestBackend, diff_renderer};
 pub(super) use gitcomet_state::store::AppStore;
 pub(super) use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, point, px};
 pub(super) use std::path::Path;
 pub(super) use std::sync::Arc;
 pub(super) use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// A new folder no other test uses. The time in a name does not make it unique:
+/// on Windows two tests can read the same time.
+fn unique_workdir(label: &str) -> std::path::PathBuf {
+    tempfile::Builder::new()
+        .prefix(&format!("gitcomet_ui_test_{label}_"))
+        .tempdir()
+        .expect("create a test folder")
+        .keep()
+}
 
 /// Holds a test store's filesystem engine, so that store's editor saves queued
 /// meanwhile stay in flight until [`HeldEditorSaves::release`]. The UI thread
@@ -71,7 +81,7 @@ fn unfinished_saves_report(view: &gpui::Entity<GitCometView>, app: &gpui::App) -
     let waiting: Vec<_> = main
         .editor_documents
         .pending()
-        .iter()
+        .values()
         .filter_map(|buffer| {
             let state = buffer.read();
             let save = state.saving().as_ref()?;
@@ -181,6 +191,7 @@ pub(super) fn wait_for_diff_text_click_position_for_offset_range(
 }
 
 const _: () = {
+    use crate::view::commit_message_text::COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX;
     assert!(COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX > 0.0);
     assert!(COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX <= 400.0);
 };
@@ -757,14 +768,6 @@ pub(super) fn draw_and_drain_test_window(cx: &mut gpui::VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// The window's diff renderer.
-pub(super) fn diff_renderer(
-    cx: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<crate::view::GitCometView>,
-) -> gpui::Entity<crate::view::panes::diff::helpers::state::DiffRenderer> {
-    cx.update(|_window, app| view.read(app).diff_renderer.clone())
-}
-
 /// Draws one frame with the details pane `width` wide, as a pane resize does.
 /// The update's flush draws once more only if that frame asked for it.
 pub(super) fn draw_with_details_width(
@@ -926,9 +929,7 @@ pub(super) fn assert_file_preview_ctrl_a_ctrl_c_copies_all(
 ) {
     let expected = lines.join("\n");
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     // Create the file on disk so is_file_preview_active() can detect it.
     let _ = std::fs::create_dir_all(&workdir);
@@ -1037,9 +1038,7 @@ pub(super) fn assert_markdown_file_preview_toggle_visible(
     create_worktree_file: bool,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let _ = std::fs::remove_dir_all(&workdir);
     std::fs::create_dir_all(&workdir).expect("create markdown preview workdir");
@@ -1302,6 +1301,7 @@ pub(super) fn set_test_file_status_with_conflict(
         path: path.clone(),
         kind,
         conflict,
+        submodule: None,
     };
     let (staged, unstaged) = match area {
         gitcomet_core::domain::DiffArea::Staged => (vec![file_status], vec![]),
@@ -1435,6 +1435,17 @@ impl super::super::GitCometView {
     }
 }
 
+pub(super) fn wait_for_conflict_save(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<super::super::GitCometView>,
+) {
+    let renderer = crate::view::test_support::diff_renderer(cx, view);
+    shortcuts::wait_until(cx, "conflict save receipt", |cx| {
+        crate::view::test_support::redraw_from_store(view, cx);
+        cx.update(|_, app| !renderer.read(app).conflict_save_pending())
+    });
+}
+
 pub(super) fn wait_for_main_pane_condition<T, Ready, Snapshot>(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
@@ -1470,9 +1481,6 @@ pub(super) fn wait_for_main_pane_condition_with_timeout<T, Ready, Snapshot>(
 {
     let deadline = std::time::Instant::now() + timeout;
     loop {
-        cx.update(|window, app| {
-            let _ = window.draw(app);
-        });
         cx.run_until_parked();
 
         let ready = cx.update(|_window, app| {
@@ -1489,6 +1497,8 @@ pub(super) fn wait_for_main_pane_condition_with_timeout<T, Ready, Snapshot>(
             });
             panic!("timed out waiting for {description}: {snapshot:?}");
         }
+        // It may take another frame, such as one after a scroll.
+        draw_and_drain_test_window(cx);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
@@ -1530,6 +1540,39 @@ pub(super) fn set_ui_scale_percent_for_test(
     });
 }
 
+/// Press the handle and drag it `dx` to the right. Two moves: gpui starts the
+/// drag on the first button-held move and only delivers `DragMoveEvent` on the
+/// ones after it.
+fn drag_annotate_handle(cx: &mut gpui::VisualTestContext, dx: f32) {
+    let start = cx
+        .debug_bounds("annotate_resize_handle")
+        .expect("expected the annotate resize handle")
+        .center();
+    cx.simulate_mouse_move(start, None, Modifiers::default());
+    cx.simulate_event(MouseDownEvent {
+        position: start,
+        modifiers: Modifiers::default(),
+        button: MouseButton::Left,
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_mouse_move(
+        point(start.x + px(dx.signum() * 8.0), start.y),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw_and_drain_test_window(cx);
+    let end = point(start.x + px(dx), start.y);
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    cx.simulate_event(MouseUpEvent {
+        position: end,
+        modifiers: Modifiers::default(),
+        button: MouseButton::Left,
+        click_count: 1,
+    });
+    draw_and_drain_test_window(cx);
+}
+
 mod commit_file_selection;
 mod comparison;
 mod conflict;
@@ -1538,6 +1581,7 @@ mod crlf_selection;
 mod diagrams;
 mod diff_marker_refresh;
 mod diff_stage_gutter;
+mod diff_stream;
 mod error_details;
 mod file_diff;
 mod file_disk_notice;

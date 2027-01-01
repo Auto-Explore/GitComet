@@ -1,6 +1,18 @@
 use super::*;
 
 #[test]
+fn incremental_edit_ranges_use_bytes_even_inside_a_multibyte_character() {
+    assert!(compute_incremental_edit_ranges(b"same", b"same").is_empty());
+    let edits = compute_incremental_edit_ranges("xé!".as_bytes(), "xê!".as_bytes());
+    assert_eq!(edits.len(), 1);
+    let edit = edits[0];
+    assert_eq!(
+        (edit.start_byte, edit.old_end_byte, edit.new_end_byte),
+        (2, 3, 3)
+    );
+}
+
+#[test]
 fn incremental_edit_ranges_cover_the_changed_window() {
     let old = b"alpha\nbeta\ngamma\n";
     let new = b"alpha\nbeta changed\ngamma\n";

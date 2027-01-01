@@ -7,7 +7,9 @@ mod keywords;
 const STREAMED_HEURISTIC_LINE_CACHE_MAX_ENTRIES: usize = 16;
 const STREAMED_HEURISTIC_CHECKPOINT_SPACING_BYTES: usize = 32 * 1024;
 const STREAMED_HEURISTIC_SCAN_CHUNK_BYTES: usize = 256 * 1024;
-const STREAMED_HEURISTIC_SCAN_CHUNK_LOOKAHEAD_BYTES: usize = 4;
+/// The longest read past a delimiter: a 4-byte character and the quote that
+/// closes its literal.
+const STREAMED_HEURISTIC_SCAN_CHUNK_LOOKAHEAD_BYTES: usize = 5;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum HeuristicOpenState {
@@ -959,8 +961,14 @@ pub(super) fn syntax_tokens_for_streamed_line_slice_heuristic(
         checkpoint
     })?;
 
+    // Past the slice, so a quote at its end can see how its literal closes.
+    // The tokens are clipped to the visible range.
+    let segment_end = visible_range
+        .end
+        .saturating_add(STREAMED_HEURISTIC_SCAN_CHUNK_LOOKAHEAD_BYTES)
+        .min(line_len);
     let (segment_text, resolved_segment_range) =
-        raw_text.slice_text_resolved(checkpoint.offset..visible_range.end)?;
+        raw_text.slice_text_resolved(checkpoint.offset..segment_end)?;
     let mut tokens = Vec::new();
     match checkpoint.state {
         HeuristicOpenState::Normal => {
@@ -1111,9 +1119,39 @@ pub(super) fn heuristic_single_quote_role(language: DiffSyntaxLanguage) -> Singl
         | DiffSyntaxLanguage::Vue
         | DiffSyntaxLanguage::Svelte
         | DiffSyntaxLanguage::Jinja => SingleQuoteRole::ValuePositionOnly,
-        DiffSyntaxLanguage::Rust => SingleQuoteRole::CharOrLifetime,
+        DiffSyntaxLanguage::Rust | DiffSyntaxLanguage::FSharp => SingleQuoteRole::CharOrLifetime,
         _ => SingleQuoteRole::String,
     }
+}
+
+/// What the quote at `start` begins, and where it ends: a string, or with no
+/// token a Rust lifetime or F# type variable, whose name is not a keyword.
+fn heuristic_quote_span(
+    text: &str,
+    start: usize,
+    single_quote: SingleQuoteRole,
+    allow_backtick_strings: bool,
+) -> Option<(usize, Option<SyntaxTokenKind>)> {
+    let bytes = text.as_bytes();
+    let quote = bytes[start];
+    let opens_string = match quote {
+        b'"' => true,
+        b'\'' => single_quote.opens_string(bytes, start),
+        b'`' => allow_backtick_strings,
+        _ => return None,
+    };
+    if opens_string {
+        let end = heuristic_string_end(text, start, quote as char);
+        return Some((end, Some(SyntaxTokenKind::String)));
+    }
+    if quote != b'\'' || single_quote != SingleQuoteRole::CharOrLifetime {
+        return None;
+    }
+    let name_len = bytes[start + 1..]
+        .iter()
+        .take_while(|byte| **byte == b'_' || byte.is_ascii_alphanumeric())
+        .count();
+    Some((start + 1 + name_len, None))
 }
 
 /// Lisp names run over hyphens (`do-something`, `when-let`); elsewhere `-` is
@@ -1482,15 +1520,14 @@ pub fn syntax_tokens_for_line_heuristic_into(
             continue;
         }
 
-        if (byte == b'"' || (byte == b'\'' && single_quote.opens_string(bytes, i)))
-            || (allow_backtick_strings && byte == b'`')
+        if let Some((end, kind)) =
+            heuristic_quote_span(text, i, single_quote, allow_backtick_strings)
         {
-            let j = heuristic_string_end(text, i, byte as char);
-            tokens.push(SyntaxToken {
-                range: i..j,
-                kind: SyntaxTokenKind::String,
-            });
-            i = j;
+            tokens.extend(kind.map(|kind| SyntaxToken {
+                range: i..end,
+                kind,
+            }));
+            i = end;
             continue;
         }
 

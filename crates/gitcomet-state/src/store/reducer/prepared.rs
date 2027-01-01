@@ -7,9 +7,10 @@
 )]
 
 use super::{diff_selection, util};
+use crate::diff_session::{DiffSessionMsg, DiffStreamMsg};
 use crate::model::{
-    AppState, AuthRetryOperation, GitOperationOuterOutcome, Loadable, NavEntryId, NavigationTarget,
-    RepoId, RepoLifetime, RepoState, ViewNavDir,
+    AppState, AuthRetryOperation, GitOperationOuterOutcome, Loadable, NavigationTarget, RepoId,
+    RepoLifetime, RepoState, ViewNavDir,
 };
 use crate::msg::{
     InternalMsg, Msg, NavigationMsg, RepoActionKind, RepoCommandKind, RepoExternalChange,
@@ -18,6 +19,7 @@ use crate::session::RepoSessionPreferences;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatusKind};
 use gitcomet_core::error::ErrorKind;
+use gitcomet_core::git_flow::plan::WorktreeCleanup;
 use gitcomet_core::services::{CancellationToken, GitRepository};
 use smallvec::SmallVec;
 use std::path::{Path, PathBuf};
@@ -43,8 +45,8 @@ struct PathFact<T> {
 pub(in crate::store) struct ReducerInputs {
     now: SystemTime,
     preferences: SavedPreferences,
-    head: SmallVec<[PathFact<Option<bool>>; 1]>,
-    markers: SmallVec<[PathFact<bool>; 1]>,
+    head: SmallVec<PathFact<Option<bool>>, 1>,
+    markers: SmallVec<PathFact<bool>, 1>,
     auth_worktree_path: Option<PathBuf>,
 }
 
@@ -96,8 +98,8 @@ impl ReducerInputs {
 #[derive(Default)]
 struct InputQueries {
     needs_preferences: bool,
-    head: SmallVec<[HeadQuery; 1]>,
-    markers: SmallVec<[PathFact<PathBuf>; 1]>,
+    head: SmallVec<HeadQuery, 1>,
+    markers: SmallVec<PathFact<PathBuf>, 1>,
     cancellation: Option<CancellationToken>,
 }
 
@@ -108,6 +110,17 @@ struct HeadQuery {
 }
 
 impl InputQueries {
+    fn leave_stream(&mut self, state: &AppState, repos: &RepositoryRuntimes) {
+        if let Some(repo) = state
+            .active_repo
+            .and_then(|id| state.repos.iter().find(|repo| repo.id == id))
+            && repo.diff_state.stream_scope.is_some()
+            && let Some(target) = &repo.diff_state.diff_target
+        {
+            self.selection(state, repos, repo.id, target, false);
+        }
+    }
+
     fn resolve(self, now: SystemTime) -> ReducerInputs {
         let cancelled = || {
             self.cancellation
@@ -243,39 +256,6 @@ impl InputQueries {
         }
     }
 
-    /// What restoring `entry` of the global navigation history selects.
-    fn seek(
-        &mut self,
-        state: &AppState,
-        repos: &RepositoryRuntimes,
-        repo_id: RepoId,
-        entry: NavEntryId,
-    ) {
-        if let Some(repo) = state.repos.iter().find(|repo| repo.id == repo_id)
-            && let Some(destination) = repo.navigation.main_history.get(entry)
-            && let Some(target) = &destination.diff_target
-        {
-            self.selection(state, repos, repo_id, target, destination.content_preview);
-        }
-    }
-
-    /// An inactive tab may have missed filesystem changes since it was left.
-    fn seek_on_activation(
-        &mut self,
-        state: &AppState,
-        repos: &RepositoryRuntimes,
-        repo_id: RepoId,
-        entry: NavEntryId,
-    ) {
-        if let Some(repo) = state.repos.iter().find(|repo| repo.id == repo_id)
-            && let Some(destination) = repo.navigation.main_history.get(entry)
-            && let Some(DiffTarget::WorkingTree { path, .. }) = &destination.diff_target
-        {
-            self.queue_head(repos, repo, path);
-            self.queue_marker(repo, path);
-        }
-    }
-
     fn navigation(
         &mut self,
         state: &AppState,
@@ -288,12 +268,23 @@ impl InputQueries {
         if let NavigationMsg::Restore { cancellation, .. } = message {
             self.cancellation = Some(cancellation.clone());
         }
-        match target {
-            NavigationTarget::HistoryEntry(id) if state.active_repo == Some(repo_id) => {
-                self.seek(state, repos, repo_id, id)
-            }
+        match target.history {
             NavigationTarget::HistoryEntry(id) => {
-                self.seek_on_activation(state, repos, repo_id, id)
+                let Some(repo) = state.repos.iter().find(|repo| repo.id == repo_id) else {
+                    return;
+                };
+                let Some(snapshot) = repo.navigation.main_history.get(id) else {
+                    return;
+                };
+                let Some(file) = target.stream_file.or(snapshot.diff_target.as_ref()) else {
+                    return;
+                };
+                if state.active_repo == Some(repo_id) {
+                    self.selection(state, repos, repo_id, file, snapshot.content_preview);
+                } else if let DiffTarget::WorkingTree { path, .. } = file {
+                    self.queue_head(repos, repo, path);
+                    self.queue_marker(repo, path);
+                }
             }
             NavigationTarget::KeepHistory => self.activation(state, repos, repo_id),
             NavigationTarget::HistoryRoot => {}
@@ -463,7 +454,7 @@ impl PreparedReduction {
 }
 
 #[derive(Default)]
-struct PathRequests(SmallVec<[(PathBuf, PathBase); 1]>);
+struct PathRequests(SmallVec<(PathBuf, PathBase), 1>);
 
 enum PathBase {
     Process,
@@ -489,7 +480,7 @@ impl PathRequests {
         if self.0.is_empty() {
             return (message, None);
         }
-        let normalized: SmallVec<[(PathBuf, PathBuf); 1]> = self
+        let normalized: SmallVec<(PathBuf, PathBuf), 1> = self
             .0
             .into_iter()
             .map(|(path, base)| {
@@ -705,31 +696,31 @@ fn capture_queries(
     inputs: &mut InputQueries,
 ) {
     match message {
-        Msg::OpenRepo(path)
-        | Msg::OpenRepoFromExternalDrop(path)
-        | Msg::OpenDocumentRepository { path, .. } => {
+        Msg::GitFlow(crate::msg::GitFlowMsg::Finish { plan, .. }) => {
+            if let Some(path) = plan.command.finish_worktree() {
+                capture_opened_worktree(state, repos, inputs, path);
+            }
+        }
+        Msg::OpenDocumentRepository {
+            path,
+            activate: false,
+            ..
+        } => {
             if !state.repos.iter().any(|repo| repo.spec.workdir == *path) {
                 inputs.load_preferences();
             }
-            if matches!(
-                message,
-                Msg::OpenDocumentRepository {
-                    activate: false,
-                    ..
-                }
-            ) {
-                return;
-            }
-            if let Some(repo) = state.repos.iter().find(|repo| repo.spec.workdir == *path) {
-                inputs.activation(state, repos, repo.id);
-            }
+        }
+        Msg::OpenRepo(path)
+        | Msg::OpenRepoFromExternalDrop(path)
+        | Msg::OpenDocumentRepository { path, .. } => {
+            capture_opened_worktree(state, repos, inputs, path);
         }
         Msg::RestoreSession { .. } => inputs.load_preferences(),
         Msg::SetActiveRepo { repo_id } => inputs.activation(state, repos, *repo_id),
         Msg::Navigation(message) => inputs.navigation(state, repos, message),
         Msg::CloseRepo { repo_id } | Msg::MoveRepoOut { repo_id } => {
             if state.active_repo == Some(*repo_id)
-                && let Some(next) = adjacent_after_close(state, *repo_id)
+                && let Some(next) = state.adjacent_after_close(*repo_id)
             {
                 inputs.activation(state, repos, next);
             }
@@ -744,17 +735,27 @@ fn capture_queries(
                 .filter(|id| state.repos.iter().any(|repo| repo.id == *id))
                 .collect::<rustc_hash::FxHashSet<_>>();
             if !close_ids.is_empty()
-                && let Some(next) =
-                    super::repo_management::active_after_closing(state, &close_ids, *activate_after)
+                && let Some(next) = super::repo_management::active_after_closing(
+                    &state.repo_tab_order(),
+                    state.active_repo,
+                    &close_ids,
+                    *activate_after,
+                )
             {
                 inputs.activation(state, repos, next);
             }
         }
-        Msg::SelectDiff { repo_id, target } => {
+        Msg::SelectDiff { repo_id, target }
+        | Msg::DiffSession(DiffSessionMsg::Stream(DiffStreamMsg::Viewed {
+            repo_id, target, ..
+        })) => {
             if target.worktree().is_none() {
                 inputs.selection(state, repos, *repo_id, target, false);
             }
         }
+        Msg::DiffSession(DiffSessionMsg::Stream(DiffStreamMsg::SetMode {
+            mode: crate::model::DiffSelectionMode::Single,
+        })) => inputs.leave_stream(state, repos),
         Msg::OpenFileContent {
             repo_id,
             source,
@@ -847,15 +848,6 @@ fn capture_wrapped(
 ) {
     if message.class().facts.queries {
         capture_internal(message, state, repos, inputs);
-    }
-}
-
-fn adjacent_after_close(state: &AppState, repo_id: RepoId) -> Option<RepoId> {
-    let index = state.repos.iter().position(|repo| repo.id == repo_id)?;
-    if index > 0 {
-        Some(state.repos[index - 1].id)
-    } else {
-        state.repos.get(1).map(|repo| repo.id)
     }
 }
 
@@ -959,10 +951,10 @@ fn capture_internal(
                             .iter()
                             .any(|other| other.id == previous && other.id != *repo_id)
                             .then_some(previous)
-                            .or_else(|| adjacent_after_close(state, *repo_id))
+                            .or_else(|| state.adjacent_after_close(*repo_id))
                     })
             } else if matches!(error.kind(), ErrorKind::NotARepository) {
-                adjacent_after_close(state, *repo_id)
+                state.adjacent_after_close(*repo_id)
             } else {
                 None
             };
@@ -1317,13 +1309,10 @@ fn capture_command(
             }
         }
     }
-    if succeeded
-        && let RepoCommandKind::RemoveWorktree { path, .. }
-        | RepoCommandKind::ForceRemoveWorktree { path, .. } = command
-    {
-        let mut order: Vec<_> = state.repos.iter().map(|repo| repo.id).collect();
+    if let Some(WorktreeCleanup::Removed(path)) = command.worktree_cleanup(succeeded) {
+        let mut order = state.repo_tab_order();
         let mut active = state.active_repo;
-        for removed in state.repos.iter().filter(|repo| repo.spec.workdir == *path) {
+        for removed in state.repos.iter().filter(|repo| repo.spec.workdir == path) {
             let index = order
                 .iter()
                 .position(|id| *id == removed.id)
@@ -1364,6 +1353,7 @@ mod tests {
                     path: path.clone(),
                     kind,
                     conflict: None,
+                    submodule: None,
                 }]),
             })));
             repo.diff_state.diff_target = Some(DiffTarget::working_tree(path, DiffArea::Unstaged));

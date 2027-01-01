@@ -6,16 +6,19 @@ mod control;
 mod diff_session;
 mod file_history;
 mod filesystem_targets;
+mod git_flow;
 mod history_authors;
 mod history_find;
 mod indexed_history;
 mod load_tokens;
 mod open_repo;
 mod persistence;
+pub(super) use persistence::forget_recent;
 mod references;
 mod repo_actions;
 mod repo_commands;
 mod repo_load;
+mod repo_tabs;
 mod status;
 mod unavailable;
 mod util;
@@ -24,7 +27,16 @@ pub(super) mod worktree_list;
 /// Releases one runtime's ownership without disturbing other stores or tabs.
 pub(super) use repo_load::{release_all_worktree_scan_handles, release_worktree_scan_handles};
 
+/// Concurrent fetch tests can evict the entire process cache between a
+/// completed scan and a lifecycle test's assertion about that scan.
+#[cfg(test)]
+pub(super) fn worktree_eviction_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 use crate::model::AppState;
+use crate::msg::StashAction;
 use crate::msg::{Effect, Msg};
 use gitcomet_core::domain::DiffTarget;
 use gitcomet_core::error::{Error, ErrorKind};
@@ -50,6 +62,9 @@ pub(super) struct EffectExecutors<'a> {
     pub(super) interactive_executor: &'a std::sync::LazyLock<TaskExecutor>,
     /// Status scans of other checkouts must not occupy foreground load workers.
     pub(super) worktree_scan_executor: &'a std::sync::LazyLock<TaskExecutor>,
+    /// The tab sweep's reads: a window restoring hundreds of tabs, or one
+    /// on a hung mount, must not hold up loads or worktree scans.
+    pub(super) tab_read_executor: &'a std::sync::LazyLock<TaskExecutor>,
     pub(super) session_persist_executor: &'a TaskExecutor,
     pub(super) metadata_executor: &'a TaskExecutor,
     pub(super) signature_executor: &'a TaskExecutor,
@@ -70,6 +85,13 @@ impl<'a> EffectExecutors<'a> {
             }
         }
     }
+}
+
+/// Whether checkouts, pulls, merges, hard resets and stash applies move the in-sync
+/// first-level submodules to their new pointers.
+fn follow_submodule_pointers(thread_state: &Arc<RwLock<Arc<AppState>>>) -> bool {
+    let state = thread_state.read().unwrap_or_else(|e| e.into_inner());
+    state.submodule_settings.follow_pointers
 }
 
 fn selected_diff_target(
@@ -132,13 +154,59 @@ fn selected_inline_submodule_diff(
         .map(|inline| (inline.submodule_repo_path.clone(), inline.target.clone()))
 }
 
+pub(super) struct ScheduledEffect {
+    first: Effect,
+    following: Vec<crate::diff_session::DiffSessionEffect>,
+}
+
+impl From<Effect> for ScheduledEffect {
+    fn from(first: Effect) -> Self {
+        Self {
+            first,
+            following: Vec::new(),
+        }
+    }
+}
+
+impl ScheduledEffect {
+    pub(super) fn collect(
+        first: Effect,
+        remaining: &mut std::iter::Peekable<impl Iterator<Item = Effect>>,
+    ) -> Self {
+        let mut scheduled = Self::from(first);
+        if let Effect::DiffSession(work) = &scheduled.first {
+            scheduled.following = diff_session::take_neighbours(work, remaining);
+        }
+        scheduled
+    }
+
+    fn ready(self, state: &Arc<RwLock<Arc<AppState>>>, tx: &StoreWorkerSender) -> Option<Self> {
+        if self.first.requires_available_git() {
+            let runtime = state
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .git_runtime
+                .clone();
+            if !runtime.is_available() {
+                for effect in std::iter::once(self.first)
+                    .chain(self.following.into_iter().map(Effect::DiffSession))
+                {
+                    unavailable::send_unavailable_git_effect_result(state, tx, effect, &runtime);
+                }
+                return None;
+            }
+        }
+        Some(self)
+    }
+}
+
 pub(super) fn schedule_effect(
     executors: EffectExecutors<'_>,
     thread_state: &Arc<RwLock<Arc<AppState>>>,
     backend: &Arc<dyn GitBackend>,
     repos: &mut RepositoryRuntimes,
     msg_tx: StoreWorkerSender,
-    effect: Effect,
+    effect: impl Into<ScheduledEffect>,
 ) {
     #[cfg(any(test, feature = "test-support"))]
     let _test_scope = super::test_support::TestTaskScope::enter(Arc::clone(&msg_tx.test_tasks));
@@ -152,27 +220,17 @@ pub(super) fn schedule_effect(
         ..
     } = executors;
 
-    if effect.requires_available_git() {
-        let runtime = {
-            let state = thread_state.read().unwrap_or_else(|e| e.into_inner());
-            state.git_runtime.clone()
-        };
-        if !runtime.is_available() {
-            unavailable::send_unavailable_git_effect_result(
-                thread_state,
-                &msg_tx,
-                effect,
-                &runtime,
-            );
-            return;
-        }
-    }
-
-    match effect {
+    let Some(scheduled) = effect.into().ready(thread_state, &msg_tx) else {
+        return;
+    };
+    match scheduled.first {
         Effect::Persistence(work) => {
             persistence::schedule(session_persist_executor, thread_state, msg_tx, work)
         }
         Effect::Control(work) => control::schedule(executor, repos, msg_tx, work),
+        Effect::ReadRepoTabs(tabs) => {
+            repo_tabs::schedule_read(executors.tab_read_executor, backend, msg_tx, tabs)
+        }
         Effect::Status(work) => {
             status::schedule(repo_load_executor, thread_state, repos, msg_tx, work)
         }
@@ -180,11 +238,13 @@ pub(super) fn schedule_effect(
             repo_load_executor,
             metadata_executor,
             thread_state,
-            backend,
             repos,
             msg_tx,
             work,
         ),
+        Effect::GitFlow(work) => {
+            git_flow::schedule(metadata_executor, thread_state, repos, msg_tx, work)
+        }
         Effect::RepoCommand(work) => repo_commands::schedule(
             executor,
             filesystem_executor,
@@ -347,7 +407,7 @@ pub(super) fn schedule_effect(
                     Arc::clone(backend),
                     msg_tx,
                     cache_lease,
-                    work,
+                    std::iter::once(work).chain(scheduled.following).collect(),
                     cancellation,
                 );
             }
@@ -448,27 +508,8 @@ pub(super) fn schedule_effect(
                 );
             }
         }
-        Effect::LoadFileHistory {
-            request,
-            repo_id,
-            path,
-            limit,
-            cursor,
-        } => {
-            if let Some((msg_tx, _)) = repo_load_context(thread_state, repos, msg_tx, repo_id) {
-                file_history::schedule_load_file_history(
-                    executor,
-                    repos,
-                    msg_tx,
-                    repo_id,
-                    file_history::FileHistoryPageRequest {
-                        request,
-                        path,
-                        limit,
-                        cursor,
-                    },
-                );
-            }
+        Effect::LoadFileHistory(page) => {
+            file_history::schedule(executor, thread_state, repos, msg_tx, page);
         }
         Effect::LoadBlame {
             repo_id,
@@ -531,19 +572,13 @@ pub(super) fn schedule_effect(
                 );
             }
         }
-        Effect::LoadLargeFileSupport { repo_id } => {
-            if let Some((msg_tx, cancellation)) =
-                repo_load_context(thread_state, repos, msg_tx, repo_id)
-            {
-                repo_load::schedule_load_large_file_support(
-                    metadata_executor,
-                    repos,
-                    msg_tx,
-                    repo_id,
-                    cancellation,
-                );
-            }
-        }
+        Effect::LoadLargeFileSupport { repo_id } => repo_load::schedule_load_large_file_support(
+            metadata_executor,
+            thread_state,
+            repos,
+            msg_tx,
+            repo_id,
+        ),
         Effect::LoadFileBrowser { repo_id, source } => {
             if let Some((msg_tx, cancellation)) =
                 load_tokens::file_browser_load_context(thread_state, repos, msg_tx, repo_id)
@@ -890,6 +925,7 @@ pub(super) fn schedule_effect(
                 msg_tx,
                 repo_id,
                 name,
+                follow_submodule_pointers(thread_state),
             );
         }
         Effect::CheckoutRemoteBranch {
@@ -908,9 +944,17 @@ pub(super) fn schedule_effect(
             branch,
             local_branch,
             mode,
+            follow_submodule_pointers(thread_state),
         ),
         Effect::CheckoutCommit { repo_id, commit_id } => {
-            repo_actions::schedule_checkout_commit(executor, repos, msg_tx, repo_id, commit_id);
+            repo_actions::schedule_checkout_commit(
+                executor,
+                repos,
+                msg_tx,
+                repo_id,
+                commit_id,
+                follow_submodule_pointers(thread_state),
+            );
         }
         Effect::CreateBranch {
             repo_id,
@@ -934,6 +978,7 @@ pub(super) fn schedule_effect(
                 name,
                 target,
                 force,
+                follow_submodule_pointers(thread_state),
             );
         }
         Effect::RenameBranch {
@@ -953,12 +998,11 @@ pub(super) fn schedule_effect(
                 force,
             );
         }
-        Effect::DeleteBranch { repo_id, name } => {
-            repo_actions::schedule_delete_branch(executor, repos, msg_tx, repo_id, name);
-        }
-        Effect::ForceDeleteBranch { repo_id, name } => {
-            repo_actions::schedule_force_delete_branch(executor, repos, msg_tx, repo_id, name);
-        }
+        Effect::DeleteBranch {
+            repo_id,
+            name,
+            force,
+        } => repo_actions::schedule_delete_branch(executor, repos, msg_tx, repo_id, name, force),
         Effect::DeleteBranches {
             repo_id,
             names,
@@ -982,23 +1026,72 @@ pub(super) fn schedule_effect(
             repo_actions::schedule_unstage_paths(executor, repos, msg_tx, repo_id, paths);
         }
         Effect::DiscardWorktreeChangesPath { repo_id, path } => {
-            repo_actions::schedule_discard_worktree_changes_path(
-                executor, repos, msg_tx, repo_id, path,
+            repo_actions::schedule_discard_worktree_changes(
+                executor,
+                repos,
+                backend.clone(),
+                msg_tx,
+                repo_id,
+                crate::msg::RepoActionKind::DiscardWorktreeChangesPath,
+                vec![path],
+                gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy::Guarded,
+                gitcomet_core::submodule_checkout::DiscardTarget::Index,
             );
         }
-        Effect::DiscardWorktreeChangesPaths { repo_id, paths } => {
-            repo_actions::schedule_discard_worktree_changes_paths(
-                executor, repos, msg_tx, repo_id, paths,
-            )
-        }
+        Effect::DiscardWorktreeChangesPaths {
+            repo_id,
+            paths,
+            submodules,
+            target,
+        } => repo_actions::schedule_discard_worktree_changes(
+            executor,
+            repos,
+            backend.clone(),
+            msg_tx,
+            repo_id,
+            crate::msg::RepoActionKind::DiscardWorktreeChangesPaths(target),
+            paths,
+            submodules,
+            target,
+        ),
+        Effect::UpdateSubmoduleToRecorded {
+            repo_id,
+            path,
+            policy,
+        } => repo_actions::schedule_update_submodule_to_recorded(
+            executor,
+            repos,
+            backend.clone(),
+            msg_tx,
+            repo_id,
+            path,
+            policy,
+        ),
+        Effect::RecordSubmoduleCommit {
+            repo_id,
+            path,
+            record,
+            hooks,
+            identity,
+        } => repo_actions::schedule_record_submodule_commit(
+            executor, repos, msg_tx, repo_id, path, record, hooks, identity,
+        ),
         Effect::Commit {
             repo_id,
             request,
             identity,
             auth,
+            shelve,
         } => {
             repo_actions::schedule_commit(
-                executor, repos, msg_tx, repo_id, request, identity, auth,
+                executor,
+                repos,
+                msg_tx,
+                repo_id,
+                request,
+                identity,
+                auth,
+                shelve.map(|shelve| (Arc::clone(backend), shelve)),
             );
         }
         Effect::PreviewTagPush {
@@ -1037,31 +1130,47 @@ pub(super) fn schedule_effect(
         }
         Effect::Stash {
             repo_id,
-            message,
-            include_untracked,
+            submission,
         } => repo_actions::schedule_stash(
             executor,
             repos,
             msg_tx,
             repo_id,
-            message,
-            include_untracked,
+            submission,
+            Arc::clone(thread_state),
         ),
-        Effect::ApplyStash { repo_id, index } => {
-            repo_actions::schedule_apply_stash(executor, repos, msg_tx, repo_id, index);
-        }
-        Effect::PopStash { repo_id, index } => {
-            repo_actions::schedule_pop_stash(executor, repos, msg_tx, repo_id, index);
-        }
-        Effect::DropStash { repo_id, index } => {
-            repo_actions::schedule_drop_stash(executor, repos, msg_tx, repo_id, index);
+        Effect::ApplyStash { repo_id, stash } => StashAction::Apply.schedule(
+            executor,
+            repos,
+            msg_tx,
+            repo_id,
+            stash,
+            follow_submodule_pointers(thread_state),
+        ),
+        Effect::PopStash { repo_id, stash } => StashAction::Pop.schedule(
+            executor,
+            repos,
+            msg_tx,
+            repo_id,
+            stash,
+            follow_submodule_pointers(thread_state),
+        ),
+        Effect::DropStash { repo_id, stash } => {
+            StashAction::Drop.schedule(executor, repos, msg_tx, repo_id, stash, false);
         }
         Effect::StashBranch {
             repo_id,
             name,
-            index,
+            stash,
         } => {
-            repo_actions::schedule_stash_branch(executor, repos, msg_tx, repo_id, name, index);
+            StashAction::Branch(name).schedule(
+                executor,
+                repos,
+                msg_tx,
+                repo_id,
+                stash,
+                follow_submodule_pointers(thread_state),
+            );
         }
     }
 }

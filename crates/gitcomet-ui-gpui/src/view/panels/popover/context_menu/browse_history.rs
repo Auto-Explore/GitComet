@@ -42,7 +42,7 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
             label: label.into(),
             icon: Some("icons/history.svg".into()),
             shortcut: is_current.then(|| "●".into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::BrowseRepositoryAtCommit {
                 repo_id,
                 commit_id: commit_id.clone(),
@@ -55,7 +55,7 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
         label: "Exit file browsing".into(),
         icon: Some("icons/undo.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::ResetBrowseToLive { repo_id }),
     });
 

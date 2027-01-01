@@ -157,17 +157,8 @@ struct PressGestureHostView {
 }
 
 impl PressGestureHostView {
-    fn new(window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> Self {
-        let input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Enter".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+    fn new(_window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> Self {
+        let input = components::TextInput::single_line("Enter", cx);
 
         Self {
             theme: AppTheme::gitcomet_dark(),

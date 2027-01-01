@@ -52,12 +52,18 @@ impl SettingsWindowView {
         cx: &mut gpui::Context<Self>,
     ) {
         crate::environment::refresh_current(window, cx);
-        self.runtime_info.environment = cx.global::<crate::environment::Environment>().0.clone();
+        self.runtime_info.environment = cx
+            .try_read_global::<crate::environment::Environment>()
+            .expect("Environment global")
+            .0
+            .clone();
         let summary = crate::environment::summary_for_copy(window, cx);
-        crate::clipboard::write_text(
-            cx,
+        crate::clipboard::copy_text(
+            window.window_handle().window_id(),
             summary,
             crate::clipboard::CopySource::EnvironmentDetails,
+            "Environment details",
+            cx,
         );
         cx.notify();
     }
@@ -104,8 +110,7 @@ impl SettingsWindowView {
         self.large_file_tools_cancellation.cancel();
         self.large_file_tools_probe = None;
         self.runtime_info.large_file_tools = Some(Default::default());
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::GitRuntime(runtime), cx);
+        self.save_and_broadcast(PreferenceChange::GitRuntime(runtime), cx);
         cx.notify();
     }
 
@@ -323,12 +328,10 @@ pub(super) fn git_runtime_info_from_state(runtime: GitRuntimeState) -> GitRuntim
 }
 
 pub(super) const GPG_DESCRIPTION: &str =
-    "Verifies GPG and X.509 commit signatures, such as commits made on GitHub.";
-pub(super) const SSH_KEYGEN_DESCRIPTION: &str = "Verifies SSH commit signatures.";
-pub(super) const GIT_LFS_DESCRIPTION: &str =
-    "Stores large files outside Git history; needed to check out, fetch and push them.";
-pub(super) const GIT_ANNEX_DESCRIPTION: &str =
-    "Manages annexed file content across repositories and special remotes.";
+    "Needed to verify GPG and X.509 signatures, such as GitHub's.";
+pub(super) const SSH_KEYGEN_DESCRIPTION: &str = "Needed to verify SSH signatures.";
+pub(super) const GIT_LFS_DESCRIPTION: &str = "Needed to check out, fetch and push LFS files.";
+pub(super) const GIT_ANNEX_DESCRIPTION: &str = "Needed to get and sync annexed files.";
 
 pub(super) fn git_lfs_info(
     tools: Option<&gitcomet_core::large_file_tools::LargeFileToolsState>,
@@ -448,7 +451,7 @@ fn signing_tool_info(
     match &tool.availability {
         SigningToolAvailability::NotChecked => SigningToolInfo {
             status: SigningToolStatus::NotChecked, version_display: "Not checked".into(),
-            detail: Some("Enable \"Verify commit signatures\" in Settings > Git log to check signing tools.".into()),
+            detail: Some("Enable \"Verify commit signatures\" in Global Settings > Git log to check signing tools.".into()),
         },
         SigningToolAvailability::Available { version } => SigningToolInfo {
             status: SigningToolStatus::Found,

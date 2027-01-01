@@ -35,7 +35,46 @@ fn allow_file_submodule_transport(cmd: &mut Command) {
     cmd.arg("-c").arg("protocol.file.allow=always");
 }
 
+fn immediate_superproject(child: &Path) -> Result<Option<&Path>> {
+    for parent in child.ancestors().skip(1) {
+        if !parent.join(".git").try_exists()? {
+            continue;
+        }
+        let repo = crate::open::open_worktree_repo(parent)
+            .map_err(|error| crate::open::map_open_error(error, "open superproject", parent))?;
+        if repo.git_dir() == repo.common_dir() && repo.is_bare() {
+            return Ok(None);
+        }
+        let Some(index) = repo.try_index().map_err(crate::refs::failure)? else {
+            return Ok(None);
+        };
+        let relative = child.strip_prefix(parent).expect("strict ancestor");
+        return Ok(diff_summary::index_gitlink_at_path(&index, relative).map(|_| parent));
+    }
+    Ok(None)
+}
+
 impl GixRepo {
+    pub(crate) fn superprojects(workdir: &Path) -> Result<Vec<PathBuf>> {
+        let workdir =
+            gitcomet_core::path_utils::strip_windows_verbatim_prefix(workdir.canonicalize()?);
+        let mut projects = Vec::new();
+        if !workdir.join(".git").try_exists()? {
+            return Ok(projects);
+        }
+        let mut child = workdir.as_path();
+        loop {
+            let parent = match immediate_superproject(child) {
+                Ok(Some(parent)) => parent,
+                Err(error) if projects.is_empty() => return Err(error),
+                Ok(None) | Err(_) => break,
+            };
+            projects.push(parent.to_owned());
+            child = parent;
+        }
+        Ok(projects)
+    }
+
     pub(super) fn head_path_is_gitlink_impl(&self, path: &Path) -> Result<bool> {
         let path = if path.is_absolute() {
             path.strip_prefix(&self.spec.workdir).map_err(|_| {
@@ -52,10 +91,6 @@ impl GixRepo {
         Ok(head_gitlink_commit_id(&repo, path)?.is_some())
     }
 
-    pub(super) fn list_submodules_impl(&self) -> Result<Vec<Submodule>> {
-        self.list_submodules_cancellable_impl(&CancellationToken::new())
-    }
-
     pub(super) fn list_submodules_cancellable_impl(
         &self,
         cancellation: &CancellationToken,
@@ -64,6 +99,28 @@ impl GixRepo {
         // A fresh open sees `.gitmodules` and configuration as they are now.
         // The index is the one this repository already holds, as status
         // reads it: a second copy of a large one costs as much as the rest.
+        let mut submodules = self.submodule_rows_cancellable(cancellation)?;
+        // The facts only refine the rows; a failed read leaves them as listed.
+        match super::submodule_sync::fill_first_level_sync_facts(
+            &self.spec.workdir,
+            &mut submodules,
+            cancellation,
+        ) {
+            Err(error) if matches!(error.kind(), ErrorKind::Cancelled) => Err(error),
+            Ok(()) | Err(_) => Ok(submodules),
+        }
+    }
+
+    /// The rows without sync facts, whose drift costs a `git rev-list` per
+    /// moved submodule to read.
+    pub(super) fn submodule_rows_impl(&self) -> Result<Vec<Submodule>> {
+        self.submodule_rows_cancellable(&CancellationToken::new())
+    }
+
+    fn submodule_rows_cancellable(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<Submodule>> {
         let gitlinks = collect_gitlinks(&self.repo(), cancellation)?;
         let repo = self.reopen_repo()?;
         let workers = std::thread::available_parallelism()
@@ -445,6 +502,24 @@ fn configured_submodules(repo: &gix::Repository) -> Result<Vec<gix::Submodule<'_
     Ok(submodules.map(Iterator::collect).unwrap_or_default())
 }
 
+/// The paths of `repo`'s configured submodules whose checkout is initialized.
+pub(super) fn loaded_submodule_paths(
+    repo: &gix::Repository,
+    workdir: &Path,
+) -> Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    for submodule in configured_submodules(repo)? {
+        let Ok(path) = submodule.path() else {
+            continue;
+        };
+        let path = pathbuf_from_gix_path(path.as_ref())?;
+        if workdir.join(&path).join(".git").exists() {
+            paths.push(path);
+        }
+    }
+    Ok(paths)
+}
+
 /// What there is to list: each configured submodule that has a gitlink, by
 /// its first mention, then the gitlinks left over.
 fn submodule_tasks(
@@ -516,10 +591,17 @@ fn list_submodule(
                 status: SubmoduleStatus::MissingMapping,
                 branch: None,
                 url: None,
+                nested: false,
+                sync: None,
             });
             (full_path, open_gitlink_repo(repo, relative_path)?)
         }
     };
+    if !prefix.as_os_str().is_empty() {
+        for row in &mut rows {
+            row.nested = true;
+        }
+    }
     cancellation.check_cancelled()?;
     if let Some(nested_repo) = nested_repo {
         collect_nested_submodules(&nested_repo, &full_path, &mut rows, cancellation)?;
@@ -561,7 +643,10 @@ fn nested_failure_prunes_subtree(kind: &ErrorKind) -> bool {
         | ErrorKind::BareUnsupported
         | ErrorKind::BareConversionRefused(_)
         | ErrorKind::Io(_)
-        | ErrorKind::Git(_) => true,
+        | ErrorKind::Git(_)
+        | ErrorKind::GitFlow(_)
+        | ErrorKind::UnpushedSubmodulePointers(_)
+        | ErrorKind::SubmoduleCheckoutBlocked(_) => true,
         ErrorKind::Cancelled
         | ErrorKind::RepositoryChanged
         | ErrorKind::BareConversionRecovery { .. } => false,
@@ -861,6 +946,8 @@ fn configured_submodule_row(
                 status: SubmoduleStatus::MergeConflict,
                 branch: None,
                 url,
+                nested: false,
+                sync: None,
             },
             None,
         ));
@@ -876,6 +963,8 @@ fn configured_submodule_row(
                 status: SubmoduleStatus::NotInitialized,
                 branch: None,
                 url,
+                nested: false,
+                sync: None,
             },
             None,
         ));
@@ -908,6 +997,8 @@ fn configured_submodule_row(
             status,
             branch,
             url,
+            nested: false,
+            sync: None,
         },
         Some(nested_repo),
     ))
@@ -972,7 +1063,10 @@ fn gitlink_commit_id_in_object(
     Ok(Some(object_id_to_commit_id(entry.object_id())))
 }
 
-fn head_gitlink_commit_id(repo: &gix::Repository, path: &Path) -> Result<Option<CommitId>> {
+pub(super) fn head_gitlink_commit_id(
+    repo: &gix::Repository,
+    path: &Path,
+) -> Result<Option<CommitId>> {
     let Some(head_id) = gix_head_id_or_none(repo)? else {
         return Ok(None);
     };

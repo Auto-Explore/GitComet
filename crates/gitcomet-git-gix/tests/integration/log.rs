@@ -9,6 +9,7 @@ use gitcomet_git_gix::GixBackend;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 mod authors;
+mod file_history;
 mod focus;
 mod incremental;
 mod ref_filter;
@@ -108,9 +109,7 @@ impl HistoryModeFixture {
         std::fs::create_dir_all(&repo).unwrap();
 
         run_git(&repo, &["init", "-b", "main"]);
-        run_git(&repo, &["config", "user.email", "you@example.com"]);
-        run_git(&repo, &["config", "user.name", "You"]);
-        run_git(&repo, &["config", "commit.gpgsign", "false"]);
+        crate::git_cli::configure_test_commits(&repo);
 
         commit_file_at(&repo, "base.txt", "base\n", "base", 1);
         let base_id = git_stdout(&repo, &["rev-parse", "HEAD"]);
@@ -600,9 +599,7 @@ fn shallow_history_modes_paginate_and_stop_at_the_boundary() {
     std::fs::create_dir_all(&origin_work).unwrap();
 
     run_git(&origin_work, &["init", "-b", "main"]);
-    run_git(&origin_work, &["config", "user.email", "you@example.com"]);
-    run_git(&origin_work, &["config", "user.name", "You"]);
-    run_git(&origin_work, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&origin_work);
 
     commit_file_at(&origin_work, "base.txt", "base\n", "base", 1);
     let base_id = git_stdout(&origin_work, &["rev-parse", "HEAD"]);
@@ -796,9 +793,7 @@ fn log_all_branches_includes_remote_tracking_branches() {
 
     std::fs::create_dir_all(&repo).unwrap();
     run_git(&repo, &["init", "-b", "main"]);
-    run_git(&repo, &["config", "user.email", "you@example.com"]);
-    run_git(&repo, &["config", "user.name", "You"]);
-    run_git(&repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&repo);
 
     std::fs::write(repo.join("a.txt"), "one\n").unwrap();
     run_git(&repo, &["add", "a.txt"]);
@@ -1148,9 +1143,7 @@ fn deepening_a_shallow_clone_invalidates_the_all_branches_page_cache() {
     std::fs::create_dir_all(&origin_work).unwrap();
 
     run_git(&origin_work, &["init", "-b", "main"]);
-    run_git(&origin_work, &["config", "user.email", "you@example.com"]);
-    run_git(&origin_work, &["config", "user.name", "You"]);
-    run_git(&origin_work, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&origin_work);
     for (index, name) in ["base", "one", "two", "three", "tip"].iter().enumerate() {
         commit_file_at(
             &origin_work,
@@ -1907,10 +1900,8 @@ fn log_file_page_follows_renames() {
     let backend = GixBackend;
     let opened = backend.open(repo).unwrap();
 
-    let page = opened
-        .log_file_page(Path::new("docs/new name.txt"), 10, None)
-        .unwrap();
-    let summaries: Vec<&str> = page.commits.iter().map(|c| &*c.summary).collect();
+    let commits = file_history::whole_history(&*opened, "docs/new name.txt", 10);
+    let summaries: Vec<&str> = commits.iter().map(|c| &*c.summary).collect();
 
     assert_eq!(
         summaries,
@@ -2193,9 +2184,7 @@ fn commit_details_preserves_shallow_boundary_merge_metadata_without_parent_objec
     std::fs::create_dir_all(&origin_work).unwrap();
 
     run_git(&origin_work, &["init", "-b", "main"]);
-    run_git(&origin_work, &["config", "user.email", "you@example.com"]);
-    run_git(&origin_work, &["config", "user.name", "You"]);
-    run_git(&origin_work, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&origin_work);
 
     commit_file_at(&origin_work, "base.txt", "base\n", "base", 1);
     run_git(&origin_work, &["checkout", "-b", "feature"]);
@@ -2871,9 +2860,7 @@ fn hex_revision_lookup_is_safe_across_object_widths() {
     let repo = dir.path().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     run_git(&repo, &["init", "-b", "main"]);
-    run_git(&repo, &["config", "user.email", "you@example.com"]);
-    run_git(&repo, &["config", "user.name", "You"]);
-    run_git(&repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&repo);
     commit_file_at(&repo, "file.txt", "contents", "init", 1);
     run_git(&repo, &["gc", "-q"]);
 
@@ -2944,9 +2931,7 @@ fn over_wide_hex_reference_names_resolve_with_suffixes_and_reflogs() {
     let repo = dir.path().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     run_git(&repo, &["init", "-b", "main"]);
-    run_git(&repo, &["config", "user.email", "you@example.com"]);
-    run_git(&repo, &["config", "user.name", "You"]);
-    run_git(&repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&repo);
     commit_file_at(&repo, "file.txt", "one\n", "one", 1);
     commit_file_at(&repo, "file.txt", "two\n", "two", 2);
 

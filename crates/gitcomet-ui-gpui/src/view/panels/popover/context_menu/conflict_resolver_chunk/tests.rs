@@ -95,14 +95,14 @@ fn protected_output_greys_out_every_resolution_entry() {
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
             } => matches!(
                 action.as_ref(),
                 ContextMenuAction::ConflictResolverPick { .. }
                     | ContextMenuAction::ConflictResolverUnresolve { .. }
             )
-            .then_some((label.as_ref(), *disabled)),
+            .then_some((label.as_ref(), disabled_reason.is_some())),
             _ => None,
         })
         .collect();
@@ -117,9 +117,9 @@ fn protected_output_greys_out_every_resolution_entry() {
     // in-memory projection, not the protected output buffer.
     assert!(protected.items.iter().any(|item| matches!(
         item,
-        ContextMenuItem::Entry { action, disabled, .. }
+        ContextMenuItem::Entry { action, disabled_reason, .. }
             if matches!(**action, ContextMenuAction::ConflictResolverSplitSelection)
-                && !*disabled
+                && disabled_reason.is_none()
     )));
 }
 
@@ -127,7 +127,9 @@ fn protected_output_greys_out_every_resolution_entry() {
 fn model_three_way_disables_a_when_base_missing() {
     let model = model(0, false, true, &[], None, None, None, None, 0, false);
     match &model.items[1] {
-        ContextMenuItem::Entry { disabled, .. } => assert!(*disabled),
+        ContextMenuItem::Entry {
+            disabled_reason, ..
+        } => assert!(disabled_reason.is_some()),
         _ => panic!("expected entry"),
     }
 }

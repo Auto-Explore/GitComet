@@ -6,13 +6,18 @@ use std::ops::Range;
 /// `current` is the focused row; with nothing focused there is no previous stop.
 pub(crate) fn diff_nav_prev_target(entries: &[usize], current: Option<usize>) -> Option<usize> {
     let current = current?;
-    entries.iter().rev().find(|&&ix| ix < current).copied()
+    entries
+        .partition_point(|&ix| ix < current)
+        .checked_sub(1)
+        .map(|pos| entries[pos])
 }
 
 /// With nothing focused the first stop is reachable, even one at row 0.
 pub(crate) fn diff_nav_next_target(entries: &[usize], current: Option<usize>) -> Option<usize> {
     match current {
-        Some(current) => entries.iter().find(|&&ix| ix > current).copied(),
+        Some(current) => entries
+            .get(entries.partition_point(|&ix| ix <= current))
+            .copied(),
         None => entries.first().copied(),
     }
 }
@@ -62,6 +67,26 @@ pub(crate) fn change_block_ranges_with_transparent_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strict_neighbours_match_a_scan_even_with_duplicate_display_rows() {
+        for mask in 0..(1 << 12) {
+            let stops = change_block_entries(12, |ix| mask & (1 << ix) != 0);
+            let projected: Vec<_> = stops.iter().map(|row| row / 4).collect();
+            for entries in [&stops, &projected] {
+                for cursor in (0..=12).map(Some).chain([None]) {
+                    let before = cursor
+                        .and_then(|anchor| entries.iter().rev().copied().find(|&row| row < anchor));
+                    let after = entries
+                        .iter()
+                        .copied()
+                        .find(|&row| cursor.is_none_or(|anchor| row > anchor));
+                    assert_eq!(diff_nav_prev_target(entries, cursor), before);
+                    assert_eq!(diff_nav_next_target(entries, cursor), after);
+                }
+            }
+        }
+    }
 
     #[test]
     fn diff_nav_prev_next_targets_do_not_wrap() {

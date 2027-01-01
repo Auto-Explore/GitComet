@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
+use crate::view::components::{InteractiveRowExt as _, InteractiveRowStyle};
 use gitcomet_state::session::{Workspace, WorkspaceColor, WorkspaceId};
 
 /// Open workspaces first, then most recently used.
@@ -12,12 +13,24 @@ fn sorted_workspaces(cx: &App) -> Vec<Workspace> {
 }
 
 impl SettingsWindowView {
+    pub(super) fn load_workspace_repositories(&self, cx: &mut App) {
+        if self.selected_category == SettingsCategory::Workspaces
+            && let Some(workspace) = self
+                .selected_workspace
+                .and_then(|id| crate::workspaces::workspace(cx, id))
+        {
+            repository_names::request(workspace.repositories.iter(), cx);
+        }
+    }
+
     pub(super) fn select_workspace(&mut self, id: WorkspaceId, cx: &mut gpui::Context<Self>) {
         if self.selected_workspace == Some(id) {
             return;
         }
         self.commit_workspace_name(cx);
+        self.tab_group_editor = None;
         self.selected_workspace = Some(id);
+        self.load_workspace_repositories(cx);
         self.load_workspace_name_draft(cx);
         self.workspace_delete_confirm = None;
         if self.expanded_section == Some(SettingsSection::WorkspaceTheme) {
@@ -47,6 +60,7 @@ impl SettingsWindowView {
             return;
         }
         self.selected_workspace = workspaces.first().map(|workspace| workspace.id);
+        self.tab_group_editor = None;
         self.workspace_delete_confirm = None;
         self.load_workspace_name_draft(cx);
     }
@@ -191,12 +205,11 @@ impl SettingsWindowView {
                             .text_size(theme.ui_text(12.0))
                             .text_color(theme.colors.foreground.secondary)
                             .child(format!(
-                                "Each window is a workspace. Open a new one with New Workspace \
-                                 or New Window ({new_window_shortcut}); it is saved once a \
-                                 repository is open in it. Give a workspace a name, a title-bar \
-                                 colour or its own theme and it is kept even after its last \
-                                 repository closes. Reopen saved ones with Open Workspace \
-                                 ({open_workspace_shortcut})."
+                                "Each window is a workspace. Use New Workspace or New Window \
+                                 ({new_window_shortcut}) to start one. Opening a repository saves \
+                                 the workspace. To keep it after the last repository closes, name the \
+                                 workspace or a tab group, choose a title bar color or set a theme. \
+                                 Reopen it with Open Workspace ({open_workspace_shortcut})."
                             )),
                     )
                     .child(new_workspace_button),
@@ -210,51 +223,15 @@ impl SettingsWindowView {
                     .py_2()
                     .text_size(theme.ui_text(13.0))
                     .text_color(theme.colors.foreground.secondary)
-                    .child("No workspaces yet. Open a repository and its window becomes one."),
+                    .child("No saved workspaces."),
             );
         }
 
-        let ui_scale = self.row_scale(theme);
-        let mut list = self
-            .detail_container("settings_window_workspaces_list", theme)
-            .p(ui_scale.px(4.0));
-        for workspace in &workspaces {
-            let id = workspace.id;
-            let item = crate::view::workspace_picker::workspace_picker_item(workspace);
-            let row_selector: SharedString = format!("settings_window_workspace_{id}").into();
-            list = list.child(
-                components::picker_row(
-                    theme,
-                    ui_scale,
-                    &item,
-                    components::PickerRowSpec {
-                        id: row_selector.clone().into(),
-                        selector_prefix: "settings_window",
-                        key: components::PickerRowKey::Text(id.to_string().into()),
-                        row_selector: Some(row_selector),
-                        selected: self.selected_workspace == Some(id),
-                        marked: false,
-                        match_range: None,
-                        leading_icon: None,
-                    },
-                    None,
-                    cx,
-                )
-                .on_activate(
-                    false,
-                    controls::ControlActivation::Action,
-                    cx.listener(move |this, _e: &ClickEvent, _window, cx| {
-                        this.select_workspace(id, cx);
-                    }),
-                ),
-            );
-        }
-        card = card.child(list);
+        card = card.child(self.workspace_list(&workspaces, theme, cx));
 
         let Some(selected) = self
             .selected_workspace
             .and_then(|id| workspaces.iter().find(|workspace| workspace.id == id))
-            .cloned()
         else {
             return card;
         };
@@ -272,7 +249,9 @@ impl SettingsWindowView {
                         self.option_row(
                             "settings_window_workspace_open",
                             "Open workspace",
-                            Some("Focus its window, or open one with its repositories.".into()),
+                            components::SettingsOptionDetail::Description(
+                                "Focus its window, or open one with its repositories.".into(),
+                            ),
                             false,
                             theme,
                         )
@@ -286,37 +265,7 @@ impl SettingsWindowView {
                     ),
             )
             .child(self.field_label("Name", theme))
-            .child(
-                div()
-                    .id("settings_window_workspace_name")
-                    .debug_selector(|| "settings_window_workspace_name".to_string())
-                    .px_2()
-                    .pb_1()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(self.workspace_name_input.clone()),
-                    )
-                    .child(
-                        // Enter also saves; the button makes that discoverable.
-                        components::Button::new("settings_window_workspace_name_save", "Save")
-                            .style(components::ButtonStyle::Filled)
-                            .disabled(
-                                self.workspace_name_draft.trim()
-                                    == selected.custom_name.as_deref().unwrap_or(""),
-                            )
-                            .on_click(theme, cx, |this, _e, _window, cx| {
-                                this.commit_workspace_name(cx);
-                                cx.notify();
-                            }),
-                    ),
-            )
+            .child(self.workspace_name_field(selected, theme, cx))
             .child(self.field_label("Title bar color", theme))
             .child(self.color_swatches(id, selected.color, theme, cx));
 
@@ -339,13 +288,14 @@ impl SettingsWindowView {
             |mode| mode.catalog_label(&themes).into(),
         );
         card = card.child(
-            self.summary_row_with_value_prefix(
+            components::settings_summary_row_with_value_prefix(
                 "settings_window_workspace_theme",
                 "Theme",
                 Some(orb.into_any_element()),
                 label,
                 theme_expanded,
                 theme,
+                self.row_scale(theme),
             )
             .on_activate(
                 false,
@@ -362,7 +312,230 @@ impl SettingsWindowView {
             );
         }
 
-        card.child(self.workspace_delete_zone(&selected, theme, cx))
+        card.children(self.tab_group_list(selected, theme, cx))
+            .child(self.repository_list(selected, theme, cx))
+            .child(self.workspace_delete_zone(selected, theme, cx))
+    }
+
+    fn workspace_list(
+        &self,
+        workspaces: &[Workspace],
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let ui_scale = self.row_scale(theme);
+        let mut list = self.detail_container("settings_window_workspaces_list", theme);
+        for workspace in workspaces {
+            let id = workspace.id;
+            let item = crate::view::workspace_picker::workspace_picker_item(workspace);
+            let selected = self.selected_workspace == Some(id);
+            let row_selector: SharedString = format!("settings_window_workspace_{id}").into();
+            list = list.child(
+                components::picker_row(
+                    theme,
+                    ui_scale,
+                    &item,
+                    components::PickerRowSpec {
+                        id: row_selector.clone().into(),
+                        selector_prefix: "settings_window",
+                        key: components::PickerRowKey::Text(id.to_string().into()),
+                        row_selector: Some(row_selector),
+                        selected,
+                        marked: selected,
+                        match_range: None,
+                        leading_icon: None,
+                    },
+                    None,
+                    cx,
+                )
+                .rounded(px(0.0))
+                .on_activate(
+                    false,
+                    controls::ControlActivation::Action,
+                    cx.listener(move |this, _e: &ClickEvent, _window, cx| {
+                        this.select_workspace(id, cx);
+                    }),
+                ),
+            );
+        }
+        list
+    }
+
+    fn workspace_name_field(
+        &self,
+        selected: &Workspace,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        div()
+            .id("settings_window_workspace_name")
+            .debug_selector(|| "settings_window_workspace_name".to_string())
+            .px_2()
+            .pb_1()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(self.workspace_name_input.clone()),
+            )
+            .child(
+                // Enter also saves; the button makes that discoverable.
+                components::Button::new("settings_window_workspace_name_save", "Save")
+                    .style(components::ButtonStyle::Filled)
+                    .disabled_when(
+                        self.workspace_name_draft.trim()
+                            == selected.custom_name.as_deref().unwrap_or(""),
+                        "The workspace name has not changed.",
+                    )
+                    .on_click(theme, cx, |this, _e, _window, cx| {
+                        this.commit_workspace_name(cx);
+                        cx.notify();
+                    }),
+            )
+    }
+
+    fn repository_list(
+        &self,
+        workspace: &Workspace,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        let paths = &workspace.repositories;
+        let scale = self.row_scale(theme);
+        let section = div()
+            .w_full()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(components::settings_subsection_heading(
+                "workspace_repositories",
+                format!("Repositories ({})", paths.len()),
+                theme,
+                scale,
+            ));
+        let detail = || {
+            div()
+                .text_size(theme.ui_text(13.))
+                .text_color(theme.colors.foreground.secondary)
+        };
+        if paths.is_empty() {
+            return section.child(detail().px_2().child("No repositories in this workspace."));
+        }
+        let names = repository_names::RepositoryNames::snapshot(cx);
+        let mut list = self.detail_container("workspace_repository_list", theme);
+        let row_style =
+            InteractiveRowStyle::new(theme, components::settings_dropdown_background(theme)).flat();
+        for (index, path) in paths.iter().enumerate() {
+            let name = names
+                .alias(path)
+                .unwrap_or_else(|| path_display::repo_path_name(path));
+            let full = path_display::home_relative_display(path);
+            let reason: Option<SharedString> = names.unavailable(path).then(|| {
+                format!("The repository could not be opened at this path.\n{full}").into()
+            });
+            let unavailable = reason.is_some();
+            let key = session::path_storage_key(path);
+            let id: SharedString = format!("workspace_repository_settings_{key}").into();
+            let workdir = path.clone();
+            let cog = div()
+                .id("repository_cog")
+                .debug_selector(move || format!("workspace_repository_settings_{index}"))
+                .flex_none()
+                .size(scale.px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(svg_icon(
+                    "icons/cog.svg",
+                    theme.disabled_color_if(unavailable, theme.colors.foreground.secondary),
+                    scale.px(16.),
+                ))
+                .gitcomet_control_tooltip(
+                    theme,
+                    reason.clone(),
+                    Some(("Repository Settings".into(), Vec::new())),
+                );
+            let info = div()
+                .min_w(px(0.))
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(theme.ui_text(14.))
+                        .line_height(theme.ui_text(20.))
+                        .child(name.clone()),
+                )
+                .child(
+                    detail()
+                        .text_size(theme.ui_text(12.))
+                        .line_height(theme.ui_text(16.))
+                        .id(SharedString::from(format!(
+                            "workspace_repository_path_{key}"
+                        )))
+                        .truncate()
+                        .text_ellipsis_start()
+                        .child(full.clone())
+                        .gitcomet_control_tooltip(theme, reason.clone(), Some((full, Vec::new()))),
+                )
+                .when(unavailable, |info| {
+                    info.child(
+                        detail()
+                            .text_color(theme.colors.status.warning.foreground)
+                            .child("Repository unavailable"),
+                    )
+                });
+            list = list.child(
+                div()
+                    .id(id)
+                    .debug_selector(move || format!("workspace_repository_row_{index}"))
+                    .w_full()
+                    .min_w(px(0.))
+                    .min_h(SettingsOptionLayout::TwoLines.height(scale))
+                    .flex_none()
+                    .px_2()
+                    .py_1()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .interactive_row(
+                        row_style,
+                        controls::InteractionState::default().disabled(unavailable),
+                    )
+                    .on_activate(
+                        unavailable,
+                        controls::ControlActivation::Action,
+                        move |_, window, cx| {
+                            let origin = window.window_handle();
+                            let path = workdir.clone();
+                            cx.defer(move |cx| repository::open(path, origin, cx));
+                        },
+                    )
+                    .child(
+                        components::RepositoryBadge::for_name(
+                            names.custom_name(path).unwrap_or(&name),
+                            names.is_submodule(path),
+                        )
+                        .render(theme, scale, false, None),
+                    )
+                    .child(info)
+                    .child(cog)
+                    .gitcomet_control_tooltip(theme, reason, None),
+            );
+        }
+        section.child(list).child(
+            detail()
+                .px_2()
+                .child("Repository settings are shared across workspaces."),
+        )
     }
 
     /// Delete sits apart at the bottom, well away from Open, and asks once.

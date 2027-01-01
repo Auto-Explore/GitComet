@@ -4,9 +4,8 @@ use crate::view::components::{ControlInteractionExt, InteractionState, Interacti
 use crate::view::mod_helpers::TextFormatMenuSection;
 
 impl DiffRenderer {
-    /// The file view's format chips, `[encoding ▾] [line ending ▾] [Tab ▾]`,
-    /// centred in the diff's bottom bar. Only shown when the view knows
-    /// how the file was read.
+    /// Encoding, line ending and tab menus centred in the diff's bottom bar.
+    /// Only shown when the view knows how the file was read.
     pub(super) fn text_format_chips(&self, cx: &mut gpui::Context<Self>) -> Option<AnyElement> {
         let status = self.text_format_status()?;
         let theme = self.theme;

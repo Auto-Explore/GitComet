@@ -10,6 +10,7 @@ pub enum PersistenceEffect {
         update: crate::model::RepositoryPreferenceUpdate,
     },
     PersistSession {
+        recent: Vec<crate::session::RecentRepoChange>,
         repo_id: Option<RepoId>,
         action: &'static str,
     },

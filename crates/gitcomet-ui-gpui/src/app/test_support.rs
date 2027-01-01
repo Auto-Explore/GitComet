@@ -26,7 +26,7 @@ pub(crate) fn bind_terminal_keys_for_test(cx: &mut App) {
 
 pub(crate) fn install_app_shortcuts_for_test(app: &mut App, backend: Arc<dyn GitBackend>) {
     bind_app_keys(app);
-    app.set_global(GitCometBackendGlobal(Arc::clone(&backend)));
+    gitcomet_ui_kit::globals::set(app, GitCometBackendGlobal(Arc::clone(&backend)));
     install_app_actions(app, backend);
 }
 

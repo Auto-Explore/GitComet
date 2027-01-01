@@ -19,13 +19,6 @@ enum LaunchFailure {
 }
 
 impl UiLaunchError {
-    pub fn event_loop_reason(&self) -> Option<StartupExitReason> {
-        match self.kind {
-            LaunchFailure::EventLoop(reason) => Some(reason),
-            _ => None,
-        }
-    }
-
     pub(crate) fn from_event_loop(error: gpui::EventLoopError) -> Self {
         let reason = match error {
             gpui::EventLoopError::X11 => StartupExitReason::X11EventLoopError,

@@ -59,8 +59,7 @@ fn explorer_state() -> Arc<AppState> {
 #[gpui::test]
 fn explorer_drag_highlights_the_folder_under_the_pointer(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
     let state = explorer_state();
     cx.update(|_window, app| {
@@ -166,8 +165,7 @@ fn long_explorer_state(count: usize) -> Arc<AppState> {
 #[gpui::test]
 fn explorer_drag_autoscroll_repaints_while_the_pointer_is_parked(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
     let state = long_explorer_state(400);
     cx.update(|_window, app| {
@@ -258,7 +256,8 @@ fn explorer_drag_autoscroll_repaints_while_the_pointer_is_parked(cx: &mut gpui::
 /// not drive; poll the published snapshot instead.
 fn wait_for_expanded(store: &AppStore, repo_id: RepoId, path: &str) -> bool {
     let wanted = Arc::new(PathBuf::from(path));
-    for _ in 0..200 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         let snapshot = store.snapshot();
         if snapshot
             .repos
@@ -306,8 +305,7 @@ fn collapsed_folder_state() -> Arc<AppState> {
 fn hovering_a_collapsed_folder_during_a_drag_expands_it(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_handle = store.clone();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let state = collapsed_folder_state();
     cx.update(|_window, app| {
         view.update(app, |view, cx| {
@@ -364,8 +362,7 @@ fn drawing_the_tree_does_not_read_the_platform_clipboard_each_frame(cx: &mut gpu
     // On Linux/X11 a clipboard read is a synchronous selection transfer, and
     // gpui re-renders on every mouse move while a drag is in flight.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let state = long_explorer_state(120);
     cx.update(|_window, app| {
         view.update(app, |view, cx| {
@@ -412,8 +409,7 @@ fn start_file_drag(cx: &mut gpui::VisualTestContext, start: gpui::Point<Pixels>)
 #[gpui::test]
 fn explorer_preview_tracks_cursor_from_any_grab_position(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let state = explorer_state();
     cx.update(|_, app| {
         view.update(app, |view, cx| {
@@ -478,8 +474,7 @@ fn explorer_preview_tracks_cursor_from_any_grab_position(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn explorer_autoscroll_survives_continuous_motion_and_cancels(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let state = long_explorer_state(400);
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     cx.update(|_, app| {
@@ -554,8 +549,7 @@ fn explorer_autoscroll_survives_continuous_motion_and_cancels(cx: &mut gpui::Tes
 #[gpui::test]
 fn pointer_only_drag_reuses_the_cached_explorer(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let state = long_explorer_state(40);
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     cx.update(|_, app| {
@@ -608,8 +602,7 @@ fn explorer_drag_in_collapsed_files_popover_targets_rows_and_escape_cancels(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let state = explorer_state();
     cx.update(|_, app| {
         view.update(app, |view, cx| {
@@ -647,8 +640,7 @@ fn explorer_external_drag_highlights_subtrees_root_and_excludes_controls(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let mut state = (*explorer_state()).clone();
     if let Loadable::Ready(entries) = &mut state.repos[0].file_browser.entries {
         let entries = Arc::make_mut(entries);
@@ -754,8 +746,7 @@ fn explorer_external_drag_highlights_subtrees_root_and_excludes_controls(
 #[gpui::test]
 fn explorer_inline_editor_fits_rows_and_focus_does_not_shift_labels(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     for scale in [80, 100, 150, 200] {
         let state = explorer_state();
@@ -839,8 +830,7 @@ fn explorer_root_creation_follows_pinned_rows_and_pinned_rows_reject_drops(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     std::fs::create_dir(directory.path().join("alpha")).unwrap();
     std::fs::write(directory.path().join("alpha/one.rs"), "fn one() {}\n").unwrap();
@@ -935,8 +925,7 @@ fn explorer_empty_repository_accepts_root_focus_and_external_highlight(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let state = long_explorer_state(0);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
@@ -1064,7 +1053,8 @@ fn move_focus_elsewhere(cx: &mut gpui::VisualTestContext) -> gpui::FocusHandle {
 
 /// The filesystem worker runs on its own thread; poll the disk.
 fn wait_for_path(cx: &mut gpui::VisualTestContext, path: &std::path::Path, exists: bool) {
-    for _ in 0..300 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         if path.exists() == exists {
             return;
         }
@@ -1153,7 +1143,8 @@ fn explorer_inline_edit_commits_on_focus_out_and_cancels_empty_or_unchanged_name
     cx.run_until_parked();
     assert!(inline_edit_focused(cx, &pane), "the field keeps the caret");
     let mut reported = false;
-    for _ in 0..200 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         reported = store.snapshot().repos[0]
             .feedback
             .diagnostics

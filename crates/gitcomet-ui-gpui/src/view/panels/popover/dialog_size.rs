@@ -14,6 +14,18 @@ pub(super) struct DialogSize {
 const DIALOG_MARGIN_PX: f32 = 16.0;
 
 impl DialogSize {
+    /// Activity and Create stash share the same size limits.
+    pub(super) const fn large(width_fraction: f32, height_fraction: f32) -> Self {
+        Self {
+            width_px: 900.0,
+            height_px: 680.0,
+            max_width_px: 1600.0,
+            max_height_px: 1100.0,
+            width_fraction,
+            height_fraction,
+        }
+    }
+
     /// The dialog's width and height in `window` at the popover's UI scale.
     pub(super) fn resolve(
         &self,

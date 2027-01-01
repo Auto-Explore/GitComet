@@ -148,11 +148,15 @@ GitComet started from frustration with existing tools on huge codebases like Chr
 - **Includes**:
   - Full local-first desktop workflow
   - Git remotes, [branch-scoped Pull](docs/pull.md), push, staging, commits
+  - [Fast-forward a branch without switching to it](docs/pull.md#updating-a-branch-without-checking-it-out) or [push a branch or part of one](docs/appearance-and-push.md#push-a-branch-or-part-of-one)
   - Configurable automatic background fetch across open workspaces ([docs](docs/automatic-fetch.md))
+  - Pull and push marks on every repository tab, selected or not ([docs](docs/appearance-and-push.md#pull-and-push-marks-on-tabs))
   - Worktrees, branching, and full history, without agent checkpoints and other tool refs ([docs](docs/hidden-refs.md))
+  - Git Flow: set up, start, finish, update and integrate branches, with Undo, on repositories git-flow AVH or git-flow-next set up ([docs](docs/git-flow.md))
   - Bare repository browsing and conversion ([docs](docs/bare-repositories.md))
-  - Multi-repository workspaces and windows
+  - Multi-repository workspaces and windows with [custom repository names](docs/repository-settings.md)
   - Inline and side-by-side diffs, line-level staging, [comparison options](docs/diff-comparison.md) that ignore whitespace, case or layout changes, and [Difftastic](docs/difftastic.md)
+  - [Image diffs](docs/file-management.md#image-previews) with side-by-side, swipe and transparency views, zoom, pan and a checkerboard grid
   - 2-way and 3-way merge tools
   - Interactive rebase, cherry-pick, blame, stashes, and submodules
   - Built-in editor, embedded terminal, and custom themes
@@ -292,21 +296,38 @@ gitcomet mergetool --local <path> --remote <path> --merged <path> [--base <path>
 
 Also reads `LOCAL`/`REMOTE`/`MERGED`/`BASE` from environment. Base is optional for add/add conflicts.
 
+Add `--gui` to resolve the Git worktree conflict at `--merged` interactively.
+Relative paths start in the directory where you run the command. The target must
+stay inside its worktree and cannot pass through a symlink or Git metadata.
+Use `--auto` (alias `--auto-merge`), `--marker-size`, `--conflict-style` and
+`--diff-algorithm` only for headless merges. The Git setup commands above work
+with existing Git merge and diff preferences.
+
+The focused editor stays open if it cannot write or delete the file. **Retry**
+checks the original file again. **Save As** exports a new copy and leaves the
+Git conflict unresolved. If another program changed the file, export your
+edits before reopening the conflict.
+
+Both modes refuse a symbolic link as the output file. Headless merges work
+outside a repository and write only the final result. Replacing an existing
+file preserves its permissions and leaves other hard links on the original
+contents.
+
 #### Compatibility
 
 KDiff3 and Meld invocation forms are supported (`--L1/--L2/--L3`, `-o/--output/--out`, `--base`, positional arguments), so GitComet can be a drop-in replacement.
 
 ### Commit signature verification
 
-Verification is disabled by default because it can slow down the Git log. Enable **Settings → Git log → Verify commit signatures** to show verification badges.
+Verification is disabled by default because it can slow down the Git log. Enable **Global Settings → Git log → Verify commit signatures** to show verification badges.
 
-GitComet shows verification badges on signed commits. Git performs the check, using `gpg` for GPG and X.509 signatures and `ssh-keygen` for SSH signatures, so badges need those programs and the signers' public keys. **Settings → Executables** shows which programs GitComet found.
+GitComet shows verification badges on signed commits. Git performs the check, using `gpg` for GPG and X.509 signatures and `ssh-keygen` for SSH signatures, so badges need those programs and the signers' public keys. **Global Settings → Executables** shows which programs GitComet found.
 
 To install GnuPG, trust GitHub's signing key, and configure SSH allowed signers, see the [commit signature guide](docs/commit-signatures.md).
 
 ### Difftastic
 
-Choose **Settings → Diff → Diff Engine** to make Difftastic the default, or use the diff viewer's cog for a temporary override. Both Split and Inline layouts support it. See [Difftastic](docs/difftastic.md) for partial staging and fallbacks.
+Choose **Global Settings → Diff → Diff Engine** to make Difftastic the default, or use the diff viewer's cog for a temporary override. Both Split and Inline layouts support it. See [Difftastic](docs/difftastic.md) for partial staging and fallbacks.
 
 ### Themes
 
@@ -326,7 +347,7 @@ GitComet keeps local crash reports and recent session diagnostics in:
 
 GitComet offers a report on the next launch after it records a fatal Rust panic
 or finds an operating-system crash record for the exact previous session. The
-banner shows the observed crash time or the time the OS logged the event. The
+notification shows the observed crash time or the time the OS logged the event. The
 prefilled GitHub issue can include the app version, environment, and confirmed
 failure details. Windows reports include the faulting module and its offset
 when the matching event provides them. A Rust panic observation in the local

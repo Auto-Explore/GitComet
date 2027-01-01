@@ -319,9 +319,6 @@ pub(crate) struct ConflictResolverUiState {
     /// Aligned row space: maps visual rows to per-side lines. Identity
     /// (row == line) when alignment is unavailable.
     pub(crate) three_way_aligned: conflict_resolver::ThreeWayAlignedMap,
-    /// kdiff3-style minimap column bands, in visible-row space. Empty when no
-    /// alignment is available, which hides the column.
-    pub(crate) minimap_bands: Arc<[gitcomet_core::merge::MinimapRowKind]>,
     /// Exact merge-plan row ranges for the currently visible marker blocks.
     ///
     /// `None` is the legacy/current-only fallback where ranges must be
@@ -357,8 +354,6 @@ pub(crate) struct ConflictResolverUiState {
     pub(crate) hide_resolved: bool,
     /// True when any conflict side contains non-UTF8 binary data.
     pub(crate) is_binary_conflict: bool,
-    /// Byte sizes of the three conflict sides (for binary UI display).
-    pub(crate) binary_side_sizes: [Option<usize>; 3],
     /// The resolver strategy for the current conflict (set during sync).
     pub(crate) strategy: Option<gitcomet_core::conflict_session::ConflictResolverStrategy>,
     /// A pending conversion belongs only to this loaded conflict.
@@ -384,8 +379,6 @@ pub(crate) struct ConflictResolverUiState {
     /// Local revision of the source-row projections, including context folds
     /// that change without updating the store's conflict revision.
     pub(crate) visible_projection_rev: u64,
-    /// Sequence token for debounced resolved-output outline recompute tasks.
-    pub(crate) resolver_pending_recompute_seq: u64,
     /// Resolved-output outline metadata (provenance, conflict markers, source index).
     pub(crate) resolved_outline: ResolvedOutlineData,
     /// Cached per-line gutter render state for resolved-output preview rows.
@@ -431,7 +424,6 @@ impl Default for ConflictResolverUiState {
             three_way_line_starts: ThreeWaySides::default(),
             three_way_len: 0,
             three_way_aligned: conflict_resolver::ThreeWayAlignedMap::default(),
-            minimap_bands: Arc::from([]),
             merge_plan_aligned_conflict_ranges: None,
             three_way_visible_state_ready: false,
             three_way_conflict_ranges: ThreeWaySides::default(),
@@ -446,7 +438,6 @@ impl Default for ConflictResolverUiState {
             nav_anchor: None,
             hide_resolved: false,
             is_binary_conflict: false,
-            binary_side_sizes: [None; 3],
             strategy: None,
             output_save_format: None,
             output_saved_format: None,
@@ -456,7 +447,6 @@ impl Default for ConflictResolverUiState {
             open_summary_announced: false,
             conflict_rev: 0,
             visible_projection_rev: 0,
-            resolver_pending_recompute_seq: 0,
             resolved_outline: ResolvedOutlineData::default(),
             resolved_output_visible: None,
             resolved_output_visible_dirty: true,
@@ -523,6 +513,18 @@ pub(crate) fn append_conflict_row_without_whitespace(
 }
 
 impl ConflictResolverUiState {
+    pub(in crate::view) fn reset_marker_snapshot(&self) -> Option<&str> {
+        self.current
+            .as_deref()
+            .filter(|_| !self.conflict_region_marker_has_base.is_empty())
+    }
+
+    pub(crate) fn uses_side_picker(&self) -> bool {
+        self.is_binary_conflict
+            || self.strategy
+                == Some(gitcomet_core::conflict_session::ConflictResolverStrategy::BinarySidePick)
+    }
+
     pub(crate) fn matches_target(&self, repo_id: RepoId, path: &std::path::Path) -> bool {
         self.repo_id == Some(repo_id) && self.path.as_deref() == Some(path)
     }
@@ -1713,32 +1715,6 @@ impl ConflictResolverUiState {
         self.visible_projection_rev = self.visible_projection_rev.wrapping_add(1);
         self.three_way_visible_state_ready = true;
         self.refresh_three_way_horizontal_measure_rows();
-        self.rebuild_minimap_bands();
-    }
-
-    /// Recompute the minimap column's bands for the current projection.
-    ///
-    /// Runs from `rebuild_three_way_visible_state`, after the aligned conflict
-    /// ranges are in place, so a pick recolors the band it settles.
-    pub(crate) fn rebuild_minimap_bands(&mut self) {
-        let projection = match &self.mode_state {
-            ConflictModeState::Streamed(s) => &s.three_way_visible_projection,
-        };
-        let resolved =
-            conflict_resolver::resolved_conflict_flags_from_segments(&self.marker_segments);
-        self.minimap_bands = conflict_resolver::build_minimap_bands(
-            &self.three_way_aligned,
-            projection,
-            &self.three_way_conflict_ranges[ThreeWayColumn::Ours],
-            &resolved,
-            conflict_resolver::CONFLICT_BOTTOM_OVERSCROLL_ROWS,
-        )
-        .into();
-    }
-
-    /// Whether the minimap column has anything to show.
-    pub(crate) fn has_minimap(&self) -> bool {
-        !self.minimap_bands.is_empty()
     }
 
     /// Rebuild two-way visible state from current marker segments.

@@ -125,7 +125,7 @@ impl DiffRenderer {
         } else {
             px(0.0)
         };
-        let blame_ctx = this.blame_render_ctx();
+        let mut blame_ctx = this.blame_render_ctx(ui_scale_percent);
 
         // With word wrap on, a list position is a visual row and one file line
         // owns several of them. Everything that describes the *line* — its
@@ -141,17 +141,12 @@ impl DiffRenderer {
                     .diff_source_visible_ix_for_visible_ix(visible_ix)
                     .unwrap_or(visible_ix)
                     .min(line_count.saturating_sub(1));
-                // A wrapped line is one line however many rows it takes, so its
-                // number and its blame belong to the first of them.
                 let line_no = if is_continuation {
                     SharedString::default()
                 } else {
                     line_number_string(u32::try_from(ix + 1).ok())
                 };
-                let blame = blame_ctx.as_ref().filter(|_| !is_continuation).and_then(|ctx| {
-                    // The file-content view renders every line contiguously, so the
-                    // previous rendered line is `ix` (1-based), absent for line 1.
-                    let prev_new_line = u32::try_from(ix).ok().filter(|&p| p >= 1);
+                let blame = blame_ctx.as_mut().and_then(|ctx| {
                     // The full file-content view has no diff sidedness, so it
                     // cannot tell staged from unstaged per line; pass
                     // `is_context = false` so uncommitted lines fall back to the
@@ -162,7 +157,6 @@ impl DiffRenderer {
                         false,
                         None,
                         u32::try_from(ix + 1).ok(),
-                        prev_new_line,
                         theme,
                     )
                 });
@@ -266,7 +260,7 @@ impl DiffRenderer {
                     line_no,
                     styled,
                     streamed_spec,
-                    Some(diff_canvas::DiffRowText::Line(&raw_text)),
+                    Some(&raw_text),
                     this.reveal_whitespace_chars,
                     wrap,
                 )

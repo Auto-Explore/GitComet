@@ -1,37 +1,42 @@
 use super::*;
 
+mod paged_growth;
+
 #[test]
 fn a_focused_walk_does_not_infer_detached_head_from_its_first_commit() {
     use gitcomet_core::domain::{HistoryFocus, HistoryFocusSet};
 
-    let commits = vec![commit("feature", &["base"], "feature tip")];
-    let visible = build_history_visible_indices(&commits, &FxHashSet::default());
-    let focus = HistoryFocusSet::from_iter([HistoryFocus::local_branch("feature")]);
-    let head = CommitId("actual-head".into());
-    assert_eq!(
-        resolve_history_head_target(
-            LogScope::FirstParent,
-            &focus,
-            None,
-            Some("HEAD"),
-            &[],
-            &visible,
-            &commits,
-        ),
+    let mut repo = RepoState::new_opening(
+        RepoId(1),
+        RepoSpec {
+            workdir: "/tmp/focused".into(),
+        },
+    );
+    repo.head_branch = Loadable::Ready("HEAD".to_owned());
+    repo.history_state.history_scope = LogScope::FirstParent;
+    repo.history_state.log = Loadable::Ready(Arc::new(log_page(
+        vec![commit("feature", &["base"], "feature tip")],
         None,
-    );
-    assert_eq!(
+    )));
+    repo.history_state.history_focus =
+        HistoryFocusSet::from_iter([HistoryFocus::local_branch("feature")]);
+    let resolve = |repo: &RepoState| {
         resolve_history_head_target(
-            LogScope::FirstParent,
-            &focus,
-            Some(&head),
-            Some("HEAD"),
+            lane_colors::detached_head(repo),
+            repo.head_branch.ready().map(String::as_str),
             &[],
-            &visible,
-            &commits,
-        ),
-        Some("actual-head"),
-    );
+        )
+        .map(str::to_owned)
+    };
+    assert_eq!(resolve(&repo), None);
+    repo.detached_head_commit = Some(CommitId("actual-head".into()));
+    assert_eq!(resolve(&repo).as_deref(), Some("actual-head"));
+    repo.detached_head_commit = None;
+    repo.history_state.history_focus = HistoryFocusSet::default();
+    repo.history_state.history_author_filter = Some("author".to_string());
+    assert_eq!(resolve(&repo), None);
+    repo.history_state.history_author_filter = None;
+    assert_eq!(resolve(&repo).as_deref(), Some("feature"));
 }
 
 fn author_run_base(commits: Vec<Commit>) -> (HistoryBaseCache, LogPage) {
@@ -49,7 +54,7 @@ fn author_run_base(commits: Vec<Commit>) -> (HistoryBaseCache, LogPage) {
             branches_rev: 0,
             remote_branches: Default::default(),
             stashes_rev: 0,
-            line_tips: Default::default(),
+            graph_style: Default::default(),
         },
         &page,
         AppTheme::gitcomet_dark(),
@@ -128,7 +133,7 @@ fn author_runs_ignore_links_beyond_the_window_context() {
             .iter()
             .map(|commit| HistoryAuthorRunRow {
                 commit,
-                graph: &graph,
+                lane: graph.author_lane(),
                 is_stash: false,
             })
             .collect::<Vec<_>>();
@@ -144,7 +149,7 @@ fn author_runs_ignore_links_beyond_the_window_context() {
             2..2,
             (1..gap).map(|_| HistoryAuthorRunRow {
                 commit: &commits[2],
-                graph: &graph,
+                lane: graph.author_lane(),
                 is_stash: true,
             }),
         );
@@ -215,7 +220,7 @@ fn the_base_cache_indexes_every_visible_commit_by_id() {
             branches_rev: 0,
             remote_branches: Default::default(),
             stashes_rev: 0,
-            line_tips: Default::default(),
+            graph_style: Default::default(),
         },
         &page,
         AppTheme::gitcomet_dark(),
@@ -248,7 +253,7 @@ fn the_base_cache_indexes_every_visible_commit_by_id() {
 fn indexed_author_runs_do_not_change_at_window_edges(cx: &mut gpui::TestAppContext) {
     use gitcomet_core::history_index::HISTORY_BLOCK_SIZE;
 
-    let (index, commits) = super::refresh::indexed_fixture(3 * HISTORY_BLOCK_SIZE);
+    let (index, commits) = super::refresh::indexed_fixture(4 * HISTORY_BLOCK_SIZE);
     let (view, cx, mut state, store) =
         super::refresh::mount(cx, Arc::new(log_page(commits.clone(), None)));
     install_index(&mut state, index.clone());
@@ -304,9 +309,13 @@ fn indexed_author_runs_do_not_change_at_window_edges(cx: &mut gpui::TestAppConte
             )
         })
     };
-    let first = HISTORY_BLOCK_SIZE;
-    // One row above the block boundary loads the previous block too.
-    assert_eq!(interior_at(cx, first - 1, first), (0, true));
+    // Use an interior boundary. Dropping the preceding block must also
+    // change the padded context so a wider window cannot serve both views.
+    let first = 2 * HISTORY_BLOCK_SIZE;
+    assert_eq!(
+        interior_at(cx, first - 1, first),
+        (first - HISTORY_BLOCK_SIZE, true)
+    );
     // The boundary row is now the window's first row; its child is outside.
     let (start, interior) = interior_at(cx, first, first);
     assert_eq!(start, first);
@@ -317,8 +326,8 @@ fn indexed_author_runs_do_not_change_at_window_edges(cx: &mut gpui::TestAppConte
         let scroll = history.scroll_interaction.borrow();
         scroll.logical.as_ref().unwrap().visible_range().len()
     });
-    let top = 2 * HISTORY_BLOCK_SIZE - rows;
-    let last = 2 * HISTORY_BLOCK_SIZE - 1;
+    let top = first + HISTORY_BLOCK_SIZE - rows;
+    let last = first + HISTORY_BLOCK_SIZE - 1;
     let (start, interior) = interior_at(cx, top, last);
     assert_eq!(start, first);
     assert!(interior, "the last row of a window lost its run neighbour");

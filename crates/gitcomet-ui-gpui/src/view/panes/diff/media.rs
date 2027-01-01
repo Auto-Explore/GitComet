@@ -2,23 +2,9 @@
 //! sampling preferences around the media crate's widgets.
 use super::*;
 use crate::view::diagram_preview::{DiagramInput, DiagramPlacement, DiagramPreview};
-use crate::view::image_preview::{
-    self, Group, ImageMenu, ImageSamplingMode, ImageSmoothFilter, Input, Preferences,
-};
+use crate::view::image_preview::{self, Group, ImageMenu, Input, Preferences, SamplingChoice};
 use gitcomet_diagrams::DiagramKind;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-/// The text-format popover an image chip opens.
-pub(in crate::view) fn image_menu_request(
-    menu: ImageMenu,
-    invoker: SharedString,
-) -> PopoverRequest {
-    let section = match menu {
-        ImageMenu::Sampling => TextFormatMenuSection::ImageSampling,
-        ImageMenu::Zoom => TextFormatMenuSection::ImageZoom,
-    };
-    PopoverKind::TextFormatMenu { section }.invoked_by(invoker)
-}
 
 // The generation check is inside the write lock: rapid picks cannot finish
 // saving out of order, including when they come from different windows.
@@ -28,21 +14,15 @@ static SAVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 impl DiffRenderer {
     pub(in crate::view) fn set_image_preferences(
         &mut self,
-        mode: Option<ImageSamplingMode>,
-        filter: Option<ImageSmoothFilter>,
+        choice: SamplingChoice,
         cx: &mut gpui::Context<Self>,
     ) {
-        let mut prefs = Preferences::current(cx);
-        if let Some(mode) = mode {
-            prefs.mode = mode;
-        }
-        if let Some(filter) = filter {
-            prefs.filter = filter;
-        }
-        if prefs == Preferences::current(cx) {
+        let current = Preferences::current(cx);
+        let prefs = choice.apply(current);
+        if prefs == current {
             return;
         }
-        cx.set_global(prefs);
+        prefs.set(cx);
         let sequence = SAVE_SEQUENCE.fetch_add(1, Ordering::SeqCst) + 1;
         cx.spawn(async move |view, cx| {
             let result = crate::ui_runtime::background_compute(move || {
@@ -53,6 +33,8 @@ impl DiffRenderer {
                 crate::session_writes::persist_ui_settings(session::UiSettings {
                     image_sampling_mode: Some(prefs.mode.key().into()),
                     image_smooth_filter: Some(prefs.filter.key().into()),
+                    image_compare_mode: Some(prefs.compare.key().into()),
+                    image_transparency_grid: Some(prefs.transparency_grid),
                     ..Default::default()
                 })
             })
@@ -61,7 +43,7 @@ impl DiffRenderer {
                 let _ = view.update(cx, |this, cx| {
                     let report = ErrorReport::message(
                         this.active_repo_id(),
-                        format!("Could not save image sampling preferences: {error}"),
+                        format!("Could not save image preview preferences: {error}"),
                     );
                     this.commands.defer(
                         crate::view::panes::diff::services::DiffCommand::Error(report),
@@ -98,12 +80,14 @@ impl DiffRenderer {
         &mut self,
         inputs: [Input; 3],
         cap_fit: bool,
+        allow_overlay: bool,
         cx: &mut gpui::Context<Self>,
     ) -> Entity<Group> {
         let group = self.image_preview_group.clone();
         self.image_preview_active = inputs.iter().any(|input| input.source.is_some());
         let target = self.image_target();
         group.update(cx, |group, cx| {
+            group.allow_overlay(allow_overlay, cx);
             group.set_inputs(target, inputs, cap_fit, cx)
         });
         group
@@ -136,13 +120,29 @@ impl DiffRenderer {
             .path
             .as_deref()
             .is_some_and(preview_path_uses_scale_down);
-        self.prepare_image_preview(inputs, cap, cx)
+        self.prepare_image_preview(inputs, cap, false, cx)
     }
 
     #[cfg(test)]
     pub(in crate::view) fn image_zoom(&self, zoom: image_preview::Zoom, cx: &mut App) {
         self.image_preview_group
             .update(cx, |group, cx| group.zoom(zoom, None, cx));
+    }
+
+    fn open_image_menu(
+        &mut self,
+        menu: ImageMenu,
+        invoker: SharedString,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.open_popover_at(
+            PopoverRequest::image_menu(menu, invoker),
+            position,
+            window,
+            cx,
+        );
     }
 
     pub(in crate::view) fn image_format_chips(
@@ -156,9 +156,8 @@ impl DiffRenderer {
             self.image_preview_group.clone(),
             self.theme,
             cx,
-            |this, menu, invoker, position, window, cx| {
-                this.open_popover_at(image_menu_request(menu, invoker), position, window, cx);
-            },
+            Self::open_image_menu,
+            |this, choice, _, cx| this.set_image_preferences(choice, cx),
         ))
     }
 
@@ -168,15 +167,7 @@ impl DiffRenderer {
         side: usize,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        image_preview::viewport(
-            group,
-            side,
-            self.theme,
-            cx,
-            |this, menu, invoker, position, window, cx| {
-                this.open_popover_at(image_menu_request(menu, invoker), position, window, cx);
-            },
-        )
+        image_preview::viewport(group, side, self.theme, cx, Self::open_image_menu)
     }
 }
 
@@ -293,7 +284,7 @@ impl DiffRenderer {
             .into_any_element(),
             None => components::empty_state_message(theme, "No diagram").into_any_element(),
         };
-        let content = if self.diff_surface().file_preview || self.hosted_one_sided_diff() {
+        let content = if self.diff_surface().file_preview || self.one_sided_layout() {
             rendered_preview::PreviewContent::File(preview("diagram_file", new.or(old)))
         } else {
             rendered_preview::PreviewContent::Diff {

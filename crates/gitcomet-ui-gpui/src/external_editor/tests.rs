@@ -184,6 +184,27 @@ fn detects_jetbrains_standalone_install_paths() {
     }));
 }
 
+#[test]
+fn bare_tool_names_resolve_windows_launchers_in_path_order() {
+    let first = tempfile::tempdir().unwrap();
+    let last = tempfile::tempdir().unwrap();
+    let path = std::env::join_paths([first.path(), last.path()]).unwrap();
+    touch_executable(&last.path().join("code.exe"));
+    for launcher in ["code.bat", "code.cmd", "code.exe"] {
+        let file = first.path().join(launcher);
+        touch_executable(&file);
+        assert_eq!(
+            gitcomet_core::external_tool::resolve_tool_program("code", &path),
+            file
+        );
+    }
+    let explicit = last.path().join("code");
+    assert_eq!(
+        gitcomet_core::external_tool::resolve_tool_program(explicit.to_str().unwrap(), &path),
+        explicit
+    );
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_ignores_extensionless_launcher_next_to_exe() {
@@ -313,6 +334,16 @@ fn terminal_vim_launch_command_uses_terminal_specific_argv() {
             "expected {terminal_name} argv to pass the editor target correctly"
         );
     }
+}
+
+#[test]
+fn custom_editor_action_has_no_trailing_ellipsis() {
+    let options = external_editor_options_from_detected(None, Vec::new());
+    let custom = options
+        .iter()
+        .find(|item| matches!(item.kind, ExternalEditorOptionKind::Custom))
+        .unwrap();
+    assert_eq!(custom.label, "Custom");
 }
 
 #[test]

@@ -2,6 +2,7 @@ use super::element::TextElement;
 use super::state::*;
 use super::*;
 use crate::click::PointerClickExt as _;
+use crate::tooltip::GitCometTooltipExt as _;
 
 /// The caret blinks while the input is in use and then rests, shown, as GTK's
 /// `cursor-blink-timeout` does: every blink redraws the whole window.
@@ -20,6 +21,23 @@ impl TextInput {
         self.interaction.cursor_idle_blinks * CURSOR_BLINK_INTERVAL >= CURSOR_BLINK_TIMEOUT
     }
 
+    fn input_root(
+        &self,
+        id: gpui::EntityId,
+        content_width_layout: bool,
+    ) -> gpui::Stateful<gpui::Div> {
+        let outer = div()
+            .id(ElementId::from(("text_input_root", id)))
+            .when_some(self.read_only_reason, |outer, reason| {
+                outer.gitcomet_read_only_tooltip(self.style.menu_theme, reason)
+            });
+        if content_width_layout {
+            outer.min_w_full().items_start()
+        } else {
+            outer.w_full().min_w(px(0.0))
+        }
+    }
+
     fn reset_focus(&mut self, cx: &mut Context<Self>) {
         self.interaction.has_focus = false;
         self.interaction.cursor_blink_visible = true;
@@ -36,7 +54,6 @@ impl TextInput {
 
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Bind on first render so inputs created with `new_inert` participate too.
         if self.interaction.focus_subscriptions.is_none() {
             self.interaction.focus_subscriptions = Some(crate::window_focus::observe_blur(
                 &self.focus_handle,
@@ -57,7 +74,7 @@ impl Render for TextInput {
         let style = self.style;
         let focus = self.focus_handle.clone();
         let entity_id = cx.entity().entity_id();
-        let chromeless = self.chromeless;
+        let chromeless = self.chrome == TextInputChrome::None;
         let multiline = self.multiline;
         let internal_scroll = self
             .scroll_max_height
@@ -80,7 +97,7 @@ impl Render for TextInput {
             crate::appearance::current(cx).editor_line_height(),
             window,
         );
-        if self.editor_font {
+        if self.font == TextInputFont::Editor {
             self.line_height_override = Some(self.editor_line_height);
         }
         let leading_icon = self.leading_icon;
@@ -91,7 +108,7 @@ impl Render for TextInput {
         let content_width_layout =
             multiline && self.interaction.content_width_layout && !self.soft_wrap;
         let scaled_px = |value: f32| crate::ui_scale::design_px_from_window(value, window);
-        let pad_x = if chromeless { px(0.0) } else { scaled_px(8.0) };
+        let pad_x = scaled_px(if chromeless { 0.0 } else { FIELD_PADDING_X_PX });
         let pad_y = if chromeless || !multiline {
             px(0.0)
         } else {
@@ -103,20 +120,8 @@ impl Render for TextInput {
         // Pair an explicit full height with the document's pixel minimum: the
         // former fills short fields, while the latter keeps long fields
         // scrollable.
-        let multiline_document_height = multiline.then(|| {
-            let source_rows = self.content.snapshot().line_count();
-            let visual_rows = if self.soft_wrap {
-                self.wrap
-                    .cache
-                    .filter(|cache| cache.rows > 0)
-                    .map(|cache| cache.rows)
-                    .or(self.wrap.last_rows.filter(|rows| *rows > 0))
-                    .unwrap_or(source_rows)
-            } else {
-                source_rows
-            };
-            self.effective_line_height(window) * visual_rows as f32 + pad_y * 2.0
-        });
+        let multiline_document_height = (multiline && internal_scroll.is_none())
+            .then(|| self.document_height(window) + pad_y * 2.0);
         let is_focused = crate::window_focus::is_active(&focus, window);
 
         if self.interaction.has_focus != is_focused {
@@ -209,7 +214,7 @@ impl Render for TextInput {
                     d.min_h(line_height * self.min_lines as f32 + pad_y * 2.0 - border)
                 })
                 .max_h((scaled_px(*max_height) - border).max(px(0.0)))
-                .pr(crate::Scrollbar::gutter(crate::ScrollbarAxis::Vertical))
+                .pr(crate::Scrollbar::gutter())
                 .overflow_hidden()
                 .overflow_y_scroll()
                 .track_scroll(scroll)
@@ -257,6 +262,12 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::delete_to_line_end))
             .on_action(cx.listener(Self::enter))
             .on_action(cx.listener(Self::shift_enter))
+            .when(self.commit_message && !self.read_only, |input| {
+                input
+                    .on_action(cx.listener(Self::enter_commit_message))
+                    .on_action(cx.listener(Self::tab_to_description))
+                    .on_action(cx.listener(Self::shift_tab_to_summary))
+            })
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
             .on_action(cx.listener(Self::up))
@@ -298,7 +309,7 @@ impl Render for TextInput {
             .when(!self.display_text || self.text_size.is_some(), |d| {
                 d.text_size(if let Some(size) = self.text_size {
                     crate::ui_scale::design_px_from_window(size, window)
-                } else if self.editor_font {
+                } else if self.font == TextInputFont::Editor {
                     crate::appearance::editor_size(window, cx)
                 } else {
                     crate::ui_scale::design_px_from_window(
@@ -306,6 +317,9 @@ impl Render for TextInput {
                         window,
                     )
                 })
+            })
+            .when(self.font != TextInputFont::Ui, |d| {
+                d.font_family(crate::font_preferences::current_editor_font_family(cx))
             })
             .when(!multiline && !chromeless, |d| {
                 d.h(crate::ui_scale::design_px_from_window(
@@ -335,12 +349,11 @@ impl Render for TextInput {
                         // beside the first line as a multiline field grows.
                         .h(self.effective_line_height(window))
                         .when(multiline, |d| d.mt(pad_y))
-                        .child(
-                            gpui::svg()
-                                .path(icon_path)
-                                .size(scaled_px(14.0))
-                                .text_color(style.placeholder),
-                        ),
+                        .child(crate::icons::svg_icon(
+                            icon_path,
+                            style.placeholder,
+                            scaled_px(14.0),
+                        )),
                 )
             })
             .when(internal_scroll.is_some(), |d| {
@@ -350,32 +363,12 @@ impl Render for TextInput {
             })
             .child(text_content);
 
-        if !chromeless {
-            input = input
-                .bg(style.background)
-                .border_1()
-                .rounded(px(style.radius));
-
-            if is_focused {
-                input = input.border_color(style.focus_border);
-            } else {
-                input = input
-                    .border_color(style.border)
-                    .hover_style(move |s| s.border_color(style.hover_border));
-            }
-
-            input = input.focus_style(move |s| s.border_color(style.focus_border));
+        if self.chrome != TextInputChrome::None {
+            input = field_chrome(input, style, &self.chrome, is_focused, self.invalid);
         }
 
-        let mut outer = div().id(ElementId::from(("text_input_root", entity_id)));
-        if content_width_layout {
-            // `items_start` so the flex-col cross axis doesn't stretch the inner
-            // field back to the viewport width, letting it keep its content width.
-            outer = outer.min_w_full().items_start();
-        } else {
-            outer = outer.w_full().min_w(px(0.0));
-        }
-        let mut outer = outer
+        let mut outer = self
+            .input_root(entity_id, content_width_layout)
             .when_some(display_width, |d, width| d.w(width).max_w_full())
             .flex()
             .flex_col()
@@ -383,34 +376,27 @@ impl Render for TextInput {
             // remains document-sized. That preserves the scroll container's
             // vertical content extent for long files, and lets presses in the
             // remainder below a short file bubble into the same handlers.
-            .when_some(
-                multiline_document_height.filter(|_| internal_scroll.is_none()),
-                |d, document_height| {
-                    d.h_full()
-                        .min_h(document_height)
-                        .cursor(CursorStyle::IBeam)
-                        .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-                        .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-                        .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-                        .on_mouse_move(cx.listener(Self::on_mouse_move))
-                        .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down_right))
-                        .when(!self.interaction.suppress_right_click, |input| {
-                            input.on_pointer_click(
-                                MouseButton::Right,
-                                cx.listener(Self::on_right_click),
-                            )
-                        })
-                },
-            )
+            .when_some(multiline_document_height, |d, document_height| {
+                d.h_full()
+                    .min_h(document_height)
+                    .cursor(CursorStyle::IBeam)
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+                    .on_mouse_move(cx.listener(Self::on_mouse_move))
+                    .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down_right))
+                    .when(!self.interaction.suppress_right_click, |input| {
+                        input
+                            .on_pointer_click(MouseButton::Right, cx.listener(Self::on_right_click))
+                    })
+            })
             .child(input);
 
         if let Some(state) = self.interaction.context_menu {
             outer = outer.child(
                 deferred(
-                    anchored()
-                        .position(state.anchor)
-                        .offset(point(px(4.0), px(4.0)))
-                        .child(self.render_context_menu(state, cx)),
+                    self.render_context_menu(state, cx)
+                        .position(state.anchor + point(px(4.0), px(4.0))),
                 )
                 .priority(10_000),
             );
@@ -418,4 +404,57 @@ impl Render for TextInput {
 
         outer
     }
+}
+
+/// The field's fill and border. An invalid field keeps its danger border in
+/// every state and shows hover and focus as a ring inside it. A quiet field
+/// rests with neither, and shows them while it has focus or the pointer is
+/// over it or over the group it names.
+fn field_chrome(
+    input: gpui::Stateful<gpui::Div>,
+    style: TextInputStyle,
+    chrome: &TextInputChrome,
+    is_focused: bool,
+    invalid: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let quiet = matches!(chrome, TextInputChrome::Quiet { .. });
+    let clear = gpui::rgba(0x00000000);
+    let revealed = style.menu_theme.hover_overlay();
+    let reveal = move |s: gpui::StyleRefinement| if quiet { s.bg(revealed) } else { s };
+    let input = input
+        .bg(if quiet && !is_focused {
+            clear
+        } else {
+            style.background
+        })
+        .border_1()
+        .rounded(px(style.radius));
+    let input = match chrome {
+        TextInputChrome::Quiet { group: Some(group) } if !is_focused => {
+            input.group_hover_style(group.clone(), reveal)
+        }
+        _ => input,
+    };
+    if invalid {
+        let InvalidMarks {
+            border,
+            hover_ring,
+            focus_ring,
+        } = style.invalid_marks();
+        let input = input.border_color(border);
+        let input = if is_focused {
+            input.shadow(vec![focus_ring.clone()])
+        } else {
+            input.hover_style(move |s| reveal(s).shadow(vec![hover_ring]))
+        };
+        return input.focus_style(move |s| s.bg(style.background).shadow(vec![focus_ring]));
+    }
+    let input = if is_focused {
+        input.border_color(style.focus_border)
+    } else {
+        input
+            .border_color(if quiet { clear } else { style.border })
+            .hover_style(move |s| reveal(s).border_color(style.hover_border))
+    };
+    input.focus_style(move |s| s.bg(style.background).border_color(style.focus_border))
 }

@@ -55,6 +55,13 @@ thread_local! {
 pub enum TextTruncationProfile {
     End,
     Middle,
+    /// [`Self::Middle`] while at least `min_ends` characters stay at each
+    /// end. In less room the text is cut as [`Self::End`] cuts it, so its
+    /// start stays readable: `feat/sidebar-sections` narrows through
+    /// `fea…ons` to `feat…`, never to `f…s`.
+    MiddleOrEnd {
+        min_ends: u8,
+    },
     Path,
     /// A ref name keeps its leaf, the part after the last `/`. The path
     /// before it is clipped from the start first, with no marker, and only

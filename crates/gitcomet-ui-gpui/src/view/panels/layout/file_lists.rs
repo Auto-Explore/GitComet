@@ -2,7 +2,6 @@
 //! and the committed-files section.
 
 use super::*;
-use crate::kit::click::PointerClickExt as _;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum CommitFileFilterLabels {
@@ -83,12 +82,23 @@ fn commit_file_filter_color(
 }
 
 impl DetailsPaneView {
+    pub(super) fn filter_width(
+        bounds: &std::cell::RefCell<Option<gpui::Bounds<Pixels>>>,
+    ) -> Pixels {
+        bounds
+            .borrow()
+            .as_ref()
+            .map(|b| b.size.width)
+            .unwrap_or(Pixels::MAX)
+    }
+
     pub(super) fn commit_file_filter_tabs(
         &mut self,
         list: crate::view::rows::FileListId,
         id_prefix: &'static str,
         available_width: Pixels,
         counts: crate::view::rows::CommitFileKindCounts,
+        unavailable: Option<&'static str>,
         cx: &mut gpui::Context<Self>,
     ) -> Stateful<Div> {
         let theme = AppTheme::current(cx);
@@ -126,7 +136,12 @@ impl DetailsPaneView {
             let selected = current == filter;
             let disabled = count == 0;
             let full_label = format!("{} ({count})", filter.label());
-            let tooltip = filter.tooltip_in(list.filter_scope(), count);
+            let scope = list.filter_scope();
+            let disabled_reason = disabled.then(|| {
+                unavailable
+                    .map(SharedString::from)
+                    .unwrap_or_else(|| filter.empty_reason(scope).into())
+            });
             let display_label = match labels {
                 CommitFileFilterLabels::Full => full_label.clone(),
                 CommitFileFilterLabels::Compact => count.to_string(),
@@ -168,14 +183,19 @@ impl DetailsPaneView {
                     state,
                 ))
                 .tab_index(0)
-                .control_interaction(interaction, state)
+                .control_interaction_with_help(
+                    theme,
+                    interaction,
+                    state,
+                    disabled_reason,
+                    Some((filter.tooltip_in(scope, count).into(), Vec::new())),
+                )
                 .child(svg_icon(
                     filter.icon(),
                     icon_color,
                     ui_scale.px(COMMIT_FILE_FILTER_ICON_WIDTH_PX),
                 ))
-                .child(display_label)
-                .gitcomet_tooltip(theme, tooltip.into());
+                .child(display_label);
 
             let tab = tab.on_activate(
                 disabled,
@@ -199,7 +219,7 @@ impl DetailsPaneView {
         list: crate::view::rows::FileListId,
         repo_id: RepoId,
         id_prefix: &'static str,
-        disabled: bool,
+        disabled_reason: Option<&'static str>,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let theme = AppTheme::current(cx);
@@ -208,47 +228,32 @@ impl DetailsPaneView {
         let layout = self.file_list_layout_for(repo_id, list);
         let icon_color = theme.colors.foreground.secondary;
 
-        // One icon in the layout's shape: a click steps to the next layout,
-        // a right click offers them all.
         let layout_invoker: SharedString = format!("{id_prefix}_layout_button").into();
         let layout_open = self.active_context_menu_invoker.as_ref() == Some(&layout_invoker);
-        let layout_button = components::list_layout_button(
-            format!("{id_prefix}_layout_button"),
-            layout,
-            theme,
-            ui_scale,
-        )
-        .disabled(disabled)
-        .open(layout_open)
-        .on_click(theme, cx, move |this, event, _window, cx| {
-            if !event.standard_click() {
-                return;
-            }
-            this.toggle_file_list_layout(repo_id, list, cx);
-        })
-        .on_pointer_click(
-            MouseButton::Right,
-            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                if disabled {
-                    return;
-                }
-                this.open_popover_at(
-                    PopoverKind::FileListLayoutMenu { repo_id, list }
-                        .invoked_by(layout_invoker.clone()),
-                    e.position,
-                    window,
-                    cx,
-                );
-                cx.notify();
-            }),
-        )
-        .debug_selector(move || format!("{id_prefix}_layout_button"))
-        .gitcomet_tooltip(theme, layout.tooltip());
+        let layout_button = components::ListLayoutButton::new(layout_invoker.clone(), layout)
+            .disabled_reason(disabled_reason)
+            .open(layout_open)
+            .render(
+                theme,
+                ui_scale,
+                cx,
+                move |this, cx| this.toggle_file_list_layout(repo_id, list, cx),
+                move |this, position, window, cx| {
+                    this.open_popover_at(
+                        PopoverKind::FileListLayoutMenu { repo_id, list }
+                            .invoked_by(layout_invoker.clone()),
+                        position,
+                        window,
+                        cx,
+                    );
+                    cx.notify();
+                },
+            );
 
         let sort_button = components::Button::new(format!("{id_prefix}_sort_button"), "")
             .style(components::ButtonStyle::Transparent)
-            .disabled(disabled)
+            .disabled_reason(disabled_reason)
+            .tooltip(format!("Sort: {}", sort.label()))
             .start_slot(svg_icon("icons/sort.svg", icon_color, ui_scale.px(14.0)))
             .on_click_with_bounds(theme, cx, move |this, event, bounds, window, cx| {
                 if !event.standard_click() {
@@ -261,8 +266,7 @@ impl DetailsPaneView {
                     cx,
                 );
             })
-            .debug_selector(move || format!("{id_prefix}_sort_button"))
-            .gitcomet_tooltip(theme, format!("Sort: {}", sort.label()).into());
+            .debug_selector(move || format!("{id_prefix}_sort_button"));
 
         let search_open = self.review_search_is_open(list);
         let (search_tooltip, search_keys) =
@@ -274,12 +278,11 @@ impl DetailsPaneView {
             theme,
         )
         .style(components::ButtonStyle::Transparent)
-        .disabled(disabled)
+        .disabled_reason(disabled_reason)
+        .tooltip_keyed(search_tooltip, search_keys)
         .on_click(theme, cx, move |this, _, window, cx| {
             this.toggle_review_search(list, window, cx);
-        })
-        .debug_selector(move || format!("{id_prefix}_search_button"))
-        .gitcomet_tooltip_keyed(theme, search_tooltip, search_keys);
+        });
 
         div()
             .flex()
@@ -342,14 +345,23 @@ impl DetailsPaneView {
             .into_any_element()
         };
 
+        let unavailable = details
+            .files
+            .is_empty()
+            .then_some("This commit has no changed files.");
         let controls = self.file_list_controls(
             crate::view::rows::FileListId::CommitFiles,
             repo_id,
             "commit_file",
-            details.files.is_empty(),
+            unavailable,
             cx,
         );
 
+        let label = if self.commit_is_stash(&details.id) {
+            "Stashed files"
+        } else {
+            "Committed files"
+        };
         let heading = div()
             .flex()
             .items_center()
@@ -364,20 +376,16 @@ impl DetailsPaneView {
                     .text_size(theme.ui_text(14.0))
                     .text_color(theme.colors.foreground.secondary)
                     .line_clamp(1)
-                    .child(format!("Committed files ({})", projection.counts.all)),
+                    .child(format!("{label} ({})", projection.counts.all)),
             )
             .child(controls);
-        let filters_width = self
-            .commit_files_section_bounds_ref
-            .borrow()
-            .as_ref()
-            .map(|bounds| bounds.size.width)
-            .unwrap_or(Pixels::MAX);
+        let filters_width = Self::filter_width(&self.commit_files_section_bounds_ref);
         let filters = self.commit_file_filter_tabs(
             crate::view::rows::FileListId::CommitFiles,
             "commit_file",
             filters_width,
             projection.counts,
+            unavailable,
             cx,
         );
 
@@ -411,7 +419,7 @@ impl DetailsPaneView {
             .child(heading)
             .child(filters)
             .child(
-                self.review_file_container(crate::view::rows::FileListId::CommitFiles, cx)
+                self.review_file_container(crate::view::rows::FileListId::CommitFiles, None, cx)
                     .flex()
                     .flex_col()
                     .flex_1()

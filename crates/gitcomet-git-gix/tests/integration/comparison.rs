@@ -13,6 +13,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod external_diff;
+
 fn init(repo: &Path) {
     fs::create_dir_all(repo).unwrap();
     git_stdout(repo, &["init", "-b", "main"]);

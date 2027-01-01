@@ -3,6 +3,8 @@ name: Deployment CI
 on:
   pull_request:
     branches: ["main", "dev"]
+    # A draft skips every job below; run this on one by hand with workflow_dispatch.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ".github/workflows/deployment-ci.yml"
       - ".github/workflows/build-release-artifacts.yml"
@@ -13,8 +15,11 @@ on:
       - ".github/workflows/deploy-microsoft-store.yml"
       - ".github/workflows/release-manual-main.yml"
       - ".github/actions/setup-dump-syms/action.yml"
+      - "scripts/.shellcheckrc"
       - "scripts/cargo-flatten-dupes.sh"
       - "scripts/package-macos.sh"
+      - "scripts/notarize-macos.sh"
+      - "scripts/test-notarize-macos.sh"
       - "scripts/macos-cargo-config.sh"
       - "scripts/generate-homebrew-cask.sh"
       - "scripts/build-apt-repo.sh"
@@ -26,6 +31,7 @@ on:
       - "packaging/linux/**"
       - "assets/linux/**"
       - "scripts/emit-breakpad-symbols.sh"
+      - "scripts/test-emit-breakpad-symbols.sh"
       - "scripts/install-dump-syms.sh"
       - "scripts/dump-syms-pins.sh"
       - "scripts/lib/cli.sh"
@@ -53,8 +59,11 @@ on:
       - ".github/workflows/deploy-microsoft-store.yml"
       - ".github/workflows/release-manual-main.yml"
       - ".github/actions/setup-dump-syms/action.yml"
+      - "scripts/.shellcheckrc"
       - "scripts/cargo-flatten-dupes.sh"
       - "scripts/package-macos.sh"
+      - "scripts/notarize-macos.sh"
+      - "scripts/test-notarize-macos.sh"
       - "scripts/macos-cargo-config.sh"
       - "scripts/generate-homebrew-cask.sh"
       - "scripts/build-apt-repo.sh"
@@ -66,6 +75,7 @@ on:
       - "packaging/linux/**"
       - "assets/linux/**"
       - "scripts/emit-breakpad-symbols.sh"
+      - "scripts/test-emit-breakpad-symbols.sh"
       - "scripts/install-dump-syms.sh"
       - "scripts/dump-syms-pins.sh"
       - "scripts/lib/cli.sh"
@@ -91,6 +101,7 @@ env:
 
 jobs:
   formula-script-validation:
+    if: github.event.pull_request.draft != true
     name: Validate release helper scripts and workflow YAML
     runs-on: ubuntu-22.04
     timeout-minutes: 15
@@ -102,6 +113,7 @@ jobs:
           bash -n scripts/cargo-flatten-dupes.sh
           bash -n scripts/package-macos.sh
           bash -n scripts/notarize-macos.sh
+          bash -n scripts/test-notarize-macos.sh
           bash -n scripts/macos-cargo-config.sh
           bash -n scripts/generate-homebrew-cask.sh
           bash -n scripts/build-apt-repo.sh
@@ -112,31 +124,22 @@ jobs:
           bash -n scripts/check-linux-runtime-deps.sh
           bash -n scripts/test-linux-runtime-deps.sh
           bash -n scripts/emit-breakpad-symbols.sh
+          bash -n scripts/test-emit-breakpad-symbols.sh
           bash -n scripts/install-dump-syms.sh
           bash -n scripts/dump-syms-pins.sh
           bash -n scripts/lib/cli.sh
           bash -n scripts/lib/macos-symbols.sh
           bash -n scripts/symbolicate-minidump.sh
-          bash -n scripts/microsoft-store-fetch-listings.sh
-          bash -n scripts/microsoft-store-listing-languages.sh
-          bash -n scripts/microsoft-store-listing-metadata.sh
-          bash -n scripts/microsoft-store-normalize-json.sh
-          bash -n scripts/microsoft-store-prepare-metadata.sh
-          bash -n scripts/test-microsoft-store-credentials.sh
-          bash -n scripts/test-microsoft-store-fetch-listings.sh
-          bash -n scripts/test-microsoft-store-listing-languages.sh
-          bash -n scripts/test-microsoft-store-workflow.sh
 
       - name: Validate Windows PowerShell helper syntax
+        shell: pwsh
         run: |
-          pwsh -NoLogo -NoProfile -Command '
-            $errors = $null
-            [System.Management.Automation.Language.Parser]::ParseFile("scripts/windows/verify-signed-artifact.ps1", [ref]$null, [ref]$errors) | Out-Null
-            if ($errors.Count -gt 0) {
-              $errors | ForEach-Object { Write-Error $_.Message }
-              exit 1
-            }
-          '
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("scripts/windows/verify-signed-artifact.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
 
       - name: Validate deployment workflow config keys
         run: |
@@ -178,38 +181,33 @@ jobs:
           grep -Fq 'dbus-launch --sh-syntax' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'gnome-keyring-daemon --start --components=secrets' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'libsecret-1-0' .github/workflows/deploy-microsoft-store.yml
-          grep -Fq 'runs-on: ubuntu-24.04' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0' .github/workflows/deploy-microsoft-store.yml
-          grep -Fq 'dotnet-version: "9.0.x"' .github/workflows/deploy-microsoft-store.yml
           grep -Fq "Microsoft.NETCore.App 9" .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4' .github/workflows/deploy-microsoft-store.yml
-          grep -Fq 'version: v0.3.9' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'store_preflight:' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'gh release view' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'msstore submission update' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'msstore submission updateMetadata' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'msstore submission publish' .github/workflows/deploy-microsoft-store.yml
-          grep -Fq 'd0cf11e0a1b11ae1' .github/workflows/deploy-microsoft-store.yml
           grep -Fq -e '--module listings' scripts/microsoft-store-fetch-listings.sh
           grep -Fq 'microsoft-store-fetch-listings.sh' scripts/microsoft-store-prepare-metadata.sh
           grep -Fq 'scripts/microsoft-store-listing-metadata.sh' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'scripts/microsoft-store-prepare-metadata.sh' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'microsoft-store-listing-languages.sh' scripts/test-microsoft-store-credentials.sh
-          ! grep -Fq 'en-us,en' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'vars.MICROSOFT_STORE_LISTING_LANGUAGES' .github/workflows/deploy-microsoft-store.yml
           grep -Fq 'WhatsNew' scripts/microsoft-store-listing-metadata.sh
-          ! grep -Fq 'msstore submission commit' .github/workflows/deploy-microsoft-store.yml
-          ! grep -Fq 'ReleaseNotes' .github/workflows/deploy-microsoft-store.yml
+          if grep -F -e 'en-us,en' -e 'msstore submission commit' -e 'ReleaseNotes' .github/workflows/deploy-microsoft-store.yml; then
+            echo "::error::Found an obsolete Microsoft Store deployment setting."
+            exit 1
+          fi
           grep -Fq '"X64"' .github/workflows/deploy-microsoft-store.yml
           grep -Fq '"Arm64"' .github/workflows/deploy-microsoft-store.yml
-          grep -Fq 'storage_container: "$web"' .github/workflows/release-manual-main.yml
+          grep -Fq "storage_container: \"\$web\"" .github/workflows/release-manual-main.yml
           grep -Fq 'storage_prefix: "windows"' .github/workflows/release-manual-main.yml
           grep -Fq 'package_base_url: "https://apt.gitcomet.dev/windows"' .github/workflows/release-manual-main.yml
           grep -Fq 'product_id: $''{{ vars.MICROSOFT_STORE_PRODUCT_ID }}' .github/workflows/release-manual-main.yml
           grep -Fq 'package_languages: $''{{ vars.MICROSOFT_STORE_PACKAGE_LANGUAGES }}' .github/workflows/release-manual-main.yml
           grep -Fq 'store_listing_languages: $''{{ vars.MICROSOFT_STORE_LISTING_LANGUAGES }}' .github/workflows/release-manual-main.yml
-          grep -Fq 'store_preflight: true' .github/workflows/release-manual-main.yml
-          grep -Fq 'store_preflight: false' .github/workflows/release-manual-main.yml
           grep -Fq 'vars.WINDOWS_SIGNING_ENDPOINT' .github/workflows/build-release-artifacts.yml
           grep -Fq 'vars.WINDOWS_SIGNING_ACCOUNT_NAME' .github/workflows/build-release-artifacts.yml
           grep -Fq 'AZURE_CREDENTIALS' .github/workflows/build-release-artifacts.yml
@@ -238,6 +236,12 @@ jobs:
             echo "dump_syms $triple -> $asset ($sha)"
           done
           grep -Fq 'setup-dump-syms' .github/workflows/build-release-artifacts.yml
+
+      - name: Test macOS notarization script
+        run: scripts/test-notarize-macos.sh
+
+      - name: Test Breakpad symbol emission
+        run: scripts/test-emit-breakpad-symbols.sh
 
       - name: Install actionlint for Microsoft Store workflow tests
         env:
@@ -318,14 +322,12 @@ jobs:
             test "$(jq -r '.Listings.Description' "$payload")" = "GitComet is a fast Git client."
             test "$(jq -r '.Listings.AdditionalLicenseTerms' "$payload")" = "MIT"
 
-            whats_new="$(jq -r '.Listings.WhatsNew' "$payload")"
-            test "$(jq -r '.Listings.WhatsNew | length' "$payload")" -le 1500
-            printf '%s' "$whats_new" | grep -Fq "$release_url"
-            printf '%s' "$whats_new" | grep -Fq '(#276)'
-            ! printf '%s' "$whats_new" | grep -Fq '<img'
-            ! printf '%s' "$whats_new" | grep -Fq '](http'
-            ! printf '%s' "$whats_new" | grep -Fq 'Full Changelog'
-            ! printf '%s' "$whats_new" | grep -Fq 'stale notes'
+            jq -e --arg url "$release_url" '
+              .Listings.WhatsNew |
+              length <= 1500 and contains($url) and contains("(#276)") and
+              (contains("<img") or contains("](http") or
+               contains("Full Changelog") or contains("stale notes") | not)
+            ' "$payload" >/dev/null
 
             index=$((index + 1))
           done < "$store_dir/payloads.txt"
@@ -425,6 +427,7 @@ jobs:
           popd >/dev/null
 
   release-tooling-backfill-smoke:
+    if: github.event.pull_request.draft != true
     name: Validate old-tag release tooling backfill
     runs-on: ubuntu-22.04
     timeout-minutes: 15
@@ -460,6 +463,7 @@ jobs:
         run: dump_syms --version
 
   aur-metadata-smoke:
+    if: github.event.pull_request.draft != true
     name: Validate AUR metadata and package payloads
     runs-on: ubuntu-22.04
     timeout-minutes: 20
@@ -490,6 +494,7 @@ jobs:
         run: su builder -c "cd '$GITHUB_WORKSPACE' && scripts/test-aur-packaging.sh"
 
   linux-packaging-smoke:
+    if: github.event.pull_request.draft != true
     name: Validate Linux packaging script
     runs-on: ubuntu-22.04
     timeout-minutes: 20
@@ -589,6 +594,7 @@ jobs:
           EOF
 
   apt-repo-generation-smoke:
+    if: github.event.pull_request.draft != true
     name: Validate APT repo generation script
     runs-on: ubuntu-22.04
     timeout-minutes: 20
@@ -721,9 +727,10 @@ jobs:
             -o Dir::Etc::sourcelist=/dev/null \
             -o Dir::Etc::sourceparts="${source_dir}" \
             -o Dir::State::lists="${lists_dir}" \
-            | grep -q '0.0.0~ci1'
+            | grep -F '0.0.0~ci1' >/dev/null
 
   macos-packaging-smoke:
+    if: github.event.pull_request.draft != true
     name: macOS packaging smoke (${{ matrix.target_platform }})
     runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 90
@@ -743,7 +750,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
 

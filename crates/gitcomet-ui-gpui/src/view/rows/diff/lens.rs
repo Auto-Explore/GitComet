@@ -12,10 +12,8 @@ use gpui::{
 use super::super::canvas_text::diff_text_style;
 use super::super::diff_canvas;
 use super::super::diff_text::*;
-use super::file_rows::{SplitSideStyle, cache_file_diff_split_styled_text};
-use super::patch_rows::{cache_patch_split_styled_text, cached_patch_split_styled_text};
 use crate::theme::AppTheme;
-use crate::view::components::{Scrollbar, ScrollbarAxis};
+use crate::view::components::Scrollbar;
 use crate::view::{CachedDiffStyledText, DiffRenderer, DiffTextRegion};
 use gitcomet_core::domain::DiffLineKind;
 use gitcomet_core::file_diff::FileDiffLineText;
@@ -140,10 +138,7 @@ struct LensMetrics {
 
 impl LensMetrics {
     fn height(self) -> Pixels {
-        self.row_height * 2.0
-            + self.padding * 2.0
-            + px(LENS_TOP_BORDER_PX)
-            + Scrollbar::gutter(ScrollbarAxis::Horizontal)
+        self.row_height * 2.0 + self.padding * 2.0 + px(LENS_TOP_BORDER_PX) + Scrollbar::gutter()
     }
 }
 
@@ -306,54 +301,39 @@ impl DiffRenderer {
                 kind,
             );
         }
-        let cached = match line.source {
+        let (key, epoch) = match line.source {
             DiffLensSource::FileSplit { row_ix, region } => {
                 self.ensure_file_diff_side_syntax(region, cx);
-                let style = SplitSideStyle::current(self, region);
-                self.file_diff_split_cache_key(row_ix, region)
-                    .and_then(|key| {
-                        cache_file_diff_split_styled_text(
-                            self,
-                            key,
-                            style,
-                            &line.text,
-                            &line.marks,
-                            Some(kind),
-                            line.line,
-                            cx,
-                        );
-                        self.diff_text_segments_cache_get(key, style.cache_epoch)
-                            .cloned()
-                    })
+                (
+                    self.file_diff_split_cache_key(row_ix, region),
+                    self.file_diff_split_style_cache_epoch(region),
+                )
             }
+            DiffLensSource::Patch { src_ix } => (Some(src_ix), 0),
+        };
+        if let Some(styled) = key.and_then(|key| self.diff_text_segments_cache_get(key, epoch)) {
+            return styled.clone();
+        }
+        let styled = match line.source {
+            DiffLensSource::FileSplit { region, .. } => self.styled_file_line(
+                &line.text,
+                prepared_diff_syntax_line_for_one_based_line(
+                    self.file_diff_split_prepared_syntax_document(region),
+                    line.line,
+                ),
+                self.file_diff_cache_language,
+                &line.marks,
+                Some(kind),
+                cx,
+            ),
             DiffLensSource::Patch { src_ix } => {
-                cache_patch_split_styled_text(
-                    self,
-                    src_ix,
-                    Some(&line.text),
-                    &line.marks.changed,
-                    Some(kind),
-                );
-                cached_patch_split_styled_text(self, src_ix).cloned()
+                self.styled_patch_line(&line.text, src_ix, &line.marks.changed, Some(kind))
             }
         };
-        cached.unwrap_or_else(|| {
-            build_cached_diff_styled_text_for_request(
-                self.display_tab_width,
-                self.theme,
-                DiffTextBuildRequest {
-                    text: line.text.as_ref(),
-                    word_ranges: &line.marks.changed,
-                    moved_ranges: &line.marks.moved,
-                    query: "",
-                    syntax: DiffSyntaxConfig {
-                        language: None,
-                        mode: DiffSyntaxMode::HeuristicOnly,
-                    },
-                    word_kind: Some(kind),
-                },
-            )
-        })
+        if let Some(key) = key {
+            self.diff_text_segments_cache_set(key, epoch, styled.clone());
+        }
+        styled
     }
 
     /// One lens line's text as the strip shows it: its row's styled text,
@@ -585,17 +565,10 @@ impl DiffRenderer {
                     .child(div().size_full().pl(metrics.text_inset).child(scroller)),
             )
             .child(
-                div()
-                    .h(Scrollbar::gutter(ScrollbarAxis::Horizontal))
-                    .pl(metrics.text_inset)
-                    .child(
-                        Scrollbar::horizontal(
-                            "diff_lens_hscrollbar",
-                            self.diff_lens.scroll.clone(),
-                        )
-                        .always_visible()
+                div().h(Scrollbar::gutter()).pl(metrics.text_inset).child(
+                    Scrollbar::horizontal("diff_lens_hscrollbar", self.diff_lens.scroll.clone())
                         .render(theme),
-                    ),
+                ),
             )
     }
 }

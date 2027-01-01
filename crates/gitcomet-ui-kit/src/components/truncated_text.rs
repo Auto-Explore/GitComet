@@ -24,6 +24,28 @@ use crate::text_truncation::{
 
 pub use crate::text_truncation::PathTruncationAlignmentGroup;
 
+/// The font family each text was last shaped in, for tests: no painted
+/// primitive names its typeface.
+#[cfg(any(test, feature = "test-support"))]
+pub mod shaped_families {
+    use gpui::SharedString;
+    use rustc_hash::FxHashMap;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static SHAPED: RefCell<FxHashMap<SharedString, SharedString>> = RefCell::default();
+    }
+
+    pub(super) fn record(text: &SharedString, family: &SharedString) {
+        SHAPED.with_borrow_mut(|shaped| shaped.insert(text.clone(), family.clone()));
+    }
+
+    /// The family `text` was last shaped in on this thread.
+    pub fn of(text: &str) -> Option<SharedString> {
+        SHAPED.with_borrow(|shaped| shaped.get(text).cloned())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TruncatedTextTooltipMode {
     #[default]
@@ -55,7 +77,6 @@ pub struct TruncatedText {
     profile: TextTruncationProfile,
     highlights: Arc<[(Range<usize>, HighlightStyle)]>,
     focus_range: Option<Range<usize>>,
-    tooltip_mode: TruncatedTextTooltipMode,
     tooltip_host: Option<WeakEntity<TooltipHost>>,
     path_alignment_group: Option<PathTruncationAlignmentGroup>,
     id: Option<ElementId>,
@@ -65,6 +86,7 @@ pub struct TruncatedText {
     font_weight: Option<FontWeight>,
     font_family: Option<SharedString>,
     flex: TruncatedTextFlex,
+    truncated: Rc<Cell<bool>>,
 }
 
 impl TruncatedText {
@@ -76,7 +98,6 @@ impl TruncatedText {
             profile: TextTruncationProfile::End,
             highlights: Arc::from([]),
             focus_range: None,
-            tooltip_mode: TruncatedTextTooltipMode::None,
             tooltip_host: None,
             path_alignment_group: None,
             id: None,
@@ -86,6 +107,7 @@ impl TruncatedText {
             font_weight: None,
             font_family: None,
             flex: TruncatedTextFlex::default(),
+            truncated: Rc::default(),
         }
     }
 
@@ -118,13 +140,24 @@ impl TruncatedText {
 
     pub fn full_text_tooltip(mut self, tooltip_host: WeakEntity<TooltipHost>) -> Self {
         self.tooltip_host = Some(tooltip_host);
-        self.tooltip_mode = TruncatedTextTooltipMode::FullTextIfTruncated;
+        self
+    }
+
+    /// Keeps `truncated` up to date with whether the text is cut, for a
+    /// tooltip of the caller's own.
+    pub fn report_truncation(mut self, truncated: Rc<Cell<bool>>) -> Self {
+        self.truncated = truncated;
         self
     }
 
     pub fn text_color(mut self, text_color: Rgba) -> Self {
         self.text_color = Some(text_color);
         self
+    }
+
+    pub fn path_colors(self, theme: crate::theme::AppTheme) -> Self {
+        self.text_color(theme.colors.foreground.secondary)
+            .path_leaf_color(theme.colors.foreground.primary)
     }
 
     /// Draws the text's last path component, the file or folder it names, in
@@ -185,27 +218,22 @@ impl TruncatedText {
     }
 
     pub fn render<V: 'static>(self, cx: &Context<V>) -> impl IntoElement {
-        let tooltip_host = matches!(
-            self.tooltip_mode,
-            TruncatedTextTooltipMode::FullTextIfTruncated
-        )
-        .then(|| self.tooltip_host.clone())
-        .flatten();
-        let tooltip_text = self.text.clone();
-        let truncated = tooltip_host.as_ref().map(|_| Rc::new(Cell::new(false)));
-        let root_id = self.id.clone().or_else(|| {
-            tooltip_host
+        let highlights = self.display_highlights();
+        let tooltip = self
+            .tooltip_host
+            .map(|host| (host, self.text.clone(), Rc::clone(&self.truncated)));
+        let root_id = self.id.or_else(|| {
+            tooltip
                 .is_some()
                 .then(|| fallback_tooltip_element_id(&self.text, self.profile, &self.focus_range))
         });
-        let highlights = self.display_highlights();
         let element = TruncatedTextElement {
             text: self.text,
             profile: self.profile,
             highlights,
             focus_range: self.focus_range,
             layout: TruncatedTextLayoutState::default(),
-            truncated: truncated.clone(),
+            truncated: self.truncated,
             path_alignment_group: self.path_alignment_group,
             text_color: self.text_color,
             text_size: self.text_size,
@@ -222,8 +250,8 @@ impl TruncatedText {
         }
         let root = root.child(element);
 
-        match (root_id, tooltip_host, truncated) {
-            (Some(root_id), Some(tooltip_host), Some(truncated)) => root
+        match (root_id, tooltip) {
+            (Some(root_id), Some((tooltip_host, tooltip_text, truncated))) => root
                 .id(root_id)
                 .on_hover(cx.listener(move |_this, hovering: &bool, _window, cx| {
                     if *hovering {
@@ -239,7 +267,7 @@ impl TruncatedText {
                     }
                 }))
                 .into_any_element(),
-            (Some(root_id), _, _) => root.id(root_id).into_any_element(),
+            (Some(root_id), None) => root.id(root_id).into_any_element(),
             _ => root.into_any_element(),
         }
     }
@@ -280,7 +308,7 @@ struct TruncatedTextElement {
     highlights: Arc<[(Range<usize>, HighlightStyle)]>,
     focus_range: Option<Range<usize>>,
     layout: TruncatedTextLayoutState,
-    truncated: Option<Rc<Cell<bool>>>,
+    truncated: Rc<Cell<bool>>,
     path_alignment_group: Option<PathTruncationAlignmentGroup>,
     text_color: Option<Rgba>,
     text_size: AbsoluteLength,
@@ -354,6 +382,10 @@ impl Element for TruncatedTextElement {
         let text_size = self.text_size;
         let font_weight = self.font_weight;
         let font_family = self.font_family.clone();
+        // The typeface is the ancestors', read while their styles are in
+        // force: a layout measured from the window's root runs after they
+        // are gone, and would shape in the window's default face.
+        let inherited = window.text_style();
 
         let layout_id = window.request_measured_layout(
             Default::default(),
@@ -363,6 +395,9 @@ impl Element for TruncatedTextElement {
                     _ => None,
                 });
                 let mut base_style = window.text_style();
+                base_style.font_family = inherited.font_family.clone();
+                base_style.font_features = inherited.font_features.clone();
+                base_style.font_fallbacks = inherited.font_fallbacks.clone();
                 base_style
                     .font_fallbacks
                     .get_or_insert_with(|| crate::font_preferences::current_fallbacks(cx));
@@ -376,6 +411,8 @@ impl Element for TruncatedTextElement {
                 if let Some(font_family) = font_family.as_ref() {
                     base_style.font_family = font_family.clone();
                 }
+                #[cfg(any(test, feature = "test-support"))]
+                shaped_families::record(&text, &base_style.font_family);
                 let line = shape_truncated_line_cached_with_path_anchor(
                     window,
                     cx,
@@ -405,9 +442,7 @@ impl Element for TruncatedTextElement {
                     }
                     _ => None,
                 };
-                if let Some(truncated) = truncated.as_ref() {
-                    truncated.set(line.truncated);
-                }
+                truncated.set(line.truncated);
                 let width = max_width
                     .map(|width| width.max(px(0.0)))
                     .unwrap_or(line.shaped_line.width);
@@ -517,6 +552,7 @@ mod tests {
     const PATH_B: &str = "aa/b/cccccccccccccc/dd/name_b.rs";
 
     struct TruncatedTextPathAlignmentTestView {
+        tooltip: gpui::Entity<TooltipHost>,
         group: PathTruncationAlignmentGroup,
         width: Pixels,
         font_size: Pixels,
@@ -524,8 +560,9 @@ mod tests {
     }
 
     impl TruncatedTextPathAlignmentTestView {
-        fn new() -> Self {
+        fn new(cx: &mut Context<Self>) -> Self {
             Self {
+                tooltip: cx.new(|_| TooltipHost::default()),
                 group: PathTruncationAlignmentGroup::default(),
                 width: px(190.0),
                 font_size: px(14.0),
@@ -544,12 +581,13 @@ mod tests {
                 .flex_col()
                 .child(
                     div()
+                        .debug_selector(|| "first_path".into())
                         .w(self.width)
                         .text_size(self.font_size)
                         .line_height(self.line_height)
                         .child(
-                            TruncatedText::path(PATH_A, self.font_size)
-                                .path_alignment_group(group.clone())
+                            TruncatedText::aligned_path(PATH_A, self.font_size, group.clone())
+                                .full_text_tooltip(self.tooltip.downgrade())
                                 .render(cx),
                         ),
                 )
@@ -559,12 +597,44 @@ mod tests {
                         .text_size(self.font_size)
                         .line_height(self.line_height)
                         .child(
-                            TruncatedText::path(PATH_B, self.font_size)
-                                .path_alignment_group(group)
-                                .render(cx),
+                            TruncatedText::aligned_path(PATH_B, self.font_size, group).render(cx),
                         ),
                 )
         }
+    }
+
+    struct FamilyBlock;
+
+    impl Render for FamilyBlock {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .font_family("Ancestor Family")
+                .child(TruncatedText::path("inherits/the/face.rs", px(14.0)).render(cx))
+                .child(
+                    TruncatedText::new("names its own face", px(14.0))
+                        .font_family("Own Family")
+                        .render(cx),
+                )
+        }
+    }
+
+    /// A window's root measures after every ancestor's text style is popped,
+    /// so the face has to be taken while the element is still inside them.
+    #[gpui::test]
+    fn the_ancestors_font_family_reaches_the_shaped_line(cx: &mut gpui::TestAppContext) {
+        let (_view, cx) = cx.add_window_view(|_window, _cx| FamilyBlock);
+        crate::test_support::redraw(cx);
+
+        assert_eq!(
+            shaped_families::of("inherits/the/face.rs").as_deref(),
+            Some("Ancestor Family"),
+            "a path beside ordinary text must share its typeface"
+        );
+        assert_eq!(
+            shaped_families::of("names its own face").as_deref(),
+            Some("Own Family"),
+            "a family set on the text itself still wins"
+        );
     }
 
     struct SizedTextBlock;
@@ -630,6 +700,29 @@ mod tests {
         });
     }
 
+    #[gpui::test]
+    fn path_tooltip_tracks_truncation_and_clears_on_leave(cx: &mut gpui::TestAppContext) {
+        let (view, cx) =
+            cx.add_window_view(|_window, cx| TruncatedTextPathAlignmentTestView::new(cx));
+        let current = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, app| view.read(app).tooltip.read(app).tooltip_text_for_test())
+        };
+        for (width, expected) in [(px(110.0), Some(PATH_A)), (px(600.0), None)] {
+            cx.update(|_, app| {
+                view.update(app, |view, cx| {
+                    view.width = width;
+                    cx.notify();
+                })
+            });
+            draw_once(cx);
+            let first = cx.debug_bounds("first_path").unwrap();
+            cx.simulate_mouse_move(first.center(), None, gpui::Modifiers::default());
+            assert_eq!(current(cx).as_deref(), expected);
+            cx.simulate_mouse_move(point(px(30.0), px(120.0)), None, gpui::Modifiers::default());
+            assert_eq!(current(cx), None);
+        }
+    }
+
     /// The rows line up in the frame that first draws them, and again in the
     /// first frame at a new width: the anchor used to arrive a frame late, so
     /// a resized list drew its paths unaligned and then shrank them.
@@ -637,7 +730,7 @@ mod tests {
     fn truncated_text_paths_align_in_the_frame_that_draws_them(cx: &mut gpui::TestAppContext) {
         clear_truncated_layout_cache_for_test();
         let (view, cx) =
-            cx.add_window_view(|_window, _cx| TruncatedTextPathAlignmentTestView::new());
+            cx.add_window_view(|_window, cx| TruncatedTextPathAlignmentTestView::new(cx));
 
         for width in [px(190.0), px(230.0)] {
             cx.update(|_window, app| {

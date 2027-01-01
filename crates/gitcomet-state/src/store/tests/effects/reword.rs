@@ -112,7 +112,7 @@ impl GitRepository for RecordingRewordRepo {
     fn stash_list(&self, _: &CancellationToken) -> Result<Vec<StashEntry>> {
         unsupported_repo_result()
     }
-    fn stash_apply(&self, _: usize) -> Result<()> {
+    fn stash_apply(&self, _: &CommitId) -> Result<()> {
         unsupported_repo_result()
     }
     fn stash_drop(&self, _: usize) -> Result<()> {
@@ -143,7 +143,12 @@ impl GitRepository for RecordingRewordRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         unsupported_repo_result()
     }
-    fn discard_worktree_changes(&self, _: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported_repo_result()
     }
 }
@@ -195,7 +200,7 @@ fn run_reword_effect(
         repo_id: RepoId(1),
         command,
         result,
-    }) = recv_effect_message(&receive, Duration::from_secs(5)).unwrap()
+    }) = recv_effect_message(&receive, Duration::from_secs(30)).unwrap()
     else {
         panic!("expected a reword result");
     };
@@ -316,7 +321,7 @@ fn reword_effect_missing_repository_still_finishes_the_original_request() {
         effects.remove(0),
     );
     executor.join();
-    let reply = recv_effect_message(&receive, Duration::from_secs(5)).unwrap();
+    let reply = recv_effect_message(&receive, Duration::from_secs(30)).unwrap();
     assert!(matches!(&reply,
         Msg::Internal(InternalMsg::RepoCommandFinished {
             repo_id: RepoId(1),

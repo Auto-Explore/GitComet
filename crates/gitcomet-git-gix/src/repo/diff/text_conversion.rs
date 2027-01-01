@@ -98,7 +98,7 @@ impl GixRepo {
             .arg("-c")
             // Git's own cache writes `refs/notes/textconv`.
             .arg(format!("diff.{}.cachetextconv=false", conversion.driver))
-            .args(["cat-file", "--textconv"])
+            .args(["--no-replace-objects", "cat-file", "--textconv"])
             .arg(path_arg)
             .arg(blob_id.to_string());
         let file = copy_git_stdout_to_temp_file(command, "git cat-file --textconv", cancellation)?;

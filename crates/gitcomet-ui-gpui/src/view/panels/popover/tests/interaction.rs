@@ -7,8 +7,7 @@ fn operation_menu_dismissal_clears_invoker_and_restores_focus_consistently(
     for kind in [PopoverKind::PushPicker, PopoverKind::PullPicker] {
         for escape in [true, false] {
             let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-            let (view, cx) =
-                cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+            let (view, cx) = GitCometView::open_test_window(cx, store, events);
             let source = cx.update(|window, app| {
                 let focus = app.focus_handle();
                 window.focus(&focus, app);
@@ -52,8 +51,7 @@ fn operation_menu_dismissal_clears_invoker_and_restores_focus_consistently(
 #[gpui::test]
 fn replacing_menu_in_one_update_publishes_only_the_current_invoker(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         view.update(app, |view, cx| {
             view.open_popover_at(
@@ -82,12 +80,7 @@ fn replacing_menu_in_one_update_publishes_only_the_current_invoker(cx: &mut gpui
     });
     cx.update(|window, app| {
         view.update(app, |view, cx| {
-            view.open_popover_at(
-                PopoverKind::DiffContentModeSettings,
-                point(px(72.0), px(72.0)),
-                window,
-                cx,
-            );
+            view.open_popover_at(PopoverKind::DiffMenu, point(px(72.0), px(72.0)), window, cx);
         })
     });
     cx.run_until_parked();
@@ -96,14 +89,15 @@ fn replacing_menu_in_one_update_publishes_only_the_current_invoker(cx: &mut gpui
 
 #[gpui::test]
 fn inline_prompt_dismissal_releases_tooltip_suppression(cx: &mut gpui::TestAppContext) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (store, events, _repo, _workdir) = super::branch::create_tracking_store(
+        "inline_prompt_dismissal_releases_tooltip_suppression",
+    );
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);
         view.update(app, |view, cx| {
             view.open_popover_at(
-                PopoverKind::StashPrompt.invoked_by("stash".into()),
+                PopoverKind::StashPrompt(StashSeed::All).invoked_by("stash".into()),
                 point(px(72.0), px(72.0)),
                 window,
                 cx,
@@ -131,8 +125,7 @@ fn explicit_popover_focus_return_overrides_the_previously_focused_input(
 ) {
     for escape in [false, true] {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
         let target = cx.update(|window, app| {
             let source = app.focus_handle();
             let target = app.focus_handle();

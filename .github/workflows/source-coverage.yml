@@ -19,10 +19,12 @@ jobs:
     env:
       GITCOMET_REQUIRE_GIT_ANNEX: "1"
       GITCOMET_REQUIRE_GIT_LFS: "1"
+      GITCOMET_REQUIRE_MERGE_HISTORY: "1"
       GITCOMET_REQUIRE_SYNTAX_CORPUS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           submodules: true
       - name: Install native dependencies
         run: |

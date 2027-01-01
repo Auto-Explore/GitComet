@@ -182,7 +182,7 @@ req_clause_allows_version() {
     \*)
       return 0
       ;;
-    \^*)
+    '^'*)
       rest="$(trim "${clause#^}")"
       IFS=$'\t' read -r count major minor patch <<<"$(parse_req_base "$rest")"
       lower="${major}.${minor}.${patch}"
@@ -190,7 +190,7 @@ req_clause_allows_version() {
       version_ge "$version" "$lower" && version_lt "$version" "$upper"
       return
       ;;
-    \~*)
+    '~'*)
       rest="$(trim "${clause#\~}")"
       IFS=$'\t' read -r count major minor patch <<<"$(parse_req_base "$rest")"
       lower="${major}.${minor}.${patch}"
@@ -198,27 +198,27 @@ req_clause_allows_version() {
       version_ge "$version" "$lower" && version_lt "$version" "$upper"
       return
       ;;
-    \>=*)
+    '>='*)
       rest="$(trim "${clause#>=}")"
       version_ge "$version" "$rest"
       return
       ;;
-    \>*)
+    '>'*)
       rest="$(trim "${clause#>}")"
       version_gt "$version" "$rest"
       return
       ;;
-    \<\=*)
+    '<='*)
       rest="$(trim "${clause#<=}")"
       version_le "$version" "$rest"
       return
       ;;
-    \<*)
+    '<'*)
       rest="$(trim "${clause#<}")"
       version_lt "$version" "$rest"
       return
       ;;
-    \=*)
+    '='*)
       rest="$(trim "${clause#=}")"
       [[ "$(normalize_version "$rest")" == "$version" ]]
       return
@@ -299,7 +299,7 @@ display_path() {
   local path="$1"
 
   if [[ -n "$WORKSPACE_ROOT" && "$path" == "$WORKSPACE_ROOT/"* ]]; then
-    printf '%s\n' "${path#$WORKSPACE_ROOT/}"
+    printf '%s\n' "${path#"$WORKSPACE_ROOT"/}"
   else
     printf '%s\n' "$path"
   fi
@@ -706,12 +706,12 @@ emit_summary() {
     ' "$ANALYSIS_FILE"
   )
 
-  printf '\nUse `%s why <crate>` for reverse paths and `%s suggest <crate>` for local actions.\n' "$SELF_REL" "$SELF_REL"
+  printf "\nUse \`%s why <crate>\` for reverse paths and \`%s suggest <crate>\` for local actions.\n" "$SELF_REL" "$SELF_REL"
 }
 
 emit_why() {
   local record_json="$1"
-  local name status candidate
+  local name status candidate line
   local -a version_payloads=()
   local version
   local count
@@ -780,7 +780,9 @@ emit_why() {
     else
       spec="${FILTER_CRATE}@${version}"
       tree="$(cargo_tree_excerpt "$spec")"
-      sed 's/^/  /' <<<"$tree"
+      while IFS= read -r line; do
+        printf '  %s\n' "$line"
+      done <<<"$tree"
     fi
   done < <(jq -r '.versions[].version' <<<"$record_json")
 }
@@ -811,10 +813,8 @@ build_suggest_payload() {
   local local_count upstream_count outcome reason
   local all_allow=1
   local -a all_reqs=()
-  local -a local_lines=()
   local -a suggestion_jsons=()
   local req mode target_manifest via_manifest key from_name from_version reqs kinds targets current_req
-  local repeated_note=""
   local upstream_blockers_json
   declare -A seen=()
 
@@ -1025,7 +1025,7 @@ emit_suggest() {
       case "$type" in
         cargo-update)
           command="$(jq -r '.command' <<<"$suggestion_json")"
-          printf '  - run `%s`\n' "$command"
+          printf "  - run \`%s\`\n" "$command"
           ;;
         workspace-bump|manifest-bump)
           crate="$(jq -r '.crate' <<<"$suggestion_json")"
@@ -1036,7 +1036,7 @@ emit_suggest() {
           to_requirement="$(jq -r '.to_requirement' <<<"$suggestion_json")"
           kinds="$(jq -r '.kinds' <<<"$suggestion_json")"
           targets="$(jq -r '.targets' <<<"$suggestion_json")"
-          printf '  - edit %s: move `%s` from `%s` to `%s` (via %s in %s; kind=%s target=%s)\n' \
+          printf "  - edit %s: move \`%s\` from \`%s\` to \`%s\` (via %s in %s; kind=%s target=%s)\n" \
             "$(display_path "$target_manifest")" \
             "$crate" \
             "$from_requirement" \

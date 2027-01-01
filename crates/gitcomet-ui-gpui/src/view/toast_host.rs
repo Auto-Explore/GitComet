@@ -1,11 +1,20 @@
+use super::hosted_progress::HostedProgress;
 use super::operation_progress::{
     MAINTENANCE_RECOMMENDATION_TEXT, MaintenanceRecommendation, OperationProgress,
-    OperationProgressDetail,
+    OperationProgressDetail, ProgressCardFace,
 };
 use super::*;
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use gitcomet_state::model::SubmoduleAddProgressState;
 
+mod prompts;
+pub(super) use prompts::{
+    AnnexRemoteCheckToast, AuthPromptToast, ForceDeleteBranchToast, ForceRemoveWorktreeToast,
+    PromptToast, PromptToastAction, StartupCrashReportToast,
+};
+
+/// The toast layer's padding on each side, before the UI scale.
+const TOAST_LAYER_PADDING_PX: f32 = 16.0;
 const PROGRESS_PERCENT_SAMPLE: &str = "100%";
 const PROGRESS_ESTIMATED_PERCENT_SAMPLE: &str = "~100%";
 const PROGRESS_BYTES_SAMPLE: &str = "1023.99 MiB";
@@ -64,7 +73,9 @@ struct HookProgressToast {
 }
 
 pub(super) struct ToastHost {
-    root_view: WeakEntity<GitCometView>,
+    root_view: Option<WeakEntity<GitCometView>>,
+    /// The main window's. Other windows have none and show no prompts.
+    tooltip_host: Option<WeakEntity<TooltipHost>>,
 
     toasts: Vec<ToastState>,
     /// Monotonic, so an id is never reused. Deriving the next id from
@@ -79,9 +90,16 @@ pub(super) struct ToastHost {
     submodule_add_progress: Vec<SubmoduleAddProgressState>,
     hook_progress: Vec<HookProgressToast>,
     operation_progress: Vec<OperationProgress>,
+    /// Extensions' cards, oldest first.
+    hosted_progress: Vec<HostedProgress>,
     /// Asked until answered: never expires and is never pushed out of view.
     maintenance_recommendations: Vec<MaintenanceRecommendation>,
-    /// Repaints elapsed times while an operation card is up.
+    /// Questions waiting for an answer, such as a passphrase git needs. Like
+    /// the maintenance recommendations they never expire and are never
+    /// pushed out of view.
+    prompts: prompts::PromptStack,
+    /// Repaints elapsed times while an operation's or an extension's card is
+    /// up, and takes away a card whose handle was dropped.
     progress_ticker: Option<gpui::Task<()>>,
     /// Progress remains live while Activity is open, but compact progress for
     /// the repository represented by that dialog must not render behind it.
@@ -90,26 +108,29 @@ pub(super) struct ToastHost {
     pub(in crate::view) render_count: usize,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ToastViewportCorner {
-    BottomLeft,
-}
-
 #[derive(Debug, Eq, PartialEq)]
 struct CloneProgressSyncAction {
     progress_changed: bool,
     notice: Option<(components::ToastKind, String)>,
 }
 
-fn clone_progress_shell_border_color(theme: AppTheme) -> gpui::Rgba {
+fn progress_border_color(theme: AppTheme) -> gpui::Rgba {
     with_alpha(
         theme.colors.accent.foreground,
         if theme.is_dark { 0.36 } else { 0.28 },
     )
 }
 
-fn toast_viewport_corner() -> ToastViewportCorner {
-    ToastViewportCorner::BottomLeft
+fn progress_surface(theme: AppTheme) -> gpui::Div {
+    div()
+        .bg(with_alpha(
+            theme.colors.surface.raised,
+            if theme.is_dark { 0.96 } else { 0.98 },
+        ))
+        .border_1()
+        .border_color(progress_border_color(theme))
+        .rounded(px(theme.radii.popover))
+        .text_color(theme.colors.foreground.primary)
 }
 
 fn looks_like_code_message(message: &str) -> bool {
@@ -269,10 +290,74 @@ fn submodule_add_progress_url_label(url: &str) -> String {
     gitcomet_core::text_utils::redact_url_userinfo(url)
 }
 
+/// The size of a toast's detail under its title, as error toasts use.
+const DETAIL_TEXT_SIZE: f32 = 13.0;
+
 impl ToastHost {
-    pub(super) fn new(root_view: WeakEntity<GitCometView>) -> Self {
+    /// The main window's host: its toasts can ask the root view for things,
+    /// and cut text shows in full through the window's tooltip host.
+    pub(super) fn for_root(
+        root_view: &WeakEntity<GitCometView>,
+        tooltip_host: &Entity<TooltipHost>,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Self {
+        let mut host = Self::for_window_of(Some(root_view.clone()), window, cx);
+        host.tooltip_host = Some(tooltip_host.downgrade());
+        host
+    }
+
+    /// A host for a window without the root view.
+    pub(super) fn for_window(window: &Window, cx: &mut gpui::Context<Self>) -> Self {
+        Self::for_window_of(None, window, cx)
+    }
+
+    fn for_window_of(
+        root_view: Option<WeakEntity<GitCometView>>,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Self {
+        crate::clipboard::on_clipboard_notification(
+            window.window_handle().window_id(),
+            cx,
+            |host, kind, message, cx| {
+                if host.root_view.is_none() {
+                    host.toasts.clear();
+                }
+                host.push_toast(kind, message, cx);
+            },
+        );
+        Self::new(root_view)
+    }
+
+    pub(super) fn layer(ui_scale_percent: u32) -> gpui::Stateful<gpui::Div> {
+        let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
+        div()
+            .id("toast_layer")
+            .absolute()
+            .inset_0()
+            .p(scaled_px(TOAST_LAYER_PADDING_PX))
+            .flex()
+            .flex_col()
+            .gap(scaled_px(12.0))
+            .justify_end()
+            .items_start()
+    }
+
+    /// The widest and tallest a toast can be inside the layer's padding.
+    fn layer_room(window: &Window, ui_scale_percent: u32) -> (Pixels, Pixels) {
+        let padding = crate::ui_scale::scaler(ui_scale_percent)(2.0 * TOAST_LAYER_PADDING_PX);
+        let viewport = window.viewport_size();
+        (
+            (viewport.width - padding).max(px(0.0)),
+            (viewport.height - padding).max(px(0.0)),
+        )
+    }
+
+    fn new(root_view: Option<WeakEntity<GitCometView>>) -> Self {
         Self {
             root_view,
+            tooltip_host: None,
             toasts: Vec::new(),
             next_toast_id: 1,
             clone_progress: None,
@@ -281,7 +366,9 @@ impl ToastHost {
             submodule_add_progress: Vec::new(),
             hook_progress: Vec::new(),
             operation_progress: Vec::new(),
+            hosted_progress: Vec::new(),
             maintenance_recommendations: Vec::new(),
+            prompts: prompts::PromptStack::default(),
             progress_ticker: None,
             hook_activity_dialog_repo: None,
             #[cfg(any(test, feature = "benchmarks"))]
@@ -295,7 +382,7 @@ impl ToastHost {
         message: String,
         cx: &mut gpui::Context<Self>,
     ) {
-        if kind == components::ToastKind::Error {
+        if kind == components::ToastKind::Error && self.root_view.is_some() {
             self.push_error(ErrorReport::message(None, message), cx);
             return;
         }
@@ -309,6 +396,34 @@ impl ToastHost {
         );
     }
 
+    /// A command's success, with the buttons it offers.
+    pub(super) fn push_success_toast(
+        &mut self,
+        message: String,
+        actions: Vec<ToastAction>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let kind = components::ToastKind::Success;
+        // A multi-line summary, such as a Git Flow finish with its steps,
+        // reads as a title over secondary detail.
+        let (title, message) = match message.split_once('\n') {
+            Some((title, detail)) => (
+                Some(SharedString::from(title.to_owned())),
+                detail.to_owned(),
+            ),
+            None => (None, message),
+        };
+        let _ = self.push_text_toast(
+            kind,
+            title,
+            message,
+            actions,
+            ToastDismissBehavior::Remove,
+            toast_ttl(kind),
+            cx,
+        );
+    }
+
     /// Show `report` until the user closes it. The same message again bumps
     /// the toast already showing it instead of stacking a copy.
     pub(super) fn push_error(&mut self, report: ErrorReport, cx: &mut gpui::Context<Self>) {
@@ -316,7 +431,9 @@ impl ToastHost {
             return;
         }
         let existing = self.toasts.iter().position(|toast| {
-            matches!(&toast.body, ToastBody::Error(notice) if notice.message == report.message)
+            matches!(&toast.body, ToastBody::Error(notice)
+                if notice.message == report.message && notice.git_flow_pause == report.git_flow_pause
+                && (!report.git_flow_pause || notice.repo_id == report.repo_id))
         });
         if let Some(ix) = existing {
             let mut toast = self.toasts.remove(ix);
@@ -352,23 +469,25 @@ impl ToastHost {
     }
 
     pub(super) fn dismiss_all_errors(&mut self, cx: &mut gpui::Context<Self>) {
-        let before = self.toasts.len();
-        self.toasts
-            .retain(|toast| !matches!(toast.body, ToastBody::Error(_)));
-        if self.toasts.len() != before {
-            cx.notify();
-        }
+        self.retain_errors(|_| false, cx);
     }
 
-    /// Drop the errors of repositories that are no longer open.
     pub(super) fn retain_errors_of_open_repos(
         &mut self,
         is_open: impl Fn(RepoId) -> bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.retain_errors(|notice| notice.repo_id.is_none_or(&is_open), cx);
+    }
+
+    pub(super) fn retain_errors(
+        &mut self,
+        keep: impl Fn(&ErrorNotice) -> bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let before = self.toasts.len();
         self.toasts.retain(|toast| match &toast.body {
-            ToastBody::Error(notice) => notice.repo_id.is_none_or(&is_open),
+            ToastBody::Error(notice) => keep(notice),
             ToastBody::Text { .. } => true,
         });
         if self.toasts.len() != before {
@@ -555,6 +674,19 @@ impl ToastHost {
         ttl: Option<Duration>,
         cx: &mut gpui::Context<Self>,
     ) -> u64 {
+        self.push_text_toast(kind, None, message, actions, dismiss_behavior, ttl, cx)
+    }
+
+    fn push_text_toast(
+        &mut self,
+        kind: components::ToastKind,
+        title: Option<SharedString>,
+        message: String,
+        actions: Vec<ToastAction>,
+        dismiss_behavior: ToastDismissBehavior,
+        ttl: Option<Duration>,
+        cx: &mut gpui::Context<Self>,
+    ) -> u64 {
         let id = self.next_id();
         let is_code_message = looks_like_code_message(&message);
         let display_message = if is_code_message {
@@ -563,12 +695,14 @@ impl ToastHost {
             message
         };
         let input = cx.new(|cx| {
-            components::TextInput::new_inert(
+            components::TextInput::new(
                 components::TextInputOptions {
                     multiline: true,
                     read_only: true,
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     soft_wrap: true,
+                    text_size: title.is_some().then_some(DETAIL_TEXT_SIZE),
+                    secondary_text: title.is_some(),
                     ..Default::default()
                 },
                 cx,
@@ -589,6 +723,7 @@ impl ToastHost {
             id,
             kind,
             body: ToastBody::Text {
+                title,
                 input,
                 is_code_message,
             },
@@ -635,6 +770,19 @@ impl ToastHost {
         self.toasts.len()
     }
 
+    /// Each toast button's debug selector and label, oldest toast first.
+    #[cfg(test)]
+    pub(in crate::view) fn toast_buttons_for_test(&self) -> Vec<(String, String)> {
+        self.toasts
+            .iter()
+            .flat_map(|toast| {
+                toast.actions.iter().enumerate().map(move |(ix, action)| {
+                    (format!("toast_action_{}_{ix}", toast.id), action.label())
+                })
+            })
+            .collect()
+    }
+
     /// The kind and wording of every toast on screen, oldest first.
     #[cfg(test)]
     pub(super) fn toasts_for_tests(&self, cx: &gpui::App) -> Vec<(components::ToastKind, String)> {
@@ -642,7 +790,13 @@ impl ToastHost {
             .iter()
             .map(|toast| {
                 let text = match &toast.body {
-                    ToastBody::Text { input, .. } => input.read(cx).text().to_string(),
+                    ToastBody::Text { title, input, .. } => {
+                        let detail = input.read(cx).text().to_string();
+                        match title {
+                            Some(title) => format!("{title}\n{detail}"),
+                            None => detail,
+                        }
+                    }
                     ToastBody::Error(notice) => notice.message.clone(),
                 };
                 (toast.kind, text)
@@ -766,23 +920,35 @@ impl ToastHost {
                 operation_id,
                 ..
             } => {
-                let root_view = self.root_view.clone();
-                let window_handle = window.window_handle();
-                cx.defer(move |cx| {
-                    let _ = window_handle.update(cx, |_, window, cx| {
-                        let _ = root_view.request(
-                            RootRequest::open_centered(PopoverKind::HookActivity {
-                                repo_id,
-                                operation_id: Some(operation_id),
-                            }),
-                            Some(window),
-                            cx,
-                        );
-                    });
-                });
-                self.remove_toast(id, cx);
+                let popover = PopoverKind::HookActivity {
+                    repo_id,
+                    operation_id: Some(operation_id),
+                };
+                self.open_centered_from_toast(id, popover, window, cx);
+            }
+            ToastAction::UndoGitFlowFinish { repo_id } => {
+                let popover = PopoverKind::git_flow(repo_id, GitFlowPopoverKind::UndoConfirm);
+                self.open_centered_from_toast(id, popover, window, cx);
             }
         }
+    }
+
+    /// Opens `popover` in the middle of the window, then closes the toast.
+    fn open_centered_from_toast(
+        &mut self,
+        id: u64,
+        popover: PopoverKind,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let root_view = self.root_view.clone();
+        let window_handle = window.window_handle();
+        cx.defer(move |cx| {
+            let _ = window_handle.update(cx, |_, window, cx| {
+                let _ = root_view.request(RootRequest::open_centered(popover), Some(window), cx);
+            });
+        });
+        self.remove_toast(id, cx);
     }
 
     pub(super) fn sync_clone_progress(
@@ -841,7 +1007,11 @@ impl ToastHost {
             self.operation_progress = next;
             cx.notify();
         }
-        if self.operation_progress.is_empty() {
+        self.sync_progress_ticker(cx);
+    }
+
+    fn sync_progress_ticker(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.operation_progress.is_empty() && self.hosted_progress.is_empty() {
             self.progress_ticker = None;
         } else if self.progress_ticker.is_none()
             && crate::ui_runtime::current().uses_progress_ticker()
@@ -851,12 +1021,63 @@ impl ToastHost {
                     cx.background_executor()
                         .timer(std::time::Duration::from_secs(1))
                         .await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    let ticked = this.update(cx, |host, cx| {
+                        host.drop_released_progress(cx);
+                        cx.notify();
+                    });
+                    if ticked.is_err() {
                         break;
                     }
                 }
             }));
         }
+    }
+
+    /// An extension's card, shown until [`Self::close_hosted_progress`] or
+    /// until `released` is set.
+    pub(in crate::view) fn open_hosted_progress(
+        &mut self,
+        id: u64,
+        spec: gitcomet_extension_api::ProgressCardSpec,
+        released: std::rc::Rc<std::cell::Cell<bool>>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.hosted_progress.push(HostedProgress::new(
+            id,
+            spec,
+            std::time::SystemTime::now(),
+            released,
+        ));
+        self.sync_progress_ticker(cx);
+        cx.notify();
+    }
+
+    pub(in crate::view) fn set_hosted_progress(
+        &mut self,
+        id: u64,
+        update: gitcomet_extension_api::ProgressUpdate,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(card) = self.hosted_progress.iter_mut().find(|card| card.id == id) {
+            card.set(update, std::time::Instant::now());
+            cx.notify();
+        }
+    }
+
+    pub(in crate::view) fn close_hosted_progress(&mut self, id: u64, cx: &mut gpui::Context<Self>) {
+        self.hosted_progress.retain(|card| card.id != id);
+        self.sync_progress_ticker(cx);
+        cx.notify();
+    }
+
+    fn drop_released_progress(&mut self, cx: &mut gpui::Context<Self>) {
+        self.hosted_progress.retain(|card| !card.is_released());
+        self.sync_progress_ticker(cx);
+    }
+
+    #[cfg(test)]
+    pub(super) fn hosted_progress_for_tests(&self) -> &[HostedProgress] {
+        &self.hosted_progress
     }
 
     pub(super) fn sync_maintenance_recommendations(
@@ -898,22 +1119,9 @@ impl ToastHost {
         ui_scale: crate::ui_scale::UiScale,
         content: impl IntoElement,
     ) -> AnyElement {
-        let shell_bg = with_alpha(
-            theme.colors.surface.raised,
-            if theme.is_dark { 0.96 } else { 0.98 },
-        );
-        let shell_border = clone_progress_shell_border_color(theme);
-
-        // No edge stripe: the rounded card would clip it. The spinner carries
-        // the accent.
-        div()
+        progress_surface(theme)
             .w(ui_scale.px(components::TOAST_WIDTH_PX))
-            .bg(shell_bg)
-            .border_1()
-            .border_color(shell_border)
-            .rounded(px(theme.radii.popover))
             .text_size(theme.ui_text(14.0))
-            .text_color(theme.colors.foreground.primary)
             .px(ui_scale.px(14.0))
             .py(ui_scale.px(12.0))
             .child(content)
@@ -948,7 +1156,7 @@ impl ToastHost {
         )
         .style(components::ButtonStyle::Transparent)
         .borderless()
-        .disabled(aborting);
+        .disabled_when(aborting, "The clone is already being cancelled.");
         if aborting {
             abort_button = abort_button.start_slot(components::ButtonSlot::spinner(
                 "clone_progress_abort_spinner",
@@ -1103,8 +1311,7 @@ impl ToastHost {
                 theme,
                 cx,
                 dispatch(|repo_id| Msg::StartRepoMaintenance { repo_id }),
-            )
-            .debug_selector(move || format!("maintenance_start_{}", repo_id.0));
+            );
         let later = components::Button::new(
             format!("maintenance_later_{}", repo_id.0),
             "Remind me later",
@@ -1115,8 +1322,7 @@ impl ToastHost {
             theme,
             cx,
             dispatch(|repo_id| Msg::SnoozeRepoMaintenance { repo_id }),
-        )
-        .debug_selector(move || format!("maintenance_later_{}", repo_id.0));
+        );
 
         let content = div()
             .debug_selector(move || format!("maintenance_recommendation_{}", repo_id.0))
@@ -1164,22 +1370,17 @@ impl ToastHost {
     fn render_operation_progress_header(
         theme: AppTheme,
         ui_scale: crate::ui_scale::UiScale,
-        progress: &OperationProgress,
-        now: std::time::SystemTime,
+        face: &ProgressCardFace<'_>,
         accent: gpui::Rgba,
         actions: gpui::Div,
     ) -> gpui::Div {
-        let operation_id = progress.operation_id;
+        let (selector, id) = (face.selector, face.id);
         div()
             .w_full()
             .flex()
             .items_center()
             .gap_2()
-            .child(svg_spinner(
-                ("operation_progress_spinner", operation_id.0),
-                accent,
-                ui_scale.px(16.0),
-            ))
+            .child(svg_spinner((face.spinner, id), accent, ui_scale.px(16.0)))
             .child(
                 div()
                     .flex_1()
@@ -1194,7 +1395,7 @@ impl ToastHost {
                             .font_weight(FontWeight::BOLD)
                             .overflow_hidden()
                             .text_ellipsis()
-                            .child(progress.title()),
+                            .child(face.title.clone()),
                     )
                     .child(
                         div()
@@ -1204,21 +1405,19 @@ impl ToastHost {
                             .text_color(theme.colors.foreground.secondary)
                             .overflow_hidden()
                             .text_ellipsis()
-                            .child(progress.subtitle.clone()),
+                            .child(face.subtitle.to_string()),
                     ),
             )
             .child(
                 div()
-                    .debug_selector(move || {
-                        format!("operation_progress_elapsed_{}", operation_id.0)
-                    })
+                    .debug_selector(move || format!("{selector}_elapsed_{id}"))
                     .flex_none()
                     .font_family(UI_MONOSPACE_FONT_FAMILY)
                     .font_features(gpui::FontFeatures::disable_ligatures())
                     .text_size(theme.ui_text(12.0))
                     .text_color(theme.colors.foreground.secondary)
                     .whitespace_nowrap()
-                    .child(progress.elapsed(now)),
+                    .child(face.elapsed.clone()),
             )
             .child(actions)
     }
@@ -1226,26 +1425,26 @@ impl ToastHost {
     fn render_operation_progress_phase_row(
         window: &mut Window,
         theme: AppTheme,
-        progress: &OperationProgress,
+        face: &ProgressCardFace<'_>,
         accent: gpui::Rgba,
         inline_count: Option<u64>,
     ) -> gpui::Div {
-        let operation_id = progress.operation_id;
-        let percent_sample = if progress.is_estimated() {
+        let (selector, id) = (face.selector, face.id);
+        let percent_sample = if face.estimated {
             PROGRESS_ESTIMATED_PERCENT_SAMPLE
         } else {
             PROGRESS_PERCENT_SAMPLE
         };
         let percent_width =
             monospace_sample_width(window, theme, 14.0, FontWeight::SEMIBOLD, percent_sample);
-        let right_slot = match (progress.percent_label(), inline_count) {
+        let right_slot = match (face.percent_label(), inline_count) {
             (Some(percent_label), _) => {
                 render_steady_percent(percent_width, percent_label, move || {
-                    format!("operation_progress_percent_{}", operation_id.0)
+                    format!("{selector}_percent_{id}")
                 })
             }
             (None, Some(count)) => div()
-                .debug_selector(move || format!("operation_progress_count_{}", operation_id.0))
+                .debug_selector(move || format!("{selector}_count_{id}"))
                 .flex_none()
                 .font_family(UI_MONOSPACE_FONT_FAMILY)
                 .font_features(gpui::FontFeatures::disable_ligatures())
@@ -1254,7 +1453,7 @@ impl ToastHost {
                 .child(count.to_string()),
             (None, None) => {
                 render_steady_percent(percent_width, PROGRESS_PLACEHOLDER.to_string(), move || {
-                    format!("operation_progress_percent_{}", operation_id.0)
+                    format!("{selector}_percent_{id}")
                 })
             }
         };
@@ -1273,7 +1472,7 @@ impl ToastHost {
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .child(progress.phase().to_string()),
+                    .child(face.phase.to_string()),
             )
             .child(right_slot)
     }
@@ -1283,17 +1482,26 @@ impl ToastHost {
     fn render_operation_progress_detail_row(
         window: &mut Window,
         theme: AppTheme,
-        operation_id: GitOperationId,
+        (selector, id): (&'static str, u64),
         detail: Option<OperationProgressDetail<'_>>,
     ) -> gpui::Div {
         let base = div()
-            .debug_selector(move || format!("operation_progress_output_{}", operation_id.0))
+            .debug_selector(move || format!("{selector}_output_{id}"))
             .w_full()
             .font_family(UI_MONOSPACE_FONT_FAMILY)
             .font_features(gpui::FontFeatures::disable_ligatures())
             .text_size(theme.ui_text(12.0))
             .text_color(theme.colors.foreground.secondary);
 
+        let metric_width = |sample: &str, window: &mut Window| {
+            monospace_sample_width(window, theme, 12.0, FontWeight::NORMAL, sample)
+        };
+        let bytes_width = metric_width(PROGRESS_BYTES_SAMPLE, window);
+        let speed_width = metric_width(PROGRESS_SPEED_SAMPLE, window);
+
+        // Git reports the bytes moved beside its object count; an extension's
+        // two sizes are the count itself, so its row has no bytes cell.
+        let mut has_bytes_cell = true;
         let (count, transferred, throughput) = match detail {
             Some(OperationProgressDetail::Raw(line)) => {
                 return base
@@ -1307,42 +1515,49 @@ impl ToastHost {
                 total,
                 transferred,
                 throughput,
-            }) => (Some((count, total)), transferred, throughput),
+            }) => {
+                let (count, total) = (count.to_string(), total.to_string());
+                let width = metric_width(&"8".repeat(total.len().max(count.len())), window);
+                (
+                    Some((count, format!("/{total}"), width)),
+                    transferred,
+                    throughput,
+                )
+            }
+            Some(OperationProgressDetail::Bytes {
+                done,
+                total,
+                throughput,
+            }) => {
+                has_bytes_cell = false;
+                (
+                    Some((done.to_string(), format!(" of {total}"), bytes_width)),
+                    None,
+                    throughput,
+                )
+            }
             Some(OperationProgressDetail::Count(_)) | None => (None, None, None),
         };
-        let metric_width = |sample: &str, window: &mut Window| {
-            monospace_sample_width(window, theme, 12.0, FontWeight::NORMAL, sample)
-        };
-        let bytes_width = metric_width(PROGRESS_BYTES_SAMPLE, window);
-        let speed_width = metric_width(PROGRESS_SPEED_SAMPLE, window);
 
         let count_cell = div()
-            .debug_selector(move || format!("operation_progress_count_{}", operation_id.0))
+            .debug_selector(move || format!("{selector}_count_{id}"))
             .flex_none()
             .flex()
             .items_center()
             .whitespace_nowrap();
         let count_cell = match count {
-            Some((count, total)) => {
-                let count_str = count.to_string();
-                let total_str = total.to_string();
-                let done_width =
-                    metric_width(&"8".repeat(total_str.len().max(count_str.len())), window);
-                count_cell
-                    .child(div().w(done_width).flex().justify_end().child(count_str))
-                    .child(
-                        div()
-                            .debug_selector(move || {
-                                format!("operation_progress_total_{}", operation_id.0)
-                            })
-                            .child(format!("/{total_str}")),
-                    )
-            }
+            Some((done, total, done_width)) => count_cell
+                .child(div().w(done_width).flex().justify_end().child(done))
+                .child(
+                    div()
+                        .debug_selector(move || format!("{selector}_total_{id}"))
+                        .child(total),
+                ),
             None => count_cell.child(PROGRESS_PLACEHOLDER),
         };
-        let metric = |selector: &'static str, width: Pixels, value: Option<&str>| {
+        let metric = |name: &'static str, width: Pixels, value: Option<&str>| {
             div()
-                .debug_selector(move || format!("operation_progress_{selector}_{}", operation_id.0))
+                .debug_selector(move || format!("{selector}_{name}_{id}"))
                 .min_w(width)
                 .flex()
                 .justify_end()
@@ -1364,7 +1579,9 @@ impl ToastHost {
                     .items_center()
                     .gap_3()
                     .whitespace_nowrap()
-                    .child(metric("bytes", bytes_width, transferred))
+                    .when(has_bytes_cell, |row| {
+                        row.child(metric("bytes", bytes_width, transferred))
+                    })
                     .child(metric("speed", speed_width, throughput)),
             )
     }
@@ -1382,7 +1599,10 @@ impl ToastHost {
             "Details",
         )
         .style(components::ButtonStyle::Outlined)
-        .disabled(progress.command.is_none())
+        .disabled_when(
+            progress.command.is_none(),
+            "This operation has no Git command details.",
+        )
         .on_click(theme, cx, move |this, _e, window, cx| {
             let root_view = this.root_view.clone();
             let window_handle = window.window_handle();
@@ -1398,8 +1618,7 @@ impl ToastHost {
                     );
                 });
             });
-        })
-        .debug_selector(move || format!("operation_progress_details_{}", operation_id.0));
+        });
 
         let root_view = self.root_view.clone();
         let stop_button = components::Button::new(
@@ -1412,7 +1631,7 @@ impl ToastHost {
         )
         .style(components::ButtonStyle::Transparent)
         .borderless()
-        .disabled(progress.cancelling)
+        .disabled_when(progress.cancelling, "This operation is already stopping.")
         .on_click(theme, cx, move |_this, _e, _w, cx| {
             let _ = root_view.request(
                 RootRequest::dispatch(Msg::CancelGitOperation {
@@ -1422,8 +1641,7 @@ impl ToastHost {
                 None,
                 cx,
             );
-        })
-        .debug_selector(move || format!("operation_progress_stop_{}", operation_id.0));
+        });
 
         div()
             .flex_none()
@@ -1443,40 +1661,91 @@ impl ToastHost {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let theme = AppTheme::current(cx);
+        let face = progress.face(now);
+        let actions = self.render_operation_progress_actions(theme, progress, cx);
+        self.render_progress_card(face, actions, window, cx)
+    }
+
+    /// An extension's card: the same face, with the extension's own stop.
+    fn render_hosted_progress_toast(
+        &self,
+        progress: &HostedProgress,
+        now: std::time::SystemTime,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let theme = AppTheme::current(cx);
+        let id = progress.id;
+        let face = ProgressCardFace {
+            selector: "hosted_progress",
+            spinner: "hosted_progress_spinner",
+            id,
+            title: progress.spec.title.clone(),
+            subtitle: &progress.spec.subtitle,
+            elapsed: progress.elapsed(now),
+            explanation: None,
+            phase: progress.phase(),
+            percent: progress.percent(),
+            estimated: false,
+            detail: progress.detail(),
+        };
+        let actions = div()
+            .flex_none()
+            .when_some(progress.spec.stop.clone(), |actions, stop| {
+                actions.child(
+                    components::Button::new(
+                        format!("hosted_progress_stop_{id}"),
+                        stop.label().clone(),
+                    )
+                    .style(components::ButtonStyle::Transparent)
+                    .borderless()
+                    .on_click(theme, cx, move |_this, _e, _w, cx| stop.invoke(cx))
+                    .debug_selector(move || format!("hosted_progress_stop_{id}")),
+                )
+            });
+        self.render_progress_card(face, actions, window, cx)
+    }
+
+    /// The card fetch, pull and an extension's own work share.
+    fn render_progress_card(
+        &self,
+        face: ProgressCardFace<'_>,
+        actions: gpui::Div,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let theme = AppTheme::current(cx);
         let ui_scale = crate::ui_scale::UiScale::current(cx).with_appearance(theme.metrics);
-        let operation_id = progress.operation_id;
+        let (selector, id) = (face.selector, face.id);
         let accent = theme.colors.accent.foreground;
-        let percent = progress.progress.as_ref().and_then(|meter| meter.percent);
-        let detail = progress.detail();
-        let inline_count = match (&percent, &detail) {
+        let inline_count = match (&face.percent, &face.detail) {
             (None, Some(OperationProgressDetail::Count(count))) => Some(*count),
             _ => None,
         };
-        let detail = if inline_count.is_some() { None } else { detail };
+        let detail = if inline_count.is_some() {
+            None
+        } else {
+            face.detail.clone()
+        };
         let fill_ratio =
-            crate::view::clone_progress::clone_progress_fill_ratio(percent.unwrap_or(0));
+            crate::view::clone_progress::clone_progress_fill_ratio(face.percent.unwrap_or(0));
 
         let content = div()
-            .debug_selector(move || format!("operation_progress_toast_{}", operation_id.0))
+            .debug_selector(move || format!("{selector}_toast_{id}"))
             .w_full()
             .flex()
             .flex_col()
             .gap_1p5()
             .child(Self::render_operation_progress_header(
-                theme,
-                ui_scale,
-                progress,
-                now,
-                accent,
-                self.render_operation_progress_actions(theme, progress, cx),
+                theme, ui_scale, &face, accent, actions,
             ))
-            .when_some(progress.explanation(), |this, explanation| {
+            .when_some(face.explanation, |this, explanation| {
                 this.child(div().text_size(theme.ui_text(14.0)).child(explanation))
             })
             .child(Self::render_operation_progress_phase_row(
                 window,
                 theme,
-                progress,
+                &face,
                 accent,
                 inline_count,
             ))
@@ -1487,12 +1756,12 @@ impl ToastHost {
                     fill_ratio,
                     with_alpha(accent, if theme.is_dark { 0.88 } else { 0.80 }),
                 )
-                .debug_selector(move || format!("operation_progress_bar_{}", operation_id.0)),
+                .debug_selector(move || format!("{selector}_bar_{id}")),
             )
             .child(Self::render_operation_progress_detail_row(
                 window,
                 theme,
-                operation_id,
+                (selector, id),
                 detail,
             ));
 
@@ -1544,11 +1813,7 @@ impl ToastHost {
                 })
                 .debug_selector(|| "hook_progress_open".to_string());
 
-        let shell_bg = with_alpha(
-            theme.colors.surface.raised,
-            if theme.is_dark { 0.96 } else { 0.98 },
-        );
-        div()
+        progress_surface(theme)
             .debug_selector(|| "hook_progress_toast".to_string())
             .w(scaled_px(300.0))
             .min_w(scaled_px(300.0))
@@ -1558,12 +1823,7 @@ impl ToastHost {
             .gap(scaled_px(10.0))
             .px(scaled_px(12.0))
             .py(scaled_px(10.0))
-            .bg(shell_bg)
-            .border_1()
-            .border_color(clone_progress_shell_border_color(theme))
-            .rounded(px(theme.radii.popover))
             .overflow_hidden()
-            .text_color(theme.colors.foreground.primary)
             .child(svg_spinner(
                 ("hook_progress_spinner", operation_id.0),
                 theme.colors.accent.foreground,
@@ -1591,6 +1851,7 @@ impl ToastHost {
     fn render_toast_frame(
         theme: AppTheme,
         ui_scale_percent: u32,
+        max_width: Pixels,
         toast: &ToastState,
         message: impl IntoElement,
         close: impl IntoElement,
@@ -1605,12 +1866,7 @@ impl ToastHost {
         };
         div()
             .relative()
-            .child(components::toast(
-                theme,
-                ui_scale_percent,
-                toast.kind,
-                message,
-            ))
+            .child(components::toast(theme, ui_scale_percent, toast.kind, message).max_w(max_width))
             .child(
                 div()
                     .absolute()
@@ -1633,6 +1889,80 @@ impl ToastHost {
             .into_any_element()
     }
 
+    /// A text toast's body: its title, the selectable message and the
+    /// action buttons under them.
+    fn render_text_toast_body(
+        theme: AppTheme,
+        ui_scale_percent: u32,
+        toast_id: u64,
+        title: Option<SharedString>,
+        input: Entity<components::TextInput>,
+        is_code_message: bool,
+        actions: &[ToastAction],
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
+        let message_scroll = div()
+            .id(("toast_message_scroll", toast_id))
+            .max_h(scaled_px(200.0))
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .when(is_code_message, |this| {
+                        this.font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
+                            .bg(with_alpha(
+                                theme.colors.surface.canvas,
+                                if theme.is_dark { 0.28 } else { 0.75 },
+                            ))
+                            .rounded(px(theme.radii.row))
+                            .px_2()
+                            .py_1()
+                    })
+                    .child(input),
+            );
+
+        let action_buttons = (!actions.is_empty()).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .children(actions.iter().enumerate().map(|(ix, action)| {
+                    let style = action.button_style();
+                    let label = action.label();
+                    let action = action.clone();
+                    components::Button::new(format!("toast_action_{}_{}", toast_id, ix), label)
+                        .style(style)
+                        .on_click(theme, cx, move |this, _e, window, cx| {
+                            this.handle_toast_action(toast_id, action.clone(), window, cx);
+                        })
+                }))
+        });
+
+        // As tall as the badge, so a one-line message centres on it.
+        div()
+            .flex()
+            .flex_col()
+            .gap(scaled_px(8.0))
+            .child(
+                div()
+                    .min_h(scaled_px(components::TOAST_BADGE_PX))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap(scaled_px(2.0))
+                    .when_some(title, |this, title| {
+                        this.child(
+                            div()
+                                .debug_selector(move || format!("toast_title_{toast_id}"))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title),
+                        )
+                    })
+                    .child(message_scroll),
+            )
+            .when_some(action_buttons, |this, buttons| this.child(buttons))
+    }
+
     /// An error in brief: what failed, where the output starts, and Show for
     /// the rest.
     fn render_error_toast_body(
@@ -1652,8 +1982,7 @@ impl ToastHost {
             .style(components::ButtonStyle::Outlined)
             .on_click(theme, cx, move |this, _e, window, cx| {
                 this.open_error_details(id, window, cx);
-            })
-            .debug_selector(move || format!("toast_error_show_{id}"));
+            });
         let review = notice
             .actions
             .iter()
@@ -1665,7 +1994,9 @@ impl ToastHost {
                 components::Button::new(format!("toast_error_review_{id}"), "Review local changes")
                     .style(components::ButtonStyle::Filled)
                     .on_click(theme, cx, move |this, _e, window, cx| {
-                        let root = this.root_view.clone();
+                        let Some(root) = this.root_view.clone() else {
+                            return;
+                        };
                         let window_handle = window.window_handle();
                         cx.defer(move |cx| {
                             let _ = window_handle.update(cx, |_root, window, cx| {
@@ -1675,7 +2006,26 @@ impl ToastHost {
                             });
                         });
                     })
-                    .debug_selector(move || format!("toast_error_review_{id}"))
+            });
+        let retry_push = notice
+            .actions
+            .iter()
+            .find_map(|action| match action {
+                ErrorAction::RetryGitFlowPush { repo_id } => Some(*repo_id),
+                _ => None,
+            })
+            .map(|repo_id| {
+                components::Button::new(format!("toast_error_retry_push_{id}"), "Retry push")
+                    .style(components::ButtonStyle::Filled)
+                    .on_click(theme, cx, move |this, _e, _w, cx| {
+                        if let Some(root) = this.root_view.as_ref().and_then(WeakEntity::upgrade) {
+                            root.read(cx).store.dispatch(Msg::GitFlow(
+                                super::panels::GitFlowResume::RetryPush.message(repo_id),
+                            ));
+                        }
+                        this.remove_toast(id, cx);
+                    })
+                    .debug_selector(move || format!("toast_error_retry_push_{id}"))
             });
         div()
             .flex()
@@ -1694,6 +2044,7 @@ impl ToastHost {
                             .min_w(px(0.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .line_clamp(2)
+                            .text_ellipsis()
                             .overflow_hidden()
                             .child(summary),
                     )
@@ -1721,6 +2072,7 @@ impl ToastHost {
                         .text_size(theme.ui_text(13.0))
                         .text_color(theme.colors.foreground.secondary)
                         .line_clamp(2)
+                        .text_ellipsis()
                         .overflow_hidden()
                         .child(preview.to_string()),
                 )
@@ -1732,8 +2084,47 @@ impl ToastHost {
                     .items_center()
                     .gap_2()
                     .children(review)
+                    .children(retry_push)
                     .child(show),
             )
+    }
+
+    /// Error toasts do not expire. Keep those pushed out of the stack reachable
+    /// without collecting the entire list of hidden error IDs on each render.
+    fn render_hidden_error_button(
+        &self,
+        visible: usize,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<AnyElement> {
+        let mut hidden = self
+            .toasts
+            .iter()
+            .rev()
+            .skip(visible)
+            .filter(|toast| matches!(toast.body, ToastBody::Error(_)));
+        let first = hidden.next()?.id;
+        let count = 1 + hidden.count();
+        let label = if count == 1 {
+            "+1 more error".to_string()
+        } else {
+            format!("+{count} more errors")
+        };
+        Some(
+            div()
+                .bg(theme.colors.surface.raised)
+                .border_1()
+                .border_color(theme.colors.stroke.default)
+                .rounded(px(theme.radii.popover))
+                .child(
+                    components::Button::new("toast_more_errors", label)
+                        .style(components::ButtonStyle::Transparent)
+                        .on_click(theme, cx, move |this, _e, window, cx| {
+                            this.open_error_details(first, window, cx);
+                        }),
+                )
+                .into_any_element(),
+        )
     }
 }
 
@@ -1754,7 +2145,9 @@ impl Render for ToastHost {
             && self.submodule_add_progress.is_empty()
             && !self.hook_progress.iter().any(&shows_hook_progress)
             && self.operation_progress.is_empty()
+            && self.hosted_progress.is_empty()
             && self.maintenance_recommendations.is_empty()
+            && self.prompts.is_empty()
         {
             return div().into_any_element();
         }
@@ -1795,42 +2188,24 @@ impl Render for ToastHost {
         {
             progress_toasts.push(self.render_operation_progress_toast(&progress, now, window, cx));
         }
+        for progress in self
+            .hosted_progress
+            .iter()
+            .filter(|progress| !progress.is_released())
+        {
+            progress_toasts.push(self.render_hosted_progress_toast(progress, now, window, cx));
+        }
+        let (max_width, max_height) = Self::layer_room(window, ui_scale_percent);
+        // Nearest the corner: the toasts the user has to act on.
+        progress_toasts.extend(self.render_prompt_toasts(max_width, max_height, cx));
         let has_progress = !progress_toasts.is_empty();
         let max_other = if has_progress { 2 } else { 3 };
-        let visible = self.toasts.iter().rev();
-        let mut displayed = visible.clone().take(max_other).cloned().collect::<Vec<_>>();
-        // Errors never expire, so ones pushed out of view must stay reachable.
-        let hidden_errors = visible
-            .skip(max_other)
-            .filter(|toast| matches!(toast.body, ToastBody::Error(_)))
-            .map(|toast| toast.id)
-            .collect::<Vec<_>>();
-
-        let more_errors = hidden_errors.first().map(|&first_hidden| {
-            let count = hidden_errors.len();
-            let label = if count == 1 {
-                "+1 more error".to_string()
-            } else {
-                format!("+{count} more errors")
-            };
-            div()
-                .bg(theme.colors.surface.raised)
-                .border_1()
-                .border_color(theme.colors.stroke.default)
-                .rounded(px(theme.radii.popover))
-                .child(
-                    components::Button::new("toast_more_errors", label)
-                        .style(components::ButtonStyle::Transparent)
-                        .on_click(theme, cx, move |this, _e, window, cx| {
-                            this.open_error_details(first_hidden, window, cx);
-                        })
-                        .debug_selector(|| "toast_more_errors".to_string()),
-                )
-                .into_any_element()
-        });
-
-        let mut children = displayed
-            .drain(..)
+        let more_errors = self.render_hidden_error_button(max_other, theme, cx);
+        let mut children = self
+            .toasts
+            .iter()
+            .rev()
+            .take(max_other)
             .map(move |t| {
                 let toast_id = t.id;
                 let dismiss_behavior = t.dismiss_behavior.clone();
@@ -1844,130 +2219,49 @@ impl Render for ToastHost {
                     .on_click(theme, cx, move |this, _e: &ClickEvent, _w, cx| {
                         this.dismiss_toast(toast_id, dismiss_behavior.clone(), cx);
                     })
-                    .debug_selector(move || format!("toast_close_{toast_id}"))
                     .gitcomet_tooltip(theme, "Dismiss notification".into());
 
-                let (input, is_code_message) = match &t.body {
+                let body = match &t.body {
                     ToastBody::Text {
+                        title,
                         input,
                         is_code_message,
-                    } => (input.clone(), *is_code_message),
+                    } => Self::render_text_toast_body(
+                        theme,
+                        ui_scale_percent,
+                        toast_id,
+                        title.clone(),
+                        input.clone(),
+                        *is_code_message,
+                        &t.actions,
+                        cx,
+                    ),
                     ToastBody::Error(notice) => {
-                        let body = Self::render_error_toast_body(
-                            theme,
-                            ui_scale_percent,
-                            toast_id,
-                            notice,
-                            cx,
-                        );
-                        return Self::render_toast_frame(theme, ui_scale_percent, &t, body, close);
+                        Self::render_error_toast_body(theme, ui_scale_percent, toast_id, notice, cx)
                     }
                 };
-                let message_scroll = div()
-                    .id(("toast_message_scroll", t.id))
-                    .max_h(scaled_px(200.0))
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .when(is_code_message, |this| {
-                                this.font_family(
-                                    crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY,
-                                )
-                                .bg(with_alpha(
-                                    theme.colors.surface.canvas,
-                                    if theme.is_dark { 0.28 } else { 0.75 },
-                                ))
-                                .rounded(px(theme.radii.row))
-                                .px_2()
-                                .py_1()
-                            })
-                            .child(input),
-                    );
-
-                let action_buttons = (!t.actions.is_empty()).then(|| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .children(t.actions.iter().enumerate().map(|(ix, action)| {
-                            let label = match action {
-                                ToastAction::Hosted(action) => action.label().to_string(),
-                                ToastAction::OpenUrl { label, .. }
-                                | ToastAction::OpenSurvey { label, .. }
-                                | ToastAction::PostponeSurvey { label, .. }
-                                | ToastAction::OpenHookActivity { label, .. } => label.clone(),
-                            };
-                            let style = match action {
-                                ToastAction::PostponeSurvey { .. } => {
-                                    components::ButtonStyle::Transparent
-                                }
-                                ToastAction::Hosted(_)
-                                | ToastAction::OpenUrl { .. }
-                                | ToastAction::OpenSurvey { .. }
-                                | ToastAction::OpenHookActivity { .. } => {
-                                    components::ButtonStyle::Outlined
-                                }
-                            };
-                            let action = action.clone();
-                            components::Button::new(
-                                format!("toast_action_{}_{}", toast_id, ix),
-                                label,
-                            )
-                            .style(style)
-                            .on_click(
-                                theme,
-                                cx,
-                                move |this, _e, window, cx| {
-                                    this.handle_toast_action(toast_id, action.clone(), window, cx);
-                                },
-                            )
-                        }))
-                });
-
-                // As tall as the badge, so a one-line message centres on it.
-                let message = div()
-                    .flex()
-                    .flex_col()
-                    .gap(scaled_px(8.0))
-                    .child(
-                        div()
-                            .min_h(scaled_px(components::TOAST_BADGE_PX))
-                            .flex()
-                            .flex_col()
-                            .justify_center()
-                            .child(message_scroll),
-                    )
-                    .when_some(action_buttons, |this, buttons| this.child(buttons));
-
-                Self::render_toast_frame(theme, ui_scale_percent, &t, message, close)
+                Self::render_toast_frame(theme, ui_scale_percent, max_width, t, body, close)
             })
             .collect::<Vec<_>>();
         children.extend(more_errors);
         children.extend(progress_toasts);
 
-        let root = div()
-            .id("toast_layer")
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .p(scaled_px(16.0))
+        let stack = div()
+            .id("toast_stack")
+            .debug_selector(|| "toast_stack".to_owned())
+            .on_any_mouse_down(|_e, _w, cx| cx.stop_propagation())
+            .occlude()
             .flex()
-            .child(
-                div()
-                    .id("toast_stack")
-                    .on_any_mouse_down(|_e, _w, cx| cx.stop_propagation())
-                    .occlude()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(scaled_px(12.0))
-                    .children(children),
-            );
-
-        match toast_viewport_corner() {
-            ToastViewportCorner::BottomLeft => root.justify_start().items_end().into_any_element(),
+            .flex_col()
+            .items_start()
+            .gap(scaled_px(12.0))
+            .children(children);
+        if self.root_view.is_none() {
+            return stack.into_any_element();
         }
+        Self::layer(ui_scale_percent)
+            .child(stack)
+            .into_any_element()
     }
 }
 

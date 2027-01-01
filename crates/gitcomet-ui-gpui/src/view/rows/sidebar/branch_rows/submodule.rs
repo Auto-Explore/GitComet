@@ -1,5 +1,4 @@
-//! Submodule rows: the folder name and status, then where it lives, the commit
-//! it has checked out and the branch.
+//! A submodule's name, state, parent folder, branch and checked-out commit.
 
 use super::*;
 
@@ -10,32 +9,59 @@ pub(super) struct SubmoduleRowData {
     pub(super) recorded_head: CommitId,
     pub(super) checked_out_head: Option<CommitId>,
     pub(super) branch: Option<SharedString>,
+    pub(super) sync: Option<gitcomet_core::domain::SubmoduleSync>,
 }
 
-/// A status's pill text, or `None` when there is nothing to flag.
-fn status_badge(status: SubmoduleStatus) -> Option<&'static str> {
-    match status {
-        SubmoduleStatus::NotInitialized => Some("Not loaded"),
-        SubmoduleStatus::HeadMismatch => Some("Head mismatch"),
-        SubmoduleStatus::MergeConflict => Some("Conflict"),
-        SubmoduleStatus::MissingMapping => Some("Missing mapping"),
-        SubmoduleStatus::Unknown(_) => Some("Unknown"),
-        SubmoduleStatus::UpToDate => None,
+struct SubmoduleAppearance {
+    glyph: &'static str,
+    icon_color: gpui::Rgba,
+    note: Option<(SharedString, gpui::Rgba)>,
+    /// The glyph warns, and the note says of what, so the note stays.
+    warns: bool,
+}
+
+impl SubmoduleAppearance {
+    fn icon(&self, ctx: &SidebarRowContext, ix: usize) -> gpui::Div {
+        ctx.icon_slot(
+            ctx.svg_icon(self.glyph, self.icon_color, BRANCH_TREE_ICON_PX)
+                .debug_selector(|| format!("submodule_glyph_{}_{ix}", self.glyph)),
+        )
     }
-}
 
-/// The box icon's colour for a status, shared by the row and its tooltip.
-fn status_icon_color(theme: AppTheme, status: SubmoduleStatus, primary: gpui::Rgba) -> gpui::Rgba {
-    match status {
-        SubmoduleStatus::NotInitialized => with_alpha(
-            theme.colors.foreground.secondary,
-            if theme.is_dark { 0.78 } else { 0.92 },
-        ),
-        SubmoduleStatus::HeadMismatch => theme.colors.status.warning.foreground,
-        SubmoduleStatus::MergeConflict | SubmoduleStatus::MissingMapping => {
-            theme.colors.status.danger.foreground
+    fn new(
+        theme: AppTheme,
+        status: SubmoduleStatus,
+        sync: Option<gitcomet_core::domain::SubmoduleSync>,
+        primary: gpui::Rgba,
+    ) -> Self {
+        use crate::view::submodule_state::{SubmoduleStateTone, submodule_state};
+        let Some(state) = submodule_state(status, sync) else {
+            return Self {
+                glyph: crate::view::icons::SUBMODULE_ICON_PATH,
+                icon_color: primary,
+                note: None,
+                warns: false,
+            };
+        };
+        let flagged = |color| Self {
+            glyph: "icons/warning.svg",
+            icon_color: color,
+            note: Some((state.word.clone(), color)),
+            warns: true,
+        };
+        match state.tone {
+            SubmoduleStateTone::Plain => Self {
+                glyph: crate::view::icons::SUBMODULE_ICON_PATH,
+                icon_color: with_alpha(
+                    theme.colors.sidebar.secondary,
+                    if theme.is_dark { 0.78 } else { 0.92 },
+                ),
+                note: Some((state.word.clone(), theme.colors.sidebar.foreground)),
+                warns: false,
+            },
+            SubmoduleStateTone::Warning => flagged(theme.colors.sidebar.warning),
+            SubmoduleStateTone::Danger => flagged(theme.colors.sidebar.danger),
         }
-        SubmoduleStatus::UpToDate | SubmoduleStatus::Unknown(_) => primary,
     }
 }
 
@@ -85,7 +111,7 @@ impl SidebarPaneView {
             .into_any_element()
     }
 
-    /// One submodule on two lines; double-click opens it.
+    /// One submodule; double-click opens it.
     pub(super) fn sidebar_submodule_item_row(
         this: &Self,
         ctx: &SidebarRowContext,
@@ -93,25 +119,20 @@ impl SidebarPaneView {
         submodule: SubmoduleRowData,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let SidebarRowSlot { ix, row_style, .. } = slot;
+        let ix = slot.ix;
         let SubmoduleRowData {
             path,
             status,
             recorded_head,
             checked_out_head,
             branch,
+            sync,
         } = submodule;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
-        let secondary = theme.colors.foreground.secondary;
-        let icon_color = status_icon_color(theme, status, ctx.icon_primary);
-        let badge_label = status_badge(status);
-        let can_open = !matches!(
-            status,
-            SubmoduleStatus::NotInitialized
-                | SubmoduleStatus::MergeConflict
-                | SubmoduleStatus::MissingMapping
-        );
+        let secondary = theme.colors.sidebar.secondary;
+        let appearance = SubmoduleAppearance::new(theme, status, sync, ctx.icon_primary);
+        let can_open = crate::view::repo_open::submodule_can_open(status);
         let name: SharedString = path
             .file_name()
             .map_or_else(
@@ -128,7 +149,7 @@ impl SidebarPaneView {
         let sha: Option<SharedString> =
             short_sha(shown_head, ROW_SHA_LEN).map(|sha| sha.to_owned().into());
         let sha_color = if status == SubmoduleStatus::HeadMismatch {
-            theme.colors.status.warning.foreground
+            theme.colors.sidebar.warning
         } else {
             secondary
         };
@@ -136,148 +157,83 @@ impl SidebarPaneView {
             format!("submodule_menu_{}_{}", repo_id.0, path.display()).into();
         let context_menu_active =
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
-        let row_state = components::InteractiveRowState::default().open(context_menu_active);
+        let selected = this.item_selected(ctx, ix);
+        let (row_style, row_state) = ctx.item_row_look(slot, selected, context_menu_active);
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Submodule(path.clone());
-        let patch = ctx
-            .patch_for(gitcomet_extension_api::BuiltinRowKey::Submodule(
-                path.clone(),
-            ))
-            .cloned();
+        let row_group: SharedString = format!("submodule_row_{}_{ix}", repo_id.0).into();
+        let patch = ctx.patch_for(&menu_key).cloned();
+        let menu = this.item_menu(ctx, ix);
+        let toggle = ctx.details_toggle(slot);
 
-        let name_line = div()
-            .min_w(px(0.0))
-            .flex()
-            .items_center()
-            .overflow_hidden()
-            .gap(ctx.px(5.0))
-            .child(
-                div()
-                    .debug_selector(move || format!("submodule_label_{ix}"))
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .child(
-                        components::TruncatedText::new(name.clone(), theme.ui_text(14.0))
-                            .id(("submodule_name_text", ix))
-                            .highlights(search_label_highlights(
-                                &ctx.filter_query,
-                                &name,
-                                theme.colors.accent.foreground,
-                            ))
-                            // Explicit: TruncatedText's deferred measure misses ancestor colours.
-                            .text_color(theme.colors.foreground.primary)
-                            .render(cx),
-                    ),
+        let parent = parent.map(|parent| {
+            let text = components::TruncatedText::path(parent.clone(), theme.ui_text(12.5))
+                .id(("submodule_parent_text", ix))
+                .highlights(search_label_highlights(
+                    &ctx.filter_query,
+                    &parent,
+                    theme.colors.sidebar.accent,
+                ));
+            ctx.text_note(format!("submodule_parent_{ix}"), text, cx)
+        });
+        // Only a loaded submodule has a HEAD to name.
+        let branch_note = checked_out_head.is_some().then(|| {
+            ctx.branch_note(
+                format!("submodule_branch_{ix}"),
+                ("submodule_branch_text", ix),
+                branch.clone(),
+                cx,
             )
-            .when_some(badge_label, |line, badge_label| {
-                line.child(
-                    div()
-                        .debug_selector(move || format!("submodule_status_{ix}"))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .px(ctx.px(4.0))
-                        .rounded(px(theme.radii.pill))
-                        .border_1()
-                        .border_color(if context_menu_active {
-                            theme.colors.stroke.default
-                        } else {
-                            with_alpha(secondary, if theme.is_dark { 0.32 } else { 0.24 })
-                        })
-                        .bg(with_alpha(
-                            theme.colors.surface.panel,
-                            if theme.is_dark { 0.9 } else { 0.7 },
-                        ))
-                        .text_size(theme.ui_text(11.0))
-                        .text_color(secondary)
-                        .child(badge_label),
+        });
+        let extension_note = patch
+            .as_ref()
+            .and_then(|patch| patch.detail.as_ref())
+            .and_then(|detail| {
+                ctx.extension_note(
+                    &detail.spans,
+                    format!("submodule_extension_detail_{ix}"),
+                    cx,
                 )
             });
-        let name_line = match &patch {
-            Some(patch) => name_line.children(
-                ctx.trailing_spans(&patch.trailing, format!("submodule_extension_spans_{ix}")),
-            ),
-            None => name_line,
+        let notes = ctx.notes(extension_note, ctx.notes(parent, branch_note));
+        let state = appearance
+            .note
+            .clone()
+            .map(|(word, color)| ctx.state_note(format!("submodule_state_note_{ix}"), word, color));
+        let name_color = if selected {
+            selected_branch_label_color(theme)
+        } else if status == SubmoduleStatus::NotInitialized {
+            secondary
+        } else {
+            theme.colors.sidebar.foreground
         };
-        let detail_height = sidebar_detail_line_height(ctx.ui_scale_percent);
-        let detail_line = div()
-            .id(("submodule_detail", ix))
-            .debug_selector(move || format!("submodule_detail_{ix}"))
-            .h(detail_height)
-            .line_height(detail_height)
-            .min_w(px(0.0))
-            .flex()
-            .items_center()
-            .gap(ctx.gap())
-            .overflow_hidden()
-            .text_size(theme.ui_text(12.0))
-            .text_color(secondary)
-            .when_some(parent, |line, parent| {
-                line.child(
-                    div()
-                        .debug_selector(move || format!("submodule_parent_{ix}"))
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .overflow_hidden()
-                        .child(
-                            components::TruncatedText::path(parent.clone(), theme.ui_text(12.0))
-                                .id(("submodule_parent_text", ix))
-                                .highlights(search_label_highlights(
-                                    &ctx.filter_query,
-                                    &parent,
-                                    theme.colors.accent.foreground,
-                                ))
-                                .text_color(secondary)
-                                .render(cx),
-                        ),
-                )
-            })
-            .when_some(sha, |line, sha| {
-                line.child(
-                    div()
-                        .debug_selector(move || format!("submodule_sha_{ix}"))
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .font_family(crate::view::UI_MONOSPACE_FONT_FAMILY)
-                        .text_color(sha_color)
-                        .child(sha),
-                )
-            })
-            // Only a loaded submodule has a HEAD to name.
-            .when(checked_out_head.is_some(), |line| {
-                line.child(
-                    div()
-                        .debug_selector(move || format!("submodule_branch_{ix}"))
-                        .flex()
-                        .flex_shrink(1.0)
-                        .min_w(px(0.0))
-                        .items_center()
-                        .gap(ctx.px(3.0))
-                        .overflow_hidden()
-                        .child(ctx.svg_icon("icons/git_branch.svg", secondary, 10.0))
-                        .child(
-                            components::TruncatedText::new(
-                                branch.clone().unwrap_or_else(|| "detached".into()),
-                                theme.ui_text(12.0),
-                            )
-                            .id(("submodule_branch_text", ix))
-                            .text_color(secondary)
-                            .render(cx),
-                        ),
-                )
-            })
-            .when_some(
-                patch.as_ref().and_then(|patch| patch.detail.as_ref()),
-                |line, detail| {
-                    line.child(
-                        ctx.detail_spans(&detail.spans, format!("submodule_extension_detail_{ix}")),
-                    )
-                },
-            );
+        let name_text = submodule_name_text(ctx, ix, &name, name_color, cx);
+        // The word under a warning glyph says what it warns of, so it stays.
+        let name_and_notes = match state {
+            Some(state) if appearance.warns => {
+                ctx.name_kept_state_notes(&name, name_text, state, notes)
+            }
+            state => ctx.name_state_notes(name_text, state, notes),
+        };
+        let spans = patch.as_ref().and_then(|patch| {
+            ctx.trailing_spans(&patch.trailing, format!("submodule_extension_spans_{ix}"))
+        });
+        let line = ctx.status_line(
+            ctx.label_floor(&name),
+            name_and_notes,
+            spans.map(IntoElement::into_any_element),
+        );
+        let sha = sha.map(|sha| {
+            div()
+                .debug_selector(move || format!("submodule_sha_{ix}"))
+                .whitespace_nowrap()
+                .font_family(crate::view::UI_MONOSPACE_FONT_FAMILY)
+                .text_size(theme.ui_text(12.5))
+                .text_color(sha_color)
+                .child(sha)
+        });
 
         let repo_workdir_for_open = ctx.repo_workdir.clone();
         let path_for_open = path.clone();
-        let path_for_menu = path.clone();
         div()
             .id(("submodule_item", ix))
             .debug_selector(move || format!("submodule_row_{ix}"))
@@ -285,9 +241,10 @@ impl SidebarPaneView {
             .size_full()
             .flex()
             .items_center()
-            .gap(ctx.gap())
-            .pl(ctx.leaf_indent_px())
+            .gap(ctx.part_gap())
+            .pl(ctx.leading_pad())
             .pr(ctx.trailing_pad())
+            .group(row_group.clone())
             .interactive_row(row_style, row_state)
             .gitcomet_rich_tooltip(theme, {
                 // Built when the tooltip opens, from the listing at that moment.
@@ -312,23 +269,35 @@ impl SidebarPaneView {
                     with_extension_tooltip_line(tooltip, extension.as_ref())
                 }
             })
-            .child(ctx.tree_icon_slot("icons/box.svg", icon_color, BRANCH_TREE_ICON_PX))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .child(name_line)
-                    .child(detail_line),
-            )
+            .child(ctx.item_icon(
+                appearance.icon(ctx, ix),
+                toggle.as_ref(),
+                row_group.clone(),
+                None,
+            ))
+            .child(line)
+            .child(ctx.end_or_actions(
+                format!("submodule_end_{ix}_actions"),
+                row_group.clone(),
+                sha,
+                context_menu_active,
+                ctx.entry_open(slot),
+                menu.clone().invoked_by(context_menu_invoker.clone()),
+                Some(menu_key.clone()),
+                cx,
+            ))
             .on_activate(
                 false,
                 controls::ControlActivation::Composite,
-                cx.listener(move |_this, e: &ClickEvent, window, cx| {
-                    if controls::RowClick::from_event(e) != Some(controls::RowClick::Double)
-                        || !can_open
-                    {
+                cx.listener(move |this, e: &ClickEvent, window, cx| {
+                    let click = controls::RowClick::from_event(e);
+                    if click == Some(controls::RowClick::Single) {
+                        this.select_submodule(&path_for_open, cx);
+                        if let Some(toggle) = &toggle {
+                            this.click_row_details(toggle, cx);
+                        }
+                    }
+                    if click != Some(controls::RowClick::Double) || !can_open {
                         return;
                     }
                     let Some(base) = repo_workdir_for_open.clone() else {
@@ -344,25 +313,37 @@ impl SidebarPaneView {
             )
             .on_pointer_click(
                 MouseButton::Right,
-                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.open_popover_at(
-                        (PopoverKind::submodule(
-                            repo_id,
-                            SubmodulePopoverKind::Menu {
-                                path: path_for_menu.clone(),
-                            },
-                        ))
-                        .invoked_by(context_menu_invoker.clone())
-                        .with_extension_items(this.extension_row_menu(menu_key.clone(), cx)),
-                        e.position,
-                        window,
-                        cx,
-                    );
-                }),
+                sidebar_menu_click(menu.invoked_by(context_menu_invoker), Some(menu_key), cx),
             )
             .into_any_element()
     }
+}
+
+/// The row's name, with the filter's matches highlighted.
+fn submodule_name_text(
+    ctx: &SidebarRowContext,
+    ix: usize,
+    name: &SharedString,
+    color: gpui::Rgba,
+    cx: &mut gpui::Context<SidebarPaneView>,
+) -> gpui::Div {
+    let theme = ctx.theme;
+    div()
+        .debug_selector(move || format!("submodule_label_{ix}"))
+        .min_w(px(0.0))
+        .overflow_hidden()
+        .child(
+            components::TruncatedText::new(name.clone(), theme.ui_text(13.5))
+                .id(("submodule_name_text", ix))
+                .highlights(search_label_highlights(
+                    &ctx.filter_query,
+                    name,
+                    theme.colors.sidebar.accent,
+                ))
+                // Explicit: TruncatedText's deferred measure misses ancestor colours.
+                .text_color(color)
+                .render(cx),
+        )
 }
 
 /// A submodule row's tooltip: its folder in bold over its whole path, what its
@@ -375,9 +356,9 @@ pub(super) fn submodule_row_tooltip(
 ) -> gitcomet_ui_kit::tooltip::RichTooltip {
     use crate::view::branch_sidebar::TOOLTIP_SHORT_SHA_LEN;
     use gitcomet_ui_kit::tooltip::{RichTooltip, TooltipTone};
-    let muted = theme.colors.foreground.secondary;
-    let warning = theme.colors.status.warning.foreground;
-    let danger = theme.colors.status.danger.foreground;
+    let muted = theme.colors.sidebar.secondary;
+    let warning = theme.colors.sidebar.warning;
+    let danger = theme.colors.sidebar.danger;
     let path = &submodule.path;
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
@@ -385,8 +366,9 @@ pub(super) fn submodule_row_tooltip(
     );
     let mut tooltip = RichTooltip::default()
         .icon(
-            "icons/box.svg",
-            status_icon_color(theme, submodule.status, icon_primary),
+            crate::view::icons::SUBMODULE_ICON_PATH,
+            SubmoduleAppearance::new(theme, submodule.status, submodule.sync, icon_primary)
+                .icon_color,
         )
         .text(name, TooltipTone::Title)
         .line()
@@ -394,11 +376,11 @@ pub(super) fn submodule_row_tooltip(
     let (icon, color, text) = match submodule.status {
         SubmoduleStatus::UpToDate => (
             "icons/circle_check.svg",
-            theme.colors.status.success.foreground,
+            theme.colors.sidebar.success,
             "Checked out at the recorded commit".to_owned(),
         ),
         SubmoduleStatus::NotInitialized => (
-            "icons/box.svg",
+            crate::view::icons::SUBMODULE_ICON_PATH,
             muted,
             "Not loaded; load it from its menu".to_owned(),
         ),
@@ -427,6 +409,12 @@ pub(super) fn submodule_row_tooltip(
         .line()
         .icon(icon, color)
         .text(text, TooltipTone::Color(color));
+    for (icon, line) in crate::view::submodule_state::submodule_sync_lines(submodule.sync) {
+        tooltip = tooltip
+            .line()
+            .icon(icon, warning)
+            .text(line, TooltipTone::Color(warning));
+    }
     if let Some(recorded) = short_sha(&submodule.recorded_head, TOOLTIP_SHORT_SHA_LEN) {
         tooltip = tooltip
             .line()
@@ -477,13 +465,32 @@ mod tests {
             status,
             branch: Some("main".into()),
             url: Some("https://example.com/lib.git".into()),
+            nested: false,
+            sync: None,
         }
+    }
+
+    #[test]
+    fn submodule_glyphs_keep_unloaded_rows_dim_and_problems_visible() {
+        let theme = AppTheme::gitcomet_dark();
+        let appearance = |status| {
+            super::SubmoduleAppearance::new(theme, status, None, theme.colors.sidebar.foreground)
+        };
+        let ready = appearance(SubmoduleStatus::UpToDate);
+        let unloaded = appearance(SubmoduleStatus::NotInitialized);
+        assert_eq!(ready.glyph, "icons/submodule.svg");
+        assert_eq!(unloaded.glyph, ready.glyph);
+        assert!(unloaded.icon_color.alpha < ready.icon_color.alpha);
+        assert_eq!(
+            appearance(SubmoduleStatus::MergeConflict).glyph,
+            "icons/warning.svg"
+        );
     }
 
     #[test]
     fn the_tooltip_explains_the_status_heads_branch_and_url() {
         let theme = AppTheme::gitcomet_dark();
-        let primary = theme.colors.foreground.primary;
+        let primary = theme.colors.sidebar.foreground;
         let mismatch = submodule(SubmoduleStatus::HeadMismatch, Some("2222222bbbb"));
         assert_eq!(
             submodule_row_tooltip(theme, primary, &mismatch)

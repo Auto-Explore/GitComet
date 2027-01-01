@@ -722,7 +722,7 @@ fn equal_successful_refreshes_preserve_the_production_activation_context() {
         repo.set_remote_branches(Loadable::Ready(Vec::new()));
         repo.set_tags(Loadable::Ready(Vec::new()));
         repo.set_remotes(Loadable::Ready(Vec::new()));
-        repo.set_stashes(Loadable::Ready(Vec::new()));
+        repo.set_stashes(Loadable::Ready(Default::default()));
         repo.set_reflog(Loadable::Ready(Vec::new()));
         repo.set_worktrees(Loadable::Ready(Vec::new()));
         repo.set_upstream_divergence(Loadable::Ready(None));

@@ -8,7 +8,7 @@ use std::ops::Range;
 pub struct TruncationProjection {
     pub(super) source_len: usize,
     pub(super) display_len: usize,
-    pub(super) segments: SmallVec<[ProjectionSegment; 4]>,
+    pub(super) segments: SmallVec<ProjectionSegment, 4>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -122,7 +122,7 @@ impl TruncationProjection {
         self.display_to_source_offset(display_offset, Affinity::Start)
     }
 
-    pub fn selection_display_ranges(&self, selection: Range<usize>) -> SmallVec<[Range<usize>; 4]> {
+    pub fn selection_display_ranges(&self, selection: Range<usize>) -> SmallVec<Range<usize>, 4> {
         let mut ranges = SmallVec::new();
         if selection.is_empty() {
             return ranges;

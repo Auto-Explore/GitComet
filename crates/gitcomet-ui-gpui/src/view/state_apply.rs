@@ -1,3 +1,4 @@
+use super::extension_panels::repo_key;
 use super::*;
 use gitcomet_state::model::AuthPromptState;
 
@@ -105,6 +106,42 @@ fn outer_failure_after_hooks(operation: &GitHookOperation) -> bool {
 }
 
 impl GitCometView {
+    fn sync_repository_views(
+        &mut self,
+        previous_repos: &FxHashMap<RepoId, &RepoState>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let changed = self.state.repos.len() != previous_repos.len()
+            || self.state.repos.iter().any(|repo| {
+                previous_repos
+                    .get(&repo.id)
+                    .is_none_or(|old| old.lifetime() != repo.lifetime())
+            });
+        let open = changed.then(|| {
+            self.state
+                .repos
+                .iter()
+                .map(repo_key)
+                .collect::<FxHashSet<_>>()
+        });
+        if let Some(extension_window) = self.extension_window.as_ref() {
+            extension_window.set_state(&self.state, open.as_ref(), cx);
+        }
+        if let Some(open) = open {
+            self.repositories
+                .side_panels
+                .update(cx, |panels, _| panels.retain_open(&open));
+            self.retain_open_repository_views();
+            self.retain_open_canvas_overlays(cx);
+        }
+        if self.repository_views.is_some() || self.canvas_overlays_registered() {
+            self.sync_extension_navigation(cx);
+        }
+        if self.sidebar_tabs.is_some() {
+            self.sync_sidebar_tabs(cx);
+        }
+    }
+
     pub(super) fn sync_workspace_and_registry(&mut self, cx: &mut gpui::Context<Self>) {
         let session_repos = session::snapshot_repos_from_state(self.state.as_ref());
         let session_repo_paths = session_repos
@@ -162,7 +199,7 @@ impl GitCometView {
                 // background, so promote them here rather than race that write.
                 let closed = self.persisted_workspace_repo_paths.clone();
                 self.home.update(cx, |home, cx| {
-                    home.enter(&closed);
+                    home.enter(&closed, cx);
                     home.defer_search_focus(true, cx);
                 });
             } else if !session_repo_paths.is_empty()
@@ -218,10 +255,11 @@ impl GitCometView {
         if self.repositories.registered_workdirs.as_ref() != live_repo_paths.as_slice() {
             self.repositories.registered_workdirs = live_repo_paths.into();
         }
+        let view = cx.weak_entity();
         crate::app::sync_gitcomet_window_registry(
             cx,
             self.window_handle,
-            cx.weak_entity(),
+            view,
             self.diff_renderer.downgrade(),
             self.documents.downgrade(),
             self.view_mode,
@@ -233,6 +271,7 @@ impl GitCometView {
             crate::workspaces::record_window_placement(
                 cx,
                 self.window_handle.window_id(),
+                crate::workspaces::WorkspaceWindow::Main,
                 placement,
             );
         }
@@ -398,6 +437,67 @@ impl GitCometView {
         FeedbackProgress { hooks, operations }
     }
 
+    fn show_command_results(
+        &mut self,
+        next_repo: &RepoState,
+        entries: &[gitcomet_state::model::CommandLogEntry],
+        error_reports: &mut Vec<ErrorReport>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        for entry in entries {
+            cx.emit(CommandResultShown {
+                repo_id: next_repo.id,
+                entry: entry.clone(),
+            });
+            if entry.git_flow_paused() || entry.git_flow_completed() {
+                error_reports.retain(|report| {
+                    !report.git_flow_pause || report.repo_id != Some(next_repo.id)
+                });
+                self.toast_host.update(cx, |host, cx| {
+                    host.retain_errors(
+                        |notice| !notice.git_flow_pause || notice.repo_id != Some(next_repo.id),
+                        cx,
+                    );
+                });
+            }
+            if entry.source == gitcomet_state::model::CommandSource::Background
+                || entry.command.starts_with("telemetry.")
+                || entry.handled_by_prompt
+            {
+                continue;
+            }
+
+            if entry.failure_id == Some(gitcomet_core::error::GitFailureId::MergetoolNotConfigured)
+            {
+                self.push_toast(components::ToastKind::Warning, "Set merge.tool or merge.guitool in Git, or enter a command in Global Settings → Diff.".into(), cx);
+                super::external_tools::open_settings(cx);
+                continue;
+            }
+
+            if let Some(operation_id) = entry.hook_operation_id {
+                let outer_failure_after_hooks = !entry.ok
+                    && next_repo
+                        .feedback
+                        .hook_activity
+                        .iter()
+                        .find(|operation| operation.id == operation_id)
+                        .is_some_and(outer_failure_after_hooks);
+                if outer_failure_after_hooks {
+                    error_reports.push(ErrorReport::command_failure(next_repo.id, entry));
+                }
+                continue;
+            }
+
+            if entry.ok {
+                if entry.announce_success {
+                    self.push_command_success(next_repo.id, entry, cx);
+                }
+            } else {
+                error_reports.push(ErrorReport::command_failure(next_repo.id, entry));
+            }
+        }
+    }
+
     fn consume_store_feedback(
         &mut self,
         previous_notifications_seq: Option<u64>,
@@ -406,6 +506,9 @@ impl GitCometView {
         follow_up_msgs: &mut Vec<Msg>,
         cx: &mut gpui::Context<Self>,
     ) {
+        let window = self.window_handle.window_id();
+        super::close_deletes::settle_worktree_removals(window, &next.worktree_removals, cx);
+        follow_up_msgs.extend(settled_worktree_removals(next));
         let hook_activity_workflow_repo = self
             .hook_activity_workflow_repo_id(cx)
             .or_else(|| self.pending_hook_activity_open.map(|(repo_id, _)| repo_id));
@@ -464,40 +567,7 @@ impl GitCometView {
                 error_reports.push(ErrorReport::message(Some(next_repo.id), msg));
             }
 
-            for entry in new_command_entries {
-                cx.emit(CommandResultShown {
-                    repo_id: next_repo.id,
-                    entry: entry.clone(),
-                });
-                if entry.source == gitcomet_state::model::CommandSource::Background
-                    || entry.command.starts_with("telemetry.")
-                    || entry.handled_by_prompt
-                {
-                    continue;
-                }
-
-                if let Some(operation_id) = entry.hook_operation_id {
-                    let outer_failure_after_hooks = !entry.ok
-                        && next_repo
-                            .feedback
-                            .hook_activity
-                            .iter()
-                            .find(|operation| operation.id == operation_id)
-                            .is_some_and(outer_failure_after_hooks);
-                    if outer_failure_after_hooks {
-                        error_reports.push(ErrorReport::command_failure(next_repo.id, entry));
-                    }
-                    continue;
-                }
-
-                if entry.ok {
-                    if entry.announce_success {
-                        self.push_toast(components::ToastKind::Success, entry.summary.clone(), cx);
-                    }
-                } else {
-                    error_reports.push(ErrorReport::command_failure(next_repo.id, entry));
-                }
-            }
+            self.show_command_results(next_repo, new_command_entries, &mut error_reports, cx);
 
             for operation in next_repo.feedback.hook_activity.iter().filter(|operation| {
                 // Hook activity is retained history, not an unacknowledged
@@ -560,7 +630,8 @@ impl GitCometView {
         }
         let mut reported = FxHashSet::default();
         for report in error_reports {
-            if reported.insert(report.message.clone()) {
+            let scope = report.repo_id.filter(|_| report.git_flow_pause);
+            if reported.insert((scope, report.message.clone())) {
                 self.report_error(report, cx);
             }
         }
@@ -595,6 +666,68 @@ impl GitCometView {
         }
     }
 
+    fn sync_open_repositories(
+        &mut self,
+        previous: &FxHashMap<RepoId, &RepoState>,
+        next: &AppState,
+        cx: &mut gpui::Context<Self>,
+    ) -> FxHashSet<RepoId> {
+        repository_names::sync_open(next, previous, cx);
+        let ids = next.repos.iter().map(|repo| repo.id).collect();
+        note_opened_repos_for_activation(
+            previous,
+            next,
+            &ids,
+            &mut self.activation_refreshes.repos,
+            Instant::now(),
+        );
+        ids
+    }
+
+    fn sync_pending_prompts(&mut self, previous: &AppState, cx: &mut gpui::Context<Self>) {
+        if previous.auth_prompt != self.state.auth_prompt {
+            self.reset_auth_prompt_input(previous.auth_prompt.as_ref(), cx);
+        }
+        if previous.branch_exists_prompt != self.state.branch_exists_prompt {
+            self.pending_branch_exists_prompt = self.state.branch_exists_prompt.clone();
+        }
+        if previous.unpushed_submodules_prompt != self.state.unpushed_submodules_prompt {
+            self.pending_submodule_prompts.unpushed = self.state.unpushed_submodules_prompt.clone();
+        }
+        if previous.linked_push_prompt != self.state.linked_push_prompt {
+            self.pending_submodule_prompts.linked_push = self.state.linked_push_prompt.clone();
+        }
+        if previous.submodule_checkout_prompt != self.state.submodule_checkout_prompt {
+            self.pending_submodule_prompts.checkout = self.state.submodule_checkout_prompt.clone();
+        }
+        if previous.submodule_trust_prompt != self.state.submodule_trust_prompt {
+            // An open spinner fills in from state without opening a second
+            // dialog after the first one closes.
+            self.pending_submodule_prompts.trust =
+                self.state.submodule_trust_prompt.clone().filter(|prompt| {
+                    !self
+                        .popover_host
+                        .read(cx)
+                        .is_kind_open(&PopoverKind::submodule(
+                            prompt.repo_id,
+                            SubmodulePopoverKind::TrustConfirm,
+                        ))
+                });
+        }
+        if previous.submodule_trust_check_pending != self.state.submodule_trust_check_pending {
+            // A queued spinner can finish before the current dialog closes.
+            self.pending_submodule_prompts.trust_check = self.state.submodule_trust_check_pending;
+            if self.state.submodule_trust_check_pending.is_none()
+                && let Some(prev) = previous.submodule_trust_check_pending.as_ref()
+                && self.state.submodule_trust_prompt.is_none()
+            {
+                // The check resolved without a prompt (silent proceed or error),
+                // so dismiss the spinner popover if it is still the one showing.
+                self.close_submodule_trust_spinner(prev.repo_id, cx);
+            }
+        }
+    }
+
     pub(super) fn apply_state_snapshot(
         &mut self,
         next: Arc<AppState>,
@@ -603,27 +736,14 @@ impl GitCometView {
         let previous = Arc::clone(&self.state);
         let previous_repos: FxHashMap<_, _> =
             previous.repos.iter().map(|repo| (repo.id, repo)).collect();
-        let open_ids: FxHashSet<_> = next.repos.iter().map(|repo| repo.id).collect();
-        note_opened_repos_for_activation(
-            &previous_repos,
-            &next,
-            &open_ids,
-            &mut self.last_repo_activation_dispatch_at,
-            Instant::now(),
-        );
+        let open_ids = self.sync_open_repositories(&previous_repos, &next, cx);
         let workspace_membership_changed = workspace_membership_changed(&previous, &next);
         let repo_open_failed =
             next.repo_open_failure_revision > self.state.repo_open_failure_revision;
         let git_runtime_changed = self.state.git_runtime != next.git_runtime;
         let prev_git_runtime_available = self.state.git_runtime.is_available();
         let prev_had_repos = !self.state.repos.is_empty();
-        let prev_annex_rail = CollapsedSidebarSection::Annex.is_available(self.active_repo());
-        let prev_auth_prompt = self.state.auth_prompt.clone();
-        let prev_branch_exists_prompt = self.state.branch_exists_prompt.clone();
-        let prev_force_delete_branch_prompt = self.state.force_delete_branch_prompt.clone();
-        let prev_force_remove_worktree_prompt = self.state.force_remove_worktree_prompt.clone();
-        let prev_submodule_trust_prompt = self.state.submodule_trust_prompt.clone();
-        let prev_submodule_trust_check = self.state.submodule_trust_check_pending;
+        let prev_annex_rail = SidebarSection::Annex.is_available(self.active_repo());
         let merge_view_active = self
             .repositories
             .active
@@ -684,13 +804,10 @@ impl GitCometView {
 
         #[cfg(target_os = "macos")]
         if self.view_mode == GitCometViewMode::Normal {
-            let next_mode = self
-                .repositories
-                .active
-                .get(&next)
-                .and_then(|repo| repo.repository_mode);
+            let next_menu =
+                crate::app::RepositoryMenuState::new(self.repositories.active.get(&next));
             if self.state.active_repo != next.active_repo
-                || self.active_repo().and_then(|repo| repo.repository_mode) != next_mode
+                || crate::app::RepositoryMenuState::new(self.active_repo()) != next_menu
             {
                 cx.defer(crate::app::refresh_macos_app_menus);
             }
@@ -719,17 +836,7 @@ impl GitCometView {
             }
             self.hide_active_canvas_overlay(cx);
         }
-        if let Some(extension_window) = self.extension_window.as_ref() {
-            extension_window.set_state(&self.state, cx);
-        }
-        self.retain_open_repository_views();
-        self.retain_open_canvas_overlays(cx);
-        if self.repository_views.is_some() || self.canvas_overlays_registered() {
-            self.sync_extension_navigation(cx);
-        }
-        if self.sidebar_tabs.is_some() {
-            self.sync_sidebar_tabs(cx);
-        }
+        self.sync_repository_views(&previous_repos, cx);
         if !self.document_routing.pending.is_empty() {
             self.finish_document_routing(cx);
         }
@@ -804,49 +911,22 @@ impl GitCometView {
         if !self.state.repos.is_empty() || repo_open_failed {
             self.startup_repo_bootstrap_pending = false;
         }
-        if prev_auth_prompt != self.state.auth_prompt {
-            self.reset_auth_prompt_input(prev_auth_prompt.as_ref(), cx);
-        }
-        if prev_branch_exists_prompt != self.state.branch_exists_prompt {
-            self.pending_branch_exists_prompt = self.state.branch_exists_prompt.clone();
-        }
-        if prev_force_delete_branch_prompt != self.state.force_delete_branch_prompt {
-            self.pending_force_delete_branch_prompt = self.state.force_delete_branch_prompt.clone();
-        }
-        if prev_force_remove_worktree_prompt != self.state.force_remove_worktree_prompt {
-            self.pending_force_remove_worktree_prompt =
-                self.state.force_remove_worktree_prompt.clone();
-        }
-        if prev_submodule_trust_prompt != self.state.submodule_trust_prompt {
-            self.pending_submodule_trust_prompt = self.state.submodule_trust_prompt.clone();
-        }
-        if prev_submodule_trust_check != self.state.submodule_trust_check_pending {
-            // A newly-started check opens the spinner popover on the next render.
-            if self.state.submodule_trust_check_pending.is_some() {
-                self.pending_submodule_trust_check = self.state.submodule_trust_check_pending;
-            } else if let Some(prev) = prev_submodule_trust_check.as_ref()
-                && self.state.submodule_trust_prompt.is_none()
-            {
-                // The check resolved without a prompt (silent proceed or error),
-                // so dismiss the spinner popover if it is still the one showing.
-                self.close_submodule_trust_spinner(prev.repo_id, cx);
-            }
-        }
+        self.sync_pending_prompts(&previous, cx);
         if prev_had_repos && self.state.repos.is_empty() {
             self.popover_host
-                .update(cx, |host, cx| host.close_popover(cx));
+                .update(cx, |host, cx| host.close_popover_without_repositories(cx));
             self.open_repo_panel = false;
         }
         // The rail's git-annex icon comes and goes with the active repository.
-        let annex_rail = CollapsedSidebarSection::Annex.is_available(self.active_repo());
-        if !annex_rail && self.sidebar_collapsed_popover == Some(CollapsedSidebarSection::Annex) {
+        let annex_rail = SidebarSection::Annex.is_available(self.active_repo());
+        if !annex_rail && self.collapsed_popover_is(SidebarSection::Annex) {
             self.close_sidebar_collapsed_popover(cx);
         }
         // Extensions' sections follow the active repository too.
         self.refresh_collapsed_rail(cx);
         self.sync_title_bar_repo_tab_actions(cx);
         self.drive_focused_mergetool_bootstrap();
-        self.drive_submodule_diff_bootstrap();
+        self.reveal_submodule_when_ready(previous.active_repo != self.state.active_repo, cx);
 
         if workspace_membership_changed {
             self.startup_work
@@ -858,11 +938,20 @@ impl GitCometView {
 
         git_runtime_changed
             || prev_annex_rail != annex_rail
-            || prev_auth_prompt != self.state.auth_prompt
-            || prev_branch_exists_prompt != self.state.branch_exists_prompt
-            || prev_force_delete_branch_prompt != self.state.force_delete_branch_prompt
-            || prev_force_remove_worktree_prompt != self.state.force_remove_worktree_prompt
+            || prompts_changed(&previous, &self.state)
     }
+}
+
+/// Whether a prompt the next render opens or shows as a toast came, went or
+/// changed.
+fn prompts_changed(previous: &AppState, next: &AppState) -> bool {
+    use super::prompt_toasts::force_offer_toasts;
+    previous.auth_prompt != next.auth_prompt
+        || previous.branch_exists_prompt != next.branch_exists_prompt
+        || force_offer_toasts(previous).ne(force_offer_toasts(next))
+        || previous.unpushed_submodules_prompt != next.unpushed_submodules_prompt
+        || previous.linked_push_prompt != next.linked_push_prompt
+        || previous.submodule_checkout_prompt != next.submodule_checkout_prompt
 }
 
 /// What the toasts show of every repository's hook and operation activity.
@@ -933,6 +1022,18 @@ fn canvas_requested(prev: &AppState, next: &AppState) -> bool {
             .map(|repo| repo.navigation.canvas_requests)
     };
     matches!((requests(prev), requests(next)), (Some(prev), Some(next)) if prev != next)
+}
+
+/// Settled removal records are read once and then dropped from the store.
+fn settled_worktree_removals(state: &AppState) -> Option<Msg> {
+    let settled: Vec<u64> = state
+        .worktree_removals
+        .records
+        .iter()
+        .filter(|record| record.status != gitcomet_state::model::WorktreeRemovalStatus::Running)
+        .map(|record| record.id)
+        .collect();
+    (!settled.is_empty()).then_some(Msg::AcknowledgeWorktreeRemovals(settled))
 }
 
 #[cfg(test)]
@@ -1080,6 +1181,57 @@ mod tests {
                 &next
             ),
             vec![PathBuf::from("/tmp/repo-new")]
+        );
+    }
+
+    /// The removal toast's button follows its worktree's status, so the root
+    /// has to render again when only that status changed.
+    #[test]
+    fn a_force_removal_offer_follows_its_worktree_status() {
+        let path = std::path::PathBuf::from("/tmp/ws/feature");
+        let mut repo = RepoState::new_opening(
+            RepoId(1),
+            gitcomet_core::domain::RepoSpec {
+                workdir: "/tmp/ws/main".into(),
+            },
+        );
+        repo.worktree_dirty = Loadable::Ready(Arc::new(vec![
+            gitcomet_core::domain::WorktreeDirtySummary {
+                path: path.clone(),
+                modified: 1,
+                ..Default::default()
+            },
+        ]));
+        let mut stale_repo = repo.clone();
+        Arc::make_mut(&mut stale_repo.worktree_status_unknown).insert(path.clone());
+        let state = |repo: &RepoState, offered: bool| AppState {
+            repos: vec![repo.clone()],
+            force_remove_worktree_prompts: offered
+                .then(|| gitcomet_state::model::ForceRemoveWorktreePrompt {
+                    generation: 1,
+                    repo_id: RepoId(1),
+                    path: path.clone(),
+                    delete_branch: None,
+                    blocker: gitcomet_core::error::WorktreeRemovalBlocker::Changes,
+                })
+                .into_iter()
+                .collect(),
+            ..AppState::test_default()
+        };
+
+        assert!(prompts_changed(
+            &state(&repo, true),
+            &state(&stale_repo, true)
+        ));
+        assert!(prompts_changed(
+            &state(&stale_repo, true),
+            &state(&repo, true)
+        ));
+        assert!(prompts_changed(&state(&repo, false), &state(&repo, true)));
+        assert!(!prompts_changed(&state(&repo, true), &state(&repo, true)));
+        assert!(
+            !prompts_changed(&state(&repo, false), &state(&stale_repo, false)),
+            "no offer shows the status"
         );
     }
 }

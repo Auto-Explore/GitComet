@@ -855,13 +855,12 @@ fn stable_highlight_provider_binding_key_preserves_existing_provider_and_cache(
 ) {
     use std::sync::atomic::Ordering;
 
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -945,13 +944,12 @@ fn changed_highlight_provider_binding_key_rebinds_and_clears_cached_range(
 ) {
     use std::sync::atomic::Ordering;
 
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -1531,13 +1529,12 @@ fn replace_utf8_range_keeps_cached_provider_highlights_and_interpolates(
 ) {
     use std::sync::atomic::Ordering;
 
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -1594,13 +1591,12 @@ fn replace_utf8_range_keeps_cached_provider_highlights_and_interpolates(
 fn set_text_records_an_edit_delta_for_highlights(cx: &mut gpui::TestAppContext) {
     use std::sync::atomic::Ordering;
 
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -1653,13 +1649,12 @@ fn set_text_records_an_edit_delta_for_highlights(cx: &mut gpui::TestAppContext) 
 fn undo_composes_into_the_highlight_interpolation(cx: &mut gpui::TestAppContext) {
     use std::sync::atomic::Ordering;
 
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });

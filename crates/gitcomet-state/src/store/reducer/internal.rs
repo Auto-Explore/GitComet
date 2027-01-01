@@ -41,6 +41,7 @@ pub(super) fn reduce(
         InternalMsg::AutoFetchRefresh { repo_id, lifetime } => {
             auto_fetch::refresh(state, repo_id, lifetime)
         }
+        InternalMsg::RepoTabsTracked(batch) => repo_tabs::tracked(inputs, state, batch),
         InternalMsg::AuthPromptValidated {
             generation,
             result,
@@ -188,9 +189,13 @@ pub(super) fn reduce(
         } => {
             effects::uncommitted_line_stats_loaded(state, repo_id, generation, result, large_files)
         }
+        InternalMsg::CommitAuthorsLoaded { repo_id, result } => {
+            super::commit_authors::loaded(state, repo_id, result)
+        }
         InternalMsg::LargeFileSupportLoaded { repo_id, result } => {
             effects::large_file_support_loaded(inputs, state, repo_id, result)
         }
+        InternalMsg::GitFlow(message) => super::git_flow::reduce(repos, state, message),
         InternalMsg::StatusLoaded { repo_id, result } => {
             effects::status_loaded(inputs, state, repo_id, result)
         }
@@ -328,25 +333,11 @@ pub(super) fn reduce(
                 effects::file_browser_loaded(inputs, state, repo_id, source, result)
             }
         }
-        InternalMsg::SubmoduleAddTrustChecked {
+        InternalMsg::SubmoduleTrustChecked {
             repo_id,
-            url,
-            path,
-            branch,
-            name,
-            force,
+            operation,
             result,
-        } => submodule_trust::add_trust_checked(
-            inputs, state, repo_id, url, path, branch, name, force, result,
-        ),
-        InternalMsg::SubmoduleUpdateTrustChecked { repo_id, result } => {
-            submodule_trust::update_trust_checked(inputs, state, repo_id, result)
-        }
-        InternalMsg::SubmoduleLoadTrustChecked {
-            repo_id,
-            path,
-            result,
-        } => submodule_trust::load_trust_checked(inputs, state, repo_id, path, result),
+        } => submodule_trust::trust_checked(inputs, state, repo_id, operation, result),
         InternalMsg::CommitDetailsLoaded {
             repo_id,
             commit_id,
@@ -491,6 +482,12 @@ pub(super) fn reduce(
             action,
             result,
         } => external_and_history::repo_action_finished(inputs, state, repo_id, action, result),
+        InternalMsg::SubmoduleCheckoutReported { repo_id, report } => {
+            super::submodule_checkout::checkout_reported(inputs, state, repo_id, report)
+        }
+        InternalMsg::SubmodulePointersFollowed { repo_id, report } => {
+            super::submodule_checkout::pointers_followed(inputs, state, repo_id, report)
+        }
         InternalMsg::RepoPathsActionFinished {
             repo_id,
             action,
@@ -522,20 +519,51 @@ pub(super) fn reduce(
         InternalMsg::CommitFinished {
             repo_id,
             request,
+            shelve,
             result,
-        } => auth::commit_finished(inputs, repos, state, repo_id, request, result),
+        } => {
+            let finished = result.clone();
+            let mut effects =
+                auth::commit_finished(inputs, repos, state, repo_id, request, shelve, result);
+            effects.extend(super::linked_commit::child_commit_finished(
+                inputs, state, repo_id, &finished,
+            ));
+            effects
+        }
+        InternalMsg::SubmoduleRecorded { repo_id, result } => {
+            super::linked_commit::recorded(inputs, repos, state, repo_id, result)
+        }
         InternalMsg::SafePushAfterCommitFinished {
             repo_id,
             context,
             auth,
             result,
-        } => auth::safe_push_after_commit_finished(
-            inputs, repos, state, repo_id, context, auth, result,
-        ),
+        } => {
+            let finished = result.clone();
+            let effects = auth::safe_push_after_commit_finished(
+                inputs, repos, state, repo_id, context, auth, result,
+            );
+            super::linked_commit::safe_push_finished(inputs, state, repo_id, &finished);
+            effects
+        }
         InternalMsg::RepoCommandFinished {
             repo_id,
             command,
             result,
-        } => auth::repo_command_finished(inputs, repos, id_alloc, state, repo_id, command, result),
+        } => {
+            let (finished, finished_result) = (command.clone(), result.clone());
+            let mut effects = auth::repo_command_finished(
+                inputs, repos, id_alloc, state, repo_id, command, result,
+            );
+            effects.extend(super::linked_commit::command_finished(
+                inputs,
+                repos,
+                state,
+                repo_id,
+                &finished,
+                &finished_result,
+            ));
+            effects
+        }
     }
 }

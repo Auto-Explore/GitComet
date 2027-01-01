@@ -17,8 +17,7 @@ fn renaming_the_active_editor_refreshes_its_language_without_replacing_edits(
     use gitcomet_core::filesystem::{DocumentIdentity, Filesystem, Operation, Request};
     cx.skip_drawing();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let workdir =
         gitcomet_core::path_utils::canonicalize_or_original(directory.path().to_path_buf());
@@ -157,9 +156,7 @@ fn pending_editor_reads_wait_for_all_filesystem_pauses_before_restarting(
 #[gpui::test]
 async fn file_editor_loads_the_working_tree_file_and_starts_clean(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(940);
     let workdir = unique_workdir("file_editor_load");
@@ -200,9 +197,7 @@ fn oversized_repository_editor_files_fail_without_capturing_a_baseline(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let relative = PathBuf::from("oversized.txt");
     std::fs::File::create(directory.path().join(&relative))
@@ -240,9 +235,7 @@ fn oversized_repository_editor_files_fail_without_capturing_a_baseline(
 #[gpui::test]
 async fn file_editor_refuses_a_binary_file(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(943);
     let workdir = unique_workdir("file_editor_binary");
@@ -283,9 +276,7 @@ async fn a_pending_read_does_not_land_in_another_repos_buffer(cx: &mut gpui::Tes
     // seated the first repo's contents in the second repo's buffer — and a save
     // would then have written them to the wrong file.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let file_rel = std::path::PathBuf::from("shared.rs");
     let repo_a = gitcomet_state::model::RepoId(946);
@@ -331,9 +322,7 @@ async fn returning_to_a_stashed_buffer_measures_it_against_its_own_file(
     // fingerprint — so a restored buffer could never settle, or worse, could be
     // reported clean and then dropped.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(948);
     let workdir = unique_workdir("file_editor_baseline");
@@ -404,9 +393,7 @@ async fn switching_files_mid_load_never_stashes_the_blank_placeholder(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(966);
     let workdir = unique_workdir("file_editor_blank_stash");
@@ -469,8 +456,7 @@ fn navigate_during_filesystem_pause(cx: &mut gpui::TestAppContext, second_conten
     use gitcomet_core::filesystem::{DocumentIdentity, OperationId};
     cx.skip_drawing();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let workdir =
         gitcomet_core::path_utils::canonicalize_or_original(directory.path().to_path_buf());
@@ -615,8 +601,7 @@ fn rename_during_editor_load(cx: &mut gpui::TestAppContext, parent: bool, overla
     };
     cx.skip_drawing();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let workdir =
         gitcomet_core::path_utils::canonicalize_or_original(directory.path().to_path_buf());
@@ -744,8 +729,7 @@ fn replace_active_destination(cx: &mut gpui::TestAppContext, dirty_destination: 
         Request,
     };
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let workdir =
         gitcomet_core::path_utils::canonicalize_or_original(directory.path().to_path_buf());

@@ -16,6 +16,7 @@ fn repo_with_unstaged_paths(
                 path: (*path).into(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             })
             .collect(),
     ));
@@ -33,9 +34,7 @@ fn commit_details_signature_fixture(
     &mut gpui::VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(34);
     let commit_sha = "0123456789abcdef0123456789abcdef01234567".to_string();

@@ -564,6 +564,7 @@ fn file_status(path: &str, kind: FileStatusKind) -> FileStatus {
         path: PathBuf::from(path),
         kind,
         conflict: None,
+        submodule: None,
     }
 }
 
@@ -1258,6 +1259,32 @@ fn a_changed_tag_list_invalidates_the_sidebar_rows() {
 }
 
 #[test]
+fn local_branch_lookup_resolves_head_in_sorted_and_unsorted_refs() {
+    let mut repo = new_repo();
+    let branch = |name: &str| Branch {
+        name: name.into(),
+        target: CommitId(format!("tip-{name}").into()),
+        upstream: None,
+        divergence: None,
+        publication: Default::default(),
+        committed_at: None,
+    };
+    repo.set_head_branch(Loadable::Ready("z".into()));
+    assert!(repo.current_local_branch().is_none());
+    for refs in [["a", "b", "z"], ["z", "b", "a"]] {
+        repo.set_branches(Loadable::Ready(refs.map(branch).to_vec()));
+        assert_eq!(repo.head_commit_id(), Some(branch("z").target));
+        assert_eq!(repo.local_branch("a"), Some(&branch("a")));
+        assert!(repo.local_branch("unknown").is_none());
+    }
+    repo.set_head_branch(Loadable::Ready("HEAD".into()));
+    let detached = CommitId("detached".into());
+    repo.set_detached_head_commit(Some(detached.clone()));
+    assert!(repo.current_local_branch().is_none());
+    assert_eq!(repo.head_commit_id(), Some(detached));
+}
+
+#[test]
 fn set_detached_head_commit_updates_only_on_change() {
     let mut repo = new_repo();
     let head = CommitId("abc123".into());
@@ -1895,6 +1922,20 @@ fn nav_stack_fate_follows_a_step_through_rewrites_in_place_and_a_fold() {
         assert_eq!(stack.fate(id), EntryFate::Replaced(first));
     }
     assert_eq!(stack.fate(first), EntryFate::Held);
+}
+
+#[test]
+fn nav_stack_clone_shares_its_entries_until_one_side_records() {
+    let mut stack = NavStack::<u32>::default();
+    stack.record(1);
+    stack.record(2);
+    let snapshot = stack.clone();
+    assert!(stack.shares_entries_with(&snapshot));
+
+    stack.record(3);
+
+    assert_eq!(snapshot.entries().copied().collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(stack.entries().copied().collect::<Vec<_>>(), [1, 2, 3]);
 }
 
 #[test]

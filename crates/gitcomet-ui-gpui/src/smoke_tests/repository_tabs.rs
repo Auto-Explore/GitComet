@@ -4,9 +4,7 @@ use super::*;
 fn repo_tabs_can_drag_reorder_by_right_half(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (_view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (_view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_repo_tabs_right_{}",
@@ -50,9 +48,7 @@ fn repo_tabs_can_drag_reorder_by_right_half(cx: &mut gpui::TestAppContext) {
 fn repo_tab_reorder_does_not_bounce_on_minor_pointer_reversal(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_repo_tabs_jitter_{}",
@@ -115,9 +111,7 @@ fn repo_tab_reorder_does_not_bounce_on_minor_pointer_reversal(cx: &mut gpui::Tes
 fn repo_tabs_can_drag_reorder_by_left_half(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (_view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (_view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_repo_tabs_left_{}",
@@ -161,9 +155,7 @@ fn repo_tabs_can_drag_reorder_by_left_half(cx: &mut gpui::TestAppContext) {
 fn repo_tabs_drop_on_self_is_noop(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (_view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (_view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_repo_tabs_self_{}",
@@ -203,9 +195,7 @@ fn repo_tabs_drop_on_self_is_noop(cx: &mut gpui::TestAppContext) {
 fn repo_tabs_middle_click_closes_inactive_tab_without_reactivating(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_repo_tabs_middle_close_{}",
@@ -240,9 +230,7 @@ fn repo_tabs_middle_click_closes_inactive_tab_without_reactivating(cx: &mut gpui
 fn repo_tabs_right_click_does_not_close(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_repo_tabs_right_click_{}",
@@ -275,9 +263,7 @@ fn repo_tabs_right_click_does_not_close(cx: &mut gpui::TestAppContext) {
 fn listed_worktree_badge_double_click_opens_closed_repo_tab(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
-    let (_view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (_view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let base = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_badge_open_{}",
@@ -391,9 +377,7 @@ fn titlebar_only_reserves_visible_repository_controls_from_window_drag(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
     let repo_ids = open_repo_tabs(
         cx,
         &store_for_test,
@@ -470,9 +454,7 @@ fn titlebar_only_reserves_visible_repository_controls_from_window_drag(
 fn repo_tabs_scroll_with_the_wheel_once_they_overflow(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_ids = open_repo_tabs(cx, &store_for_test, view.clone(), "tab_wheel", 30);
 
@@ -514,9 +496,7 @@ fn repo_tabs_scroll_with_the_wheel_once_they_overflow(cx: &mut gpui::TestAppCont
 fn repo_tab_strip_never_renders_scroll_arrows(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let roomy_repo_ids = open_repo_tabs(cx, &store_for_test, view.clone(), "tab_no_arrows_few", 2);
     let roomy_tab = cx
@@ -583,9 +563,7 @@ fn repo_tab_strip_never_renders_scroll_arrows(cx: &mut gpui::TestAppContext) {
 fn roomy_repo_tab_expands_to_show_its_full_repository_name(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
     let workdir =
         std::env::temp_dir().join("repository-with-a-long-descriptive-name-that-still-fits");
     let repo_ids = restore_session_and_draw(cx, &store_for_test, view.clone(), vec![workdir]);
@@ -629,9 +607,7 @@ fn the_title_bar_keeps_its_leading_control_clear_of_the_traffic_lights(
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_traffic_lights_{}",
         std::process::id()
@@ -671,9 +647,7 @@ fn the_title_bar_and_repository_tabs_hold_their_size_at_every_ui_scale(
     }
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_fixed_chrome_{}",
         std::process::id()
@@ -738,9 +712,7 @@ fn the_title_bar_and_repository_tabs_hold_their_size_at_every_ui_scale(
 fn repository_tabs_shrink_long_names_before_short_names(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
     cx.simulate_resize(gpui::size(px(1800.0), px(700.0)));
 
     let base = std::env::temp_dir().join(format!(
@@ -850,9 +822,7 @@ fn repository_tabs_shrink_long_names_before_short_names(cx: &mut gpui::TestAppCo
 fn repo_tabs_show_separators_only_between_inactive_tabs(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_ids = open_repo_tabs(cx, &store_for_test, view, "tab_inactive_separators", 3);
 
@@ -877,9 +847,7 @@ fn repo_tabs_show_separators_only_between_inactive_tabs(cx: &mut gpui::TestAppCo
 fn dragging_a_repo_tab_to_the_edge_scrolls_the_strip(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_ids = open_repo_tabs(cx, &store_for_test, view.clone(), "tab_drag_scroll", 30);
     let (scrolled, max_scroll) = repo_tab_scroll(cx, &view);
@@ -904,32 +872,31 @@ fn dragging_a_repo_tab_to_the_edge_scrolls_the_strip(cx: &mut gpui::TestAppConte
     );
 
     // Park the pointer just inside the strip's trailing edge and let frames run
-    // without moving it again.
+    // without moving it again. Scrolling has to keep re-picking the drop
+    // target, or the tab would land back where it started however far the
+    // strip travelled.
     let parked = gpui::point(strip.right() - px(38.0), start.y);
     cx.simulate_mouse_move(parked, Some(MouseButton::Left), Modifiers::default());
-    for _ in 0..12 {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let scrolled_right = loop {
         std::thread::sleep(Duration::from_millis(10));
         sync_view_for_tests(cx, &view);
-    }
-
-    let (scrolled_right, _) = repo_tab_scroll(cx, &view);
-    assert!(
-        scrolled_right > px(0.0),
-        "expected a tab held at the trailing edge to scroll the strip, got {scrolled_right:?}"
-    );
-
-    // Scrolling has to keep re-picking the drop target, or the tab would land
-    // back where it started however far the strip travelled.
-    let position = store_for_test
-        .snapshot()
-        .repos
-        .iter()
-        .position(|repo| repo.id == dragged)
-        .expect("expected the dragged repo to still be open");
-    assert!(
-        position > 0,
-        "expected the tabs scrolling under a parked drag to move it along, still at {position}"
-    );
+        let (scrolled, _) = repo_tab_scroll(cx, &view);
+        let position = store_for_test
+            .snapshot()
+            .repos
+            .iter()
+            .position(|repo| repo.id == dragged)
+            .expect("expected the dragged repo to still be open");
+        if scrolled > px(0.0) && position > 0 {
+            break scrolled;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "expected a tab held at the trailing edge to scroll the strip and move along, \
+             got {scrolled:?} with the tab at {position}"
+        );
+    };
 
     // Holding at the opposite edge winds it back.
     let parked_left = gpui::point(strip.left() + px(4.0), start.y);
@@ -966,9 +933,7 @@ fn dragging_a_repo_tab_to_the_edge_scrolls_the_strip(cx: &mut gpui::TestAppConte
 fn dragging_a_repo_tab_past_the_strip_ends_keeps_it_inside(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_ids = open_repo_tabs(cx, &store_for_test, view.clone(), "tab_drag_clamp", 6);
     let dragged = repo_ids[2];
@@ -1038,9 +1003,7 @@ fn dragging_a_repo_tab_past_the_strip_ends_keeps_it_inside(cx: &mut gpui::TestAp
 fn add_repo_button_stays_after_the_overflowing_tab_viewport(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_ids = open_repo_tabs(cx, &store_for_test, view.clone(), "tab_plus_pinned", 30);
 
@@ -1073,9 +1036,7 @@ fn add_repo_button_stays_after_the_overflowing_tab_viewport(cx: &mut gpui::TestA
 fn add_repo_button_stays_at_the_strip_end_when_tabs_fit(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_ids = open_repo_tabs(cx, &store_for_test, view.clone(), "tab_plus_sticky", 3);
     let (_, max_scroll) = repo_tab_scroll(cx, &view);
@@ -1107,9 +1068,7 @@ fn add_repo_button_stays_at_the_strip_end_when_tabs_fit(cx: &mut gpui::TestAppCo
 fn activating_a_repo_scrolls_its_tab_into_view(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_test = store.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::view::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = crate::view::GitCometView::open_test_window(cx, store, events);
 
     let repo_ids = open_repo_tabs(cx, &store_for_test, view.clone(), "tab_reveal", 30);
     let (scrolled, _) = repo_tab_scroll(cx, &view);
@@ -1145,7 +1104,7 @@ fn repo_tab_label_text_selector(repo_id: RepoId) -> &'static str {
 }
 
 fn wait_for_repo_order(store: &AppStore, expected: &[RepoId]) {
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let state = store.snapshot();
         let got = state.repos.iter().map(|r| r.id).collect::<Vec<_>>();

@@ -58,6 +58,9 @@ A tab keeps its backend while any of these hold:
   - an authentication prompt;
   - a branch or worktree confirmation;
   - a submodule trust check or prompt;
+  - a push stopped for unpushed submodule commits;
+  - a discard or update stopped to keep work in a submodule;
+  - a submodule commit being recorded and pushed in its parent (both tabs);
   - a bare-conversion confirmation;
   - a maintenance recommendation.
 
@@ -127,3 +130,8 @@ Child processes inherit the raised soft limit, including:
 
 If the limit cannot be raised, launch continues after one message on stderr.
 Windows is unchanged.
+
+libtest runs one test per core in one process, so test binaries need the
+headroom too. Those that use `gitcomet-core`'s test support raise the limit
+toward the same target before `main`, through `gitcomet-test-startup`. They
+ignore a failure to raise it.

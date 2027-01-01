@@ -14,7 +14,7 @@ pub(super) fn model(
     model_for_layout(repo_id, list, current)
 }
 
-fn model_for_layout(
+pub(in super::super) fn model_for_layout(
     repo_id: RepoId,
     list: crate::view::rows::FileListId,
     current: crate::view::FileListLayout,
@@ -28,7 +28,7 @@ fn model_for_layout(
             label: layout.label().into(),
             icon: (layout == current).then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetFileListLayout {
                 repo_id,
                 list,

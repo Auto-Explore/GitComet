@@ -6,10 +6,10 @@ pub(super) fn model(
     section: BranchSection,
 ) -> ContextMenuModel {
     let pins = this.pinned_branch_count(repo_id, section);
-    model_for_section(repo_id, section, pins)
-}
-
-fn model_for_section(repo_id: RepoId, section: BranchSection, pins: usize) -> ContextMenuModel {
+    let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
+    let git_flow = repo
+        .filter(|_| section == BranchSection::Local)
+        .map(super::git_flow::section_entry);
     let header: SharedString = match section {
         BranchSection::Local => "Local".into(),
         BranchSection::Remote => "Remote".into(),
@@ -20,7 +20,7 @@ fn model_for_section(repo_id: RepoId, section: BranchSection, pins: usize) -> Co
         label: "Switch branch".into(),
         icon: Some("icons/git_branch.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::BranchPicker {
                 purpose: BranchPickerPurpose::Checkout,
@@ -28,37 +28,58 @@ fn model_for_section(repo_id: RepoId, section: BranchSection, pins: usize) -> Co
         }),
     });
 
+    // What the section lists is added from its header: a branch off the
+    // checked-out one, or a remote.
+    let (add_label, add_prompt) = match section {
+        BranchSection::Local => (
+            "Add branch",
+            PopoverKind::CreateBranchFromRefPrompt {
+                repo_id,
+                target: super::branch_group::current_branch_target(this, repo_id),
+                source_selectable: true,
+                name_prefix: String::new(),
+            },
+        ),
+        BranchSection::Remote => (
+            "Add remote",
+            PopoverKind::remote(repo_id, RemotePopoverKind::AddPrompt),
+        ),
+    };
+    items.push(ContextMenuItem::Entry {
+        label: add_label.into(),
+        icon: Some("icons/plus.svg".into()),
+        shortcut: None,
+        disabled_reason: None,
+        action: Box::new(ContextMenuAction::OpenPopover { kind: add_prompt }),
+    });
+
     if section == BranchSection::Remote {
-        items.push(ContextMenuItem::Entry {
-            label: "Add remote…".into(),
-            icon: Some("icons/plus.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::OpenPopover {
-                kind: PopoverKind::remote(repo_id, RemotePopoverKind::AddPrompt),
-            }),
-        });
         items.push(ContextMenuItem::Entry {
             label: "Fetch all".into(),
             icon: Some("icons/arrow_down.svg".into()),
             shortcut: Some("F".into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::FetchAll { repo_id }),
         });
         items.push(ContextMenuItem::Entry {
             label: "Prune merged branches".into(),
             icon: Some("icons/broom.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::PruneMergedBranches { repo_id }),
         });
         items.push(ContextMenuItem::Entry {
             label: "Prune local tags".into(),
             icon: Some("icons/tag.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::PruneLocalTags { repo_id }),
         });
+    }
+
+    if let Some(entry) = git_flow {
+        items.push(ContextMenuItem::Separator);
+        items.push(entry);
     }
 
     items.push(ContextMenuItem::Separator);
@@ -70,26 +91,9 @@ fn model_for_section(repo_id: RepoId, section: BranchSection, pins: usize) -> Co
         label: format!("Unpin all {section_name} ({pins})").into(),
         icon: Some("icons/pin.svg".into()),
         shortcut: None,
-        disabled: pins == 0,
+        disabled_reason: (pins == 0)
+            .then_some("There are no pinned branches in this section.".into()),
         action: Box::new(ContextMenuAction::UnpinAllBranches { repo_id, section }),
     });
     ContextMenuModel::new(items)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn remote_section_header_omits_remote_specific_actions() {
-        let repo_id = RepoId(7);
-        let model = super::model_for_section(repo_id, BranchSection::Remote, 0);
-
-        let labels: Vec<&str> = model.entry_labels().into_iter().collect();
-
-        assert!(!labels.contains(&"Edit fetch URL…"));
-        assert!(!labels.contains(&"Edit push URL…"));
-        assert!(!labels.contains(&"Remove remote…"));
-        assert!(!labels.contains(&"Delete remote branch…"));
-    }
 }

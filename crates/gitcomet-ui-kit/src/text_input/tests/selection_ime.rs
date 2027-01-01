@@ -310,16 +310,15 @@ fn replacing_a_large_selection_does_not_copy_it(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn truncated_read_only_select_all_returns_full_source_text(cx: &mut gpui::TestAppContext) {
     let text = "0123456789abcdef0123456789abcdef";
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
                 read_only: true,
-                chromeless: true,
+                chrome: TextInputChrome::None,
                 soft_wrap: false,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -408,6 +407,20 @@ fn platform_composition_after_undo_discards_redo(cx: &mut gpui::TestAppContext) 
             assert_eq!(input.marked_text_range(window, cx), Some(0..1));
             input.undo(&Undo, window, cx);
             assert_eq!(input.text(), "alpha");
+        });
+    });
+}
+
+#[gpui::test]
+fn cut_removes_only_the_selection_inside_a_composition(cx: &mut gpui::TestAppContext) {
+    let (input, cx) = multiline_input(cx);
+    cx.update(|window, app| {
+        input.update(app, |input, cx| {
+            input.set_text("aold!", cx);
+            input.replace_and_mark_text_in_range(Some(1..4), "😀猫", Some(2..3), window, cx);
+            input.cut(&Cut, window, cx);
+            assert_eq!(crate::clipboard::read_text(cx).as_deref(), Some("猫"));
+            assert_eq!(input.text(), "a😀!");
         });
     });
 }
@@ -708,13 +721,12 @@ fn select_all_takes_ownership_only_when_it_highlights_something(cx: &mut gpui::T
 /// column and scroll the caret into view; the edge flag only rides along.
 #[gpui::test]
 fn arrow_keys_at_the_text_edges_keep_caret_bookkeeping(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: true,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });

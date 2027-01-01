@@ -6,12 +6,12 @@ pub(super) fn copied_selection(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> String {
-    cx.update(|_window, app| {
+    cx.update(|window, app| {
         view.read(app)
             .diff_renderer
             .clone()
             .update(app, |pane, cx| {
-                pane.copy_selected_diff_text_to_clipboard(cx);
+                pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
             });
     });
     cx.read_from_clipboard()
@@ -152,9 +152,7 @@ pub(super) fn drag_between_alpha_and_gamma(
 fn crlf_preview_drag_paints_every_row_and_preserves_copy(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let dir = tempfile::tempdir().unwrap();
     let path = std::path::PathBuf::from("selection.razor");
     let repo_id = gitcomet_state::model::RepoId(9901);

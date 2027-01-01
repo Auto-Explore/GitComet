@@ -5,7 +5,97 @@ use crate::test_support::{
 use gitcomet_core::domain::UpstreamDivergence;
 use std::fs;
 
+use gitcomet_core::services::GitRepository as _;
+mod follow;
 mod tracking;
+
+#[test]
+fn replay_order_reads_shared_ancestry_once_and_unblocks_every_branch() {
+    use gitcomet_core::history_perf::{Work, capture, count};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    init_test_repo(root);
+    commit_file(root, "first", "a", "first");
+    git_success(root, &["branch", "first"]);
+    commit_file(root, "shared", "b", "shared");
+    git_success(root, &["checkout", "-b", "left"]);
+    commit_file(root, "left", "c", "left");
+    git_success(root, &["checkout", "-b", "right", "HEAD~1"]);
+    commit_file(root, "right", "d", "right");
+    let repo = open_repo(root);
+    let ids = ["right", "left", "first"].map(|tip| CommitId(tip.into()));
+    let _capture = capture();
+    let ordered = repo.topologically_order_commits_impl(&ids).unwrap();
+    assert_eq!(ordered, [ids[2].clone(), ids[0].clone(), ids[1].clone()]);
+    assert_eq!(count(Work::LogWalkObjectRead), 1);
+}
+
+#[test]
+fn replay_order_stops_between_ancestor_reads_when_the_operation_is_cancelled() {
+    use gitcomet_core::git_operation::{GitOperationContext, attach};
+
+    struct CancelOnRead<'a> {
+        repo: &'a gix::Repository,
+        operation: &'a GitOperationContext,
+    }
+
+    impl gix::objs::Find for CancelOnRead<'_> {
+        fn try_find<'a>(
+            &self,
+            id: &gix::oid,
+            buffer: &'a mut Vec<u8>,
+        ) -> gix::Result<Option<gix::objs::Data<'a>>> {
+            assert!(
+                !self.operation.is_cancelled(),
+                "read another ancestor after cancellation"
+            );
+            self.operation.cancellation().cancel();
+            self.repo.try_find(id, buffer)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    init_test_repo(dir.path());
+    for name in ["root", "first", "second", "tip"] {
+        commit_file(dir.path(), name, name, name);
+    }
+    let repo = open_repo(dir.path()).repo();
+    let operation = GitOperationContext::new("Export patches", |_, _| {});
+    let _scope = attach(&operation);
+    let shallow = shallow_snapshot(&repo).unwrap();
+    let mut order = ReplayOrder::new(&shallow);
+    for name in ["HEAD", "HEAD~3"] {
+        let id = CommitId(name.into());
+        let commit = find_commit_by_id(&repo, &id).unwrap();
+        order.select(id, &commit).unwrap();
+    }
+    let error = order
+        .finish(&CancelOnRead {
+            repo: &repo,
+            operation: &operation,
+        })
+        .unwrap_err();
+    assert!(matches!(error.kind(), ErrorKind::Cancelled));
+    assert!(operation.is_cancelled());
+}
+
+#[test]
+fn replay_order_honours_the_attached_operation_cancellation() {
+    use gitcomet_core::git_operation::{GitOperationContext, attach};
+
+    let dir = tempfile::tempdir().unwrap();
+    init_test_repo(dir.path());
+    commit_file(dir.path(), "a", "base", "base");
+    commit_file(dir.path(), "b", "next", "next");
+    let repo = open_repo(dir.path());
+    let ids = [CommitId("HEAD".into()), CommitId("HEAD~1".into())];
+    let operation = GitOperationContext::new("Order commits", |_, _| {});
+    let _scope = attach(&operation);
+    operation.cancellation().cancel();
+    let error = repo.topologically_order_commits_impl(&ids).unwrap_err();
+    assert!(matches!(error.kind(), ErrorKind::Cancelled));
+}
 
 /// Runs git in `workdir` with `input` on its stdin; it must succeed.
 pub(super) fn git_with_stdin(workdir: &Path, args: &[&str], input: &[u8]) {
@@ -813,7 +903,7 @@ fn cursor_file_history_pages_reuse_cached_follow_history() {
 
     let repo = open_repo(workdir);
     let page1 = repo
-        .log_file_page_impl(Path::new("renamed.txt"), 1, None)
+        .log_file_page(Path::new("renamed.txt"), 1, None)
         .expect("first file log page");
     assert_eq!(page1.commits.len(), 1);
     assert!(page1.next_cursor.is_some());
@@ -827,7 +917,7 @@ fn cursor_file_history_pages_reuse_cached_follow_history() {
     );
 
     let page2 = repo
-        .log_file_page_impl(Path::new("renamed.txt"), 1, page1.next_cursor.as_ref())
+        .log_file_page(Path::new("renamed.txt"), 1, page1.next_cursor.as_ref())
         .expect("second file log page");
     assert_eq!(page2.commits.len(), 1);
     assert!(page2.next_cursor.is_some());
@@ -845,7 +935,7 @@ fn cursor_file_history_pages_reuse_cached_follow_history() {
     };
 
     let page3 = repo
-        .log_file_page_impl(Path::new("renamed.txt"), 1, page2.next_cursor.as_ref())
+        .log_file_page(Path::new("renamed.txt"), 1, page2.next_cursor.as_ref())
         .expect("third file log page");
     assert_eq!(page3.commits.len(), 1);
 
@@ -878,12 +968,12 @@ fn unbounded_file_history_pages_return_every_commit_without_a_cursor() {
 
     let repo = open_repo(workdir);
     let first = repo
-        .log_file_page_impl(Path::new("renamed.txt"), 1, None)
+        .log_file_page(Path::new("renamed.txt"), 1, None)
         .expect("bounded first page");
     assert_eq!(first.commits.len(), 1);
 
     let rest = repo
-        .log_file_page_impl(
+        .log_file_page(
             Path::new("renamed.txt"),
             usize::MAX,
             first.next_cursor.as_ref(),
@@ -894,7 +984,7 @@ fn unbounded_file_history_pages_return_every_commit_without_a_cursor() {
     assert!(rest.next_cursor.is_none());
 
     let all = repo
-        .log_file_page_impl(Path::new("renamed.txt"), usize::MAX, None)
+        .log_file_page(Path::new("renamed.txt"), usize::MAX, None)
         .expect("unbounded first page");
     assert_eq!(all.commits.len(), 4);
     assert!(all.next_cursor.is_none());
@@ -1385,13 +1475,13 @@ fn upstream_divergence_is_memoized_by_tip_pair_and_recomputed_when_tips_move() {
             behind: 0
         })
     );
-    assert_eq!(repo.divergence_cache.lock().expect("cache").len(), 1);
+    assert_eq!(repo.divergence_cache.len(), 1);
 
     let again = repo
         .upstream_divergence_cancellable_impl(&gitcomet_core::services::CancellationToken::new())
         .expect("divergence again");
     assert_eq!(again, first);
-    assert_eq!(repo.divergence_cache.lock().expect("cache").len(), 1);
+    assert_eq!(repo.divergence_cache.len(), 1);
 
     commit_file(tmp.path(), "a.txt", "3\n", "c3");
     let moved = repo
@@ -1404,7 +1494,7 @@ fn upstream_divergence_is_memoized_by_tip_pair_and_recomputed_when_tips_move() {
             behind: 0
         })
     );
-    assert_eq!(repo.divergence_cache.lock().expect("cache").len(), 2);
+    assert_eq!(repo.divergence_cache.len(), 2);
 
     // Upstream catching up produces the equal-tip fast path (no walk, no entry).
     git_success(tmp.path(), &["fetch", "-q", "origin"]);
@@ -1412,7 +1502,7 @@ fn upstream_divergence_is_memoized_by_tip_pair_and_recomputed_when_tips_move() {
         .upstream_divergence_cancellable_impl(&gitcomet_core::services::CancellationToken::new())
         .expect("divergence caught up");
     assert_eq!(caught_up, Some(UpstreamDivergence::default()));
-    assert_eq!(repo.divergence_cache.lock().expect("cache").len(), 2);
+    assert_eq!(repo.divergence_cache.len(), 2);
 }
 
 #[test]
@@ -1432,7 +1522,7 @@ fn upstream_divergence_honours_cancellation_inside_the_walk() {
         .expect_err("cancelled before walking");
     assert!(matches!(err.kind(), ErrorKind::Cancelled));
     assert!(
-        repo.divergence_cache.lock().expect("cache").is_empty(),
+        repo.divergence_cache.len() == 0,
         "a cancelled walk must not be memoized"
     );
 }
@@ -1544,6 +1634,62 @@ fn all_branches_tips_reuse_cached_tips_until_the_ref_namespace_changes() {
         "a stash tip must be picked up: {} vs {}",
         stashed.len(),
         deleted.len()
+    );
+}
+
+/// The refs are listed for the fingerprint and again for the tips, and Git can
+/// change them in between.
+#[test]
+fn all_branches_tips_are_cached_for_the_refs_they_were_read_from() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    init_test_repo(tmp.path());
+    git_success(tmp.path(), &["checkout", "-q", "-b", "main"]);
+    commit_file(tmp.path(), "a.txt", "1\n", "c1");
+    git_success(tmp.path(), &["branch", "topic"]);
+    commit_file(tmp.path(), "a.txt", "2\n", "c2");
+    let topic = git_stdout(tmp.path(), &["rev-parse", "topic"]);
+
+    let repo = open_repo(tmp.path());
+    let handle = repo.repo();
+    let root = tmp.path().to_path_buf();
+    super::repo_impl::BEFORE_TIPS.set(Some(Box::new(move || {
+        git_success(&root, &["branch", "-D", "topic"]);
+    })));
+    let deleted = repo
+        .all_branches_tips(&handle, &HistoryMode::AllBranches.into(), None)
+        .expect("tips while topic is deleted");
+    assert_eq!(deleted.len(), 1, "topic went before its tip was read");
+
+    git_success(tmp.path(), &["branch", "topic", &topic]);
+    let restored = repo
+        .all_branches_tips(&handle, &HistoryMode::AllBranches.into(), None)
+        .expect("tips after topic is back");
+    assert_eq!(restored.len(), 2, "main and topic have a tip each");
+}
+
+/// The store tells a cancelled load from a failed one by the kind of the error.
+#[test]
+fn all_branches_tips_report_a_cancelled_listing_as_a_cancellation() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    init_test_repo(tmp.path());
+    commit_file(tmp.path(), "a.txt", "1\n", "c1");
+
+    let repo = open_repo(tmp.path());
+    let handle = repo.repo();
+    let cancellation = gitcomet_core::services::CancellationToken::new();
+    let cancel = cancellation.clone();
+    super::repo_impl::BEFORE_TIPS.set(Some(Box::new(move || cancel.cancel())));
+    let error = repo
+        .all_branches_tips(
+            &handle,
+            &HistoryMode::AllBranches.into(),
+            Some(&cancellation),
+        )
+        .expect_err("the refs are not listed again");
+
+    assert!(
+        matches!(error.kind(), gitcomet_core::error::ErrorKind::Cancelled),
+        "{error:?}"
     );
 }
 
@@ -1959,6 +2105,30 @@ fn preview_blob_verification_memo_rechecks_a_rewritten_cache_file() {
     assert_eq!(
         std::fs::read(&third).expect("read served"),
         b"real blob bytes"
+    );
+}
+
+#[test]
+fn commit_details_name_each_side_of_a_file_by_its_blob_id() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    init_test_repo(tmp.path());
+    commit_file(tmp.path(), "a.txt", "one\n", "add");
+    commit_file(tmp.path(), "a.txt", "two\n", "edit");
+
+    let details = open_repo(tmp.path())
+        .commit_details_impl(&head_commit_id(tmp.path()))
+        .expect("details");
+    let [file] = details.files.as_slice() else {
+        panic!("one changed file, got {}", details.files.len());
+    };
+    let blob = |rev: &str| git_stdout(tmp.path(), &["rev-parse", rev]);
+    assert_eq!(
+        file.old_id.as_ref().map(|id| id.0.as_ref()),
+        Some(blob("HEAD~1:a.txt").as_str())
+    );
+    assert_eq!(
+        file.new_id.as_ref().map(|id| id.0.as_ref()),
+        Some(blob("HEAD:a.txt").as_str())
     );
 }
 
@@ -2553,11 +2723,14 @@ fn renamed_file_history(workdir: &Path, names: &[&str]) -> Vec<CommitId> {
 }
 
 fn follow_walks(run: impl FnOnce()) -> usize {
+    use gitcomet_core::history_perf::{Work, capture, count};
+    let _work = capture();
     let ((), commands) = crate::command_trace::capture(run);
-    commands
+    let by_git = commands
         .iter()
         .filter(|command| command.label == "git log --follow --name-status")
-        .count()
+        .count();
+    count(Work::FileHistoryWalk) as usize + by_git
 }
 
 const RENAMED_NAMES: [&str; 9] = [
@@ -2580,6 +2753,87 @@ fn a_followed_file_resolves_to_its_name_in_every_commit() {
             );
         }
     }
+}
+
+/// A commit that left a renamed file alone is not in `git log --follow`.
+/// The file's name there read as unknown, so "Open file at parent" asked
+/// that commit for the newest name, which its tree does not have.
+#[test]
+fn a_followed_file_resolves_in_commits_that_left_it_alone() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let workdir = tmp.path();
+    init_test_repo(workdir);
+    // Long enough that one changed line still reads as a rename.
+    let body = |edited: usize| -> String {
+        (0..40)
+            .map(|line| format!("line {line} {}\n", usize::from(line == edited)))
+            .collect()
+    };
+    let head = || CommitId(git_stdout(workdir, &["rev-parse", "HEAD"]).trim().into());
+
+    commit_file(workdir, "other.txt", "zero\n", "before the file exists");
+    let before_the_file = head();
+    commit_file(workdir, "old.txt", &body(0), "add old.txt");
+    commit_file(workdir, "other.txt", "one\n", "unrelated");
+    let after_the_add = head();
+    commit_file(workdir, "old.txt", &body(1), "edit old.txt");
+    commit_file(workdir, "other.txt", "two\n", "unrelated again");
+    let before_the_rename = head();
+    git_success(workdir, &["mv", "old.txt", "new.txt"]);
+    git_success(workdir, &["commit", "-m", "rename to new.txt"]);
+    commit_file(workdir, "other.txt", "three\n", "unrelated once more");
+    let after_the_rename = head();
+
+    let repo = open_repo(workdir);
+    for (commit, name) in [
+        (&before_the_file, None),
+        (&after_the_add, Some("old.txt")),
+        (&before_the_rename, Some("old.txt")),
+        (&after_the_rename, Some("new.txt")),
+    ] {
+        // From the newest name back, and from the oldest name forward.
+        for path in ["new.txt", "old.txt"] {
+            assert_eq!(
+                repo.resolve_file_path_at_commit_impl(Path::new(path), commit)
+                    .expect("resolve"),
+                name.map(PathBuf::from),
+                "{path} at {commit:?}"
+            );
+        }
+    }
+}
+
+/// Followed from its oldest name, a file renamed twice is listed only up to
+/// its first rename. The name that rename gave it is not one a later
+/// commit's tree holds, so it is not the answer there.
+#[test]
+fn a_followed_file_never_resolves_to_a_name_the_commit_lacks() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let workdir = tmp.path();
+    init_test_repo(workdir);
+    let body: String = (0..40).map(|line| format!("line {line}\n")).collect();
+    let head = || CommitId(git_stdout(workdir, &["rev-parse", "HEAD"]).trim().into());
+
+    commit_file(workdir, "old.txt", &body, "add old.txt");
+    git_success(workdir, &["mv", "old.txt", "middle.txt"]);
+    git_success(workdir, &["commit", "-m", "rename to middle.txt"]);
+    commit_file(workdir, "other.txt", "one\n", "unrelated");
+    let under_the_middle_name = head();
+    git_success(workdir, &["mv", "middle.txt", "new.txt"]);
+    git_success(workdir, &["commit", "-m", "rename to new.txt"]);
+    commit_file(workdir, "other.txt", "two\n", "unrelated again");
+    let under_the_new_name = head();
+
+    let repo = open_repo(workdir);
+    let resolve = |commit: &CommitId| {
+        repo.resolve_file_path_at_commit_impl(Path::new("old.txt"), commit)
+            .expect("resolve")
+    };
+    assert_eq!(
+        resolve(&under_the_middle_name),
+        Some(PathBuf::from("middle.txt"))
+    );
+    assert_eq!(resolve(&under_the_new_name), None);
 }
 
 #[test]

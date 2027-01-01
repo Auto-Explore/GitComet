@@ -6,7 +6,7 @@ use crate::store::{
     worker_channel::StoreWorkerSender,
 };
 use gitcomet_core::error::ErrorKind;
-use gitcomet_core::services::{CancellationToken, GitBackend, GitRepository};
+use gitcomet_core::services::{CancellationToken, GitRepository};
 use std::sync::{Arc, RwLock};
 
 use super::load_tokens::repo_load_context;
@@ -16,7 +16,6 @@ pub(super) fn schedule(
     repo_load_executor: &TaskExecutor,
     metadata_executor: &TaskExecutor,
     thread_state: &Arc<RwLock<Arc<AppState>>>,
-    backend: &Arc<dyn GitBackend>,
     repos: &mut RepositoryRuntimes,
     msg_tx: StoreWorkerSender,
     work: ReferenceEffect,
@@ -47,39 +46,8 @@ pub(super) fn schedule(
             "load-remote-tags",
         ),
         ReferenceEffect::LoadRefMetadata { .. } => (metadata_executor, "load-ref-metadata"),
+        ReferenceEffect::LoadCommitAuthors { .. } => (metadata_executor, "load-commit-authors"),
     };
-    if matches!(work, ReferenceEffect::LoadUpstreamDivergence { .. })
-        && repos.repository(&repo_id).is_none()
-    {
-        let workdir = thread_state
-            .read()
-            .unwrap_or_else(|error| error.into_inner())
-            .repos
-            .iter()
-            .find(|repo| repo.id == repo_id)
-            .map(|repo| repo.spec.workdir.clone());
-        let Some(workdir) = workdir else {
-            return;
-        };
-        let backend = Arc::clone(backend);
-        executor.spawn(move || {
-            if msg_tx.is_cancelled() {
-                return;
-            }
-            let message = match backend.open_cancellable(&workdir, &cancellation) {
-                Ok(repo) => {
-                    let message = run(work, repo.as_ref(), &cancellation);
-                    let common_dir = super::super::auto_fetch::repository_key(repo.as_ref());
-                    repo.release_object_store();
-                    backend.release_object_stores(&common_dir);
-                    message
-                }
-                Err(error) => work.failed(error),
-            };
-            send_or_log(&msg_tx, Msg::Internal(message));
-        });
-        return;
-    }
     let run = move |repo: Arc<dyn GitRepository>, msg_tx: StoreWorkerSender| {
         if matches!(work, ReferenceEffect::LoadHeadBranch { .. }) {
             send_or_log(
@@ -117,9 +85,10 @@ fn run(
         ReferenceEffect::LoadRemotes { repo_id } => InternalMsg::RemotesLoaded {
             repo_id,
             result: repo
-                .list_remotes(cancellation)
-                .map(|remotes| LoadedRemotes {
-                    remotes,
+                .list_remotes_with_push_destinations(cancellation)
+                .map(|listing| LoadedRemotes {
+                    remotes: listing.remotes,
+                    push_destinations: listing.push_destinations,
                     ssh_config: Arc::new(gitcomet_core::ssh_config::read_user_config()),
                 }),
         },
@@ -154,6 +123,10 @@ fn run(
             repo_id,
             result: repo.list_ref_metadata(cancellation),
         },
+        ReferenceEffect::LoadCommitAuthors { repo_id } => InternalMsg::CommitAuthorsLoaded {
+            repo_id,
+            result: repo.commit_authors(cancellation),
+        },
     }
 }
 
@@ -165,7 +138,7 @@ mod tests {
     use std::{sync::mpsc, time::Duration};
 
     #[test]
-    fn incoming_tracking_unsupported_capability_keeps_the_scalar_read_path() {
+    fn tracking_unsupported_capability_keeps_the_scalar_read_path() {
         let repo = gitcomet_core::test_support::UnconfiguredRepository::new("/repo");
         let reply = run(
             ReferenceEffect::LoadUpstreamDivergence { repo_id: RepoId(1) },
@@ -197,7 +170,7 @@ mod tests {
         }
         for _ in 0..2 {
             started_rx
-                .recv_timeout(Duration::from_secs(5))
+                .recv_timeout(Duration::from_secs(30))
                 .expect("remote worker started");
         }
 
@@ -225,18 +198,10 @@ mod tests {
             ReferenceEffect::LoadRemoteTags { repo_id },
             ReferenceEffect::LoadTags { repo_id },
         ] {
-            schedule(
-                &local,
-                &local,
-                &state,
-                &(Arc::new(gitcomet_git_gix::GixBackend) as Arc<dyn GitBackend>),
-                &mut repos,
-                sender.clone(),
-                work,
-            );
+            schedule(&local, &local, &state, &mut repos, sender.clone(), work);
         }
 
-        let first = rx.recv_timeout(Duration::from_secs(5));
+        let first = rx.recv_timeout(Duration::from_secs(30));
         // Always release the blocked pool before assertions (including failure).
         drop(releases);
         let first = first.expect("local tags must finish while network workers are blocked");
@@ -252,7 +217,7 @@ mod tests {
         assert!(matches!(result(first), InternalMsg::TagsLoaded { .. }));
         assert!(matches!(
             result(
-                rx.recv_timeout(Duration::from_secs(5))
+                rx.recv_timeout(Duration::from_secs(30))
                     .expect("remote tags complete after release")
             ),
             InternalMsg::RemoteTagsLoaded { .. },

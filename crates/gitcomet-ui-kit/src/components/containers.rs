@@ -184,7 +184,7 @@ impl ScrollContainer {
             .max_h(self.max_height)
             // Growing past max_height must not change the width of wrapped
             // text, otherwise showing the thumb causes a second reflow.
-            .pr(super::Scrollbar::gutter(super::ScrollbarAxis::Vertical))
+            .pr(super::Scrollbar::gutter())
             .overflow_hidden()
             .overflow_y_scroll()
             .track_scroll(&self.scroll);

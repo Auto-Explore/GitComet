@@ -30,6 +30,23 @@ fn dl(kind: K, text: &str) -> AnnotatedDiffLine {
     }
 }
 
+#[test]
+fn patch_text_keeps_the_same_content_in_inline_and_split_rows() {
+    let marker = r"\ No newline at end of file";
+    for (kind, raw, expected) in [
+        (K::Context, marker, marker),
+        (K::Context, "  indented", " indented"),
+        (K::Add, "++count", "+count"),
+        (K::Remove, "--count", "-count"),
+        (K::Header, "+++ b/file", "+++ b/file"),
+        (K::Context, "old mode 100644", "old mode 100644"),
+    ] {
+        let line = dl(kind, raw);
+        assert_eq!(diff_content_text(&line), expected);
+        assert_eq!(diff_content_line_text(&line).as_ref(), expected);
+    }
+}
+
 fn example_two_hunk_diff() -> Vec<AnnotatedDiffLine> {
     vec![
         dl(K::Header, "diff --git a/file.txt b/file.txt"),
@@ -647,7 +664,7 @@ fn svg_text_survives_conflict_preview() {
         let png = rasterize_svg_preview_png(&text_svg(family)).unwrap();
         let image = image::load_from_memory(&png).unwrap().to_rgba8();
         assert!(
-            image.pixels().filter(|p| p[0] < 128).count() > 100,
+            image.pixels().filter(|p| p[0] < 128 && p[3] > 127).count() > 100,
             "conflict SVG preview lost font-family={family}"
         );
     }
@@ -672,7 +689,7 @@ fn svg_text_survives_bounded_image_preview() {
                 .as_chunks::<4>()
                 .0
                 .iter()
-                .filter(|p| p[0] < 128)
+                .filter(|p| p[0] < 128 && p[3] > 127)
                 .count()
                 > 100,
             "bounded SVG preview lost font-family={family}"
@@ -697,7 +714,7 @@ fn rasterize_svg_preview_png_scales_small_previews_to_2x_floor() {
 }
 
 #[test]
-fn rasterize_svg_preview_png_fills_transparent_viewport_white() {
+fn rasterize_svg_preview_png_preserves_transparency_for_the_grid() {
     let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4">
 <rect x="1" y="1" width="2" height="2" fill="#00aaff"/>
 </svg>"##;
@@ -707,7 +724,7 @@ fn rasterize_svg_preview_png_fills_transparent_viewport_white() {
         .expect("decode png")
         .into_rgba8();
 
-    assert_eq!(decoded.get_pixel(0, 0).0, [255, 255, 255, 255]);
+    assert_eq!(decoded.get_pixel(0, 0).0[3], 0);
     assert_eq!(
         decoded
             .get_pixel(decoded.width() / 2, decoded.height() / 2)
@@ -724,19 +741,4 @@ fn diff_text_display_len_expands_tabs_without_allocating() {
     // Tab stops of 4: "    wide" then a tab to column 12.
     assert_eq!(diff_text_display_len(tab_width, "\twide\tcell"), 16);
     assert_eq!(diff_text_display_len(tab_width, "ab\tc"), 5);
-}
-
-#[test]
-fn scrollbar_markers_from_visible_ranges_matches_per_row_flags() {
-    let per_row = scrollbar_markers_from_flags(20, |ix| {
-        if (3..7).contains(&ix) {
-            1
-        } else if (10..12).contains(&ix) {
-            2
-        } else {
-            0
-        }
-    });
-    let ranged = scrollbar_markers_from_visible_ranges(20, [(3, 7, 1), (10, 12, 2)]);
-    assert_eq!(ranged, per_row);
 }

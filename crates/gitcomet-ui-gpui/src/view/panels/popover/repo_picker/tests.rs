@@ -4,6 +4,8 @@ fn row(path: &str, recency: usize) -> SortableRow {
     sortable_row(
         RepoPickerEntry::Closed(std::path::PathBuf::from(path)),
         std::path::Path::new(path),
+        &RepositoryNames::default(),
+        None,
         RECENTLY_CLOSED_SECTION,
         recency,
         true,
@@ -72,7 +74,7 @@ fn sort_toggle_includes_the_selected_sort() {
 }
 
 #[test]
-fn review_regression_selected_sort_applies_to_workspace_rows() {
+fn selected_sort_applies_to_workspace_rows() {
     let mut zulu = session::Workspace::new(vec!["/repos/zulu".into()]);
     zulu.custom_name = Some("Zulu".to_string());
     zulu.last_activation_order = 20;

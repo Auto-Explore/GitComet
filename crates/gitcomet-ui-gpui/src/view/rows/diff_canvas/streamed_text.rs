@@ -90,8 +90,9 @@ pub(super) fn prepare_streamed_diff_slice_for_paint(
     source_len: usize,
     indexed_display_len: usize,
     reveal_whitespace_chars: bool,
+    is_last_slice: bool,
 ) -> PreparedStreamedDiffSlice {
-    let ends_at_line_end = source_range.end == source_len;
+    let ends_at_line_end = source_range.end == source_len && is_last_slice;
     if reveal_whitespace_chars {
         return PreparedStreamedDiffSlice {
             styled: whitespace_visible_styled_text(styled, ends_at_line_end),
@@ -259,11 +260,12 @@ pub(super) fn whitespace_marker_len(ch: char) -> usize {
 fn display_range_for_source_range(
     map: &DiffTextOffsetMap,
     source_range: &Range<usize>,
+    is_last: bool,
 ) -> Range<usize> {
     let source_start = source_range.start.min(map.source_len());
     let source_end = source_range.end.min(map.source_len());
     let display_start = map.display_offset_for_source(source_start);
-    let display_end = if source_end >= map.source_len() {
+    let display_end = if is_last && source_end >= map.source_len() {
         map.display_len()
     } else {
         map.display_offset_for_source(source_end)
@@ -364,13 +366,7 @@ fn hash_overlay_ranges(
     hasher.finish()
 }
 
-/// Lays a semantic overlay -- the word-diff wash -- over already-styled text.
-///
-/// `foreground_color` is the text colour the wash pins under itself, and it is
-/// applied only where nothing has coloured the run already: light themes carry
-/// the wash opaque, which would drown a syntax colour, so the diff foreground
-/// takes over there and syntax keeps its own everywhere else. That is the rule
-/// the non-streamed builder follows, and both paths render the same hunk.
+/// Overlay the word background and keep any syntax foreground already in place.
 fn overlay_background_ranges_on_styled_text(
     base: &CachedDiffStyledText,
     ranges: &[Range<usize>],
@@ -526,13 +522,8 @@ fn streamed_diff_text_relative_prepared_highlights(
     )
 }
 
-/// Washes a streamed slice's changed words in the row's colours and its
-/// moved words (#883) in the modified ones. The same resolver the
-/// non-streamed builder uses, and both halves of what it returns: deriving the
-/// wash here instead gave a line past `STREAMED_DIFF_TEXT_MIN_BYTES` a
-/// different word-diff colour from its neighbours in the same diff, and
-/// dropping the foreground did the same to the text on light themes, which
-/// pin it under the wash.
+/// Use the same theme colors for changed and moved words as ordinary rows,
+/// clipping each set of marks to the visible slice.
 fn overlay_word_washes(
     theme: AppTheme,
     mut base: CachedDiffStyledText,
@@ -803,7 +794,7 @@ pub(super) fn diff_text_paint_payload(
     tab_width: usize,
     styled: Option<&CachedDiffStyledText>,
     streamed_spec: Option<&StreamedDiffTextPaintSpec>,
-    raw_text: Option<super::DiffRowText<'_>>,
+    raw_text: Option<&gitcomet_core::file_diff::FileDiffLineText>,
     reveal_whitespace_chars: bool,
     region: DiffTextRegion,
     wrap: Option<DiffTextWrapSlice>,
@@ -822,7 +813,7 @@ pub(super) fn diff_text_paint_payload(
 
         let mut offset_map: Option<DiffTextOffsetMap> = None;
         let styled = if let Some(styled) = styled {
-            let raw_text = raw_text.map(super::DiffRowText::as_str);
+            let raw_text = raw_text.map(AsRef::as_ref);
             let (visible, map) = whitespace_visible_cached(tab_width, styled, raw_text);
             offset_map = Some(map);
             Some(visible)
@@ -839,7 +830,13 @@ pub(super) fn diff_text_paint_payload(
             let source_range = wrap.range_for_region(region);
             let display_range = offset_map
                 .as_ref()
-                .map(|map| display_range_for_source_range(map, &source_range))
+                .map(|map| {
+                    display_range_for_source_range(
+                        map,
+                        &source_range,
+                        wrap.is_last_for_region(region),
+                    )
+                })
                 .unwrap_or_else(|| source_range.clone());
             let ends_at_line_end = display_range.end == styled.text.len();
             wrapped = display_styled_slice(styled, display_range.clone(), ends_at_line_end);

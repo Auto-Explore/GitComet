@@ -133,8 +133,10 @@ pub struct MergetoolArgs {
     /// Compatibility alias: `--auto-merge` (Meld-style).
     #[arg(long, visible_alias = "auto-merge")]
     pub auto: bool,
-    /// Open an interactive GPUI merge window for conflict resolution.
-    #[arg(long)]
+    #[arg(
+        long,
+        help = "Resolve the worktree conflict at --merged interactively. Omit the headless options --auto, --auto-merge, --marker-size, --conflict-style and --diff-algorithm."
+    )]
     pub gui: bool,
 }
 
@@ -546,23 +548,35 @@ fn resolve_and_validate_mergetool_paths(
     Ok(paths)
 }
 
-fn validate_existing_merged_output_path(path: &Path) -> Result<(), String> {
-    match classify_path(path) {
-        ResolvedPathKind::File | ResolvedPathKind::NotFound => Ok(()),
-        ResolvedPathKind::Directory => Err(format!(
+pub(crate) fn validate_existing_merged_output_path(path: &Path) -> Result<(), String> {
+    let last = path
+        .as_os_str()
+        .as_encoded_bytes()
+        .rsplit(|byte| std::path::is_separator(char::from(*byte)))
+        .next();
+    if matches!(last, None | Some(b"" | b"." | b"..")) {
+        return Err(format!(
+            "Merged path must be a file path: {}",
+            path.display()
+        ));
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(()),
+        Ok(meta) if meta.is_symlink() => Err(format!(
+            "Merged path cannot be a symbolic link: {}",
+            path.display()
+        )),
+        Ok(meta) if meta.is_dir() => Err(format!(
             "Merged path must be a file path, not a directory: {}",
             path.display()
         )),
-        ResolvedPathKind::BrokenSymlink => Err(format!(
-            "Merged path must resolve to an existing file target: {}",
-            path.display()
-        )),
-        ResolvedPathKind::Special { .. } => Err(format!(
+        Ok(_) => Err(format!(
             "Merged path must be a regular file path: {}",
             path.display()
         )),
-        ResolvedPathKind::Error(e) => Err(format!(
-            "Failed to read metadata for merged path {}: {e}",
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!(
+            "Failed to read metadata for merged path {}: {error}",
             path.display()
         )),
     }
@@ -665,6 +679,19 @@ fn resolve_mergetool_with_env(
         auto,
         gui,
     } = args;
+    if gui {
+        let headless = [
+            (auto, "--auto/--auto-merge"),
+            (marker_size.is_some(), "--marker-size"),
+            (conflict_style.is_some(), "--conflict-style"),
+            (diff_algorithm.is_some(), "--diff-algorithm"),
+        ];
+        if let Some((_, option)) = headless.into_iter().find(|(explicit, _)| *explicit) {
+            return Err(format!(
+                "{option} is a headless mergetool option and cannot be used with --gui"
+            ));
+        }
+    }
     let marker_size = parse_marker_size(marker_size)?;
     let ResolvedMergetoolPaths {
         merged,

@@ -40,8 +40,20 @@ commands! {
     CheckoutBranch => "checkout-branch",
     DeleteBranch => "delete-branch",
     RenameBranch => "rename-branch",
+    FastForwardBranch => "fast-forward-branch",
+    PushBranch => "push-branch",
     Rebase => "rebase",
     PruneMergedBranches => "prune-merged-branches",
+    SetUpGitFlow => "set-up-git-flow",
+    GitFlowSettings => "git-flow-settings",
+    StartGitFlowBranch => "start-git-flow-branch",
+    GitFlowNextAction => "git-flow-next-action",
+    FinishGitFlowBranch => "finish-git-flow-branch",
+    UpdateGitFlowBranch => "update-git-flow-branch",
+    IntegrateGitFlowBranch => "integrate-git-flow-branch",
+    ContinueGitFlow => "continue-git-flow",
+    AbortGitFlow => "abort-git-flow",
+    UndoGitFlowFinish => "undo-git-flow-finish",
     AbortMerge => "abort-merge",
     ContinueRebase => "continue-rebase",
     AbortRebase => "abort-rebase",
@@ -67,6 +79,14 @@ commands! {
     OpenExternalTerminal => "open-external-terminal",
     ToggleSidebar => "toggle-sidebar",
     ToggleDetails => "toggle-details",
+    DiffPanelFullScreen => "diff-panel-full-screen",
+    DiffPanelSplitAbove => "diff-panel-split-above",
+    DiffPanelSplitBelow => "diff-panel-split-below",
+    DiffPanelSplitLeft => "diff-panel-split-left",
+    DiffPanelSplitRight => "diff-panel-split-right",
+    DiffPanelLeftEdge => "diff-panel-left-edge",
+    DiffPanelRightEdge => "diff-panel-right-edge",
+    DiffPanelExternalWindow => "diff-panel-external-window",
     ToggleDiffView => "toggle-diff-view",
     ToggleDiffWordWrap => "toggle-diff-word-wrap",
     ToggleLineNumbers => "toggle-line-numbers",
@@ -77,6 +97,8 @@ commands! {
     NextRepoTab => "next-repo-tab",
     LocateFileInExplorer => "locate-file-in-explorer",
     RevealCommit => "reveal-commit",
+    PreviousCommit => "previous-commit",
+    NextCommit => "next-commit",
     OpenActiveViewSearch => "open-active-view-search",
     Back => "back",
     Forward => "forward",
@@ -147,11 +169,24 @@ impl Command {
             | Self::LfsDownloadAll
             | Self::AnnexAdjustUnlocked
             | Self::AnnexLeaveAdjusted
-            | Self::AnnexWebapp => WorkingTree,
+            | Self::AnnexWebapp
+            | Self::SetUpGitFlow
+            | Self::GitFlowSettings
+            | Self::StartGitFlowBranch
+            | Self::FinishGitFlowBranch
+            | Self::UpdateGitFlowBranch
+            | Self::IntegrateGitFlowBranch
+            | Self::ContinueGitFlow
+            | Self::AbortGitFlow
+            | Self::UndoGitFlowFinish => WorkingTree,
             Self::CreateBranch
             | Self::DeleteBranch
             | Self::RenameBranch
+            | Self::FastForwardBranch
+            | Self::PushBranch
             | Self::PruneMergedBranches
+            // The badge's menu opens in a bare repository; its entries say why they are off.
+            | Self::GitFlowNextAction
             // Bare git-annex repositories pull through git-annex; `Needs::Pull` decides.
             | Self::Pull
             | Self::Push
@@ -170,6 +205,14 @@ impl Command {
             | Self::OpenExternalTerminal
             | Self::ToggleSidebar
             | Self::ToggleDetails
+            | Self::DiffPanelFullScreen
+            | Self::DiffPanelSplitAbove
+            | Self::DiffPanelSplitBelow
+            | Self::DiffPanelSplitLeft
+            | Self::DiffPanelSplitRight
+            | Self::DiffPanelLeftEdge
+            | Self::DiffPanelRightEdge
+            | Self::DiffPanelExternalWindow
             | Self::ToggleDiffView
             | Self::ToggleDiffWordWrap
             | Self::ToggleLineNumbers
@@ -180,6 +223,8 @@ impl Command {
             | Self::NextRepoTab
             | Self::LocateFileInExplorer
             | Self::RevealCommit
+            | Self::PreviousCommit
+            | Self::NextCommit
             | Self::OpenActiveViewSearch
             | Self::Back
             | Self::Forward

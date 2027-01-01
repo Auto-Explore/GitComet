@@ -6,6 +6,8 @@ use crate::view::panels::popover::picker_nav::{
     PickerNavKeys, PickerNavOutcome, handle_picker_nav,
 };
 use crate::view::panels::popover::rows_cache::{self, CachedRows, RowsCache};
+use gitcomet_core::services::CancellationToken;
+use gitcomet_state::msg::FileHistoryAction;
 use std::rc::Rc;
 
 #[cfg(test)]
@@ -27,20 +29,12 @@ pub(in crate::view) struct FileHistoryRowPrefs {
 
 pub(in crate::view) fn file_history_item(
     commit: &gitcomet_core::domain::Commit,
-    is_current: bool,
     date: String,
 ) -> components::PickerPromptItem {
     use components::PickerPromptItemPart as Part;
     let sha = commit.id.as_ref();
     let short = sha.get(0..8).unwrap_or(sha).to_owned();
-    let marker = if is_current { "▶ " } else { "  " };
-    let mut details = vec![
-        Part::new(marker)
-            .flexible(false)
-            .searchable(false)
-            .tooltip(false),
-        Part::new(short).flexible(false).tooltip(false).mono(),
-    ];
+    let mut details = vec![Part::new(short).flexible(false).tooltip(false).mono()];
     if !commit.author.is_empty() {
         let mut chars = commit.author.chars();
         let mut author: String = chars.by_ref().take(24).collect();
@@ -62,12 +56,12 @@ pub(in crate::view) fn file_history_item(
     components::PickerPromptItem::from_parts([Part::new(SharedString::from(Arc::clone(
         &commit.summary,
     )))])
+    .selection_chevron()
     .secondary_parts(details)
 }
 
 pub(in crate::view) fn rows(
     page: &gitcomet_core::domain::LogPage,
-    current_commit: Option<&CommitId>,
     now: std::time::SystemTime,
     prefs: FileHistoryRowPrefs,
 ) -> (Vec<components::PickerPromptItem>, Vec<CommitId>) {
@@ -91,10 +85,7 @@ pub(in crate::view) fn rows(
                     prefs.show_timezone,
                 );
             }
-            (
-                file_history_item(commit, current_commit == Some(&commit.id), date.clone()),
-                commit.id.clone(),
-            )
+            (file_history_item(commit, date.clone()), commit.id.clone())
         })
         .unzip()
 }
@@ -106,7 +97,6 @@ pub(in crate::view) fn benchmark_rows(
 ) -> Vec<components::PickerPromptItem> {
     rows(
         page,
-        None,
         now,
         FileHistoryRowPrefs {
             format: DateTimeFormat::YmdHm,
@@ -152,11 +142,18 @@ pub(in crate::view) struct FileHistoryPaneView {
     /// Paths that the tab's own requests resolved to (renames), per commit.
     resolved: FxHashSet<(CommitId, std::path::PathBuf)>,
     last_target: Option<(Option<DiffTarget>, bool)>,
+    opening: Option<(RepoId, CancellationToken)>,
     load_sent: bool,
     initial_done: bool,
     #[cfg(test)]
     sent: Vec<String>,
     _subscriptions: Vec<gpui::Subscription>,
+}
+
+impl Drop for FileHistoryPaneView {
+    fn drop(&mut self) {
+        self.stop_loading();
+    }
 }
 
 impl FileHistoryPaneView {
@@ -178,7 +175,6 @@ impl FileHistoryPaneView {
                     tab: components::TextInputTab::Report,
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -217,6 +213,7 @@ impl FileHistoryPaneView {
             latest_arrived: false,
             resolved: FxHashSet::default(),
             last_target: None,
+            opening: None,
             load_sent: false,
             initial_done: false,
             #[cfg(test)]
@@ -257,18 +254,16 @@ impl FileHistoryPaneView {
         self.state.repos.iter().find(|repo| repo.id == repo_id)
     }
 
-    /// The loaded page, but only when it belongs to the tab's file: the state
-    /// holds one history slot per repository.
+    fn current_history(&self) -> Option<&Loadable<Arc<gitcomet_core::domain::LogPage>>> {
+        let (repo_id, path) = self.target.as_ref()?;
+        let (owner, opening) = self.opening.as_ref()?;
+        let history = &self.repo(*repo_id)?.history_state;
+        (owner == repo_id && history.matches_file_history_opening(path, opening))
+            .then_some(&history.file_history)
+    }
+
     fn history(&self) -> &Loadable<Arc<gitcomet_core::domain::LogPage>> {
-        let Some((repo_id, path)) = &self.target else {
-            return &Loadable::Loading;
-        };
-        match self.repo(*repo_id) {
-            Some(repo) if repo.history_state.file_history_path.as_ref() == Some(path) => {
-                &repo.history_state.file_history
-            }
-            _ => &Loadable::Loading,
-        }
+        self.current_history().unwrap_or(&Loadable::Loading)
     }
 
     pub(in crate::view) fn open(
@@ -298,18 +293,42 @@ impl FileHistoryPaneView {
             input.clear_transient_key_presses();
             input.set_text("", cx);
         });
-        self.send(Msg::LoadFileHistory {
-            repo_id,
-            path,
-            limit: FILE_HISTORY_PAGE_LIMIT,
-        });
-        self.load_sent = true;
+        self.start_loading(repo_id, path);
         let focus_handle = self.search_input.read(cx).focus_handle();
         window.focus(&focus_handle, cx);
         cx.notify();
     }
 
+    fn start_loading(&mut self, repo_id: RepoId, path: std::path::PathBuf) {
+        self.stop_loading();
+        let opening = CancellationToken::new();
+        self.opening = Some((repo_id, opening.clone()));
+        self.send(Msg::FileHistory {
+            repo_id,
+            action: FileHistoryAction::Open {
+                path,
+                limit: FILE_HISTORY_PAGE_LIMIT,
+                opening,
+            },
+        });
+        self.load_sent = true;
+    }
+
+    fn stop_loading(&mut self) {
+        if let Some((repo_id, opening)) = self.opening.take() {
+            // Interrupt an active walk even while the store worker is busy.
+            opening.cancel();
+            self.send(Msg::FileHistory {
+                repo_id,
+                action: FileHistoryAction::Close { opening },
+            });
+        }
+        self.load_sent = false;
+        self.rows_cache.clear();
+    }
+
     pub(in crate::view) fn close(&mut self, cx: &mut gpui::Context<Self>) {
+        self.stop_loading();
         self.target = None;
         cx.notify();
     }
@@ -331,22 +350,24 @@ impl FileHistoryPaneView {
         let Some(repo) = self.repo(repo_id) else {
             return;
         };
-        let loaded = repo.history_state.file_history_path.as_ref() == Some(&path);
+        // Do not acknowledge this Open with an earlier Ready for the
+        // same path. The earlier Close can still be queued behind it.
+        if self.current_history().is_none() {
+            if (!self.load_sent && repo.history_state.file_history_path.is_none())
+                || self
+                    .opening
+                    .as_ref()
+                    .is_some_and(|(_, token)| token.is_cancelled())
+            {
+                self.start_loading(repo_id, path);
+            }
+            return;
+        }
         let current = (
             repo.diff_state.diff_target.clone(),
             repo.diff_state.content_preview,
         );
-        if loaded {
-            self.load_sent = false;
-        } else if !self.load_sent {
-            // A reload cleared the slot; the selection stays.
-            self.send(Msg::LoadFileHistory {
-                repo_id,
-                path: path.clone(),
-                limit: FILE_HISTORY_PAGE_LIMIT,
-            });
-            self.load_sent = true;
-        }
+        self.load_sent = false;
         self.start_selection(cx);
         if self.last_target.as_ref() == Some(&current) {
             return;
@@ -525,7 +546,7 @@ impl FileHistoryPaneView {
             }
             self.row_prefs.hash(hasher);
             if self.row_prefs.relative_dates {
-                rows_cache::date_bucket(std::time::SystemTime::now()).hash(hasher);
+                rows_cache::current_date_bucket().hash(hasher);
             }
         });
         let key = rows_cache::RowsCacheKey::new(
@@ -538,18 +559,14 @@ impl FileHistoryPaneView {
             let Loadable::Ready(page) = history else {
                 return (Vec::new(), Vec::new(), None);
             };
-            let (items, payloads) = rows(page, None, now, self.row_prefs);
+            let (items, payloads) = rows(page, now, self.row_prefs);
             (items, payloads, None)
         })
     }
 
     /// Position of the selected commit among the rows the filter keeps.
     fn display_index(&self, rows: &CachedRows<CommitId>) -> Option<usize> {
-        let selected = self.selected.as_ref()?;
-        rows.layout
-            .item_indices
-            .iter()
-            .position(|&ix| rows.payloads.get(ix) == Some(selected))
+        rows.position(self.selected.as_ref()?)
     }
 
     fn scroll_to_selected(&self, cx: &mut gpui::Context<Self>) {
@@ -613,17 +630,11 @@ impl FileHistoryPaneView {
             commit_id,
             path,
         };
-        let root_view = self.root_view.clone();
-        let window_handle = window.window_handle();
-        cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ = root_view.request(
-                    RootRequest::OpenPopoverAt(kind.into(), anchor),
-                    Some(window),
-                    cx,
-                );
-            });
-        });
+        self.root_view.defer_window_request(
+            RootRequest::OpenPopoverAt(kind.into(), anchor),
+            window,
+            cx,
+        );
     }
 
     fn set_list_height(&mut self, body: Pixels, cx: &mut gpui::Context<Self>) {

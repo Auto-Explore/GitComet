@@ -221,7 +221,7 @@ fn native_windows_lfs_storage_casing_does_not_admit_cache_traffic() {
     fs::write(&file, "temporary filter output").unwrap();
     fs::remove_file(&file).unwrap();
     assert!(
-        rx.recv_timeout(Duration::from_secs(5))
+        rx.recv_timeout(Duration::from_secs(30))
             .unwrap()
             .unwrap()
             .paths

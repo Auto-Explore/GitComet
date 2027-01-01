@@ -12,8 +12,7 @@ fn file_diff_ready_shows_processing(
     has_file && (!cache_active || cache_inflight) && !has_rendered_rows
 }
 
-/// The image inputs hold the old side first, then the new.
-const fn image_side_index(side: gitcomet_core::domain::DiffPreviewTextSide) -> usize {
+const fn diff_side_index(side: gitcomet_core::domain::DiffPreviewTextSide) -> usize {
     match side {
         gitcomet_core::domain::DiffPreviewTextSide::Old => 0,
         gitcomet_core::domain::DiffPreviewTextSide::New => 1,
@@ -83,20 +82,15 @@ impl DiffRenderer {
         id: &'static str,
         handle: UniformListScrollHandle,
         right_inset: Pixels,
-        _debug_selector: &'static str,
     ) -> AnyElement {
-        let scrollbar = components::Scrollbar::horizontal(id, handle).always_visible();
-        #[cfg(test)]
-        let scrollbar = scrollbar.debug_selector(_debug_selector);
+        let scrollbar = components::Scrollbar::horizontal(id, handle);
 
         div()
             .absolute()
             .left_0()
             .right(right_inset.max(px(0.0)))
             .bottom_0()
-            .h(components::Scrollbar::gutter(
-                components::ScrollbarAxis::Horizontal,
-            ))
+            .h(components::Scrollbar::gutter())
             .child(scrollbar.render(theme))
             .into_any_element()
     }
@@ -188,7 +182,7 @@ impl DiffRenderer {
                     },
                 )
                 .style(components::ButtonStyle::Filled)
-                .disabled(tool_missing)
+                .disabled_when(tool_missing, "Install Git LFS to download this content.")
                 .on_click(theme, cx, move |this, _e, _w, _cx| {
                     this.store.dispatch(Msg::RunLargeFileCommand {
                         repo_id,
@@ -214,7 +208,7 @@ impl DiffRenderer {
                     },
                 )
                 .style(components::ButtonStyle::Filled)
-                .disabled(annex_missing_tool)
+                .disabled_when(annex_missing_tool, "Install git-annex to get this content.")
                 .on_click(theme, cx, move |this, _e, _w, _cx| {
                     this.store.dispatch(Msg::RunLargeFileCommand {
                         repo_id,
@@ -240,7 +234,10 @@ impl DiffRenderer {
             buttons = buttons.child(
                 components::Button::new("large_file_card_annex_whereis", "Where is it?")
                     .style(components::ButtonStyle::Outlined)
-                    .disabled(annex_missing_tool)
+                    .disabled_when(
+                        annex_missing_tool,
+                        "Install git-annex to locate this content.",
+                    )
                     .on_click(theme, cx, move |this, _e, _w, _cx| {
                         this.store.dispatch(Msg::LoadAnnexWhereis {
                             repo_id,
@@ -267,6 +264,116 @@ impl DiffRenderer {
             column = column.child(list);
         }
         Some(column.into_any_element())
+    }
+
+    fn image_preview_content(
+        &mut self,
+        theme: AppTheme,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> crate::view::rendered_preview::PreviewContent {
+        use crate::view::image_preview::{self, Input};
+        use crate::view::rendered_preview::PreviewContent;
+        let old_render = self.file_image_diff_cache_old.clone();
+        let new_render = self.file_image_diff_cache_new.clone();
+        let [old_frame, new_frame] = self.update_file_image_preview_animation(
+            old_render.as_ref(),
+            new_render.as_ref(),
+            window,
+            cx,
+        );
+        let is_content_view = self
+            .active_repo()
+            .is_some_and(|repo| self.bound_diff_state(repo).content_preview);
+        let cap = self
+            .file_image_diff_cache_path
+            .as_deref()
+            .is_some_and(preview_path_uses_scale_down);
+        let mut inputs = [
+            Input {
+                source: self.file_image_sources[0].clone(),
+                preview: old_render,
+                frame: old_frame,
+            },
+            Input {
+                source: self.file_image_sources[1].clone(),
+                preview: new_render,
+                frame: new_frame,
+            },
+            Input::default(),
+        ];
+        let present_side = if inputs[1].source.is_some()
+            || inputs[1].preview.is_some()
+            || self.file_image_diff_cache_new_svg_path.is_some()
+        {
+            1
+        } else {
+            0
+        };
+        // Content, or an added or deleted image: one picture.
+        let single_side = if is_content_view {
+            Some(present_side)
+        } else {
+            self.one_sided_change_side().map(diff_side_index)
+        };
+        if let Some(side) = single_side {
+            inputs[1 - side] = Input::default();
+        }
+        let present = inputs.each_ref().map(|input| input.source.is_some());
+        let group = self.prepare_image_preview(inputs, cap, single_side.is_none(), cx);
+        if let Some(overlay) = image_preview::overlay_viewport(group.clone(), theme, cx) {
+            return PreviewContent::File(overlay);
+        }
+        let fallbacks = [
+            &self.file_image_diff_cache_old,
+            &self.file_image_diff_cache_new,
+        ];
+        let mut image = |side: usize| {
+            if present[side] {
+                self.image_preview_viewport(group.clone(), side, cx)
+            } else if let Some(path) = if side == 0 {
+                self.file_image_diff_cache_old_svg_path.clone()
+            } else {
+                self.file_image_diff_cache_new_svg_path.clone()
+            } {
+                gpui::img(path)
+                    .size_full()
+                    .object_fit(gpui::ObjectFit::Contain)
+                    .with_loading(move || {
+                        div()
+                            .text_size(theme.ui_text(14.0))
+                            .text_color(theme.colors.foreground.secondary)
+                            .child("Processing image...")
+                            .into_any_element()
+                    })
+                    .with_fallback(move || {
+                        div()
+                            .debug_selector(|| "image_preview_unavailable".into())
+                            .text_size(theme.ui_text(14.0))
+                            .text_color(theme.colors.foreground.secondary)
+                            .child("Preview unavailable.")
+                            .into_any_element()
+                    })
+                    .into_any_element()
+            } else if let Some(image) = fallbacks[side].as_ref() {
+                preview_render_image_element(image.clone(), [old_frame, new_frame][side], cap)
+                    .size_full()
+                    .into_any_element()
+            } else {
+                div()
+                    .text_size(theme.ui_text(14.0))
+                    .text_color(theme.colors.foreground.secondary)
+                    .child("No image")
+                    .into_any_element()
+            }
+        };
+        match single_side {
+            Some(side) => PreviewContent::File(image(side)),
+            None => PreviewContent::Diff {
+                old: image(0),
+                new: image(1),
+            },
+        }
     }
 
     pub(super) fn render_selected_file_diff(
@@ -363,106 +470,7 @@ impl DiffRenderer {
                         components::empty_state(theme, "Diff", "Preview unavailable.")
                             .into_any_element()
                     } else {
-                        use crate::view::image_preview::Input;
-                        let old_render = self.file_image_diff_cache_old.clone();
-                        let new_render = self.file_image_diff_cache_new.clone();
-                        let fallbacks = [old_render.clone(), new_render.clone()];
-                        let [old_frame, new_frame] = self.update_file_image_preview_animation(
-                            old_render.as_ref(),
-                            new_render.as_ref(),
-                            window,
-                            cx,
-                        );
-                        let is_content_view = self
-                            .active_repo()
-                            .is_some_and(|repo| self.bound_diff_state(repo).content_preview);
-                        let cap = self
-                            .file_image_diff_cache_path
-                            .as_deref()
-                            .is_some_and(preview_path_uses_scale_down);
-                        let mut inputs = [
-                            Input {
-                                source: self.file_image_sources[0].clone(),
-                                preview: old_render,
-                                frame: old_frame,
-                            },
-                            Input {
-                                source: self.file_image_sources[1].clone(),
-                                preview: new_render,
-                                frame: new_frame,
-                            },
-                            Input::default(),
-                        ];
-                        let present_side = if inputs[1].source.is_some()
-                            || inputs[1].preview.is_some()
-                            || self.file_image_diff_cache_new_svg_path.is_some()
-                        {
-                            1
-                        } else {
-                            0
-                        };
-                        // Content, or an added or deleted image: one picture.
-                        let single_side = if is_content_view {
-                            Some(present_side)
-                        } else {
-                            self.one_sided_change_side().map(image_side_index)
-                        };
-                        if let Some(side) = single_side {
-                            inputs[1 - side] = Input::default();
-                        }
-                        let present = inputs.each_ref().map(|input| input.source.is_some());
-                        let group = self.prepare_image_preview(inputs, cap, cx);
-                        let mut image = |side: usize| {
-                            if present[side] {
-                                self.image_preview_viewport(group.clone(), side, cx)
-                            } else if let Some(path) = if side == 0 {
-                                self.file_image_diff_cache_old_svg_path.clone()
-                            } else {
-                                self.file_image_diff_cache_new_svg_path.clone()
-                            } {
-                                gpui::img(path)
-                                    .size_full()
-                                    .object_fit(gpui::ObjectFit::Contain)
-                                    .with_loading(move || {
-                                        div()
-                                            .text_size(theme.ui_text(14.0))
-                                            .text_color(theme.colors.foreground.secondary)
-                                            .child("Processing image...")
-                                            .into_any_element()
-                                    })
-                                    .with_fallback(move || {
-                                        div()
-                                            .debug_selector(|| "image_preview_unavailable".into())
-                                            .text_size(theme.ui_text(14.0))
-                                            .text_color(theme.colors.foreground.secondary)
-                                            .child("Preview unavailable.")
-                                            .into_any_element()
-                                    })
-                                    .into_any_element()
-                            } else if let Some(image) = fallbacks[side].as_ref() {
-                                preview_render_image_element(
-                                    image.clone(),
-                                    [old_frame, new_frame][side],
-                                    cap,
-                                )
-                                .size_full()
-                                .into_any_element()
-                            } else {
-                                div()
-                                    .text_size(theme.ui_text(14.0))
-                                    .text_color(theme.colors.foreground.secondary)
-                                    .child("No image")
-                                    .into_any_element()
-                            }
-                        };
-                        let content = if let Some(side) = single_side {
-                            crate::view::rendered_preview::PreviewContent::File(image(side))
-                        } else {
-                            crate::view::rendered_preview::PreviewContent::Diff {
-                                old: image(0),
-                                new: image(1),
-                            }
-                        };
+                        let content = self.image_preview_content(theme, window, cx);
                         crate::view::rendered_preview::render(
                             "diff_image",
                             content,
@@ -617,41 +625,90 @@ impl DiffRenderer {
         }
     }
 
-    /// Scrollbar markers where last frame drew the changes. The first frame of
-    /// a preview has nothing measured yet: it places them by row count and asks
-    /// for one more frame, which measures them.
-    pub(in crate::view) fn markdown_diff_scrollbar_markers(
+    pub(in crate::view) fn markdown_diff_layout(&self) -> &rows::MarkdownDocumentLayoutCache {
+        self.diff_markdown.layout(self.diff_view)
+    }
+
+    pub(in crate::view) fn markdown_edit_layout(&self) -> (u64, u64, DiffViewMode, u64) {
+        (
+            self.rendered_file_diff_rev(),
+            self.diff_markdown.seq,
+            self.diff_view,
+            self.markdown_diff_layout().revision(),
+        )
+    }
+
+    pub(in crate::view) fn stream_markdown_measurement(
         &mut self,
-        preview: &crate::view::markdown_preview::MarkdownPreviewDiff,
-        scroll: &gpui::ScrollHandle,
-        window: &mut Window,
+        record: Option<&mut dyn FnMut(Pixels, Pixels, usize, u8)>,
         cx: &mut gpui::Context<Self>,
-    ) -> Vec<components::ScrollbarMarker> {
-        // Measurements are only good for the preview and layout they were taken in.
-        let key = (self.diff_markdown.seq, self.diff_view);
-        let measured = self.diff_markdown.change_extents.take();
-        let measured_key = self.diff_markdown.change_extents_key.replace(key);
-        let content_height =
-            f32::from(scroll.bounds().size.height + scroll.max_offset().y.max(px(0.0)));
-        if measured_key == Some(key) && !measured.is_empty() && content_height > 0.0 {
-            return crate::view::markdown_scrollbar::scrollbar_markers_for_extents(
-                &measured,
-                content_height,
-            );
+    ) -> Option<Pixels> {
+        let width = self.measured_content_width?;
+        let single = self.is_file_preview_active();
+        if single {
+            self.ensure_single_markdown_preview_cache(cx);
+        } else {
+            self.ensure_file_markdown_preview_cache(cx);
         }
-        if self.diff_markdown.change_extents_requested != Some(key) {
-            self.diff_markdown.change_extents_requested = Some(key);
-            let view = cx.entity();
-            window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
+        self.markdown_preview_row_count()?;
+        let scale = crate::ui_scale::UiScale::current(cx);
+        let edge = scale.px(MARKDOWN_PREVIEW_DOCUMENT_EDGE_GAP_PX);
+        let mut context = rows::MarkdownDocumentContext {
+            diagram_heights: crate::view::diagram_preview::block::DiagramHeights::new(cx),
+            blocks: self.worktree_markdown.blocks.clone(),
+            ..rows::MarkdownDocumentContext::detached(self.theme, scale.percent())
+        };
+        if single {
+            let Loadable::Ready(doc) = &self.worktree_markdown.document else {
+                return None;
+            };
+            let projected = self.worktree_markdown.disclosures.project(doc);
+            let height = context.estimated_document_height(&projected, width) + edge * 2.;
+            return Some(height);
         }
-        match self.diff_view {
-            DiffViewMode::Inline => {
-                crate::view::markdown_scrollbar::scrollbar_markers_for_document(&preview.inline)
-            }
-            DiffViewMode::Split => {
-                crate::view::markdown_scrollbar::scrollbar_markers_for_diff_preview(preview)
-            }
+        let Loadable::Ready(diff) = &self.diff_markdown.preview else {
+            return None;
+        };
+        let split =
+            (self.diff_view == DiffViewMode::Split).then(|| self.markdown_split_geometry(px(0.)));
+        let labels = if split.is_some() {
+            scale.px(components::CONTROL_HEIGHT_PX)
+        } else {
+            px(0.0)
+        };
+        context.layout = self.markdown_diff_layout().clone();
+        let body = context.measure_diff(diff, width, split, labels + edge, record);
+        Some(labels + body + edge * 2.)
+    }
+
+    pub(super) fn markdown_scroll(
+        &self,
+        own: &gpui::UniformListScrollHandle,
+    ) -> (gpui::ScrollHandle, Pixels) {
+        if let Some(stream) = self.stream_scroll() {
+            return (stream.clone(), px(0.0));
         }
+        let gutter =
+            components::Scrollbar::visible_gutter(own, components::ScrollbarAxis::Vertical);
+        (own.0.borrow().base_handle.clone(), gutter)
+    }
+
+    fn markdown_split_geometry(&self, scrollbar_gutter: Pixels) -> (Pixels, f32) {
+        // The split's two sides share the width left of the scrollbar but for
+        // the 1px divider, clamped like the text split's columns.
+        let split_available =
+            (self.main_pane_content_width() - scrollbar_gutter - px(1.0)).max(px(0.0));
+        let (split_left_w, _) = diff_split_column_widths_from_available(
+            split_available,
+            px(DIFF_SPLIT_COL_MIN_PX),
+            self.diff_split_ratio,
+        );
+        let split_ratio = if split_available > px(0.0) {
+            split_left_w / split_available
+        } else {
+            0.5
+        };
+        (split_available, split_ratio)
     }
 
     fn render_markdown_diff_preview(
@@ -675,32 +732,15 @@ impl DiffRenderer {
 
         self.maybe_autoscroll_diff_to_first_change();
 
-        let scroll_handle = self.diff_scroll.0.borrow().base_handle.clone();
-        let scrollbar_markers =
-            self.markdown_diff_scrollbar_markers(&preview, &scroll_handle, window, cx);
+        let (scroll_handle, scrollbar_gutter, scrollbar) =
+            self.markdown_map_scrollbar(ui_scale_percent, cx);
+        let section = scrollbar.is_none();
         let editor_font_family: SharedString =
             crate::font_preferences::current_editor_font_family(cx).into();
         let image_root = self.markdown_preview_image_root();
         // Built once for both sides of a split: each matcher compiles a regex.
         let query = self.markdown_preview_search_query();
-        let scrollbar_gutter = components::Scrollbar::visible_gutter(
-            scroll_handle.clone(),
-            components::ScrollbarAxis::Vertical,
-        );
-        // The split's two sides share the width left of the scrollbar but for
-        // the 1px divider, clamped like the text split's columns.
-        let split_available =
-            (self.main_pane_content_width() - scrollbar_gutter - px(1.0)).max(px(0.0));
-        let (split_left_w, _) = diff_split_column_widths_from_available(
-            split_available,
-            px(DIFF_SPLIT_COL_MIN_PX),
-            self.diff_split_ratio,
-        );
-        let split_ratio = if split_available > px(0.0) {
-            split_left_w / split_available
-        } else {
-            0.5
-        };
+        let (split_available, split_ratio) = self.markdown_split_geometry(scrollbar_gutter);
         // One document listener serves both sides of a split.
         let row_boxes = rows::MarkdownRowBoxes::default();
         let diagram_heights = crate::view::diagram_preview::block::DiagramHeights::new(cx);
@@ -718,13 +758,17 @@ impl DiffRenderer {
                 blocks: Default::default(),
                 view: Some(cx.entity().into()),
                 text_region: region,
-                change_bar_color: None,
+                change_bar_color: this
+                    .text_change_side()
+                    .filter(|file| {
+                        region == DiffTextRegion::Inline || diff_side_index(*file) == side
+                    })
+                    .map(|file| rows::whole_file_bar_color(theme, file)),
                 query: query.clone(),
                 reveal: this.markdown_interaction.reveal.clone(),
                 scroll: Some(scroll_handle.clone()),
                 diagram_heights: diagram_heights.clone(),
                 hovered_link: this.markdown_interaction.hovered_link.clone(),
-                change_extents: Some(this.diff_markdown.change_extents.clone()),
                 layout: this.diff_markdown.layouts[side].clone(),
                 // Only the split's new side is parsed from the working-tree file.
                 disclosures: None,
@@ -732,19 +776,23 @@ impl DiffRenderer {
                 tasks_editable: region == DiffTextRegion::SplitRight
                     && this.markdown_preview_tasks_editable(),
             };
+        let primary = match self.diff_view {
+            DiffViewMode::Inline => context(self, DiffTextRegion::Inline, 2),
+            DiffViewMode::Split => context(self, DiffTextRegion::SplitLeft, 0),
+        };
         let body = match self.diff_view {
             DiffViewMode::Inline => rows::render_markdown_document_with_blocks(
                 tab_width,
                 &preview.inline,
                 &preview.inline_blocks,
-                &context(self, DiffTextRegion::Inline, 2),
+                &primary,
             ),
             DiffViewMode::Split => rows::render_markdown_diff_split(
                 tab_width,
                 &preview,
-                &context(self, DiffTextRegion::SplitLeft, 0),
+                &primary,
                 &context(self, DiffTextRegion::SplitRight, 1),
-                split_ratio,
+                (split_available, split_ratio),
             ),
         };
         let split_handle = |this: &Self, id, idle_line, cx: &mut gpui::Context<Self>| {
@@ -762,16 +810,28 @@ impl DiffRenderer {
             MARKDOWN_PREVIEW_DOCUMENT_EDGE_GAP_PX,
             ui_scale_percent,
         );
+        if !section {
+            self.measure_markdown_map(&preview, &primary, edge_gap, window, cx);
+        }
         div()
             .id("diff_markdown_preview_container")
             .debug_selector(|| "diff_markdown_preview_container".to_string())
             .relative()
-            .h_full()
+            .w_full()
+            .when(!section, |d| d.h_full())
             .min_h(px(0.0))
             .flex()
             .flex_col()
             .bg(theme.colors.surface.canvas)
             .when(self.diff_view == DiffViewMode::Split, |container| {
+                let label = |width: f32, text: &'static str| {
+                    div()
+                        .flex_1()
+                        .flex_grow(width)
+                        .min_w(px(0.0))
+                        .px_2()
+                        .child(text)
+                };
                 container.child(
                     div().pr(scrollbar_gutter).child(
                         div()
@@ -783,28 +843,14 @@ impl DiffRenderer {
                             .items_center()
                             .text_size(theme.ui_text(12.0))
                             .text_color(theme.colors.foreground.secondary)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .flex_grow(split_ratio)
-                                    .min_w(px(0.0))
-                                    .px_2()
-                                    .child("A (before)"),
-                            )
+                            .child(label(split_ratio, "A (before)"))
                             .child(split_handle(
                                 self,
                                 "markdown_split_resize_handle_header",
                                 Some(theme.colors.stroke.default),
                                 cx,
                             ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .flex_grow(1.0 - split_ratio)
-                                    .min_w(px(0.0))
-                                    .px_2()
-                                    .child("B (after)"),
-                            ),
+                            .child(label(1.0 - split_ratio, "B (after)")),
                     ),
                 )
             })
@@ -812,30 +858,23 @@ impl DiffRenderer {
                 div()
                     .id("diff_markdown_preview_scroll_area")
                     .relative()
-                    .flex_1()
+                    .when(!section, |d| d.flex_1())
                     .min_h(px(0.0))
                     .child(
                         div()
                             .id("diff_markdown_preview_document")
                             .debug_selector(|| "diff_markdown_preview_document".to_string())
-                            .size_full()
+                            .w_full()
                             .min_h(px(0.0))
-                            .overflow_y_scroll()
-                            .track_scroll(&scroll_handle)
+                            .when(!section, |d| {
+                                d.h_full().overflow_y_scroll().track_scroll(&scroll_handle)
+                            })
                             .pt(edge_gap)
                             .pb(edge_gap)
                             .pr(scrollbar_gutter)
                             .child(body),
                     )
-                    .child(
-                        components::Scrollbar::new(
-                            "diff_markdown_preview_scrollbar",
-                            scroll_handle,
-                        )
-                        .markers(scrollbar_markers)
-                        .always_visible()
-                        .render(theme),
-                    )
+                    .children(scrollbar.map(|bar| bar.render(theme)))
                     // Over the divider, the height of the viewport rather than
                     // of the document; the spacers take no pointer events.
                     .when(self.diff_view == DiffViewMode::Split, |area| {

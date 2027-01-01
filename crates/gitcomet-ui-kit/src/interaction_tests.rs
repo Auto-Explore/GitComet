@@ -35,6 +35,7 @@ struct Fixture {
     clicks: usize,
     menu_clicks: usize,
     menu_open: bool,
+    menu_disabled: bool,
     parent_keys: usize,
     source_clicks: usize,
 }
@@ -59,6 +60,7 @@ impl Fixture {
             clicks: 0,
             menu_clicks: 0,
             menu_open: false,
+            menu_disabled: false,
             parent_keys: 0,
             source_clicks: 0,
         }
@@ -66,14 +68,13 @@ impl Fixture {
 
     fn button(&self) -> Button {
         let mut button = Button::new("subject", "Action")
-            .style(match self.kind {
-                FixtureKind::Button(style) => style,
-                _ => ButtonStyle::Subtle,
-            })
-            .disabled(self.state.disabled)
+            .disabled_when(self.state.disabled, "Open a repository first.")
             .selected(self.state.selected.is_some())
             .open(self.state.open)
             .busy(self.state.busy);
+        if let FixtureKind::Button(style) = self.kind {
+            button = button.style(style);
+        }
         if self.explicit_focus {
             button = button.focus_handle(self.focus.clone());
         }
@@ -165,7 +166,7 @@ impl Render for Fixture {
                 "subject",
                 crate::components::ContextMenuText::new("Menu action"),
             )
-            .disabled(self.state.disabled)
+            .disabled_reason(self.state.disabled.then_some("Open a repository first."))
             .on_select(theme, 100, cx, |this, _, _, _| this.clicks += 1)
             .debug_selector(|| "subject".to_string())
             .w(px(100.0))
@@ -222,7 +223,9 @@ impl Render for Fixture {
             }
             FixtureKind::Split => SplitButton::action_menu(
                 self.button(),
-                Button::new("menu", "v").open(self.menu_open),
+                Button::new("menu", "v")
+                    .open(self.menu_open)
+                    .disabled_when(self.menu_disabled, "There are no other actions."),
                 theme,
                 cx,
                 |this, _, _, _| this.clicks += 1,
@@ -662,6 +665,27 @@ fn disabled_buttons_share_activation_and_tab_policy(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn disabling_either_split_segment_leaves_the_other_active(cx: &mut TestAppContext) {
+    for (action_disabled, menu_disabled) in [(true, false), (false, true), (true, true)] {
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut view = Fixture::new(themes()[0], FixtureKind::Split, false, cx);
+            view.state = view.state.disabled(action_disabled);
+            view.menu_disabled = menu_disabled;
+            view
+        });
+        redraw(cx);
+        for id in ["subject", "menu"] {
+            let position = cx.debug_bounds(id).unwrap().center();
+            cx.simulate_click(position, Modifiers::default());
+        }
+        cx.update(|_, app| {
+            assert_eq!(view.read(app).clicks, usize::from(!action_disabled));
+            assert_eq!(view.read(app).menu_clicks, usize::from(!menu_disabled));
+        });
+    }
+}
+
+#[gpui::test]
 fn split_segments_track_open_and_busy_independently(cx: &mut TestAppContext) {
     for theme in themes() {
         let (view, cx) =
@@ -1059,8 +1083,14 @@ fn discrete_control_styles_and_activation_are_owned_by_the_interaction_kit() {
         &crate::test_support::source_guards::DiscreteControlAllowlist {
             // Editing focus is intentionally different from a discrete action.
             custom_styling: &["interaction.rs", "text_input/render.rs"],
-            release_gestures: &["text_input/render.rs"],
-            primary_press: &["text_input/clipboard.rs", "text_input/render.rs"],
+            // The title bar's window drag and the frame's resize band are
+            // gestures; its window controls use on_activate.
+            release_gestures: &["text_input/render.rs", "window_chrome/title_bar.rs"],
+            primary_press: &[
+                "text_input/clipboard.rs",
+                "text_input/render.rs",
+                "window_chrome/title_bar.rs",
+            ],
             context_press: &["text_input/clipboard.rs", "text_input/render.rs"],
         },
     );

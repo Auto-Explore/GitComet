@@ -19,6 +19,7 @@ members = [
   "crates/gitcomet-state",
   "crates/gitcomet-fs-watch",
   "crates/gitcomet-syntax",
+  "crates/gitcomet-test-startup",
   "crates/gitcomet-text",
   "crates/gitcomet-tree-sitter-alloc",
   "crates/gitcomet-ui-gpui",
@@ -102,12 +103,12 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.3.6"
+version = "0.4.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 authors = ["AutoExplore Oy <info@autoexplore.ai>"]
 repository = "https://github.com/Auto-Explore/GitComet"
-rust-version = "1.100.0"
+rust-version = "1.100.1"
 
 [patch.crates-io]
 # block 0.1.6 has no released fix for its uninhabited extern class static.
@@ -132,6 +133,7 @@ gitcomet-markdown = { path = "crates/gitcomet-markdown" }
 gitcomet-perf = { path = "crates/gitcomet-perf" }
 gitcomet-state = { path = "crates/gitcomet-state" }
 gitcomet-syntax = { path = "crates/gitcomet-syntax" }
+gitcomet-test-startup = { path = "crates/gitcomet-test-startup" }
 gitcomet-text = { path = "crates/gitcomet-text" }
 gitcomet-tree-sitter-alloc = { path = "crates/gitcomet-tree-sitter-alloc" }
 gitcomet-ui-gpui = { path = "crates/gitcomet-ui-gpui", default-features = false }
@@ -148,24 +150,25 @@ bumpalo = "3.20.4"
 clap = { version = "4.6.10", features = ["derive", "string"] }
 criterion = "0.8.2"
 crc32fast = "1.5"
-flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+flate2 = { version = "1.2", default-features = false, features = ["zlib-rs"] }
 # Charset guess for files that are not UTF-8 (the detector Firefox uses).
 chardetng = { version = "1.0.0", default-features = false }
-# Runs the tree-sitter allocator install before `main` in every binary that
-# links gitcomet-tree-sitter-alloc, tests included, so no process ever switches
-# allocators while tree-sitter is already holding blocks. Already in the graph
-# via gpui, so this adds no new compilation.
-ctor = "1.0.14"
+# Runs setup before `main`. The tree-sitter allocator install, in every binary
+# that links gitcomet-tree-sitter-alloc, tests included, so no process ever
+# switches allocators while tree-sitter is already holding blocks. And the
+# descriptor limit in test binaries (gitcomet-test-startup). GUI builds already
+# have it in the graph via gpui.
+ctor = "1.0.15"
 # Groovy grammar: the `tree-sitter-groovy` crate name is taken by amaanq's fork,
 # which ships no highlights query. This one does.
-dekobon-tree-sitter-groovy = "0.7.0"
+dekobon-tree-sitter-groovy = "0.9.0"
 # Vendored as a library; see vendor/README.md.
 difftastic = { path = "vendor/difftastic" }
 dispatch2 = "0.3.1"
 embed-resource = "3"
 # Already in the tree via gix-filter; decodes and encodes non-UTF-8 file text.
 encoding_rs = { version = "0.8.44", default-features = false, features = ["alloc", "fast-legacy-encode"] }
-faster-hex = { version = "2.1.0", default-features = false, features = ["std"] }
+faster-hex = { version = "2.2.0", default-features = false, features = ["std"] }
 # Already in the tree via gix-index; the timestamp type of an in-memory index.
 filetime = "0.2.30"
 fnv = "1.0.7"
@@ -182,23 +185,23 @@ gix-quote = "0.10.2"
 gix-validate = "0.13.2"
 hmac = "0.13.0"
 glob = "0.3.4"
-gpui = { package = "gpui-ce", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc" }
-gpui_platform = { package = "gpui_ce_platform", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc", features = ["font-kit"] }
-gpui_wgpu = { package = "gpui_ce_wgpu", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc" }
-gpui_parley = { package = "gpui_ce_parley", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc", default-features = false }
+gpui = { package = "gpui-ce", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }
+gpui_platform = { package = "gpui_ce_platform", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c", features = ["font-kit"] }
+gpui_wgpu = { package = "gpui_ce_wgpu", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }
+gpui_parley = { package = "gpui_ce_parley", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c", default-features = false }
 # The portable glyph rasterizer the kit's test text backend paints with.
-gpui_render = { package = "gpui_ce_render", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc", features = ["swash"] }
-gpui_shared_string = { package = "gpui_ce_shared_string", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc" }
-gpui_sum_tree = { package = "gpui_ce_sum_tree", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc" }
+gpui_render = { package = "gpui_ce_render", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c", features = ["swash"] }
+gpui_shared_string = { package = "gpui_ce_shared_string", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }
+gpui_sum_tree = { package = "gpui_ce_sum_tree", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }
 # Already in the graph through gpui_platform; the app builds the Windows
 # platform itself to opt out of accessibility.
-gpui_windows = { package = "gpui_ce_windows", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc" }
+gpui_windows = { package = "gpui_ce_windows", git = "https://github.com/Havunen/gpui-ce.git", rev = "c2c9279df1f372c244341c846f41733e2eee2c0c" }
 hashbrown = "0.17.2"
 http = "1.6.0"
 image = "0.25.10"
 fast_image_resize = { version = "6.2.0", features = ["image"] }
 # Already in the dependency graph; merges sorted reference streams lazily.
-itertools = "0.15.0"
+itertools = "0.16.0"
 jiff = "1.1"
 json5 = "1.3"
 libc = "0.2"
@@ -212,14 +215,14 @@ md-5 = "0.11"
 memchr = "2.8.4"
 metal = "0.33"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["simd"] }
-notify = "9.0.0"
+notify = "9.0.1"
 objc2-core-foundation = { version = "0.3.2", default-features = false }
 objc2-core-services = { version = "0.3.2", default-features = false }
 once_cell = "1.21.4"
 palette = "0.7.7"
 percent-encoding = "2.3.2"
 pretty_assertions = "1.4.1"
-process-wrap = { version = "11.0.0", default-features = false, features = ["std", "creation-flags", "job-object", "process-group"] }
+process-wrap = { version = "11.1.0", default-features = false, features = ["std", "creation-flags", "job-object", "process-group"] }
 radix-heap = "0.4.2"
 raw-window-handle = "0.6"
 regex = "1.13.2"
@@ -229,23 +232,24 @@ resvg = { version = "0.51.0", default-features = false, features = ["text", "sys
 # Match resvg's usvg version for the vendored Mermaid renderer's PNG output.
 usvg = { version = "0.51.0", default-features = false }
 strum = { version = "0.28", default-features = false, features = ["derive"] }
-rustc-hash = "2.1.4"
-rustfs-mimalloc = "0.8.0"
-rustfs-mimalloc-sys = "0.8.0"
-rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
+rustc-hash = "2.1.5"
+rustfs-mimalloc = "0.8.2"
+rustfs-mimalloc-sys = "0.8.2"
+rustix = { version = "1.1.7", default-features = false, features = ["std", "process"] }
 same-file = "1.0.6"
 semver = "1.0.28"
 sha2 = "0.11.3"
 schemars = "1.2.3"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-signal-hook = "0.4.6"
+signal-hook = "0.4.7"
 shlex = "2"
 # Already in the tree via gpui-ce; glyph advances for the vendored Mermaid
 # renderer's text measurement.
 skrifa = "0.50"
-smallvec = "1.16.6"
+smallvec = "2.0.0"
 smol = "2.0.2"
+socket2 = "0.6.7"
 stats_alloc = { version = "0.1.10", features = ["nightly"] }
 streaming-iterator = "0.1.9"
 strsim = "0.11.1"
@@ -254,9 +258,9 @@ sys-locale = "0.3.2"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tempfile = "3.27.0"
 thiserror = "2.0"
-tree-sitter = "0.27.2"
+tree-sitter = "0.27.3"
 typed-arena = "2.0.2"
-uuid = { version = "1.29.3", features = ["serde", "v4"] }
+uuid = { version = "1.30.0", features = ["serde", "v4"] }
 # Fifteen of the grammars below are `path = "vendor/..."` purely to shrink the
 # release binary: they are upstream's source, regenerated with a larger
 # small-state threshold. tree-sitter's generator gives a parse state either a
@@ -289,7 +293,7 @@ tree-sitter-clojure-orchard = "0.2.9"
 tree-sitter-caddyfile = { path = "vendor/tree-sitter-caddyfile" }
 # Written here rather than vendored: no CIL or crontab grammar exists upstream.
 tree-sitter-cil = { path = "vendor/tree-sitter-cil" }
-tree-sitter-cmake = "0.7.6"
+tree-sitter-cmake = "0.7.7"
 tree-sitter-commonlisp = "0.4.1"
 # Dockerfile / Containerfile. The crate is named for the OCI-neutral spelling but
 # the grammar is the Docker one.
@@ -380,7 +384,7 @@ tree-sitter-pascal = "0.10.2"
 # vendor/tree-sitter-properties/Cargo.toml.
 tree-sitter-properties = { path = "vendor/tree-sitter-properties" }
 tree-sitter-proto = "0.6.1"
-tree-sitter-python-orchard = "0.6.0"
+tree-sitter-python-orchard = "0.6.2"
 tree-sitter-qmljs = "0.3.1"
 tree-sitter-r = "1.3.0"
 tree-sitter-racket = "0.25.0"
@@ -414,11 +418,12 @@ tree-sitter-xml = "0.7.0"
 tree-sitter-yaml = "0.7.2"
 tree-sitter-zig = "1.1.2"
 unicode-normalization = "0.1.26"
-unicode-segmentation = "1.13.3"
+unicode-segmentation = "1.14.0"
+unicode-width = "0.2.3"
 # Default features on purpose: system proxy settings, the OS trust store and
 # IPv4/IPv6 fallback are what users' networks need. `gitcomet-http` owns it.
-reqwest = { version = "0.13.5", features = ["gzip", "socks"] }
-tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
+reqwest = { version = "0.13.6", features = ["gzip", "socks"] }
+tokio = { version = "1.55.1", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
 url = "2.5.9"
 wayland-client = "0.31.15"
 winapi-util = "0.1.11"
@@ -433,6 +438,11 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(gitcomet_probe_legacy_repo
 [profile.dev]
 incremental = true
 opt-level = 0
+# Debug info stays in `.dwo` files next to the objects, so that the linker does
+# not copy hundreds of megabytes of it after every edit. Debuggers and backtraces
+# find it there, in the build folder. This is the default on macOS, and Windows
+# always keeps it in a `.pdb`.
+split-debuginfo = "unpacked"
 
 # Dependencies use the same settings under `cargo build` and `cargo test` (the
 # test profile inherits this), so switching between them reuses every artifact.
@@ -493,8 +503,13 @@ debug-assertions = true
 overflow-checks = true
 
 # Overrides the inherited dev dependency debug info.
+# A crate that build scripts or proc macros share with the program compiles once
+# only if both copies have the same settings, and the profile's codegen units do
+# not reach build dependencies. Those keep Cargo's default of 16 this way: split
+# into 256, they take longer to compile.
 [profile.ci-test.package."*"]
 debug = 0
+codegen-units = 16
 
 [profile.ci-test.package.gitcomet-ui-gpui]
 opt-level = 0
@@ -521,6 +536,9 @@ split-debuginfo = "off"
 lto = "off"
 codegen-units = 256
 incremental = false
+
+[profile.ci-bench.package."*"]
+codegen-units = 16
 
 [profile.release]
 lto = "fat"

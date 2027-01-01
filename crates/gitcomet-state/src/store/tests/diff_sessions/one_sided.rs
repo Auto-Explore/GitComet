@@ -2,6 +2,108 @@ use super::*;
 use gitcomet_core::domain::{DiffPreviewTextSide, FileDiffImage, FileDiffText};
 
 #[test]
+fn a_deleted_file_blames_the_side_still_on_screen() {
+    use crate::diff_session::DiffSession;
+    use gitcomet_core::domain::BlameSource;
+
+    let path = PathBuf::from("file.txt");
+    let base = CommitId("base".into());
+    let tip = CommitId("tip".into());
+    for (target, expected) in [
+        (
+            worktree("file.txt"),
+            BlameSource::WorkingTree(DiffArea::Staged),
+        ),
+        (
+            DiffTarget::working_tree(path.clone(), DiffArea::Staged),
+            BlameSource::Revision(None),
+        ),
+        (
+            DiffTarget::commit(tip.clone(), path.clone()),
+            BlameSource::Revision(Some("tip^1".into())),
+        ),
+        (
+            DiffTarget::commit_range(base.clone(), Some(tip), Some(path.clone())),
+            BlameSource::Revision(Some("base".into())),
+        ),
+        (
+            DiffTarget::commit_range(base, None, Some(path.clone())),
+            BlameSource::Revision(Some("base".into())),
+        ),
+    ] {
+        let mut session = DiffSession::new(target);
+        session.one_sided_side = Some(DiffPreviewTextSide::Old);
+        assert_eq!(session.blame_source(), Some((path.clone(), expected)));
+    }
+}
+
+#[test]
+fn a_late_deletion_patch_retargets_blame_after_the_previous_load_finishes() {
+    use gitcomet_core::domain::BlameSource;
+
+    for patch_first in [true, false] {
+        let (mut repos, ids, mut state, repo_id) = setup();
+        let lifetime = state.repos[0].lifetime();
+        let view = DiffViewId::next();
+        let target = worktree("a.rs");
+        let mut send = |event| reduce(&mut repos, &ids, &mut state, Msg::DiffSession(event));
+        let open = send(DiffSessionMsg::Open {
+            repo_id,
+            lifetime,
+            view,
+            target: target.clone(),
+            request: None,
+        });
+        let generation = session_effect(&open).generation;
+        let first = send(DiffSessionMsg::LoadBlame {
+            repo_id,
+            lifetime,
+            view,
+        });
+        assert!(matches!(
+            session_effect(&first).work,
+            DiffSessionWork::Blame {
+                source: BlameSource::WorkingTree(DiffArea::Unstaged),
+                ..
+            }
+        ));
+        let loaded = |content| DiffSessionMsg::Loaded {
+            repo_id,
+            lifetime,
+            view,
+            generation,
+            content,
+        };
+        let patch = loaded(DiffSessionContent::Patch(Ok(Diff::from_unified(
+            target,
+            "diff --git a/a.rs b/a.rs\ndeleted file mode 100644\n@@ -1 +0,0 @@\n-old\n",
+        ))));
+        let blame = loaded(DiffSessionContent::Blame(Ok(Vec::new())));
+        let [first, second] = if patch_first {
+            [patch, blame]
+        } else {
+            [blame, patch]
+        };
+        assert!(send(first).is_empty());
+        let effects = send(second);
+        assert!(matches!(
+            session_effect(&effects).work,
+            DiffSessionWork::Blame {
+                source: BlameSource::WorkingTree(DiffArea::Staged),
+                ..
+            }
+        ));
+        assert!(send(loaded(DiffSessionContent::Blame(Ok(Vec::new())))).is_empty());
+        let session = &state.repos[0].diff_sessions[&view];
+        assert_eq!(
+            session.blame_source,
+            Some(BlameSource::WorkingTree(DiffArea::Staged))
+        );
+        assert!(matches!(session.blame, Loadable::Ready(_)));
+    }
+}
+
+#[test]
 fn a_hosted_pane_follows_its_own_patch_across_retargets() {
     use DiffPreviewTextSide::{New, Old};
 

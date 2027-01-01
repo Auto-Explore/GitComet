@@ -5,9 +5,7 @@ async fn blame_is_available_and_rendered_while_editing(cx: &mut gpui::TestAppCon
     // The editor used to leave Blame inert: the toggle was reachable but the
     // buffer had no annotation column, so turning it on did nothing visible.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(950);
     let workdir = unique_workdir("file_editor_blame");
@@ -38,9 +36,8 @@ async fn annotate_column_is_resizable_while_editing(cx: &mut gpui::TestAppContex
     // The editor drew the annotation column but mounted no drag handle, so the
     // column was stuck at whatever width the diff view had last left it at.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    let renderer = diff_renderer(cx, &view);
 
     let repo_id = gitcomet_state::model::RepoId(952);
     let workdir = unique_workdir("file_editor_annotate_resize");
@@ -53,7 +50,7 @@ async fn annotate_column_is_resizable_while_editing(cx: &mut gpui::TestAppContex
 
     let offset = editor_annotate_handle_offset(cx);
     let column_width = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         pane.annotate_column_width_px(crate::ui_scale::DEFAULT_UI_SCALE_PERCENT)
     });
     assert!(
@@ -65,7 +62,7 @@ async fn annotate_column_is_resizable_while_editing(cx: &mut gpui::TestAppContex
     drag_annotate_handle(cx, 60.0);
 
     cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         assert_eq!(
             pane.annotate_column_width, 360.0,
             "dragging 60px right at 100% ui scale must widen the column by 60"
@@ -87,7 +84,7 @@ async fn annotate_column_is_resizable_while_editing(cx: &mut gpui::TestAppContex
     drag_annotate_handle(cx, 1_000.0);
     cx.update(|_window, app| {
         assert_eq!(
-            view.read(app).diff_renderer.read(app).annotate_column_width,
+            renderer.read(app).annotate_column_width,
             crate::view::rows::DIFF_ANNOTATION_MAX_WIDTH_PX,
             "the drag must clamp at the maximum column width"
         );
@@ -97,7 +94,7 @@ async fn annotate_column_is_resizable_while_editing(cx: &mut gpui::TestAppContex
     drag_annotate_handle(cx, -1_000.0);
     cx.update(|_window, app| {
         assert_eq!(
-            view.read(app).diff_renderer.read(app).annotate_column_width,
+            renderer.read(app).annotate_column_width,
             crate::view::rows::DIFF_ANNOTATION_MIN_WIDTH_PX,
             "the drag must clamp at the minimum column width"
         );
@@ -112,9 +109,7 @@ async fn annotate_resize_handle_waits_for_the_column_it_resizes(cx: &mut gpui::T
     // the handle has to follow the column rather than the toggle: gated on
     // `annotation_active()` it would sit at x=0 over a column nobody drew.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(953);
     let workdir = unique_workdir("file_editor_annotate_no_blame");
@@ -217,9 +212,7 @@ fn blame_lines_shift_with_unsaved_edits_instead_of_vanishing() {
 #[gpui::test]
 async fn editing_mid_file_keeps_blame_above_the_edit(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(958);
     let workdir = unique_workdir("file_editor_blame_watermark");
@@ -236,7 +229,7 @@ async fn editing_mid_file_keeps_blame_above_the_edit(cx: &mut gpui::TestAppConte
     });
     cx.run_until_parked();
 
-    let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
+    let diff_renderer = diff_renderer(cx, &view);
     cx.update(|_window, app| {
         assert_eq!(
             diff_renderer.read(app).file_editor_first_dirty_line(),
@@ -318,9 +311,7 @@ async fn editing_mid_file_keeps_blame_above_the_edit(cx: &mut gpui::TestAppConte
 #[gpui::test]
 async fn a_stashed_buffer_brings_its_blame_watermark_back(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(959);
     let workdir = unique_workdir("file_editor_blame_stash");
@@ -337,7 +328,7 @@ async fn a_stashed_buffer_brings_its_blame_watermark_back(cx: &mut gpui::TestApp
     });
     cx.run_until_parked();
 
-    let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
+    let diff_renderer = diff_renderer(cx, &view);
     let at = contents.find("three").expect("fixture line");
     cx.update(|_window, app| {
         diff_renderer.update(app, |pane, cx| {
@@ -429,6 +420,60 @@ fn open_annotated_editor(
     cx.run_until_parked();
 }
 
+/// A buffer has one more row than line breaks, and blame has one entry per
+/// line. Counting the empty row after the final newline as a line put every
+/// annotation below an edit on the line above's commit.
+#[gpui::test]
+async fn an_edit_that_adds_no_line_keeps_blame_on_its_lines(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+
+    let repo_id = gitcomet_state::model::RepoId(961);
+    let workdir = unique_workdir("file_editor_blame_line_delta");
+    let file_rel = std::path::PathBuf::from("main.rs");
+    std::fs::write(workdir.join(&file_rel), "fn main() {}\nfn other() {}\n")
+        .expect("write fixture");
+    open_annotated_editor(cx, &view, repo_id, &workdir, &file_rel);
+    let diff_renderer = diff_renderer(cx, &view);
+    let type_at_the_start = |cx: &mut gpui::VisualTestContext, text: &str| {
+        cx.update(|_window, app| {
+            diff_renderer.update(app, |pane, cx| {
+                pane.file_editor_input.update(cx, |input, cx| {
+                    input.replace_utf8_range(0..0, text, cx);
+                });
+            });
+        });
+        cx.run_until_parked();
+    };
+    let blame_line_of_the_last_row = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let pane = diff_renderer.read(app);
+            let last_row = pane.file_editor_input.read(app).text().lines().count() - 1;
+            file_editor_blame_line_for_editor_line(
+                last_row,
+                pane.file_editor_first_dirty_line(),
+                pane.file_editor_blame_line_delta(app),
+            )
+        })
+    };
+
+    type_at_the_start(cx, "pub ");
+    assert_eq!(
+        blame_line_of_the_last_row(cx),
+        Some(2),
+        "`fn other` is still the revision's second line"
+    );
+
+    type_at_the_start(cx, "// header\n");
+    assert_eq!(
+        blame_line_of_the_last_row(cx),
+        Some(2),
+        "one line was added above it"
+    );
+
+    let _ = std::fs::remove_dir_all(&workdir);
+}
+
 /// Left offset of the annotate resize handle within the editor. Panics if the
 /// handle is absent.
 fn editor_annotate_handle_offset(cx: &mut gpui::VisualTestContext) -> Pixels {
@@ -439,37 +484,4 @@ fn editor_annotate_handle_offset(cx: &mut gpui::VisualTestContext) -> Pixels {
         .debug_bounds("file_editor")
         .expect("expected `file_editor` bounds");
     handle.center().x - editor.left()
-}
-
-/// Press the handle and drag it `dx` to the right. Two moves: gpui starts the
-/// drag on the first button-held move and only delivers `DragMoveEvent` on the
-/// ones after it.
-fn drag_annotate_handle(cx: &mut gpui::VisualTestContext, dx: f32) {
-    let start = cx
-        .debug_bounds("annotate_resize_handle")
-        .expect("expected the annotate resize handle")
-        .center();
-    cx.simulate_mouse_move(start, None, Modifiers::default());
-    cx.simulate_event(MouseDownEvent {
-        position: start,
-        modifiers: Modifiers::default(),
-        button: MouseButton::Left,
-        click_count: 1,
-        first_mouse: false,
-    });
-    cx.simulate_mouse_move(
-        point(start.x + px(dx.signum() * 8.0), start.y),
-        Some(MouseButton::Left),
-        Modifiers::default(),
-    );
-    draw_and_drain_test_window(cx);
-    let end = point(start.x + px(dx), start.y);
-    cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
-    cx.simulate_event(MouseUpEvent {
-        position: end,
-        modifiers: Modifiers::default(),
-        button: MouseButton::Left,
-        click_count: 1,
-    });
-    draw_and_drain_test_window(cx);
 }

@@ -407,6 +407,13 @@ impl WindowHostImpl for SettingsHost {
         });
         Ok(())
     }
+    fn progress(
+        &self,
+        _spec: gitcomet_extension_api::ProgressCardSpec,
+        _cx: &mut App,
+    ) -> Result<gitcomet_extension_api::ProgressCard, HostError> {
+        Err(HostError::Unsupported)
+    }
     fn open_window(
         &self,
         title: SharedString,
@@ -414,14 +421,8 @@ impl WindowHostImpl for SettingsHost {
         on_closed: OnWindowClosed,
         cx: &mut App,
     ) -> Result<PopOutWindow, HostError> {
-        crate::view::pop_out::open(
-            self.handle()?,
-            self.window.window_id(),
-            title,
-            content,
-            on_closed,
-            cx,
-        )
+        self.live()?;
+        crate::view::pop_out::open(self.window.window_id(), title, content, on_closed, cx)
     }
     fn notify(&self, message: SharedString, cx: &mut App) -> Result<(), HostError> {
         self.toast(NotificationKind::Success, message, Vec::new(), cx)
@@ -434,6 +435,14 @@ impl WindowHostImpl for SettingsHost {
             crate::view::platform_open::Launch::Path(path.to_path_buf()),
             cx,
         )
+    }
+    fn request_restart(
+        &self,
+        executable: std::path::PathBuf,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.live()?;
+        crate::view::extension_host::request_restart(executable, cx)
     }
 
     fn workspace_state(
@@ -493,20 +502,25 @@ impl Render for SettingsMenu {
                                 Some(path) => components::ContextMenuIconSlot::Icon(path.clone()),
                                 None => components::ContextMenuIconSlot::None,
                             };
+                            let tooltip = crate::view::extension_host::menu_action_tooltip(
+                                *disabled,
+                                tooltip.as_ref(),
+                            );
                             components::ContextMenuEntry::new(
                                 format!("settings_hosted_action_{index}"),
                                 action.label().clone(),
                             )
                             .icon(icon)
                             .tone(components::ContextMenuTone::Neutral)
-                            .disabled(*disabled)
+                            .disabled_reason(tooltip.clone().filter(|_| *disabled))
                             .on_select(self.theme, ui_scale, cx, move |_, _, window, cx| {
                                 let _ = parent
                                     .update(cx, |view, cx| view.close_hosted_dialog(window, cx));
                                 action.invoke(cx);
                             })
+                            .role(gpui::Role::MenuItem)
                             .debug_selector(move || format!("settings_hosted_action_{index}"))
-                            .when_some(tooltip.clone(), |row, text| {
+                            .when_some(tooltip.filter(|_| !*disabled), |row, text| {
                                 row.gitcomet_tooltip(self.theme, text)
                             })
                             .into_any_element()
@@ -606,7 +620,7 @@ impl SettingsWindowView {
             .as_ref()
             .is_some_and(|dialog| dialog.application_close_prompt)
         {
-            crate::app::cancel_pending_restart(cx);
+            crate::view::close_deletes::cancel_quit(cx);
         }
         self.close_resolved_hosted_dialog(window, cx);
     }

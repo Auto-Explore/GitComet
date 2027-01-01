@@ -206,3 +206,22 @@ fn settings_menu_is_bare_and_closes_on_an_outside_click(cx: &mut gpui::TestAppCo
     cx.run_until_parked();
     cx.update(|_, app| assert!(settings.read(app).extension_dialog.is_none()));
 }
+
+#[gpui::test]
+fn settings_menu_gets_the_click_over_a_recent_copy_notice(cx: &mut gpui::TestAppContext) {
+    cx.update(|app| {
+        crate::view::extension_host::install(
+            Registry::build(vec![Box::new(MenuExtension)]).unwrap(),
+            app,
+        );
+    });
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.run_until_parked();
+    cx.simulate_resize(gpui::size(px(1040.0), px(720.0)));
+    let host = cx.update(|_, app| settings.read(app).extension_window.as_ref().unwrap().host());
+    crate::view::test_support::assert_hosted_menu_over_copy_notice(
+        cx,
+        host,
+        "settings_hosted_action_0",
+    );
+}

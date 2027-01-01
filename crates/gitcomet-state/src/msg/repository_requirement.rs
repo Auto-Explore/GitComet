@@ -1,13 +1,33 @@
-use super::Msg;
-use crate::model::RepoId;
+use super::{BranchExistsChoice, Msg};
+use crate::diff_session::{DiffSessionMsg, DiffStreamMsg};
+use crate::model::{BranchExistsPromptOperation, RepoId, UnpushedSubmodulesPrompt};
 use gitcomet_core::domain::{BlameSource, DiffTarget, FileSource, RepositoryRequirement};
 use gitcomet_core::services::ResetMode;
+
+fn diff_requirement(target: &DiffTarget) -> RepositoryRequirement {
+    use RepositoryRequirement::{Repository, WorkingTree};
+    match target {
+        DiffTarget::WorkingTree { worktree: None, .. }
+        | DiffTarget::CommitRange {
+            to_commit_id: None, ..
+        } => WorkingTree,
+        DiffTarget::WorkingTree {
+            worktree: Some(_), ..
+        }
+        | DiffTarget::Commit { .. }
+        | DiffTarget::CommitRange {
+            to_commit_id: Some(_),
+            ..
+        } => Repository,
+    }
+}
 
 impl Msg {
     pub fn repository_requirement(&self) -> Option<(RepoId, RepositoryRequirement)> {
         use RepositoryRequirement::{Repository, WorkingTree};
         match self {
             Self::Navigation(message) => message.repo_id().map(|id| (id, Repository)),
+            Self::RepoTabs(message) => message.repo_id().map(|id| (id, Repository)),
             Self::AcceptConflictDeletion { repo_id, .. }
             | Self::AddSubmodule { repo_id, .. }
             | Self::AddSubmoduleTrusted { repo_id, .. }
@@ -19,6 +39,7 @@ impl Msg {
             | Self::ApplyStash { repo_id, .. }
             | Self::ApplyWorktreePatch { repo_id, .. }
             | Self::ChangeSubmodulePointer { repo_id, .. }
+            | Self::PushSubmodules { repo_id, .. }
             | Self::CheckoutBranch { repo_id, .. }
             | Self::CheckoutCommit { repo_id, .. }
             | Self::CheckoutConflictBase { repo_id, .. }
@@ -26,6 +47,12 @@ impl Msg {
             | Self::CheckoutRemoteBranch { repo_id, .. }
             | Self::CherryPickCommit { repo_id, .. }
             | Self::Commit { repo_id, .. }
+            | Self::CommitShelvingSubmodules { repo_id, .. }
+            | Self::CommitLinked { child: repo_id, .. }
+            | Self::AnswerLinkedPushPrompt {
+                prompt: crate::model::LinkedPushPrompt { child: repo_id, .. },
+                ..
+            }
             | Self::CompareWithWorkingTree { repo_id, .. }
             | Self::ConflictAddManualAlignment { repo_id, .. }
             | Self::ConflictApplyAutosolve { repo_id, .. }
@@ -43,6 +70,11 @@ impl Msg {
             | Self::CreateBranchAndCheckout { repo_id, .. }
             | Self::DiscardWorktreeChangesPath { repo_id, .. }
             | Self::DiscardWorktreeChangesPaths { repo_id, .. }
+            | Self::UpdateSubmoduleToRecorded { repo_id, .. }
+            | Self::AnswerSubmoduleCheckoutPrompt {
+                prompt: crate::model::SubmoduleCheckoutPrompt { repo_id, .. },
+                ..
+            }
             | Self::DropStash { repo_id, .. }
             | Self::InteractiveCherryPick { repo_id, .. }
             | Self::InteractiveRebase { repo_id, .. }
@@ -92,7 +124,6 @@ impl Msg {
             | Self::DismissRewordCommit { repo_id, .. }
             | Self::SetCommitSignatureTargets { repo_id, .. }
             | Self::SetActiveRepo { repo_id, .. }
-            | Self::ReorderRepoTabs { repo_id, .. }
             | Self::ReloadRepo { repo_id, .. }
             | Self::PreviewDisableBareMode { repo_id, .. }
             | Self::DisableBareMode { repo_id, .. }
@@ -108,6 +139,7 @@ impl Msg {
             | Self::LoadMoreHistory { repo_id, .. }
             | Self::SelectCommit { repo_id, .. }
             | Self::SelectCommitMulti { repo_id, .. }
+            | Self::FollowDiffToFirstRow { repo_id, .. }
             | Self::ClearCommitSelection { repo_id, .. }
             | Self::CompareCommitRange { repo_id, .. }
             | Self::ClearComparison { repo_id, .. }
@@ -124,7 +156,7 @@ impl Msg {
             | Self::LoadReflog { repo_id, .. }
             | Self::LoadRecentCommitMessages { repo_id, .. }
             | Self::LoadHoverCommitMessage { repo_id, .. }
-            | Self::LoadFileHistory { repo_id, .. }
+            | Self::FileHistory { repo_id, .. }
             | Self::LoadWorktrees { repo_id, .. }
             | Self::LoadWorktreeDirty { repo_id, .. }
             | Self::SelectWorktreeUncommitted { repo_id, .. }
@@ -174,8 +206,10 @@ impl Msg {
             | Self::ForcePush { repo_id, .. }
             | Self::ForcePushWithLease { repo_id, .. }
             | Self::PushSetUpstream { repo_id, .. }
-            | Self::SetUpstreamBranch { repo_id, .. }
-            | Self::UnsetUpstreamBranch { repo_id, .. }
+            | Self::AnswerUnpushedSubmodulesPrompt {
+                prompt: UnpushedSubmodulesPrompt { repo_id, .. },
+                ..
+            }
             | Self::DeleteRemoteBranch { repo_id, .. }
             | Self::DeleteRemoteBranches { repo_id, .. }
             | Self::PrepareSquash { repo_id, .. }
@@ -185,6 +219,7 @@ impl Msg {
             | Self::CreateTag { repo_id, .. }
             | Self::DeleteTag { repo_id, .. }
             | Self::PushTag { repo_id, .. }
+            | Self::BranchOp { repo_id, .. }
             | Self::DeleteRemoteTag { repo_id, .. }
             | Self::AddRemote { repo_id, .. }
             | Self::RemoveRemote { repo_id, .. }
@@ -200,23 +235,12 @@ impl Msg {
                     WorkingTree
                 },
             )),
-            Self::SelectDiff { repo_id, target } => Some((
-                *repo_id,
-                match target {
-                    DiffTarget::WorkingTree { worktree: None, .. }
-                    | DiffTarget::CommitRange {
-                        to_commit_id: None, ..
-                    } => WorkingTree,
-                    DiffTarget::WorkingTree {
-                        worktree: Some(_), ..
-                    }
-                    | DiffTarget::Commit { .. }
-                    | DiffTarget::CommitRange {
-                        to_commit_id: Some(_),
-                        ..
-                    } => Repository,
-                },
-            )),
+            Self::SelectDiff { repo_id, target }
+            | Self::DiffSession(DiffSessionMsg::Stream(DiffStreamMsg::Viewed {
+                repo_id,
+                target,
+                ..
+            })) => Some((*repo_id, diff_requirement(target))),
             Self::LoadBlame {
                 repo_id, source, ..
             } => Some((
@@ -248,16 +272,12 @@ impl Msg {
             Self::ResolveBranchExistsPrompt { prompt, choice } => Some((
                 prompt.repo_id,
                 match choice {
-                    super::BranchExistsChoice::Cancel => Repository,
-                    super::BranchExistsChoice::CheckoutExisting => WorkingTree,
-                    super::BranchExistsChoice::OverwriteAndCheckout => match prompt.operation {
-                        crate::model::BranchExistsPromptOperation::RenameBranch { .. } => {
-                            Repository
-                        }
-                        crate::model::BranchExistsPromptOperation::CreateBranch
-                        | crate::model::BranchExistsPromptOperation::CheckoutRemoteBranch {
-                            ..
-                        } => WorkingTree,
+                    BranchExistsChoice::Cancel => Repository,
+                    BranchExistsChoice::CheckoutExisting => WorkingTree,
+                    BranchExistsChoice::OverwriteAndCheckout => match prompt.operation {
+                        BranchExistsPromptOperation::RenameBranch { .. } => Repository,
+                        BranchExistsPromptOperation::CreateBranch
+                        | BranchExistsPromptOperation::CheckoutRemoteBranch { .. } => WorkingTree,
                     },
                 },
             )),
@@ -265,6 +285,7 @@ impl Msg {
             | Self::FilesystemRequest(..)
             | Self::FilesystemProgress(..)
             | Self::AcknowledgeFilesystemResults(..)
+            | Self::AcknowledgeWorktreeRemovals(..)
             | Self::FilesystemJournalUpdated { .. }
             | Self::FilesystemFinished(..)
             | Self::FilesystemPathsChanged { .. }
@@ -285,9 +306,11 @@ impl Msg {
             | Self::SetSigningToolsState(..)
             | Self::SetLargeFileToolsState(..)
             | Self::SetRemoteUrlPolicy(..)
+            | Self::CommitIdentityResolverChanged { .. }
             | Self::SetGitLogSettings { .. }
             | Self::SetRemoteSettings(..)
             | Self::SetMaintenanceSettings(..)
+            | Self::SetSubmoduleSettings(..)
             | Self::SetFileBrowserSettings(..)
             | Self::SetLargeFileSettings(..)
             | Self::SetHistoryHiddenRefs(..)
@@ -295,14 +318,20 @@ impl Msg {
             | Self::ApplyRepositoryPreferences(..)
             | Self::SetSidebarMode { .. }
             | Self::ShowBranchExistsPrompt { .. }
-            | Self::DismissForceDeleteBranchPrompt { .. }
-            | Self::DismissForceRemoveWorktreePrompt { .. }
+            | Self::DismissUnpushedSubmodulesPrompt { .. }
+            | Self::DismissSubmoduleCheckoutPrompt { .. }
             | Self::CloneRepo { .. }
             | Self::AbortCloneRepo { .. }
-            | Self::ConfirmSubmoduleTrustPrompt
-            | Self::CancelSubmoduleTrustPrompt
+            | Self::AnswerSubmoduleTrustPrompt { .. }
             | Self::Fetch(..)
             | Self::Internal(..) => None,
+            Self::AnswerForceDeleteBranchPrompt { prompt, force } => {
+                force.then_some((prompt.repo_id, Repository))
+            }
+            Self::AnswerForceRemoveWorktreePrompt { prompt, force } => {
+                force.then_some((prompt.repo_id, Repository))
+            }
+            Self::GitFlow(message) => Some(message.repository_requirement()),
         }
     }
 }

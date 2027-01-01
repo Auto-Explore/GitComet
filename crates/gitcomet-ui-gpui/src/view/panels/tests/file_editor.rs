@@ -54,19 +54,6 @@ fn two_repo_editor_state(
     })
 }
 
-fn unique_workdir(label: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "gitcomet_ui_test_{}_{label}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    ));
-    let _ = std::fs::create_dir_all(&dir);
-    dir
-}
-
 mod blame;
 mod input_and_layout;
 mod lifecycle;

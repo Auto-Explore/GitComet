@@ -172,6 +172,21 @@ pub struct DiskVersion {
 }
 
 impl DiskVersion {
+    pub fn from_loaded_bytes(path: &Path, bytes: &[u8]) -> io::Result<Self> {
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.is_file() {
+            return Err(invalid("Only regular files can be edited"));
+        }
+        let mut hasher = Sha256::new();
+        hash_permissions(&metadata, &mut hasher);
+        hasher.update(b"file");
+        hash_bytes(&mut hasher, bytes);
+        Ok(Self {
+            digest: hasher.finalize().into(),
+            identity: entry_identity(path)?,
+        })
+    }
+
     pub fn same_contents(&self, other: &Self) -> bool {
         self.digest == other.digest
     }
@@ -209,7 +224,7 @@ impl DiskVersion {
             Ok(())
         } else {
             Err(invalid(format!(
-                "{} changed since this operation; its current contents were preserved",
+                "The original changed on disk. Its contents were preserved.\n\n{}",
                 path.display()
             )))
         }
@@ -240,30 +255,65 @@ pub(super) fn entry_identity(path: &Path) -> io::Result<(u64, u64)> {
 /// A source may change between inspecting its directory entry and opening it.
 /// Refuse a replacement link or special file instead of following or blocking
 /// on it. Mutations separately validate the source identity before removal.
-fn open_regular_file(path: &Path) -> io::Result<File> {
+pub fn open_regular_file(path: &Path) -> io::Result<File> {
+    open_regular(path, false)
+}
+
+pub fn open_regular_read_source(path: &Path) -> io::Result<File> {
+    open_regular(path, true)
+}
+
+fn open_regular(path: &Path, follow_links: bool) -> io::Result<File> {
     #[cfg(unix)]
-    let file = File::from(rustix::fs::open(
-        path,
-        rustix::fs::OFlags::RDONLY
-            | rustix::fs::OFlags::NOFOLLOW
-            | rustix::fs::OFlags::NONBLOCK
-            | rustix::fs::OFlags::CLOEXEC,
-        rustix::fs::Mode::empty(),
-    )?);
+    let file = {
+        use rustix::fs::{Mode, OFlags};
+        let mut flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
+        if !follow_links {
+            flags |= OFlags::NOFOLLOW;
+        }
+        File::from(rustix::fs::open(path, flags, Mode::empty())?)
+    };
     #[cfg(windows)]
     let file = {
         use std::os::windows::fs::OpenOptionsExt;
-        OpenOptions::new()
-            .read(true)
-            .custom_flags(0x0020_0000) // FILE_FLAG_OPEN_REPARSE_POINT
-            .open(path)?
+        let mut options = OpenOptions::new();
+        if !follow_links {
+            options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+        }
+        options.read(true).open(path)?
     };
     #[cfg(not(any(unix, windows)))]
-    let file = File::open(path)?;
+    let file = {
+        if !follow_links && fs::symlink_metadata(path)?.is_symlink() {
+            return Err(invalid("The source changed into a link"));
+        }
+        File::open(path)?
+    };
     if !file.metadata()?.is_file() {
         return Err(invalid("The source changed into a link or special file"));
     }
     Ok(file)
+}
+
+pub fn read_worktree_file_if_present(root: &Path, path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let relative = crate::path_utils::validated_repo_relative_path(path)?;
+    let target = crate::path_utils::symlink_free_write_target(root, &relative)?;
+    let mut file = match open_regular_file(&target) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
+fn hash_permissions(_metadata: &fs::Metadata, _hasher: &mut Sha256) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        _hasher.update(_metadata.permissions().mode().to_le_bytes());
+    }
 }
 
 fn hash_entry(
@@ -282,11 +332,7 @@ fn hash_entry(
             return Err(invalid(format!("File exceeds the {limit} byte size limit")));
         }
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        hasher.update(m.permissions().mode().to_le_bytes());
-    }
+    hash_permissions(&m, hasher);
     if m.file_type().is_symlink() {
         hasher.update(b"link");
         hash_bytes(hasher, fs::read_link(path)?.as_os_str().as_encoded_bytes());
@@ -613,4 +659,31 @@ pub(super) fn encoded_path(path: &Path) -> String {
 #[cfg(windows)]
 pub(super) fn rename_exclusive(source: &Path, destination: &Path) -> io::Result<()> {
     gitcomet_filesystem_native::rename_exclusive(source, destination)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn regular_source_opener_rejects_fifo_and_link_before_reading() {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source");
+    mkfifoat(CWD, &path, Mode::RUSR | Mode::WUSR).unwrap();
+    assert!(open_regular_file(&path).is_err());
+    assert!(open_regular_read_source(&path).is_err());
+    let link = dir.path().join("link");
+    let file = dir.path().join("file");
+    fs::write(&file, b"test").unwrap();
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    assert!(open_regular_file(&link).is_err());
+    assert_eq!(
+        std::io::read_to_string(open_regular_read_source(&link).unwrap()).unwrap(),
+        "test"
+    );
+    let linked_fifo = dir.path().join("linked-fifo");
+    std::os::unix::fs::symlink(&path, &linked_fifo).unwrap();
+    assert!(open_regular_read_source(&linked_fifo).is_err());
+    assert_eq!(
+        std::io::read_to_string(open_regular_file(&file).unwrap()).unwrap(),
+        "test"
+    );
 }

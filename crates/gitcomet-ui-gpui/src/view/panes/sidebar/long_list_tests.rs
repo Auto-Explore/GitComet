@@ -16,23 +16,25 @@ pub(super) fn fixture(count: usize, section: CollapsedSidebarSection) -> Arc<App
     repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
     repo.head_branch = Loadable::Ready("main".into());
     repo.status = Loadable::Ready(Arc::new(RepoStatus::default()));
-    repo.worktrees = Loadable::Ready(Arc::new(if section == CollapsedSidebarSection::Worktrees {
-        (0..count)
-            .map(|ix| Worktree {
-                bare: false,
-                path: PathBuf::from(format!("/tmp/worktree-{ix:06}")),
-                head: None,
-                branch: None,
-                detached: true,
-                last_activity: None,
-                missing: false,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    }));
+    repo.worktrees = Loadable::Ready(Arc::new(
+        if section == CollapsedSidebarSection::Builtin(SidebarSection::Worktrees) {
+            (0..count)
+                .map(|ix| Worktree {
+                    bare: false,
+                    path: PathBuf::from(format!("/tmp/worktree-{ix:06}")),
+                    head: None,
+                    branch: None,
+                    detached: true,
+                    last_activity: None,
+                    missing: false,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
+    ));
     repo.submodules = Loadable::Ready(Arc::new(
-        if section == CollapsedSidebarSection::Submodules {
+        if section == CollapsedSidebarSection::Builtin(SidebarSection::Submodules) {
             (0..count)
                 .map(|ix| Submodule {
                     path: PathBuf::from(format!("vendor/submodule-{ix:06}")),
@@ -41,24 +43,28 @@ pub(super) fn fixture(count: usize, section: CollapsedSidebarSection) -> Arc<App
                     status: SubmoduleStatus::UpToDate,
                     branch: None,
                     url: None,
+                    nested: false,
+                    sync: None,
                 })
                 .collect()
         } else {
             Vec::new()
         },
     ));
-    repo.stashes = Loadable::Ready(Arc::new(if section == CollapsedSidebarSection::Stashes {
-        (0..count)
-            .map(|index| StashEntry {
-                index,
-                id: CommitId(format!("{index:040x}").into()),
-                message: format!("stash {index}").into(),
-                created_at: None,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    }));
+    repo.stashes = Loadable::Ready(Arc::new(
+        if section == CollapsedSidebarSection::Builtin(SidebarSection::Stashes) {
+            (0..count)
+                .map(|index| StashEntry {
+                    index,
+                    id: CommitId(format!("{index:040x}").into()),
+                    message: format!("stash {index}").into(),
+                    created_at: None,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
+    ));
     Arc::new(AppState {
         active_repo: Some(repo.id),
         repos: vec![repo],
@@ -70,9 +76,15 @@ fn row_selector(section: &CollapsedSidebarSection, index: usize) -> &'static str
     // GPUI's test bounds API requires static selectors; only the first and last
     // selectors of the nine fixtures are retained here.
     let selector = match section {
-        CollapsedSidebarSection::Submodules => format!("submodule_label_{index}"),
-        CollapsedSidebarSection::Worktrees => format!("worktree_row_81_{index}"),
-        CollapsedSidebarSection::Stashes => format!("stash_sidebar_row_{index}"),
+        CollapsedSidebarSection::Builtin(SidebarSection::Submodules) => {
+            format!("submodule_label_{index}")
+        }
+        CollapsedSidebarSection::Builtin(SidebarSection::Worktrees) => {
+            format!("worktree_row_81_{index}")
+        }
+        CollapsedSidebarSection::Builtin(SidebarSection::Stashes) => {
+            format!("stash_sidebar_row_{index}")
+        }
         _ => unreachable!(),
     };
     selector.leak()
@@ -81,14 +93,13 @@ fn row_selector(section: &CollapsedSidebarSection, index: usize) -> &'static str
 #[gpui::test]
 fn auxiliary_sidebar_lists_and_popups_keep_rendering_bounded(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
     for count in [1_000, 10_000, 50_000] {
         for section in [
-            CollapsedSidebarSection::Submodules,
-            CollapsedSidebarSection::Worktrees,
-            CollapsedSidebarSection::Stashes,
+            CollapsedSidebarSection::Builtin(SidebarSection::Submodules),
+            CollapsedSidebarSection::Builtin(SidebarSection::Worktrees),
+            CollapsedSidebarSection::Builtin(SidebarSection::Stashes),
         ] {
             let state = fixture(count, section.clone());
             let last = count - 1;
@@ -174,7 +185,7 @@ pub(super) fn branch_fixture(count: usize) -> Arc<AppState> {
     let mut repo = RepoState::new_opening(
         RepoId(81),
         RepoSpec {
-            workdir: PathBuf::from("/tmp/gitcomet-long-sidebar"),
+            workdir: std::env::temp_dir().join("gitcomet-long-sidebar"),
         },
     );
     repo.open = Loadable::Ready(());
@@ -221,8 +232,7 @@ pub(super) fn branch_fixture(count: usize) -> Arc<AppState> {
 #[gpui::test]
 fn scoped_popover_rows_share_density_and_keep_search_fixed(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
     let state = branch_fixture(400);
     cx.update(|_, app| {
@@ -230,7 +240,10 @@ fn scoped_popover_rows_share_density_and_keep_search_fixed(cx: &mut gpui::TestAp
             view.store.replace_snapshot_for_test(state.clone());
             test_support::push_test_state(view, state, cx);
             view.set_sidebar_collapsed(true, cx);
-            view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Local, cx);
+            view.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Local),
+                cx,
+            );
         })
     });
     for density in [
@@ -239,10 +252,13 @@ fn scoped_popover_rows_share_density_and_keep_search_fixed(cx: &mut gpui::TestAp
         crate::appearance::UiDensity::Spacious,
     ] {
         cx.update(|_, app| {
-            app.set_global(crate::appearance::Appearance {
-                density,
-                ..Default::default()
-            });
+            gitcomet_ui_kit::globals::set(
+                app,
+                crate::appearance::Appearance {
+                    density,
+                    ..Default::default()
+                },
+            );
             view.update(app, |view, cx| view.notify_font_preferences_changed(cx));
             pane.update(app, |pane, cx| {
                 pane.branch_search_open = true;
@@ -300,8 +316,7 @@ fn an_open_popover_reuses_its_rows_without_copying_the_persisted_sets(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
     let state = branch_fixture(400);
     let workdir = state.repos[0].spec.workdir.clone();
@@ -321,25 +336,25 @@ fn an_open_popover_reuses_its_rows_without_copying_the_persisted_sets(
                     (0..400).map(|ix| format!("shared/topic-{ix:06}")).collect(),
                 );
             });
-            view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Local, cx);
+            view.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Local),
+                cx,
+            );
         })
     });
     test_support::redraw(cx);
 
     let (rows, allocations) = cx.update(|_window, app| {
         pane.update(app, |pane, _cx| {
-            let mut rows = None;
-            let mut fewest = u64::MAX;
-            // `measure_allocations` watches a process-global allocator, so a
-            // parallel test can only ever inflate a sample: take the smallest.
-            for _ in 0..3 {
-                let (presentation, metrics) = crate::perf_alloc::measure_allocations(|| {
-                    pane.build_collapsed_popover_presentation(CollapsedSidebarSection::Local)
-                });
-                fewest = fewest.min(metrics.alloc_ops);
-                rows = presentation.map(|presentation| presentation.rows);
-            }
-            (rows.expect("a popover presentation"), fewest)
+            let (presentation, metrics) = crate::perf_alloc::measure_allocations(|| {
+                pane.build_collapsed_popover_presentation(CollapsedSidebarSection::Builtin(
+                    SidebarSection::Local,
+                ))
+            });
+            (
+                presentation.expect("a popover presentation").rows,
+                metrics.alloc_ops,
+            )
         })
     });
 
@@ -398,8 +413,7 @@ pub(super) fn file_fixture(count: usize) -> Arc<AppState> {
 #[gpui::test]
 fn collapsed_files_popover_renders_a_bounded_window(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
 
     for count in [1_000, 50_000] {

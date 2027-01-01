@@ -926,7 +926,7 @@ mod command_tests {
     }
 
     #[test]
-    fn lock_classification() {
+    fn only_lock_commands_change_locks() {
         assert!(LargeFileCommand::LfsLock { paths: vec![] }.changes_locks());
         assert!(!LargeFileCommand::LfsPrune.changes_locks());
     }

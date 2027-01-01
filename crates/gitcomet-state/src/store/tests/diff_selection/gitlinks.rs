@@ -338,6 +338,7 @@ fn external_head_moves_reclassify_retained_deletion_in_both_directions() {
             path: path.clone(),
             kind: FileStatusKind::Deleted,
             conflict: None,
+            submodule: None,
         }]),
         unstaged: std::sync::Arc::new(vec![]),
     })));
@@ -434,11 +435,13 @@ fn global_nav_back_to_deleted_gitlink_keeps_submodule_classification() {
                 path: submodule_path.clone(),
                 kind: FileStatusKind::Deleted,
                 conflict: None,
+                submodule: None,
             },
             FileStatus {
                 path: other.clone(),
                 kind: FileStatusKind::Added,
                 conflict: None,
+                submodule: None,
             },
         ]),
         unstaged: std::sync::Arc::new(vec![]),

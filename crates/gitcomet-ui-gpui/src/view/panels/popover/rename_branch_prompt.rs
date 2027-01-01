@@ -8,7 +8,7 @@ pub(super) fn panel(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
-    let can_rename = this.can_submit_rename_branch(cx);
+    let disabled_reason = this.rename_branch_disabled_reason(cx);
     let ui_scale_percent = super::popover_ui_scale_percent(cx);
     let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
 
@@ -53,7 +53,7 @@ pub(super) fn panel(
                         .focus_handle(this.create_branch_from_ref_focus.submit.clone())
                         .separated_end_slot(hotkey_hint(theme, "rename_branch_go_hint", "Enter"))
                         .style(components::ButtonStyle::Filled)
-                        .disabled(!can_rename)
+                        .disabled_reason(disabled_reason)
                         .on_click(theme, cx, |this, _e, window, cx| {
                             this.submit_rename_branch(window, cx);
                         }),

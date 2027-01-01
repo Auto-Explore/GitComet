@@ -3,22 +3,114 @@
 
 use super::*;
 
+#[derive(Default)]
+pub(super) struct WindowPersistence {
+    resize_seq: u64,
+    layout_seq: u64,
+    last_layout: LayoutSettings,
+    /// Applying a settings broadcast updates controls in this window. The
+    /// originating window already enqueued the write.
+    pub(super) receiving: bool,
+}
+
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+struct LayoutSettings {
+    size: Option<(u32, u32)>,
+    sidebar_width: Option<u32>,
+    details_width: Option<u32>,
+    sidebar_collapsed: bool,
+    change_tracking_height: Option<u32>,
+    untracked_height: Option<u32>,
+}
+
+fn window_dimensions(size: Size<Pixels>) -> Option<(u32, u32)> {
+    let width: f32 = size.width.round().into();
+    let height: f32 = size.height.round().into();
+    let valid = |value: f32| value.is_finite() && value >= 1.0;
+    (valid(width) && valid(height)).then_some((width as u32, height as u32))
+}
+
+impl LayoutSettings {
+    fn patch(self, previous: Self) -> session::UiSettings {
+        let size = self.size.filter(|_| previous.size != self.size);
+        let changed = |value: Option<u32>, old| value.filter(|_| old != value);
+        session::UiSettings {
+            window_width: size.map(|s| s.0),
+            window_height: size.map(|s| s.1),
+            sidebar_width: changed(self.sidebar_width, previous.sidebar_width),
+            details_width: changed(self.details_width, previous.details_width),
+            sidebar_collapsed: (previous.sidebar_collapsed != self.sidebar_collapsed)
+                .then_some(self.sidebar_collapsed),
+            change_tracking_height: changed(
+                self.change_tracking_height,
+                previous.change_tracking_height,
+            ),
+            untracked_height: changed(self.untracked_height, previous.untracked_height),
+            ..Default::default()
+        }
+    }
+}
+
 impl GitCometView {
-    pub(crate) fn current_workspace_layout(&self, cx: &gpui::App) -> session::WorkspaceLayout {
+    pub(super) fn save_preference(
+        &self,
+        change: super::preference_change::PreferenceChange,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !self.ui_persistence.receiving {
+            preferences::patch::enqueue(change.settings_patch(), cx);
+        }
+    }
+
+    /// Compare even the first save to this window's restored settings.
+    /// Other windows may already have changed the defaults on disk.
+    pub(super) fn remember_restored_layout(&mut self, size: Size<Pixels>, cx: &gpui::App) {
+        self.ui_persistence.last_layout = self.layout_settings(size, cx);
+    }
+
+    fn layout_settings(&self, size: Size<Pixels>, cx: &gpui::App) -> LayoutSettings {
         let (change_tracking_height, untracked_height) =
             self.details_pane.read(cx).saved_status_section_heights();
-        let sidebar_width = ui_scale::stored_design_units(Some(
-            self.ui_scale().design_units_from_pixels(self.sidebar_width),
-        ));
-        let details_width = ui_scale::stored_design_units(Some(
-            self.ui_scale().design_units_from_pixels(self.details_width),
-        ));
-        session::WorkspaceLayout {
-            sidebar_width,
-            details_width,
+        LayoutSettings {
+            size: window_dimensions(size),
+            sidebar_width: ui_scale::stored_design_units(Some(self.sidebar_width_design)),
+            details_width: ui_scale::stored_design_units(Some(self.details_width_design)),
             sidebar_collapsed: self.sidebar_collapsed,
             change_tracking_height,
             untracked_height,
+        }
+    }
+
+    pub(super) fn persist_layout(&mut self, cx: &mut gpui::Context<Self>) {
+        let current = self.layout_settings(self.last_window_size, cx);
+        let previous = std::mem::replace(&mut self.ui_persistence.last_layout, current);
+        preferences::patch::enqueue(current.patch(previous), cx);
+        let layout = self.workspace_layout(current, cx);
+        crate::workspaces::update_window_environment(
+            cx,
+            self.window_handle.window_id(),
+            layout,
+            self.window_placement.clone(),
+        );
+    }
+
+    pub(crate) fn current_workspace_layout(&self, cx: &gpui::App) -> session::WorkspaceLayout {
+        self.workspace_layout(self.layout_settings(self.last_window_size, cx), cx)
+    }
+
+    fn workspace_layout(&self, layout: LayoutSettings, cx: &gpui::App) -> session::WorkspaceLayout {
+        let main = self.main_pane.read(cx);
+        let history_split_height = ui_scale::stored_design_units(main.history_split_height());
+        session::WorkspaceLayout {
+            sidebar_width: layout.sidebar_width,
+            details_width: layout.details_width,
+            sidebar_collapsed: layout.sidebar_collapsed,
+            change_tracking_height: layout.change_tracking_height,
+            untracked_height: layout.untracked_height,
+            diff_placement: Some(main.diff_placement(cx).key().to_string()),
+            history_split_height,
+            side_panels: self.repositories.side_panels.read(cx).layouts.clone(),
+            external_diff_window: main.external_diff_placement().cloned(),
         }
     }
 
@@ -68,8 +160,8 @@ impl GitCometView {
             self.ui_settings_persist_requests_for_test =
                 self.ui_settings_persist_requests_for_test.wrapping_add(1);
         }
-        self.ui_settings_persist_seq = self.ui_settings_persist_seq.wrapping_add(1);
-        let seq = self.ui_settings_persist_seq;
+        self.ui_persistence.resize_seq = self.ui_persistence.resize_seq.wrapping_add(1);
+        let seq = self.ui_persistence.resize_seq;
         cx.spawn(
             async move |view: WeakEntity<GitCometView>, cx: &mut gpui::AsyncApp| {
                 cx.background_executor()
@@ -77,13 +169,10 @@ impl GitCometView {
                     .await;
                 let size = view
                     .update(cx, |this, _cx| {
-                        if this.ui_settings_persist_seq != seq {
+                        if this.ui_persistence.resize_seq != seq {
                             return None;
                         }
-                        let width: f32 = this.last_window_size.width.round().into();
-                        let height: f32 = this.last_window_size.height.round().into();
-                        let valid = |value: f32| value.is_finite() && value >= 1.0;
-                        (valid(width) && valid(height)).then_some((width as u32, height as u32))
+                        window_dimensions(this.last_window_size)
                     })
                     .ok()
                     .flatten();
@@ -100,201 +189,27 @@ impl GitCometView {
         .detach();
     }
 
-    pub(super) fn schedule_ui_settings_persist(&mut self, cx: &mut gpui::Context<Self>) {
+    /// Only layout is delayed. Save individual preference changes when the
+    /// user makes them so a resize never writes a stale preference snapshot.
+    pub(super) fn schedule_layout_persist(&mut self, cx: &mut gpui::Context<Self>) {
         #[cfg(test)]
         {
             self.ui_settings_persist_requests_for_test =
                 self.ui_settings_persist_requests_for_test.wrapping_add(1);
         }
-        self.ui_settings_persist_seq = self.ui_settings_persist_seq.wrapping_add(1);
-        let seq = self.ui_settings_persist_seq;
+        self.ui_persistence.layout_seq = self.ui_persistence.layout_seq.wrapping_add(1);
+        let seq = self.ui_persistence.layout_seq;
 
         cx.spawn(
             async move |view: WeakEntity<GitCometView>, cx: &mut gpui::AsyncApp| {
-                cx.background_executor().timer(Duration::from_millis(250)).await;
-                let settings = view
-                    .update(cx, |this, cx| {
-                        if this.ui_settings_persist_seq != seq {
-                            return None;
-                        }
-
-                        let ww: f32 = this.last_window_size.width.round().into();
-                        let wh: f32 = this.last_window_size.height.round().into();
-                        let window_width = (ww.is_finite() && ww >= 1.0).then_some(ww as u32);
-                        let window_height = (wh.is_finite() && wh >= 1.0).then_some(wh as u32);
-
-                        let (
-                            history_show_graph,
-                            history_show_author,
-                            history_show_date,
-                            history_show_sha,
-                        ) = this
-                            .main_pane
-                            .read(cx)
-                            .history_visible_column_preferences(cx);
-                        let (history_show_tags, history_auto_fetch_tags_on_repo_activation) = this
-                            .main_pane
-                            .read(cx)
-                            .history_tag_preferences(cx);
-                        let history_relative_dates =
-                            this.main_pane.read(cx).history_relative_dates(cx);
-                        let history_show_graph_gradient =
-                            this.main_pane.read(cx).history_show_graph_gradient(cx);
-                        let history_highlight_commit_chain =
-                            this.main_pane.read(cx).history_highlight_commit_chain(cx);
-                        let (
-                            mergetool_auto_advance,
-                            mergetool_collapse_unchanged,
-                            mergetool_output_scroll_sync,
-                            mergetool_show_line_numbers,
-                        ) = this.diff_renderer.read(cx).mergetool_preferences();
-                        let mergetool_view_three_way =
-                            this.diff_renderer.read(cx).mergetool_view_three_way;
-                        let group_layout = this.current_workspace_layout(cx);
-                        let sidebar_width = group_layout.sidebar_width;
-                        let details_width = group_layout.details_width;
-                        let change_tracking_height = group_layout.change_tracking_height;
-                        let untracked_height = group_layout.untracked_height;
-                        crate::workspaces::update_window_environment(
-                            cx,
-                            this.window_handle.window_id(),
-                            group_layout,
-                            this.window_placement.clone(),
-                        );
-                        let font_preferences = crate::font_preferences::current(cx);
-
-                        let settings = session::UiSettings {
-                            window_width,
-                            window_height,
-                            sidebar_width,
-                            details_width,
-                            sidebar_collapsed: Some(this.sidebar_collapsed),
-                            repo_sidebar_collapsed_items: None,
-                            repo_sidebar_pinned_branches: None,
-                            theme_mode: Some(this.theme_mode.key().to_string()),
-                            // The default is the settings window's; a window's own zoom is not saved.
-                            ui_scale_percent: None,
-                            image_sampling_mode: None,
-                            image_smooth_filter: None,
-                            // Owned by the settings window; None preserves it.
-                            windows_renderer: None,
-                            window_controls_mode: None,
-                            browser_open_target: None,
-                            ui_density: Some(crate::appearance::current(cx).density.key().to_string()),
-                            ui_font_size_px: Some(crate::appearance::current(cx).ui_font_size_px),
-                            editor_font_size_px: Some(crate::appearance::current(cx).editor_font_size_px),
-                            markdown_preview_font_size_px: Some(crate::appearance::current(cx).markdown_preview_font_size_px),
-                            italic_comments: Some(crate::appearance::current(cx).italic_comments),
-                            ui_font_family: Some(font_preferences.ui_font_family),
-                            editor_font_family: Some(font_preferences.editor_font_family),
-                            use_font_ligatures: Some(font_preferences.use_font_ligatures),
-                            date_time_format: Some(this.date_time_format.key().to_string()),
-                            timezone: Some(this.timezone.key()),
-                            show_timezone: Some(this.show_timezone),
-                            // Owned by the settings window, not this snapshot.
-                            show_repo_tab_close_button: None,
-                            change_tracking_view: Some(this.change_tracking_view.key().to_string()),
-                            file_list_layout: Some(this.file_list_layout.key().to_string()),
-                            file_list_sort: Some(this.file_list_sort.key().to_string()),
-                            // Owned by the repository picker, not this snapshot.
-                            repo_picker_sort: None,
-                            repo_picker_collapsed_sections: None,
-                            diff_scroll_sync: Some(this.diff_scroll_sync.key().to_string()),
-                            diff_content_mode: Some(this.diff_content_mode.key().to_string()),
-                            diff_whitespace_mode: Some(
-                                this.diff_whitespace_mode.key().to_string(),
-                            ),
-                            diff_case_mode: Some(this.ui_model.read(cx).preferences.diff.case_mode.key().to_string()),
-                            diff_layout_mode: Some(this.ui_model.read(cx).preferences.diff.layout_mode.key().to_string()),
-                            diff_engine: Some(this.ui_model.read(cx).preferences.diff.engine.key().to_string()),
-                            diff_view_mode: Some(this.diff_view_mode.key().to_string()),
-                            annotate_enabled: Some(this.annotate_enabled),
-                            diff_reveal_whitespace_chars: Some(
-                                this.diff_reveal_whitespace_chars,
-                            ),
-                            diff_word_wrap: Some(this.diff_word_wrap),
-                            diff_lens: Some(this.ui_model.read(cx).preferences.diff.lens),
-                            diff_tab_size: Some(this.diff_tab_size),
-                            diff_show_line_numbers: Some(this.diff_show_line_numbers),
-                            remote_markdown_image_policy: Some(
-                                this.remote_markdown_image_policy.key().to_string(),
-                            ),
-                            allowed_remote_protocols: Some(
-                                this.remote_url_policy
-                                    .allowed_protocols()
-                                    .map(|protocol| protocol.key().to_string())
-                                    .collect(),
-                            ),
-                            check_for_updates_on_startup: Some(
-                                this.check_for_updates_on_startup,
-                            ),
-                            // Auto-save is only ever changed from the settings
-                            // window; the main window mirrors it to drive the
-                            // editor, so None keeps the stored value.
-                            auto_save_file_edits: None,
-                            // Owned by the settings window, like auto-save.
-                            open_next_file_after_last_change: None,
-                            mergetool_auto_advance: Some(mergetool_auto_advance),
-                            mergetool_collapse_unchanged: Some(mergetool_collapse_unchanged),
-                            mergetool_output_scroll_sync: Some(mergetool_output_scroll_sync),
-                            mergetool_show_line_numbers: Some(mergetool_show_line_numbers),
-                            mergetool_view_three_way: Some(mergetool_view_three_way),
-                            change_tracking_height,
-                            untracked_height,
-                            // The settings window owns branch-name placement.
-                            history_branch_names: None,
-                            history_show_graph: Some(history_show_graph),
-                            history_show_graph_gradient: Some(history_show_graph_gradient),
-                            history_show_author: Some(history_show_author),
-                            history_show_date: Some(history_show_date),
-                            history_show_sha: Some(history_show_sha),
-                            history_relative_dates: Some(history_relative_dates),
-                            history_highlight_commit_chain: Some(history_highlight_commit_chain),
-                            // Owned by the settings window, which persists it itself.
-                            file_browser_follow_selected_commit: None,
-                            annex_hide_bookkeeping_refs: None,
-                            annex_pull_push_on_adjusted: None,
-                            annex_sync_content: None,
-                            terminal_external_mode: None,
-                            terminal_external_program: None,
-                            terminal_external_args: None,
-                            terminal_action_bar_target: None,
-                            history_show_tags: Some(history_show_tags),
-                            history_verify_commit_signatures: None,
-                            history_tag_fetch_mode: Some(if history_auto_fetch_tags_on_repo_activation
-                            {
-                                gitcomet_state::model::GitLogTagFetchMode::OnRepositoryActivation
-                            } else {
-                                gitcomet_state::model::GitLogTagFetchMode::Disabled
-                            }),
-                            // Owned by the settings window, which persists it itself.
-                            history_hidden_refs_enabled: None,
-                            history_hidden_ref_presets: None,
-                            history_hidden_ref_prefixes: None,
-                            default_history_mode: None,
-                            default_tag_type: None,
-                            git_activity_auto_open: None,
-                            fetch_prune_deleted_remote_branches: None,
-                            pull_fetch_all_branches: None,
-                            auto_fetch_enabled: None,
-                            auto_fetch_interval_minutes: None,
-                            recommend_repo_maintenance: None,
-                            git_executable_path: None,
-                            external_code_editor: None,
-                        };
-
-                        Some(settings)
-                    })
-                    .ok()
-                    .flatten();
-
-                let Some(settings) = settings else {
-                    return;
-                };
-
-                let _ = cx.background_executor().spawn_with_priority(gpui::Priority::Low, async move {
-                    crate::session_writes::persist_ui_settings(settings)
-                }).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let _ = view.update(cx, |this, cx| {
+                    if this.ui_persistence.layout_seq == seq {
+                        this.persist_layout(cx);
+                    }
+                });
             },
         )
         .detach();
@@ -316,22 +231,18 @@ impl GitCometView {
             let details_w =
                 self.pane_footprint(self.details_collapsed, self.details_width.max(details_min));
             let max_sidebar = (total_w - details_w - main_min - handle_w).max(sidebar_min);
-            self.set_sidebar_width_from_pixels(
-                self.sidebar_width.max(sidebar_min).min(max_sidebar),
-            );
+            self.sidebar_width = self.sidebar_width.max(sidebar_min).min(max_sidebar);
         } else {
-            self.set_sidebar_width_from_pixels(self.sidebar_width.max(sidebar_min));
+            self.sidebar_width = self.sidebar_width.max(sidebar_min);
         }
 
         if !self.details_collapsed {
             let sidebar_w =
                 self.pane_footprint(self.sidebar_collapsed, self.sidebar_width.max(sidebar_min));
             let max_details = (total_w - sidebar_w - main_min - handle_w).max(details_min);
-            self.set_details_width_from_pixels(
-                self.details_width.max(details_min).min(max_details),
-            );
+            self.details_width = self.details_width.max(details_min).min(max_details);
         } else {
-            self.set_details_width_from_pixels(self.details_width.max(details_min));
+            self.details_width = self.details_width.max(details_min);
         }
 
         let sidebar_target = if self.sidebar_collapsed {

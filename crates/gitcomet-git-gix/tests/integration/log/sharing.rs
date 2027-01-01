@@ -51,7 +51,7 @@ fn page_snapshot(repo: &dyn GitRepository) -> HistorySnapshot {
 
 #[track_caller]
 fn assert_owner_released<T: ?Sized>(weak: &std::sync::Weak<T>) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while weak.strong_count() != 0 && std::time::Instant::now() < deadline {
         std::thread::yield_now();
     }

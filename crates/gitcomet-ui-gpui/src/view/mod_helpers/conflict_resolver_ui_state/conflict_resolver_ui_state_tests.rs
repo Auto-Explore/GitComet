@@ -662,13 +662,6 @@ pub(crate) fn two_way_visible_ix_for_conflict_dispatch() {
     assert_eq!(streamed.two_way_visible_ix_for_conflict(99), None);
 }
 
-#[test]
-pub(crate) fn default_mode_state_is_streamed() {
-    let state = ConflictResolverUiState::default();
-    assert!(state.rendering_mode().is_streamed_large_file());
-    assert!(state.split_row_index().is_some());
-}
-
 pub(crate) fn split_ready_state() -> ConflictResolverUiState {
     let base = "ctx\nb1\nb2\nb3\ntail\n";
     let ours = "ctx\no1\no2\no3\ntail\n";

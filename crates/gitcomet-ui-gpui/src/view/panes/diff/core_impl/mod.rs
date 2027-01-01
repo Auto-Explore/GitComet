@@ -1,7 +1,8 @@
 use super::helpers::*;
 use super::*;
 use crate::kit::text_model::TextModelSnapshot;
-use gitcomet_core::domain::{Diff, FileDiffImage, FileDiffText};
+use crate::view::preferences::patch::MergeSetting;
+use gitcomet_core::domain::{BlameSource, Diff, DiffPreviewTextSide, FileDiffImage, FileDiffText};
 use gitcomet_core::mergetool_trace::{
     self, MergetoolTraceEvent, MergetoolTraceSideStats, MergetoolTraceStage,
 };
@@ -12,56 +13,28 @@ use std::time::Instant;
 mod engine;
 mod init;
 
-pub(in crate::view) use diff_wrap::LineNumberCells;
 pub(in crate::view) use engine::EngineNotice;
 pub(in crate::view) use init::DiffRendererInit;
 pub(in crate::view) use zero_row_notice::ZeroRowNotice;
-
-/// Resolve the file path and blame source for a diff target, or `None` for
-/// targets that do not support blame annotation (e.g. whole-commit diffs with no
-/// selected path).
-///
-/// Committed-file diffs blame the committed revision shown on the new side.
-/// Working-tree diffs blame the displayed new-side content for their area (see
-/// [`gitcomet_core::services::Repo::blame_worktree_file`]); lines not yet
-/// committed are surfaced as "Not Committed Yet". In both cases blame is
-/// computed against the exact content rendered on the new side, so the 1:1
-/// `new_line` mapping in the annotation column stays correct.
-fn blame_path_rev_for_target(
-    target: &DiffTarget,
-) -> Option<(std::path::PathBuf, gitcomet_core::domain::BlameSource)> {
-    use gitcomet_core::domain::BlameSource;
-    match target {
-        DiffTarget::WorkingTree { path, area, .. } => {
-            Some((path.clone(), BlameSource::WorkingTree(*area)))
-        }
-        DiffTarget::Commit {
-            commit_id, path, ..
-        } => Some((
-            path.clone(),
-            BlameSource::Revision(Some(commit_id.0.to_string())),
-        )),
-        DiffTarget::CommitRange {
-            to_commit_id,
-            path: Some(path),
-            ..
-        } => Some((
-            path.clone(),
-            match to_commit_id {
-                Some(to_commit_id) => BlameSource::Revision(Some(to_commit_id.0.to_string())),
-                // Working-tree tip: the new side is the worktree file.
-                None => BlameSource::WorkingTree(gitcomet_core::domain::DiffArea::Unstaged),
-            },
-        )),
-        _ => None,
-    }
-}
 
 pub(super) fn uniform_list_base_handle(handle: &UniformListScrollHandle) -> ScrollHandle {
     handle.0.borrow().base_handle.clone()
 }
 
 impl DiffRenderer {
+    pub(in crate::view) fn unselected_shown_commit<'a>(
+        repo: &RepoState,
+        target: Option<&'a DiffTarget>,
+    ) -> Option<&'a gitcomet_core::domain::CommitId> {
+        let Some(DiffTarget::Commit { commit_id, .. }) = target else {
+            return None;
+        };
+        let history = &repo.history_state;
+        (history.selected_commit.as_ref() != Some(commit_id)
+            && history.pending_diff_follow.is_none())
+        .then_some(commit_id)
+    }
+
     /// The diff bound to this pane, within the original repository snapshot.
     pub(in crate::view) fn bound_diff_state<'a>(
         &'a self,
@@ -93,6 +66,7 @@ impl DiffRenderer {
             }
             diff.diff_target_rev.hash(&mut hasher);
             diff.diff_state_rev.hash(&mut hasher);
+            diff.stream_scope.hash(&mut hasher);
             diff.diff_rev.hash(&mut hasher);
             diff.diff_file_rev.hash(&mut hasher);
         }
@@ -105,7 +79,7 @@ impl DiffRenderer {
                 .as_ref()
                 .map(|snapshot| snapshot.revision)
                 .hash(&mut hasher);
-            diff.diff_state_rev.hash(&mut hasher);
+            state.diff_selection_mode.hash(&mut hasher);
             // How the file is read: a new choice or new attributes re-read it.
             diff.text_override_rev.hash(&mut hasher);
             diff.text_attributes_rev.hash(&mut hasher);
@@ -115,6 +89,9 @@ impl DiffRenderer {
             // Entering or leaving the editor swaps the whole content body and
             // the toolbar; without this the pane would not re-render for it.
             diff.edit_mode.hash(&mut hasher);
+            Self::unselected_shown_commit(repo, diff.diff_target.as_ref())
+                .is_some()
+                .hash(&mut hasher);
             repo.conflict_state.conflict_rev.hash(&mut hasher);
             // The large-file card's buttons and "Where is it?" list.
             repo.annex_whereis_rev.hash(&mut hasher);
@@ -131,9 +108,9 @@ impl DiffRenderer {
 
             // Only include status changes when viewing a working tree diff.
             let status_rev = if matches!(diff.diff_target, Some(DiffTarget::WorkingTree { .. })) {
-                repo.status_cache_rev()
+                (repo.status_cache_rev(), repo.submodules_rev)
             } else {
-                0
+                (0, 0)
             };
             status_rev.hash(&mut hasher);
             // The open-file disk check keys off these; working-tree targets
@@ -183,6 +160,9 @@ impl DiffRenderer {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.conflict_save_pending() {
+            return;
+        }
         if !self.store.policy.close_button
             || clear_diff_selection_action(self.view_mode)
                 != ClearDiffSelectionAction::ExitFocusedMergetool
@@ -200,12 +180,56 @@ impl DiffRenderer {
         });
     }
 
+    /// A focused stream section passes the pane its review keys.
+    pub(in crate::view) fn review_keys_focused(&self, window: &Window, cx: &App) -> bool {
+        self.diff_panel_focus_handle.is_focused(window)
+            || (self.stream_body().is_some()
+                && self.diff_panel_focus_handle.contains_focused(window, cx))
+    }
+
+    pub(in crate::view) fn escape_returns_to_files(&self, window: &Window, cx: &App) -> bool {
+        self.hosted_decor.is_none()
+            && (self.effective_placement() == DiffPlacement::ExternalWindow
+                || (self.review_keys_focused(window, cx)
+                    && self
+                        .commands
+                        .navigation
+                        .as_ref()
+                        .is_some_and(|nav| nav.can_focus_review_files(window, cx))))
+    }
+
+    /// Escape's last steps, once the diff's search and inline submodule are
+    /// closed: from the focused diff to its files, or else close the diff.
+    /// A diff in a window of its own stays open, and Escape anywhere in that
+    /// window gives the keyboard back to the main window, at its files.
+    pub(in crate::view) fn escape_from_diff(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if self.escape_returns_to_files(window, cx) {
+            let window = window.window_handle();
+            self.commands
+                .defer(DiffCommand::FocusReviewFiles { window }, cx);
+            return true;
+        }
+        let Some(repo_id) = self
+            .active_repo_id()
+            .filter(|_| self.store.policy.escape_clears_target)
+        else {
+            return false;
+        };
+        self.clear_status_multi_selection(repo_id, cx);
+        self.close_diff_or_cancel(repo_id, window, cx);
+        true
+    }
+
     pub(in crate::view) fn clear_diff_selection_or_exit(
         &mut self,
         repo_id: RepoId,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self.store.policy.close_button {
+        if !self.store.policy.close_button || self.conflict_save_pending() {
             return;
         }
         match clear_diff_selection_action(self.view_mode) {
@@ -235,162 +259,23 @@ impl DiffRenderer {
                 base: "BASE".to_string(),
             })
     }
-
-    pub(in crate::view) fn focused_mergetool_save_and_exit(
-        &mut self,
-        repo_id: RepoId,
-        path: std::path::PathBuf,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        use gitcomet_core::conflict_output::ConflictMarkerLabels;
-
-        let Some(repo) = self.repositories().iter().find(|repo| repo.id == repo_id) else {
-            self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
-            cx.quit();
-            return;
-        };
-
-        let labels = self.focused_mergetool_labels_or_default();
-        let materialized_output = (!self.conflict_resolved_output_is_streamed()).then(|| {
-            self.conflict_resolver_input
-                .read_with(cx, |input, _| input.text().to_string())
-        });
-        let save_payload = build_focused_mergetool_save_payload(
-            &self.conflict_resolver.marker_segments,
-            &self.conflict_resolver.conflict_region_indices,
-            &self.conflict_resolved_output_block_map,
-            materialized_output.as_deref(),
-            ConflictMarkerLabels {
-                local: labels.local.as_str(),
-                remote: labels.remote.as_str(),
-                base: labels.base.as_str(),
-            },
-        );
-        if save_payload.total_conflicts != save_payload.resolved_conflicts
-            || conflict_resolver::text_contains_conflict_markers(&save_payload.output)
-        {
-            cx.notify();
-            return;
-        }
-        let workdir = repo.spec.workdir.clone();
-        let exit_code = focused_mergetool_save_exit_code(
-            save_payload.total_conflicts,
-            save_payload.resolved_conflicts,
-        );
-        let output = self.conflict_output_text_for_save(repo_id, &path, save_payload.output);
-        let Some(output) = self.conflict_output_bytes_for_save(output, cx) else {
-            cx.notify();
-            return;
-        };
-        self.finish_focused_mergetool_output(
-            &workdir,
-            &path,
-            FocusedMergetoolOutput::Write(output.as_bytes()),
-            exit_code,
-            cx,
-        );
-    }
-
-    pub(in crate::view) fn focused_mergetool_write_side_and_exit(
-        &mut self,
-        repo_id: RepoId,
-        path: &std::path::Path,
-        side: ThreeWayColumn,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let Some(workdir) = self
-            .repositories()
-            .iter()
-            .find(|repo| repo.id == repo_id)
-            .map(|repo| repo.spec.workdir.clone())
-        else {
-            self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
-            cx.quit();
-            return;
-        };
-        // The side as Git checks it out, not the stage's blob: the current file
-        // may be absent, and its encoding can differ from the side's.
-        let bytes = match checked_out_conflict_side(&workdir, path, side) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                eprintln!(
-                    "Failed to read the {side:?} side of {}: {err}",
-                    path.display()
-                );
-                self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
-                cx.quit();
-                return;
-            }
-        };
-        self.finish_focused_mergetool_output(
-            &workdir,
-            path,
-            FocusedMergetoolOutput::Write(&bytes),
-            FOCUSED_MERGETOOL_EXIT_SUCCESS,
-            cx,
-        );
-    }
-
-    pub(in crate::view) fn focused_mergetool_delete_and_exit(
-        &self,
-        repo_id: RepoId,
-        path: &std::path::Path,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let Some(repo) = self.repositories().iter().find(|repo| repo.id == repo_id) else {
-            self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
-            cx.quit();
-            return;
-        };
-        self.finish_focused_mergetool_output(
-            &repo.spec.workdir,
-            path,
-            FocusedMergetoolOutput::Delete,
-            FOCUSED_MERGETOOL_EXIT_SUCCESS,
-            cx,
-        );
-    }
-
-    fn finish_focused_mergetool_output(
-        &self,
-        workdir: &std::path::Path,
-        path: &std::path::Path,
-        output: FocusedMergetoolOutput<'_>,
-        success_exit_code: i32,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        match apply_focused_mergetool_output(workdir, path, output) {
-            Ok(()) => self.set_focused_mergetool_exit_code(success_exit_code),
-            Err(err) => {
-                let operation = match output {
-                    FocusedMergetoolOutput::Write(_) => "write merged output to",
-                    FocusedMergetoolOutput::Delete => "delete merged output",
-                };
-                eprintln!("Failed to {operation} {}: {err}", path.display());
-                self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
-            }
-        }
-        cx.quit();
-    }
 }
 
 impl DiffRenderer {
-    pub(in crate::view) fn sync_layout_snapshot(&mut self, cx: &mut gpui::Context<Self>) {
+    fn live_side_panes_width(&self, cx: &App) -> Option<Pixels> {
         if self.hosted_decor.is_some() {
-            return;
+            return None;
         }
-        let Some((sidebar, details, sidebar_collapsed, details_collapsed)) = self
-            .commands
+        self.commands
             .navigation
             .as_ref()
-            .and_then(|nav| nav.layout(cx))
-        else {
-            return;
-        };
-        self.layout_sidebar_render_width = sidebar;
-        self.layout_details_render_width = details;
-        self.layout_sidebar_collapsed = sidebar_collapsed;
-        self.layout_details_collapsed = details_collapsed;
+            .and_then(|nav| nav.side_panes_width(cx))
+    }
+
+    pub(in crate::view) fn sync_layout_snapshot(&mut self, cx: &mut gpui::Context<Self>) {
+        if let Some(width) = self.live_side_panes_width(cx) {
+            self.layout_side_panes_width = width;
+        }
     }
 
     pub(in crate::view) fn set_theme(&mut self, theme: AppTheme, cx: &mut gpui::Context<Self>) {
@@ -409,11 +294,15 @@ impl DiffRenderer {
         self.rebind_file_editor_highlight_provider(cx);
         if self.conflict_resolved_output_is_streamed() {
             self.conflict_resolved_preview_syntax_language = self
-                .conflict_resolved_preview_path
+                .conflict_edits
+                .preview
+                .path
                 .as_ref()
                 .and_then(rows::diff_syntax_language_for_path);
             self.conflict_resolved_output_measure_row = self
-                .conflict_resolved_output_projection
+                .conflict_edits
+                .preview
+                .projection
                 .as_ref()
                 .map(conflict_resolver::ResolvedOutputProjection::widest_line_ix)
                 .unwrap_or(0);
@@ -454,8 +343,6 @@ impl DiffRenderer {
         if let Some(decor) = &mut self.hosted_decor {
             decor.views.invalidate_text_measurements();
         }
-        self.diff_markdown.change_extents_key = None;
-        self.diff_markdown.change_extents_requested = None;
         self.conflict_text_hitboxes.clear();
         self.invalidate_font_metrics(cx);
     }
@@ -464,7 +351,7 @@ impl DiffRenderer {
         let row_height = self.theme.editor_row_height(ui_scale::current(cx).percent);
         self.file_editor_gutter_row_height = row_height;
         self.conflict_resolved_gutter_row_height = row_height;
-        self.file_editor_wrap_row_starts.clear();
+        self.file_editor_wrap = Default::default();
         self.diff_raw_input
             .update(cx, |input, cx| input.set_line_height(Some(row_height), cx));
         self.conflict_resolver_input
@@ -563,12 +450,22 @@ impl DiffRenderer {
         }
     }
 
-    pub(in crate::view) fn diff_vertical_scrollbar_gutter_for_column(
+    pub(in crate::view) fn diff_horizontal_scrollbar_gutter(
         &self,
-        _column: DiffHorizontalScrollColumn,
-        _handle: UniformListScrollHandle,
+        handles: &[&UniformListScrollHandle],
     ) -> Pixels {
-        components::Scrollbar::gutter(components::ScrollbarAxis::Vertical)
+        if self.diff_word_wrap {
+            return px(0.0);
+        }
+        handles
+            .iter()
+            .map(|handle| {
+                components::Scrollbar::visible_gutter(
+                    *handle,
+                    components::ScrollbarAxis::Horizontal,
+                )
+            })
+            .fold(px(0.0), Pixels::max)
     }
 
     #[cfg(test)]
@@ -583,7 +480,7 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn conflict_resolved_output_is_streamed(&self) -> bool {
-        self.conflict_resolved_output_projection.is_some()
+        self.conflict_edits.preview.projection.is_some()
     }
 
     pub(in crate::view) fn rebuild_conflict_resolved_output_block_map(
@@ -591,8 +488,7 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) {
         if self.conflict_resolver.output_is_protected {
-            self.conflict_resolved_output_block_map =
-                conflict_resolver::ResolvedOutputBlockMap::default();
+            self.conflict_edits.blocks = conflict_resolver::ResolvedOutputBlockMap::default();
             return;
         }
         let map = conflict_resolver::ResolvedOutputBlockMap::from_segments(
@@ -603,35 +499,76 @@ impl DiffRenderer {
                 map.is_valid_for(&self.conflict_resolver.marker_segments, input.text())
             })
         {
-            self.conflict_resolved_output_block_map = map;
+            self.conflict_edits.blocks = map;
         } else {
-            self.conflict_resolved_output_block_map =
-                conflict_resolver::ResolvedOutputBlockMap::default();
+            self.conflict_edits.blocks = conflict_resolver::ResolvedOutputBlockMap::default();
         }
     }
 
-    pub(super) fn apply_conflict_resolved_output_edit_deltas(
+    /// Follows an edit of the resolved output: folds it into the block map and
+    /// the syntax tree, tracks whether the output differs from what was saved,
+    /// and schedules the outline for the new text.
+    fn on_conflict_resolver_input_changed(
         &mut self,
-        edit_deltas: Vec<(Range<usize>, Range<usize>)>,
-        output_text: &(impl conflict_resolver::ResolvedOutputSource + ?Sized),
+        input: Entity<components::TextInput>,
+        cx: &mut gpui::Context<Self>,
     ) {
-        if edit_deltas.is_empty() {
+        let _perf_scope =
+            crate::view::perf::span(crate::view::perf::ViewPerfSpan::ResolvedOutputEditObserve);
+        let (output_snapshot, edit_deltas) = input.update(cx, |input, _| {
+            (input.text_snapshot(), input.drain_recent_utf8_edit_deltas())
+        });
+        let outline_edit_delta = (edit_deltas.len() == 1)
+            .then(|| edit_deltas.first().cloned())
+            .flatten();
+        // Fold the tree forward before anything else looks at the
+        // buffer, so the very next frame paints from a tree that
+        // already describes what was just typed.
+        let syntax_edit = coalesce_resolved_output_edit_deltas(&edit_deltas);
+        self.conflict_edits.apply_output_edits(
+            &self.conflict_resolver.marker_segments,
+            edit_deltas,
+            &output_snapshot.rope(),
+        );
+        if !self.conflict_resolved_output_is_streamed() {
+            self.refresh_conflict_resolved_output_syntax(&output_snapshot, syntax_edit, cx);
+        }
+        let source_revision = ResolvedOutputSourceRevision::from_snapshot(&output_snapshot);
+        let output_modified = resolved_output_snapshot_is_modified(
+            self.conflict_edits.saved_snapshot.as_ref(),
+            &output_snapshot,
+        );
+        if self.conflict_edits.modified != output_modified {
+            self.conflict_edits.modified = output_modified;
+            cx.notify();
+        }
+        let outline_delta = resolved_outline_delta_for_snapshot_transition(
+            &self.conflict_edits.preview.text,
+            &output_snapshot,
+            outline_edit_delta,
+        );
+
+        let path = self.conflict_resolver.path.clone();
+        if self
+            .conflict_edits
+            .preview
+            .matches(path.as_ref(), source_revision)
+        {
             return;
         }
-        if !self
-            .conflict_resolved_output_block_map
-            .apply_edit_deltas(edit_deltas)
-            || !self
-                .conflict_resolved_output_block_map
-                .is_valid_for(&self.conflict_resolver.marker_segments, output_text)
-        {
-            self.conflict_resolved_output_block_map =
-                conflict_resolver::ResolvedOutputBlockMap::default();
-        }
+
+        self.conflict_edits
+            .preview
+            .observe(path.as_ref(), source_revision);
+        self.schedule_conflict_resolved_outline_recompute(path, source_revision, outline_delta, cx);
+        // The Save gates derive effective resolutions from the live
+        // editor text, so the containing toolbar must re-render for
+        // every edit even while session state remains deferred.
+        cx.notify();
     }
 
     pub(in crate::view) fn conflict_resolved_output_is_modified(&self) -> bool {
-        self.conflict_resolved_output_modified
+        self.conflict_edits.modified || self.conflict_resolver.output_save_format.is_some()
     }
 
     pub(in crate::view) fn mark_conflict_resolved_output_saved(
@@ -642,12 +579,12 @@ impl DiffRenderer {
             self.conflict_resolver.output_saved_format = self.conflict_output_text_format();
             self.conflict_resolver.output_save_format = None;
         }
-        self.conflict_resolved_output_saved_snapshot =
+        self.conflict_edits.saved_snapshot =
             (!self.conflict_resolved_output_is_streamed()).then(|| {
                 self.conflict_resolver_input
                     .read_with(cx, |input, _| input.text_snapshot())
             });
-        self.conflict_resolved_output_modified = false;
+        self.conflict_edits.modified = false;
     }
 }
 
@@ -657,18 +594,15 @@ impl DiffRenderer {
         projection: conflict_resolver::ResolvedOutputProjection,
         path: Option<&std::path::PathBuf>,
     ) {
-        self.conflict_resolved_output_block_map =
-            conflict_resolver::ResolvedOutputBlockMap::from_segments(
-                &self.conflict_resolver.marker_segments,
-            );
-        self.conflict_resolved_output_projection = Some(projection.clone());
-        self.conflict_resolved_preview_path = path.cloned();
-        self.conflict_resolved_preview_source_revision = None;
-        self.conflict_resolved_preview_text = TextModelSnapshot::default();
         self.conflict_resolved_preview_syntax_language =
             path.and_then(rows::diff_syntax_language_for_path);
         self.conflict_resolved_preview_line_count = projection.len();
         self.conflict_resolved_output_measure_row = projection.widest_line_ix();
+        self.conflict_edits.show_projection(
+            path,
+            projection,
+            &self.conflict_resolver.marker_segments,
+        );
         self.conflict_resolved_outline_stash = None;
         self.conflict_resolver.resolved_output_visible_dirty = true;
     }
@@ -719,13 +653,12 @@ impl DiffRenderer {
         let resolved =
             conflict_resolver::generate_resolved_text(&self.conflict_resolver.marker_segments);
         let path = self.conflict_resolver.path.clone();
-        self.conflict_resolved_output_projection = None;
-        self.conflict_resolved_preview_path = path.clone();
+        self.conflict_edits.preview.projection = None;
         self.fill_conflict_resolved_output_buffer(resolved, cx);
-        self.conflict_resolved_preview_source_revision =
-            Some(self.conflict_resolver_input.read_with(cx, |input, _| {
-                ResolvedOutputSourceRevision::from_snapshot(&input.text_snapshot())
-            }));
+        let revision = self.conflict_resolver_input.read_with(cx, |input, _| {
+            ResolvedOutputSourceRevision::from_snapshot(&input.text_snapshot())
+        });
+        self.conflict_edits.preview.observe(path.as_ref(), revision);
         self.rebuild_conflict_resolved_output_block_map(cx);
         self.recompute_conflict_resolved_outline_and_provenance(path.as_ref(), cx);
     }
@@ -778,12 +711,11 @@ impl DiffRenderer {
 
 impl DiffRenderer {
     pub(in crate::view) fn clear_diff_text_query_overlay_cache(&mut self) {
-        self.diff_text_query_segments_cache.clear();
-        self.diff_text_query_cache_query = SharedString::default();
-        self.diff_text_query_cache_options = Default::default();
-        self.diff_text_query_cache_matcher_shared = None;
-        self.diff_text_query_cache_generation =
-            self.diff_text_query_cache_generation.wrapping_add(1);
+        self.query_overlay.segments.clear();
+        self.query_overlay.query = SharedString::default();
+        self.query_overlay.options = Default::default();
+        self.query_overlay.matcher = None;
+        self.query_overlay.generation = self.query_overlay.generation.wrapping_add(1);
     }
 
     pub(in crate::view) fn invalidate_diff_text_query_overlay_cache(
@@ -791,15 +723,12 @@ impl DiffRenderer {
         query: &str,
         options: super::diff_search::DiffSearchOptions,
     ) {
-        if self.diff_text_query_cache_query.as_ref() != query
-            || self.diff_text_query_cache_options != options
-        {
-            self.diff_text_query_cache_query = query.to_string().into();
-            self.diff_text_query_cache_options = options;
-            self.diff_text_query_cache_matcher_shared =
+        if self.query_overlay.query.as_ref() != query || self.query_overlay.options != options {
+            self.query_overlay.query = query.to_string().into();
+            self.query_overlay.options = options;
+            self.query_overlay.matcher =
                 super::diff_search::diff_search_query_matcher(query, options).map(Arc::new);
-            self.diff_text_query_cache_generation =
-                self.diff_text_query_cache_generation.wrapping_add(1);
+            self.query_overlay.generation = self.query_overlay.generation.wrapping_add(1);
         }
     }
 
@@ -856,14 +785,7 @@ impl DiffRenderer {
     }
 
     pub(super) fn conflict_resolver_invalidate_resolved_outline(&mut self) {
-        self.conflict_resolver.resolver_pending_recompute_seq = self
-            .conflict_resolver
-            .resolver_pending_recompute_seq
-            .wrapping_add(1);
-        self.conflict_resolved_preview_path = None;
-        self.conflict_resolved_preview_source_revision = None;
-        self.conflict_resolved_output_projection = None;
-        self.conflict_resolved_preview_text = TextModelSnapshot::default();
+        self.conflict_edits.preview.reset();
         self.conflict_resolved_preview_syntax_language = None;
         self.conflict_resolved_preview_line_count = 0;
         self.conflict_resolved_output_measure_row = 0;
@@ -918,15 +840,39 @@ impl DiffRenderer {
         cx.notify();
     }
 
+    pub(in crate::view) fn one_sided_layout(&self) -> bool {
+        self.layout_before_one_sided.is_some()
+    }
+
+    pub(in crate::view) fn requested_diff_view_mode(&self) -> DiffViewMode {
+        self.layout_before_one_sided.unwrap_or(self.diff_view)
+    }
+
+    fn sync_diff_layout(&mut self, cx: &mut gpui::Context<Self>) {
+        self.set_diff_view_mode(self.requested_diff_view_mode(), cx);
+    }
+
     pub(in crate::view) fn set_diff_view_mode(
         &mut self,
-        next: DiffViewMode,
+        requested: DiffViewMode,
         cx: &mut gpui::Context<Self>,
     ) {
+        let single = self.one_sided_diff_rows();
+        if single != self.one_sided_layout() {
+            self.invalidate_diff_surface();
+            self.diff_visible_cache_len = 0;
+        }
+        self.layout_before_one_sided = single.then_some(requested);
+        let next = if single {
+            DiffViewMode::Inline
+        } else {
+            requested
+        };
         if self.diff_view == next {
             return;
         }
 
+        let search_anchor = self.diff_search_layout_anchor();
         self.diff_view = next;
         self.clear_diff_selection_state();
         self.reset_collapsed_diff_projection(false);
@@ -937,10 +883,51 @@ impl DiffRenderer {
         // alias. Clear on every mode change, not just the toolbar/hotkey ones.
         self.clear_diff_text_style_caches();
         self.clear_diff_text_projected_highlights();
-        if self.diff_search_has_query() {
-            self.diff_search_recompute_matches_preserving_current();
-        }
+        self.diff_search_after_layout_change(search_anchor, cx);
         cx.notify();
+    }
+
+    /// The chosen placement, whether or not a diff is open.
+    pub(in crate::view) fn placement(&self) -> DiffPlacement {
+        self.placement
+    }
+
+    /// A stream stays open while a card has cleared the file selection.
+    pub(in crate::view) fn has_open_diff(&self) -> bool {
+        self.stream_body().is_some() || self.rendered_diff_target().is_some()
+    }
+
+    /// The placement in effect: full screen unless a diff is open in the
+    /// normal view.
+    pub(in crate::view) fn effective_placement(&self) -> DiffPlacement {
+        if self.view_mode == GitCometViewMode::Normal && self.has_open_diff() {
+            self.placement
+        } else {
+            DiffPlacement::FullScreen
+        }
+    }
+
+    /// A diff key pressed elsewhere in the main window. In a window of its
+    /// own the diff takes its keys there.
+    pub(crate) fn handle_diff_shortcut_from_outside(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        self.effective_placement() != DiffPlacement::ExternalWindow
+            && self.handle_diff_shortcut(keystroke, window, cx)
+    }
+
+    pub(in crate::view) fn set_placement(
+        &mut self,
+        placement: DiffPlacement,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.placement != placement {
+            self.placement = placement;
+            cx.notify();
+        }
     }
 
     pub(in crate::view) fn set_annotate_enabled(
@@ -964,20 +951,55 @@ impl DiffRenderer {
         cx.notify();
     }
 
-    /// Scaled pixel width of the annotation column at the current ui scale.
-    pub(in crate::view) fn annotate_column_width_px(&self, ui_scale_percent: u32) -> Pixels {
-        crate::ui_scale::design_px_from_percent(self.annotate_column_width, ui_scale_percent)
+    pub(in crate::view) fn annotate_column_limits(&self, ui_scale_percent: u32) -> (f32, f32) {
+        let scale = crate::ui_scale::UiScale::from_percent(ui_scale_percent)
+            .with_appearance(self.theme.metrics);
+        let surface = self.diff_surface();
+        let single = surface.file_preview || surface.file_editor;
+        let mode = if single {
+            DiffViewMode::Inline
+        } else {
+            self.diff_view
+        };
+        let available = (self.diff_columns_for(mode).row_widths()[0]
+            - self.hosted_gutter_width(scale))
+        .max(px(0.0));
+        let cells = if single || mode == DiffViewMode::Split {
+            LineNumberCells::single(self.diff_show_line_numbers)
+        } else {
+            self.line_number_cells(DiffTextRegion::Inline)
+        };
+        let text = cells.text_start(scale) + self.theme.editor_font_size(ui_scale_percent) * 2.0;
+        let maximum = (available - text).max(available * 0.5);
+        let unit = scale.scale_f32(1.0);
+        (
+            (f32::from(available * 0.4) / unit).min(rows::DIFF_ANNOTATION_MIN_WIDTH_PX),
+            (f32::from(maximum) / unit).min(rows::DIFF_ANNOTATION_MAX_WIDTH_PX),
+        )
     }
 
-    /// Whether the annotation column should be shown for the currently rendered
-    /// diff target. Requires the user toggle to be on AND the target to support
-    /// blame (committed-file and working-tree views — see
-    /// [`blame_path_rev_for_target`]).
+    pub(in crate::view) fn annotate_column_width_px(&self, ui_scale_percent: u32) -> Pixels {
+        let (min, max) = self.annotate_column_limits(ui_scale_percent);
+        crate::ui_scale::design_px_from_percent(
+            self.annotate_column_width.clamp(min, max),
+            ui_scale_percent,
+        )
+    }
+
+    pub(in crate::view) fn blame_side(&self) -> DiffPreviewTextSide {
+        self.one_sided_change_side()
+            .unwrap_or(DiffPreviewTextSide::New)
+    }
+
+    fn rendered_blame_target(&self) -> Option<(std::path::PathBuf, BlameSource)> {
+        self.rendered_diff_target()?.blame_target(self.blame_side())
+    }
+
     pub(in crate::view) fn annotation_active(&self) -> bool {
         self.annotate_enabled
             && self
                 .rendered_diff_target()
-                .and_then(blame_path_rev_for_target)
+                .and_then(DiffTarget::file_path)
                 .is_some()
             // Blame annotates stored lines, not the rows of a converted view.
             && !self.displays_converted_payload()
@@ -989,10 +1011,7 @@ impl DiffRenderer {
     /// they still name the previous file — its annotations must not be painted
     /// over the new one's rows.
     pub(in crate::view) fn blame_matches_rendered_target(&self) -> bool {
-        let Some((path, source)) = self
-            .rendered_diff_target()
-            .and_then(blame_path_rev_for_target)
-        else {
+        let Some((path, source)) = self.rendered_blame_target() else {
             return false;
         };
         self.active_repo().is_some_and(|repo| {
@@ -1011,16 +1030,17 @@ impl DiffRenderer {
         force: bool,
         _cx: &mut gpui::Context<Self>,
     ) {
+        // The stream's files load their own blame; the pane shows none.
+        if self.stream_body().is_some() {
+            return;
+        }
         let Some(repo_id) = self.active_repo_id() else {
             return;
         };
         if self.displays_converted_payload() {
             return;
         }
-        let Some((path, source)) = self
-            .rendered_diff_target()
-            .and_then(blame_path_rev_for_target)
-        else {
+        let Some((path, source)) = self.rendered_blame_target() else {
             return;
         };
 
@@ -1049,6 +1069,7 @@ impl DiffRenderer {
             return;
         }
 
+        let search_anchor = self.diff_search_layout_anchor();
         self.diff_content_mode = next;
         self.viewport_syntax.file = Default::default();
         self.clear_diff_selection_state();
@@ -1060,15 +1081,13 @@ impl DiffRenderer {
         self.clear_worktree_preview_segments_cache();
         self.reset_collapsed_diff_projection(false);
         self.ensure_rendered_patch_diff_cache(cx);
-        if self.current_main_diff_supports_diff_content_toggle() {
+        if self.needs_file_diff_rows() {
             self.ensure_file_diff_cache(cx);
         }
         if self.current_main_diff_wants_file_diff() {
             self.ensure_file_image_diff_cache(cx);
         }
-        if self.diff_search_has_query() {
-            self.diff_search_recompute_matches_preserving_current();
-        }
+        self.diff_search_after_layout_change(search_anchor, cx);
         cx.notify();
     }
 
@@ -1129,8 +1148,8 @@ impl DiffRenderer {
         self.reset_collapsed_diff_projection(true);
         self.diff_visible_cache_len = 0;
         self.diff_visible_cache_projection_rev = u64::MAX;
-        self.diff_scrollbar_markers_cache.clear();
-        if self.current_main_diff_supports_diff_content_toggle() {
+        self.clear_marker_map();
+        if self.needs_file_diff_rows() {
             self.reset_file_diff_cache_data();
             self.ensure_file_diff_cache(cx);
         }
@@ -1149,6 +1168,7 @@ impl DiffRenderer {
             return;
         }
 
+        let search_anchor = self.diff_search_layout_anchor();
         self.reveal_whitespace_chars = next;
         self.clear_diff_text_style_caches();
         self.clear_conflict_diff_style_caches();
@@ -1156,6 +1176,9 @@ impl DiffRenderer {
         self.conflict_three_way_query_segments_cache.clear();
         self.diff_wrap_visible_cache_key = None;
         self.diff_wrap_visible_rows = Arc::from([]);
+        if self.diff_word_wrap {
+            self.diff_search_after_layout_change(search_anchor, cx);
+        }
         cx.notify();
     }
 
@@ -1164,10 +1187,12 @@ impl DiffRenderer {
             return;
         }
 
+        let search_anchor = self.diff_search_layout_anchor();
         self.diff_word_wrap = next;
-        self.diff_wrap_visible_cache_key = None;
-        self.diff_wrap_visible_rows = Arc::from([]);
+        self.invalidate_diff_wrap_visible_cache();
+        self.remap_focused_change_after_wrap();
         self.reset_diff_horizontal_scroll_state();
+        self.diff_search_after_layout_change(search_anchor, cx);
         cx.notify();
     }
 
@@ -1189,9 +1214,13 @@ impl DiffRenderer {
             return;
         }
 
+        let search_anchor = self.diff_search_layout_anchor();
         self.diff_show_line_numbers = next;
         self.diff_wrap_visible_cache_key = None;
         self.reset_diff_horizontal_scroll_state();
+        if self.diff_word_wrap {
+            self.diff_search_after_layout_change(search_anchor, cx);
+        }
         cx.notify();
     }
 
@@ -1204,6 +1233,11 @@ impl DiffRenderer {
             return;
         }
         self.remote_markdown_images.policy = next;
+        if let Some(stream) = &self.stream.attached {
+            stream
+                .view
+                .update(cx, |stream, cx| stream.set_image_policy(next, cx));
+        }
         self.remote_markdown_images.approved_urls = Arc::default();
         self.remote_markdown_images.approval_revision = self
             .remote_markdown_images
@@ -1282,13 +1316,6 @@ impl DiffRenderer {
         self.input.diff()?.inline_submodule_diff.as_ref()
     }
 
-    pub(in crate::view) fn selected_inline_submodule_diff_entry(
-        &self,
-    ) -> Option<&gitcomet_state::model::InlineSubmoduleDiffEntry> {
-        let inline = self.active_inline_submodule_diff()?;
-        inline.entries.get(inline.selected_ix)
-    }
-
     pub(in crate::view) fn is_inline_submodule_diff_active(&self) -> bool {
         self.active_inline_submodule_diff().is_some()
     }
@@ -1338,9 +1365,7 @@ impl DiffRenderer {
 }
 
 impl DiffRenderer {
-    /// Persisted merge tool preferences: (auto-advance, collapse-unchanged
-    /// default, output scroll sync, show line numbers). Read by the root view's
-    /// UI settings persist.
+    /// Current merge menu toggles in display order.
     pub(in crate::view) fn mergetool_preferences(&self) -> (bool, bool, bool, bool) {
         (
             self.mergetool_auto_advance,
@@ -1350,9 +1375,10 @@ impl DiffRenderer {
         )
     }
 
-    pub(in crate::view) fn schedule_ui_settings_persist(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn save_merge_setting(&self, setting: MergeSetting, cx: &mut gpui::Context<Self>) {
         if self.hosted_decor.is_none() {
-            self.commands.send(DiffCommand::PersistSettings, cx);
+            self.commands
+                .defer(DiffCommand::SaveMergeSetting(setting), cx);
         }
     }
 
@@ -1365,7 +1391,7 @@ impl DiffRenderer {
             return;
         }
         self.mergetool_auto_advance = next;
-        self.schedule_ui_settings_persist(cx);
+        self.save_merge_setting(MergeSetting::AutoAdvance(next), cx);
         cx.notify();
     }
 
@@ -1378,7 +1404,7 @@ impl DiffRenderer {
             return;
         }
         self.mergetool_output_scroll_sync = next;
-        self.schedule_ui_settings_persist(cx);
+        self.save_merge_setting(MergeSetting::OutputScrollSync(next), cx);
         cx.notify();
     }
 
@@ -1391,10 +1417,7 @@ impl DiffRenderer {
             return;
         }
         self.mergetool_view_three_way = next;
-        // Unlike the cog-menu setters this can run while the root view is
-        // already being updated (view-mode toggles), so schedule the persist
-        // after the current update flush.
-        self.commands.defer(DiffCommand::PersistSettings, cx);
+        self.save_merge_setting(MergeSetting::ThreeWay(next), cx);
         cx.notify();
     }
 
@@ -1407,7 +1430,7 @@ impl DiffRenderer {
             return;
         }
         self.mergetool_show_line_numbers = next;
-        self.schedule_ui_settings_persist(cx);
+        self.save_merge_setting(MergeSetting::ShowLineNumbers(next), cx);
         cx.notify();
     }
 }
@@ -1794,7 +1817,7 @@ impl DiffRenderer {
                 &self.conflict_resolver.marker_segments,
                 &content,
                 context_line,
-                &self.conflict_resolved_output_block_map,
+                &self.conflict_edits.blocks,
             )
         };
         if let Some(marker) = conflict_marker {
@@ -2019,7 +2042,7 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) {
         self.pending_target = Some(target);
-        self.diff_surface_memo.borrow_mut().take();
+        self.invalidate_diff_surface();
         self.clear_diff_selection_state();
         self.diff_stage_advance = None;
         self.diff_autoscroll_pending = true;
@@ -2052,6 +2075,7 @@ impl DiffRenderer {
             self.input = next;
             self.release_stale_submodule_summary_cache();
             if repositories_changed {
+                self.prune_resolution_drafts();
                 self.prune_orphaned_file_editor_stash(cx);
             }
             // The status lanes and the action count are not in the fingerprint.
@@ -2080,7 +2104,7 @@ impl DiffRenderer {
             self.rendered_preview_modes.end_markdown_budget_fallback();
             // So is a place kept for a reload: targets compare equal across
             // repositories.
-            self.worktree_preview_restore_scroll_offset = None;
+            self.file_scroll.restore_preview_offset = None;
         }
         if prev_diff_target != next_diff_target {
             self.clear_diff_selection_state();
@@ -2111,13 +2135,15 @@ impl DiffRenderer {
             cx,
         );
 
+        self.prune_resolution_drafts();
         self.sync_conflict_resolver(cx);
+        self.ensure_rendered_patch_diff_cache(cx);
+        self.sync_diff_layout(cx);
         self.ensure_file_image_diff_cache(cx);
-        if self.current_main_diff_supports_diff_content_toggle() {
+        if self.needs_file_diff_rows() {
             self.ensure_file_diff_cache(cx);
         }
 
-        self.ensure_rendered_patch_diff_cache(cx);
         self.resolve_next_file_advance(cx);
 
         cx.notify();
@@ -2225,8 +2251,8 @@ impl DiffRenderer {
             query_generation: 0,
             styled: value,
         });
-        if self.diff_text_query_segments_cache.len() > key {
-            self.diff_text_query_segments_cache[key] = None;
+        if self.query_overlay.segments.len() > key {
+            self.query_overlay.segments[key] = None;
         }
         self.diff_text_segments_cache[key]
             .as_ref()
@@ -2256,7 +2282,7 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn conflict_row_styling_enabled(&self) -> bool {
-        !self.conflict_resolver.is_binary_conflict
+        !self.conflict_resolver.uses_side_picker()
     }
 
     pub(in crate::view) fn conflict_row_syntax_language(&self) -> Option<rows::DiffSyntaxLanguage> {
@@ -2303,16 +2329,13 @@ impl DiffRenderer {
     /// target. Deliberately not gated on [`DiffContentMode`]: an image has no
     /// collapsed form, so its rendered view is the same in either diff mode.
     pub(in crate::view) fn is_file_image_diff_view_active(&self) -> bool {
-        let Some((repo_id, diff_file_rev, diff_target, _workdir, abs_path)) =
-            self.rendered_file_diff_identity()
-        else {
-            return false;
-        };
-        self.file_image_diff_cache_repo_id == Some(repo_id)
-            && self.file_image_diff_cache_rev == diff_file_rev
-            && self.file_image_diff_cache_target == Some(diff_target)
-            && self.file_image_diff_cache_path.as_ref() == Some(&abs_path)
-            && self.file_image_diff_cache_complete
+        self.file_image_diff_cache_complete
+            && self.matches_rendered_file(
+                self.file_image_diff_cache_repo_id,
+                self.file_image_diff_cache_rev,
+                self.file_image_diff_cache_target.as_ref(),
+                self.file_image_diff_cache_path.as_deref(),
+            )
     }
 
     pub(in crate::view) fn consume_suppress_click_after_drag(&mut self) -> bool {
@@ -2585,39 +2608,6 @@ impl DiffRenderer {
             self.diff_text_selection_owner.adopt(window, cx);
         }
         self.sync_diff_focus_to_text_selection();
-    }
-
-    pub(super) fn split_next_boundary_visible_ix(
-        &self,
-        from_visible_ix: usize,
-        is_boundary: impl Fn(&PatchSplitRow) -> bool,
-    ) -> Option<usize> {
-        let visible_len = self.diff_visible_len();
-        let from_visible_ix = from_visible_ix.min(visible_len.saturating_sub(1));
-        for visible_ix in (from_visible_ix + 1)..visible_len {
-            let row_ix = self.diff_mapped_ix_for_visible_ix(visible_ix)?;
-            let row = self.patch_diff_split_row(row_ix)?;
-            if is_boundary(&row) {
-                return Some(visible_ix.saturating_sub(1));
-            }
-        }
-        None
-    }
-
-    pub(super) fn diff_next_boundary_visible_ix(
-        &self,
-        from_visible_ix: usize,
-        is_boundary: impl Fn(usize) -> bool,
-    ) -> Option<usize> {
-        let visible_len = self.diff_visible_len();
-        let from_visible_ix = from_visible_ix.min(visible_len.saturating_sub(1));
-        for visible_ix in (from_visible_ix + 1)..visible_len {
-            let src_ix = self.diff_mapped_ix_for_visible_ix(visible_ix)?;
-            if is_boundary(src_ix) {
-                return Some(visible_ix.saturating_sub(1));
-            }
-        }
-        None
     }
 }
 

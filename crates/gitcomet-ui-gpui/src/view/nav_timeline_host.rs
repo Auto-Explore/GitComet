@@ -19,6 +19,7 @@ use gitcomet_state::store::AppStore;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
+mod diff_visits;
 pub(in crate::view) mod history_visit_data;
 mod input_order;
 mod menu;
@@ -34,6 +35,7 @@ pub(super) enum PlaceChange {
 #[derive(Default)]
 pub(super) struct WindowNavigation {
     pub(super) timeline: super::nav_timeline::NavTimeline,
+    diff_visits: diff_visits::DiffVisits,
     order: input_order::InputOrder,
     guard: Option<input_order::InputGuard>,
     seen_visit: u64,
@@ -112,9 +114,18 @@ fn unless_cancelled(newest: Option<Arc<AppState>>, shown: &Arc<AppState>) -> Arc
         .unwrap_or_else(|| Arc::clone(shown))
 }
 
+#[derive(Clone)]
+pub(super) enum HistoryAction {
+    Reveal(CommitId),
+    OpenDiff {
+        target: gitcomet_core::domain::DiffTarget,
+        placement: Option<gitcomet_state::session::SidePanelPlacement>,
+    },
+}
+
 enum Presentation {
     Extension(ShowPlace),
-    Reveal(CommitId),
+    History(HistoryAction),
 }
 
 struct StoreNavigation {
@@ -765,6 +776,9 @@ impl GitCometView {
         };
         let (repo_id, lifetime) = pending.entry.repo;
         let target = store_target(&pending.entry.destination);
+        let stream_file = pending
+            .target
+            .and_then(|id| self.repositories.navigation.diff_visits.stream_file(id));
         let origin = self.navigation_origin();
         let guard = self
             .repositories
@@ -782,6 +796,7 @@ impl GitCometView {
             repo_id,
             lifetime,
             target,
+            stream_file,
             cancellation,
         });
         self.repositories.navigation.store_request = Some(StoreNavigation {
@@ -903,7 +918,7 @@ impl GitCometView {
             .take()
             .and_then(|work| work.presentation);
         match &presentation {
-            Some(Presentation::Reveal(_)) => navigation.timeline.accept_history_reveal(request),
+            Some(Presentation::History(_)) => navigation.timeline.accept_history_jump(request),
             _ => navigation.timeline.accept(request),
         }
         .expect("current request and target");
@@ -919,24 +934,29 @@ impl GitCometView {
         }
         self.repositories.navigation.preparation = None;
         self.show_repository_canvas(cx);
-        if let (Destination::History(entry), Some(_)) = (&pending.entry.destination, pending.target)
+        if let (Destination::History(entry), Some(visit)) =
+            (&pending.entry.destination, pending.target)
         {
+            self.restore_diff_visit(visit, window, cx);
             self.restore_history_visit(&repo, *entry, window, cx);
         }
         self.select_routed_for_repo(repo, RoutedArea::Main, view, window, cx);
         match presentation {
             Some(Presentation::Extension(show)) => show(window, cx),
-            Some(Presentation::Reveal(reference)) => {
+            Some(Presentation::History(action)) => {
                 let key = pending.entry.repo;
                 cx.defer_in(window, move |root, _, cx| {
                     root.consume_visits_before_input();
                     if root.store.navigation_input_epoch() == input_epoch
                         && root.active_repo().map(repo_key) == Some(key)
                         && root.timeline_actions_allowed(cx)
-                        && let Some(group) =
-                            root.begin_reveal_jump(key, reference.clone(), Some(request))
+                        && let Some(group) = root
+                            .repositories
+                            .navigation
+                            .timeline
+                            .continue_accepted_history(request)
                     {
-                        root.reveal_history_reference(key.0, reference, Some(group), cx);
+                        root.apply_history_action(key, action, Some(group), cx);
                     } else {
                         root.repositories
                             .navigation
@@ -1183,13 +1203,23 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.navigate_to_history(repository, HistoryAction::Reveal(reference), window, cx);
+    }
+
+    pub(in crate::view) fn navigate_to_history(
+        &mut self,
+        repository: &gitcomet_extension_api::RepositoryHandle,
+        action: HistoryAction,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let state = self.consume_visits_before_input();
         if !self.timeline_actions_allowed(cx) {
             return;
         }
-        if self.defer_navigation_command(&state, || WindowCommand::Reveal {
+        if self.defer_navigation_command(&state, || WindowCommand::History {
             repository: repository.clone(),
-            reference: reference.clone(),
+            action: action.clone(),
         }) {
             return;
         }
@@ -1203,57 +1233,55 @@ impl GitCometView {
                 repo: key,
                 destination: Destination::History(repo.navigation.history_entry()),
             });
-            self.activate_destination(pending.request, Some(Presentation::Reveal(reference)), cx);
+            self.activate_destination(pending.request, Some(Presentation::History(action)), cx);
             return;
         }
         let group = if self.active_view_target(&repo) != gitcomet_extension_api::ViewTarget::History
         {
-            self.begin_reveal_jump(key, reference.clone(), None)
+            self.begin_history_jump(key.0)
         } else {
             None
         };
         self.show_repository_canvas(cx);
         self.select_repository_view(repository, None, window, cx);
-        self.reveal_history_reference(key.0, reference, group, cx);
+        self.apply_history_action(key, action, group, cx);
     }
 
-    fn reveal_history_reference(
-        &self,
-        repo_id: RepoId,
-        reference: CommitId,
+    fn apply_history_action(
+        &mut self,
+        repo: RepoKey,
+        action: HistoryAction,
         group: Option<NavRequestId>,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.main_pane.update(cx, |pane, cx| {
-            pane.reveal_history_commit(
-                repo_id,
-                reference,
-                Some(gitcomet_core::domain::LogScope::AllBranches),
-                cx,
-            );
-        });
+        match action {
+            HistoryAction::Reveal(reference) => {
+                if let Some(request) = group {
+                    self.repositories.navigation.reveal = Some(RevealJump {
+                        repo,
+                        reference: reference.clone(),
+                        request,
+                    });
+                }
+                self.main_pane.update(cx, |pane, cx| {
+                    pane.reveal_history_commit(
+                        repo.0,
+                        reference,
+                        Some(gitcomet_core::domain::LogScope::AllBranches),
+                        cx,
+                    );
+                });
+            }
+            HistoryAction::OpenDiff { target, placement } => {
+                if let Some(placement) = placement {
+                    self.set_diff_placement(super::DiffPlacement::Side(placement), cx);
+                }
+                self.store.dispatch(gitcomet_state::msg::Msg::SelectDiff {
+                    repo_id: repo.0,
+                    target,
+                });
+            }
+        }
         self.finish_history_jump(group);
-    }
-
-    fn begin_reveal_jump(
-        &mut self,
-        repo: RepoKey,
-        reference: CommitId,
-        activation: Option<NavRequestId>,
-    ) -> Option<NavRequestId> {
-        let request = match activation {
-            Some(request) => self
-                .repositories
-                .navigation
-                .timeline
-                .continue_accepted_history(request)?,
-            None => self.begin_history_jump(repo.0)?,
-        };
-        self.repositories.navigation.reveal = Some(RevealJump {
-            repo,
-            reference,
-            request,
-        });
-        Some(request)
     }
 }

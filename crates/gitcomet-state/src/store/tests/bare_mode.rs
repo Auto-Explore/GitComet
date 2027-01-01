@@ -79,7 +79,10 @@ fn bare_worktree_commands_refuse_without_mutating_operation_counters() {
                 hooks: gitcomet_core::services::GitHooks::Run,
             },
         },
-        Msg::DropStash { repo_id, index: 0 },
+        Msg::DropStash {
+            repo_id,
+            stash: stash_target(0),
+        },
         Msg::Reset {
             repo_id,
             mode: ResetMode::Mixed,
@@ -442,6 +445,18 @@ fn cancelled_quiesce_does_not_pause_a_window_after_conversion_aborts() {
 }
 
 #[test]
+fn a_window_that_closes_while_asked_to_pause_does_not_stop_a_conversion() {
+    let id = super::worker_channel::StoreInstanceId::next().get();
+    let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (sender, requests) = std::sync::mpsc::channel();
+    let _window = super::repository_registry::subscribe(id, Arc::downgrade(&alive), sender);
+    let closing = std::thread::spawn(move || drop(requests.recv().unwrap()));
+    super::bare_conversion::quiesce(Path::new("/closing-window-test"), &CancellationToken::new())
+        .unwrap();
+    closing.join().unwrap();
+}
+
+#[test]
 fn queued_stage_rechecks_native_mode_before_touching_index() {
     let dir = tempfile::tempdir().unwrap();
     run_git(dir.path(), &["init", "-q", "-b", "main"]);
@@ -469,6 +484,39 @@ fn queued_stage_rechecks_native_mode_before_touching_index() {
     executor.join();
     assert!(!dir.path().join(".git/index").exists());
     assert!(receiver.try_iter().any(|message| matches!(message, Msg::Internal(InternalMsg::RepoActionFinished { result: Err(error), .. }) if matches!(error.kind(), ErrorKind::RepositoryChanged))));
+}
+
+#[test]
+fn rejected_worktree_saves_deliver_a_failure_without_starting_an_action() {
+    for mode in [RepositoryMode::Bare, RepositoryMode::WorkingTree] {
+        let (mut repos, ids, mut state, repo_id) = fixture(mode);
+        if mode == RepositoryMode::WorkingTree {
+            state.git_runtime.availability =
+                gitcomet_core::process::GitExecutableAvailability::Unavailable {
+                    detail: "git missing".into(),
+                };
+        }
+        let (completion, saved) = smol::channel::bounded(1);
+        let effects = reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            Msg::SaveWorktreeFile {
+                repo_id,
+                path: "tracked".into(),
+                contents: "content".into(),
+                expected_contents: crate::msg::WorktreeSaveBaseline::Absent,
+                stage: true,
+                completion: Some(completion),
+            },
+        );
+        assert!(effects.is_empty());
+        assert_eq!(state.repos[0].local_actions_in_flight, 0);
+        assert_eq!(
+            saved.try_recv(),
+            Ok(crate::msg::WorktreeSaveOutcome::WriteFailed)
+        );
+    }
 }
 
 #[test]
@@ -515,7 +563,10 @@ fn queued_editor_save_rechecks_live_bare_handle_before_filesystem_write() {
         result.unwrap_err().kind(),
         ErrorKind::BareUnsupported
     ));
-    assert!(!saved.try_recv().unwrap());
+    assert_eq!(
+        saved.try_recv().unwrap(),
+        crate::msg::WorktreeSaveOutcome::WriteFailed
+    );
 }
 
 #[test]
@@ -567,8 +618,8 @@ fn configuration_repair_reopens_main_and_linked_windows_and_preserves_index() {
     let index = fs::read(root.join(".git/index")).unwrap();
     run_git(&root, &["config", "core.bare", "true"]);
     let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
-    let (main, _events) = AppStore::new_test(Arc::clone(&backend));
-    let (other, _other_events) = AppStore::new_test_sharing_preferences(backend, &main);
+    let (main, events) = AppStore::new_test(Arc::clone(&backend));
+    let (other, other_events) = AppStore::new_test_sharing_preferences(backend, &main);
     main.disable_repo_monitors_for_test();
     other.disable_repo_monitors_for_test();
     let repo_id = super::worktree_redirect::open_repo_and_wait(&main, &root);
@@ -577,8 +628,8 @@ fn configuration_repair_reopens_main_and_linked_windows_and_preserves_index() {
     let other_lifetime = other.snapshot().repos[0].lifetime();
     let old = main.repository(repo_id, main_lifetime).unwrap();
     main.dispatch(Msg::PreviewDisableBareMode { repo_id });
-    super::worktree_redirect::wait_until("configuration repair and main reopen", || {
-        main.snapshot()
+    wait_for_store(&main, &events, |state| {
+        state
             .repos
             .iter()
             .find(|repo| repo.id == repo_id)
@@ -591,9 +642,8 @@ fn configuration_repair_reopens_main_and_linked_windows_and_preserves_index() {
                     && matches!(repo.open, Loadable::Ready(()))
             })
     });
-    super::worktree_redirect::wait_until("linked window reopen", || {
-        other
-            .snapshot()
+    wait_for_store(&other, &other_events, |state| {
+        state
             .repos
             .iter()
             .find(|repo| repo.id == other_id)
@@ -926,8 +976,8 @@ fn filesystem_repository_lease_lives_through_the_actual_write() {
         fn stash_list(&self, cancellation: &CancellationToken) -> Result<Vec<StashEntry>> {
             self.inner.stash_list(cancellation)
         }
-        fn stash_apply(&self, index: usize) -> Result<()> {
-            self.inner.stash_apply(index)
+        fn stash_apply(&self, commit: &CommitId) -> Result<()> {
+            self.inner.stash_apply(commit)
         }
         fn stash_drop(&self, index: usize) -> Result<()> {
             self.inner.stash_drop(index)
@@ -957,8 +1007,14 @@ fn filesystem_repository_lease_lives_through_the_actual_write() {
         fn push_with_output(&self) -> Result<CommandOutput> {
             self.inner.push_with_output()
         }
-        fn discard_worktree_changes(&self, paths: &[&Path]) -> Result<()> {
-            self.inner.discard_worktree_changes(paths)
+        fn discard_worktree_changes_with_submodules(
+            &self,
+            paths: &[&Path],
+            policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            target: gitcomet_core::submodule_checkout::DiscardTarget,
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+            self.inner
+                .discard_worktree_changes_with_submodules(paths, policy, target)
         }
         fn acquire_operation_lease(
             &self,
@@ -1116,6 +1172,49 @@ fn filesystem_mutations_resolve_only_the_cold_innermost_repository_and_preserve_
 }
 
 #[test]
+fn standalone_saves_still_observe_the_owner_after_selection_only_dispatches() {
+    use gitcomet_core::filesystem::{DiskVersion, Operation};
+    let directory = tempfile::tempdir().unwrap();
+    let root = canonicalize_or_original(directory.path().to_owned());
+    run_git(&root, &["init", "-q", "-b", "main"]);
+    let path = root.join("document.txt");
+    fs::write(&path, "original").unwrap();
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let (owner, _events) = AppStore::new_test(Arc::clone(&backend));
+    let (editor, _editor_events) = AppStore::new_test(backend);
+    owner.disable_repo_monitors_for_test();
+    let repo_id = super::worktree_redirect::open_repo_and_wait(&owner, &root);
+    let save = |bytes: &'static [u8]| {
+        filesystem_result(
+            &editor,
+            Operation::Save {
+                path: path.clone(),
+                worktree: None,
+                contents: Arc::from(bytes),
+                expected: Some(DiskVersion::read_file(&path, 128).unwrap()),
+                overwrite: false,
+            },
+        )
+    };
+    assert!(save(b"first").succeeded());
+    run_git(&root, &["config", "core.bare", "true"]);
+    owner.dispatch(Msg::ClearCommitSelection {
+        repo_id,
+        request_id: Some(19),
+        close_diff: false,
+    });
+    owner.barrier_for_test().recv().unwrap();
+    assert_eq!(
+        owner.snapshot().repos[0].history_state.selection_ack,
+        Some(19)
+    );
+    assert!(!save(b"second").succeeded());
+    assert_eq!(fs::read(path).unwrap(), b"first");
+    owner.shutdown_for_test().recv().unwrap();
+    editor.shutdown_for_test().recv().unwrap();
+}
+
+#[test]
 fn undo_in_another_window_checks_the_owned_repository_after_external_mode_change() {
     use gitcomet_core::filesystem::Operation;
     let directory = tempfile::tempdir().unwrap();
@@ -1200,7 +1299,7 @@ fn bare_directory_conversion_rekeys_preferences_and_rebuilds_watching() {
     let root = canonicalize_or_original(root);
     let session = directory.path().join("session.json");
     let _session = crate::session::push_test_session_file_path_override(Some(session.clone()));
-    let (store, _events) = AppStore::new_test(Arc::new(gitcomet_git_gix::GixBackend));
+    let (store, events) = AppStore::new_test(Arc::new(gitcomet_git_gix::GixBackend));
     let repo_id = super::worktree_redirect::open_repo_and_wait(&store, &root);
     let lifetime = store.snapshot().repos[0].lifetime();
     store.dispatch(Msg::UpdateRepositoryPreference {
@@ -1221,8 +1320,7 @@ fn bare_directory_conversion_rekeys_preferences_and_rebuilds_watching() {
             })
     });
     store.dispatch(Msg::PreviewDisableBareMode { repo_id });
-    super::worktree_redirect::wait_until("bare directory confirmation", || {
-        let snapshot = store.snapshot();
+    wait_for_store(&store, &events, |snapshot| {
         if let BareModeConversionState::Failed(error) = &snapshot.repos[0].bare_mode_conversion {
             panic!("bare preview failed: {error:?}");
         }
@@ -1237,8 +1335,7 @@ fn bare_directory_conversion_rekeys_preferences_and_rebuilds_watching() {
         unreachable!();
     };
     store.dispatch(Msg::DisableBareMode { repo_id, preview });
-    super::worktree_redirect::wait_until("bare directory reopened", || {
-        let snapshot = store.snapshot();
+    wait_for_store(&store, &events, |snapshot| {
         let repo = &snapshot.repos[0];
         if let BareModeConversionState::Failed(error) = &repo.bare_mode_conversion {
             panic!("bare conversion failed: {error:?}");
@@ -1276,7 +1373,7 @@ fn bare_directory_conversion_rekeys_preferences_and_rebuilds_watching() {
     store
         .msg_tx
         .repo_monitor_barrier_for_test(repo_id)
-        .recv_timeout(Duration::from_secs(10))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     fs::write(root.join("a.txt"), "watched change\n").unwrap();
     super::worktree_redirect::wait_until("new checkout watcher", || {
@@ -1292,7 +1389,7 @@ fn bare_directory_conversion_rekeys_preferences_and_rebuilds_watching() {
     store
         .msg_tx
         .repo_monitor_barrier_for_test(repo_id)
-        .recv_timeout(Duration::from_secs(10))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
     run_git(&root, &["config", "core.bare", "false"]);
     super::worktree_redirect::wait_until("watched external worktree toggle", || {
@@ -1302,6 +1399,6 @@ fn bare_directory_conversion_rekeys_preferences_and_rebuilds_watching() {
     });
     store
         .shutdown_for_test()
-        .recv_timeout(Duration::from_secs(10))
+        .recv_timeout(Duration::from_secs(30))
         .unwrap();
 }

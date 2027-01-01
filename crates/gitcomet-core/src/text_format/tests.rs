@@ -516,6 +516,15 @@ fn streaming_binary_rejection_respects_boms_overrides_and_chunk_boundaries() {
     assert!(!sniffer.is_binary(SideKind::Worktree, &attributes, None));
     sniffer.feed(b"\xa4");
     assert!(sniffer.finish().utf8_valid);
+
+    let mut sniffer = ContentSniffer::new();
+    text.pop();
+    text.push(0xe1);
+    sniffer.feed(&text);
+    sniffer.feed(b"x");
+    assert!(!sniffer.is_binary(SideKind::Worktree, &attributes, None));
+    sniffer.feed(b"y");
+    assert!(sniffer.is_binary(SideKind::Worktree, &attributes, None));
     for encoding in [TextEncoding::UTF_16LE, TextEncoding::UTF_16BE] {
         let bytes = encode(
             &"hello\n".repeat(2048),

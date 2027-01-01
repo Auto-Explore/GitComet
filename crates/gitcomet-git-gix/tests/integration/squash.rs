@@ -1533,20 +1533,15 @@ fn reword_head_keeps_a_merge_commits_parents() {
 
 #[test]
 fn reword_rolls_back_when_a_hook_rejects_an_older_commits_message() {
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().expect("create tempdir");
     let repo = dir.path().join("repo");
     let (_root, _a, b, _c, d) = linear_repo(&repo);
     let hook = git_path(&repo, "hooks/commit-msg");
     fs::create_dir_all(hook.parent().unwrap()).expect("create hooks dir");
-    fs::write(
+    gitcomet_core::test_support::script::write_executable(
         &hook,
         "#!/bin/sh\nif grep -q Rejected \"$1\"; then echo 'hook says no' >&2; exit 1; fi\n",
-    )
-    .expect("write hook");
-    #[cfg(unix)]
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("make hook executable");
+    );
 
     let backend = open_backend(&repo);
     let err = backend
@@ -1571,12 +1566,7 @@ fn reword_rolls_back_when_a_hook_rejects_an_older_commits_message() {
 
 fn write_reword_hook(repo: &Path, name: &str, script: &str) {
     let path = git_path(repo, &format!("hooks/{name}"));
-    fs::write(&path, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    gitcomet_core::test_support::script::write_executable(&path, script);
 }
 
 #[test]

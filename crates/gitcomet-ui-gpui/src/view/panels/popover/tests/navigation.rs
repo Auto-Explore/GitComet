@@ -8,8 +8,7 @@ use crate::view::nav_timeline::{NavigationRow, VisitId};
 #[gpui::test]
 fn navigation_menu_lists_each_place_with_its_context(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let rows = [
         NavigationRow {
             entry: VisitId(3),
@@ -52,14 +51,14 @@ fn navigation_menu_lists_each_place_with_its_context(cx: &mut gpui::TestAppConte
                 ContextMenuItem::Entry {
                     label,
                     shortcut,
-                    disabled: false,
+                    disabled_reason: None,
                     action,
                     ..
                 } => match action.as_ref() {
                     ContextMenuAction::NavigateTo { forward: to, row } if *to == forward => Some((
                         label.clone(),
                         model.entry_details.get(&ix).cloned(),
-                        model.entry_tooltips.get(&ix).cloned(),
+                        model.tooltip(ix).cloned(),
                         shortcut.clone(),
                         row.clone(),
                     )),

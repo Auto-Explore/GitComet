@@ -1,8 +1,10 @@
 use super::*;
 use crate::appearance::{Appearance, FontRole, UiDensity};
-use crate::preference_writer::PreferenceWriter;
+use crate::session_writes::SettingsDraft;
 use crate::ui_scale;
+use crate::view::external_tools::ExternalTool;
 use crate::view::preference_change::PreferenceChange;
+use crate::view::preferences::CommitMessageLimits;
 use gitcomet_core::domain::HistoryMode;
 use gitcomet_core::process::{
     GitExecutablePreference, GitRuntimeState, current_git_runtime, select_git_executable_path,
@@ -15,24 +17,22 @@ use gitcomet_state::model::{
     AutoFetchInterval, AutoFetchSettings, DefaultTagType, GitLogTagFetchMode,
 };
 use gitcomet_state::session::ExternalCodeEditorSetting;
-use gpui::{Stateful, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions};
+use gpui::{Stateful, WindowBounds, WindowOptions};
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 const SETTINGS_WINDOW_MIN_WIDTH_PX: f32 = 620.0;
 const SETTINGS_WINDOW_MIN_HEIGHT_PX: f32 = 460.0;
-const SETTINGS_WINDOW_DEFAULT_WIDTH_PX: f32 = 880.0;
-const SETTINGS_WINDOW_DEFAULT_HEIGHT_PX: f32 = 720.0;
-const SETTINGS_DROPDOWN_LIST_MAX_HEIGHT_PX: f32 = 224.0;
-const SETTINGS_DROPDOWN_COMPACT_ROW_HEIGHT_PX: f32 = 28.0;
-const SETTINGS_DROPDOWN_COMPACT_LIST_EXTRA_HEIGHT_PX: f32 = 20.0;
-const SETTINGS_DROPDOWN_DETAIL_ROW_HEIGHT_PX: f32 = 42.0;
-const SETTINGS_DROPDOWN_DETAIL_LIST_EXTRA_HEIGHT_PX: f32 = 24.0;
-const SETTINGS_DROPDOWN_DENSE_DETAIL_ROW_HEIGHT_PX: f32 = 28.0;
-const AUTO_FETCH_INTERVAL_INPUT_WIDTH_PX: f32 = 80.0;
+const SETTINGS_WINDOW_DEFAULT_WIDTH_PX: f32 = 1120.0;
+const SETTINGS_WINDOW_DEFAULT_HEIGHT_PX: f32 = 860.0;
+const NUMBER_INPUT_WIDTH_PX: f32 = 80.0;
 
 fn settings_window_title() -> String {
-    format!("Settings: {}", crate::view::product_name())
+    format!(
+        "{} {}",
+        crate::view::product_name(),
+        crate::menu_labels::GLOBAL_SETTINGS
+    )
 }
 
 fn repository_url() -> Option<&'static str> {
@@ -67,12 +67,6 @@ fn url_label(url: &str) -> SharedString {
         .trim_end_matches('/')
         .to_string()
         .into()
-}
-
-static EXTERNAL_EDITOR_PREFERENCE_PERSIST_QUEUE: OnceLock<PreferenceWriter> = OnceLock::new();
-
-fn external_editor_preference_persist_queue() -> &'static PreferenceWriter {
-    EXTERNAL_EDITOR_PREFERENCE_PERSIST_QUEUE.get_or_init(Default::default)
 }
 
 fn external_editor_preference_settings(
@@ -173,53 +167,42 @@ const DIFF_TAB_SIZE_OPTIONS: &[(&str, u8)] = &[
     ("settings_window_diff_tab_size_8", 8),
 ];
 
-const DIFF_SCROLL_SYNC_OPTIONS: &[(&str, DiffScrollSync, &str)] = &[
+const DIFF_SCROLL_SYNC_OPTIONS: &[(&str, DiffScrollSync)] = &[
     (
         "settings_window_diff_scroll_sync_vertical",
         DiffScrollSync::Vertical,
-        "Lock vertical scrolling only.",
     ),
     (
         "settings_window_diff_scroll_sync_horizontal",
         DiffScrollSync::Horizontal,
-        "Lock horizontal scrolling only.",
     ),
     (
         "settings_window_diff_scroll_sync_none",
         DiffScrollSync::None,
-        "Keep split and merge panes independent.",
     ),
     (
         "settings_window_diff_scroll_sync_both",
         DiffScrollSync::Both,
-        "Lock both vertical and horizontal scrolling.",
     ),
 ];
 
-const DIFF_CONTENT_MODE_OPTIONS: &[(&str, DiffContentMode, &str)] = &[
+const DIFF_CONTENT_MODE_OPTIONS: &[(&str, DiffContentMode)] = &[
     (
         "settings_window_diff_content_mode_collapsed",
         DiffContentMode::Collapsed,
-        "Hide unchanged sections, with hunk controls to reveal more context.",
     ),
     (
         "settings_window_diff_content_mode_full",
         DiffContentMode::Full,
-        "Show the full file using the regular file diff view.",
     ),
 ];
 
-const DIFF_VIEW_MODE_OPTIONS: &[(&str, DiffViewMode, &str)] = &[
+const DIFF_VIEW_MODE_OPTIONS: &[(&str, DiffViewMode)] = &[
     (
         "settings_window_diff_view_mode_inline",
         DiffViewMode::Inline,
-        "Show changes inline.",
     ),
-    (
-        "settings_window_diff_view_mode_split",
-        DiffViewMode::Split,
-        "Show changes in split view.",
-    ),
+    ("settings_window_diff_view_mode_split", DiffViewMode::Split),
 ];
 
 const REMOTE_MARKDOWN_IMAGE_OPTIONS: &[(&str, RemoteMarkdownImagePolicy, &str)] = &[
@@ -245,55 +228,55 @@ const REMOTE_PROTOCOL_OPTIONS: &[(&str, RemoteProtocol, &str, &str)] = &[
         "settings_window_remote_protocol_https",
         RemoteProtocol::Https,
         "HTTPS",
-        "Encrypted HTTP transport (allowed by default).",
+        "Allowed by default.",
     ),
     (
         "settings_window_remote_protocol_ssh",
         RemoteProtocol::Ssh,
         "SSH",
-        "Secure Shell transport (allowed by default).",
+        "Allowed by default.",
     ),
     (
         "settings_window_remote_protocol_git",
         RemoteProtocol::Git,
         "Git",
-        "Native Git transport (allowed by default).",
+        "Unencrypted. Allowed by default.",
     ),
     (
         "settings_window_remote_protocol_file",
         RemoteProtocol::File,
         "File",
-        "Local file URL transport (allowed by default).",
+        "Allowed by default.",
     ),
     (
         "settings_window_remote_protocol_http",
         RemoteProtocol::Http,
         "HTTP",
-        "Unencrypted HTTP transport.",
+        "Unencrypted.",
     ),
     (
         "settings_window_remote_protocol_ftp",
         RemoteProtocol::Ftp,
         "FTP",
-        "Unencrypted FTP transport.",
+        "Unencrypted.",
     ),
     (
         "settings_window_remote_protocol_ftps",
         RemoteProtocol::Ftps,
         "FTPS",
-        "FTP transport protected with TLS.",
+        "FTP over TLS.",
     ),
     (
         "settings_window_remote_protocol_git_ssh",
         RemoteProtocol::GitSsh,
         "git+ssh",
-        "Deprecated alias for SSH transport.",
+        "Deprecated alias for SSH.",
     ),
     (
         "settings_window_remote_protocol_ssh_git",
         RemoteProtocol::SshGit,
         "ssh+git",
-        "Deprecated alias for SSH transport.",
+        "Deprecated alias for SSH.",
     ),
 ];
 
@@ -388,6 +371,7 @@ enum SettingsCategory {
     Workspaces,
     SecurityPrivacy,
     Terminal,
+    Sidebar,
     ChangeTracking,
     Diff,
     FileEditing,
@@ -409,6 +393,8 @@ impl SettingsCategory {
         SettingsCategory::Workspaces,
         SettingsCategory::SecurityPrivacy,
         SettingsCategory::Terminal,
+        // First of the pages about one pane each.
+        SettingsCategory::Sidebar,
         SettingsCategory::ChangeTracking,
         SettingsCategory::Diff,
         SettingsCategory::FileEditing,
@@ -430,6 +416,7 @@ impl SettingsCategory {
             Self::Workspaces => "Workspaces",
             Self::SecurityPrivacy => "Security / Privacy",
             Self::Terminal => "Terminal",
+            Self::Sidebar => "Sidebar",
             Self::ChangeTracking => "Change tracking",
             Self::Diff => "Diff",
             Self::FileEditing => "File editing",
@@ -452,6 +439,7 @@ impl SettingsCategory {
             Self::Workspaces => "icons/folder.svg",
             Self::SecurityPrivacy => "icons/file_icons/lock.svg",
             Self::Terminal => "icons/terminal.svg",
+            Self::Sidebar => "icons/side_panel_left.svg",
             Self::ChangeTracking => "icons/file.svg",
             Self::Diff => "icons/swap.svg",
             Self::FileEditing => "icons/pencil.svg",
@@ -474,6 +462,7 @@ impl SettingsCategory {
             Self::Workspaces => "settings_window_nav_workspaces",
             Self::SecurityPrivacy => "settings_window_nav_security_privacy",
             Self::Terminal => "settings_window_nav_terminal",
+            Self::Sidebar => "settings_window_nav_sidebar",
             Self::ChangeTracking => "settings_window_nav_change_tracking",
             Self::Diff => "settings_window_nav_diff",
             Self::FileEditing => "settings_window_nav_file_editing",
@@ -501,11 +490,12 @@ impl SettingsCategory {
                 "appearance theme themes color colour scheme dark light automatic custom \
                  interface default ui scale zoom density compact comfortable spacious window controls \
                  title bar minimize maximize tiling typography ui font editor font fallback fonts ligatures \
-                 font size markdown preview repository tabs close button"
+                 font size markdown preview repository tabs close button group worktree tabs"
             }
             Self::Workspaces => {
                 "workspaces workspace window group rename name title bar color colour theme \
-                 override delete open repositories"
+                 rename tab group name rename group worktree tab groups worktree tabs \
+                 override delete open repositories repository settings custom display name repository name custom name"
             }
             Self::SecurityPrivacy => {
                 "security privacy allowed remote protocols https http ssh git file ftp ftps \
@@ -513,12 +503,21 @@ impl SettingsCategory {
                  automatically check updates startup"
             }
             Self::Terminal => "terminal external terminal button opens status bar",
+            Self::Sidebar => {
+                "sidebar side panel sections visible show hide hidden order reorder move up down \
+                 reset order worktrees local branches remote branches submodules git-annex \
+                 stashes tags"
+            }
             Self::ChangeTracking => {
-                "change tracking untracked files open next file automatically stage unstage discard last change"
+                "change tracking untracked files open next file automatically stage unstage discard last change \
+                 submodules submodule pointer checkout follow move \
+                 commit summary warning commit message line limit columns auto wrap commit descriptions"
             }
             Self::Diff => {
                 "diff engine difftastic structural line by line mode scroll sync show whitespace changes ignore case ignore layout changes reveal whitespace characters \
-                 word wrap diff lens show line numbers unified split render comments as italic font style"
+                 word wrap diff lens show line numbers unified split render comments as italic font style \
+                 external diff tool command difftool meld diffuse beyond compare use git default reset diff.guitool diff.tool \
+                 external merge tool external merge command mergetool merge.guitool merge.tool kdiff3"
             }
             Self::FileEditing => {
                 "file editing edit file auto save autosave save automatically editor"
@@ -623,7 +622,15 @@ enum ExternalEditorOptionsState {
     Loaded,
 }
 
+struct ExternalToolInput {
+    input: Entity<components::TextInput>,
+    _subscription: gpui::Subscription,
+    save_error: Option<String>,
+    draft: SettingsDraft,
+}
+
 pub(crate) struct SettingsWindowView {
+    toast_host: Entity<ToastHost>,
     extension_window: Option<extension_host::SettingsExtensions>,
     window_gates: Option<super::window_gates::WindowGates>,
     extension_dialog: Option<extension_host::SettingsDialog>,
@@ -668,6 +675,7 @@ pub(crate) struct SettingsWindowView {
     timezone: Timezone,
     show_timezone: bool,
     show_repo_tab_close_button: bool,
+    group_worktree_tabs: bool,
     change_tracking_view: ChangeTrackingView,
     file_list_layout: FileListLayout,
     file_list_sort: crate::view::rows::CommitFileSort,
@@ -688,6 +696,12 @@ pub(crate) struct SettingsWindowView {
     diff_show_line_numbers: bool,
     auto_save_file_edits: bool,
     open_next_file_after_last_change: bool,
+    commit_message_auto_wrap: bool,
+    commit_message_limits: CommitMessageLimits,
+    commit_summary_warning_input: Entity<components::TextInput>,
+    commit_line_limit_input: Entity<components::TextInput>,
+    commit_limit_error: Option<&'static str>,
+    _commit_limit_subscriptions: Vec<gpui::Subscription>,
     remote_url_policy: RemoteUrlPolicy,
     remote_markdown_image_policy: RemoteMarkdownImagePolicy,
     check_for_updates_on_startup: bool,
@@ -721,6 +735,9 @@ pub(crate) struct SettingsWindowView {
     hidden_ref_prefix_error: Option<gitcomet_state::model::HiddenRefPrefixError>,
     _hidden_ref_prefix_subscriptions: Vec<gpui::Subscription>,
     recommend_repo_maintenance: bool,
+    follow_submodule_pointers: bool,
+    /// Hidden sidebar sections and the built-in sections' order.
+    sidebar_sections: crate::view::preferences::SidebarPreferences,
     current_view: SettingsView,
     selected_category: SettingsCategory,
     /// Extension pages, fixed when the window opens; empty without extensions.
@@ -743,7 +760,10 @@ pub(crate) struct SettingsWindowView {
     git_executable_mode: GitExecutableMode,
     git_custom_path_draft: String,
     git_executable_input: Entity<components::TextInput>,
+    external_diff: ExternalToolInput,
+    external_merge: ExternalToolInput,
     external_editor_setting: Option<ExternalCodeEditorSetting>,
+    external_editor_draft: SettingsDraft,
     external_editor_custom_path_draft: String,
     external_editor_custom_arguments_draft: String,
     external_editor_custom_path_input: Entity<components::TextInput>,
@@ -752,9 +772,9 @@ pub(crate) struct SettingsWindowView {
     selected_workspace: Option<gitcomet_state::session::WorkspaceId>,
     workspace_name_draft: String,
     workspace_name_input: Entity<components::TextInput>,
+    tab_group_editor: Option<tab_groups::Editor>,
     workspace_delete_confirm: Option<gitcomet_state::session::WorkspaceId>,
-    hover_resize_edge: Option<ResizeEdge>,
-    title_drag_state: crate::kit::window_chrome::TitleBarDragState,
+    title_bar: crate::kit::window_chrome::TitleBarState,
     _git_executable_input_subscription: gpui::Subscription,
     _external_editor_custom_path_input_subscription: gpui::Subscription,
     _external_editor_custom_arguments_input_subscription: gpui::Subscription,
@@ -762,8 +782,8 @@ pub(crate) struct SettingsWindowView {
     _activation_subscription: gpui::Subscription,
     _search_input_subscription: gpui::Subscription,
     _workspace_name_input_subscription: gpui::Subscription,
-    // Safe only because workspace reads no longer lease the global (a leasing
-    // read would notify this observer from every title-bar render).
+    // Safe only because workspace reads never emit (an emitting read would
+    // reach this subscriber from every title-bar render).
     _workspaces_observer: gpui::Subscription,
     #[cfg(test)]
     overflow_probe: bool,
@@ -784,20 +804,12 @@ pub(crate) fn open_settings_window(cx: &mut App) {
         return;
     }
 
-    let ui_session = session::load();
-    let ui_scale = crate::session_ui::ui_scale(&ui_session, cx);
-    let bounds = Bounds::centered(
-        None,
-        crate::app::fit_default_window_size(
-            settings_window_default_size_for_percent(ui_scale.percent),
-            settings_window_min_size_for_percent(ui_scale.percent),
-            cx,
-        ),
-        cx,
-    );
-    let ui_scale_percent = ui_scale.percent;
-    cx.open_window(
-        settings_window_options_for_scale(bounds, ui_scale_percent),
+    let ui_session = crate::session_writes::load_for_window(cx);
+    let ui_scale_percent = crate::session_ui::ui_scale(&ui_session, cx).percent;
+    // The platform can refuse a window, and the windows already open hold the
+    // user's work: report it and leave them running.
+    if let Err(err) = cx.open_window(
+        settings_window_options(settings_window_title(), ui_scale_percent, cx),
         move |window, cx| {
             ui_scale::apply_to_window(window, ui_scale_percent);
             window.on_window_should_close(cx, |window, cx| {
@@ -806,10 +818,41 @@ pub(crate) fn open_settings_window(cx: &mut App) {
             });
             cx.new(|cx| SettingsWindowView::new(window, cx))
         },
-    )
-    .expect("failed to open settings window");
+    ) {
+        eprintln!("Failed to open the settings window: {err:#}");
+        return;
+    }
 
     cx.activate(true);
+}
+
+#[derive(Clone, PartialEq)]
+pub(in crate::view) enum SettingsDestination {
+    Workspace(session::WorkspaceId),
+    TabGroup {
+        workspace: session::WorkspaceId,
+        key: Arc<std::path::Path>,
+        name: SharedString,
+    },
+    Repository(PathBuf),
+    GitFlow(PathBuf),
+}
+
+impl SettingsDestination {
+    pub(in crate::view) fn open(self, origin: gpui::AnyWindowHandle, cx: &mut App) {
+        match self {
+            Self::Workspace(id) => open_settings_window_to_workspace(cx, id),
+            Self::TabGroup {
+                workspace,
+                key,
+                name,
+            } => open_workspace_settings(cx, workspace, Some((key, name))),
+            Self::Repository(path) => repository::open(path, origin, cx),
+            Self::GitFlow(path) => {
+                repository::open_section(path, repository::RepositorySection::GitFlow, origin, cx)
+            }
+        }
+    }
 }
 
 /// Open (or raise) Settings on the Workspaces page with `workspace_id` selected.
@@ -817,6 +860,43 @@ pub(crate) fn open_settings_window_to_workspace(
     cx: &mut App,
     workspace_id: gitcomet_state::session::WorkspaceId,
 ) {
+    open_workspace_settings(cx, workspace_id, None);
+}
+
+fn open_workspace_settings(
+    cx: &mut App,
+    workspace_id: session::WorkspaceId,
+    group: Option<(Arc<std::path::Path>, SharedString)>,
+) {
+    if crate::workspaces::with_workspace(cx, workspace_id, |_| ()).is_none() {
+        return;
+    }
+    open_settings_window(cx);
+    let Some(window) = cx
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<SettingsWindowView>())
+    else {
+        return;
+    };
+    let _ = window.update(cx, |view, window, cx| {
+        view.current_view = SettingsView::Root;
+        if !SettingsCategory::Workspaces.matches_query(&view.search_query) {
+            view.search_input
+                .update(cx, |input, cx| input.set_text("", cx));
+        }
+        view.nav_scroll.set_offset(gpui::Point::default());
+        view.select_category(SettingsCategory::Workspaces, cx);
+        view.select_workspace(workspace_id, cx);
+        if let Some((key, name)) = group {
+            view.edit_group_name(workspace_id, key.to_path_buf(), name, window, cx);
+        }
+        cx.notify();
+    });
+}
+
+/// Opens Settings on the Sidebar page, where hidden sections come back.
+pub(in crate::view) fn open_settings_window_to_sidebar(cx: &mut App) {
     open_settings_window(cx);
     let Some(window) = cx
         .windows()
@@ -827,8 +907,7 @@ pub(crate) fn open_settings_window_to_workspace(
     };
     let _ = window.update(cx, |view, _window, cx| {
         view.current_view = SettingsView::Root;
-        view.select_category(SettingsCategory::Workspaces, cx);
-        view.select_workspace(workspace_id, cx);
+        view.select_category(SettingsCategory::Sidebar, cx);
         cx.notify();
     });
 }
@@ -898,40 +977,37 @@ fn settings_window_default_size_for_percent(percent: u32) -> gpui::Size<Pixels> 
     )
 }
 
-#[cfg(test)]
-fn settings_window_options(bounds: Bounds<Pixels>) -> WindowOptions {
-    settings_window_options_for_scale(bounds, ui_scale::DEFAULT_UI_SCALE_PERCENT)
+pub(crate) fn apply_settings_window_scale(window: &mut Window, percent: u32) {
+    ui_scale::apply_to_window(window, percent);
+    crate::app::ensure_window_respects_min_size(
+        window,
+        settings_window_min_size_for_percent(percent),
+    );
 }
 
-fn settings_window_options_for_scale(
-    bounds: Bounds<Pixels>,
+fn settings_window_options(
+    title: impl Into<SharedString>,
     ui_scale_percent: u32,
+    cx: &App,
 ) -> WindowOptions {
-    crate::app::with_main_window_background(WindowOptions {
+    let minimum = settings_window_min_size_for_percent(ui_scale_percent);
+    let preferred = settings_window_default_size_for_percent(ui_scale_percent);
+    let size = crate::app::fit_default_window_size(preferred, minimum, cx);
+    let bounds = Bounds::centered(None, size, cx);
+    crate::app::with_window_appearance(WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(settings_window_min_size_for_percent(ui_scale_percent)),
-        titlebar: Some(settings_window_titlebar_options()),
+        window_min_size: Some(minimum),
+        titlebar: Some(crate::kit::window_chrome::titlebar_options(title)),
         app_id: Some(
             gitcomet_core::identity::current()
                 .window_app_id(gitcomet_core::identity::WindowKind::Settings),
         ),
-        window_decorations: Some(WindowDecorations::Client),
         icon: crate::assets::window_icon(),
         is_movable: true,
+        app_owns_titlebar_drag: true,
         is_resizable: true,
         ..Default::default()
     })
-}
-
-fn settings_window_titlebar_options() -> TitlebarOptions {
-    TitlebarOptions {
-        title: Some(settings_window_title().into()),
-        // Windows needs a transparent native titlebar to avoid rendering its own
-        // caption on top of the custom settings header.
-        appears_transparent: cfg!(any(target_os = "macos", target_os = "windows")),
-        traffic_light_position: cfg!(target_os = "macos")
-            .then_some(crate::kit::window_chrome::macos_traffic_light_position()),
-    }
 }
 
 #[cfg(test)]
@@ -960,8 +1036,13 @@ fn settings_window_frame(
     }
 }
 
-fn uniform_list_vertical_wheel_delta(event: &gpui::ScrollWheelEvent, window: &Window) -> Pixels {
-    event.delta.pixel_delta(window.line_height()).y
+/// The width [`settings_window_frame`] leaves the window's content.
+fn settings_window_content_width(window: &Window, ui_scale_percent: u32) -> Pixels {
+    if cfg!(target_os = "windows") {
+        window.viewport_size().width
+    } else {
+        crate::kit::window_chrome::window_frame_content_width(window, ui_scale_percent)
+    }
 }
 
 fn normalize_scroll_offset(raw_offset: Pixels, max_offset: Pixels) -> Pixels {
@@ -991,10 +1072,8 @@ fn uniform_list_vertical_scroll_metrics(
 
 fn uniform_list_should_stop_scroll_propagation(
     handle: &UniformListScrollHandle,
-    event: &gpui::ScrollWheelEvent,
-    window: &Window,
+    delta_y: Pixels,
 ) -> bool {
-    let delta_y = uniform_list_vertical_wheel_delta(event, window);
     if delta_y.is_zero() {
         return false;
     }
@@ -1016,22 +1095,9 @@ fn uniform_list_should_stop_scroll_propagation(
     }
 }
 
-use crate::view::components::{
-    settings_dropdown_background, settings_dropdown_border_color, settings_row_separator_color,
-};
-
-fn settings_dropdown_height(
-    item_count: usize,
-    estimated_row_height_px: f32,
-    extra_height_px: f32,
-    ui_scale_percent: u32,
-) -> Pixels {
-    ui_scale::design_px_from_percent(
-        (((item_count.max(1) as f32) * estimated_row_height_px) + extra_height_px)
-            .min(SETTINGS_DROPDOWN_LIST_MAX_HEIGHT_PX),
-        ui_scale_percent,
-    )
-}
+#[cfg(test)]
+use crate::view::components::settings_dropdown_background;
+use crate::view::components::{SettingsOptionLayout, settings_row_separator_color};
 
 fn history_columns_settings_label(
     show_graph: bool,
@@ -1073,7 +1139,7 @@ fn hidden_refs_summary(
     }
 }
 
-fn applied_git_executable_path(runtime: &GitRuntimeState) -> Option<PathBuf> {
+pub(in crate::view) fn applied_git_executable_path(runtime: &GitRuntimeState) -> Option<PathBuf> {
     match &runtime.preference {
         GitExecutablePreference::SystemPath => None,
         GitExecutablePreference::Custom(path) => Some(path.clone()),
@@ -1095,19 +1161,51 @@ fn initial_external_editor_setting(
 }
 
 impl SettingsWindowView {
-    pub(in crate::view) fn new(window: &mut Window, cx: &mut gpui::Context<Self>) -> Self {
-        crate::environment::track_window(window, cx);
-        cx.observe_global::<crate::environment::Environment>(|this, cx| {
-            this.runtime_info.environment =
-                cx.global::<crate::environment::Environment>().0.clone();
-            cx.notify();
+    /// Re-resolves an automatic theme when the OS switches light and dark.
+    fn follow_window_appearance(
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Subscription {
+        let view = cx.weak_entity();
+        let mut first = true;
+        window.observe_window_appearance(move |window, app| {
+            if first {
+                first = false;
+                return;
+            }
+
+            let _ = view.update(app, |this, cx| {
+                if !this.theme_mode.is_automatic() {
+                    return;
+                }
+                this.theme = this
+                    .theme_mode
+                    .resolve_theme(window.appearance())
+                    .with_appearance(this.appearance_metrics);
+                cx.notify();
+            });
         })
+    }
+
+    fn observe_environment(window: &mut Window, cx: &mut gpui::Context<Self>) {
+        crate::environment::track_window(window, cx);
+        gitcomet_ui_kit::globals::subscribe::<crate::environment::Environment, _>(
+            cx,
+            |this, cx| {
+                this.runtime_info.environment = crate::environment::published(cx).clone();
+                cx.notify();
+            },
+        )
         .detach();
+    }
+
+    pub(in crate::view) fn new(window: &mut Window, cx: &mut gpui::Context<Self>) -> Self {
+        Self::observe_environment(window, cx);
         window.set_window_title(&settings_window_title());
 
-        let ui_session = session::load();
-        let ui_preferences = UiPreferences::from_session(&ui_session);
-        crate::session_ui::initialize_appearance(&ui_session, cx);
+        let ui_session = crate::session_writes::load_for_window(cx);
+        let ui_preferences = UiPreferences::for_window(&ui_session, cx);
+        crate::session_ui::initialize_view_preferences(&ui_session, cx);
         let ui_scale = crate::session_ui::ui_scale(&ui_session, cx);
         let window_controls = crate::session_ui::window_controls(&ui_session, cx);
         let browser_open_target = ui_session
@@ -1120,7 +1218,6 @@ impl SettingsWindowView {
         let date_time_format = ui_preferences.appearance.date_time_format;
         let timezone = ui_preferences.appearance.timezone;
         let show_timezone = ui_preferences.appearance.show_timezone;
-        let show_repo_tab_close_button = ui_preferences.appearance.show_repo_tab_close_button;
         let change_tracking_view = ui_preferences.change_tracking.view;
         let file_list_layout = ui_preferences.file_lists.layout;
         let file_list_sort = ui_preferences.file_lists.sort;
@@ -1129,6 +1226,8 @@ impl SettingsWindowView {
         let auto_save_file_edits = ui_preferences.file_editing.auto_save;
         let open_next_file_after_last_change =
             ui_preferences.staging.open_next_file_after_last_change;
+        let commit_message_auto_wrap = ui_preferences.staging.commit_message_auto_wrap;
+        let commit_message_limits = ui_preferences.staging.commit_message_limits;
         let remote_url_policy = ui_preferences.security.remote_url_policy;
         let remote_markdown_image_policy = ui_preferences.security.remote_markdown_images;
         let check_for_updates_on_startup = ui_preferences.security.check_for_updates_on_startup;
@@ -1153,7 +1252,7 @@ impl SettingsWindowView {
         let auto_fetch = ui_preferences.remotes.auto_fetch;
         let large_file_settings = ui_preferences.large_files;
         let hidden_ref_settings = ui_preferences.history.hidden_ref_settings.clone();
-        let recommend_repo_maintenance = ui_preferences.maintenance.recommend;
+        let sidebar_sections = ui_preferences.sidebar.clone();
         let external_editor_setting = initial_external_editor_setting(&ui_session);
         // Only the saved editor's entry is needed to render the summary row;
         // installed editors are detected once the row is expanded, see
@@ -1177,8 +1276,7 @@ impl SettingsWindowView {
             };
         let theme = theme_mode.resolve_theme(window.appearance());
         let mut runtime_info = SettingsRuntimeInfo::detect();
-        runtime_info.environment = cx.global::<crate::environment::Environment>().0.clone();
-        let signing_tools_probe = None;
+        runtime_info.environment = crate::environment::published(cx).clone();
         let git_executable_mode =
             GitExecutableMode::from_preference(&runtime_info.git.runtime.preference);
         let git_custom_path_draft = match &runtime_info.git.runtime.preference {
@@ -1188,30 +1286,13 @@ impl SettingsWindowView {
             _ => String::new(),
         };
 
-        let activation_subscription = cx.observe_window_activation(window, |_this, window, cx| {
+        let activation_subscription = cx.observe_window_activation(window, |this, window, cx| {
             crate::window_focus::reset_on_deactivation(window, cx);
+            if window.is_window_active() {
+                this.load_workspace_repositories(cx);
+            }
         });
-        let appearance_subscription = {
-            let view = cx.weak_entity();
-            let mut first = true;
-            window.observe_window_appearance(move |window, app| {
-                if first {
-                    first = false;
-                    return;
-                }
-
-                let _ = view.update(app, |this, cx| {
-                    if !this.theme_mode.is_automatic() {
-                        return;
-                    }
-                    this.theme = this
-                        .theme_mode
-                        .resolve_theme(window.appearance())
-                        .with_appearance(this.appearance_metrics);
-                    cx.notify();
-                });
-            })
-        };
+        let appearance_subscription = Self::follow_window_appearance(window, cx);
 
         let terminal_external_program_input = cx.new(|cx| {
             let mut input = components::TextInput::new(
@@ -1219,7 +1300,6 @@ impl SettingsWindowView {
                     placeholder: "wezterm".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_text(terminal_preferences.external_terminal_program.clone(), cx);
@@ -1233,7 +1313,6 @@ impl SettingsWindowView {
                     multiline: true,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_line_height(Some(px(20.0)), cx);
@@ -1241,16 +1320,7 @@ impl SettingsWindowView {
             input
         });
 
-        let git_executable_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "/path/to/git".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let git_executable_input = components::TextInput::single_line("/path/to/git", cx);
         git_executable_input.update(cx, |input, cx| {
             input.set_text(git_custom_path_draft.clone(), cx);
         });
@@ -1267,16 +1337,7 @@ impl SettingsWindowView {
                 }
             });
 
-        let workspace_name_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Automatic name".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let workspace_name_input = components::TextInput::single_line("Automatic name", cx);
         let workspace_name_input_subscription =
             cx.observe(&workspace_name_input, |this, input, cx| {
                 let enter_pressed = input.update(cx, |input, _| input.take_enter_pressed());
@@ -1289,38 +1350,19 @@ impl SettingsWindowView {
                     this.commit_workspace_name(cx);
                 }
             });
-        let workspaces_observer =
-            cx.observe_global::<crate::workspaces::WorkspaceManager>(|this, cx| {
-                this.reconcile_selected_workspace(cx);
-                cx.notify();
-            });
+        let workspaces_observer = Self::observe_workspaces(cx);
 
-        let external_editor_custom_path_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "/path/to/editor".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
-        external_editor_custom_path_input.update(cx, |input, cx| {
-            input.set_text(external_editor_custom_path_draft.clone(), cx);
-        });
-        let external_editor_custom_arguments_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "--reuse-window {path}".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
-        external_editor_custom_arguments_input.update(cx, |input, cx| {
-            input.set_text(external_editor_custom_arguments_draft.clone(), cx);
-        });
+        ExternalTool::initialize(&ui_session, cx);
+        let external_editor_custom_path_input = Self::tool_input(
+            "/path/to/editor",
+            external_editor_custom_path_draft.clone(),
+            cx,
+        );
+        let external_editor_custom_arguments_input = Self::tool_input(
+            "--reuse-window {path}",
+            external_editor_custom_arguments_draft.clone(),
+            cx,
+        );
         let external_editor_custom_path_input_subscription =
             cx.observe(&external_editor_custom_path_input, |this, input, cx| {
                 let next = input.read(cx).text().to_string();
@@ -1333,47 +1375,10 @@ impl SettingsWindowView {
                 }
                 cx.notify();
             });
-        let search_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Search".into(),
-                    leading_icon: Some("icons/zoom.svg"),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let search_input = layout::search_input(cx);
         let search_input_subscription = cx.observe(&search_input, |this, input, cx| {
             let next = input.read(cx).text().to_string();
-            if this.search_query == next {
-                return;
-            }
-            this.search_query = next;
-            if let Some((index, _)) = &this.extension_page
-                && !extension_pages::page_matches_query(
-                    &this.extension_pages[*index].1,
-                    &this.search_query,
-                )
-            {
-                this.extension_page = None;
-            }
-            // Keep the visible page in the filtered set: if the current
-            // category no longer matches, jump to the first one that does.
-            if this.extension_page.is_none()
-                && !this.selected_category.matches_query(&this.search_query)
-                && let Some(first) = SettingsCategory::ALL
-                    .iter()
-                    .copied()
-                    .find(|category| category.matches_query(&this.search_query))
-            {
-                this.selected_category = first;
-                this.expanded_section = None;
-                if first == SettingsCategory::Environment {
-                    crate::environment::request_refresh(cx);
-                }
-            }
-            cx.notify();
+            this.set_search_query(next, cx);
         });
 
         let external_editor_custom_arguments_input_subscription = cx.observe(
@@ -1395,7 +1400,7 @@ impl SettingsWindowView {
         let font_size_inputs = FontRole::ALL.map(|role| {
             cx.new(|cx| {
                 let mut input =
-                    components::TextInput::new(components::TextInputOptions::default(), window, cx);
+                    components::TextInput::new(components::TextInputOptions::default(), cx);
                 input.set_text(appearance_metrics.size(role).to_string(), cx);
                 input
             })
@@ -1414,9 +1419,11 @@ impl SettingsWindowView {
             })
             .collect();
 
+        let ([commit_summary_warning_input, commit_line_limit_input], commit_limit_subscriptions) =
+            Self::commit_limit_inputs(commit_message_limits, window, cx);
+
         let auto_fetch_interval_input = cx.new(|cx| {
-            let mut input =
-                components::TextInput::new(components::TextInputOptions::default(), window, cx);
+            let mut input = components::TextInput::new(components::TextInputOptions::default(), cx);
             input.set_submit_on_enter(true);
             input.set_text(auto_fetch.interval.minutes().to_string(), cx);
             input
@@ -1428,7 +1435,6 @@ impl SettingsWindowView {
                     placeholder: "refs/review".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_submit_on_enter(true);
@@ -1465,14 +1471,11 @@ impl SettingsWindowView {
             }),
         ];
 
-        let selected_workspace = crate::workspaces::active_workspace_id(cx).or_else(|| {
-            crate::workspaces::workspaces(cx)
-                .first()
-                .map(|workspace| workspace.id)
-        });
+        let selected_workspace = crate::workspaces::active_workspace_id(cx)
+            .or_else(|| crate::workspaces::with_workspaces(cx, |all| all.first().map(|ws| ws.id)));
         let workspace_name_draft = selected_workspace
-            .and_then(|id| crate::workspaces::workspace(cx, id))
-            .and_then(|workspace| workspace.custom_name)
+            .and_then(|id| crate::workspaces::with_workspace(cx, id, |ws| ws.custom_name.clone()))
+            .flatten()
             .unwrap_or_default();
         workspace_name_input.update(cx, |input, cx| {
             input.set_text(workspace_name_draft.clone(), cx);
@@ -1489,6 +1492,7 @@ impl SettingsWindowView {
             }
         });
         Self {
+            toast_host: cx.new(|cx| ToastHost::for_window(window, cx)),
             extension_window: extension_host::SettingsExtensions::new(window, theme, cx),
             window_gates: super::window_gates::WindowGates::new(cx),
             extension_dialog: None,
@@ -1526,7 +1530,8 @@ impl SettingsWindowView {
             date_time_format,
             timezone,
             show_timezone,
-            show_repo_tab_close_button,
+            show_repo_tab_close_button: ui_preferences.appearance.show_repo_tab_close_button,
+            group_worktree_tabs: ui_preferences.appearance.group_worktree_tabs,
             change_tracking_view,
             file_list_layout,
             file_list_sort,
@@ -1547,6 +1552,12 @@ impl SettingsWindowView {
             diff_show_line_numbers: ui_preferences.diff.show_line_numbers,
             auto_save_file_edits,
             open_next_file_after_last_change,
+            commit_message_auto_wrap,
+            commit_message_limits,
+            commit_summary_warning_input,
+            commit_line_limit_input,
+            commit_limit_error: None,
+            _commit_limit_subscriptions: commit_limit_subscriptions,
             remote_url_policy,
             remote_markdown_image_policy,
             check_for_updates_on_startup,
@@ -1581,7 +1592,9 @@ impl SettingsWindowView {
             hidden_ref_prefix_input,
             hidden_ref_prefix_error: None,
             _hidden_ref_prefix_subscriptions: hidden_ref_prefix_subscriptions,
-            recommend_repo_maintenance,
+            recommend_repo_maintenance: ui_preferences.maintenance.recommend,
+            follow_submodule_pointers: ui_preferences.submodules.follow_pointers,
+            sidebar_sections,
             current_view: SettingsView::Root,
             selected_category: SettingsCategory::General,
             extension_pages: extension_pages::extension_pages(cx),
@@ -1592,7 +1605,7 @@ impl SettingsWindowView {
             open_source_licenses_scroll: UniformListScrollHandle::default(),
             runtime_info,
             environment_value_inputs: FxHashMap::default(),
-            signing_tools_probe,
+            signing_tools_probe: None,
             signing_tools_cancellation: Default::default(),
             large_file_tools_probe: None,
             large_file_tools_closed: false,
@@ -1602,13 +1615,15 @@ impl SettingsWindowView {
             git_custom_path_draft,
             git_executable_input,
             external_editor_setting,
+            external_editor_draft: Default::default(),
+            external_diff: Self::external_tool_input(ExternalTool::Diff, cx),
+            external_merge: Self::external_tool_input(ExternalTool::Merge, cx),
             external_editor_custom_path_draft,
             external_editor_custom_arguments_draft,
             external_editor_custom_path_input,
             external_editor_custom_arguments_input,
             expanded_section: None,
-            hover_resize_edge: None,
-            title_drag_state: crate::kit::window_chrome::TitleBarDragState::default(),
+            title_bar: Default::default(),
             _git_executable_input_subscription: git_executable_input_subscription,
             _external_editor_custom_path_input_subscription:
                 external_editor_custom_path_input_subscription,
@@ -1622,6 +1637,7 @@ impl SettingsWindowView {
             selected_workspace,
             workspace_name_draft,
             workspace_name_input,
+            tab_group_editor: None,
             workspace_delete_confirm: None,
             #[cfg(test)]
             overflow_probe: false,
@@ -1642,6 +1658,98 @@ impl SettingsWindowView {
         cx.notify();
     }
 
+    fn set_search_query(&mut self, next: String, cx: &mut gpui::Context<Self>) {
+        if self.search_query == next {
+            return;
+        }
+        self.search_query = next;
+        if let Some((index, _)) = &self.extension_page
+            && !extension_pages::page_matches_query(
+                &self.extension_pages[*index].1,
+                &self.search_query,
+            )
+        {
+            self.extension_page = None;
+        }
+        // Keep the visible page in the filtered set: if the current
+        // category no longer matches, jump to the first one that does.
+        if self.extension_page.is_none()
+            && !self.selected_category.matches_query(&self.search_query)
+            && let Some(first) = SettingsCategory::ALL
+                .iter()
+                .copied()
+                .find(|category| category.matches_query(&self.search_query))
+        {
+            self.selected_category = first;
+            self.load_workspace_repositories(cx);
+            self.expanded_section = None;
+            if first == SettingsCategory::Environment {
+                crate::environment::request_refresh(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn commit_limit_inputs(
+        commit_message_limits: CommitMessageLimits,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> ([Entity<components::TextInput>; 2], Vec<gpui::Subscription>) {
+        let inputs = [
+            commit_message_limits.summary_warning,
+            commit_message_limits.line_limit,
+        ]
+        .map(|value| {
+            let input = components::TextInput::single_line("", cx);
+            input.update(cx, |input, cx| input.set_text(value.to_string(), cx));
+            input
+        });
+        let mut subscriptions = Vec::new();
+        for input in &inputs {
+            let focus = input.read(cx).focus_handle();
+            subscriptions.push(cx.observe(input, |this, input, cx| {
+                let (enter, escape) = input.update(cx, |input, _| {
+                    (input.take_enter_pressed(), input.take_escape_pressed())
+                });
+                if enter {
+                    this.apply_commit_limits(cx);
+                } else if escape {
+                    this.reset_commit_limit_inputs(cx);
+                }
+            }));
+            subscriptions.push(cx.on_blur(&focus, window, |_, window, cx| {
+                cx.defer_in(window, |this, _, cx| this.apply_commit_limits(cx));
+            }));
+        }
+        (inputs, subscriptions)
+    }
+
+    fn observe_workspaces(cx: &mut gpui::Context<Self>) -> gpui::Subscription {
+        gitcomet_ui_kit::globals::subscribe::<repository_names::RepositoryNames, _>(
+            cx,
+            |this, cx| {
+                if this.selected_category == SettingsCategory::Workspaces {
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+        gitcomet_ui_kit::globals::subscribe::<crate::workspaces::WorkspaceManager, _>(
+            cx,
+            |this, cx| {
+                this.reconcile_selected_workspace(cx);
+                if this.selected_category == SettingsCategory::Workspaces
+                    && let Some(workspace) = this
+                        .selected_workspace
+                        .and_then(|id| crate::workspaces::workspace(cx, id))
+                {
+                    repository_names::request_unseen(workspace.repositories.iter(), cx);
+                }
+                cx.notify();
+            },
+        )
+    }
+
     fn select_category(&mut self, category: SettingsCategory, cx: &mut gpui::Context<Self>) {
         if category == SettingsCategory::Environment {
             crate::environment::request_refresh(cx);
@@ -1651,6 +1759,8 @@ impl SettingsWindowView {
         }
         self.extension_page = None;
         self.selected_category = category;
+        self.tab_group_editor = None;
+        self.load_workspace_repositories(cx);
         if category == SettingsCategory::GitExecutable {
             super::runtime_probe::request(cx, true);
         }
@@ -1745,10 +1855,13 @@ mod extension_pages;
 mod fallback_fonts;
 #[cfg(target_os = "windows")]
 mod graphics_renderer;
+mod layout;
 mod prefs;
 mod render;
+pub(crate) mod repository;
 mod rows;
 mod runtime;
+mod tab_groups;
 mod theme_grid;
 mod workspaces;
 

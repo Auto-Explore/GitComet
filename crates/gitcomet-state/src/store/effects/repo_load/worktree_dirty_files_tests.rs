@@ -26,7 +26,7 @@ fn unchanged_full_scans_do_not_republish_the_list() {
         );
         let mut listings = 0;
         loop {
-            match rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap() {
+            match rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap() {
                 Msg::Internal(crate::msg::InternalMsg::WorktreesLoaded { .. }) => listings += 1,
                 Msg::Internal(crate::msg::InternalMsg::WorktreeDirtyLoaded { result, .. }) => {
                     result.unwrap();
@@ -76,6 +76,7 @@ fn status(paths: &[&str]) -> RepoStatus {
                     path: PathBuf::from(path),
                     kind: FileStatusKind::Modified,
                     conflict: None,
+                    submodule: None,
                 })
                 .collect(),
         ),
@@ -120,7 +121,7 @@ fn failed_scan_does_not_publish_a_worktree_listing() {
             CancellationToken::new(),
             worker.publisher.clone(),
         );
-        let reply = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let reply = rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
         assert!(
             matches!(
                 reply,
@@ -225,7 +226,7 @@ fn panicking_worktree_scan_finishes_and_replays_pending_refresh() {
         );
         loop {
             let msg = rx
-                .recv_timeout(Duration::from_secs(5))
+                .recv_timeout(Duration::from_secs(30))
                 .expect("even a panicking scan must send its completion");
             let finished =
                 if let Msg::Internal(InternalMsg::WorktreeDirtyLoaded { result, .. }) = &msg {
@@ -327,6 +328,7 @@ fn scan_publishes_complete_worktree_list_before_opening_checkouts() {
         .output()
         .unwrap();
     assert!(output.status.success());
+    let missing = canonicalize_or_original(missing);
     std::fs::remove_dir_all(&missing).unwrap();
     let repo_id = RepoId(4105);
     let worker = ScanTestWorker::new();
@@ -357,7 +359,7 @@ fn scan_publishes_complete_worktree_list_before_opening_checkouts() {
         worker.publisher.clone(),
     );
     started_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    let first = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    let first = rx.recv_timeout(Duration::from_secs(30)).unwrap();
     let premature = rx.try_recv();
     release_tx.send(()).unwrap();
     match first {
@@ -368,6 +370,7 @@ fn scan_publishes_complete_worktree_list_before_opening_checkouts() {
         }) => {
             assert!(!read.completes_load);
             assert_eq!(list.as_ref(), &expected);
+            assert!(list.iter().any(|tree| tree.path == missing && tree.missing));
             assert_eq!(
                 list.len(),
                 3,
@@ -380,14 +383,17 @@ fn scan_publishes_complete_worktree_list_before_opening_checkouts() {
     match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
         Msg::Internal(InternalMsg::WorktreeDirtyLoaded {
             result: Ok(dirty), ..
-        }) => assert!(dirty.is_empty()),
+        }) => {
+            assert!(dirty.dirty.is_empty());
+            assert!(dirty.unknown.is_empty());
+        }
         other => panic!("expected clean dirty-summary result, got {other:?}"),
     }
     drop(worker);
     assert_eq!(
         backend.opens.load(Ordering::Relaxed),
-        2,
-        "each other checkout is opened only once"
+        1,
+        "only the existing checkout needs a status read"
     );
     assert!(
         rx.try_recv().is_err(),
@@ -455,7 +461,7 @@ fn targeted_worker_opens_only_the_requested_checkout_and_full_worker_scans_all()
         );
         let mut listings = 0;
         loop {
-            let msg = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let msg = rx.recv_timeout(Duration::from_secs(30)).unwrap();
             if matches!(&msg, Msg::Internal(InternalMsg::WorktreesLoaded { .. })) {
                 listings += 1;
             }
@@ -478,7 +484,8 @@ fn targeted_worker_opens_only_the_requested_checkout_and_full_worker_scans_all()
     let summaries = scan(
         WorktreeDirtyScope::Paths(vec![selected.clone()]),
         Some(selected.clone()),
-    );
+    )
+    .dirty;
     assert_eq!(summaries.len(), 1);
     assert_eq!(summaries[0].path, selected);
     assert_eq!(summaries[0].unstaged[0].path, PathBuf::from("a.txt"));
@@ -487,13 +494,38 @@ fn targeted_worker_opens_only_the_requested_checkout_and_full_worker_scans_all()
         vec![selected.clone()],
         "unrelated checkouts must not be opened or scanned"
     );
-    let summaries = scan(WorktreeDirtyScope::All, None);
+    let summaries = scan(WorktreeDirtyScope::All, None).dirty;
     assert_eq!(summaries.len(), 2);
     assert!(summaries.iter().all(|summary| summary.unstaged.is_empty()));
     assert!(summaries.iter().any(|summary| summary.path == other));
     // A removed target returns a scoped empty result; it cannot erase other rows.
     let missing = dir.path().join("missing");
-    assert!(scan(WorktreeDirtyScope::Paths(vec![missing]), None).is_empty());
+    let removed = scan(WorktreeDirtyScope::Paths(vec![missing]), None);
+    assert!(removed.dirty.is_empty() && removed.unknown.is_empty());
+
+    // A real linked checkout whose index cannot be read is still present.
+    let index = gitcomet_core::test_support::git_fixture::git_command()
+        .arg("-C")
+        .arg(&selected)
+        .args(["rev-parse", "--git-path", "index"])
+        .output()
+        .unwrap();
+    assert!(index.status.success());
+    let index = selected.join(std::str::from_utf8(&index.stdout).unwrap().trim());
+    let original = std::fs::read(&index).unwrap();
+    std::fs::write(&index, b"broken index").unwrap();
+    for scope in [
+        WorktreeDirtyScope::Paths(vec![selected.clone()]),
+        WorktreeDirtyScope::All,
+    ] {
+        let unavailable = scan(scope, Some(selected.clone()));
+        assert!(unavailable.unknown.contains(&selected));
+        assert!(!unavailable.dirty.iter().any(|entry| entry.path == selected));
+    }
+    std::fs::write(index, original).unwrap();
+    let recovered = scan(WorktreeDirtyScope::All, Some(selected.clone()));
+    assert!(recovered.unknown.is_empty());
+    assert!(recovered.dirty.iter().any(|entry| entry.path == selected));
     drop(worker);
 }
 

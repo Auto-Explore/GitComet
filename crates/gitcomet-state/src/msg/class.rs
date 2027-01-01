@@ -1,7 +1,8 @@
 //! One classification per message: how the store queues it, what it prepares
 //! before reducing it, and how the reducer admits it.
 
-use super::{CommitSelectMode, FetchMsg, InternalMsg, Msg, NavigationMsg};
+use super::{CommitSelectMode, FetchMsg, GitFlowMsg, InternalMsg, Msg, NavigationMsg};
+use crate::diff_session::{DiffSessionMsg, DiffStreamMsg};
 use crate::indexed_history::IndexedHistoryMsg;
 use crate::model::RepoId;
 use crate::model::ViewNavDir::{self, Back, Forward};
@@ -204,9 +205,37 @@ fn indexed_history(message: &IndexedHistoryMsg) -> MsgClass<'_> {
     }
 }
 
+fn file_history(action: &super::FileHistoryAction) -> MsgClass<'_> {
+    match action {
+        super::FileHistoryAction::Open { .. } => GIT,
+        super::FileHistoryAction::Close { .. } => PLAIN,
+    }
+}
+
 fn fetch(message: &FetchMsg) -> MsgClass<'_> {
     match message {
         FetchMsg::All { .. } | FetchMsg::Remote { .. } | FetchMsg::Refspecs { .. } => GIT,
+    }
+}
+
+fn git_flow(message: &GitFlowMsg) -> MsgClass<'_> {
+    match message {
+        GitFlowMsg::Finish { .. } => GIT.prepares(QUERIES),
+        GitFlowMsg::SaveSettings { .. }
+        | GitFlowMsg::UseSharedSettings { .. }
+        | GitFlowMsg::SaveSharedFile { .. }
+        | GitFlowMsg::LoadFacts { .. }
+        | GitFlowMsg::ChangeStartPoint { .. }
+        | GitFlowMsg::CheckPlan { .. }
+        | GitFlowMsg::CancelCheck { .. }
+        | GitFlowMsg::Start { .. }
+        | GitFlowMsg::Update { .. }
+        | GitFlowMsg::Integrate { .. }
+        | GitFlowMsg::Continue { .. }
+        | GitFlowMsg::Abort { .. }
+        | GitFlowMsg::RetryPush { .. }
+        | GitFlowMsg::DiscardRecord { .. }
+        | GitFlowMsg::Undo { .. } => GIT,
     }
 }
 
@@ -223,6 +252,26 @@ fn navigation(message: &NavigationMsg) -> MsgClass<'_> {
     }
 }
 
+fn diff_session(message: &DiffSessionMsg) -> MsgClass<'_> {
+    let DiffSessionMsg::Stream(stream) = message else {
+        return PLAIN;
+    };
+    match stream {
+        DiffStreamMsg::SetMode {
+            mode: crate::model::DiffSelectionMode::Stream,
+        } => GIT,
+        DiffStreamMsg::SetMode {
+            mode: crate::model::DiffSelectionMode::Single,
+        }
+        | DiffStreamMsg::Viewed { .. } => GIT.prepares(QUERIES),
+        DiffStreamMsg::Window { .. } | DiffStreamMsg::Empty { .. } => PLAIN,
+    }
+}
+
+fn force_answer(force: bool) -> MsgClass<'static> {
+    if force { GIT } else { PLAIN }
+}
+
 /// One row per variant, in declaration order, and no wildcard arm: a
 /// variant without a row does not compile.
 fn msg_class(message: &Msg) -> MsgClass<'_> {
@@ -232,6 +281,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::FilesystemRequest(..) => PLAIN,
         Msg::FilesystemProgress(..) => PLAIN,
         Msg::AcknowledgeFilesystemResults(..) => PLAIN,
+        Msg::AcknowledgeWorktreeRemovals(..) => PLAIN,
         Msg::FilesystemJournalUpdated { .. } => PLAIN,
         Msg::FilesystemFinished(..) => PLAIN.prepares(QUERIES),
         Msg::FilesystemPathsChanged { .. } => PLAIN.prepares(QUERIES),
@@ -240,7 +290,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::SelectAllExplorerPaths { .. } => PLAIN,
         Msg::SetExplorerVisibility { .. } => PLAIN,
         Msg::IndexedHistory(message) => indexed_history(message),
-        Msg::DiffSession(..) => PLAIN,
+        Msg::DiffSession(message) => diff_session(message),
         Msg::HistoryAuthors(..) => PLAIN,
         Msg::HistoryFind(..) => PLAIN,
         Msg::OpenRepo(..) => GIT.control().prepares(PATHS_AND_QUERIES),
@@ -263,15 +313,17 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::SetLargeFileToolsState(..) => PLAIN,
         Msg::SetCommitSignatureTargets { .. } => PLAIN,
         Msg::SetRemoteUrlPolicy(..) => PLAIN,
+        Msg::CommitIdentityResolverChanged { .. } => PLAIN,
         Msg::SetGitLogSettings { .. } => PLAIN,
         Msg::SetRemoteSettings(..) => PLAIN,
         Msg::SetMaintenanceSettings(..) => PLAIN,
+        Msg::SetSubmoduleSettings(..) => PLAIN,
         Msg::SetFileBrowserSettings(..) => PLAIN,
         Msg::SetLargeFileSettings(..) => PLAIN,
         Msg::SetHistoryHiddenRefs(..) => PLAIN,
         Msg::SetDefaultTagType(..) => PLAIN,
         Msg::SetActiveRepo { .. } => PLAIN.control().prepares(QUERIES),
-        Msg::ReorderRepoTabs { .. } => PLAIN.control(),
+        Msg::RepoTabs(_) => PLAIN.control(),
         Msg::ReloadRepo { .. } => GIT.prepares(QUERIES),
         Msg::PreviewDisableBareMode { .. } => GIT,
         Msg::DisableBareMode { .. } => GIT,
@@ -293,6 +345,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::ClearCommitSelection {
             repo_id,
             request_id,
+            ..
         } => select_working_tree(*repo_id, *request_id),
         Msg::CompareCommitRange { repo_id, .. } => GIT.navigates(*repo_id, Step),
         Msg::CompareWithWorkingTree { repo_id, .. } => GIT.navigates(*repo_id, Step),
@@ -302,6 +355,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::CompareWithMarked { repo_id, .. } => GIT.navigates(*repo_id, Step),
         Msg::ClearComparisonMark { .. } => PLAIN,
         Msg::SelectDiff { repo_id, .. } => GIT.navigates(*repo_id, Step).prepares(QUERIES),
+        Msg::FollowDiffToFirstRow { .. } => GIT,
         Msg::SetTextOverride { .. } => GIT.prepares(QUERIES),
         Msg::OpenInlineSubmoduleDiff { repo_id, .. } => PLAIN.navigates(*repo_id, Step),
         Msg::SelectInlineSubmoduleDiff { repo_id, .. } => PLAIN.navigates(*repo_id, Step),
@@ -314,7 +368,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::LoadReflog { .. } => GIT,
         Msg::LoadRecentCommitMessages { .. } => GIT,
         Msg::LoadHoverCommitMessage { .. } => GIT,
-        Msg::LoadFileHistory { .. } => GIT,
+        Msg::FileHistory { action, .. } => file_history(action),
         Msg::LoadBlame { .. } => GIT,
         Msg::LoadWorktrees { .. } => GIT,
         Msg::LoadWorktreeDirty { .. } => GIT,
@@ -367,7 +421,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::CreateBranchAndCheckout { .. } => GIT,
         Msg::ResolveBranchExistsPrompt { .. } => PLAIN,
         Msg::ShowBranchExistsPrompt { .. } => PLAIN,
-        Msg::DismissForceDeleteBranchPrompt { .. } => PLAIN,
+        Msg::AnswerForceDeleteBranchPrompt { force, .. } => force_answer(*force),
         Msg::RenameBranch { .. } => GIT,
         Msg::DeleteBranch { .. } => GIT,
         Msg::ForceDeleteBranch { .. } => GIT,
@@ -379,15 +433,20 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::AddWorktree { .. } => GIT,
         Msg::RemoveWorktree { .. } => GIT.prepares(PATHS),
         Msg::ForceRemoveWorktree { .. } => GIT.prepares(PATHS),
-        Msg::DismissForceRemoveWorktreePrompt { .. } => PLAIN,
+        Msg::AnswerForceRemoveWorktreePrompt { force, .. } => force_answer(*force),
+        Msg::AnswerUnpushedSubmodulesPrompt { .. } => GIT,
+        Msg::DismissUnpushedSubmodulesPrompt { .. } => PLAIN,
+        Msg::AnswerSubmoduleCheckoutPrompt { .. } => GIT,
+        Msg::DismissSubmoduleCheckoutPrompt { .. } => PLAIN,
+        Msg::UpdateSubmoduleToRecorded { .. } => GIT,
+        Msg::PushSubmodules { .. } => GIT,
         Msg::AddSubmodule { .. } => GIT,
         Msg::AddSubmoduleTrusted { .. } => PLAIN,
         Msg::UpdateSubmodules { .. } => GIT,
         Msg::UpdateSubmodulesTrusted { .. } => PLAIN,
         Msg::LoadSubmodule { .. } => GIT,
         Msg::LoadSubmoduleTrusted { .. } => PLAIN,
-        Msg::ConfirmSubmoduleTrustPrompt => PLAIN,
-        Msg::CancelSubmoduleTrustPrompt => PLAIN,
+        Msg::AnswerSubmoduleTrustPrompt { .. } => PLAIN,
         Msg::ChangeSubmodulePointer { .. } => GIT,
         Msg::RemoveSubmodule { .. } => GIT,
         Msg::StagePath { .. } => GIT,
@@ -403,9 +462,13 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::LoadAnnexWhereis { .. } => PLAIN,
         Msg::LoadAnnexUnused { .. } => PLAIN,
         Msg::AppendGitattributesRule { .. } => GIT,
-        Msg::Commit { .. } => GIT,
+        Msg::Commit { .. }
+        | Msg::CommitShelvingSubmodules { .. }
+        | Msg::CommitLinked { .. }
+        | Msg::AnswerLinkedPushPrompt { .. } => GIT,
         Msg::SafePushAfterCommit { .. } => GIT,
         Msg::Fetch(message) => fetch(message),
+        Msg::GitFlow(message) => git_flow(message),
         Msg::PruneMergedBranches { .. } => GIT,
         Msg::PruneLocalTags { .. } => GIT,
         Msg::StartRepoMaintenance { .. } => GIT,
@@ -421,8 +484,6 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::ForcePush { .. } => GIT,
         Msg::ForcePushWithLease { .. } => GIT,
         Msg::PushSetUpstream { .. } => GIT,
-        Msg::SetUpstreamBranch { .. } => GIT,
-        Msg::UnsetUpstreamBranch { .. } => GIT,
         Msg::DeleteRemoteBranch { .. } => GIT,
         Msg::DeleteRemoteBranches { .. } => GIT,
         Msg::Reset { .. } => GIT,
@@ -444,6 +505,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::CreateTag { .. } => GIT,
         Msg::DeleteTag { .. } => GIT,
         Msg::PushTag { .. } => GIT,
+        Msg::BranchOp { .. } => GIT,
         Msg::DeleteRemoteTag { .. } => GIT,
         Msg::AddRemote { .. } => GIT,
         Msg::RemoveRemote { .. } => GIT,
@@ -482,6 +544,7 @@ fn internal_class(message: &InternalMsg) -> MsgClass<'_> {
     match message {
         InternalMsg::AutoFetchUpdated { .. } => COMPLETION,
         InternalMsg::AutoFetchRefresh { .. } => COMPLETION,
+        InternalMsg::RepoTabsTracked(_) => COMPLETION,
         InternalMsg::QuiesceRepository { .. } => COMPLETION,
         InternalMsg::RepositoryModeLoaded { .. } => COMPLETION,
         InternalMsg::BareConversionPreviewLoaded { .. } => COMPLETION,
@@ -518,6 +581,7 @@ fn internal_class(message: &InternalMsg) -> MsgClass<'_> {
         InternalMsg::RemoteTagsLoaded { .. } => COMPLETION,
         InternalMsg::StashesLoaded { .. } => COMPLETION,
         InternalMsg::ReflogLoaded { .. } => COMPLETION,
+        InternalMsg::CommitAuthorsLoaded { .. } => COMPLETION,
         InternalMsg::RecentCommitMessagesLoaded { .. } => COMPLETION,
         InternalMsg::RebaseStateLoaded { .. } => COMPLETION,
         InternalMsg::InteractiveRebaseSetupLoaded { .. } => COMPLETION,
@@ -534,13 +598,12 @@ fn internal_class(message: &InternalMsg) -> MsgClass<'_> {
         InternalMsg::RefMetadataLoaded { .. } => COMPLETION,
         InternalMsg::SubmodulesLoaded { .. } => COMPLETION,
         InternalMsg::LargeFileSupportLoaded { .. } => COMPLETION.prepares(QUERIES),
+        InternalMsg::GitFlow(_) => COMPLETION,
         InternalMsg::LfsLocksLoaded { .. } => COMPLETION,
         InternalMsg::AnnexWhereisLoaded { .. } => COMPLETION,
         InternalMsg::AnnexUnusedLoaded { .. } => COMPLETION,
         InternalMsg::FileBrowserLoaded { .. } => COMPLETION.prepares(QUERIES),
-        InternalMsg::SubmoduleAddTrustChecked { .. } => COMPLETION,
-        InternalMsg::SubmoduleUpdateTrustChecked { .. } => COMPLETION,
-        InternalMsg::SubmoduleLoadTrustChecked { .. } => COMPLETION,
+        InternalMsg::SubmoduleTrustChecked { .. } => COMPLETION,
         InternalMsg::CommitDetailsLoaded { .. } => COMPLETION.prepares(QUERIES),
         InternalMsg::CommitSignaturesVerified { .. } => COMPLETION,
         // A reveal moves the main view when its reference resolves, not when it is
@@ -563,10 +626,13 @@ fn internal_class(message: &InternalMsg) -> MsgClass<'_> {
         InternalMsg::DiffFileImageLoaded { .. } => COMPLETION.prepares(QUERIES),
         InternalMsg::RepoActionFinished { .. } => COMPLETION.prepares(QUERIES),
         InternalMsg::RepoPathsActionFinished { .. } => COMPLETION.prepares(QUERIES),
+        InternalMsg::SubmoduleCheckoutReported { .. } => COMPLETION,
+        InternalMsg::SubmodulePointersFollowed { .. } => COMPLETION,
         InternalMsg::BranchAlreadyExists { .. } => COMPLETION.prepares(QUERIES),
         InternalMsg::BranchNotFullyMerged { .. } => COMPLETION.prepares(QUERIES),
         InternalMsg::RepoActionFinishedInWorktree { .. } => COMPLETION.prepares(PATHS_AND_QUERIES),
         InternalMsg::CommitFinished { .. } => COMPLETION,
+        InternalMsg::SubmoduleRecorded { .. } => COMPLETION,
         InternalMsg::SafePushAfterCommitFinished { .. } => COMPLETION,
         InternalMsg::RepoCommandFinished { .. } => COMPLETION.prepares(PATHS_AND_QUERIES),
     }

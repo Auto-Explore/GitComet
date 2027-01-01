@@ -61,6 +61,7 @@ fn staged_deleted_gitlink_fixture() -> (
             path: submodule_path,
             kind: FileStatusKind::Deleted,
             conflict: None,
+            submodule: None,
         }]),
         unstaged: std::sync::Arc::new(vec![]),
     })));
@@ -231,6 +232,7 @@ fn worktree_dirty_summary(
                 path: PathBuf::from(name),
                 kind: FileStatusKind::Modified,
                 conflict: None,
+                submodule: None,
             })
             .collect(),
         line_stats: Default::default(),
@@ -286,6 +288,7 @@ mod completion_identities;
 mod editor_navigation;
 mod gitlinks;
 mod preview_loading;
+mod stream;
 mod submodules;
 mod worktree_navigation;
 

@@ -1,4 +1,4 @@
-use gpui::{App, Global, Result};
+use gpui::{App, Result};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 
@@ -18,8 +18,7 @@ const FILTERED_FONT_ALIASES: &[&str] = &[
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct FontGeneration(u64);
-
-impl Global for FontGeneration {}
+crate::observed_global_state!(FontGeneration);
 
 thread_local! {
     static GENERATION: Cell<FontGeneration> = const { Cell::new(FontGeneration(0)) };
@@ -50,12 +49,12 @@ pub(crate) fn invalidate_font_layouts(cx: &mut App) {
     let next = FontGeneration(FontGeneration::current().0.wrapping_add(1));
     GENERATION.set(next);
     LAYOUT_CACHES.with_borrow(|caches| caches.iter().for_each(|clear| clear()));
-    cx.set_global(next);
+    crate::globals::set(cx, next);
 }
 
 pub fn register(cx: &mut App) -> Result<()> {
     add_fonts(&ui_font_bytes().collect::<Vec<_>>(), cx)?;
-    cx.set_global(DeferredFonts(Vec::new()));
+    crate::globals::set(cx, DeferredFonts(Vec::new()));
     Ok(())
 }
 
@@ -67,8 +66,7 @@ fn ui_font_bytes() -> impl Iterator<Item = &'static [u8]> {
 }
 
 struct DeferredFonts(Vec<&'static [u8]>);
-
-impl Global for DeferredFonts {}
+crate::global_state!(DeferredFonts);
 
 fn first_face(ui_family: Option<&str>) -> &'static [u8] {
     use gitcomet_fonts::{
@@ -89,7 +87,7 @@ fn first_face(ui_family: Option<&str>) -> &'static [u8] {
 }
 
 pub fn register_ui_face(ui_family: Option<&str>, cx: &mut App) -> Result<()> {
-    if cx.has_global::<DeferredFonts>() {
+    if cx.try_read_global::<DeferredFonts>().is_some() {
         return Ok(());
     }
     let first = first_face(ui_family);
@@ -97,17 +95,17 @@ pub fn register_ui_face(ui_family: Option<&str>, cx: &mut App) -> Result<()> {
     let remaining = ui_font_bytes()
         .filter(|face| result.is_err() || *face != first)
         .collect();
-    cx.set_global(DeferredFonts(remaining));
+    crate::globals::set(cx, DeferredFonts(remaining));
     result
 }
 
 pub fn has_deferred_fonts(cx: &App) -> bool {
-    cx.try_global::<DeferredFonts>()
+    cx.try_read_global::<DeferredFonts>()
         .is_some_and(|pending| !pending.0.is_empty())
 }
 
 pub fn register_after_first_frame(cx: &mut App) -> Result<()> {
-    let Some(pending) = cx.try_global::<DeferredFonts>() else {
+    let Some(pending) = cx.try_read_global::<DeferredFonts>() else {
         return Ok(());
     };
     if pending.0.is_empty() {
@@ -116,7 +114,7 @@ pub fn register_after_first_frame(cx: &mut App) -> Result<()> {
     let _stage = gitcomet_base::startup_trace::span("register_deferred_fonts");
     let faces = pending.0.clone();
     add_fonts(&faces, cx)?;
-    cx.global_mut::<DeferredFonts>().0.clear();
+    crate::globals::update::<DeferredFonts, _>(cx, |fonts| fonts.0.clear());
     cx.refresh_windows();
     Ok(())
 }
@@ -175,7 +173,10 @@ mod tests {
     ) {
         cx.update(|cx| {
             register_ui_face(Some("Fira Code"), cx).unwrap();
-            let pending = &cx.global::<DeferredFonts>().0;
+            let pending = &cx
+                .try_read_global::<DeferredFonts>()
+                .expect("DeferredFonts global")
+                .0;
             assert_eq!(pending.len(), ui_font_bytes().count() - 1);
             assert!(
                 pending
@@ -184,7 +185,10 @@ mod tests {
             );
             register_ui_face(Some("Lilex"), cx).unwrap();
             assert_eq!(
-                cx.global::<DeferredFonts>().0.len(),
+                cx.try_read_global::<DeferredFonts>()
+                    .expect("DeferredFonts global")
+                    .0
+                    .len(),
                 ui_font_bytes().count() - 1
             );
             register_after_first_frame(cx).unwrap();
@@ -201,11 +205,16 @@ mod tests {
         crate::test_support::use_real_text_backend_with_startup_font(cx);
         cx.update(|cx| {
             let first = FontGeneration::current();
-            cx.global_mut::<DeferredFonts>().0 = vec![b"invalid font"];
+            crate::globals::set(cx, DeferredFonts(vec![b"invalid font"]));
             assert!(register_after_first_frame(cx).is_err());
-            assert_eq!(cx.global::<DeferredFonts>().0, [b"invalid font".as_slice()]);
+            assert_eq!(
+                cx.try_read_global::<DeferredFonts>()
+                    .expect("DeferredFonts global")
+                    .0,
+                [b"invalid font".as_slice()]
+            );
             assert_eq!(FontGeneration::current(), first);
-            cx.global_mut::<DeferredFonts>().0 = vec![gitcomet_fonts::LILEX_REGULAR_BYTES];
+            crate::globals::set(cx, DeferredFonts(vec![gitcomet_fonts::LILEX_REGULAR_BYTES]));
             register_after_first_frame(cx).unwrap();
             let registered = FontGeneration::current();
             assert_ne!(registered, first);

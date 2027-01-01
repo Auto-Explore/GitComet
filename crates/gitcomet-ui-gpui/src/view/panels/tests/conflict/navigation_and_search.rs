@@ -56,9 +56,7 @@ fn build_multi_conflict_sides() -> (String, String, String, String) {
 #[gpui::test]
 fn conflict_resolver_output_scrolls_independently_of_the_columns(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(192);
     let workdir = std::env::temp_dir().join(format!(
@@ -168,6 +166,8 @@ fn conflict_resolver_output_scrolls_independently_of_the_columns(cx: &mut gpui::
         .y
     });
 
+    // A wheel notch rather than one row: every step draws a full frame.
+    const STEP: f32 = 100.0;
     // Walk the base column the length of the file. The output must not budge,
     // and the other two columns must track the base exactly.
     let column_max = cx.update(|_window, app| {
@@ -180,9 +180,9 @@ fn conflict_resolver_output_scrolls_independently_of_the_columns(cx: &mut gpui::
         )
         .height
     });
-    let mut row = 0.0f32;
-    while px(row * 20.0) < column_max {
-        let target = point(px(0.0), px(-row * 20.0));
+    let mut top = 0.0f32;
+    while px(top) < column_max {
+        let target = point(px(0.0), px(-top));
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 this.diff_renderer.update(cx, |pane, cx| {
@@ -197,7 +197,7 @@ fn conflict_resolver_output_scrolls_independently_of_the_columns(cx: &mut gpui::
         let snapshot = read_conflict_scroll_snapshot(cx, &view);
         assert!(
             (f32::from(snapshot.output) - f32::from(parked_output)).abs() < 0.5,
-            "scrolling the base column to row {row} moved the resolved output from \
+            "scrolling the base column to {top}px moved the resolved output from \
              {parked_output:?} to {:?}",
             snapshot.output,
         );
@@ -206,7 +206,7 @@ fn conflict_resolver_output_scrolls_independently_of_the_columns(cx: &mut gpui::
                 && (f32::from(snapshot.theirs) - f32::from(snapshot.base)).abs() < 0.5,
             "the aligned columns share one row space and must stay together: {snapshot:?}",
         );
-        row += 1.0;
+        top += STEP;
     }
 
     // And the reverse: scrolling the output leaves the columns alone.
@@ -221,9 +221,9 @@ fn conflict_resolver_output_scrolls_independently_of_the_columns(cx: &mut gpui::
         )
         .height
     });
-    let mut row = 0.0f32;
-    while px(row * 20.0) < output_max {
-        let target = point(px(0.0), px(-row * 20.0));
+    let mut top = 0.0f32;
+    while px(top) < output_max {
+        let target = point(px(0.0), px(-top));
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
                 this.diff_renderer.update(cx, |pane, cx| {
@@ -238,11 +238,11 @@ fn conflict_resolver_output_scrolls_independently_of_the_columns(cx: &mut gpui::
         let snapshot = read_conflict_scroll_snapshot(cx, &view);
         assert!(
             (f32::from(snapshot.base) - f32::from(parked_columns)).abs() < 0.5,
-            "scrolling the resolved output to row {row} moved the base column from \
+            "scrolling the resolved output to {top}px moved the base column from \
              {parked_columns:?} to {:?}",
             snapshot.base,
         );
-        row += 1.0;
+        top += STEP;
     }
 
     std::fs::remove_dir_all(&workdir).expect("cleanup resolver independence fixture");
@@ -254,9 +254,7 @@ fn conflict_resolver_output_scrolls_independently_of_the_columns(cx: &mut gpui::
 #[gpui::test]
 fn conflict_resolver_materialized_output_parks_caret_at_the_start(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(193);
     let workdir = std::env::temp_dir().join(format!(
@@ -322,7 +320,7 @@ fn conflict_resolver_materialized_output_parks_caret_at_the_start(cx: &mut gpui:
 /// Seed a conflict session with every region left unresolved, so the resolved
 /// output still renders conflict markers and the column/output anchor list is
 /// non-trivial.
-fn seed_unresolved_conflict_state(
+pub(super) fn seed_unresolved_conflict_state(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,
@@ -351,6 +349,8 @@ fn seed_unresolved_conflict_state(
                 theirs_text.to_string(),
                 current_text.to_string(),
             );
+            repo.conflict_state.conflict_file_load_mode =
+                gitcomet_state::model::ConflictFileLoadMode::Full;
             // Plan-backed, the way the app builds a full-text conflict:
             // `from_merged_text` derives geometry from whatever markers happen
             // to be in the worktree and leaves `merge_plan` empty, which would
@@ -378,9 +378,7 @@ fn seed_unresolved_conflict_state(
 #[gpui::test]
 fn conflict_navigation_settles_without_a_second_jump(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(194);
     let workdir = std::env::temp_dir().join(format!(
@@ -501,6 +499,83 @@ fn conflict_navigation_settles_without_a_second_jump(cx: &mut gpui::TestAppConte
     std::fs::remove_dir_all(&workdir).expect("cleanup resolver nav-center fixture");
 }
 
+/// The resolver's divider moves as far as the pointer does, also where the
+/// diff pane is shorter than the window: split below History.
+#[gpui::test]
+fn the_resolver_divider_follows_the_pointer_in_a_split(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    let repo_id = gitcomet_state::model::RepoId(195);
+    let workdir = tempfile::tempdir().expect("workdir");
+    let file_rel = std::path::PathBuf::from("fixtures/conflict_divider.txt");
+    let abs_path = workdir.path().join(&file_rel);
+    let (base_text, ours_text, theirs_text, current_text) = build_multi_conflict_sides();
+    std::fs::create_dir_all(abs_path.parent().expect("fixture parent")).expect("fixture dir");
+    std::fs::write(&abs_path, &current_text).expect("write fixture");
+    seed_unresolved_conflict_state(
+        cx,
+        &view,
+        repo_id,
+        workdir.path(),
+        &file_rel,
+        &base_text,
+        &ours_text,
+        &theirs_text,
+        &current_text,
+    );
+    wait_for_main_pane_condition(
+        cx,
+        &view,
+        "the resolver shows the conflict",
+        |pane| pane.conflict_resolver.path.as_ref() == Some(&file_rel),
+        |pane| format!("path={:?}", pane.conflict_resolver.path),
+    );
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.set_diff_placement(DiffPlacement::SplitBelow, cx);
+        });
+    });
+    cx.simulate_resize(gpui::size(px(1400.0), px(1000.0)));
+    draw_and_drain_test_window(cx);
+    draw_and_drain_test_window(cx);
+
+    let handle = |cx: &mut gpui::VisualTestContext| {
+        cx.debug_bounds("conflict_resolver_vsplit_handle")
+            .expect("the resolver's divider")
+            .center()
+    };
+    let drag = |cx: &mut gpui::VisualTestContext, dy: f32| {
+        let start = handle(cx);
+        let left = gpui::MouseButton::Left;
+        cx.simulate_mouse_down(start, left, gpui::Modifiers::default());
+        for step in 1..=8 {
+            let at = start + gpui::point(px(0.0), px(dy * step as f32 / 8.0));
+            cx.simulate_mouse_move(at, Some(left), gpui::Modifiers::default());
+        }
+        cx.simulate_mouse_up(
+            start + gpui::point(px(0.0), px(dy)),
+            left,
+            gpui::Modifiers::default(),
+        );
+        draw_and_drain_test_window(cx);
+        handle(cx).y - start.y
+    };
+    let moved = drag(cx, 40.0);
+    assert!(
+        (moved - px(40.0)).abs() <= px(1.0),
+        "a 40px drag moved the divider {moved:?}"
+    );
+
+    drag(cx, 200.0);
+    cx.simulate_resize(gpui::size(px(1400.0), px(900.0)));
+    draw_and_drain_test_window(cx);
+    let moved = drag(cx, -30.0);
+    assert!(
+        (moved - px(-30.0)).abs() <= px(1.0),
+        "dragging back from the output's minimum moved the divider {moved:?}"
+    );
+}
+
 /// The resolved output washes the conflict being resolved in yellow, and the
 /// wash has to follow conflict navigation.
 ///
@@ -512,9 +587,7 @@ fn conflict_navigation_settles_without_a_second_jump(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn the_resolved_output_wash_follows_conflict_navigation(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(197);
     let workdir = std::env::temp_dir().join(format!(
@@ -803,9 +876,7 @@ fn assert_conflict_highlight_ranges_are_bounded(
 #[gpui::test]
 fn the_conflict_highlight_stays_inside_the_conflict_it_belongs_to(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(193);
     let workdir = std::env::temp_dir().join(format!(
@@ -903,9 +974,7 @@ fn the_conflict_highlight_stays_inside_the_conflict_it_belongs_to(cx: &mut gpui:
 #[gpui::test]
 fn measure_resolved_output_typing_rerenders(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(917);
     let workdir = std::env::temp_dir().join(format!(
@@ -1191,9 +1260,7 @@ fn conflict_navigation_places_the_editable_output_without_waiting_for_a_frame(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(953);
     let fixture = SyntheticLargeConflictFixture::new(
@@ -1289,9 +1356,7 @@ fn conflict_navigation_places_the_editable_output_without_waiting_for_a_frame(
 #[gpui::test]
 fn the_output_mirror_asks_for_the_frame_that_shows_where_it_moved(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(954);
     let fixture = SyntheticLargeConflictFixture::new(
@@ -1386,9 +1451,7 @@ fn the_output_mirror_asks_for_the_frame_that_shows_where_it_moved(cx: &mut gpui:
 #[gpui::test]
 fn conflict_navigation_does_not_rescan_the_resolved_output(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(983);
     let fixture = SyntheticLargeConflictFixture::new(
@@ -1475,9 +1538,7 @@ fn conflict_navigation_does_not_rescan_the_resolved_output(cx: &mut gpui::TestAp
 #[gpui::test]
 fn shift_f2_and_f3_step_over_resolved_conflicts(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(991);
     let fixture =
@@ -1650,9 +1711,7 @@ fn shift_f2_and_f3_step_over_resolved_conflicts(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn shift_f2_and_f3_still_reach_the_last_unresolved_conflict(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(992);
     let fixture =
@@ -1790,6 +1849,29 @@ fn shift_f2_and_f3_still_reach_the_last_unresolved_conflict(cx: &mut gpui::TestA
     fixture.cleanup();
 }
 
+#[gpui::test]
+fn reset_markers_explains_a_snapshot_with_no_conflict_blocks(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
+    let dir = tempfile::tempdir().unwrap();
+    seed_unresolved_conflict_state(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(997),
+        dir.path(),
+        std::path::Path::new("one-side.txt"),
+        "original\n",
+        "changed\n",
+        "original\n",
+        "changed\n",
+    );
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(cx, "conflict_reset_markers").as_deref(),
+        Some("There are no conflict markers to restore.")
+    );
+}
+
 /// *Reset conflict markers* has to outlive the round-trip it starts.
 ///
 /// The button clears protection and then dispatches, and the resync that comes
@@ -1803,9 +1885,7 @@ fn shift_f2_and_f3_still_reach_the_last_unresolved_conflict(cx: &mut gpui::TestA
 #[gpui::test]
 fn resetting_the_markers_survives_the_resync_it_triggers(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(996);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_reset_sticks",
@@ -1849,7 +1929,7 @@ fn resetting_the_markers_survives_the_resync_it_triggers(cx: &mut gpui::TestAppC
             pane.conflict_resolver_reset_output_from_markers(cx);
         });
     });
-    draw_and_drain_test_window(cx);
+    crate::view::test_support::drain_store_worker(&view, cx);
     assert!(!protected(cx), "the reset must clear protection");
 
     // Now resolve something. That dispatches, which bumps `conflict_rev`, which
@@ -1865,13 +1945,7 @@ fn resetting_the_markers_survives_the_resync_it_triggers(cx: &mut gpui::TestAppC
             );
         });
     });
-    draw_and_drain_test_window(cx);
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            crate::view::test_support::sync_store_snapshot(this, cx);
-        });
-    });
-    draw_and_drain_test_window(cx);
+    publish_conflict_actions(cx, &view);
     assert!(
         !protected(cx),
         "protection came back after the first pick, so the reset did nothing"
@@ -1893,9 +1967,7 @@ fn conflict_resolver_row_geometry_follows_ui_scale(cx: &mut gpui::TestAppContext
     use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(191);
     let workdir = std::env::temp_dir().join(format!(
@@ -2137,9 +2209,7 @@ fn conflict_background_search_tracks_context_folds(cx: &mut gpui::TestAppContext
     use crate::view::conflict_resolver::ThreeWayVisibleItem;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let workdir = tempfile::tempdir().expect("conflict fixture directory");
     let path = Path::new("context.txt");
     let prefix: String = (0..80)
@@ -2261,9 +2331,7 @@ fn conflict_content_preview_background_search_uses_preview_rows(cx: &mut gpui::T
     use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(199);
     let workdir = tempfile::tempdir().expect("conflict fixture directory");
     let path = Path::new("content.txt");
@@ -2344,9 +2412,7 @@ fn assert_conflict_search_reveals_match(
     fixture_name: &str,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_{fixture_name}",
@@ -2538,9 +2604,7 @@ fn conflict_resolver_two_way_search_reveals_match_in_columns_and_output(
 #[gpui::test]
 fn conflict_resolver_three_way_columns_paint_the_search_wash(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(1633);
     let workdir = std::env::temp_dir().join(format!(
@@ -2700,9 +2764,7 @@ fn assert_conflict_search_scrolls_sideways(
     reveal_whitespace: bool,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_{fixture_name}",
@@ -2878,9 +2940,7 @@ fn redrawing_the_merge_tool_under_an_unchanged_search_does_not_rebuild_the_match
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(1634);
     let workdir = std::env::temp_dir().join(format!(

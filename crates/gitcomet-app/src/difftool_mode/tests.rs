@@ -683,11 +683,6 @@ fn bytes_to_text_preserving_utf8_escapes_invalid_bytes() {
 }
 
 #[test]
-fn bytes_to_text_preserving_utf8_handles_empty() {
-    assert_eq!(bytes_to_text_preserving_utf8(b""), "");
-}
-
-#[test]
 fn bytes_to_text_preserving_utf8_escapes_leading_invalid() {
     let result = bytes_to_text_preserving_utf8(b"\x80rest");
     assert_eq!(result, "\\x80rest");

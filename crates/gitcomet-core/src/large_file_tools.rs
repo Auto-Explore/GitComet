@@ -3,7 +3,7 @@
 //! PATH, which is what every filter, hook and command will use.
 
 use crate::process::{
-    GitExecutablePreference, GitRuntimeState, bytes_to_text_preserving_utf8, current_git_runtime,
+    GitExecutablePreference, GitRuntimeState, bytes_to_text_preserving_utf8,
     git_command_for_preference, probe_output,
 };
 use crate::services::CancellationToken;
@@ -28,13 +28,6 @@ impl Default for LargeFileToolsState {
             git_annex: ToolAvailability::NotChecked,
         }
     }
-}
-
-/// Blocks for two process spawns; call it off the UI thread.
-pub fn detect_large_file_tools_cancellable(
-    cancellation: &CancellationToken,
-) -> LargeFileToolsState {
-    detect_large_file_tools_for_runtime_cancellable(&current_git_runtime(), cancellation)
 }
 
 /// Probe the runtime captured when the request was created, even if the

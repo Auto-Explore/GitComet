@@ -36,6 +36,8 @@ mod window_focus_tests;
 mod windows_renderer;
 mod workspaces;
 
+#[cfg(feature = "component-gallery")]
+pub use app::gallery;
 pub use app::{
     BrowserOpenRequest, BrowserOpenTarget, FocusedMergetoolConfig, UiLaunch, UiRunOutcome,
     run_focused_mergetool,

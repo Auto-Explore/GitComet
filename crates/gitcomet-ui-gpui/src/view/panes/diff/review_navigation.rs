@@ -1,4 +1,7 @@
-use super::*;
+use super::DiffRenderer;
+use gitcomet_core::domain::DiffTarget;
+use gitcomet_state::model::{Loadable, RepoId};
+use gpui::{Pixels, Point, Window, point};
 
 /// A file boundary is asynchronous. Keep its destination until the new diff
 /// has been laid out, so repeated keys cannot navigate the previous file twice.
@@ -16,6 +19,27 @@ pub(in crate::view) struct ReviewPosition {
     offset: Point<Pixels>,
 }
 
+/// What a stream file offers a search.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum StreamFileSearch {
+    /// Its load, or its rows, are still to come.
+    Loading,
+    /// It settled without text rows: a failed load, or an image.
+    NoText,
+    /// Its rows are built from what loaded.
+    Rows,
+}
+
+/// What a change step did inside one file of the stream.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum StreamStep {
+    /// The file has not loaded; the key is spent.
+    Loading,
+    Stepped,
+    /// No change left that way: the step belongs to the neighbouring file.
+    AtEdge,
+}
+
 impl DiffRenderer {
     pub(in crate::view) fn remember_review_position(&mut self) {
         self.review_position = self
@@ -25,7 +49,7 @@ impl DiffRenderer {
                 repo,
                 target,
                 anchor: self.diff_selection_anchor,
-                offset: self.diff_scroll.0.borrow().base_handle.offset(),
+                offset: self.diff_list_offset(),
             });
     }
 
@@ -43,16 +67,7 @@ impl DiffRenderer {
         {
             self.focus_review_change(anchor);
         }
-        self.diff_scroll
-            .0
-            .borrow()
-            .base_handle
-            .set_offset(position.offset);
-        self.diff_split_right_scroll
-            .0
-            .borrow()
-            .base_handle
-            .set_offset(position.offset);
+        self.restore_diff_list_offset(position.offset);
         self.diff_autoscroll_pending = false;
         true
     }
@@ -76,6 +91,7 @@ impl DiffRenderer {
         matches!(self.rendered_patch_diff_loadable(), Some(Loadable::Loading))
             || matches!(self.rendered_file_diff_loadable(), Some(Loadable::Loading))
             || self.file_diff_cache_inflight.is_some()
+            || self.file_diff_cache_retry_pending
     }
 
     pub(in crate::view) fn consume_pending_review_jump(&mut self) -> bool {
@@ -109,7 +125,9 @@ impl DiffRenderer {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if self.consume_pending_review_jump() || self.review_diff_is_loading() {
+        if self.stream_body().is_none()
+            && (self.consume_pending_review_jump() || self.review_diff_is_loading())
+        {
             return true;
         }
         let Some(repo) = self.active_repo_id() else {
@@ -124,6 +142,9 @@ impl DiffRenderer {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if let Some(stream) = self.stream_body().cloned() {
+            return stream.update(cx, |stream, cx| stream.step_change(previous, cx));
+        }
         if self.rendered_diff_target().is_none() {
             return false;
         }
@@ -168,7 +189,101 @@ impl DiffRenderer {
         self.focus_change_block_at(target);
     }
 
-    pub(in crate::view) fn review_scroll_key(&mut self, key: &str) -> bool {
+    /// Whether this stream file's load has been answered. One that failed
+    /// counts: it has no changes and no rows to wait for.
+    pub(in crate::view) fn stream_file_loaded(&self) -> bool {
+        let answered = matches!(
+            self.rendered_patch_diff_loadable(),
+            Some(Loadable::Ready(_) | Loadable::Error(_))
+        ) || matches!(
+            self.rendered_file_diff_loadable(),
+            Some(Loadable::Ready(_) | Loadable::Error(_))
+        ) || matches!(
+            self.rendered_file_image_diff_loadable(),
+            Some(Loadable::Ready(_) | Loadable::Error(_))
+        );
+        answered && !self.review_diff_is_loading()
+    }
+
+    /// What a search of this stream file has to read.
+    pub(in crate::view) fn stream_file_search(&self) -> StreamFileSearch {
+        // A reload keeps the content it is replacing on screen: rows that
+        // are about to go are not what a search should count.
+        let reloading = self
+            .input
+            .diff()
+            .is_some_and(|diff| diff.diff_reload_in_flight);
+        if reloading || !self.stream_file_loaded() {
+            return StreamFileSearch::Loading;
+        }
+        let failed = matches!(self.rendered_file_diff_loadable(), Some(Loadable::Error(_)))
+            || matches!(
+                self.rendered_patch_diff_loadable(),
+                Some(Loadable::Error(_))
+            );
+        // A file read as a picture loads its image and no text.
+        let pictured = matches!(
+            self.rendered_file_diff_loadable(),
+            Some(Loadable::NotLoaded)
+        ) && matches!(
+            self.rendered_file_image_diff_loadable(),
+            Some(Loadable::Ready(_) | Loadable::Error(_))
+        );
+        let preview_failed =
+            self.is_file_preview_active() && matches!(self.worktree_preview, Loadable::Error(_));
+        let cache_failed =
+            self.rendered_file_diff_cache_is_current() && self.file_diff_cache_error.is_some();
+        if failed || pictured || preview_failed || cache_failed {
+            StreamFileSearch::NoText
+        } else if self.change_stops_ready() {
+            StreamFileSearch::Rows
+        } else {
+            StreamFileSearch::Loading
+        }
+    }
+
+    /// One step for the stream, from this section's focus or, `from_edge`,
+    /// from its first or last change.
+    pub(in crate::view) fn step_stream_change(
+        &mut self,
+        previous: bool,
+        from_edge: bool,
+    ) -> StreamStep {
+        match self.stream_file_search() {
+            StreamFileSearch::Loading => return StreamStep::Loading,
+            StreamFileSearch::NoText => return StreamStep::AtEdge,
+            StreamFileSearch::Rows => {}
+        }
+        let entries = self.diff_nav_entries();
+        let target = if from_edge || self.diff_focus_visible_range().is_none() {
+            if previous {
+                entries.last()
+            } else {
+                entries.first()
+            }
+            .copied()
+        } else if previous {
+            self.diff_nav_prev_target_ix(&entries)
+        } else {
+            self.diff_nav_next_target_ix(&entries)
+        };
+        match target {
+            Some(target) => {
+                self.focus_review_change(target);
+                StreamStep::Stepped
+            }
+            None => StreamStep::AtEdge,
+        }
+    }
+
+    pub(in crate::view) fn review_scroll_key(
+        &mut self,
+        key: &str,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if let Some(stream) = self.stream_body().cloned() {
+            return stream.update(cx, |stream, cx| stream.scroll_key(key, cx));
+        }
         match key {
             "home" | "end" => {
                 let entries = self.diff_nav_entries();
@@ -182,21 +297,13 @@ impl DiffRenderer {
                 }
             }
             "pageup" | "pagedown" => {
-                let preview = self.is_file_preview_active();
-                let scroll = if preview {
-                    self.worktree_preview_scroll.0.borrow().base_handle.clone()
+                let up = key == "pageup";
+                if self.is_file_preview_active() {
+                    let scroll = self.worktree_preview_scroll.0.borrow().base_handle.clone();
+                    let y = super::scroll::paged_offset_y(&scroll, up);
+                    scroll.set_offset(point(scroll.offset().x, y));
                 } else {
-                    self.diff_scroll.0.borrow().base_handle.clone()
-                };
-                let offset = scroll.offset();
-                let direction = if key == "pageup" { 1.0 } else { -1.0 };
-                let y = (offset.y + scroll.bounds().size.height * 0.9 * direction)
-                    .max(-scroll.max_offset().y)
-                    .min(px(0.0));
-                scroll.set_offset(point(offset.x, y));
-                if !preview {
-                    let right = self.diff_split_right_scroll.0.borrow().base_handle.clone();
-                    right.set_offset(point(right.offset().x, y));
+                    self.page_diff_list(up);
                 }
             }
             _ => return false,

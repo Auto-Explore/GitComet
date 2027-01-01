@@ -41,7 +41,7 @@ You may use AI tools for your contribution. The [AI policy](AI_POLICY.md) sets w
 See [Architecture](docs/architecture.md) for dependency boundaries, state flow,
 repository lifetimes, and document ownership.
 
-- `crates/gitcomet-base`: product identity (`identity`), per-user directories (`platform::dirs`), platform detection, file utilities, panic containment (`panic`), operation traces and work counters. No Git domain types; core re-exports these modules at their `gitcomet_core::` paths.
+- `crates/gitcomet-base`: product identity (`identity`), per-user directories (`platform::dirs`), platform detection, file utilities, text search options, panic containment (`panic`), operation traces and work counters. No Git domain types; core re-exports these modules at their `gitcomet_core::` paths.
 - `crates/gitcomet-text`: text foundations without GPUI itself: rope and text model, tab expansion, instrumented LRU caches, syntax token kinds, date and time formatting, and cached path display. The UI kit re-exports `rope` and `text_model`.
 - `crates/gitcomet-syntax`: tree-sitter syntax highlighting without GPUI: language detection, the bundled grammars and queries, prepared documents parsed off the UI thread, live documents for editors, injections, occurrences and pairs. Renderers style its token kinds through a `SyntaxPalette`.
 - `crates/gitcomet-conflict-resolver`: the conflict resolver's model without GPUI: marker parsing, two- and three-way row projections, navigation, provenance, resolution and autosolve summaries, and word highlights. Rendering and styled-text caches stay in the UI host.
@@ -53,12 +53,13 @@ repository lifetimes, and document ownership.
 - `crates/gitcomet-http`: the HTTP client behind GPUI's `HttpClient`: reqwest on its own tokio runtime, with no GitComet dependency so downstream products share it.
 - `crates/gitcomet-diagrams`: offline Mermaid recognition and rendering, independent of GPUI.
 - `crates/gitcomet-fonts`: bundled font assets shared by diagram rendering and the UI kit.
-- `crates/gitcomet-tree-sitter-alloc`: installs the allocator hooks used by tree-sitter.
+- `crates/gitcomet-test-startup`: raises the file descriptor limit before `main` in every test binary that uses the core test support, as `AppLaunch` does for the app.
+- `crates/gitcomet-tree-sitter-alloc`: installs the allocator hooks used by tree-sitter, and has the allocator with which the UI tests measure memory.
 - `crates/gitcomet-perf`: performance measurement records (sidecars) written by benchmarks and probes, and the `perf_budget_report` binary that checks them against budgets.
 - `crates/gitcomet-ui-kit`: GPUI foundations reusable without the app: runtime policy (`ui_runtime`, installed live by the app at launch, deterministic otherwise), appearance, UI scale, themes, fonts, interaction primitives, keyboard focus order (`focus_order`), text inputs, tooltips, icons, client-side window chrome (frame, title-bar geometry and drag, resize edges, window controls), and components (buttons, pickers, menus, settings rows, navigation tabs, interstitials). Builds on `gitcomet-base`, with no dependency on core, state, the application, or the UI host.
 - `crates/gitcomet-ui-terminal`: the embedded terminal widget: an alacritty backend on a PTY and the GPUI viewport that paints it, selects text and forwards input. Terminal tabs, sessions, shutdown prompts and preferences stay in the UI host.
 - `crates/gitcomet-ui-media`: image and diagram previews: device-pixel image inspection with tiled resampling, SVG rasterization with the bundled fonts, asynchronous diagram surfaces and the shared source/rendered toggle. The host supplies inputs, opens the menus the toolbars request and saves sampling preferences.
-- `crates/gitcomet-extension-api`: the contract for compiled-in extensions: contributions (repository views, status items, settings pages, commands, key bindings, menu entries, assets, entry gates, close guards), weak window and repository handles, and per-extension session/workspace storage. Depends on core, state, and the UI kit, never on the UI host.
+- `crates/gitcomet-extension-api`: the contract for compiled-in extensions: contributions (repository views, status items, settings pages, commands, key bindings, menu entries, assets, entry gates, close guards, abort hooks), weak window and repository handles, and per-extension session/workspace storage. Depends on core, state, and the UI kit, never on the UI host.
 - `crates/gitcomet-ui-gpui`: the GitComet window: views, panes, panels (focused diff/merge windows, conflict resolver, word diff); `UiLaunch` opens the browser window and hosts extensions (`view/extension_host.rs`). With none registered it installs nothing.
 - `crates/gitcomet-app`: process launch (`AppLaunch`): identity install, crash reporting, CLI (clap), browser-instance broker, difftool/mergetool/setup/uninstall modes. GUI dependencies are optional (`ui-gpui` feature).
 - `crates/gitcomet`: the executable: allocator, platform resources, packaging, and instrumentation binaries.
@@ -123,6 +124,13 @@ cargo run --locked -p gitcomet --bin gitcomet -- /path/to/repo
 
 ### Testing
 
+Run the [component gallery and usage audit](docs/component-gallery.md) to
+compare live controls across themes and trace overrides to their callers.
+
+```bash
+cargo run --locked -p gitcomet-ui-gpui --features component-gallery --example component-gallery
+```
+
 The [CI runner](scripts/ci/run.py) separates package feature contexts and runs
 GPUI suites in their libtest process. Use the Python and `cargo-nextest` versions
 in [CI setup](.github/actions/ci-setup/action.yml); its nextest installer is
@@ -151,6 +159,38 @@ Run the same commands with
 `--context example` to check the downstream extension product in its separate
 feature context. Recompile a context after changing its code.
 
+To check for tests that depend on execution order, run the full workspace
+repeatedly with Rust's seeded shuffle.
+
+```bash
+python3 scripts/dev/shuffled_tests.py --workspace --runs 10
+python3 scripts/dev/shuffled_tests.py --workspace --seed 12345
+```
+
+The first command picks a fresh 64-bit seed for every run. Use the printed
+seed in the second command to replay one run. With both `--seed` and `--runs`,
+the seed increments after each pass. Omit `--workspace` to test only Cargo's
+default members. Each test binary shuffles its tests with the usual
+parallelism, so thread scheduling can still vary. Cargo runs the binaries
+and doctests in its usual order. Each binary gets a fresh temporary directory
+for fixtures and caches. The runner sets `RUSTC_BOOTSTRAP=1` only for test
+executables to enable libtest's experimental shuffle on the pinned toolchain. It
+stops on the first failure and saves each run's output under
+`target/shuffled-tests/`. Keep the machine awake during long runs. Windows
+standby can trigger Git command timeouts.
+
+Put tests that use Git and fixture scripts alone in
+[`git_tool_contracts`](crates/gitcomet-core/tests/git_tool_contracts.rs).
+Both `core` and `workspace` run them. Tests that launch GitComet belong in
+[`crates/gitcomet/tests`](crates/gitcomet/tests) so CI exercises both app builds.
+
+The Linux display checks need Git support for `difftool.guiDefault` and
+`mergetool.guiDefault`. To reproduce them, compile `workspace` followed by `app`
+and run `python3 scripts/ci/run.py display`. The last app build supplies the
+executable. Combined CI runs `display --display-target git` with `core` and
+`app` in the headless job and `display --display-target ui` with `workspace`
+in the native Ubuntu job.
+
 Large unit-test suites use private child modules. Tests move with the code they
 test, including into a new crate: use [inventory.py](scripts/ci/inventory.py) to
 snapshot the compiled harnesses before and after the change, then compare names
@@ -167,7 +207,7 @@ Formatting, Clippy, dependency boundaries, grammar symbols and the licence list 
 
 ```bash
 cargo fmt --all --check
-cargo clippy --locked -p gitcomet-core -p gitcomet-diagrams -p gitcomet-state -p gitcomet-git-gix -p gitcomet-tree-sitter-alloc -p difftastic -- -D warnings
+cargo clippy --locked -p gitcomet-core -p gitcomet-diagrams -p gitcomet-state -p gitcomet-git-gix -p gitcomet-test-startup -p gitcomet-tree-sitter-alloc -p difftastic -- -D warnings
 cargo clippy --locked -p gitcomet -p gitcomet-app --no-default-features --features gix -- -D warnings
 cargo clippy --locked -p gitcomet-http -p gitcomet-ui-kit -p gitcomet-extension-api -p gitcomet-extension-example -p gitcomet-ui-gpui -p gitcomet-app -- -D warnings
 python3 scripts/ci/boundaries.py
@@ -212,7 +252,9 @@ those two builds. Doctests run separately in native CI.
 
 The [Source coverage workflow](.github/workflows/source-coverage.yml) runs on
 Ubuntu 24.04 on pushes to `main` and can be started manually. It requires
-git-annex, Git LFS and the syntax corpus for their integration tests. Its job
+git-annex, Git LFS and the syntax corpus for their integration tests. It fetches
+the full history and sets `GITCOMET_REQUIRE_MERGE_HISTORY=1` so the merge
+extraction regression must find a non-trivial case. Its job
 summary shows the counts and its coverage artifact includes the HTML and LCOV
 reports. The latest run's test logs, including any runtime skip reasons, are
 in `target/source-coverage-diagnostics/`. CI uploads these logs in the

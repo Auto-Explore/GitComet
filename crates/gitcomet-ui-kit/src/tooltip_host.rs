@@ -225,8 +225,10 @@ impl Render for TooltipHost {
             let tooltip_text_color = theme.colors.tooltip.foreground;
             let anchor = self.tooltip_visible_pos.unwrap_or(self.last_mouse_pos);
             let pos = point(anchor.x + px(12.0), anchor.y + px(18.0));
-            let max_width =
-                (window.viewport_size().width - px(TOOLTIP_WINDOW_MARGIN_PX * 2.0)).max(px(0.0));
+            let scaled_px = crate::ui_scale::scaler(crate::ui_scale::current(cx).percent);
+            let max_width = (window.viewport_size().width - px(TOOLTIP_WINDOW_MARGIN_PX * 2.0))
+                .min(scaled_px(crate::tooltip::TOOLTIP_MAX_WIDTH_PX))
+                .max(px(0.0));
 
             layer = layer.child(
                 anchored()

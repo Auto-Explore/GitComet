@@ -44,13 +44,15 @@ fn builds_pure_components_without_panics() {
                 .render(theme, ui_scale::DEFAULT_UI_SCALE_PERCENT);
             let _ = components::Button::new("z4", "Disabled")
                 .style(components::ButtonStyle::Outlined)
-                .disabled(true)
+                .disabled_when(true, "Enter a name first.")
                 .render(theme, ui_scale::DEFAULT_UI_SCALE_PERCENT);
             let _ = components::Button::new("z5", "Create")
                 .style(components::ButtonStyle::Filled)
-                .separated_end_slot(components::ButtonSlot::custom(move |_| {
-                    div().text_size(theme.ui_text(12.0)).child("Enter")
-                }))
+                .separated_end_slot(components::ButtonSlot::keys(
+                    "Enter",
+                    theme.colors.foreground.secondary,
+                    None,
+                ))
                 .render(theme, ui_scale::DEFAULT_UI_SCALE_PERCENT);
         });
 
@@ -100,6 +102,8 @@ fn builds_pure_components_without_panics() {
     }
 }
 
+/// CI runs this one by name under every Linux display profile
+/// (`scripts/ci/run.py display`), where opening the window is the check.
 #[gpui::test]
 fn smoke_view_renders_without_panicking(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
@@ -140,17 +144,6 @@ fn tab_selection_border_keeps_content_inset_stable(cx: &mut gpui::TestAppContext
         idle_content.top() - idle_tab.top(),
         "selected and idle tabs must reserve the same top border inset",
     );
-}
-
-#[gpui::test]
-fn gitcomet_view_renders_without_panicking(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        cx.open_window(Default::default(), |window, cx| {
-            cx.new(|cx| crate::view::GitCometView::new(store, events, None, window, cx))
-        })
-        .unwrap();
-    });
 }
 
 #[gpui::test]

@@ -47,7 +47,7 @@ impl MermaidPreviewFixture {
         let mut viewport = Viewport::default();
         viewport.resize(800.0, 320.0, (scene.scene.width(), scene.scene.height()));
         let mut app = gpui::TestAppContext::single();
-        app.update(|cx| cx.set_global(AppDiagramCache(cache.clone())));
+        app.update(|cx| gitcomet_ui_kit::globals::set(cx, AppDiagramCache(cache.clone())));
         let window = app.add_window(|_, _| PreviewHost {
             theme,
             key: DiagramKey::new(DiagramKind::Mermaid, source.clone()),

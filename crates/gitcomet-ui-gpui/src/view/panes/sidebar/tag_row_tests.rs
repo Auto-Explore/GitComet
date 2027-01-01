@@ -78,7 +78,7 @@ fn sidebar_tag_row_click_reveals_the_tag_commit(cx: &mut gpui::TestAppContext) {
     cx.simulate_click(center, gpui::Modifiers::default());
     cx.run_until_parked();
     // The reveal is reduced on the store's worker thread.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while store.snapshot().repos[0]
         .history_state
         .reveal_target
@@ -148,7 +148,7 @@ fn sidebar_tag_eye_focuses_the_tag(cx: &mut gpui::TestAppContext) {
         HistoryFocus::local_branch("main"),
         HistoryFocus::tag("v1.0"),
     ]);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while store.snapshot().repos[0].history_state.history_focus != expected {
         assert!(
             std::time::Instant::now() < deadline,

@@ -7,8 +7,9 @@ use std::process::Command;
 use std::sync::{Condvar, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
+/// Keep background processes hidden when a launcher supplies its own creation flags.
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Clone, Debug, Eq, PartialEq, Default)]
 pub enum GitExecutablePreference {
@@ -75,6 +76,13 @@ impl GitVersion {
     pub const MAINTENANCE_IS_NEEDED: Self = Self {
         major: 2,
         minor: 53,
+    };
+
+    /// First git whose blame reads `.git-blame-ignore-revs` without being told,
+    /// and drops the lists before an empty `blame.ignoreRevsFile` unread.
+    pub const BLAME_DEFAULT_IGNORE_REVS: Self = Self {
+        major: 2,
+        minor: 98,
     };
 
     /// The first version token of `git --version` output, e.g.
@@ -331,12 +339,6 @@ pub fn wait_for_git_runtime_probe(timeout: Duration) -> Option<GitRuntimeState> 
             .unwrap_or_else(|err| err.into_inner())
             .0;
     }
-}
-
-#[cfg(test)]
-fn git_runtime_test_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
 }
 
 /// Create a background subprocess command preconfigured to avoid creating a
@@ -639,13 +641,6 @@ pub fn bytes_to_text_preserving_utf8(bytes: &[u8]) -> String {
 /// from Explorer has no stderr at all and a panic here would kill the very
 /// worker the recovery exists to keep alive.
 pub use gitcomet_base::write_stderr_line;
-
-#[cfg(test)]
-pub fn lock_git_runtime_test() -> std::sync::MutexGuard<'static, ()> {
-    git_runtime_test_lock()
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-}
 
 #[cfg(test)]
 mod tests;

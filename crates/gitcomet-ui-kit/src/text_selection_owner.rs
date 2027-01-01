@@ -25,9 +25,7 @@
 //! `focused_diff` renders outside the frame and hosts no selectable surface, so
 //! it installs nothing.
 
-use gpui::{
-    App, BorrowAppContext as _, DispatchPhase, MouseButton, MouseDownEvent, Window, WindowId,
-};
+use gpui::{App, DispatchPhase, MouseButton, MouseDownEvent, Window, WindowId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Identifies the surface allowed to paint a selection in one window.
@@ -52,8 +50,7 @@ struct TextSelectionOwners {
     /// window because each renders its own `PopoverHost`.
     overlay_open: FxHashSet<WindowId>,
 }
-
-impl gpui::Global for TextSelectionOwners {}
+crate::observed_global_state!(TextSelectionOwners);
 
 impl SelectionOwnerToken {
     /// Makes this surface the sole selection owner of `window`.
@@ -70,14 +67,14 @@ impl SelectionOwnerToken {
         // skip while one is in flight. Outside a press (every Shift+Arrow)
         // re-adopting changes nothing.
         let already_owner = cx
-            .try_global::<TextSelectionOwners>()
+            .try_read_global::<TextSelectionOwners>()
             .is_some_and(|owners| {
                 !owners.press_pending && owners.owner_by_window.get(&window_id) == Some(&self.0)
             });
         if already_owner {
             return;
         }
-        let token = cx.update_default_global::<TextSelectionOwners, _>(|owners, _cx| {
+        let token = crate::globals::update_default::<TextSelectionOwners, _>(cx, |owners| {
             owners.next_token = owners.next_token.wrapping_add(1).max(1);
             owners.owner_by_window.insert(window_id, owners.next_token);
             owners.press_preserved = false;
@@ -90,7 +87,7 @@ impl SelectionOwnerToken {
     /// and must never adopt while doing so. Minted tokens are always >= 1, so
     /// the default never matches.
     pub fn is_stale(self, cx: &App) -> bool {
-        !cx.try_global::<TextSelectionOwners>()
+        !cx.try_read_global::<TextSelectionOwners>()
             .is_some_and(|owners| owners.owner_by_window.values().any(|&t| t == self.0))
     }
 }
@@ -99,9 +96,9 @@ impl SelectionOwnerToken {
 /// private to this module.
 pub fn observe<T: 'static>(
     cx: &mut gpui::Context<T>,
-    mut on_change: impl FnMut(&mut T, &mut gpui::Context<T>) + 'static,
+    on_change: impl FnMut(&mut T, &mut gpui::Context<T>) + 'static,
 ) -> gpui::Subscription {
-    cx.observe_global::<TextSelectionOwners>(move |this, cx| on_change(this, cx))
+    crate::globals::subscribe::<TextSelectionOwners, T>(cx, on_change)
 }
 
 /// Marks the press in flight as selection-neutral, so the window keeps whatever
@@ -110,12 +107,12 @@ pub fn observe<T: 'static>(
 pub fn preserve(cx: &mut App) {
     // Recorded even with no selection anywhere: focus reads the same flag.
     let already = cx
-        .try_global::<TextSelectionOwners>()
+        .try_read_global::<TextSelectionOwners>()
         .is_some_and(|owners| owners.press_preserved);
     if already {
         return;
     }
-    cx.update_default_global::<TextSelectionOwners, _>(|owners, _cx| {
+    crate::globals::update_default::<TextSelectionOwners, _>(cx, |owners| {
         owners.press_preserved = true;
     });
 }
@@ -125,12 +122,12 @@ pub fn preserve(cx: &mut App) {
 pub fn set_overlay_open(window: &Window, open: bool, cx: &mut App) {
     let window_id = window.window_handle().window_id();
     let current = cx
-        .try_global::<TextSelectionOwners>()
+        .try_read_global::<TextSelectionOwners>()
         .is_some_and(|owners| owners.overlay_open.contains(&window_id));
     if current == open {
         return;
     }
-    cx.update_default_global::<TextSelectionOwners, _>(|owners, _cx| {
+    crate::globals::update_default::<TextSelectionOwners, _>(cx, |owners| {
         if open {
             owners.overlay_open.insert(window_id);
         } else {
@@ -143,7 +140,7 @@ pub fn set_overlay_open(window: &Window, open: bool, cx: &mut App) {
 /// purpose (one press at a time); the overlay state is per window.
 pub fn press_keeps_focus(window: &Window, cx: &App) -> bool {
     let window_id = window.window_handle().window_id();
-    cx.try_global::<TextSelectionOwners>()
+    cx.try_read_global::<TextSelectionOwners>()
         .is_some_and(|owners| owners.press_preserved || owners.overlay_open.contains(&window_id))
 }
 
@@ -152,7 +149,7 @@ pub fn press_keeps_focus(window: &Window, cx: &App) -> bool {
 /// calls it in production; tests use it to stage a press.
 pub fn release_for_press(window: &Window, cx: &mut App) {
     let window_id = window.window_handle().window_id();
-    let (token_at_press, needs_reset) = match cx.try_global::<TextSelectionOwners>() {
+    let (token_at_press, needs_reset) = match cx.try_read_global::<TextSelectionOwners>() {
         Some(owners) => (
             owners.owner_by_window.get(&window_id).copied(),
             owners.press_preserved,
@@ -168,7 +165,7 @@ pub fn release_for_press(window: &Window, cx: &mut App) {
     // them per observer callback. Pruned here, not in `adopt`: that is on the
     // keystroke path.
     let stale_windows: Vec<WindowId> = cx
-        .try_global::<TextSelectionOwners>()
+        .try_read_global::<TextSelectionOwners>()
         .filter(|owners| owners.owner_by_window.len() + owners.overlay_open.len() > 1)
         .map(|owners| {
             let live: FxHashSet<WindowId> = cx
@@ -185,7 +182,7 @@ pub fn release_for_press(window: &Window, cx: &mut App) {
                 .collect()
         })
         .unwrap_or_default();
-    cx.update_default_global::<TextSelectionOwners, _>(|owners, _cx| {
+    crate::globals::update_default::<TextSelectionOwners, _>(cx, |owners| {
         for id in &stale_windows {
             owners.owner_by_window.remove(id);
             owners.overlay_open.remove(id);
@@ -197,7 +194,7 @@ pub fn release_for_press(window: &Window, cx: &mut App) {
         return;
     };
     cx.defer(move |cx| {
-        cx.update_default_global::<TextSelectionOwners, _>(|owners, _cx| {
+        crate::globals::update_default::<TextSelectionOwners, _>(cx, |owners| {
             owners.press_pending = false;
             // The same predicate the blur check uses, so focus and selection
             // never disagree about whether this press was "clicking away".
@@ -241,7 +238,7 @@ mod tests {
     use super::*;
 
     fn owner_for(window_id: WindowId, cx: &App) -> Option<u64> {
-        cx.try_global::<TextSelectionOwners>()
+        cx.try_read_global::<TextSelectionOwners>()
             .and_then(|owners| owners.owner_by_window.get(&window_id).copied())
     }
 
@@ -411,7 +408,7 @@ mod tests {
         cx.update(|window, app| {
             release_for_press(window, app);
             assert!(
-                app.try_global::<TextSelectionOwners>().is_none(),
+                app.try_read_global::<TextSelectionOwners>().is_none(),
                 "an app with no selection anywhere must not allocate or notify per press"
             );
         });

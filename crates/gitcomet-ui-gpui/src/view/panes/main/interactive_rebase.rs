@@ -236,7 +236,7 @@ fn validate_squash_entries(entries: &mut [InteractiveRebaseEntry]) {
     // reverts to Pick once nothing folds into it and the user never typed a
     // replacement message. Runs after the squash pass so a squash that just
     // reverted to Pick correctly strands its former target. Mirrors the
-    // targeted cleanup in `set_rebase_action` for the reorder paths (▲/▼, drag)
+    // targeted cleanup in `set_rebase_action` for the reorder paths (buttons, drag)
     // which previously only ran the squash pass.
     for k in 0..entries.len() {
         if entries[k].action == InteractiveRebaseAction::Reword
@@ -291,6 +291,17 @@ fn clear_stale_reword_edits(
             entries[ix].new_message = None;
         }
     }
+}
+
+fn start_disabled_reason(
+    repo: &RepoState,
+    entries: &Loadable<Arc<Vec<InteractiveRebaseEntry>>>,
+) -> Option<&'static str> {
+    history_rewrite_disabled_reason(repo).or(match entries {
+        Loadable::Ready(_) => None,
+        Loadable::NotLoaded | Loadable::Loading => Some("Wait for the commits to load."),
+        Loadable::Error(_) => Some("The commits could not be loaded."),
+    })
 }
 
 fn non_drop_count(entries: &[InteractiveRebaseEntry]) -> usize {
@@ -718,12 +729,12 @@ impl MainPaneView {
             .get(..8)
             .unwrap_or(&st.entries[ix].commit_id)
             .to_string();
-        // An edited message replaces the shown subject; core's splitter keeps
-        // the subject rule in one place.
+        // An edited message replaces the shown summary; core's splitter keeps
+        // the summary rule in one place.
         let summary = st.entries[ix]
             .new_message
             .as_deref()
-            .map(|m| gitcomet_core::squash::split_subject_body(m).0)
+            .map(|m| gitcomet_core::commit_message::split(m).summary)
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| st.entries[ix].summary.clone());
         let source_color = (st.mode == ICommitEditorMode::CherryPick)
@@ -817,15 +828,20 @@ impl MainPaneView {
             .w(action_btn_w)
             .flex_shrink_0();
 
-        let up_btn = components::Button::new(format!("up_{ix}"), "")
-            .start_slot(crate::view::icons::svg_icon(
-                "icons/arrow_up.svg",
-                theme.colors.foreground.secondary,
-                scaled_px(12.0),
-            ))
-            .style(components::ButtonStyle::Subtle)
-            .no_focus()
-            .disabled(display_pos == 0)
+        let move_button = |direction: &str, icon| {
+            components::Button::new(format!("{direction}_{ix}"), "")
+                .start_slot(crate::view::icons::svg_icon(
+                    icon,
+                    theme.colors.foreground.secondary,
+                    scaled_px(12.0),
+                ))
+                .no_focus()
+        };
+        let up_btn = move_button("up", "icons/arrow_up.svg")
+            .disabled_when(
+                display_pos == 0,
+                "This commit is already first in the list.",
+            )
             .on_click_handler(
                 theme,
                 ui_scale_percent,
@@ -847,15 +863,8 @@ impl MainPaneView {
                 }),
             );
 
-        let down_btn = components::Button::new(format!("down_{ix}"), "")
-            .start_slot(crate::view::icons::svg_icon(
-                "icons/arrow_down.svg",
-                theme.colors.foreground.secondary,
-                scaled_px(12.0),
-            ))
-            .style(components::ButtonStyle::Subtle)
-            .no_focus()
-            .disabled(display_pos + 1 >= entry_count)
+        let down_btn = move_button("down", "icons/arrow_down.svg")
+            .disabled_when(is_bottom, "This commit is already last in the list.")
             .on_click_handler(
                 theme,
                 ui_scale_percent,
@@ -1074,6 +1083,7 @@ impl MainPaneView {
 
         if is_drag_source {
             row_div
+                .gitcomet_disabled_tooltip(theme, "Finish dragging this commit before editing it.")
                 .with_animation(
                     ("irebase_source_dim", ix),
                     Animation::new(Duration::from_millis(120)).with_easing(gpui::ease_out_quint()),
@@ -1146,7 +1156,6 @@ impl MainPaneView {
         // Setups can outlive the state they were opened under (a merge or
         // pick started from another surface, or externally in a terminal);
         // git would refuse the start, so hold the button until it can work.
-        let history_rewrite_busy = repo.history_rewrite_busy();
         let (editor_mode, base, header_title, header_detail, loading_state) =
             if let Some(setup) = repo.interactive_rebase_setup.as_ref() {
                 let base = setup.base.clone();
@@ -1192,6 +1201,7 @@ impl MainPaneView {
             } else {
                 return div().child("No interactive commit setup");
             };
+        let start_reason = start_disabled_reason(repo, &loading_state);
         let entry_content: gpui::AnyElement = match &loading_state {
             Loadable::NotLoaded => div()
                 .px_2()
@@ -1256,7 +1266,7 @@ impl MainPaneView {
                 .size_full();
 
                 let scrollbar_gutter = components::Scrollbar::visible_gutter(
-                    scroll.clone(),
+                    &scroll,
                     components::ScrollbarAxis::Vertical,
                 );
 
@@ -1420,7 +1430,7 @@ impl MainPaneView {
                             .when(!entries_empty, |row| row.child(
                                 components::Button::new("irebase_reset", "Reset All")
                                     .style(components::ButtonStyle::Outlined)
-                                    .disabled(!is_modified)
+                                    .disabled_when(!is_modified, "There are no plan changes to reset.")
                                     .on_click_handler(theme, ui_scale_percent, cx.listener(
                                         move |this, _e: &gpui::ClickEvent, _w, cx| {
                                             let Some(st) =
@@ -1464,11 +1474,7 @@ impl MainPaneView {
                                     },
                                 )
                                     .style(components::ButtonStyle::Filled)
-                                    .disabled(
-                                        entries_empty
-                                            || !matches!(loading_state, Loadable::Ready(_))
-                                            || history_rewrite_busy,
-                                    )
+                                    .disabled_reason(start_reason)
                                     .on_click_with_bounds(
                                         theme,
                                         cx,

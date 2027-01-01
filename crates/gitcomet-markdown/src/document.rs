@@ -131,6 +131,11 @@ pub(crate) struct MarkdownDiffRowGroup {
     new: Vec<MarkdownPreviewRow>,
 }
 
+fn drawn_rows(rows: &[MarkdownPreviewRow]) -> impl Iterator<Item = &MarkdownPreviewRow> + Clone {
+    rows.iter()
+        .filter(|row| !matches!(row.kind, MarkdownPreviewRowKind::Spacer))
+}
+
 /// The diff rows `row`'s source lines fall on, first and last.
 fn markdown_row_diff_span(
     row: &MarkdownPreviewRow,
@@ -233,18 +238,14 @@ pub(crate) fn markdown_diff_row_groups(
     }
 
     for group in &mut groups {
-        let old_rows = group
-            .old
-            .iter()
-            .filter(|row| !matches!(row.kind, MarkdownPreviewRowKind::Spacer));
-        let new_rows = group
-            .new
-            .iter()
-            .filter(|row| !matches!(row.kind, MarkdownPreviewRowKind::Spacer));
-        let realigned = old_rows.clone().count() == new_rows.clone().count()
-            && old_rows
-                .zip(new_rows)
-                .any(|(old, new)| !same_container_presentation(old, new));
+        let realigned = {
+            let old_rows = drawn_rows(&group.old);
+            let new_rows = drawn_rows(&group.new);
+            old_rows.clone().count() == new_rows.clone().count()
+                && old_rows
+                    .zip(new_rows)
+                    .any(|(old, new)| !same_container_presentation(old, new))
+        };
         let changed = realigned
             || group
                 .old
@@ -332,12 +333,6 @@ pub(crate) fn markdown_preview_spacer_row_with_range(
 pub(crate) fn inline_markdown_diff_document(
     groups: &[MarkdownDiffRowGroup],
 ) -> (MarkdownPreviewDocument, Vec<bool>) {
-    let drawn = |rows: &[MarkdownPreviewRow]| {
-        rows.iter()
-            .filter(|row| !matches!(row.kind, MarkdownPreviewRowKind::Spacer))
-            .cloned()
-            .collect::<Vec<_>>()
-    };
     let capacity = groups
         .iter()
         .map(|group| group.old.len().max(group.new.len()))
@@ -345,19 +340,21 @@ pub(crate) fn inline_markdown_diff_document(
     let mut rows = Vec::with_capacity(capacity);
     let mut from_old = Vec::with_capacity(capacity);
     for group in groups {
-        let old = drawn(&group.old);
-        let new = drawn(&group.new);
-        let unchanged = old.len() == new.len()
-            && old
-                .iter()
-                .zip(&new)
-                .all(|(old, new)| markdown_inline_diff_rows_can_merge(old, new));
+        let old = drawn_rows(&group.old);
+        let new = drawn_rows(&group.new);
+        // A matching prefix is only unchanged if both sides end together.
+        let mut current = new.clone();
+        let unchanged = old.clone().all(|old| {
+            current
+                .next()
+                .is_some_and(|new| markdown_inline_diff_rows_can_merge(old, new))
+        }) && current.next().is_none();
         if !unchanged {
-            from_old.resize(from_old.len() + old.len(), true);
-            rows.extend(old);
+            rows.extend(old.cloned());
+            from_old.resize(rows.len(), true);
         }
-        from_old.resize(from_old.len() + new.len(), false);
-        rows.extend(new);
+        rows.extend(new.cloned());
+        from_old.resize(rows.len(), false);
     }
     (MarkdownPreviewDocument::new(rows), from_old)
 }
@@ -453,52 +450,6 @@ fn same_table_presentation(old: &MarkdownPreviewRow, new: &MarkdownPreviewRow) -
 }
 
 // ── Internal helpers ────────────────────────────────────────────────────
-
-/// Change flags (1 added, 2 removed, both modified) for up to 240 buckets
-/// spanning the longest of `documents`.
-pub fn scrollbar_bucket_flags(documents: &[&MarkdownPreviewDocument]) -> Vec<u8> {
-    let max_len = documents
-        .iter()
-        .map(|document| document.rows.len())
-        .max()
-        .unwrap_or(0);
-    if max_len == 0 {
-        return Vec::new();
-    }
-
-    let bucket_count = 240usize.min(max_len);
-    let mut buckets = vec![0u8; bucket_count];
-
-    for document in documents {
-        let len = document.rows.len();
-        for (row_ix, row) in document.rows.iter().enumerate() {
-            // row_ix < len, so the bucket is always in range.
-            buckets[(row_ix * bucket_count) / len] |=
-                scrollbar_flag_for_change_hint(row.change_hint);
-        }
-    }
-
-    buckets
-}
-
-/// Change flags for 240 buckets of a scroll content `content_height` tall, from
-/// changes measured at `(top, bottom, flag)`.
-pub fn scrollbar_bucket_flags_for_extents(
-    extents: &[(f32, f32, u8)],
-    content_height: f32,
-) -> Vec<u8> {
-    const BUCKETS: usize = 240;
-    let mut buckets = [0u8; BUCKETS];
-    for &(top, bottom, flag) in extents {
-        let bucket = |y: f32| ((y / content_height).clamp(0.0, 1.0) * BUCKETS as f32) as usize;
-        let first = bucket(top).min(BUCKETS - 1);
-        let last = bucket(bottom).clamp(first, BUCKETS - 1);
-        for cell in &mut buckets[first..=last] {
-            *cell |= flag;
-        }
-    }
-    buckets.to_vec()
-}
 
 pub fn scrollbar_flag_for_change_hint(hint: MarkdownChangeHint) -> u8 {
     match hint {

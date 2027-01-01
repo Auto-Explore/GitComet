@@ -3,7 +3,7 @@
 use super::*;
 use crate::view::panes::diff::helpers::state::DiffHorizontalScrollColumn;
 use gitcomet_extension_api::{
-    DiffAlign, DiffHostedView, DiffLayout, DiffLineRange, DiffScrollAnchor,
+    DiffAlign, DiffFile, DiffHostedView, DiffLayout, DiffLineRange, DiffScrollAnchor,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -48,7 +48,7 @@ impl Render for Thread {
 }
 
 struct Mounted<'a> {
-    pane: DiffPane,
+    pane: TestPane,
     thread: gpui::Entity<Thread>,
     renderer: gpui::Entity<DiffRenderer>,
     id: u64,
@@ -103,15 +103,7 @@ fn mount<'a>(
 
 fn new_thread(app: &mut App, replies: usize) -> gpui::Entity<Thread> {
     app.new(|cx| Thread {
-        input: cx.new(|cx| {
-            components::TextInput::new_inert(
-                components::TextInputOptions {
-                    placeholder: "Write a reply".into(),
-                    ..Default::default()
-                },
-                cx,
-            )
-        }),
+        input: components::TextInput::single_line("Write a reply", cx),
         replies,
         resolved: 0,
         renders: Rc::default(),
@@ -128,7 +120,7 @@ fn mount_views<T>(
     views: impl FnOnce(&mut App) -> (T, Vec<DiffHostedView>),
 ) -> (
     T,
-    DiffPane,
+    TestPane,
     gpui::Entity<DiffRenderer>,
     u64,
     &mut gpui::VisualTestContext,
@@ -160,31 +152,33 @@ fn mount_views_in<T>(
     cached: bool,
 ) -> (
     T,
-    DiffPane,
+    TestPane,
     gpui::Entity<DiffRenderer>,
     u64,
     &mut gpui::VisualTestContext,
 ) {
     install_example(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, app_cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, app_cx) = GitCometView::open_test_window(cx, store, events);
     publish(app_cx, &view, Arc::new(AppState::test_default()));
     let (pane, thread) = app_cx.update(|_, app| {
         let host = view.read(app).extension_window.as_ref().unwrap().host();
-        let pane = host
-            .create_snapshot_pane(
-                DiffSnapshot::new("notes.txt", old, new),
-                DiffPaneOptions {
-                    layout,
-                    content_width: Some(700.0),
-                    ..Default::default()
-                },
-                app,
-            )
-            .unwrap();
         let (made, views) = views(app);
-        pane.set_views(views, app);
+        let pane = TestPane::create(
+            DiffPaneOptions {
+                layout,
+                content_width: Some(700.0),
+                ..Default::default()
+            },
+            gitcomet_extension_api::DiffFileDecor {
+                views,
+                ..Default::default()
+            },
+            |options| {
+                host.create_snapshot_pane(DiffSnapshot::new("notes.txt", old, new), options, app)
+                    .unwrap()
+            },
+        );
         (pane, made)
     });
     app_cx.run_until_parked();
@@ -376,7 +370,7 @@ fn mount_block_hint(
     cx: &mut gpui::TestAppContext,
 ) -> (
     gpui::Entity<Hint>,
-    DiffPane,
+    TestPane,
     gpui::Entity<DiffRenderer>,
     u64,
     &mut gpui::VisualTestContext,
@@ -487,6 +481,68 @@ fn keys_and_clicks_in_a_hosted_view_stay_in_it(cx: &mut gpui::TestAppContext) {
     });
 }
 
+/// A refresh replaces a file's decoration in place: a view still in the new
+/// one keeps its entity and its frame, the focus and caret of the input in
+/// it and the text typed there, while a view new to it joins; the pane lets
+/// go of nothing.
+#[gpui::test]
+fn a_view_kept_across_refresh_file_keeps_its_entity_and_focus(cx: &mut gpui::TestAppContext) {
+    let (old, new) = three_lines();
+    let Mounted {
+        pane,
+        thread,
+        renderer,
+        id,
+        cx,
+    } = mount(cx, DiffLayout::Inline, old, new, 2);
+    let input = cx.update(|_, app| thread.read(app).input.clone());
+    cx.update(|_, app| {
+        app.bind_keys([
+            gpui::KeyBinding::new("left", crate::kit::Left, Some("TextInput")),
+            gpui::KeyBinding::new("right", crate::kit::Right, Some("TextInput")),
+        ])
+    });
+    click_debug_selector(cx, "thread_input");
+    cx.simulate_keystrokes("a space b left");
+    draw(cx);
+    let input_focus = cx.update(|_, app| input.read(app).focus_handle());
+    let frame = cx.update(|_, app| renderer.read(app).hosted_view_focus(thread.entity_id()));
+    assert!(frame.is_some());
+
+    let note = cx.update(|_, app| {
+        let note = new_thread(app, 0);
+        pane.set_views(
+            vec![
+                DiffHostedView::block(on_new(1), note.clone()),
+                DiffHostedView::block(on_new(2), thread.clone()),
+            ],
+            app,
+        );
+        note
+    });
+    draw(cx);
+
+    assert_eq!(pane.released(), Vec::new());
+    assert!(cx.debug_bounds(view_frame(id, &note)).is_some());
+    assert!(cx.debug_bounds(view_frame(id, &thread)).is_some());
+    assert_eq!(
+        cx.update(|_, app| renderer.read(app).hosted_view_focus(thread.entity_id())),
+        frame,
+        "the thread's frame is the one it had"
+    );
+    cx.update(|window, app| {
+        assert!(input_focus.is_focused(window));
+        assert!(renderer.read(app).hosted_view_focused(window, app));
+    });
+    cx.simulate_keystrokes("c");
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, app| input.read(app).text().to_string()),
+        "a cb",
+        "typed at the caret it kept"
+    );
+}
+
 /// The scroll handle of the column new lines are drawn in: a split's right
 /// column, or an inline diff's only one.
 fn new_side_scroll(renderer: &DiffRenderer, layout: DiffLayout) -> &gpui::UniformListScrollHandle {
@@ -583,9 +639,8 @@ fn replaced_and_removed_hosted_views_leave_nothing_behind(cx: &mut gpui::TestApp
     // A short note on line 1 takes the thread's place.
     let note = cx.update(|_, app| {
         let note = app.new(|cx| Thread {
-            input: cx.new(|cx| {
-                components::TextInput::new_inert(components::TextInputOptions::default(), cx)
-            }),
+            input: cx
+                .new(|cx| components::TextInput::new(components::TextInputOptions::default(), cx)),
             replies: 0,
             resolved: 0,
             renders: Rc::default(),
@@ -640,9 +695,10 @@ fn replaced_and_removed_hosted_views_leave_nothing_behind(cx: &mut gpui::TestApp
     );
 }
 
-/// Another snapshot is another file: the old file's views go from the
-/// renderer too, so it neither draws them nor keeps their rows. The pane
-/// drops them itself; the extension clearing them afterwards changes nothing.
+/// Another snapshot is another file: the pane lets go of the old file's
+/// decoration, and its views go from the renderer too, so it neither draws
+/// them nor keeps their rows. The extension clearing them afterwards
+/// changes nothing.
 #[gpui::test]
 fn a_new_snapshot_leaves_the_old_files_views_behind(cx: &mut gpui::TestAppContext) {
     let (old, new) = three_lines();
@@ -663,6 +719,7 @@ fn a_new_snapshot_leaves_the_old_files_views_behind(cx: &mut gpui::TestAppContex
         )
     });
     draw(cx);
+    assert_eq!(pane.released(), vec![DiffFile::Snapshot]);
     assert!(cx.debug_bounds(view_frame(id, &thread)).is_none());
     assert_eq!(reserved(cx, &renderer), 0);
     assert_eq!(
@@ -676,8 +733,8 @@ fn a_new_snapshot_leaves_the_old_files_views_behind(cx: &mut gpui::TestAppContex
     assert_eq!(reserved(cx, &renderer), 0);
 }
 
-/// Retargeting a pane opens another file: the old file's views reserve no
-/// rows in it.
+/// Retargeting a pane opens another file: the pane lets go of the old one's
+/// decoration, and its views reserve no rows in the new one.
 #[gpui::test]
 fn a_retargeted_pane_leaves_the_old_files_views_behind(cx: &mut gpui::TestAppContext) {
     let (_dir, store, view, cx) = open_repository(cx);
@@ -685,9 +742,10 @@ fn a_retargeted_pane_leaves_the_old_files_views_behind(cx: &mut gpui::TestAppCon
     let pane = cx.update(|_, app| {
         let host = view.read(app).extension_window.as_ref().unwrap().host();
         let repository = host.active_repository(app).unwrap().unwrap();
-        let pane = host
-            .create_diff_pane(&repository, target("a.rs"), DiffPaneOptions::default(), app)
-            .unwrap();
+        let pane = TestPane::create(DiffPaneOptions::default(), Default::default(), |options| {
+            host.create_diff_pane(&repository, target("a.rs"), options, app)
+                .unwrap()
+        });
         let thread = new_thread(app, 1);
         pane.set_views(vec![DiffHostedView::block(on_new(4), thread)], app);
         pane
@@ -716,6 +774,7 @@ fn a_retargeted_pane_leaves_the_old_files_views_behind(cx: &mut gpui::TestAppCon
         cx.update(|_, app| !pane.is_loading(app))
     });
     assert_eq!(rows_with(cx, &pane, "b edited 20"), 1);
+    assert_eq!(pane.released(), vec![DiffFile::Target(target("a.rs"))]);
     assert_eq!(reserved(cx, &renderer), 0, "none after b.rs line 4");
 }
 
@@ -793,6 +852,50 @@ fn stale_list_metrics_do_not_request_frames_without_a_list(cx: &mut gpui::TestAp
         });
         assert_eq!(window.simulate_next_frame(app), 0);
     });
+}
+
+#[gpui::test]
+fn edit_marker_moves_with_a_growing_hosted_block(cx: &mut gpui::TestAppContext) {
+    for mode in [DiffLayout::Inline, DiffLayout::Split] {
+        let Mounted {
+            thread,
+            renderer,
+            cx,
+            ..
+        } = mount(
+            cx,
+            mode,
+            numbered("line", 100, None),
+            numbered("line", 100, Some(50)),
+            2,
+        );
+        let height = row_height(cx, &renderer);
+        let marker = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, app| {
+                let pane = renderer.read(app);
+                let spans = pane.marker_spans().unwrap();
+                assert_eq!(spans.len(), 1);
+                let document = pane.diff_nav_entries()[0];
+                assert_eq!(spans[0].top, height * pane.diff_list_index(document) as f32);
+                spans[0]
+            })
+        };
+        let before = marker(cx);
+        let original = reserved(cx, &renderer);
+        cx.update(|_, app| {
+            thread.update(app, |thread, cx| {
+                thread.replies += 5;
+                cx.notify();
+            })
+        });
+        draw(cx);
+        let after = marker(cx);
+        let added = reserved(cx, &renderer) - original;
+        assert!(added > 0);
+        assert_eq!(before.first, after.first);
+        assert_eq!(after.top - before.top, height * added as f32);
+        assert_eq!(after.bottom - before.bottom, height * added as f32);
+    }
 }
 
 /// A view growing above the top line keeps that line where it was.
@@ -945,9 +1048,7 @@ impl Render for Hint {
 
 fn new_hint(app: &mut App, width: f32) -> gpui::Entity<Hint> {
     app.new(|cx| Hint {
-        input: cx.new(|cx| {
-            components::TextInput::new_inert(components::TextInputOptions::default(), cx)
-        }),
+        input: cx.new(|cx| components::TextInput::new(components::TextInputOptions::default(), cx)),
         width: px(width),
         height: px(60.0),
         clicks: 0,
@@ -973,7 +1074,7 @@ fn mount_hint(
     width: f32,
 ) -> (
     gpui::Entity<Hint>,
-    DiffPane,
+    TestPane,
     gpui::Entity<DiffRenderer>,
     u64,
     &mut gpui::VisualTestContext,
@@ -1158,7 +1259,7 @@ fn mount_wide_hint_scrolled_right(
     layout: DiffLayout,
 ) -> (
     gpui::Entity<Hint>,
-    DiffPane,
+    TestPane,
     gpui::Entity<DiffRenderer>,
     &mut gpui::VisualTestContext,
 ) {
@@ -1682,7 +1783,7 @@ fn mount_over(
     width: f32,
 ) -> (
     gpui::Entity<Hint>,
-    DiffPane,
+    TestPane,
     gpui::Entity<DiffRenderer>,
     u64,
     &mut gpui::VisualTestContext,
@@ -2219,19 +2320,24 @@ fn over_views_start_past_the_annotation_column(cx: &mut gpui::TestAppContext) {
         let repository = host.active_repository(app).unwrap().unwrap();
         let mut policy = gitcomet_extension_api::DiffPanePolicy::default();
         policy.blame = true;
-        let pane = host
-            .create_diff_pane(
-                &repository,
-                DiffTarget::working_tree("a.rs".into(), DiffArea::Unstaged),
-                DiffPaneOptions {
-                    policy,
-                    layout: DiffLayout::Inline,
-                    content_width: Some(900.0),
-                    ..Default::default()
-                },
-                app,
-            )
-            .unwrap();
+        let pane = TestPane::create(
+            DiffPaneOptions {
+                policy,
+                layout: DiffLayout::Inline,
+                content_width: Some(900.0),
+                ..Default::default()
+            },
+            Default::default(),
+            |options| {
+                host.create_diff_pane(
+                    &repository,
+                    DiffTarget::working_tree("a.rs".into(), DiffArea::Unstaged),
+                    options,
+                    app,
+                )
+                .unwrap()
+            },
+        );
         let hint = new_hint(app, 120.0);
         pane.set_views(
             vec![DiffHostedView::over(
@@ -2581,19 +2687,24 @@ fn start_views_in_a_split_fit_their_column(cx: &mut gpui::TestAppContext) {
         let repository = host.active_repository(app).unwrap().unwrap();
         let mut policy = gitcomet_extension_api::DiffPanePolicy::default();
         policy.blame = true;
-        let pane = host
-            .create_diff_pane(
-                &repository,
-                DiffTarget::working_tree("a.rs".into(), DiffArea::Unstaged),
-                DiffPaneOptions {
-                    policy,
-                    layout: DiffLayout::Split,
-                    content_width: Some(1200.0),
-                    ..Default::default()
-                },
-                app,
-            )
-            .unwrap();
+        let pane = TestPane::create(
+            DiffPaneOptions {
+                policy,
+                layout: DiffLayout::Split,
+                content_width: Some(1200.0),
+                ..Default::default()
+            },
+            Default::default(),
+            |options| {
+                host.create_diff_pane(
+                    &repository,
+                    DiffTarget::working_tree("a.rs".into(), DiffArea::Unstaged),
+                    options,
+                    app,
+                )
+                .unwrap()
+            },
+        );
         let hints = [0; 4].map(|_| new_hint(app, 5000.0));
         pane.set_views(
             vec![

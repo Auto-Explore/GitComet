@@ -1,9 +1,7 @@
 #[cfg(target_os = "linux")]
 use crate::cli::{AppMode, exit_code};
-#[cfg(any(target_os = "linux", test))]
-use gitcomet_core::platform::detect_is_wsl;
 #[cfg(target_os = "linux")]
-use gitcomet_core::platform::read_linux_osrelease;
+use gitcomet_core::platform::{detect_is_wsl, read_linux_osrelease};
 
 const WL_COMPOSITOR_MIN_VERSION: u32 = 3;
 const WL_SHM_MIN_VERSION: u32 = 1;
@@ -63,6 +61,10 @@ impl LinuxGuiLaunchEnvironment {
             && self.has_wayland_display
             && !self.skip_x11_relaunch
             && !self.disable_x11_fallback
+    }
+
+    fn prefer_wslg_x11(self, wayland: impl FnOnce() -> bool, x11: impl FnOnce() -> bool) -> bool {
+        self.is_wsl && self.has_x11_display && wayland() && x11()
     }
 
     fn fallback_action_after_failed_wayland_preflight(self) -> LinuxWaylandFallbackAction {
@@ -148,6 +150,13 @@ pub(crate) fn maybe_relaunch_with_linux_x11_fallback(mode: &AppMode) -> Option<i
         return None;
     }
 
+    // Only the X11 backend lets us restore a window through WSLg itself.
+    // Repositioning its Windows proxy leaves pointer input at the old origin.
+    use gitcomet_core::platform::wslg;
+    if env.prefer_wslg_x11(wslg::wayland, wslg::x11) {
+        return Some(relaunch_under_x11());
+    }
+
     let err = match linux_wayland_preflight() {
         Ok(()) => return None,
         Err(err) => err,
@@ -160,7 +169,13 @@ pub(crate) fn maybe_relaunch_with_linux_x11_fallback(mode: &AppMode) -> Option<i
 
     match env.fallback_action_after_failed_wayland_preflight() {
         LinuxWaylandFallbackAction::ExitWithError => Some(exit_code::ERROR),
-        LinuxWaylandFallbackAction::RelaunchUnderX11 => Some(relaunch_under_x11_fallback()),
+        LinuxWaylandFallbackAction::RelaunchUnderX11 => {
+            eprintln!(
+                "Relaunching {} under X11 fallback.",
+                gitcomet_core::identity::current().display_name()
+            );
+            Some(relaunch_under_x11())
+        }
     }
 }
 
@@ -177,7 +192,7 @@ fn app_mode_uses_gpui(mode: &AppMode) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn relaunch_under_x11_fallback() -> i32 {
+fn relaunch_under_x11() -> i32 {
     use std::io::Write as _;
     use std::os::unix::process::CommandExt as _;
 
@@ -185,11 +200,6 @@ fn relaunch_under_x11_fallback() -> i32 {
         eprintln!("Failed to locate the current executable for X11 fallback relaunch.");
         return exit_code::ERROR;
     };
-
-    eprintln!(
-        "Relaunching {} under X11 fallback.",
-        gitcomet_core::identity::current().display_name()
-    );
 
     // The process's own arguments, not the ones a library caller passed:
     // the relaunched executable runs its `main` again.
@@ -373,33 +383,27 @@ mod tests {
     }
 
     #[test]
-    fn wslg_sessions_preflight_wayland_when_available() {
+    fn prefer_x11_only_when_both_displays_belong_to_wslg() {
         let env = LinuxGuiLaunchEnvironment::from_sources(true, true, true, false, false);
-        assert!(env.should_preflight_wayland(true));
-    }
-
-    #[test]
-    fn non_wsl_sessions_preflight_wayland_when_available() {
-        let env = LinuxGuiLaunchEnvironment::from_sources(false, true, true, false, false);
-        assert!(env.should_preflight_wayland(true));
+        assert!(env.prefer_wslg_x11(|| true, || true));
+        assert!(!env.prefer_wslg_x11(|| false, || true));
+        assert!(!env.prefer_wslg_x11(|| true, || false));
+        let native = LinuxGuiLaunchEnvironment {
+            is_wsl: false,
+            ..env
+        };
+        assert!(!native.prefer_wslg_x11(|| unreachable!(), || unreachable!()));
+        let wayland_only = LinuxGuiLaunchEnvironment {
+            has_x11_display: false,
+            ..env
+        };
+        assert!(!wayland_only.prefer_wslg_x11(|| unreachable!(), || unreachable!()));
     }
 
     #[test]
     fn wsl_sessions_preflight_wayland_without_x11_display() {
         let env = LinuxGuiLaunchEnvironment::from_sources(true, true, false, false, false);
         assert!(env.should_preflight_wayland(true));
-    }
-
-    #[test]
-    fn detect_is_wsl_accepts_environment_and_kernel_markers() {
-        assert!(detect_is_wsl(true, false, None));
-        assert!(detect_is_wsl(false, true, None));
-        assert!(detect_is_wsl(
-            false,
-            false,
-            Some("6.6.87.2-microsoft-standard-WSL2")
-        ));
-        assert!(!detect_is_wsl(false, false, Some("6.8.0-generic")));
     }
 
     #[test]

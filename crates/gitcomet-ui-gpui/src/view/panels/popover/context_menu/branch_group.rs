@@ -1,5 +1,6 @@
 use super::*;
 use crate::view::branch_sidebar;
+use gitcomet_state::history_filter::HistoryFilterMsg;
 
 /// Context menu for a `/`-prefix group row in the branch tree (`feat/`).
 ///
@@ -13,6 +14,7 @@ pub(super) fn model(
     section: BranchSection,
     remote: Option<&str>,
     path: &str,
+    collapsed: bool,
 ) -> ContextMenuModel {
     let (member_count, deletable_count) = member_counts(this, repo_id, section, remote, path);
     let filtered = this.active_branch_filter().is_some();
@@ -22,8 +24,6 @@ pub(super) fn model(
             branch_sidebar::remote_group_storage_key(remote.unwrap_or_default(), path)
         }
     };
-    let collapsed = this.sidebar_collapse_key_is_collapsed(repo_id, &collapse_key);
-
     // What the group is called in prose: `origin/feat/` for a remote group so
     // the entries cannot be mistaken for the identically named local one.
     let group_label = match (section, remote) {
@@ -34,13 +34,11 @@ pub(super) fn model(
     let mut items = vec![ContextMenuItem::Header(group_label.clone().into())];
     // A count, not a path: one line, cut at its end.
     items.push(ContextMenuItem::Label(
-        components::ContextMenuText::new(if filtered {
+        components::ContextMenuText::single_line_with_tooltip(if filtered {
             format!("{} matching the filter", branch_count_label(member_count))
         } else {
             branch_count_label(member_count)
-        })
-        .max_lines(1)
-        .tooltip_mode(components::TruncatedTextTooltipMode::FullTextIfTruncated),
+        }),
     ));
     items.push(ContextMenuItem::Separator);
 
@@ -49,10 +47,10 @@ pub(super) fn model(
         label: if pinned { "Unpin group" } else { "Pin group" }.into(),
         icon: Some("icons/pin.svg".into()),
         shortcut: None,
-        disabled: false,
-        action: Box::new(ContextMenuAction::ToggleBranchGroupPin {
+        disabled_reason: None,
+        action: Box::new(ContextMenuAction::ToggleSidebarPin {
             repo_id,
-            group_key: collapse_key.clone(),
+            key: collapse_key.clone(),
         }),
     });
 
@@ -60,35 +58,28 @@ pub(super) fn model(
         label: if collapsed { "Expand" } else { "Collapse" }.into(),
         icon: Some(
             if collapsed {
-                "icons/chevron_right.svg"
-            } else {
                 "icons/chevron_down.svg"
+            } else {
+                "icons/chevron_up.svg"
             }
             .into(),
         ),
         shortcut: None,
-        disabled: false,
-        action: Box::new(ContextMenuAction::ToggleSidebarCollapseKey {
+        disabled_reason: None,
+        action: Box::new(ContextMenuAction::SetSidebarCollapseKey {
             collapse_key: collapse_key.clone().into(),
+            collapsed: !collapsed,
         }),
     });
     for (label, icon, collapsed) in [
-        (
-            "Expand all under here",
-            "icons/arrow_down_to_line.svg",
-            false,
-        ),
-        (
-            "Collapse all under here",
-            "icons/arrow_up_to_line.svg",
-            true,
-        ),
+        ("Expand all under here", "icons/chevron_down.svg", false),
+        ("Collapse all under here", "icons/chevron_up.svg", true),
     ] {
         items.push(ContextMenuItem::Entry {
             label: label.into(),
             icon: Some(icon.into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetBranchGroupCollapsedRecursive {
                 section,
                 remote: remote.map(ToOwned::to_owned),
@@ -99,7 +90,91 @@ pub(super) fn model(
     }
 
     // Focus sits with the other view-shaping entries, above the actions that
-    // change the repository. A partly focused group offers both directions.
+    // change the repository.
+    items.extend(focus_entries(this, repo_id, section, remote, path));
+
+    // A remote group holds remote-tracking refs, which cannot be created
+    // locally — so this is a local-only offer.
+    if section == BranchSection::Local {
+        items.push(ContextMenuItem::Separator);
+        items.push(ContextMenuItem::Entry {
+            label: format!("Create branch in {group_label}").into(),
+            icon: Some("icons/plus.svg".into()),
+            shortcut: None,
+            disabled_reason: None,
+            action: Box::new(ContextMenuAction::OpenPopover {
+                kind: PopoverKind::CreateBranchFromRefPrompt {
+                    repo_id,
+                    target: current_branch_target(this, repo_id),
+                    source_selectable: true,
+                    name_prefix: format!("{path}/"),
+                },
+            }),
+        });
+        if let Some(entry) = super::git_flow::folder_start_entry(this, repo_id, path) {
+            items.push(entry);
+        }
+    }
+
+    // While a filter is live the group shows only its matches, so the entry
+    // says so rather than implying it covers the whole group.
+    items.push(ContextMenuItem::Separator);
+    items.push(delete_group_entry(
+        repo_id,
+        section,
+        remote,
+        path,
+        group_label,
+        deletable_count,
+        filtered,
+    ));
+    ContextMenuModel::new(items)
+}
+
+fn delete_group_entry(
+    repo_id: RepoId,
+    section: BranchSection,
+    remote: Option<&str>,
+    path: &str,
+    group_label: String,
+    deletable_count: usize,
+    filtered: bool,
+) -> ContextMenuItem {
+    let count_label = if filtered {
+        format!("{} matching", branch_count_label(deletable_count))
+    } else {
+        branch_count_label(deletable_count)
+    };
+
+    ContextMenuItem::Entry {
+        label: format!("Delete {count_label} in {group_label}").into(),
+        icon: Some("icons/trash.svg".into()),
+        shortcut: None,
+        disabled_reason: (deletable_count == 0)
+            .then_some("No branches can be deleted here. The current branch is excluded.".into()),
+        // Resolved when the entry is activated rather than baked in here: this
+        // model is rebuilt on every repaint of the open menu, and materialising
+        // a few hundred branch names per frame to render one count is waste.
+        // The confirm still freezes the list it is handed.
+        action: Box::new(ContextMenuAction::ConfirmDeleteBranchGroup {
+            repo_id,
+            section,
+            remote: remote.map(ToOwned::to_owned),
+            path: path.to_owned(),
+            group_label,
+        }),
+    }
+}
+
+/// "Focus group" and "Stop focusing group", each when it would change
+/// something; a partly focused group offers both.
+fn focus_entries(
+    this: &PopoverHost,
+    repo_id: RepoId,
+    section: BranchSection,
+    remote: Option<&str>,
+    path: &str,
+) -> Vec<ContextMenuItem> {
     let focus_state = this
         .state
         .repos
@@ -109,6 +184,7 @@ pub(super) fn model(
             branch_sidebar::group_focus_state(repo, &this.branch_search, section, remote, path)
         })
         .unwrap_or_default();
+    let mut items = Vec::new();
     if focus_state.members > 0 {
         items.push(ContextMenuItem::Separator);
         for (label, icon, focused, offered) in [
@@ -132,8 +208,8 @@ pub(super) fn model(
                 label: label.into(),
                 icon: Some(icon.into()),
                 shortcut: None,
-                disabled: false,
-                // Resolved on activation, like the delete below: the member list
+                disabled_reason: None,
+                // Resolved on activation, like the group delete: the member list
                 // is only needed once, not on every repaint of the open menu.
                 action: Box::new(ContextMenuAction::SetBranchGroupFocus {
                     repo_id,
@@ -145,55 +221,7 @@ pub(super) fn model(
             });
         }
     }
-
-    // A remote group holds remote-tracking refs, which cannot be created
-    // locally — so this is a local-only offer.
-    if section == BranchSection::Local {
-        items.push(ContextMenuItem::Separator);
-        items.push(ContextMenuItem::Entry {
-            label: format!("Create branch in {group_label}…").into(),
-            icon: Some("icons/plus.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::OpenPopover {
-                kind: PopoverKind::CreateBranchFromRefPrompt {
-                    repo_id,
-                    target: current_branch_target(this, repo_id),
-                    source_selectable: true,
-                    name_prefix: format!("{path}/"),
-                },
-            }),
-        });
-    }
-
-    // While a filter is live the group shows only its matches, so the entry
-    // says so rather than implying it covers the whole group.
-    let count_label = if filtered {
-        format!("{} matching", branch_count_label(deletable_count))
-    } else {
-        branch_count_label(deletable_count)
-    };
-
-    items.push(ContextMenuItem::Separator);
-    items.push(ContextMenuItem::Entry {
-        label: format!("Delete {count_label} in {group_label}…").into(),
-        icon: Some("icons/trash.svg".into()),
-        shortcut: None,
-        disabled: deletable_count == 0,
-        // Resolved when the entry is activated rather than baked in here: this
-        // model is rebuilt on every repaint of the open menu, and materialising
-        // a few hundred branch names per frame to render one count is waste.
-        // The confirm still freezes the list it is handed.
-        action: Box::new(ContextMenuAction::ConfirmDeleteBranchGroup {
-            repo_id,
-            section,
-            remote: remote.map(ToOwned::to_owned),
-            path: path.to_owned(),
-            group_label,
-        }),
-    });
-
-    ContextMenuModel::new(items)
+    items
 }
 
 fn branch_count_label(count: usize) -> String {
@@ -277,22 +305,28 @@ pub(super) fn deletable_branches(
     names
 }
 
-/// The members the focus entries act on, resolved once when one is activated.
-pub(super) fn focus_targets(
+/// Resolve the group at activation so a changed filter or a closed repository
+/// cannot send a stale list of branches to the history.
+pub(super) fn set_focus(
     this: &PopoverHost,
     repo_id: RepoId,
     section: BranchSection,
     remote: Option<&str>,
     path: &str,
-) -> Vec<gitcomet_core::domain::HistoryFocus> {
-    this.state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .map(|repo| {
-            branch_sidebar::group_focus_targets(repo, &this.branch_search, section, remote, path)
-        })
-        .unwrap_or_default()
+    focused: bool,
+) {
+    let Some(repo) = this.state.repos.iter().find(|repo| repo.id == repo_id) else {
+        return;
+    };
+    let targets =
+        branch_sidebar::group_focus_targets(repo, &this.branch_search, section, remote, path);
+    if !targets.is_empty() {
+        this.store.dispatch(HistoryFilterMsg::FocusRefs {
+            repo_id,
+            targets,
+            focused,
+        });
+    }
 }
 
 fn current_branch_name(this: &PopoverHost, repo_id: RepoId) -> Option<&str> {
@@ -306,9 +340,9 @@ fn current_branch_name(this: &PopoverHost, repo_id: RepoId) -> Option<&str> {
         })
 }
 
-/// What a branch created from this group should branch off: the checked-out
-/// branch, or `HEAD` when detached.
-fn current_branch_target(this: &PopoverHost, repo_id: RepoId) -> String {
+/// What a branch created from the branch list should branch off: the
+/// checked-out branch, or `HEAD` when detached.
+pub(super) fn current_branch_target(this: &PopoverHost, repo_id: RepoId) -> String {
     current_branch_name(this, repo_id)
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| "HEAD".to_string())

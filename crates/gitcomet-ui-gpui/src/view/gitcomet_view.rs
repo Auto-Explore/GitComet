@@ -3,6 +3,9 @@
     reason = "deletes the crash log the user dismissed"
 )]
 
+use super::home::HomeView;
+use super::panels::popover::git_flow::availability as git_flow_availability;
+use super::panes::main::MainPaneContent;
 use super::repository_views::MainSlot;
 use super::*;
 
@@ -11,6 +14,32 @@ type ExtensionWindowAction =
     std::rc::Rc<dyn Fn(gitcomet_extension_api::WindowHost, &mut Window, &mut App)>;
 
 impl GitCometView {
+    fn observe_panes(
+        sidebar_pane: &Entity<SidebarPaneView>,
+        diff_renderer: &Entity<DiffRenderer>,
+        side_panels: &Entity<super::side_panels::SidePanels>,
+        cx: &mut gpui::Context<Self>,
+    ) -> [gpui::Subscription; 3] {
+        let sidebar_header_subscription = cx
+            .subscribe(sidebar_pane, |_, _, _: &panes::SidebarHeaderChanged, cx| {
+                cx.notify()
+            });
+        let diff_panel_subscription = cx.observe(diff_renderer, |this, _, cx| {
+            if this.sync_diff_side_panel(cx) {
+                cx.notify();
+            }
+        });
+        let side_panel_subscription = cx.observe(side_panels, |this, _, cx| {
+            this.schedule_layout_persist(cx);
+            cx.notify();
+        });
+        [
+            sidebar_header_subscription,
+            diff_panel_subscription,
+            side_panel_subscription,
+        ]
+    }
+
     fn observe_ui_model(
         model: &Entity<AppUiModel>,
         window: &mut Window,
@@ -20,8 +49,10 @@ impl GitCometView {
             let next = Arc::clone(&model.read(cx).state);
             let previous = Arc::clone(&this.state);
             let should_quit = crate::startup_probe::observe_app_state(next.as_ref());
+            this.save_departing_viewport(&next, cx);
             let should_notify = this.apply_state_snapshot(next, cx);
             this.observe_published_place(&previous, window, cx);
+            this.bind_diff_visit(&previous);
             this.run_ordered_navigation(window, cx);
             this.sync_timeline_navigation(cx);
             this.process_filesystem_results(cx);
@@ -114,7 +145,7 @@ impl GitCometView {
         kind.new_source = true;
         self.dismiss_hover_popovers(cx);
         self.set_hook_activity_dialog_repo(Self::hook_activity_workflow_repo(&kind.kind), cx);
-        self.popover_host.update(cx, |host, cx| {
+        self.diff_popover_host(window, cx).update(cx, |host, cx| {
             host.restore_history_binding();
             host.open_popover_at(kind, anchor, window, cx)
         });
@@ -184,7 +215,7 @@ impl GitCometView {
         kind.new_source = true;
         self.dismiss_hover_popovers(cx);
         self.set_hook_activity_dialog_repo(Self::hook_activity_workflow_repo(&kind.kind), cx);
-        self.popover_host.update(cx, |host, cx| {
+        self.diff_popover_host(window, cx).update(cx, |host, cx| {
             host.restore_history_binding();
             host.open_popover_for_bounds(kind, anchor_bounds, window, cx)
         });
@@ -195,6 +226,9 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.close_confirmation_open_or_queued(cx) {
+            return;
+        }
         // Both are scrim-backed modals over the same overlay layer, so opening
         // one on top of the other stacks two scrims and leaves the lower one
         // behind when the upper is dismissed. Closing first also means the
@@ -203,6 +237,8 @@ impl GitCometView {
         if self.reveal_commit_open {
             self.close_reveal_commit(window, cx);
         }
+        self.popover_host
+            .update(cx, |host, cx| host.dismiss_waiting_abort(cx));
         self.dismiss_hover_popovers(cx);
         self.command_palette_open = true;
         let restore_focus = window
@@ -219,8 +255,32 @@ impl GitCometView {
     /// the action bar and menus use, so a command is greyed out exactly when
     /// its button or menu entry would be.
     pub(super) fn command_palette_context(&self, cx: &App) -> command_palette::PaletteContext {
+        self.command_context(None, cx)
+    }
+
+    /// The palette needs all facts. Individual commands only need their
+    /// declared precondition, plus the shared repository and bare-mode gates.
+    pub(super) fn command_context(
+        &self,
+        need: Option<command_palette::Needs>,
+        cx: &App,
+    ) -> command_palette::PaletteContext {
+        use command_palette::Needs;
         let repo = self.active_repo();
-        let host = self.popover_host.read(cx);
+        let wanted = |check| need.is_none_or(|needed| needed == check);
+        let actions = repo
+            .filter(|_| {
+                matches!(
+                    need,
+                    None | Some(Needs::Pull | Needs::Push | Needs::PushWithTags(_))
+                )
+            })
+            .map(|repo| BranchActions::new(repo, &self.state.large_file_settings));
+        let tags = match (&actions, need) {
+            (Some(actions), None | Some(Needs::PushWithTags(_))) => actions.tag_push_unavailable(),
+            (None, _) if repo.is_none() => Some("No repository is open"),
+            _ => None,
+        };
         let annex = repo.and_then(|repo| match &repo.large_file_support {
             gitcomet_state::model::Loadable::Ready(support) => Some(&support.annex),
             _ => None,
@@ -228,21 +288,25 @@ impl GitCometView {
         command_palette::PaletteContext {
             has_active_repo: repo.is_some(),
             is_bare: repo.is_some_and(RepoState::is_bare),
-            pull_unavailable: repo
-                .and_then(|repo| pull_unavailable_reason(repo, &self.state.large_file_settings)),
-            push_unavailable: repo.and_then(|repo| {
-                push_request(repo, &self.state.large_file_settings).unavailable_reason()
-            }),
-            external_editor: self.effective_external_editor().is_some(),
+            pull_unavailable: actions
+                .as_ref()
+                .filter(|_| wanted(Needs::Pull))
+                .and_then(BranchActions::pull_unavailable),
+            push_unavailable: actions
+                .as_ref()
+                .filter(|_| wanted(Needs::Push))
+                .and_then(|actions| actions.push().unavailable_reason()),
+            external_editor: wanted(Needs::ExternalEditor)
+                && self.effective_external_editor().is_some(),
             merging: repo.is_some_and(merge_in_progress),
             sequencer: repo.is_some_and(|repo| {
                 active_sequencer_state(repo) != gitcomet_core::services::SequencerState::None
             }),
             sequencer_busy: repo.is_some_and(|repo| repo.sequencer_actions_in_flight > 0),
             unresolved_conflicts: repo.is_some_and(|repo| repo.has_unstaged_conflicts),
-            push_with_tags_unavailable: gitcomet_core::tag_push::TagPushMode::ALL
-                .map(|mode| host.push_with_tags_unavailable(mode)),
+            push_with_tags_unavailable: [tags; 2],
             remote_web_page_unavailable: repo
+                .filter(|_| wanted(Needs::RemoteWebPage))
                 .and_then(|repo| remote_web_request(repo).unavailable_reason()),
             git_lfs_missing: self.state.large_file_tools.git_lfs.is_not_found(),
             repo_uses_lfs: repo.is_some_and(|repo| {
@@ -255,9 +319,35 @@ impl GitCometView {
             repo_uses_annex: annex.is_some_and(|annex| annex.in_use()),
             annex_initialized: annex.is_some_and(|annex| annex.initialized()),
             annex_adjusted: repo.is_some_and(|repo| repo.annex_adjusted_branch().is_some()),
-            update_check: !super::manual_update_check_unavailable(
-                super::extension_host::provides_update_check(cx),
-            ),
+            update_check_unavailable: if wanted(Needs::UpdateCheck) {
+                super::manual_update_check_disabled_reason(
+                    super::extension_host::provides_update_check(cx),
+                )
+            } else {
+                None
+            },
+            has_commits: wanted(Needs::FirstCommit)
+                && repo.is_some_and(git_flow_availability::has_commits),
+            uses_git_flow: wanted(Needs::GitFlow)
+                && repo.is_some_and(|repo| git_flow_availability::flow_config(repo).is_some()),
+            git_flow_finish_unavailable: repo
+                .filter(|_| wanted(Needs::GitFlowFinish))
+                .and_then(git_flow_availability::finish_unavailable),
+            git_flow_update_unavailable: repo
+                .filter(|_| wanted(Needs::GitFlowUpdate))
+                .and_then(git_flow_availability::update_unavailable),
+            git_flow_integrate_unavailable: repo
+                .filter(|_| wanted(Needs::GitFlowIntegrate))
+                .and_then(git_flow_availability::integrate_unavailable),
+            git_flow_continue_unavailable: repo
+                .filter(|_| wanted(Needs::GitFlowContinue))
+                .and_then(git_flow_availability::continue_unavailable),
+            git_flow_abort_unavailable: repo
+                .filter(|_| wanted(Needs::GitFlowAbort))
+                .and_then(git_flow_availability::abort_unavailable),
+            git_flow_undo_unavailable: repo
+                .filter(|_| wanted(Needs::GitFlowUndo))
+                .and_then(git_flow_availability::undo_unavailable),
         }
     }
 
@@ -334,6 +424,9 @@ impl GitCometView {
     }
 
     pub(super) fn open_reveal_commit(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        if self.close_confirmation_open_or_queued(cx) {
+            return;
+        }
         // See `open_command_palette`: two stacked modal scrims are never right.
         if self.command_palette_open {
             self.close_command_palette(window, cx);
@@ -393,16 +486,7 @@ impl GitCometView {
 
     /// Copies the full SHA and says so, since nothing on screen changes.
     pub(super) fn copy_commit_sha(&mut self, commit_id: CommitId, cx: &mut gpui::Context<Self>) {
-        let message = format!(
-            "Commit {} copied to clipboard",
-            crate::view::caches::short_commit_sha(commit_id.as_ref())
-        );
-        crate::clipboard::write_text(
-            cx,
-            commit_id.as_ref().to_owned(),
-            crate::clipboard::CopySource::CommitSha,
-        );
-        self.push_toast(components::ToastKind::Success, message, cx);
+        super::panels::ShaKind::Commit.copy(&commit_id, self.window_handle.window_id(), cx);
     }
 
     pub(crate) fn toggle_reveal_commit(
@@ -544,7 +628,8 @@ impl GitCometView {
         self.active_context_menu_invoker = next.clone();
 
         let sidebar_pane = self.sidebar_pane.clone();
-        let diff_renderer = self.diff_renderer.clone();
+        let diff_renderer =
+            (self.diff_window(cx) == self.window_handle).then(|| self.diff_renderer.clone());
         let main_pane = self.main_pane.clone();
         let details_pane = self.details_pane.clone();
         let repo_tabs_bar = self.repo_tabs_bar.clone();
@@ -555,9 +640,11 @@ impl GitCometView {
             sidebar_pane.update(cx, |pane, cx| {
                 pane.set_active_context_menu_invoker(next.clone(), cx);
             });
-            diff_renderer.update(cx, |pane, cx| {
-                pane.set_active_context_menu_invoker(next.clone(), cx);
-            });
+            if let Some(diff) = diff_renderer {
+                diff.update(cx, |pane, cx| {
+                    pane.set_active_context_menu_invoker(next.clone(), cx)
+                });
+            }
             main_pane.update(cx, |pane, cx| {
                 pane.set_active_context_menu_invoker(next.clone(), cx);
             });
@@ -599,8 +686,32 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
-        let bootstrap = super::window_bootstrap::PreparedWindowBootstrap::new(&store, config, cx);
+        let bootstrap = super::window_bootstrap::PreparedWindowBootstrap::new(
+            &store,
+            config,
+            crate::session_writes::load_for_window(cx),
+            cx,
+        );
         Self::new_with_bootstrap(store, events, bootstrap, window, cx)
+    }
+
+    fn diff_environment(
+        store: &Arc<AppStore>,
+        model: &Entity<AppUiModel>,
+        tooltip_host: &Entity<TooltipHost>,
+        window: &Window,
+        cx: &gpui::Context<Self>,
+    ) -> super::hosted::environment::DiffPaneEnvironment {
+        super::hosted::environment::DiffPaneEnvironment {
+            services: super::panes::diff::services::DiffServices {
+                store: store.clone().into(),
+                commands: super::diff_commands::for_window(cx.weak_entity()),
+                documents: model.read(cx).documents.clone(),
+                tooltip: tooltip_host.downgrade(),
+            },
+            preferences: super::hosted::environment::DiffPreferences::Window(model.downgrade()),
+            window: window.window_handle(),
+        }
     }
 
     pub(crate) fn new_with_bootstrap(
@@ -650,16 +761,7 @@ impl GitCometView {
         };
         let store = Arc::new(store);
 
-        image_preview::Preferences {
-            mode: image_preview::ImageSamplingMode::parse(
-                ui_session.image_sampling_mode.as_deref(),
-            ),
-            filter: image_preview::ImageSmoothFilter::parse(
-                ui_session.image_smooth_filter.as_deref(),
-            ),
-        }
-        .initialize(cx);
-        crate::session_ui::initialize_appearance(&ui_session, cx);
+        crate::session_ui::initialize_view_preferences(&ui_session, cx);
         ui_preferences.appearance.metrics = crate::appearance::current(cx);
         crate::session_ui::ui_scale(&ui_session, cx);
         // This window's scale: the default, unless the window has its own zoom.
@@ -688,10 +790,7 @@ impl GitCometView {
         let change_tracking_view = ui_preferences.change_tracking.view;
         let file_list_layout = ui_preferences.file_lists.layout;
         let file_list_sort = ui_preferences.file_lists.sort;
-        cx.set_global(crate::view::FileListDefaults {
-            layout: file_list_layout,
-            sort: file_list_sort,
-        });
+        crate::view::FileListDefaults::set(file_list_layout, file_list_sort, cx);
         let terminal_preferences = ui_preferences.terminal.clone();
         let diff_scroll_sync = ui_preferences.diff.scroll_sync;
         let diff_content_mode = ui_preferences.diff.content_mode;
@@ -720,33 +819,26 @@ impl GitCometView {
                 cx,
             )
         });
+        // The stream toggle is remembered; the store starts in single-file mode.
+        if ui_preferences.diff.stream {
+            store.dispatch(gitcomet_state::diff_session::DiffStreamMsg::SetMode {
+                mode: super::preference_sync::diff_selection_mode(true),
+            });
+        }
         let tooltip_host = cx.new(|_cx| TooltipHost::default());
-        let diff_environment = super::hosted::environment::DiffPaneEnvironment {
-            services: super::panes::diff::services::DiffServices {
-                store: store.clone().into(),
-                commands: super::diff_commands::for_window(cx.weak_entity()),
-                documents: ui_model.read(cx).documents.clone(),
-                tooltip: tooltip_host.downgrade(),
-            },
-            preferences: super::hosted::environment::DiffPreferences::Window(ui_model.downgrade()),
-            window: window.window_handle(),
-        };
+        let diff_environment = Self::diff_environment(&store, &ui_model, &tooltip_host, window, cx);
         let history_visits =
             super::nav_timeline_host::history_visit_data::SharedHistoryVisits::default();
+        let side_panels = cx.new(|_| super::side_panels::SidePanels::new(ui_session.side_panels));
         let extension_window = super::extension_host::ExtensionWindow::new(
             window,
             &store,
             Arc::clone(&initial_state),
             initial_theme,
             diff_environment.clone(),
-            if view_mode == GitCometViewMode::FocusedMergetool {
-                gitcomet_core::identity::WindowKind::FocusedMergetool
-            } else if view_mode == GitCometViewMode::FocusedDiff {
-                gitcomet_core::identity::WindowKind::FocusedDiff
-            } else {
-                gitcomet_core::identity::WindowKind::Main
-            },
+            view_mode,
             std::rc::Rc::clone(&history_visits),
+            side_panels.downgrade(),
             cx,
         );
         let focused_diff_pane = focused_diff.and_then(|config| {
@@ -807,7 +899,7 @@ impl GitCometView {
                 cx,
             )
         });
-        let toast_host = cx.new(|_cx| ToastHost::new(weak_view.clone()));
+        let toast_host = cx.new(|cx| ToastHost::for_root(&weak_view, &tooltip_host, window, cx));
         let history_refs_hover_host = cx.new(|_cx| HistoryRefsHoverHost::new(weak_view.clone()));
         let commit_message_hover_host =
             cx.new(|_cx| CommitMessageHoverHost::new(Arc::clone(&store), ui_model.clone()));
@@ -832,13 +924,9 @@ impl GitCometView {
                 cx,
             );
             pane.set_expanded_branches_visible(!restored_sidebar_collapsed, cx);
-            pane.set_timezone(timezone, cx);
+            pane.set_date_settings(date_time_format, timezone, show_timezone, cx);
             pane
         });
-        let sidebar_header_subscription = cx.subscribe(
-            &sidebar_pane,
-            |_, _, _: &panes::SidebarHeaderChanged, cx| cx.notify(),
-        );
         let diff_renderer = cx.new(|cx| {
             DiffRenderer::new(
                 super::panes::diff::input::DiffPaneInput::selected_with_index(
@@ -853,7 +941,6 @@ impl GitCometView {
                     focused_mergetool_labels,
                     focused_mergetool_exit_code: focused_mergetool_exit_code.clone(),
                 },
-                window,
                 cx,
             )
         });
@@ -862,6 +949,7 @@ impl GitCometView {
                 store.clone(),
                 ui_model.clone(),
                 diff_renderer.clone(),
+                diff_environment.clone(),
                 weak_view.clone(),
                 tooltip_host.downgrade(),
                 window,
@@ -942,7 +1030,6 @@ impl GitCometView {
                     reflog_pane: reflog_pane.clone(),
                     sidebar_pane: sidebar_pane.clone(),
                     pinned_branches_by_repo: ui_session.repo_sidebar_pinned_branches.clone(),
-                    collapsed_items_by_repo: ui_session.repo_sidebar_collapsed_items.clone(),
                 },
                 window,
                 cx,
@@ -1001,7 +1088,7 @@ impl GitCometView {
             crate::workspaces::mark_window_active(cx, this.window_handle.window_id());
             if !this.has_repo_tabs() {
                 // Another window may have opened or closed repositories.
-                this.home.update(cx, |home, _| home.refresh_repositories());
+                this.home.update(cx, HomeView::refresh_repositories);
                 cx.notify();
             }
             let self_initiated_grab =
@@ -1025,23 +1112,9 @@ impl GitCometView {
         });
 
         let window_bounds_subscription = cx.observe_window_bounds(window, |this, window, cx| {
-            this.window_placement = Some(crate::app::capture_window_placement(
-                window,
-                cx,
-                this.window_placement.as_ref(),
-            ));
-            if let Some(placement) = this.window_placement.clone() {
-                crate::workspaces::record_window_placement(
-                    cx,
-                    this.window_handle.window_id(),
-                    placement,
-                );
-            }
-            if this.view_mode == GitCometViewMode::FocusedMergetool {
-                this.schedule_legacy_window_bounds_persist(cx);
-            } else {
-                this.schedule_workspace_persist(cx);
-            }
+            let placement =
+                crate::app::capture_window_placement(window, cx, this.window_placement.as_ref());
+            this.record_main_window_placement(placement, cx);
         });
 
         let appearance_subscription = {
@@ -1066,27 +1139,9 @@ impl GitCometView {
             })
         };
 
-        let open_repo_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "/path/to/repo".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let open_repo_input = components::TextInput::single_line("/path/to/repo", cx);
 
-        let auth_prompt_username_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Username".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let auth_prompt_username_input = components::TextInput::single_line("Username", cx);
 
         let auth_prompt_secret_input = cx.new(|cx| {
             let mut input = components::TextInput::new(
@@ -1094,7 +1149,6 @@ impl GitCometView {
                     placeholder: "Password / passphrase / confirmation".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_masked(true, cx);
@@ -1102,21 +1156,17 @@ impl GitCometView {
         });
 
         let home = cx.new(|cx| {
-            let mut home = super::home::HomeView::new(
+            let mut home = HomeView::new(
                 window.window_handle(),
                 tooltip_host.downgrade(),
                 ui_session.pinned_repos.clone(),
                 ui_session.recent_repos.clone(),
-                window,
                 cx,
             );
             home.set_workspace_id(workspace_id);
             home
         });
-        let home_subscription = cx.subscribe(&home, |this, _, event, cx| match event {
-            super::home::HomeEvent::OpenWorkspace(id) => this.open_workspace_from_home(*id, cx),
-            super::home::HomeEvent::OpenRepository(path) => this.open_repo_path(path.clone(), cx),
-        });
+        let home_subscription = cx.subscribe(&home, Self::handle_home_event);
 
         let open_repo_input_subscription = cx.observe(&open_repo_input, |this, input, cx| {
             let enter_pressed = input.update(cx, |input, _| input.take_enter_pressed());
@@ -1193,6 +1243,8 @@ impl GitCometView {
             }
         });
 
+        let pane_subscriptions =
+            Self::observe_panes(&sidebar_pane, &diff_renderer, &side_panels, cx);
         let mut view = Self {
             state: Arc::clone(&initial_state),
             repositories: WindowRepositories {
@@ -1200,6 +1252,7 @@ impl GitCometView {
                     initial_state.nav_visit_seq,
                     history_visits,
                 ),
+                side_panels,
                 active: ui_model.read(cx).active_repo_index.clone(),
                 registered_workdirs: Default::default(),
             },
@@ -1260,7 +1313,7 @@ impl GitCometView {
             pre_palette_focus: None,
             focused_diff_pane,
             focused_mergetool_bootstrap,
-            submodule_diff_bootstrap: None,
+            pending_submodule: None,
             deferred_repo_bootstrap,
             startup_repo_runtime_adoption,
             pending_repo_open_reservations,
@@ -1268,17 +1321,11 @@ impl GitCometView {
             startup_repo_bootstrap_pending,
             splash_backdrop_image: splash::load_splash_backdrop_image(initial_theme.is_dark),
             last_window_size: size(px(0.0), px(0.0)),
-            ui_window_size_last_seen: size(px(0.0), px(0.0)),
-            ui_settings_persist_seq: 0,
+            ui_persistence: Default::default(),
             workspace_persist_seq: 0,
             #[cfg(test)]
             ui_settings_persist_requests_for_test: 0,
-            last_repo_activation_dispatch_at: initial_state
-                .repos
-                .iter()
-                .filter(|repo| matches!(repo.open, Loadable::Ready(_)))
-                .map(|repo| (repo.id, Instant::now()))
-                .collect(),
+            activation_refreshes: ActivationRefreshes::opened(&initial_state, Instant::now()),
             window_grab_activation_suppressed_at: None,
             signing_tools_probe_seq: 0,
             signing_tools_probe_in_flight: false,
@@ -1344,7 +1391,7 @@ impl GitCometView {
             sidebar_header_minimum: Default::default(),
             details_header_minimum: Default::default(),
             pane_window_size_request: None,
-            _sidebar_header_subscription: sidebar_header_subscription,
+            _pane_subscriptions: pane_subscriptions,
             details_width: initial_details_width,
             sidebar_render_width: initial_sidebar_render_width,
             details_render_width: initial_details_width,
@@ -1362,11 +1409,7 @@ impl GitCometView {
             pending_quit_other_views: Vec::new(),
             pending_pull_reconcile_prompt: None,
             pending_branch_exists_prompt: initial_state.branch_exists_prompt.clone(),
-            pending_force_delete_branch_prompt: None,
-            pending_force_delete_branch_centered: false,
-            pending_force_remove_worktree_prompt: None,
-            pending_submodule_trust_prompt: None,
-            pending_submodule_trust_check: None,
+            pending_submodule_prompts: PendingSubmodulePrompts::default(),
             pending_hook_activity_open: None,
             minimized_hook_activity_chains: FxHashSet::default(),
             minimized_hook_activity_repos: FxHashSet::default(),
@@ -1399,11 +1442,11 @@ impl GitCometView {
         view.maybe_auto_install_linux_desktop_integration(cx);
 
         view.drive_focused_mergetool_bootstrap();
-        view.drive_submodule_diff_bootstrap();
         runtime_probe::request(cx, false);
         view.refresh_signing_tools(false, cx);
         view.schedule_after_initial_frame(window, cx);
 
+        view.remember_restored_layout(window.viewport_size(), cx);
         view.sync_workspace_and_registry(cx);
         if view.repository_views.is_some() && view.active_repo().is_some() {
             view.sync_extension_navigation(cx);
@@ -1414,6 +1457,37 @@ impl GitCometView {
         }
 
         view
+    }
+
+    fn record_main_window_placement(
+        &mut self,
+        placement: session::PortableWindowPlacement,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.window_placement.as_ref() == Some(&placement) {
+            return;
+        }
+        if self
+            .window_placement
+            .as_ref()
+            .is_some_and(|p| p.state != placement.state)
+        {
+            // Fullscreen can hide a native caption without changing the
+            // cached tab row's width. Refresh its controls in either direction.
+            gpui::context::AppContextEntity::notify(cx, self.title_bar.entity_id());
+        }
+        self.window_placement = Some(placement.clone());
+        crate::workspaces::record_window_placement(
+            cx,
+            self.window_handle.window_id(),
+            crate::workspaces::WorkspaceWindow::Main,
+            placement,
+        );
+        if self.view_mode == GitCometViewMode::FocusedMergetool {
+            self.schedule_legacy_window_bounds_persist(cx);
+        } else {
+            self.schedule_workspace_persist(cx);
+        }
     }
 
     pub(crate) fn run_process_startup_hooks(&mut self, cx: &mut gpui::Context<Self>) {
@@ -1678,6 +1752,31 @@ impl GitCometView {
         self.select_routed_view(repository_views::RoutedArea::Main, None, window, cx);
     }
 
+    /// Opens the file history tab from any window: the sidebar lives in the main
+    /// one, which comes forward when another window asked.
+    pub(in crate::view) fn defer_open_file_history(
+        root: &WeakEntity<Self>,
+        repo_id: RepoId,
+        path: std::path::PathBuf,
+        cx: &mut App,
+    ) {
+        let root = root.clone();
+        let origin = cx.active_window();
+        cx.defer(move |cx| {
+            let Ok(main) = root.read_with(cx, |root, _| root.window_handle) else {
+                return;
+            };
+            let _ = main.update(cx, |_, window, cx| {
+                let _ = root.update(cx, |root, cx| {
+                    root.open_file_history(repo_id, path, window, cx)
+                });
+                if let Some(origin) = origin.filter(|origin| *origin != main) {
+                    Self::activate_review_window(window, origin, cx);
+                }
+            });
+        });
+    }
+
     /// Opens the file history tab for `path`; does nothing for an inactive repository.
     pub(in crate::view) fn open_file_history(
         &mut self,
@@ -1718,7 +1817,7 @@ impl GitCometView {
         self.refresh_collapsed_rail(cx);
         // The cached bottom bar draws this toggle's icon. Notified by id: its own
         // toggle calls this from inside the bar's update.
-        gpui::AppContext::notify(cx, self.bottom_status_bar.entity_id());
+        gpui::context::AppContextEntity::notify(cx, self.bottom_status_bar.entity_id());
         // The collapsed-rail popover only exists while collapsed; drop it (and any
         // in-flight fade) instantly when the full sidebar comes back so it can't
         // linger over the expanded pane.
@@ -1755,7 +1854,7 @@ impl GitCometView {
         };
         self.animate_side_pane_render_width_to(SidePane::Sidebar, target, cx);
         // Persist so the sidebar reopens in the same state next launch.
-        self.schedule_ui_settings_persist(cx);
+        self.schedule_layout_persist(cx);
         cx.notify();
     }
 
@@ -1792,7 +1891,7 @@ impl GitCometView {
 
     /// The rail's sections changed: draw them, and close the popover of a
     /// section that is no longer one.
-    fn collapsed_rail_changed(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn collapsed_rail_changed(&mut self, cx: &mut gpui::Context<Self>) {
         if let Some(open) = &self.sidebar_collapsed_popover
             && !self
                 .sidebar_pane
@@ -1821,6 +1920,11 @@ impl GitCometView {
             pane.ensure_collapsed_section_data(&section, cx);
         });
         cx.notify();
+    }
+
+    /// Whether the rail's popover shows the built-in `section`.
+    pub(in crate::view) fn collapsed_popover_is(&self, section: SidebarSection) -> bool {
+        self.sidebar_collapsed_popover == Some(CollapsedSidebarSection::Builtin(section))
     }
 
     /// Begin dismissing the popover: hand the section to `..._closing` so it stays
@@ -1861,16 +1965,16 @@ impl GitCometView {
         .detach();
     }
 
-    /// The cached bottom bar rounds its corners by the frame's tiling, which
-    /// it reads at render; a change that leaves its bounds alone would
-    /// otherwise replay the old corners.
+    /// Both cached bars depend on frame decorations. The compositor may
+    /// change them without changing either bar's bounds.
     pub(super) fn sync_frame_decorations(
         &mut self,
         decorations: gpui::Decorations,
         cx: &mut gpui::Context<Self>,
     ) {
         if self.frame_decorations.replace(decorations) != Some(decorations) {
-            gpui::AppContext::notify(cx, self.bottom_status_bar.entity_id());
+            gpui::context::AppContextEntity::notify(cx, self.title_bar.entity_id());
+            gpui::context::AppContextEntity::notify(cx, self.bottom_status_bar.entity_id());
         }
     }
 
@@ -1882,7 +1986,7 @@ impl GitCometView {
         self.details_collapsed = collapsed;
         // The cached bottom bar draws this toggle's icon. Notified by id: its own
         // toggle calls this from inside the bar's update.
-        gpui::AppContext::notify(cx, self.bottom_status_bar.entity_id());
+        gpui::context::AppContextEntity::notify(cx, self.bottom_status_bar.entity_id());
         if matches!(
             self.pane_resize,
             Some(PaneResizeState {
@@ -1913,12 +2017,7 @@ impl GitCometView {
         self.state.active_repo
     }
 
-    #[cfg(target_os = "macos")]
-    pub(crate) fn active_repository_is_bare(&self) -> bool {
-        self.active_repo().is_some_and(RepoState::is_bare)
-    }
-
-    pub(super) fn active_repo(&self) -> Option<&RepoState> {
+    pub(crate) fn active_repo(&self) -> Option<&RepoState> {
         self.repositories.active.get(&self.state)
     }
 
@@ -1979,34 +2078,6 @@ impl GitCometView {
         }
     }
 
-    pub(super) fn drive_submodule_diff_bootstrap(&mut self) {
-        if !self.state.git_runtime.is_available() {
-            return;
-        }
-
-        let Some(bootstrap) = self.submodule_diff_bootstrap.as_ref() else {
-            return;
-        };
-        let Some(action) = submodule_diff_bootstrap_action(&self.state, bootstrap) else {
-            return;
-        };
-
-        match action {
-            SubmoduleDiffBootstrapAction::OpenRepo(path) => {
-                self.store.dispatch(Msg::OpenRepo(path))
-            }
-            SubmoduleDiffBootstrapAction::SetActiveRepo(repo_id) => {
-                self.store.dispatch(Msg::SetActiveRepo { repo_id });
-            }
-            SubmoduleDiffBootstrapAction::SelectDiff { repo_id, target } => {
-                self.store.dispatch(Msg::SelectDiff { repo_id, target });
-            }
-            SubmoduleDiffBootstrapAction::Complete => {
-                self.submodule_diff_bootstrap = None;
-            }
-        }
-    }
-
     #[cfg(test)]
     pub(super) fn remote_rows(repo: &RepoState) -> Vec<RemoteRow> {
         let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -2052,13 +2123,6 @@ impl GitCometView {
     ) {
         self.toast_host
             .update(cx, |host, cx| host.push_error(report, cx));
-    }
-
-    pub(super) fn auth_prompt_banner_colors(theme: AppTheme) -> (gpui::Rgba, gpui::Rgba) {
-        (
-            with_alpha(theme.colors.accent.foreground, 0.15),
-            with_alpha(theme.colors.accent.foreground, 0.3),
-        )
     }
 
     pub(super) fn try_auth_prompt_submit(&mut self, cx: &mut gpui::Context<Self>) {
@@ -2178,15 +2242,25 @@ impl GitCometView {
         }
     }
 
-    /// Refreshes the active repository unless this window refreshed it within
-    /// `throttle`.
+    /// A command's success toast, with the buttons it offers.
+    pub(super) fn push_command_success(
+        &mut self,
+        repo_id: RepoId,
+        entry: &gitcomet_state::model::CommandLogEntry,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let actions = ToastAction::for_success(repo_id, entry);
+        let summary = entry.summary.clone();
+        self.toast_host
+            .update(cx, |host, cx| host.push_success_toast(summary, actions, cx));
+    }
+
+    /// Refreshes the active repository and rechecks the other tabs, unless
+    /// this window did so within `throttle`.
     pub(super) fn refresh_active_repo(&mut self, now: Instant, throttle: Duration) {
-        if let Some(msg) = repo_activation_msg(
-            &self.state,
-            &mut self.last_repo_activation_dispatch_at,
-            now,
-            throttle,
-        ) {
+        for msg in
+            activation_refresh_msgs(&self.state, &mut self.activation_refreshes, now, throttle)
+        {
             self.store.dispatch(msg);
         }
     }
@@ -2453,7 +2527,7 @@ impl GitCometView {
             return;
         };
         let snapshot = cx
-            .try_global::<gitcomet_extension_api::host::RecoveredExit>()
+            .try_read_global::<gitcomet_extension_api::host::RecoveredExit>()
             .map(|exit| exit.0.clone());
         let dismiss = super::extension_host::registry(cx)
             .and_then(|registry| registry.crash_report_dismiss().cloned());
@@ -2492,31 +2566,144 @@ impl GitCometView {
         );
     }
 
-    /// The diff the diff keys (F1–F4, F7, Alt+Up/Down) act on: History's,
-    /// unless an extension's canvas overlay covers it or an extension's
-    /// repository view is selected. Then it is the hosted diff pane inside
-    /// that overlay or view the user is engaged with, and with none there the
-    /// keys do nothing, rather than move History's hidden selection.
+    /// Diff keys follow the active extension view or overlay, leaving hidden
+    /// History alone. A visible Details diff joins its repository view and
+    /// takes precedence beside History only while focused. Inline editors
+    /// keep their own keys.
     pub(super) fn diff_shortcut_target(
         &self,
         window: &Window,
         cx: &App,
     ) -> Option<Entity<DiffRenderer>> {
-        let scope = match self.main_slot() {
-            MainSlot::Document | MainSlot::History => return Some(self.diff_renderer.clone()),
-            MainSlot::Overlay(_) => &self.canvas_overlay_focus,
-            MainSlot::View(_) => &self.repository_view_focus,
+        if window.window_handle() != self.window_handle {
+            return self
+                .external_diff_accepts_keys(window, cx)
+                .then(|| self.diff_renderer.clone());
+        }
+        let popover = self.popover_host.read(cx);
+        if popover.showing_stash_prompt() {
+            return popover.stash_preview_renderer().cloned();
+        }
+        let slot = self.mounted_slot();
+        let scope = match slot {
+            MainSlot::Document | MainSlot::History => None,
+            MainSlot::Overlay(_) => Some(&self.canvas_overlay_focus),
+            MainSlot::View(_) => Some(&self.repository_view_focus),
         };
-        self.extension_window
-            .as_ref()?
-            .diff_pane_for_keys(scope, window, cx)
+        if let Some(extensions) = &self.extension_window {
+            let panels = self.repositories.side_panels.read(cx);
+            let owner = self.panel_owner();
+            let focused = owner.and_then(|owner| {
+                panels
+                    .visible(owner)
+                    .find(|(_, panel)| panel.focus.contains_focused(window, cx))
+            });
+            let details = (!self.details_collapsed).then_some(&extensions.details_tab_focus);
+            let focused_scope = focused
+                .map(|(_, panel)| &panel.focus)
+                .or_else(|| details.filter(|focus| focus.contains_focused(window, cx)));
+            if scope.is_some() || focused_scope.is_some() {
+                let in_scope = |focus: &FocusHandle| {
+                    let contains =
+                        |handle: &FocusHandle| handle == focus || handle.contains(focus, window);
+                    if let Some(region) = focused_scope {
+                        return contains(region);
+                    }
+                    scope.is_some_and(contains)
+                        || (matches!(slot, MainSlot::View(_)) && details.is_some_and(contains))
+                        || owner.is_some_and(|owner| {
+                            panels
+                                .visible(owner)
+                                .any(|(_, panel)| contains(&panel.focus))
+                        })
+                };
+                if let Some(renderer) = extensions.diff_pane_for_keys(in_scope, window, cx) {
+                    return (!renderer.read(cx).hosted_view_focused(window, cx))
+                        .then_some(renderer);
+                }
+                if focused.is_some_and(|(_, panel)| panel.view_id != self.diff_renderer.entity_id())
+                {
+                    return None;
+                }
+            }
+        }
+        if scope.is_some() {
+            return None;
+        }
+        let main = self.main_pane.read(cx);
+        (main.external_diff_window().is_none()
+            || (slot == MainSlot::History && main.history_takes_search(window, cx)))
+        .then(|| self.diff_renderer.clone())
     }
 
-    /// Cmd/Ctrl+F outside the side panes opens the search of the diff the
-    /// diff keys act on ([`Self::diff_shortcut_target`]): History's find or
-    /// diff search, or the hosted diff pane in the extension view or overlay
-    /// over History. With no pane there it opens nothing, rather than
-    /// History's hidden find, and the key goes on to the focused view.
+    /// The window that draws this window's diff: its own under the
+    /// External window placement.
+    pub(super) fn diff_window(&self, cx: &App) -> gpui::AnyWindowHandle {
+        self.main_pane
+            .read(cx)
+            .external_diff_window()
+            .unwrap_or(self.window_handle)
+    }
+
+    pub(crate) fn external_diff_accepts_keys(&self, window: &Window, cx: &App) -> bool {
+        !self.window_gated
+            && self.main_pane.read(cx).external_diff_window() == Some(window.window_handle())
+            && !Self::external_diff_menu_open(window, cx)
+    }
+
+    /// Focuses the diff where it is drawn, bringing its own window forward.
+    pub(super) fn focus_diff_panel(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        let focus = self.diff_renderer.read(cx).diff_panel_focus_handle.clone();
+        let diff_window = self.diff_window(cx);
+        if diff_window == window.window_handle() {
+            window.focus(&focus, cx);
+            return;
+        }
+        let source = window.window_handle();
+        cx.defer(move |cx| {
+            let _ = diff_window.update(cx, |_, window, cx| {
+                window.focus(&focus, cx);
+                Self::activate_review_window(window, source, cx);
+            });
+        });
+    }
+
+    /// Focuses the diff if `window` draws it. A diff in a window of its own
+    /// leaves the keyboard here, for a click that only acts on the diff.
+    pub(super) fn focus_diff_panel_in_window(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.diff_window(cx) == window.window_handle() {
+            let focus = self.diff_renderer.read(cx).diff_panel_focus_handle.clone();
+            window.focus(&focus, cx);
+        }
+    }
+
+    pub(in crate::view) fn set_diff_placement(
+        &mut self,
+        placement: DiffPlacement,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.main_pane
+            .update(cx, |pane, cx| pane.set_diff_placement(placement, cx));
+        self.schedule_layout_persist(cx);
+    }
+
+    pub(in crate::view) fn select_adjacent_commit(
+        &mut self,
+        direction: i8,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let history = self.main_pane.read(cx).history_view.clone();
+        history.update(cx, |history, cx| {
+            history.history_select_neighbor_commit(direction, cx);
+        });
+    }
+
+    /// Cmd/Ctrl+F follows [`Self::diff_shortcut_target`]. If there is no
+    /// diff to search, the key goes on to the focused view.
     pub(super) fn open_main_slot_search(
         &mut self,
         window: &mut Window,
@@ -2562,7 +2749,9 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if self.documents_active {
+        if self.diff_window(cx) != window.window_handle()
+            || (self.documents_active && window.window_handle() == self.window_handle)
+        {
             return false;
         }
         self.diff_renderer.update(cx, |pane, cx| {
@@ -2573,14 +2762,16 @@ impl GitCometView {
         })
     }
 
+    /// Steps the search, or the diff's changes, for a key pressed in `window`.
     pub(super) fn defer_search_match_navigation(
         &self,
         forward: bool,
         pressed_in: NavKeyFocus,
+        window: &Window,
         cx: &mut gpui::Context<Self>,
     ) {
         let view = cx.weak_entity();
-        let window_handle = self.window_handle;
+        let window_handle = window.window_handle();
         cx.defer(move |cx| {
             let _ = window_handle.update(cx, |_, window, cx| {
                 let Ok((Some(target), main, primary)) = view.read_with(cx, |view, cx| {
@@ -2593,10 +2784,20 @@ impl GitCometView {
                     return;
                 };
                 let (handled, in_diff, drawn_by) = if target.entity_id() == primary {
-                    let in_diff = !main.read(cx).history_is_active_surface(cx);
-                    let handled =
-                        main.update(cx, |main, cx| main.navigate_search_match(forward, cx));
-                    (handled, in_diff, main.entity_id())
+                    let pane = main.read(cx);
+                    let in_diff = !pane.history_takes_search(window, cx);
+                    let drawn_by = match pane.active_content(cx) {
+                        MainPaneContent::Split if !in_diff => pane.history_view.entity_id(),
+                        MainPaneContent::Split => target.entity_id(),
+                        _ if pane.external_diff_window() == Some(window_handle) => {
+                            target.entity_id()
+                        }
+                        _ => main.entity_id(),
+                    };
+                    let handled = main.update(cx, |main, cx| {
+                        main.navigate_search_match(forward, window, cx)
+                    });
+                    (handled, in_diff, drawn_by)
                 } else {
                     let handled = target.update(cx, |pane, cx| {
                         if forward {
@@ -2615,14 +2816,15 @@ impl GitCometView {
                     }
                     // The step moved only what that view draws; other panes
                     // follow the store.
-                    gpui::AppContext::notify(cx, drawn_by);
+                    gpui::context::AppContextEntity::notify(cx, drawn_by);
                 }
             });
         });
     }
 
-    pub(super) fn defer_text_input_main_pane_action<F>(
+    pub(super) fn defer_diff_pane_action<F>(
         &self,
+        origin: gpui::AnyWindowHandle,
         cx: &mut gpui::Context<Self>,
         action: F,
     ) where
@@ -2630,12 +2832,12 @@ impl GitCometView {
             + 'static,
     {
         let view = cx.weak_entity();
-        let window_handle = self.window_handle;
         cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let Ok(Some(pane)) =
-                    view.read_with(cx, |view, cx| view.diff_shortcut_target(window, cx))
-                else {
+            let _ = origin.update(cx, |_, window, cx| {
+                let Ok(Some(pane)) = view.read_with(cx, |view, cx| {
+                    let pane = view.diff_shortcut_target(window, cx)?;
+                    (pane != view.diff_renderer || view.diff_window(cx) == origin).then_some(pane)
+                }) else {
                     return;
                 };
                 pane.update(cx, |pane, cx| {
@@ -2650,9 +2852,10 @@ impl GitCometView {
     pub(super) fn defer_text_input_adjacent_diff_file_navigation(
         &self,
         direction: i8,
+        origin: gpui::AnyWindowHandle,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.defer_text_input_main_pane_action(cx, move |pane, window, cx| {
+        self.defer_diff_pane_action(origin, cx, move |pane, window, cx| {
             let Some(repo_id) = pane.active_repo_id() else {
                 return false;
             };
@@ -2663,12 +2866,13 @@ impl GitCometView {
     pub(crate) fn defer_adjacent_diff_file_navigation(
         &self,
         direction: i8,
+        origin: gpui::AnyWindowHandle,
         cx: &mut gpui::Context<Self>,
     ) {
         if !self.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
             return;
         }
-        self.defer_text_input_main_pane_action(cx, move |pane, window, cx| {
+        self.defer_diff_pane_action(origin, cx, move |pane, window, cx| {
             let Some(repo_id) = pane.active_repo_id() else {
                 return false;
             };
@@ -2679,12 +2883,13 @@ impl GitCometView {
     pub(crate) fn defer_diff_change_navigation(
         &self,
         previous: bool,
+        origin: gpui::AnyWindowHandle,
         cx: &mut gpui::Context<Self>,
     ) {
         if !self.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
             return;
         }
-        self.defer_text_input_main_pane_action(cx, move |pane, window, cx| {
+        self.defer_diff_pane_action(origin, cx, move |pane, window, cx| {
             let handled = if previous {
                 pane.navigate_prev_diff_change(cx)
             } else {

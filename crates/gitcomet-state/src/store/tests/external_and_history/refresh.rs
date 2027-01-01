@@ -31,6 +31,48 @@ fn complete_state(count: usize) -> AppState {
     state
 }
 
+#[test]
+fn an_author_filtered_log_never_supplies_a_detached_head_in_either_load_order() {
+    for scope in [LogScope::FullReachable, LogScope::FirstParent] {
+        for head_first in [true, false] {
+            let mut state = complete_state(1);
+            let repo = &mut state.repos[0];
+            repo.history_state.history_scope = scope;
+            repo.history_state.history_author_filter = Some("Alice".to_string());
+            repo.set_log(Loadable::Loading);
+            let seq = expect_log_reply(repo, scope, Some("Alice"), None);
+            let repo_id = repo.id;
+            let mut commits = commits_named("match", 1);
+            commits[0].author = "Alice".into();
+            let head = Msg::Internal(crate::msg::InternalMsg::HeadBranchLoaded {
+                repo_id,
+                result: Ok("HEAD".into()),
+            });
+            let log = Msg::Internal(crate::msg::InternalMsg::LogLoaded {
+                repo_id,
+                seq,
+                scope,
+                cursor: None,
+                result: Ok(Arc::new(LogPage {
+                    commits,
+                    next_cursor: None,
+                })
+                .into()),
+            });
+            for msg in if head_first { [head, log] } else { [log, head] } {
+                history_message(&mut state, msg);
+            }
+            let repo = &state.repos[0];
+            assert_eq!(repo.history_state.log.ready().unwrap().commits.len(), 1);
+            assert_eq!(repo.head_branch.ready().map(String::as_str), Some("HEAD"));
+            assert!(
+                repo.detached_head_commit.is_none(),
+                "scope {scope:?}, head first = {head_first}"
+            );
+        }
+    }
+}
+
 fn failed_detached_checkout_restores_head_after_unchanged_refresh(scope: LogScope) {
     for head_reply_first in [true, false] {
         let mut state = complete_state(2);

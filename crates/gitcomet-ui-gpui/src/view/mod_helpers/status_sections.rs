@@ -9,6 +9,28 @@ pub(crate) enum StatusSection {
 }
 
 impl StatusSection {
+    pub(crate) fn for_path(
+        repo: &RepoState,
+        path: &std::path::Path,
+        area: DiffArea,
+        change_tracking_view: ChangeTrackingView,
+    ) -> Option<Self> {
+        Some(match area {
+            DiffArea::Staged => Self::Staged,
+            DiffArea::Unstaged => match change_tracking_view {
+                ChangeTrackingView::Combined => Self::CombinedUnstaged,
+                ChangeTrackingView::SplitUntracked => {
+                    let entry = repo.status_entry_for_path(DiffArea::Unstaged, path)?;
+                    if entry.kind == gitcomet_core::domain::FileStatusKind::Untracked {
+                        Self::Untracked
+                    } else {
+                        Self::Unstaged
+                    }
+                }
+            },
+        })
+    }
+
     pub(crate) const fn diff_area(self) -> DiffArea {
         match self {
             Self::CombinedUnstaged | Self::Untracked | Self::Unstaged => DiffArea::Unstaged,
@@ -23,13 +45,14 @@ impl StatusSection {
             Self::Staged => "staged",
         }
     }
-}
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum StatusSectionFilter {
-    All,
-    UntrackedOnly,
-    ExcludeUntracked,
+    pub(crate) fn includes_kind(self, kind: FileStatusKind) -> bool {
+        match self {
+            Self::CombinedUnstaged | Self::Staged => true,
+            Self::Untracked => kind == FileStatusKind::Untracked,
+            Self::Unstaged => kind != FileStatusKind::Untracked,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -46,34 +69,20 @@ pub(crate) enum StatusSectionIndexes {
 
 impl<'a> StatusSectionEntries<'a> {
     pub(crate) fn from_repo(repo: &'a RepoState, section: StatusSection) -> Option<Self> {
-        let (entries, filter) = match section {
-            StatusSection::CombinedUnstaged => {
-                (repo.worktree_status_entries()?, StatusSectionFilter::All)
-            }
-            StatusSection::Untracked => (
-                repo.worktree_status_entries()?,
-                StatusSectionFilter::UntrackedOnly,
-            ),
-            StatusSection::Unstaged => (
-                repo.worktree_status_entries()?,
-                StatusSectionFilter::ExcludeUntracked,
-            ),
-            StatusSection::Staged => (repo.staged_status_entries()?, StatusSectionFilter::All),
+        let entries = match section.diff_area() {
+            DiffArea::Staged => repo.staged_status_entries()?,
+            DiffArea::Unstaged => repo.worktree_status_entries()?,
         };
-        let indexes = match filter {
-            StatusSectionFilter::All => StatusSectionIndexes::All,
-            StatusSectionFilter::UntrackedOnly | StatusSectionFilter::ExcludeUntracked => {
-                StatusSectionIndexes::Filtered(
-                    entries
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(ix, entry)| {
-                            status_section_filter_matches(filter, entry).then_some(ix)
-                        })
-                        .collect::<Vec<_>>()
-                        .into(),
-                )
-            }
+        let indexes = match section {
+            StatusSection::CombinedUnstaged | StatusSection::Staged => StatusSectionIndexes::All,
+            StatusSection::Untracked | StatusSection::Unstaged => StatusSectionIndexes::Filtered(
+                entries
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(ix, entry)| section.includes_kind(entry.kind).then_some(ix))
+                    .collect::<Vec<_>>()
+                    .into(),
+            ),
         };
         Some(Self { entries, indexes })
     }
@@ -170,17 +179,6 @@ impl<'a, 'indexes> Iterator for StatusSectionIter<'a, 'indexes> {
     }
 }
 
-pub(crate) fn status_section_filter_matches(
-    filter: StatusSectionFilter,
-    entry: &FileStatus,
-) -> bool {
-    match filter {
-        StatusSectionFilter::All => true,
-        StatusSectionFilter::UntrackedOnly => entry.kind == FileStatusKind::Untracked,
-        StatusSectionFilter::ExcludeUntracked => entry.kind != FileStatusKind::Untracked,
-    }
-}
-
 pub(crate) fn status_section_rev(repo: &RepoState, section: StatusSection) -> u64 {
     match section {
         StatusSection::Staged => repo.staged_status_cache_rev(),
@@ -240,6 +238,11 @@ pub(crate) struct StatusMultiSelection {
 }
 
 impl StatusMultiSelection {
+    /// How many files are selected, over every section.
+    pub(crate) fn len(&self) -> usize {
+        self.untracked.len() + self.unstaged.len() + self.staged.len()
+    }
+
     pub(crate) fn select_all(
         &mut self,
         section: StatusSection,

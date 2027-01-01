@@ -374,21 +374,16 @@ pub(super) fn segments_to_cached_styled_text(
     styled_text_to_cached(expanded_text, highlights)
 }
 
-/// The wash behind a word-diff run, and the text colour to pin under it.
-///
-/// Both come from the theme's own `diff.*.word_background` token, so a theme can
-/// tune the wash and every renderer follows -- including the streamed one, which
-/// used to derive its own and gave a long line a different word-diff colour from
-/// a short one in the same diff.
-///
-/// The wash is painted over the row's own fill, plain or selected. Light
-/// themes also pin the diff foreground, for text that syntax leaves uncoloured.
+/// Ordinary and streamed lines paint the theme's word background over the
+/// row fill. Added and removed words retain their syntax colors. On light
+/// themes the modified background has a paired foreground for plain text.
 pub(in crate::view::rows) fn word_highlight_colors(
     theme: AppTheme,
     kind: crate::theme::DiffColorKind,
 ) -> (gpui::Rgba, Option<gpui::Rgba>) {
     let set = theme.colors.diff.set(kind);
-    let foreground = (!theme.is_dark).then_some(set.foreground);
+    let foreground =
+        (!theme.is_dark && kind == crate::theme::DiffColorKind::Modified).then_some(set.foreground);
     (set.word_background, foreground)
 }
 
@@ -1445,10 +1440,7 @@ pub(in super::super) fn diff_line_colors(
     kind: gitcomet_core::domain::DiffLineKind,
 ) -> (gpui::Rgba, gpui::Rgba, gpui::Rgba) {
     use gitcomet_core::domain::DiffLineKind::*;
-    // Canvas-backed inline rows reuse this value for their element fill, their
-    // paint pass, and the stage-action mask. Flatten theme overlays once here
-    // so those consumers all receive the same opaque color instead of stacking
-    // the alpha in inline mode or letting text bleed through the action mask.
+    // The row and its stage-action mask share the same opaque background.
     let row_background =
         |background| crate::theme::composite_over(theme.colors.editor.background, background);
 
@@ -1465,12 +1457,12 @@ pub(in super::super) fn diff_line_colors(
         ),
         Add => (
             row_background(theme.colors.diff.added.background),
-            theme.colors.diff.added.foreground,
+            theme.colors.editor.foreground,
             theme.colors.diff.added.foreground,
         ),
         Remove => (
             row_background(theme.colors.diff.removed.background),
-            theme.colors.diff.removed.foreground,
+            theme.colors.editor.foreground,
             theme.colors.diff.removed.foreground,
         ),
         Context => (

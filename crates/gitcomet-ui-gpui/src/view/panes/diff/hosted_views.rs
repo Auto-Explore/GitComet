@@ -100,7 +100,7 @@ pub(in crate::view) struct HostedViews {
     /// replacement list.
     projected: Vec<EntityId>,
     /// The views after a line's text, by their line, in list order.
-    line_end_views: FxHashMap<(DiffLineSide, u32), SmallVec<[usize; 1]>>,
+    line_end_views: FxHashMap<(DiffLineSide, u32), SmallVec<usize, 1>>,
     /// The views over the text, in list order, with the edge each lines up
     /// with.
     over_views: Vec<(usize, DiffAlign)>,
@@ -253,8 +253,24 @@ fn hosted_view_frame(content: AnyView, width: Option<Pixels>, text: &TextStyle) 
 /// is inside, and its presses neither focus the diff nor start a selection
 /// in it.
 fn keeps_its_input(frame: gpui::Stateful<Div>, focus: &gpui::FocusHandle) -> gpui::Stateful<Div> {
+    use crate::kit::search_keys::{
+        TextInputDiffNextSearchMatchOrChange, TextInputDiffPrevSearchMatchOrChange,
+    };
+
+    // Text inputs dispatch these actions to the surrounding diff before the
+    // window gets a chance to check which view owns the keyboard.
+    fn stop<T>(_: &T, _: &mut Window, cx: &mut App) {
+        cx.stop_propagation();
+    }
+
     frame
         .track_focus(focus)
+        .on_action(stop::<crate::view::TextInputDiffPrevFile>)
+        .on_action(stop::<crate::view::TextInputDiffNextFile>)
+        .on_action(stop::<TextInputDiffPrevSearchMatchOrChange>)
+        .on_action(stop::<TextInputDiffNextSearchMatchOrChange>)
+        .on_action(stop::<crate::view::TextInputDiffPrevChange>)
+        .on_action(stop::<crate::view::TextInputDiffNextChange>)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
 }
@@ -331,7 +347,7 @@ impl DiffRenderer {
                 DiffViewMode::Inline => DiffTextRegion::Inline,
                 DiffViewMode::Split => hosted_region(Some(side)),
             };
-            self.diff_text_start(region, LineNumberCells::of(region), cx)
+            self.diff_text_start(region, self.line_number_cells(region), cx)
         });
         let decor = self.hosted_decor.as_mut().expect("hosted renderer");
         let row_height = decor.row_height;
@@ -395,6 +411,13 @@ impl DiffRenderer {
             .map_or(px(0.0), |decor| decor.row_height)
     }
 
+    /// The focus handle of the frame view `id` is drawn in.
+    #[cfg(test)]
+    pub(in crate::view) fn hosted_view_focus(&self, id: EntityId) -> Option<gpui::FocusHandle> {
+        let state = self.hosted_decor.as_ref()?.views.states.get(&id)?;
+        Some(state.focus.clone())
+    }
+
     /// How many views the pane keeps state for.
     #[cfg(test)]
     pub(in crate::view) fn hosted_view_states(&self) -> usize {
@@ -403,7 +426,8 @@ impl DiffRenderer {
             .map_or(0, |decor| decor.views.states.len())
     }
 
-    /// Whether focus is inside a hosted view: its keys are then its own.
+    /// Whether focus is inside a hosted view, its own or a stacked file's
+    /// in the stream standing in for its body: its keys are then its own.
     pub(in crate::view) fn hosted_view_focused(&self, window: &Window, cx: &App) -> bool {
         self.hosted_decor.as_ref().is_some_and(|decor| {
             decor
@@ -411,7 +435,9 @@ impl DiffRenderer {
                 .states
                 .values()
                 .any(|state| state.focus.contains_focused(window, cx))
-        })
+        }) || self
+            .stream_body()
+            .is_some_and(|stream| stream.read(cx).hosted_view_focused(window, cx))
     }
 
     /// One of a view's rows. The first on screen draws the whole view over
@@ -606,7 +632,7 @@ impl DiffRenderer {
             old: shown(DiffLineSide::Old, old),
             new: shown(DiffLineSide::New, new),
         };
-        let mut ends: SmallVec<[usize; 2]> = decor.views.line_end_views_after(lines).collect();
+        let mut ends: SmallVec<usize, 2> = decor.views.line_end_views_after(lines).collect();
         let region = lines.region;
         if ends.is_empty() || self.hosted_text_end_row(row, region) != row {
             return None;
@@ -616,7 +642,7 @@ impl DiffRenderer {
         let row_height = decor.row_height;
         // The pane measures its views before its rows draw.
         let text = decor.views.text.clone().expect("measured before drawn");
-        let ends: SmallVec<[(EntityId, AnyView, Pixels); 2]> = ends
+        let ends: SmallVec<(EntityId, AnyView, Pixels), 2> = ends
             .into_iter()
             .map(|ix| {
                 let view = decor.views.views()[ix].view();
@@ -744,7 +770,7 @@ impl DiffRenderer {
                     scroll: self.column_scroll(side).clone(),
                     list_rows: self.diff_list_built.rows,
                     row_height,
-                    start: self.diff_text_start(region, LineNumberCells::of(region), cx),
+                    start: self.diff_text_start(region, self.line_number_cells(region), cx),
                     text,
                     views,
                 })

@@ -148,7 +148,7 @@ index 1111111..2222222 100644
     (unified, old_text, new_text)
 }
 
-fn build_collapsed_diff_horizontal_scroll_fixture_texts() -> (String, String, String) {
+pub(super) fn build_collapsed_diff_horizontal_scroll_fixture_texts() -> (String, String, String) {
     let old_lines = (1..=70usize)
         .map(|line| {
             if line == 35 {
@@ -627,9 +627,7 @@ use scrolling::push_file_patch_diff_state_with_rev;
 #[gpui::test]
 fn binary_source_backed_diff_is_classified_as_not_text(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(882);
     let workdir = std::env::temp_dir().join(format!(
@@ -717,9 +715,7 @@ fn binary_source_backed_diff_is_classified_as_not_text(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn missing_lfs_content_shows_the_large_file_card(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(883);
     let workdir =
         std::env::temp_dir().join(format!("gitcomet_ui_test_{}_lfs_card", std::process::id()));
@@ -776,9 +772,7 @@ fn lfs_preview_and_image_cards_do_not_require_a_text_diff(cx: &mut gpui::TestApp
     };
     use gitcomet_core::large_files::{LargeFileContent, LargeFilePointer, LargeFileSide};
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let dir = tempfile::tempdir().unwrap();
     let side = LargeFileSide {
         pointer: LargeFilePointer::Lfs(gitcomet_core::lfs::LfsPointer {
@@ -854,9 +848,7 @@ fn lfs_preview_and_image_cards_do_not_require_a_text_diff(cx: &mut gpui::TestApp
 fn lfs_payload_diff_disables_pointer_patch_actions(cx: &mut gpui::TestAppContext) {
     use gitcomet_core::large_files::{LargeFileContent, LargeFilePointer, LargeFileSide};
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.update(app, |this, cx| {
             let repo_id = gitcomet_state::model::RepoId(894);
@@ -895,7 +887,7 @@ fn lfs_payload_diff_disables_pointer_patch_actions(cx: &mut gpui::TestAppContext
                 // stale or programmatically opened menu must not act on it.
                 let model = host.context_menu_model(&PopoverKind::DiffHunkMenu { repo_id, src_ix: 4 }, cx).unwrap();
                 let entries: Vec<_> = model.items.iter().filter_map(|item| match item {
-                    ContextMenuItem::Entry { disabled, .. } => Some(*disabled),
+                    ContextMenuItem::Entry { disabled_reason, .. } => Some(disabled_reason.is_some()),
                     _ => None,
                 }).collect();
                 assert_eq!(entries, [true, true]);
@@ -908,9 +900,7 @@ fn lfs_payload_diff_disables_pointer_patch_actions(cx: &mut gpui::TestAppContext
 fn lfs_collapsed_diff_keeps_payload_changes_and_expands_context(cx: &mut gpui::TestAppContext) {
     use gitcomet_core::large_files::{LargeFileContent, LargeFilePointer, LargeFileSide};
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let dir = tempfile::tempdir().unwrap();
     let old: String = (1..=30).map(|n| format!("line {n}\n")).collect();
     let new = old
@@ -1038,9 +1028,7 @@ fn lfs_collapsed_diff_keeps_payload_changes_and_expands_context(cx: &mut gpui::T
 #[gpui::test]
 fn missing_annex_content_offers_get_and_lists_copies(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let repo_id = gitcomet_state::model::RepoId(884);
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_annex_card",
@@ -1114,9 +1102,11 @@ mod ignore_case;
 mod layout;
 mod lens;
 mod lens_capture;
+mod marker_map;
 mod navigation;
 mod rebuild_retry;
 mod selection;
 mod word_wash_capture;
+mod wrap_fuzz;
 mod wrapping;
 mod zero_rows;

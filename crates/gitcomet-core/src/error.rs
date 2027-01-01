@@ -130,6 +130,7 @@ pub enum GitFailureId {
     CommandFailed,
     Timeout,
     BranchAlreadyExists,
+    MergetoolNotConfigured,
     StashApplyConflict,
     /// `git apply --3way` left the file conflicted in the index and worktree.
     ApplyChangeConflict,
@@ -339,6 +340,12 @@ pub enum ErrorKind {
     BareConversionRecovery { path: PathBuf, reason: String },
     #[error("{0}")]
     Git(GitFailure),
+    #[error("{0}")]
+    GitFlow(crate::git_flow::run::FlowRefusal),
+    #[error("{0}")]
+    UnpushedSubmodulePointers(crate::submodule_push::UnpushedSubmodulePointers),
+    #[error("{0}")]
+    SubmoduleCheckoutBlocked(crate::submodule_checkout::SubmoduleCheckoutBlocked),
     #[error("{0}")]
     Backend(String),
 }

@@ -26,6 +26,10 @@ pub mod contributions;
 pub use annotations::*;
 pub mod files;
 pub use files::*;
+pub mod side_panels;
+pub use side_panels::{
+    SidePanelHandle, SidePanelLayout, SidePanelOwner, SidePanelPlacement, SidePanelRequest,
+};
 pub mod sidebar;
 pub use sidebar::*;
 pub mod host;
@@ -42,7 +46,9 @@ pub use navigation::{
 };
 pub mod panes;
 pub mod presentation;
+pub mod progress;
 pub use presentation::{HostedAction, HostedMenuItem, NotificationKind};
+pub use progress::{ProgressCard, ProgressCardSpec, ProgressDetail, ProgressUpdate};
 #[cfg(feature = "test-support")]
 pub mod fake_host;
 pub mod registry;
@@ -51,15 +57,16 @@ pub mod storage;
 pub use services::{RepositoryReader, StoreView, SyntaxService};
 
 pub use contributions::{
-    BottomPanelDescriptor, CanvasOverlayDescriptor, CanvasOverlayObserver, CanvasOverlayVisibility,
-    ChromeDescriptor, CloseDecision, CloseGuard, CloseRequest, CloseScope, CommandContext,
-    CommandDescriptor, CommandHandler, CommitBoxItemDescriptor, CrashReportAction,
-    CrashReportDismiss, DetailsTabDescriptor, EntryOrigin, GateDecision, MenuLocation, PanelArea,
-    PanelContentPolicy, PanelTabDescriptor, RefMenuContext, RefMenuHandler, RefMenuItemDescriptor,
-    RefMenuTarget, RepositoryEntryGate, RepositoryEntryRequest, RepositoryViewContext,
-    RepositoryViewDescriptor, SettingsPageContext, SettingsPageDescriptor, SettingsTarget,
-    SidebarTabDescriptor, StatusItemDescriptor, UpdateCheckAction, ViewBuilder, ViewFocus,
-    ViewTarget, WindowGateDescriptor, WindowGatePredicate,
+    ABORT_HOOK_WAIT, AbortHook, AbortRequest, BottomPanelDescriptor, CanvasOverlayDescriptor,
+    CanvasOverlayObserver, CanvasOverlayVisibility, ChromeDescriptor, CloseDecision, CloseGuard,
+    CloseRequest, CloseScope, CommandContext, CommandDescriptor, CommandHandler,
+    CommitBoxItemDescriptor, CrashReportAction, CrashReportDismiss, DetailsTabDescriptor,
+    EntryOrigin, GateDecision, MenuLocation, PanelArea, PanelContentPolicy, PanelTabDescriptor,
+    RefMenuContext, RefMenuHandler, RefMenuItemDescriptor, RefMenuTarget, RepositoryEntryGate,
+    RepositoryEntryRequest, RepositoryViewContext, RepositoryViewDescriptor, SettingsPageContext,
+    SettingsPageDescriptor, SettingsTarget, SidebarTabDescriptor, StatusItemDescriptor,
+    UpdateCheckAction, ViewBuilder, ViewFocus, ViewTarget, WindowGateDescriptor,
+    WindowGatePredicate,
 };
 /// Revision-pinned state types hosted panes take.
 pub use gitcomet_state::diff_session::ChangeSource;
@@ -72,7 +79,8 @@ pub use id::{ContributionId, ExtensionId, IdError};
 pub use lifecycle::{HostNotifier, ShellEvent, Slot, SlotSignal, WindowExtension};
 pub use panes::{
     DiffAlign, DiffAnnotation, DiffAnnotations, DiffBar, DiffBarItem, DiffBarItemStyle, DiffBarRun,
-    DiffChangeStops, DiffFileNavigation, DiffFilePosition, DiffGlyph, DiffGutterAction,
+    DiffChangeStops, DiffFile, DiffFileDecor, DiffFileDecorProvider, DiffFileNavigation,
+    DiffFilePosition, DiffGlyph, DiffGutterAction, DiffHeaderButton, DiffHeaderButtonProvider,
     DiffHostedView, DiffInset, DiffLayout, DiffLegendItem, DiffLineRange, DiffLineSide, DiffPane,
     DiffPaneEvent, DiffPaneEventHandler, DiffPaneOptions, DiffPanePolicy, DiffPlacement,
     DiffRowDecor, DiffRowDecorProvider, DiffRowStyle, DiffScrollAnchor, DiffSelectionAction,

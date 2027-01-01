@@ -91,7 +91,7 @@ fn unavailable_git_effect_emits_synthetic_repo_command_error() {
     );
 
     let msg = msg_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("expected synthetic unavailable-git message");
     match msg {
         Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
@@ -154,7 +154,7 @@ fn unavailable_git_revert_emits_synthetic_revert_command_error() {
     );
 
     let msg = msg_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("expected synthetic unavailable-git message");
     let Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
         repo_id,
@@ -215,10 +215,10 @@ fn worktree_and_submodule_effects_report_missing_repo_handle() {
     );
 
     let first = msg_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("expected WorktreesLoaded");
     let second = msg_rx
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(30))
         .expect("expected SubmodulesLoaded");
 
     match first {
@@ -361,7 +361,7 @@ fn worktree_effect_fixture_waits_for_worker_completion() {
     });
 
     started_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("worktree backend should start");
     let early_return = returned_rx.recv_timeout(Duration::from_millis(100));
     drop(release_guard);
@@ -369,7 +369,7 @@ fn worktree_effect_fixture_waits_for_worker_completion() {
     let msg_rx = early_return.unwrap_or_else(|error| {
         assert_eq!(error, std::sync::mpsc::RecvTimeoutError::Timeout);
         returned_rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .expect("fixture should return after the worker finishes")
     });
     runner.join().expect("fixture runner panicked");

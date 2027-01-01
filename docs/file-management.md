@@ -3,6 +3,22 @@
 The Files sidebar operates on the working tree. Historical views remain revision
 previews. File operations do not stage changes.
 
+## Deleting files from the changes list
+
+Right-click a file in Staged, Unstaged, or Untracked and choose **Delete file**.
+If the file belongs to a selection, the menu shows the selected count. Review the
+paths and choose **Move to Trash**. Cancel keeps the files and the selection.
+
+This removes the working copy and keeps any staged content in the index. For
+example, deleting a partially staged file leaves the staged edits in place and
+shows an unstaged deletion. Use Undo in the Files sidebar to restore the working
+copy. Folders, submodules, unresolved conflicts, and missing files cannot be
+deleted through this action.
+
+**Discard changes** has a red icon because it can permanently remove local
+edits. The same color marks discard actions for selections, folders, unsaved
+edits, lines, and hunks.
+
 ## Explorer
 
 Click a file to preview it. Click a folder or its chevron to expand or collapse it
@@ -25,7 +41,8 @@ index.
 | Duplicate | Cmd-D | Ctrl-D |
 | Select all visible rows | Cmd-A | Ctrl-A |
 | Rename | F2 | F2 |
-| Open focused item | Enter | Enter |
+| Toggle the focused folder | Enter or Space | Enter or Space |
+| Preview the focused file | Enter | Enter |
 | Move focus and selection | Up / Down / Home / End | Up / Down / Home / End |
 | Extend selection | Shift + navigation | Shift + navigation |
 | Move focus without changing selection | Cmd + navigation | Ctrl + navigation |
@@ -38,7 +55,12 @@ These bindings are scoped to explorer focus. Text editing and terminal bindings
 remain available in their respective controls. Hidden files are visible by
 default, ignored files are hidden, and `.git` stays hidden. The Hidden and Ignored
 buttons change visibility. Explicit search can load ignored subtrees in the
-background; opening a hidden or ignored file explicitly reveals it.
+background. Opening a hidden or ignored file explicitly reveals it.
+
+In search results, a folder opens or closes with Space, Enter or a click.
+Those changes only affect the current results. Stepping through matches
+or changing the search opens the folders again. Clearing the search brings
+back the folder layout you had before searching.
 
 Copy and Cut use the selected items, falling back to the focused item when nothing
 is selected. Paste uses the focused folder, the focused file's parent, or the
@@ -60,6 +82,37 @@ Desktop clipboard payloads must contain native files, not plain text paths.
 Copying into the same folder or duplicating creates `name copy.ext`, followed by
 numbered variants. A move to the current location does nothing. Other collisions
 offer Keep Both, Replace, Skip, or Cancel; directory collisions also offer Merge.
+
+## Closing during a delete
+
+Closing a window, deleting its workspace or quitting while a delete is running
+opens a dialog instead. It lists each file or folder being moved to Trash or
+deleted permanently, and each worktree being removed. Closing a window lists
+that window's deletes. Quitting also lists deletes in other windows and
+worktree removals still running after their windows closed.
+
+| Row shows | Meaning |
+| --- | --- |
+| Spinner | The delete is still running. |
+| Check mark | It finished. |
+| Warning icon and **failed** | It did not complete. |
+| Warning icon and **stopped** | It was cancelled before it completed. |
+
+**Cancel** or Escape calls off the close. Running deletes carry on, except file
+deletes you have already stopped. The dialog stays open after the last delete
+ends, and nothing closes until you choose.
+
+While a delete is running, the red button reads **Close anyway**, **Quit
+anyway** or **Delete anyway**. It stops the running file deletes, reads
+**Stopping…** until they have stopped, and then closes. The worktree removal
+Git is running cannot be stopped, so the close does not wait for it. Removals
+run one at a time. When the app quits, it drops removals that have not
+started. This also applies if closing the last window quits the app.
+
+Once nothing is running, the button reads **Close window**, **Quit** or
+**Delete workspace**. The close then goes on to its other checks, such as
+unsaved edits. If another delete starts during those checks, the app asks
+about it before closing.
 
 ## Documents
 
@@ -123,6 +176,37 @@ If the visible image exceeds the 64 MiB tile cache, central tiles retain full
 detail and peripheral areas use the smaller preview. Reducing the pane size
 allows the entire view to fit within that budget.
 
+### Comparing two images
+
+When both revisions have an image, the bottom bar offers three views.
+
+| View | What you see | Controls |
+| --- | --- | --- |
+| **Side by side** | The old and new images in separate panes. This is the default. | Use **Linked zoom & pan** to switch between shared and independent controls. |
+| **Swipe** | A (before) on the left of the divider and B (after) on the right. | Drag the divider to reveal more of either image. Left and Right move it by 2 percentage points. |
+| **Transparency** | A blend of the two images. At 0% you see only A. At 100% you see only B, including its transparent areas. | Click or drag the slider. Left and Right change the share of B by 5 percentage points. |
+
+Use Tab to focus the divider or slider. Home and End take it to either end.
+Double-click to return to 50%. Opening a different file resets both positions.
+
+Swipe and Transparency align the images at their top-left corners. Zoom, pan
+and pause affect both images together. Fit uses the maximum width and height
+across the two images. Swipe loads detail only for the visible part of each
+image.
+
+Added or deleted images and standalone files show one image. Conflict previews
+keep their separate panes.
+
+### Transparency grid
+
+Turn on **Transparency grid** to see a checkerboard through transparent pixels
+in raster images and SVGs. The grid works in all three views, standalone files
+and conflict previews. Its squares stay the same size as you zoom. With the
+grid off, SVGs have a white background.
+
+GitComet remembers the comparison view and grid setting across windows,
+repositories and restarts.
+
 ## Diagram previews
 
 Mermaid files (`.mmd`, `.mermaid`) and Mermaid code blocks in Markdown previews
@@ -173,15 +257,18 @@ the native transfer after completion; native completion alone does not remove
 the source file.
 
 Rollback storage uses `.gitcomet-operation-*` directories on the affected
-filesystem, preferring the temporary directory, then the repository's Git
-directory, then the affected parent. Before moving retained data, `recovery.log`
-records both native paths with percent-escaped native path bytes. Recovery data
-survives an interrupted process or an unsuccessful rollback. The log is not
-fsynced: renames are not fsynced either, so after a power loss it can name a
-move that did not land -- it over-reports rather than under-reports, which is
-what a log read by hand wants. Recovery after a crash is manual: inspect the
-recorded paths and retain conflicting current files before restoring parked
-items. The session journal is not replayed after restart.
+filesystem. GitComet tries the temporary directory, the app state directory,
+the repository's Git directory and the affected parent in that order. On
+Linux, it checks mount IDs when available so Undo can restore files in a
+bind-mounted worktree even when Trash is on a different mount.
+
+Before moving retained data, `recovery.log` records both native paths with
+percent-escaped native path bytes. Recovery data survives an interrupted
+process or an unsuccessful rollback. Neither the log nor the renames are
+synced to disk. After a power loss the log can include moves that never
+finished. To recover manually, inspect the recorded paths and retain
+conflicting current files before restoring parked items. GitComet does
+not replay the session journal after restart.
 
 ## Verification and native acceptance
 
@@ -201,13 +288,26 @@ cargo fmt --manifest-path crates/gitcomet-filesystem-native/Cargo.toml --check
 cargo clippy --workspace --all-targets --all-features
 ```
 
-The native Trash test is intentionally opt-in because it uses the current user's
+The native Trash tests are opt-in because they use the current user's
 Trash. The cross-filesystem test uses `/dev/shm` on Linux when it is a distinct
 filesystem:
 
 ```sh
 cargo test -p gitcomet-core native_trash_restores_the_exact_entry -- --ignored
+cargo test -p gitcomet-core native_worktree_trash -- --ignored
 cargo test -p gitcomet-core cross_filesystem_move_and_its_undo_redo
+```
+
+To check a Linux bind mount with Bubblewrap, mount a temporary directory
+over itself. The test creates a worktree under `/tmp` and a private Trash
+under `TMPDIR`. The two directories have the same device number and distinct
+mount IDs. The test moves the file to Trash and restores it with Undo.
+
+```sh
+scratch=$(mktemp -d /tmp/gitcomet-undo.XXXXXX)
+bwrap --bind / / --dev /dev --bind "$scratch" "$scratch" --setenv TMPDIR "$scratch" \
+  cargo test --locked --profile ci-test -p gitcomet-core --lib worktree_trash_preserves_undo_across
+rmdir "$scratch"
 ```
 
 Both GPUI dependencies use the same published commit. Platform implementation and

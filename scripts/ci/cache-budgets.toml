@@ -1,15 +1,17 @@
-# Cache budgets for scripts/ci/cache.py. They live here, not in cache.py, because cache.py's bytes are
-# part of every cache key: a budget change must not turn every bundle cold.
-
-# report.py fails a dev push whose CI caches exceed this; GitHub itself evicts beyond 10 GB.
+# Leave room for non-validation caches and replacement bundles.
 allowance_bytes = 8_200_000_000
 
-# One shared bundle per OS family: crate files, the sparse index and git databases (522 MiB on Linux).
-sources_mib = 576
+# Each budget is the bundle's measured size plus an equal share, about 250 MiB, of what the
+# allowance leaves. docs/ci-performance-plan.md holds the measurements; split again from new ones.
 
-# Compiled bundles for the three longest jobs. Measured on dev push 38886019692 (2026-10-16):
-# macos15-x64 1367 MiB (previously 1454 MiB), windows-arm64 2061 MiB; windows-x64 2073 MiB in a later push.
+# One bundle per OS family containing downloads, the index, Git databases and checkouts.
+[sources_mib]
+linux = 800
+darwin = 800
+windows = 1196
+
+# Per compatible image. Intel can keep two during runner image rollouts.
 [compiled_mib]
-macos15-x64-workspace-ci-test = 1536
-windows-x64-workspace-ci-test = 2240
-windows-arm64-workspace-ci-test = 2224
+macos15-x64-workspace-ci-test = 1064
+windows-x64-workspace-ci-test = 1408
+windows-arm64-workspace-ci-test = 1408

@@ -230,6 +230,21 @@ fn unified_reader_trims_crlf_line_endings() {
     assert_eq!(diff.lines[2].text.as_ref(), "+new");
 }
 
+#[test]
+fn file_side_presence_distinguishes_empty_text_from_an_absent_file() {
+    let path = PathBuf::from("a.txt");
+    let before = Some(String::new());
+    let after = Some("text\n".to_string());
+    let file = |old, new| FileDiffText::new(path.clone(), old, new).present_side();
+    assert_eq!(file(before.clone(), after.clone()), None);
+    assert_eq!(file(before.clone(), None), Some(DiffPreviewTextSide::Old));
+    assert_eq!(file(None, after), Some(DiffPreviewTextSide::New));
+    assert_eq!(file(None, None), None);
+    let source = FileDiffTextSource::new(path.clone());
+    let file = FileDiffText::new_sources(path, None, Some(source));
+    assert_eq!(file.present_side(), Some(DiffPreviewTextSide::New));
+}
+
 fn target(path: &str) -> DiffTarget {
     DiffTarget::working_tree(PathBuf::from(path), DiffArea::Unstaged)
 }
@@ -504,7 +519,7 @@ fn commit_struct_is_constructible() {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
     let commit = Commit {
         id: CommitId("1".into()),
-        parent_ids: smallvec::smallvec![CommitId("0".into())],
+        parent_ids: smallvec::SmallVec::from([CommitId("0".into())]),
         summary: "test".into(),
         author: "me".into(),
         time: now,
@@ -642,6 +657,7 @@ mod file_status_count_tests {
             path: PathBuf::from("a.txt"),
             kind,
             conflict: None,
+            submodule: None,
         }
     }
 
@@ -914,4 +930,23 @@ fn stash_messages_split_into_branch_subject_and_base() {
     );
     assert_eq!(StashMessage::parse("On main: ").title(), "Stash");
     assert_eq!(StashMessage::parse("").title(), "Stash");
+}
+
+#[cfg(unix)]
+#[test]
+fn diff_source_identity_distinguishes_a_replacement_with_the_same_length_and_mtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file");
+    std::fs::write(&path, "old").unwrap();
+    let original = FileDiffTextSource::new(path.clone());
+    let replacement = dir.path().join("other");
+    std::fs::write(&replacement, "new").unwrap();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(&replacement)
+        .unwrap();
+    file.set_modified(std::fs::metadata(&path).unwrap().modified().unwrap())
+        .unwrap();
+    std::fs::rename(replacement, &path).unwrap();
+    assert_ne!(original.identity, FileDiffTextSource::new(path).identity);
 }

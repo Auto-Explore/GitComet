@@ -20,9 +20,11 @@ use gpui::{
 pub mod controls;
 mod platform;
 mod root_hook;
+mod title_bar;
 
 pub use platform::*;
 pub use root_hook::WindowRootHook;
+pub use title_bar::{TitleBarState, TitledWindow, resizable_frame, title_bar, titlebar_options};
 
 pub const CLIENT_SIDE_DECORATION_INSET_PX: f32 = 10.0;
 pub const TITLE_BAR_HEIGHT_PX: f32 = 38.0;
@@ -181,11 +183,10 @@ pub fn window_top_left_corner(window: &Window) -> Point<Pixels> {
 
 /// The decoration inset the client-side frame pads around the window surface, per
 /// side: `inset` on every edge the compositor has not tiled, nothing for a
-/// native or suppressed frame. `window_frame` pads by it and popovers fit
-/// inside it.
+/// native frame. A square client frame still needs its resize band.
 pub fn frame_insets(decorations: Decorations, inset: Pixels) -> gpui::Edges<Pixels> {
     match decorations {
-        Decorations::Client { tiling } if !should_suppress_window_frame(decorations) => {
+        Decorations::Client { tiling } => {
             let side = |tiled: bool| if tiled { px(0.0) } else { inset };
             gpui::Edges {
                 top: side(tiling.top),
@@ -262,12 +263,7 @@ pub fn titlebar_control_button(
                         .child(
                             // Hovering anywhere in the hitbox recolors the
                             // glyph itself — deliberately no background plate.
-                            gpui::svg()
-                                .path(icon_path)
-                                .w(icon_size)
-                                .h(icon_size)
-                                .flex_shrink_0()
-                                .text_color(idle_color)
+                            crate::icons::svg_icon(icon_path, idle_color, icon_size)
                                 .group_hover_style(id, move |s| s.text_color(hover_color)),
                         ),
                 ),
@@ -404,6 +400,16 @@ pub fn resize_edge(
     }
 }
 
+/// The width [`window_frame`] leaves its content: the window less the
+/// frame's side insets and its outline.
+pub fn window_frame_content_width(window: &Window, ui_scale_percent: u32) -> Pixels {
+    let decorations = window.window_decorations();
+    let insets = frame_insets(decorations, window_frame_visual_inset(ui_scale_percent));
+    let outlined = !should_suppress_window_frame(decorations) && should_draw_window_frame_outline();
+    let outline = if outlined { px(2.0) } else { px(0.0) };
+    window.viewport_size().width - insets.left - insets.right - outline
+}
+
 pub fn window_frame(
     theme: AppTheme,
     decorations: Decorations,
@@ -413,10 +419,18 @@ pub fn window_frame(
 ) -> AnyElement {
     let suppress_frame = should_suppress_window_frame(decorations);
     let insets = frame_insets(decorations, window_frame_visual_inset(ui_scale_percent));
+    // WSLg passes pointer input straight through fully transparent pixels.
+    // Give just the Wayland resize band the lowest nonzero alpha. With a
+    // native title bar XWayland owns resizing and there is no band.
+    let band = if suppress_frame && matches!(decorations, Decorations::Client { .. }) {
+        gpui::rgba(0x00000001)
+    } else {
+        gpui::rgba(0x00000000)
+    };
     let outer = div()
         .id("window_frame")
         .size_full()
-        .bg(gpui::rgba(0x00000000))
+        .bg(band)
         .pt(insets.top)
         .pb(insets.bottom)
         .pl(insets.left)

@@ -7,6 +7,9 @@ inputs:
   source-writer:
     description: Designated native writer for this OS family
     default: "false"
+  measure-cache:
+    description: Pack both applicable layers locally on manual runs
+    default: "false"
 # Cache state comes from the job environment ci-setup exported (CI_CACHE_*, CI_SOURCE_*, CI_COLD_CACHE).
 # Status functions here only see this action's own steps. Packing needs the whole job to have
 # succeeded (a skipped compile would leave units out), so those steps read job.status.
@@ -19,28 +22,46 @@ runs:
       if: ${{ !cancelled() && job.status == 'success' && env.CI_CACHE_COMPILED == 'true' }}
       shell: bash
       run: python3 scripts/ci/cache.py check-compiled
+    - name: Measure cache sizes without saving
+      if: ${{ !cancelled() && job.status == 'success' && github.event_name == 'workflow_dispatch' && inputs.measure-cache == 'true' }}
+      shell: bash
+      run: |
+        result=0
+        python3 scripts/ci/cache.py pack-sources --bundle target/ci-cache/probe-sources.tar.zst || result=1
+        if [[ "$CI_CACHE_COMPILED" == true ]]; then
+          python3 scripts/ci/cache.py pack-compiled --context "$CI_CACHE_CONTEXT" --bundle target/ci-cache/probe-compiled.tar.zst || result=1
+        fi
+        exit "$result"
     - name: Pack compiled dependency cache
       id: compiled
-      if: ${{ !cancelled() && job.status == 'success' && env.CI_COLD_CACHE != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && env.CI_CACHE_COMPILED == 'true' && env.CI_CACHE_HIT != 'true' }}
+      if: ${{ !cancelled() && job.status == 'success' && env.CI_COLD_CACHE != 'true' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && env.CI_CACHE_COMPILED == 'true' && env.CI_CACHE_HIT != 'true' }}
       shell: bash
-      run: python3 scripts/ci/cache.py pack-compiled --context "$CI_CACHE_CONTEXT" --bundle "$RUNNER_TEMP/gitcomet-ci-compiled.tar.gz"
+      run: python3 scripts/ci/cache.py pack-compiled --context "$CI_CACHE_CONTEXT" --bundle target/ci-cache/compiled.tar.zst
     - name: Save compiled dependency cache
       if: ${{ !cancelled() && steps.compiled.outcome == 'success' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/gitcomet-ci-compiled.tar.gz
+        path: target/ci-cache/compiled.tar.zst
         key: ${{ env.CI_CACHE_KEY }}
+    - name: Record compiled cache upload time
+      if: steps.compiled.outcome == 'success'
+      shell: bash
+      run: python3 scripts/ci/cache.py record-upload --layer compiled --transfer-start "${{ steps.compiled.outputs.transfer-start }}"
     - name: Pack shared source cache
       id: sources
-      if: ${{ !cancelled() && job.status == 'success' && env.CI_COLD_CACHE != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.source-writer == 'true' && env.CI_SOURCE_HIT != 'true' && env.CI_SOURCE_KEY != '' }}
+      if: ${{ !cancelled() && job.status == 'success' && env.CI_COLD_CACHE != 'true' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.source-writer == 'true' && env.CI_SOURCE_HIT != 'true' && env.CI_SOURCE_KEY != '' }}
       shell: bash
-      run: python3 scripts/ci/cache.py pack-sources --bundle "$RUNNER_TEMP/gitcomet-ci-sources.tar.gz"
+      run: python3 scripts/ci/cache.py pack-sources --bundle target/ci-cache/sources.tar.zst
     - name: Save shared source cache
       if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/gitcomet-ci-sources.tar.gz
+        path: target/ci-cache/sources.tar.zst
         key: ${{ env.CI_SOURCE_KEY }}
+    - name: Record sources cache upload time
+      if: steps.sources.outcome == 'success'
+      shell: bash
+      run: python3 scripts/ci/cache.py record-upload --layer sources --transfer-start "${{ steps.sources.outputs.transfer-start }}"
     - name: Publish CI diagnostics
       if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

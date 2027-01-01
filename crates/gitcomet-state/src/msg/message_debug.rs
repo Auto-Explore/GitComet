@@ -21,6 +21,9 @@ impl std::fmt::Debug for InternalMsg {
                 .field("repo_id", repo_id)
                 .field("lifetime", lifetime)
                 .finish(),
+            InternalMsg::RepoTabsTracked(batch) => {
+                f.debug_tuple("RepoTabsTracked").field(batch).finish()
+            }
             InternalMsg::QuiesceRepository { common_dir, .. } => f
                 .debug_struct("QuiesceRepository")
                 .field("common_dir", common_dir)
@@ -254,6 +257,11 @@ impl std::fmt::Debug for InternalMsg {
                 .field("repo_id", repo_id)
                 .field("result", result)
                 .finish(),
+            InternalMsg::CommitAuthorsLoaded { repo_id, result } => f
+                .debug_struct("CommitAuthorsLoaded")
+                .field("repo_id", repo_id)
+                .field("result", result)
+                .finish(),
             InternalMsg::RecentCommitMessagesLoaded {
                 repo_id,
                 request_rev,
@@ -389,6 +397,7 @@ impl std::fmt::Debug for InternalMsg {
                 .field("repo_id", repo_id)
                 .field("result", result)
                 .finish(),
+            InternalMsg::GitFlow(message) => f.debug_tuple("GitFlow").field(message).finish(),
             InternalMsg::LfsLocksLoaded { repo_id, result } => f
                 .debug_struct("LfsLocksLoaded")
                 .field("repo_id", repo_id)
@@ -420,37 +429,14 @@ impl std::fmt::Debug for InternalMsg {
                 .field("source", source)
                 .field("result", result)
                 .finish(),
-            InternalMsg::SubmoduleAddTrustChecked {
+            InternalMsg::SubmoduleTrustChecked {
                 repo_id,
-                url,
-                path,
-                branch,
-                name,
-                force,
+                operation,
                 result,
             } => f
-                .debug_struct("SubmoduleAddTrustChecked")
+                .debug_struct("SubmoduleTrustChecked")
                 .field("repo_id", repo_id)
-                .field("url", url)
-                .field("path", path)
-                .field("branch", branch)
-                .field("name", name)
-                .field("force", force)
-                .field("result", result)
-                .finish(),
-            InternalMsg::SubmoduleUpdateTrustChecked { repo_id, result } => f
-                .debug_struct("SubmoduleUpdateTrustChecked")
-                .field("repo_id", repo_id)
-                .field("result", result)
-                .finish(),
-            InternalMsg::SubmoduleLoadTrustChecked {
-                repo_id,
-                path,
-                result,
-            } => f
-                .debug_struct("SubmoduleLoadTrustChecked")
-                .field("repo_id", repo_id)
-                .field("path", path)
+                .field("operation", operation)
                 .field("result", result)
                 .finish(),
             InternalMsg::CommitDetailsLoaded {
@@ -663,6 +649,16 @@ impl std::fmt::Debug for InternalMsg {
                 .field("paths", paths)
                 .field("result", result)
                 .finish(),
+            InternalMsg::SubmoduleCheckoutReported { repo_id, report } => f
+                .debug_struct("SubmoduleCheckoutReported")
+                .field("repo_id", repo_id)
+                .field("report", report)
+                .finish(),
+            InternalMsg::SubmodulePointersFollowed { repo_id, report } => f
+                .debug_struct("SubmodulePointersFollowed")
+                .field("repo_id", repo_id)
+                .field("report", report)
+                .finish(),
             InternalMsg::BranchAlreadyExists { action, prompt } => f
                 .debug_struct("BranchAlreadyExists")
                 .field("action", action)
@@ -688,11 +684,18 @@ impl std::fmt::Debug for InternalMsg {
             InternalMsg::CommitFinished {
                 repo_id,
                 request,
+                shelve,
                 result,
             } => f
                 .debug_struct("CommitFinished")
                 .field("repo_id", repo_id)
                 .field("request", request)
+                .field("shelve", shelve)
+                .field("result", result)
+                .finish(),
+            InternalMsg::SubmoduleRecorded { repo_id, result } => f
+                .debug_struct("SubmoduleRecorded")
+                .field("repo_id", repo_id)
                 .field("result", result)
                 .finish(),
             InternalMsg::SafePushAfterCommitFinished {

@@ -3,7 +3,7 @@ use super::super::canvas_text::line_metrics_scaled;
 use super::super::diff_text::hash_rgba_bits as hash_rgba;
 use super::super::*;
 use super::AnnotArea;
-use super::BlameColumnLayout;
+use super::BlameLabel;
 use super::RowBlamePaint;
 use super::diff_scaled_px;
 use super::hash_shared_string;
@@ -11,7 +11,6 @@ use super::interaction::diff_canvas_click_target;
 use super::interaction::install_blame_annotation_hover_handler;
 use super::interaction::install_blame_annotation_mouse_handler;
 use super::paint_centered_svg_icon;
-use super::paint_gutter_text;
 use gpui::App;
 use gpui::Bounds;
 use gpui::CursorStyle;
@@ -64,12 +63,20 @@ pub(in crate::view) const DIFF_ANNOTATION_PRIOR_ICON: &str = "icons/undo.svg";
 
 pub(in crate::view) const DIFF_ANNOTATION_BROWSE_ICON: &str = "icons/history.svg";
 
-pub(in crate::view) fn blame_column_layout(
-    column_left: Pixels,
-    column_width: Pixels,
-    row_top: Pixels,
-    row_height: Pixels,
+#[derive(Clone, Debug)]
+struct BlameColumnLayout {
+    border: Bounds<Pixels>,
+    when: Bounds<Pixels>,
+    initials: Bounds<Pixels>,
+    message: Bounds<Pixels>,
+    prior_icon: Bounds<Pixels>,
+    browse_icon: Bounds<Pixels>,
+}
+
+fn blame_column_layout(
+    bounds: Bounds<Pixels>,
     ui_scale_percent: u32,
+    blame: &RowBlamePaint,
 ) -> BlameColumnLayout {
     let border_w = diff_scaled_px(DIFF_ANNOTATION_BORDER_WIDTH_PX, ui_scale_percent);
     let gap = diff_scaled_px(DIFF_ANNOTATION_GAP_PX, ui_scale_percent);
@@ -77,23 +84,49 @@ pub(in crate::view) fn blame_column_layout(
     let initials_w = diff_scaled_px(DIFF_ANNOTATION_INITIALS_WIDTH_PX, ui_scale_percent);
     let icon_w = diff_scaled_px(DIFF_ANNOTATION_ICON_WIDTH_PX, ui_scale_percent);
 
-    let right = column_left + column_width;
-    let cell = |x: Pixels, w: Pixels| Bounds::new(point(x, row_top), size(w, row_height));
-
-    let browse_x = right - gap - icon_w;
-    let prior_x = browse_x - gap - icon_w;
-    let when_x = column_left + border_w + gap;
-    let initials_x = when_x + when_w + gap;
-    let message_x = initials_x + initials_w + gap;
-    let message_w = (prior_x - gap - message_x).max(px(0.0));
+    let cell =
+        |x: Pixels, w: Pixels| Bounds::new(point(x, bounds.top()), size(w, bounds.size.height));
+    let border = cell(bounds.left(), border_w);
+    let mut left = border.right() + gap;
+    let local = blame.commit_id.is_uncommitted();
+    let browse_x = if local {
+        bounds.right()
+    } else {
+        (bounds.right() - gap - icon_w).max(left)
+    };
+    let prior_x = if local && blame.prior_commit.is_none() {
+        browse_x
+    } else {
+        (browse_x - gap - icon_w).max(left)
+    };
+    let right = (prior_x - gap).max(left);
+    let text_width = right - left;
+    let mut take = |width: Pixels, reserve: Pixels| {
+        let room = right - left;
+        if room < width + reserve {
+            return cell(left, px(0.0));
+        }
+        let area = cell(left, width);
+        left = (area.right() + gap).min(right);
+        area
+    };
+    let when = if local {
+        take(text_width, px(0.0))
+    } else {
+        take(when_w, initials_w + gap * 2.0 + when_w * 0.5)
+    };
+    let initials = take(initials_w, gap + initials_w);
 
     BlameColumnLayout {
-        border: cell(column_left, border_w),
-        when_x,
-        initials: cell(initials_x, initials_w),
-        message: cell(message_x, message_w),
-        prior_icon: cell(prior_x, icon_w),
-        browse_icon: cell(browse_x, icon_w),
+        border,
+        when,
+        initials,
+        message: cell(left, right - left),
+        prior_icon: cell(prior_x, icon_w.min(browse_x - prior_x)),
+        browse_icon: cell(
+            browse_x,
+            icon_w.min((bounds.right() - browse_x).max(px(0.0))),
+        ),
     }
 }
 
@@ -115,14 +148,13 @@ pub(super) fn mix_blame_revision(
     hover.hash(&mut hasher);
     if let Some(blame) = blame {
         hash_rgba(&mut hasher, blame.border);
-        blame.show_text.hash(&mut hasher);
         // `when` is time-relative ("3 days ago") so it changes for the same commit
         // as time passes — it must stay in the key. `initials`, `summary` and
         // `body` are NOT hashed: they are pure functions of `commit_id` (a given
         // commit always yields the same author/summary/body), so the commit id
         // hashed below already covers them. This avoids re-hashing a potentially
         // multi-KB commit body for every annotated row on every frame.
-        hash_shared_string(&mut hasher, &blame.when);
+        hash_shared_string(&mut hasher, &blame.label.when);
         blame.commit_id.0.as_ref().hash(&mut hasher);
         blame.prior_exists.hash(&mut hasher);
         blame
@@ -208,27 +240,22 @@ fn paint_blame_annotation(
     window: &mut Window,
     cx: &mut App,
 ) {
-    window.paint_quad(PaintQuad::new(layout.border).background(blame.border));
-
-    if !blame.show_text {
-        return;
-    }
-
-    paint_gutter_text(
-        &blame.when,
-        layout.when_x,
+    paint_truncated_text(
+        &blame.label.when,
+        layout.when.left(),
         y,
+        layout.when.size.width,
         text_color,
         when_metrics,
         style,
         window,
         cx,
     );
-    if !blame.initials.is_empty() {
+    if layout.initials.size.width > px(0.0) && !blame.label.initials.is_empty() {
         let mut style = style.clone();
         style.color = text_color.into_color();
         let initials = components::fit_author_initials(
-            &blame.initials,
+            &blame.label.initials,
             metrics.font_size,
             size(layout.initials.size.width, metrics.line_height),
             &style,
@@ -250,7 +277,7 @@ fn paint_blame_annotation(
             text_color
         };
         paint_truncated_text(
-            &blame.summary,
+            &blame.label.summary,
             layout.message.left(),
             y,
             layout.message.size.width,
@@ -360,57 +387,115 @@ fn paint_blame_dot(
 /// Hitboxes for annotation sub-column interactive areas.
 #[derive(Clone, Debug)]
 pub(super) struct AnnotHitboxes {
+    layout: BlameColumnLayout,
     pub(super) message: Hitbox,
     pub(super) prior_icon: Hitbox,
     pub(super) browse_icon: Hitbox,
 }
 
-/// Paint the annotation column for one row: border bar, text, icons, and
-/// hover effects. Installs click handlers and sets cursor + tooltip via hitboxes.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn render_blame_column(
-    blame: &RowBlamePaint,
-    row_bounds: Bounds<Pixels>,
-    annot_w: Pixels,
-    y: Pixels,
-    theme: AppTheme,
-    metrics: LineMetrics,
-    when_metrics: LineMetrics,
+pub(super) struct BlameColumn {
+    bounds: Bounds<Pixels>,
     ui_scale_percent: u32,
-    visible_ix: usize,
-    annot_hitboxes: Option<&AnnotHitboxes>,
-    view: &Entity<DiffRenderer>,
-    style: &TextStyle,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let layout = blame_column_layout(
-        row_bounds.left(),
-        annot_w,
-        row_bounds.top(),
-        row_bounds.size.height,
-        ui_scale_percent,
-    );
+    blame: Option<RowBlamePaint>,
+    hitboxes: Option<AnnotHitboxes>,
+}
 
-    let navigable = blame_commit_is_navigable(&blame.commit_id);
-    // "View file at parent commit": committed lines whose parent has the file, or
-    // uncommitted ("Now") lines carrying a base revision (the state before the
-    // local change).
-    let prior_enabled = (blame.prior_exists && navigable) || blame.prior_commit.is_some();
-    // The commit message opens commit details — only for real commits.
-    let message_enabled = navigable;
-    // Hide "view file at this commit" when already viewing that commit (a dot is
-    // painted there instead) and for uncommitted lines (no commit to browse).
-    let browse_enabled = navigable && !blame.is_viewed_commit;
-    // Drive the hover highlight from stored hover state (updated by the hover
-    // handler on real hover transitions) rather than the live cursor position,
-    // so this matches the value folded into the canvas revision key.
-    let hovered = view
-        .read(cx)
-        .blame_annot_hover
-        .and_then(|(ix, area)| (ix == visible_ix).then_some(area));
+impl BlameColumn {
+    pub(super) fn prepaint(
+        window: &mut Window,
+        row: Bounds<Pixels>,
+        width: Pixels,
+        ui_scale_percent: u32,
+        blame: Option<RowBlamePaint>,
+    ) -> Option<Self> {
+        if width <= px(0.0) {
+            return None;
+        }
+        let clip = window.content_mask().bounds;
+        let bounds = Bounds::new(
+            point(row.left().max(clip.left()), row.top()),
+            size(width, row.size.height),
+        );
+        if bounds.left() > row.left() {
+            window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
+        }
+        let hitboxes = blame.as_ref().and_then(|blame| {
+            let top = blame.label.place(bounds, clip)?;
+            let layout = blame_column_layout(
+                Bounds::new(point(bounds.left(), top), bounds.size),
+                ui_scale_percent,
+                blame,
+            );
+            let mut hitbox = |area: Bounds<Pixels>| {
+                window.insert_hitbox(area.intersect(&clip), HitboxBehavior::Normal)
+            };
+            Some(AnnotHitboxes {
+                message: hitbox(layout.message),
+                prior_icon: hitbox(layout.prior_icon),
+                browse_icon: hitbox(layout.browse_icon),
+                layout,
+            })
+        });
+        Some(Self {
+            bounds,
+            ui_scale_percent,
+            blame,
+            hitboxes,
+        })
+    }
 
-    if let Some(hb) = annot_hitboxes {
+    pub(super) fn paint(
+        self,
+        theme: AppTheme,
+        visible_ix: usize,
+        view: &Entity<DiffRenderer>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Self {
+            bounds,
+            ui_scale_percent,
+            blame,
+            hitboxes,
+        } = self;
+        window.paint_quad(
+            PaintQuad::new(super::row_bg_fill_bounds(bounds))
+                .background(theme.colors.surface.panel),
+        );
+        let Some(blame) = &blame else {
+            return;
+        };
+        let border_w = diff_scaled_px(DIFF_ANNOTATION_BORDER_WIDTH_PX, ui_scale_percent);
+        let border = Bounds::new(
+            bounds.origin,
+            size(border_w.min(bounds.size.width), bounds.size.height),
+        );
+        window.paint_quad(PaintQuad::new(border).background(blame.border));
+        let Some(hb) = hitboxes
+            .as_ref()
+            .filter(|_| blame.label.paint_row.get() == Some(bounds.top()))
+        else {
+            return;
+        };
+        let layout = &hb.layout;
+        let navigable = blame_commit_is_navigable(&blame.commit_id);
+        // "View file at parent commit": committed lines whose parent has the file, or
+        // uncommitted ("Now") lines carrying a base revision (the state before the
+        // local change).
+        let prior_enabled = (blame.prior_exists && navigable) || blame.prior_commit.is_some();
+        // The commit message opens commit details — only for real commits.
+        let message_enabled = navigable;
+        // Hide "view file at this commit" when already viewing that commit (a dot is
+        // painted there instead) and for uncommitted lines (no commit to browse).
+        let browse_enabled = navigable && !blame.is_viewed_commit;
+        // Drive the hover highlight from stored hover state (updated by the hover
+        // handler on real hover transitions) rather than the live cursor position,
+        // so this matches the value folded into the canvas revision key.
+        let hovered = view
+            .read(cx)
+            .blame_annot_hover
+            .and_then(|(ix, area)| (ix == visible_ix).then_some(area));
+
         if message_enabled {
             window.set_cursor_style(CursorStyle::PointingHand, &hb.message);
         }
@@ -420,85 +505,69 @@ pub(super) fn render_blame_column(
         if browse_enabled {
             window.set_cursor_style(CursorStyle::PointingHand, &hb.browse_icon);
         }
-    }
 
-    paint_blame_annotation(
-        blame,
-        &layout,
-        y,
-        theme.colors.foreground.secondary,
-        theme,
-        metrics,
-        when_metrics,
-        hovered,
-        prior_enabled,
-        browse_enabled,
-        ui_scale_percent,
-        style,
-        window,
-        cx,
-    );
-
-    if blame.show_text
-        && (message_enabled || prior_enabled || browse_enabled)
-        && let Some(hb) = annot_hitboxes
-    {
-        install_blame_annotation_mouse_handler(
-            window,
-            view,
-            diff_canvas_click_target(view, visible_ix, "blame", cx),
-            &hb.message,
-            &hb.prior_icon,
-            &hb.browse_icon,
-            blame.commit_id.clone(),
-            blame.path.clone(),
-            blame.source_path.clone(),
-            blame.prior_commit.clone(),
-            message_enabled,
+        let metrics = super::line_metrics(window, theme);
+        let y = super::center_text_y(layout.border, metrics.line_height);
+        paint_blame_annotation(
+            blame,
+            layout,
+            y,
+            theme.colors.foreground.secondary,
+            theme,
+            metrics,
+            line_metrics_scaled(window, theme, 0.85),
+            hovered,
             prior_enabled,
             browse_enabled,
-        );
-        install_blame_annotation_hover_handler(
+            ui_scale_percent,
+            &super::diff_text_style(window),
             window,
-            view,
-            visible_ix,
-            hb,
-            blame.summary.clone(),
-            blame.body.clone(),
-            message_enabled,
-            prior_enabled,
-            browse_enabled,
+            cx,
         );
+
+        if message_enabled || prior_enabled || browse_enabled {
+            install_blame_annotation_mouse_handler(
+                window,
+                view,
+                diff_canvas_click_target(view, visible_ix, "blame", cx),
+                &hb.message,
+                &hb.prior_icon,
+                &hb.browse_icon,
+                blame.commit_id.clone(),
+                blame.path.clone(),
+                blame.source_path.clone(),
+                blame.prior_commit.clone(),
+                message_enabled,
+                prior_enabled,
+                browse_enabled,
+            );
+            install_blame_annotation_hover_handler(
+                window,
+                view,
+                visible_ix,
+                hb,
+                blame.label.summary.clone(),
+                blame.label.body.clone(),
+                message_enabled,
+                prior_enabled,
+                browse_enabled,
+            );
+        }
     }
 }
 
-pub(super) fn build_annot_hitboxes(
-    window: &mut Window,
-    row_bounds: Bounds<Pixels>,
-    annot_w: Pixels,
-    ui_scale_percent: u32,
-) -> Option<AnnotHitboxes> {
-    if annot_w <= px(0.0) {
-        return None;
+impl BlameLabel {
+    fn place(&self, row: Bounds<Pixels>, clip: Bounds<Pixels>) -> Option<Pixels> {
+        let top = self.stream_top.unwrap_or(clip.top()).max(clip.top());
+        if row.bottom() <= top || row.top() >= clip.bottom() {
+            return None;
+        }
+        let y = match self.paint_row.get() {
+            None => row.top(),
+            Some(first) if first < top && row.top() - top < row.size.height => top,
+            Some(_) => return None,
+        };
+        self.paint_row.set(Some(row.top()));
+        Some(y)
     }
-    let layout = blame_column_layout(
-        row_bounds.left(),
-        annot_w,
-        row_bounds.top(),
-        row_bounds.size.height,
-        ui_scale_percent,
-    );
-    let clip = window.content_mask().bounds;
-    Some(AnnotHitboxes {
-        message: window.insert_hitbox(layout.message.intersect(&clip), HitboxBehavior::Normal),
-        prior_icon: window
-            .insert_hitbox(layout.prior_icon.intersect(&clip), HitboxBehavior::Normal),
-        browse_icon: window
-            .insert_hitbox(layout.browse_icon.intersect(&clip), HitboxBehavior::Normal),
-    })
-}
-
-/// Smaller font metrics for the "X ago" sub-column in the annotation panel.
-pub(super) fn line_metrics_annot_when(window: &Window, theme: AppTheme) -> LineMetrics {
-    line_metrics_scaled(window, theme, 0.85)
 }

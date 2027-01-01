@@ -9,13 +9,12 @@ fn model_for_view(view: ChangeTrackingView) -> ContextMenuModel {
 
     ContextMenuModel::new(vec![
         ContextMenuItem::Header("Change tracking".into()),
-        ContextMenuItem::Description("Controls how Untracked files are grouped".into()),
         ContextMenuItem::Separator,
         ContextMenuItem::Entry {
             label: ChangeTrackingView::Combined.menu_label().into(),
             icon: check(view == ChangeTrackingView::Combined),
             shortcut: Some("C".into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetChangeTrackingView {
                 view: ChangeTrackingView::Combined,
             }),
@@ -24,7 +23,7 @@ fn model_for_view(view: ChangeTrackingView) -> ContextMenuModel {
             label: ChangeTrackingView::SplitUntracked.menu_label().into(),
             icon: check(view == ChangeTrackingView::SplitUntracked),
             shortcut: Some("S".into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetChangeTrackingView {
                 view: ChangeTrackingView::SplitUntracked,
             }),

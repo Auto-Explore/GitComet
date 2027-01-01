@@ -53,6 +53,52 @@ pub(in crate::view) enum DiffPaneInput {
 }
 
 impl DiffPaneInput {
+    pub fn snapshot(
+        path: PathBuf,
+        patch: Option<Arc<gitcomet_core::domain::Diff>>,
+        file: Option<Arc<gitcomet_core::domain::FileDiffText>>,
+        revision: u64,
+    ) -> Self {
+        use gitcomet_core::domain::DiffTarget;
+        use gitcomet_state::model::Loadable;
+        let target = patch
+            .as_ref()
+            .map(|patch| patch.target.clone())
+            .unwrap_or_else(|| DiffTarget::working_tree(path.clone(), DiffArea::Unstaged));
+        Self::from_snapshot(
+            path,
+            DiffState {
+                diff_target: Some(target),
+                diff: patch.map(Loadable::Ready).unwrap_or(Loadable::NotLoaded),
+                diff_file: Loadable::Ready(file),
+                ..Default::default()
+            },
+            revision,
+        )
+    }
+
+    pub fn from_snapshot(path: PathBuf, state: DiffState, revision: u64) -> Self {
+        Self::Snapshot {
+            state: Arc::new(DiffState {
+                diff_target_rev: revision,
+                diff_state_rev: revision,
+                diff_rev: revision,
+                diff_file_rev: revision,
+                ..state
+            }),
+            path,
+        }
+    }
+
+    /// A hosted patch can name a single file without supplying either text.
+    /// Only the lines in the patch are available in that case.
+    pub(super) fn is_patch_only_snapshot(&self) -> bool {
+        use gitcomet_state::model::Loadable;
+        matches!(self, Self::Snapshot { state, .. }
+            if matches!(state.diff, Loadable::Ready(_))
+                && matches!(state.diff_file, Loadable::Ready(None)))
+    }
+
     #[cfg(test)]
     pub fn selected(state: Arc<AppState>) -> Self {
         Self::selected_with_index(state, &Default::default())
@@ -290,6 +336,47 @@ mod tests {
         assert_ne!(
             DiffRenderer::notify_fingerprint_for(&first),
             DiffRenderer::notify_fingerprint_for(&changed)
+        );
+    }
+
+    #[test]
+    fn the_unselected_commit_badge_moves_the_fingerprint() {
+        let mut base = RepoState::new_opening(
+            RepoId(72),
+            gitcomet_core::domain::RepoSpec {
+                workdir: PathBuf::from("/repository"),
+            },
+        );
+        base.diff_state.diff_target = Some(gitcomet_core::domain::DiffTarget::commit(
+            gitcomet_core::domain::CommitId("a".into()),
+            PathBuf::from("a.rs"),
+        ));
+        let input = |selected: &str, follow: bool| {
+            let mut repo = base.clone();
+            repo.history_state.selected_commit =
+                Some(gitcomet_core::domain::CommitId(selected.into()));
+            repo.history_state.pending_diff_follow =
+                follow.then(|| gitcomet_state::model::PendingDiffFollow {
+                    commit_id: gitcomet_core::domain::CommitId(selected.into()),
+                    diff_target_rev: 0,
+                    stage: gitcomet_state::model::DiffFollowStage::AwaitingDetails,
+                });
+            DiffRenderer::notify_fingerprint_for(&DiffPaneInput::selected(Arc::new(AppState {
+                active_repo: Some(repo.id),
+                repos: vec![repo],
+                ..AppState::test_default()
+            })))
+        };
+        assert_ne!(input("a", false), input("b", false), "the badge appears");
+        assert_eq!(
+            input("a", false),
+            input("b", true),
+            "no badge while the diff waits to follow"
+        );
+        assert_eq!(
+            input("b", false),
+            input("c", false),
+            "only the badge's presence repaints, not each selection"
         );
     }
 }

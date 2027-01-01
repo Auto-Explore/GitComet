@@ -19,10 +19,9 @@ use gitcomet_ui_kit::theme::{AppTheme, ThemeGeneration};
 use gitcomet_ui_kit::{Scrollbar, ScrollbarAxis, ScrollbarDriver};
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Element, ElementId, Entity, FocusHandle, FontWeight, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ShapedLine, Style, WeakEntity, Window, div, point, px,
-    size,
+    App, Bounds, Entity, FocusHandle, FontWeight, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ShapedLine, WeakEntity, Window, div,
+    point, px, size,
 };
 use palette::IntoColor;
 use std::time::{Duration, Instant};
@@ -231,60 +230,16 @@ struct TerminalSelectionTracker {
     view: Entity<TerminalViewportView>,
 }
 
-impl IntoElement for TerminalSelectionTracker {
-    type Element = Self;
+impl gpui::IntoElement for TerminalSelectionTracker {
+    type Element = gitcomet_ui_kit::paint_hook::PaintHookElement<Self>;
 
     fn into_element(self) -> Self::Element {
-        self
+        gitcomet_ui_kit::paint_hook::PaintHookElement(self)
     }
 }
 
-impl Element for TerminalSelectionTracker {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        let mut style = Style::default();
-        style.size.width = px(0.0).into();
-        style.size.height = px(0.0).into();
-        (window.request_layout(style, [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Self::PrepaintState {
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+impl gitcomet_ui_kit::paint_hook::PaintHook for TerminalSelectionTracker {
+    fn paint(&mut self, window: &mut Window, cx: &mut App) {
         if self.view.read(cx).focus_handle.is_focused(window) {
             let view = self.view.clone();
             let window_handle = window.window_handle();
@@ -687,19 +642,22 @@ impl TerminalViewportView {
     ) {
         match action {
             TerminalCommand::Copy => {
-                let text = self.selected_text().unwrap_or_else(|| {
-                    // Keyboard Copy also works without a selection.
-                    if copy_source == gitcomet_ui_kit::clipboard::CopySource::TerminalShortcut
-                        && !self.has_selection()
-                    {
-                        self.copy_visible_screen()
-                    } else {
-                        String::new()
-                    }
-                });
-                if !text.is_empty() {
-                    gitcomet_ui_kit::clipboard::write_text(cx, text, copy_source);
-                }
+                let (text, subject) = if let Some(text) = self.selected_text() {
+                    (text, "Terminal selection")
+                } else if copy_source == gitcomet_ui_kit::clipboard::CopySource::TerminalShortcut
+                    && !self.has_selection()
+                {
+                    (self.copy_visible_screen(), "Terminal screen")
+                } else {
+                    return;
+                };
+                gitcomet_ui_kit::clipboard::copy_text(
+                    window.window_handle().window_id(),
+                    text,
+                    copy_source,
+                    subject,
+                    cx,
+                );
             }
             TerminalCommand::Paste => {
                 if let Some(text) = gitcomet_ui_kit::clipboard::read_text(cx) {
@@ -1059,7 +1017,7 @@ impl TerminalViewportView {
             // click that lands on no word or line does the same.
             self.selection_drag_unit = anchor
                 .filter(|_| unit != SelectionUnit::Char)
-                .and_then(|point| self.selection_unit_at(unit, point))
+                .and_then(|point| self.selection_unit_at(unit, point, false))
                 .map(|(start, end)| UnitAnchor { unit, start, end });
             match self.selection_drag_unit {
                 Some(picked) => {
@@ -1208,7 +1166,7 @@ impl TerminalViewportView {
         };
         if let Some(picked) = self.selection_drag_unit {
             let under_pointer = self
-                .selection_unit_at(picked.unit, point)
+                .selection_unit_at(picked.unit, point, true)
                 .unwrap_or((point, point));
             let (start, end) = picked.extend(under_pointer);
             let span = (Some(start), Some(end));
@@ -1230,17 +1188,32 @@ impl TerminalViewportView {
         true
     }
 
-    /// The `unit` holding `point`, as its first and last cell: the word under
-    /// it, or its whole line. `None` where there is no such unit, as on
-    /// whitespace.
+    /// The inclusive cell span under the pointer for a click or drag.
     fn selection_unit_at(
         &self,
         unit: SelectionUnit,
         point: TerminalGridPoint,
+        dragging: bool,
     ) -> Option<(TerminalGridPoint, TerminalGridPoint)> {
         match unit {
             SelectionUnit::Char => Some((point, point)),
-            SelectionUnit::Word => self.word_range_at(point),
+            SelectionUnit::Word => {
+                let term = self.term_lock.as_ref()?.lock();
+                let grid = term.grid();
+                // Check the row under the same lock as the read. A resize or
+                // scrollback eviction can invalidate a previously hit cell.
+                if point.row
+                    != terminal_clamp_grid_row(point.row, grid.history_size(), grid.screen_lines())
+                {
+                    return None;
+                }
+                let row = &grid[Line(point.row)][..];
+                let (left, right) = terminal_word_bounds(row, point.col as usize, dragging)?;
+                Some((
+                    TerminalGridPoint::new(point.row, left as u16),
+                    TerminalGridPoint::new(point.row, right as u16),
+                ))
+            }
             SelectionUnit::Line => {
                 let last_col = self.grid_geometry()?.columns.checked_sub(1)?;
                 Some((
@@ -1337,47 +1310,6 @@ impl TerminalViewportView {
         scrolled || extended
     }
 
-    /// Word boundaries (inclusive) for the cell at `point`, or `None` when the
-    /// cell is whitespace. Operates in viewport/grid coordinates.
-    pub(super) fn word_range_at(
-        &self,
-        point: TerminalGridPoint,
-    ) -> Option<(TerminalGridPoint, TerminalGridPoint)> {
-        let term_lock = self.term_lock.as_ref()?;
-        // Dimensions from the live grid, so a row captured before a resize or a
-        // scrollback eviction cannot index out of range.
-        let geometry = self.grid_geometry()?;
-        let cols = geometry.columns;
-        if cols == 0 || point.col as usize >= cols {
-            return None;
-        }
-        if point.row
-            != terminal_clamp_grid_row(point.row, geometry.history_size, geometry.screen_lines)
-        {
-            return None;
-        }
-        let chars: Vec<char> = {
-            let term = term_lock.lock();
-            let grid = term.grid();
-            let line = Line(point.row);
-            (0..cols)
-                .map(|c| {
-                    let cell = &grid[line][Column(c)];
-                    if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                        ' '
-                    } else {
-                        cell.c
-                    }
-                })
-                .collect()
-        };
-        let (left, right) = terminal_word_bounds(&chars, point.col as usize)?;
-        Some((
-            TerminalGridPoint::new(point.row, left as u16),
-            TerminalGridPoint::new(point.row, right as u16),
-        ))
-    }
-
     pub(super) fn queue_mouse_event(
         &mut self,
         position: Point<Pixels>,
@@ -1469,15 +1401,13 @@ impl TerminalViewportView {
             let fresh = term_lock
                 .try_lock_unfair()
                 .map(|term| make_terminal_content(&term));
-            let content = if let Some(content) = fresh {
-                self.last_content = Some(content.clone());
-                content
-            } else {
-                self.schedule_paint_retry(cx);
-                let Some(content) = self.last_content.clone() else {
-                    return TerminalCanvasPaintState::default();
-                };
-                content
+            match fresh {
+                Some(content) => self.last_content = Some(content),
+                None => self.schedule_paint_retry(cx),
+            }
+            // Borrowed: a copy would be one allocation of every cell per frame.
+            let Some(content) = self.last_content.as_ref() else {
+                return TerminalCanvasPaintState::default();
             };
             let display_offset = content.display_offset;
 
@@ -1778,39 +1708,33 @@ impl Render for TerminalViewportView {
                         // full-height gutter once there is scrollback, so text under
                         // it could neither be clicked to start a selection nor be
                         // read with the thumb drawn over it.
-                        div()
+                        div().w_full().h_full().pr(Scrollbar::gutter()).child({
+                            let focus_handle = self.focus_handle.clone();
+                            let pty_sender = self.pty_sender.clone();
+                            let view = view.clone();
+                            gpui::canvas(
+                                move |bounds, window, cx| {
+                                    view.update(cx, |this, cx| {
+                                        this.build_terminal_canvas_paint_state(bounds, window, cx)
+                                    })
+                                },
+                                move |_bounds, paint_state, window, cx| {
+                                    if gitcomet_ui_kit::window_focus::is_active(
+                                        &focus_handle,
+                                        window,
+                                    ) {
+                                        let ime_handler = TerminalTextInputHandler::new(
+                                            focus_handle.clone(),
+                                            pty_sender.clone(),
+                                        );
+                                        window.handle_input(&focus_handle, ime_handler, cx);
+                                    }
+                                    paint_terminal_canvas_state(paint_state, theme, window, cx);
+                                },
+                            )
                             .w_full()
                             .h_full()
-                            .pr(Scrollbar::gutter(ScrollbarAxis::Vertical))
-                            .child({
-                                let focus_handle = self.focus_handle.clone();
-                                let pty_sender = self.pty_sender.clone();
-                                let view = view.clone();
-                                gpui::canvas(
-                                    move |bounds, window, cx| {
-                                        view.update(cx, |this, cx| {
-                                            this.build_terminal_canvas_paint_state(
-                                                bounds, window, cx,
-                                            )
-                                        })
-                                    },
-                                    move |_bounds, paint_state, window, cx| {
-                                        if gitcomet_ui_kit::window_focus::is_active(
-                                            &focus_handle,
-                                            window,
-                                        ) {
-                                            let ime_handler = TerminalTextInputHandler::new(
-                                                focus_handle.clone(),
-                                                pty_sender.clone(),
-                                            );
-                                            window.handle_input(&focus_handle, ime_handler, cx);
-                                        }
-                                        paint_terminal_canvas_state(paint_state, theme, window, cx);
-                                    },
-                                )
-                                .w_full()
-                                .h_full()
-                            }),
+                        }),
                     )
                     .child({
                         let line_height = self
@@ -1832,7 +1756,6 @@ impl Render for TerminalViewportView {
                                     .map_or(0, |c| c.display_offset),
                             },
                         )
-                        .always_visible()
                         .render(theme)
                     }),
             )
@@ -1847,10 +1770,7 @@ fn terminal_text_style(theme: AppTheme, window: &Window, cx: &mut gpui::App) -> 
     style.font_family = gitcomet_ui_kit::font_preferences::current_editor_font_family(cx).into();
     style.font_features = gpui::FontFeatures::disable_ligatures();
     style.font_weight = FontWeight::NORMAL;
-    let appearance =
-        cx.update_default_global::<gitcomet_ui_kit::appearance::Appearance, _>(|appearance, _| {
-            *appearance
-        });
+    let appearance = gitcomet_ui_kit::appearance::current(cx);
     style.font_size = gitcomet_ui_kit::ui_scale::design_px_from_window(
         appearance.editor_font_size_px as f32,
         window,
@@ -1882,11 +1802,11 @@ fn terminal_layout_cache(mut base_style: gpui::TextStyle, window: &Window) -> Te
     let line_height = terminal_line_height(font_size);
     base_style.line_height = line_height.into();
     let font_id = window.text_system().resolve_font(&base_style.font());
+    // A symbol or emoji face has no "m"; a monospace cell is about 0.6 em wide.
     let cell_width = window
         .text_system()
         .advance(font_id, font_size, 'm')
-        .unwrap()
-        .width
+        .map_or(font_size * 0.6, |advance| advance.width)
         .max(px(1.0));
     let metrics = TerminalTextMetrics {
         font_size,

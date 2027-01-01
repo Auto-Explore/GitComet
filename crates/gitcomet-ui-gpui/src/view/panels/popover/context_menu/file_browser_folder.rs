@@ -9,28 +9,12 @@ pub(super) fn model(
     this: &PopoverHost,
     repo_id: RepoId,
     path: &std::path::Path,
+    is_expanded: bool,
 ) -> ContextMenuModel {
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
     let source = repo
         .map(|repo| repo.file_browser.source.clone())
         .unwrap_or_default();
-    // `Arc<PathBuf>` borrows as `PathBuf` but not as `Path`, so a caller holding
-    // a `&Path` has to hand the set an owned copy. Only the `PathBuf` though —
-    // wrapping it in an `Arc` as well would allocate a control block per repaint
-    // to answer one lookup, and the set never sees the `Arc`.
-    let is_expanded = repo.is_some_and(|repo| {
-        repo.file_browser
-            .expanded_dirs
-            .contains(&path.to_path_buf())
-    });
-    // While a search filters the tree, every directory renders force-expanded
-    // and `expanded_dirs` is ignored entirely — the reducer freezes the set for
-    // exactly that reason. Offer the toggles as unavailable rather than as
-    // controls that silently do nothing.
-    //
-    // The predicate has to be the tree's own: a whitespace-only query is stored
-    // verbatim but produces no matchers, so the tree is *not* filtered and the
-    // toggles must stay live.
     let filtered_by_search = repo.is_some_and(|repo| {
         crate::view::panes::file_browser_search_is_active(&repo.file_browser.search_query)
     });
@@ -46,14 +30,14 @@ pub(super) fn model(
                 label: if is_expanded { "Collapse" } else { "Expand" }.into(),
                 icon: Some(
                     if is_expanded {
-                        "icons/chevron_down.svg"
+                        "icons/chevron_up.svg"
                     } else {
-                        "icons/chevron_right.svg"
+                        "icons/chevron_down.svg"
                     }
                     .into(),
                 ),
                 shortcut: None,
-                disabled: filtered_by_search,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::ToggleFileBrowserDir {
                     repo_id,
                     path: path.to_path_buf(),
@@ -61,9 +45,11 @@ pub(super) fn model(
             });
             items.push(ContextMenuItem::Entry {
                 label: "Expand all under here".into(),
-                icon: Some("icons/arrow_down_to_line.svg".into()),
+                icon: Some("icons/chevron_down.svg".into()),
                 shortcut: None,
-                disabled: filtered_by_search,
+                disabled_reason: (filtered_by_search).then_some(
+                    "Clear the file search to expand or collapse nested folders.".into(),
+                ),
                 action: Box::new(ContextMenuAction::SetFileBrowserDirExpandedRecursive {
                     repo_id,
                     path: path.to_path_buf(),
@@ -72,9 +58,11 @@ pub(super) fn model(
             });
             items.push(ContextMenuItem::Entry {
                 label: "Collapse all under here".into(),
-                icon: Some("icons/arrow_up_to_line.svg".into()),
+                icon: Some("icons/chevron_up.svg".into()),
                 shortcut: None,
-                disabled: filtered_by_search,
+                disabled_reason: (filtered_by_search).then_some(
+                    "Clear the file search to expand or collapse nested folders.".into(),
+                ),
                 action: Box::new(ContextMenuAction::SetFileBrowserDirExpandedRecursive {
                     repo_id,
                     path: path.to_path_buf(),
@@ -97,7 +85,7 @@ pub(super) fn model(
                 label: "Open folder location".into(),
                 icon: Some("icons/folder.svg".into()),
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 // `open_file_location` opens a directory rather than revealing it in
                 // its parent, so this lands inside the folder.
                 action: Box::new(ContextMenuAction::OpenFileLocation {
@@ -112,7 +100,7 @@ pub(super) fn model(
                     label: "Open in code editor".into(),
                     icon: Some("icons/open_external.svg".into()),
                     shortcut: None,
-                    disabled: false,
+                    disabled_reason: None,
                     action: Box::new(ContextMenuAction::OpenInCodeEditor {
                         repo_id: Some(repo_id),
                         path: path.to_path_buf(),

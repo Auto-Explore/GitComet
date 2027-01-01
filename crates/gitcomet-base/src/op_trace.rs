@@ -42,7 +42,8 @@ pub enum Stage {
     InputHandled,
     /// A message was handed to the store. `label`: message kind.
     Dispatch,
-    /// The store worker took a message off its queue. `a`: queue delay (ns).
+    /// The store worker took a message off its queue. `a`: queue delay (ns),
+    /// `b`: commands already read and still deferred by the worker.
     Received,
     /// A reducer pass finished and published state. `a`: reducer duration
     /// (ns), `b`: publication sequence number.

@@ -300,7 +300,7 @@ fn the_rewrap_marks_only_the_renamed_column_in_split(cx: &mut gpui::TestAppConte
                     ),
                     vec!["State"]
                 );
-                assert_eq!(pane.diff_nav_entries(), vec![select], "one stop");
+                assert_eq!(pane.diff_nav_entries().as_ref(), [select], "one stop");
             });
         });
     });
@@ -633,8 +633,8 @@ fn a_risky_break_marks_its_text_moved_in_split(cx: &mut gpui::TestAppContext) {
                     FileDiffRowKind::Add
                 );
                 assert_eq!(
-                    pane.diff_nav_entries(),
-                    vec![visible_ix_for_line(pane, "    return")],
+                    pane.diff_nav_entries().as_ref(),
+                    [visible_ix_for_line(pane, "    return")],
                     "the moved text is the one stop"
                 );
             });
@@ -903,7 +903,7 @@ fn layout_changes_visual_capture() {
     handle
         .update(&mut cx, |view, window, cx| {
             view.open_popover_at(
-                PopoverKind::DiffActionMenu.invoked_by("diff_action_menu".into()),
+                PopoverKind::DiffMenu.invoked_by("diff_action_menu".into()),
                 point(px(1121.0), px(112.0)),
                 window,
                 cx,
@@ -1167,7 +1167,7 @@ fn review_states_visual_capture() {
         handle
             .update(cx, |view, window, cx| {
                 view.open_popover_at(
-                    PopoverKind::DiffActionMenu.invoked_by("diff_action_menu".into()),
+                    PopoverKind::DiffMenu.invoked_by("diff_action_menu".into()),
                     point(px(1121.0), px(112.0)),
                     window,
                     cx,

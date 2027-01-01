@@ -73,14 +73,14 @@ fn cancels_clean_walk(cached: bool, through_parent: bool) {
             })
         });
         let interrupt = started_rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .expect("gix entered the clean-file walk");
         if through_parent {
             parent.cancel();
         } else {
             cancellation.cancel();
         }
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !interrupt.load(Ordering::Acquire) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(1));
         }

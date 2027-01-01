@@ -651,9 +651,6 @@ fn prepare_conflict_text_for_canvas(
     }
 }
 
-#[cfg(test)]
-use super::diff_text::whitespace_visible_text;
-
 fn px_2(window: &Window) -> Pixels {
     window.rem_size() * 0.5
 }
@@ -1054,11 +1051,5 @@ mod tests {
         assert_eq!(prepared.text.as_ref(), "a·b→↵");
         assert!(prepared.highlights.is_empty());
         assert_eq!(prepared.highlights_hash, 0);
-    }
-
-    #[test]
-    fn whitespace_visible_text_marks_all_whitespace_kinds() {
-        let display = whitespace_visible_text(" \t\r\n");
-        assert_eq!(display.as_ref(), "·→␍↵");
     }
 }

@@ -148,7 +148,12 @@ fn local_failure_categories_override_earlier_authentication_rejections() {
 
 #[test]
 fn verified_passphrase_is_cached_before_retry_and_survives_merge_failure() {
-    let _lock = super::super::staged_auth_test_lock();
+    if !gitcomet_core::test_support::child_test::in_isolated_auth_test(
+        module_path!(),
+        "verified_passphrase_is_cached_before_retry_and_survives_merge_failure",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("key");
@@ -196,7 +201,12 @@ fn verified_passphrase_is_cached_before_retry_and_survives_merge_failure() {
 
 #[test]
 fn rejected_validation_stays_inline_without_replaying_or_logging_a_failure() {
-    let _lock = super::super::staged_auth_test_lock();
+    if !gitcomet_core::test_support::child_test::in_isolated_auth_test(
+        module_path!(),
+        "rejected_validation_stays_inline_without_replaying_or_logging_a_failure",
+    ) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("key");
     std::fs::write(&path, "key fixture").unwrap();
@@ -287,7 +297,12 @@ fn rejected_validation_stays_inline_without_replaying_or_logging_a_failure() {
 
 #[test]
 fn unknown_validation_replays_bound_credentials_without_caching_or_reprompting() {
-    let _lock = super::super::staged_auth_test_lock();
+    if !gitcomet_core::test_support::child_test::in_isolated_auth_test(
+        module_path!(),
+        "unknown_validation_replays_bound_credentials_without_caching_or_reprompting",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("key");
@@ -330,7 +345,12 @@ fn unknown_validation_replays_bound_credentials_without_caching_or_reprompting()
 
 #[test]
 fn cancel_or_replacement_invalidates_validation_and_late_cache_writes() {
-    let _lock = super::super::staged_auth_test_lock();
+    if !gitcomet_core::test_support::child_test::in_isolated_auth_test(
+        module_path!(),
+        "cancel_or_replacement_invalidates_validation_and_late_cache_writes",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("key");
@@ -390,7 +410,6 @@ fn cancel_or_replacement_invalidates_validation_and_late_cache_writes() {
 
 #[test]
 fn username_password_retries_keep_rejections_inline_and_later_git_failures_terminal() {
-    let _lock = super::super::staged_auth_test_lock();
     let (mut repos, mut state) = setup_open_repo(RepoId(1), "/tmp/repo");
     let challenge = AuthChallenge::from_prompt(
         GitAuthKind::UsernamePassword,
@@ -483,7 +502,6 @@ fn username_password_retries_keep_rejections_inline_and_later_git_failures_termi
 
 #[test]
 fn structured_rejected_credentials_and_new_key_challenges_preserve_their_identity() {
-    let _lock = super::super::staged_auth_test_lock();
     let (mut repos, mut state) = setup_open_repo(RepoId(1), "/tmp/repo");
     let challenge = AuthChallenge::from_prompt(
         GitAuthKind::UsernamePassword,
@@ -525,7 +543,12 @@ fn structured_rejected_credentials_and_new_key_challenges_preserve_their_identit
 
 #[test]
 fn security_key_pin_is_replayed_directly_and_its_rejection_says_pin() {
-    let _lock = super::super::staged_auth_test_lock();
+    if !gitcomet_core::test_support::child_test::in_isolated_auth_test(
+        module_path!(),
+        "security_key_pin_is_replayed_directly_and_its_rejection_says_pin",
+    ) {
+        return;
+    }
     clear_session_passphrase();
     let (mut repos, mut state) = setup_open_repo(RepoId(1), "/tmp/repo");
     let pin = AuthChallenge::from_prompt(
@@ -583,7 +606,6 @@ fn security_key_pin_is_replayed_directly_and_its_rejection_says_pin() {
 
 #[test]
 fn rejected_credentials_keep_what_git_printed() {
-    let _lock = super::super::staged_auth_test_lock();
     let (mut repos, mut state) = setup_open_repo(RepoId(1), "/tmp/repo");
     let challenge = AuthChallenge::from_prompt(
         GitAuthKind::UsernamePassword,

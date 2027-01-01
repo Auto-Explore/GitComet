@@ -31,6 +31,25 @@ struct StatusViewInputs {
 }
 
 impl StatusViewInputs {
+    fn action_disabled_reason(&self) -> Option<&'static str> {
+        self.local_actions_in_flight
+            .then_some("Wait for the current Git operation to finish.")
+    }
+
+    fn stage_section_disabled_reason(
+        &self,
+        section: StatusSectionState,
+        empty: &'static str,
+    ) -> Option<&'static str> {
+        self.action_disabled_reason().or_else(|| {
+            (section.count == 0).then_some(if section.loading {
+                "Wait for file status to load."
+            } else {
+                empty
+            })
+        })
+    }
+
     fn state(&self, section: StatusSection) -> StatusSectionState {
         match section {
             StatusSection::CombinedUnstaged => self.unstaged,
@@ -53,7 +72,6 @@ struct StatusSectionNames {
     spinner_id: &'static str,
     empty_icon: &'static str,
     empty_title: &'static str,
-    empty_hint: &'static str,
 }
 
 const COMBINED_UNSTAGED_NAMES: StatusSectionNames = StatusSectionNames {
@@ -63,7 +81,6 @@ const COMBINED_UNSTAGED_NAMES: StatusSectionNames = StatusSectionNames {
     spinner_id: "unstaged_actions_spinner",
     empty_icon: "icons/check.svg",
     empty_title: "No unstaged changes",
-    empty_hint: "Edits to tracked files show up here.",
 };
 
 const UNTRACKED_NAMES: StatusSectionNames = StatusSectionNames {
@@ -73,7 +90,6 @@ const UNTRACKED_NAMES: StatusSectionNames = StatusSectionNames {
     spinner_id: "untracked_actions_spinner",
     empty_icon: "icons/plus.svg",
     empty_title: "No untracked files",
-    empty_hint: "New files show up here.",
 };
 
 const SPLIT_UNSTAGED_NAMES: StatusSectionNames = StatusSectionNames {
@@ -83,7 +99,6 @@ const SPLIT_UNSTAGED_NAMES: StatusSectionNames = StatusSectionNames {
     spinner_id: "split_unstaged_actions_spinner",
     empty_icon: "icons/check.svg",
     empty_title: "No unstaged changes",
-    empty_hint: "Edits to tracked files show up here.",
 };
 
 const STAGED_NAMES: StatusSectionNames = StatusSectionNames {
@@ -92,8 +107,7 @@ const STAGED_NAMES: StatusSectionNames = StatusSectionNames {
     controls_id_prefix: "status_staged",
     spinner_id: "staged_actions_spinner",
     empty_icon: "icons/check.svg",
-    empty_title: "Nothing staged yet",
-    empty_hint: "Stage files to include them in your commit.",
+    empty_title: "No staged changes",
 };
 
 impl DetailsPaneView {
@@ -129,16 +143,7 @@ impl DetailsPaneView {
                     .flex_1()
                     .min_h(px(0.0))
                     .child(status_sections)
-                    .child(
-                        // A rule above the commit box, in the same hairline as
-                        // the pane dividers.
-                        div()
-                            .px_2()
-                            .py_2()
-                            .border_t_1()
-                            .border_color(v.theme.colors.stroke.subtle)
-                            .child(self.commit_box(cx)),
-                    )
+                    .child(div().px_2().py_2().child(self.commit_box(cx)))
                     .into_any_element()
             } else {
                 components::empty_state(v.theme, "Changes", "No repository selected.")
@@ -402,7 +407,7 @@ impl DetailsPaneView {
                 crate::view::rows::FileListId::Status(names.section),
                 repo_id,
                 names.controls_id_prefix,
-                false,
+                None,
                 cx,
             )
         });
@@ -434,8 +439,7 @@ impl DetailsPaneView {
         actions.child(all_button).into_any_element()
     }
 
-    /// The dashed card an empty section shows, in the style of the sidebar's
-    /// empty sections.
+    /// The dashed card an empty section shows.
     fn status_empty_card(
         theme: AppTheme,
         ui_scale: crate::ui_scale::UiScale,
@@ -444,8 +448,8 @@ impl DetailsPaneView {
         div().w_full().px_2().py_2().child(
             div()
                 .flex()
-                .flex_col()
-                .gap_1()
+                .items_center()
+                .gap_2()
                 .px_3()
                 .py_2()
                 .border_1()
@@ -453,25 +457,14 @@ impl DetailsPaneView {
                 .border_color(theme.colors.stroke.default)
                 .rounded(px(6.0))
                 .text_size(theme.ui_text(13.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.colors.foreground.primary)
-                        .child(svg_icon(
-                            names.empty_icon,
-                            theme.colors.foreground.secondary,
-                            ui_scale.px(14.0),
-                        ))
-                        .child(names.empty_title),
-                )
-                .child(
-                    div()
-                        .text_color(theme.colors.foreground.secondary)
-                        .child(names.empty_hint),
-                ),
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.colors.foreground.primary)
+                .child(svg_icon(
+                    names.empty_icon,
+                    theme.colors.foreground.secondary,
+                    ui_scale.px(14.0),
+                ))
+                .child(names.empty_title),
         )
     }
 
@@ -502,20 +495,22 @@ impl DetailsPaneView {
         body: AnyElement,
         cx: &mut gpui::Context<Self>,
     ) -> Div {
-        self.status_section_container(names.section, cx)
+        let header = status_section_header(
+            components::content_header_height(
+                ui_scale::UiScale::from_percent(v.ui_scale_percent)
+                    .with_appearance(v.theme.metrics),
+            ),
+            names.header_id,
+            title,
+            watch_controls_for(names.section, v.watch_disabled)
+                .map(|reason| Self::watch_controls(v, reason, cx)),
+            (v.state(names.section).count > 0).then_some(actions),
+        );
+        self.status_section_container(names.section, header, cx)
             .flex()
             .flex_col()
             .min_h(px(STATUS_SECTION_MIN_HEIGHT_PX))
             .overflow_hidden()
-            .child(status_section_header(
-                v,
-                names.header_id,
-                title,
-                watch_controls_for(names.section, v.watch_disabled)
-                    .map(|reason| Self::watch_controls(v, reason, cx)),
-                v.state(names.section).count > 0,
-                actions,
-            ))
             .child(
                 div()
                     .flex()
@@ -646,8 +641,8 @@ impl DetailsPaneView {
             "stage_all",
             status_action_all_label(v.unstaged.labels, "Stage all changes"),
         )
-        .style(components::ButtonStyle::Subtle)
-        .disabled(v.local_actions_in_flight)
+        .disabled_reason(v.action_disabled_reason())
+        .tooltip("Stage all changes")
         .on_click(theme, cx, |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {
                 return;
@@ -656,7 +651,6 @@ impl DetailsPaneView {
             this.stage_all_with_conflict_confirmation(repo_id, Vec::new(), _w, cx);
         })
         .debug_selector(|| "stage_all_button".to_string())
-        .gitcomet_tooltip(theme, "Stage all changes".into())
     }
 
     /// Stages the section's selection; shared by the three unstaged sections.
@@ -674,8 +668,11 @@ impl DetailsPaneView {
             id,
             status_action_count_label(state.labels, "Stage", selected),
         )
-        .style(components::ButtonStyle::Subtle)
-        .disabled(v.local_actions_in_flight)
+        .disabled_reason(v.action_disabled_reason())
+        .tooltip(format!(
+            "Stage {selected} selected {}",
+            status_action_file_count(selected)
+        ))
         .on_click(theme, cx, move |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {
                 return;
@@ -697,18 +694,10 @@ impl DetailsPaneView {
                 cx,
             );
         });
-        let button = match debug_selector {
+        match debug_selector {
             Some(selector) => button.debug_selector(move || selector.to_string()),
             None => button,
-        };
-        button.gitcomet_tooltip(
-            theme,
-            format!(
-                "Stage {selected} selected {}",
-                status_action_file_count(selected)
-            )
-            .into(),
-        )
+        }
     }
 
     /// Asks to discard the section's selection; shared by the three unstaged
@@ -726,8 +715,11 @@ impl DetailsPaneView {
             id,
             status_action_count_label(state.labels, "Discard", selected),
         )
-        .style(components::ButtonStyle::Subtle)
-        .disabled(v.local_actions_in_flight)
+        .disabled_reason(v.action_disabled_reason())
+        .tooltip(format!(
+            "Discard changes in {selected} selected {}",
+            status_action_file_count(selected)
+        ))
         .on_click(theme, cx, move |this, e, window, cx| {
             let Some(repo_id) = this.active_repo_id() else {
                 return;
@@ -748,14 +740,6 @@ impl DetailsPaneView {
             );
             cx.notify();
         })
-        .gitcomet_tooltip(
-            theme,
-            format!(
-                "Discard changes in {selected} selected {}",
-                status_action_file_count(selected)
-            )
-            .into(),
-        )
     }
 
     fn stage_all_untracked_button(
@@ -767,8 +751,10 @@ impl DetailsPaneView {
             "stage_all_untracked",
             status_action_all_label(v.untracked.labels, "Stage all"),
         )
-        .style(components::ButtonStyle::Subtle)
-        .disabled(v.local_actions_in_flight || v.untracked.count == 0)
+        .disabled_reason(
+            v.stage_section_disabled_reason(v.untracked, "There are no untracked files to stage."),
+        )
+        .tooltip("Stage all untracked files")
         .on_click(theme, cx, move |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {
                 return;
@@ -789,7 +775,6 @@ impl DetailsPaneView {
             cx.notify();
         })
         .debug_selector(|| "stage_all_untracked_button".to_string())
-        .gitcomet_tooltip(theme, "Stage all untracked files".into())
     }
 
     fn stage_all_split_unstaged_button(
@@ -801,8 +786,11 @@ impl DetailsPaneView {
             "stage_all_split_unstaged",
             status_action_all_label(v.split_unstaged.labels, "Stage all"),
         )
-        .style(components::ButtonStyle::Subtle)
-        .disabled(v.local_actions_in_flight || v.split_unstaged.count == 0)
+        .disabled_reason(v.stage_section_disabled_reason(
+            v.split_unstaged,
+            "There are no unstaged changes to stage.",
+        ))
+        .tooltip("Stage all unstaged changes")
         .on_click(theme, cx, move |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {
                 return;
@@ -823,7 +811,6 @@ impl DetailsPaneView {
             );
         })
         .debug_selector(|| "stage_all_split_unstaged_button".to_string())
-        .gitcomet_tooltip(theme, "Stage all unstaged changes".into())
     }
 
     fn unstage_all_button(v: &StatusViewInputs, cx: &mut gpui::Context<Self>) -> Stateful<Div> {
@@ -832,8 +819,8 @@ impl DetailsPaneView {
             "unstage_all",
             status_action_all_label(v.staged.labels, "Unstage all changes"),
         )
-        .style(components::ButtonStyle::Subtle)
-        .disabled(v.local_actions_in_flight)
+        .disabled_reason(v.action_disabled_reason())
+        .tooltip("Unstage all changes")
         .on_click(theme, cx, |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {
                 return;
@@ -848,7 +835,6 @@ impl DetailsPaneView {
             cx.notify();
         })
         .debug_selector(|| "unstage_all_button".to_string())
-        .gitcomet_tooltip(theme, "Unstage all changes".into())
     }
 
     fn unstage_selected_button(
@@ -861,8 +847,11 @@ impl DetailsPaneView {
             "unstage_selected",
             status_action_count_label(v.staged.labels, "Unstage", selected_staged),
         )
-        .style(components::ButtonStyle::Subtle)
-        .disabled(v.local_actions_in_flight)
+        .disabled_reason(v.action_disabled_reason())
+        .tooltip(format!(
+            "Unstage {selected_staged} selected {}",
+            status_action_file_count(selected_staged)
+        ))
         .on_click(theme, cx, |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {
                 return;
@@ -882,14 +871,6 @@ impl DetailsPaneView {
             cx.notify();
         })
         .debug_selector(|| "unstage_selected_button".to_string())
-        .gitcomet_tooltip(
-            theme,
-            format!(
-                "Unstage {selected_staged} selected {}",
-                status_action_file_count(selected_staged)
-            )
-            .into(),
-        )
     }
 
     // Layout: split heights, resize handles, and the sections column.
@@ -1147,19 +1128,16 @@ impl DetailsPaneView {
 
 /// A section header: the title takes the slack and clips, the actions keep
 /// their width. With watch controls, the actions wrap below the title instead.
-fn status_section_header(
-    v: &StatusViewInputs,
-    id: &'static str,
+pub(in crate::view::panels) fn status_section_header(
+    height: Pixels,
+    id: impl Into<SharedString>,
     title: AnyElement,
     watch_controls: Option<Div>,
-    show_action: bool,
-    action: AnyElement,
+    action: Option<AnyElement>,
 ) -> AnyElement {
-    let height = components::content_header_height(
-        ui_scale::UiScale::from_percent(v.ui_scale_percent).with_appearance(v.theme.metrics),
-    );
+    let id = id.into();
     let header = div()
-        .id(id)
+        .id(id.clone())
         .debug_selector(move || id.to_string())
         .flex()
         .items_center()
@@ -1181,7 +1159,7 @@ fn status_section_header(
                     .child(title)
                     .child(controls),
             )
-            .when(show_action, |d| d.child(action))
+            .children(action)
             .into_any_element();
     }
     header
@@ -1197,7 +1175,7 @@ fn status_section_header(
                 .overflow_hidden()
                 .child(title),
         )
-        .when(show_action, |d| d.child(div().flex_none().child(action)))
+        .when_some(action, |d, action| d.child(div().flex_none().child(action)))
         .into_any_element()
 }
 
@@ -1239,7 +1217,10 @@ fn status_action_label_chars(section: StatusSection, selected: usize) -> (usize,
 }
 
 /// A plain bold section title (the staged section's).
-fn status_section_title(theme: AppTheme, label: &'static str) -> AnyElement {
+pub(in crate::view::panels) fn status_section_title(
+    theme: AppTheme,
+    label: &'static str,
+) -> AnyElement {
     div()
         .text_size(theme.ui_text(14.0))
         .font_weight(FontWeight::BOLD)

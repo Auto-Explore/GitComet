@@ -84,15 +84,20 @@ pub(super) fn panel(
 }
 
 impl PopoverHost {
-    pub(in crate::view) fn close_for_gate(
+    pub(in crate::view) fn set_window_gated(
         &mut self,
+        gated: bool,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self
-            .popover
-            .as_ref()
-            .is_some_and(|kind| !kind.survives_gate())
+        self.window_gated = gated;
+        // An open menu shows which of its rows the gate blocks.
+        cx.notify();
+        if gated
+            && self
+                .popover
+                .as_ref()
+                .is_some_and(|kind| !kind.survives_gate())
         {
             self.close_popover_and_restore_focus(window, cx);
         }
@@ -170,6 +175,11 @@ impl PopoverHost {
         }
     }
 
+    #[cfg(test)]
+    pub(in crate::view) fn holds_extension_dialog_for_tests(&self) -> bool {
+        self.extension_dialog.is_some()
+    }
+
     /// Closes dialog `dialog_id` if it is still the one showing.
     pub(in crate::view) fn close_extension_dialog(
         &mut self,
@@ -201,14 +211,21 @@ pub(in crate::view) fn hosted_menu_entries(
                 tooltip,
                 ..
             } => {
-                if let Some(tooltip) = tooltip {
-                    tooltips.insert(first + entries.len(), tooltip);
-                }
+                let tooltip =
+                    crate::view::extension_host::menu_action_tooltip(disabled, tooltip.as_ref());
+                let disabled_reason = if disabled {
+                    tooltip
+                } else {
+                    if let Some(tooltip) = tooltip {
+                        tooltips.insert(first + entries.len(), tooltip);
+                    }
+                    None
+                };
                 ContextMenuItem::Entry {
                     label: action.label().clone(),
                     icon,
                     shortcut: None,
-                    disabled,
+                    disabled_reason,
                     action: Box::new(ContextMenuAction::Hosted(action)),
                 }
             }

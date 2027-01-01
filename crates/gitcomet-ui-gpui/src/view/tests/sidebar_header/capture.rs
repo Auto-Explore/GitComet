@@ -30,8 +30,8 @@ fn sidebar_header_visual_capture() {
     handle
         .update(&mut cx, |view, window, cx| {
             test_support::push_test_state(view, state, cx);
-            view.select_routed_view(RoutedArea::Main, Some(0), window, cx);
             view.open_file_history(RepoId(1), "src/main.rs".into(), window, cx);
+            view.select_routed_view(RoutedArea::Main, Some(0), window, cx);
         })
         .unwrap();
     cx.run_until_parked();
@@ -78,6 +78,17 @@ fn sidebar_header_visual_capture() {
             .debug_bounds(handle.into(), "sidebar_header")
             .unwrap()
             .unwrap();
+        let active = match (name, selected) {
+            ("history", _) => "sidebar_tab_file_history_label",
+            (_, Some(1)) => "sidebar_tab_extension_1_label",
+            (_, Some(0)) => "sidebar_tab_extension_0_label",
+            _ => "sidebar_tab_branches_label",
+        };
+        let label = cx
+            .debug_bounds(handle.into(), active)
+            .unwrap()
+            .expect(active);
+        assert!(label.left() >= header.left() && label.right() <= header.right());
         println!("{name}: {header:?}");
     }
 }

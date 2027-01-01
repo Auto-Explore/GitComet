@@ -80,9 +80,59 @@ pub(crate) struct PreparedWindowBootstrap {
     git_probe_handoff: Option<Arc<GitBootstrapHandoff>>,
 }
 
+fn apply_store_preferences(store: &AppStore, preferences: &UiPreferences) {
+    store.dispatch(super::preference_sync::set_tab_grouping(
+        preferences.appearance.group_worktree_tabs,
+    ));
+    store.dispatch(Msg::SetRemoteUrlPolicy(
+        preferences.security.remote_url_policy,
+    ));
+    store.dispatch(Msg::SetGitLogSettings {
+        show_history_tags: preferences.history.show_tags,
+        tag_fetch_mode: preferences.history.tag_fetch_mode,
+        verify_commit_signatures: preferences.history.verify_commit_signatures,
+    });
+    store.dispatch(Msg::SetDefaultTagType(
+        preferences.repository.default_tag_type,
+    ));
+    store.dispatch(Msg::SetRemoteSettings(preferences.remotes.store_settings()));
+    store.dispatch(Msg::SetMaintenanceSettings(MaintenanceSettings {
+        recommend: preferences.maintenance.recommend,
+    }));
+    store.dispatch(Msg::SetSubmoduleSettings(preferences.submodules));
+    store.dispatch(Msg::SetFileBrowserSettings(FileBrowserSettings {
+        follow_selected_commit: preferences.history.files_follow_selected_commit,
+    }));
+    store.dispatch(Msg::SetLargeFileSettings(preferences.large_files));
+    store.dispatch(Msg::SetHistoryHiddenRefs(
+        preferences
+            .history
+            .hidden_ref_settings
+            .filter(gitcomet_core::identity::current().history_ref_presets()),
+    ));
+}
+
+fn apply_workspace_layout(session: &mut session::UiSession, layout: session::WorkspaceLayout) {
+    session.sidebar_width = layout.sidebar_width;
+    session.details_width = layout.details_width;
+    session.sidebar_collapsed = Some(layout.sidebar_collapsed);
+    session.change_tracking_height = layout.change_tracking_height;
+    session.untracked_height = layout.untracked_height;
+    session.diff_placement = layout.diff_placement;
+    session.history_split_height = layout.history_split_height;
+    session.side_panels = layout.side_panels;
+    session.external_diff_window = layout.external_diff_window;
+}
+
 impl PreparedWindowBootstrap {
-    pub(crate) fn new(store: &AppStore, config: GitCometViewConfig, cx: &mut App) -> Self {
-        let mut bootstrap = Self::from_session(store, config, session::load(), cx);
+    pub(crate) fn new(
+        store: &AppStore,
+        config: GitCometViewConfig,
+        session: session::UiSession,
+        cx: &mut App,
+    ) -> Self {
+        let mut bootstrap = Self::from_session(store, config, session, cx);
+        super::external_tools::ExternalTool::initialize(&bootstrap.ui_session, cx);
         if !cfg!(test)
             && let Some(handoff) = bootstrap.begin_git_probe_handoff(store)
         {
@@ -171,11 +221,7 @@ impl PreparedWindowBootstrap {
             WorkspaceBootstrap::Empty => {
                 ui_session.open_repos.clear();
                 ui_session.active_repo = None;
-                ui_session.sidebar_width = None;
-                ui_session.details_width = None;
-                ui_session.sidebar_collapsed = Some(false);
-                ui_session.change_tracking_height = None;
-                ui_session.untracked_height = None;
+                apply_workspace_layout(&mut ui_session, session::WorkspaceLayout::default());
                 (None, Vec::new(), None, None, None)
             }
             WorkspaceBootstrap::Saved(workspace) => {
@@ -184,11 +230,7 @@ impl PreparedWindowBootstrap {
                 ui_session
                     .active_repo
                     .clone_from(&workspace.active_repository);
-                ui_session.sidebar_width = workspace.layout.sidebar_width;
-                ui_session.details_width = workspace.layout.details_width;
-                ui_session.sidebar_collapsed = Some(workspace.layout.sidebar_collapsed);
-                ui_session.change_tracking_height = workspace.layout.change_tracking_height;
-                ui_session.untracked_height = workspace.layout.untracked_height;
+                apply_workspace_layout(&mut ui_session, workspace.layout);
                 (
                     Some(workspace.id),
                     workspace.repositories,
@@ -241,35 +283,9 @@ impl PreparedWindowBootstrap {
             ui_session.active_repo = Some(path.clone());
         }
 
-        let ui_preferences = UiPreferences::from_session(&ui_session);
-        let history_show_tags = ui_preferences.history.show_tags;
-        let history_tag_fetch_mode = ui_preferences.history.tag_fetch_mode;
-        let default_tag_type = ui_preferences.repository.default_tag_type;
-        let remote_settings = ui_preferences.remotes.store_settings();
+        let ui_preferences = UiPreferences::for_window(&ui_session, cx);
         store.set_auto_fetch_allowed(config.view_mode == GitCometViewMode::Normal);
-        store.dispatch(Msg::SetRemoteUrlPolicy(
-            ui_preferences.security.remote_url_policy,
-        ));
-        store.dispatch(Msg::SetGitLogSettings {
-            show_history_tags: history_show_tags,
-            tag_fetch_mode: history_tag_fetch_mode,
-            verify_commit_signatures: ui_preferences.history.verify_commit_signatures,
-        });
-        store.dispatch(Msg::SetDefaultTagType(default_tag_type));
-        store.dispatch(Msg::SetRemoteSettings(remote_settings));
-        store.dispatch(Msg::SetMaintenanceSettings(MaintenanceSettings {
-            recommend: ui_preferences.maintenance.recommend,
-        }));
-        store.dispatch(Msg::SetFileBrowserSettings(FileBrowserSettings {
-            follow_selected_commit: ui_preferences.history.files_follow_selected_commit,
-        }));
-        store.dispatch(Msg::SetLargeFileSettings(ui_preferences.large_files));
-        store.dispatch(Msg::SetHistoryHiddenRefs(
-            ui_preferences
-                .history
-                .hidden_ref_settings
-                .filter(gitcomet_core::identity::current().history_ref_presets()),
-        ));
+        apply_store_preferences(store, &ui_preferences);
         let saved_open_repos = ui_session.open_repos.clone();
         let saved_active_repo = ui_session.active_repo.clone();
         let mut startup_repo_bootstrap_pending = false;

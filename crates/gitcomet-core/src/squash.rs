@@ -208,21 +208,6 @@ pub fn first_parent_position_indexed(
     FirstParentPosition::NotFound
 }
 
-/// Splits a commit message into a single-line subject and the remaining body,
-/// following git's convention: the subject is the first line and the body is
-/// everything after the first line break, with a single leading blank-line
-/// separator consumed. Keeping this in core means the UI never has to re-parse
-/// the message format.
-pub fn split_subject_body(message: &str) -> (String, String) {
-    match message.split_once('\n') {
-        Some((subject, rest)) => (
-            subject.to_string(),
-            rest.strip_prefix('\n').unwrap_or(rest).to_string(),
-        ),
-        None => (message.to_string(), String::new()),
-    }
-}
-
 /// Index of the entry whose editor invocation determines the final message of
 /// the squash run folding into the reword target at `ix`, when that run
 /// contains at least one `squash`.

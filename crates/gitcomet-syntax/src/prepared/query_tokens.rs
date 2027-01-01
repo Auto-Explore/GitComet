@@ -12,9 +12,34 @@ pub(crate) struct DocumentTokenCollectionContext<'a> {
     pub(crate) host: HostLayers<'a>,
 }
 
+/// What a PHP block opens with. PHP's grammar reads a line without it as
+/// template text, and a line inside a block has none of its own.
+const PHP_BLOCK_OPENING_LINE: &str = "<?php\n";
+
+/// Whether a PHP line read on its own is code from inside a block: it opens
+/// no tag itself and does not start as markup.
+fn php_line_continues_a_block(text: &str) -> bool {
+    !text.contains("<?") && !text.trim_start().starts_with('<')
+}
+
 pub(crate) fn syntax_tokens_for_line_treesitter(
     text: &str,
     language: DiffSyntaxLanguage,
+) -> Option<Vec<SyntaxToken>> {
+    let leading_lines = if language == DiffSyntaxLanguage::Php && php_line_continues_a_block(text) {
+        PHP_BLOCK_OPENING_LINE
+    } else {
+        ""
+    };
+    treesitter_tokens_for_line_after(text, language, leading_lines)
+}
+
+/// Tokens of `text` parsed as the line that follows `leading_lines`, which is
+/// empty or whole lines.
+fn treesitter_tokens_for_line_after(
+    text: &str,
+    language: DiffSyntaxLanguage,
+    leading_lines: &str,
 ) -> Option<Vec<SyntaxToken>> {
     let highlight = tree_sitter_highlight_spec(language)?;
     let ts_language = &highlight.ts_language;
@@ -22,6 +47,7 @@ pub(crate) fn syntax_tokens_for_line_treesitter(
     let tree = TS_INPUT.with(|input| {
         let mut input = input.borrow_mut();
         input.clear();
+        input.push_str(leading_lines);
         input.push_str(text);
         input.push('\n');
 
@@ -36,7 +62,10 @@ pub(crate) fn syntax_tokens_for_line_treesitter(
     // `.njk` patch look plain while the file-content view was highlighted.
     TS_INPUT.with(|input| {
         let input = input.borrow();
-        let line_starts = [0usize];
+        let line_starts: Vec<usize> = std::iter::once(0)
+            .chain(leading_lines.match_indices('\n').map(|(ix, _)| ix + 1))
+            .collect();
+        let line_ix = line_starts.len() - 1;
         let document_hash = treesitter_document_hash(language, input.as_str());
         let (mut per_line, host_query_succeeded) =
             collect_treesitter_document_line_tokens_for_line_window_with_host_query_status(
@@ -44,8 +73,8 @@ pub(crate) fn syntax_tokens_for_line_treesitter(
                 highlight,
                 input.as_bytes(),
                 &line_starts,
-                0,
-                1,
+                line_ix,
+                line_ix + 1,
                 document_hash,
             );
         host_query_succeeded.then(|| per_line.pop().unwrap_or_default())

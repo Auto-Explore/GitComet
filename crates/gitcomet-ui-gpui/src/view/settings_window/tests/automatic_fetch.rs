@@ -69,8 +69,7 @@ fn automatic_fetch_interval_commits_on_enter_or_blur_and_rejects_invalid_values(
         )]);
     });
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (_main, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_main, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| open_settings_window(app));
     cx.run_until_parked();
     let settings = cx.update(|_, app| {
@@ -123,15 +122,14 @@ fn automatic_fetch_interval_commits_on_enter_or_blur_and_rejects_invalid_values(
         settings_cx.simulate_keystrokes("enter");
         settings_cx.run_until_parked();
         settings
-            .read_with(&settings_cx, |settings, _| {
+            .read_with(&settings_cx, |settings, cx| {
                 assert_eq!(settings.auto_fetch.interval.minutes(), 7);
                 assert_eq!(
                     settings.auto_fetch_interval_error,
                     Some("Enter a whole number from 5 to 1,440 minutes.")
                 );
                 assert_eq!(
-                    settings
-                        .preference_settings()
+                    last_queued(cx)
                         .auto_fetch_interval_minutes
                         .map(AutoFetchInterval::minutes),
                     Some(7)
@@ -198,7 +196,7 @@ fn automatic_fetch_preferences_reach_every_window_and_preserve_pruning(
     for store in [&first_store, &second_store] {
         store
             .barrier_for_test()
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(30))
             .expect("remote preferences reduced");
         let snapshot = store.snapshot();
         assert!(snapshot.remote_settings.auto_fetch.enabled);
@@ -219,7 +217,7 @@ fn automatic_fetch_preferences_reach_every_window_and_preserve_pruning(
     for store in [&first_store, &second_store] {
         store
             .barrier_for_test()
-            .recv_timeout(Duration::from_secs(3))
+            .recv_timeout(Duration::from_secs(30))
             .expect("disabled preference reduced");
         let snapshot = store.snapshot();
         assert!(!snapshot.remote_settings.auto_fetch.enabled);

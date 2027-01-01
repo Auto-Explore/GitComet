@@ -1,6 +1,60 @@
 use super::panes::diff::services::DiffPreference;
 use super::preference_change::PreferenceChange;
 use super::*;
+use gitcomet_state::model::RepoTabMode;
+use gitcomet_state::msg::RepoTabsMsg;
+
+struct TabGrouping(bool);
+gitcomet_ui_kit::global_state!(TabGrouping);
+
+pub(super) fn current_tab_grouping(cx: &App) -> Option<bool> {
+    cx.try_read_global::<TabGrouping>().map(|setting| setting.0)
+}
+
+pub(super) fn publish_tab_grouping(enabled: bool, cx: &mut App) {
+    gitcomet_ui_kit::globals::set(cx, TabGrouping(enabled));
+    preferences::patch::enqueue(
+        session::UiSettings {
+            group_worktree_tabs: Some(enabled),
+            ..Default::default()
+        },
+        cx,
+    );
+    apply_to_windows_after_this_update(PreferenceChange::GroupWorktreeTabs, cx);
+}
+
+pub(super) fn set_tab_grouping(enabled: bool) -> Msg {
+    let mode = if enabled {
+        RepoTabMode::Grouped
+    } else {
+        RepoTabMode::Flat
+    };
+    Msg::RepoTabs(RepoTabsMsg::SetMode(mode))
+}
+
+/// The store's selection mode for the stream toggle being `on`.
+pub(in crate::view) fn diff_selection_mode(on: bool) -> gitcomet_state::model::DiffSelectionMode {
+    if on {
+        gitcomet_state::model::DiffSelectionMode::Stream
+    } else {
+        gitcomet_state::model::DiffSelectionMode::Single
+    }
+}
+
+pub(in crate::view) fn set_show_marker_map(enabled: bool, cx: &mut App) {
+    if crate::session_ui::show_marker_map(cx) == enabled {
+        return;
+    }
+    gitcomet_ui_kit::globals::set(cx, crate::session_ui::ShowMarkerMap(enabled));
+    preferences::patch::enqueue(
+        session::UiSettings {
+            show_marker_map: Some(enabled),
+            ..Default::default()
+        },
+        cx,
+    );
+    cx.refresh_windows();
+}
 
 pub(in crate::view) fn update_italic_comments(
     cx: &mut App,
@@ -14,42 +68,53 @@ pub(in crate::view) fn update_italic_comments(
 }
 
 pub(in crate::view) fn publish_appearance(next: crate::appearance::Appearance, cx: &mut App) {
-    cx.set_global(next);
-    let settings = appearance_ui_settings(next);
-    cx.background_spawn(async move {
-        let _ = crate::session_writes::persist_ui_settings(settings);
-    })
-    .detach();
-    apply_to_main_windows_after_this_update(PreferenceChange::Fonts, cx);
+    let current = crate::appearance::current(cx);
+    if current == next {
+        return;
+    }
+    gitcomet_ui_kit::globals::set(cx, next);
+    preferences::patch::enqueue(appearance_ui_settings(current, next), cx);
+    apply_to_windows_after_this_update(PreferenceChange::Fonts, cx);
     cx.refresh_windows();
 }
 
-fn appearance_ui_settings(appearance: crate::appearance::Appearance) -> session::UiSettings {
+fn appearance_ui_settings(
+    previous: crate::appearance::Appearance,
+    appearance: crate::appearance::Appearance,
+) -> session::UiSettings {
     session::UiSettings {
-        ui_density: Some(appearance.density.key().to_string()),
-        ui_font_size_px: Some(appearance.ui_font_size_px),
-        editor_font_size_px: Some(appearance.editor_font_size_px),
-        markdown_preview_font_size_px: Some(appearance.markdown_preview_font_size_px),
-        italic_comments: Some(appearance.italic_comments),
+        ui_density: (previous.density != appearance.density)
+            .then(|| appearance.density.key().to_owned()),
+        ui_font_size_px: (previous.ui_font_size_px != appearance.ui_font_size_px)
+            .then_some(appearance.ui_font_size_px),
+        editor_font_size_px: (previous.editor_font_size_px != appearance.editor_font_size_px)
+            .then_some(appearance.editor_font_size_px),
+        markdown_preview_font_size_px: (previous.markdown_preview_font_size_px
+            != appearance.markdown_preview_font_size_px)
+            .then_some(appearance.markdown_preview_font_size_px),
+        italic_comments: (previous.italic_comments != appearance.italic_comments)
+            .then_some(appearance.italic_comments),
         ..session::UiSettings::default()
     }
 }
 
-pub(in crate::view) fn apply_to_main_windows_after_this_update(
-    change: PreferenceChange,
-    cx: &mut App,
-) {
-    let main_windows: Vec<_> = cx
-        .windows()
-        .into_iter()
-        .filter_map(|window| window.downcast::<GitCometView>())
-        .collect();
+/// Sends `change` to every main window, and to the settings window for the
+/// changes a main window can make too, once the caller's update is over.
+pub(in crate::view) fn apply_to_windows_after_this_update(change: PreferenceChange, cx: &mut App) {
+    let windows = cx.windows();
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
         cx.update(move |cx| {
-            for main_window in main_windows {
-                let _ = main_window.update(cx, |view, window, cx| {
-                    view.apply_preference_change(&change, window, cx)
-                });
+            for window in windows {
+                if let Some(main_window) = window.downcast::<GitCometView>() {
+                    let _ = main_window.update(cx, |view, window, cx| {
+                        view.apply_preference_change(&change, window, cx)
+                    });
+                } else if let Some(settings) =
+                    window.downcast::<settings_window::SettingsWindowView>()
+                {
+                    let _ = settings
+                        .update(cx, |view, _, cx| view.apply_preference_change(&change, cx));
+                }
             }
         });
     })
@@ -91,7 +156,7 @@ impl GitCometView {
         self.ui_model.update(cx, |_, cx| cx.notify());
         self.diff_renderer
             .update(cx, |pane, cx| pane.set_diff_engine_default(next, cx));
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::DiffEngine(next), cx);
     }
     pub(in crate::view) fn set_remote_url_policy(
         &mut self,
@@ -106,7 +171,7 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.security.remote_url_policy = next;
         });
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::RemoteUrlPolicy(next), cx);
     }
 
     pub(in crate::view) fn set_remote_markdown_image_policy(
@@ -124,7 +189,7 @@ impl GitCometView {
         self.diff_renderer.update(cx, |pane, cx| {
             pane.set_remote_markdown_image_policy(next, cx);
         });
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::RemoteMarkdownImagePolicy(next), cx);
     }
 
     pub(in crate::view) fn set_check_for_updates_on_startup(
@@ -139,7 +204,7 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.security.check_for_updates_on_startup = next;
         });
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::CheckForUpdatesOnStartup(next), cx);
     }
 
     pub(super) fn ui_scale(&self) -> ui_scale::UiScale {
@@ -261,9 +326,6 @@ impl GitCometView {
         }
 
         let previous_percent = self.ui_scale_percent;
-        let scale = self.ui_scale();
-        self.sidebar_width_design = scale.design_units_from_pixels(self.sidebar_width);
-        self.details_width_design = scale.design_units_from_pixels(self.details_width);
         self.ui_scale_percent = percent;
         self.update_ui_preferences(cx, move |preferences| {
             preferences.appearance.ui_scale_percent = percent;
@@ -281,7 +343,6 @@ impl GitCometView {
         );
 
         self.last_window_size = window.viewport_size();
-        self.ui_window_size_last_seen = self.last_window_size;
         self.sync_cached_pane_widths_from_design();
 
         let change_tracking_view = self.change_tracking_view;
@@ -307,7 +368,7 @@ impl GitCometView {
 
         self.clamp_pane_widths_to_window();
         self.notify_font_preferences_changed(cx);
-        self.schedule_ui_settings_persist(cx);
+        self.schedule_layout_persist(cx);
     }
 
     /// Change the global theme preference. A window whose workspace
@@ -328,13 +389,10 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.appearance.theme_mode = shared_mode;
         });
-        let host_mode = mode.clone();
-        self.popover_host
-            .update(cx, |host, _cx| host.sync_global_theme_mode(host_mode));
         if self.workspace_theme_mode.is_none() {
             self.set_theme(mode.resolve_theme(appearance), cx);
         }
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::ThemeMode(mode), cx);
     }
 
     pub(super) fn effective_theme_mode(&self) -> &ThemeMode {
@@ -389,8 +447,9 @@ impl GitCometView {
                 pane.set_date_settings(format, timezone, show_timezone, cx)
             });
         }
-        self.sidebar_pane
-            .update(cx, |pane, cx| pane.set_timezone(timezone, cx));
+        self.sidebar_pane.update(cx, |pane, cx| {
+            pane.set_date_settings(format, timezone, show_timezone, cx)
+        });
         self.popover_host.update(cx, |host, cx| {
             host.set_date_time_format(format, cx);
             host.set_timezone(timezone, cx);
@@ -411,6 +470,7 @@ impl GitCometView {
             preferences.appearance.date_time_format = format;
         });
         self.sync_date_preferences_to_children(cx);
+        self.save_preference(PreferenceChange::DateTimeFormat(format), cx);
     }
 
     pub(in crate::view) fn set_timezone_preference(
@@ -426,6 +486,7 @@ impl GitCometView {
             preferences.appearance.timezone = timezone;
         });
         self.sync_date_preferences_to_children(cx);
+        self.save_preference(PreferenceChange::Timezone(timezone), cx);
     }
 
     pub(in crate::view) fn set_show_timezone_preference(
@@ -441,6 +502,22 @@ impl GitCometView {
             preferences.appearance.show_timezone = enabled;
         });
         self.sync_date_preferences_to_children(cx);
+        self.save_preference(PreferenceChange::ShowTimezone(enabled), cx);
+    }
+
+    pub(in crate::view) fn set_sidebar_sections_preference(
+        &mut self,
+        sidebar: super::preferences::SidebarPreferences,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let preference = sidebar.clone();
+        self.update_ui_preferences(cx, move |preferences| {
+            preferences.sidebar = preference;
+        });
+        self.sidebar_pane
+            .update(cx, |pane, cx| pane.set_sidebar_preferences(sidebar, cx));
+        // Redraws the rail and closes the flyout of a section now hidden.
+        self.collapsed_rail_changed(cx);
     }
 
     pub(in crate::view) fn set_show_repo_tab_close_button_preference(
@@ -473,7 +550,7 @@ impl GitCometView {
             .update(cx, |pane, cx| pane.set_change_tracking_view(next, cx));
         self.popover_host
             .update(cx, |host, cx| host.sync_change_tracking_view(next, cx));
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::ChangeTrackingView(next), cx);
     }
 
     pub(in crate::view) fn set_file_list_layout(
@@ -489,12 +566,15 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.file_lists.layout = next;
         });
-        cx.update_default_global::<crate::view::FileListDefaults, _>(|defaults, _| {
-            defaults.layout = next;
-        });
+        gitcomet_ui_kit::globals::update_default::<crate::view::FileListDefaults, _>(
+            cx,
+            |defaults| {
+                defaults.layout = next;
+            },
+        );
         self.details_pane
             .update(cx, |pane, cx| pane.set_file_list_layout(next, cx));
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::FileListLayout(next), cx);
     }
 
     pub(in crate::view) fn set_file_list_sort(
@@ -510,12 +590,15 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.file_lists.sort = next;
         });
-        cx.update_default_global::<crate::view::FileListDefaults, _>(|defaults, _| {
-            defaults.sort = next;
-        });
+        gitcomet_ui_kit::globals::update_default::<crate::view::FileListDefaults, _>(
+            cx,
+            |defaults| {
+                defaults.sort = next;
+            },
+        );
         self.details_pane
             .update(cx, |pane, cx| pane.set_default_file_list_sort(next, cx));
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::FileListSort(next), cx);
     }
 
     pub(in crate::view) fn set_diff_scroll_sync(
@@ -533,7 +616,7 @@ impl GitCometView {
         });
         self.diff_renderer
             .update(cx, |pane, cx| pane.set_diff_scroll_sync(next, cx));
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::DiffScrollSync(next), cx);
     }
 
     pub(in crate::view) fn set_diff_view_mode(
@@ -551,7 +634,7 @@ impl GitCometView {
         });
         self.diff_renderer
             .update(cx, |pane, cx| pane.set_diff_view_mode(next, cx));
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::DiffViewMode(next), cx);
     }
 
     pub(in crate::view) fn set_annotate_enabled(
@@ -573,7 +656,13 @@ impl GitCometView {
         // in both. Toggling it must leave the selected mode alone.
         self.diff_renderer
             .update(cx, |pane, cx| pane.set_annotate_enabled(next, cx));
-        self.schedule_ui_settings_persist(cx);
+        preferences::patch::enqueue(
+            session::UiSettings {
+                annotate_enabled: Some(next),
+                ..Default::default()
+            },
+            cx,
+        );
     }
 
     pub(super) fn apply_diff_content_mode_preference(
@@ -589,10 +678,57 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.content_mode = next;
         });
-        self.popover_host
-            .update(cx, |host, cx| host.sync_diff_content_mode(next, cx));
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::DiffContentMode(next), cx);
         true
+    }
+
+    /// Takes a diff setting changed in a pane as the window's preference.
+    pub(in crate::view) fn sync_diff_preference_from_pane(
+        &mut self,
+        preference: DiffPreference,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match preference {
+            DiffPreference::Content(value) => self.sync_diff_content_mode_from_pane(value, cx),
+            DiffPreference::Stream(on) => self.set_diff_stream(on, cx),
+            DiffPreference::Whitespace(value) => {
+                self.sync_diff_whitespace_mode_from_pane(value, cx)
+            }
+            DiffPreference::Case(value) => self.sync_diff_case_mode_from_pane(value, cx),
+            DiffPreference::LayoutMode(value) => self.sync_diff_layout_mode_from_pane(value, cx),
+            DiffPreference::RevealWhitespace(value) => {
+                self.sync_diff_reveal_whitespace_chars_from_pane(value, cx)
+            }
+            DiffPreference::Wrap(value) => self.sync_diff_word_wrap_from_pane(value, cx),
+            DiffPreference::Lens(value) => self.sync_diff_lens_from_pane(value, cx),
+            DiffPreference::LineNumbers(value) => {
+                self.sync_diff_show_line_numbers_from_pane(value, cx)
+            }
+            DiffPreference::Layout(value) => self.set_diff_view_mode(value, cx),
+            DiffPreference::Annotate(value) => self.set_annotate_enabled(value, cx),
+        }
+    }
+
+    /// Shows every file of the list as one stream, or one at a time, and
+    /// remembers the choice.
+    pub(in crate::view) fn set_diff_stream(&mut self, on: bool, cx: &mut gpui::Context<Self>) {
+        let changed = self.ui_model.read(cx).preferences.diff.stream != on;
+        self.update_ui_preferences(cx, move |preferences| {
+            preferences.diff.stream = on;
+        });
+        if changed {
+            preferences::patch::enqueue(
+                session::UiSettings {
+                    diff_stream: Some(on),
+                    ..Default::default()
+                },
+                cx,
+            );
+        }
+        self.store
+            .dispatch(gitcomet_state::diff_session::DiffStreamMsg::SetMode {
+                mode: diff_selection_mode(on),
+            });
     }
 
     // DiffRenderer sometimes owns the active GPUI update when the diff-header
@@ -632,9 +768,7 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.whitespace_mode = next;
         });
-        self.popover_host
-            .update(cx, |host, cx| host.sync_diff_whitespace_mode(next, cx));
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::DiffWhitespaceMode(next), cx);
         true
     }
 
@@ -671,37 +805,8 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.case_mode = next;
         });
-        self.popover_host
-            .update(cx, |host, cx| host.sync_diff_case_mode(next, cx));
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::DiffCaseMode(next), cx);
         true
-    }
-
-    /// Takes a diff preference the pane changed into the window's
-    /// preferences, the popover and the session.
-    pub(in crate::view) fn sync_diff_preference_from_pane(
-        &mut self,
-        preference: DiffPreference,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        match preference {
-            DiffPreference::Content(value) => self.sync_diff_content_mode_from_pane(value, cx),
-            DiffPreference::Whitespace(value) => {
-                self.sync_diff_whitespace_mode_from_pane(value, cx)
-            }
-            DiffPreference::Case(value) => self.sync_diff_case_mode_from_pane(value, cx),
-            DiffPreference::LayoutMode(value) => self.sync_diff_layout_mode_from_pane(value, cx),
-            DiffPreference::RevealWhitespace(value) => {
-                self.sync_diff_reveal_whitespace_chars_from_pane(value, cx)
-            }
-            DiffPreference::Wrap(value) => self.sync_diff_word_wrap_from_pane(value, cx),
-            DiffPreference::Lens(value) => self.sync_diff_lens_from_pane(value, cx),
-            DiffPreference::LineNumbers(value) => {
-                self.sync_diff_show_line_numbers_from_pane(value, cx)
-            }
-            DiffPreference::Layout(value) => self.set_diff_view_mode(value, cx),
-            DiffPreference::Annotate(value) => self.set_annotate_enabled(value, cx),
-        }
     }
 
     pub(in crate::view) fn sync_diff_case_mode_from_pane(
@@ -737,9 +842,7 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.layout_mode = next;
         });
-        self.popover_host
-            .update(cx, |host, cx| host.sync_diff_layout_mode(next, cx));
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::DiffLayoutMode(next), cx);
         true
     }
 
@@ -777,10 +880,7 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.reveal_whitespace_chars = next;
         });
-        self.popover_host.update(cx, |host, cx| {
-            host.sync_diff_reveal_whitespace_chars(next, cx)
-        });
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::DiffRevealWhitespaceChars(next), cx);
         true
     }
 
@@ -819,9 +919,7 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.word_wrap = next;
         });
-        self.popover_host
-            .update(cx, |host, cx| host.sync_diff_word_wrap(next, cx));
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::DiffWordWrap(next), cx);
         true
     }
 
@@ -854,9 +952,7 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.lens = next;
         });
-        self.popover_host
-            .update(cx, |host, cx| host.sync_diff_lens(next, cx));
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::DiffLens(next), cx);
         true
     }
 
@@ -887,7 +983,7 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.tab_size = next;
         });
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::DiffTabSize(next), cx);
         self.diff_renderer
             .update(cx, |pane, cx| pane.set_default_tab_size(next, cx));
     }
@@ -905,9 +1001,7 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.show_line_numbers = next;
         });
-        self.popover_host
-            .update(cx, |host, cx| host.sync_diff_show_line_numbers(next, cx));
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::DiffShowLineNumbers(next), cx);
         true
     }
 
@@ -980,6 +1074,17 @@ impl GitCometView {
         });
     }
 
+    fn sync_commit_message_settings(&self, cx: &mut gpui::Context<Self>) {
+        let staging = self.ui_model.read(cx).preferences.staging;
+        self.details_pane.update(cx, |pane, cx| {
+            pane.set_commit_message_settings(
+                staging.commit_message_limits,
+                staging.commit_message_auto_wrap,
+                cx,
+            )
+        });
+    }
+
     fn dismiss_history_layout_popovers(&mut self, cx: &mut gpui::Context<Self>) {
         self.dismiss_history_refs_menus(cx);
         self.dismiss_commit_message_hover(cx);
@@ -1020,14 +1125,22 @@ impl GitCometView {
         self.main_pane.update(cx, |pane, cx| {
             pane.set_history_column_preferences(show_graph, show_author, show_date, show_sha, cx);
         });
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(
+            PreferenceChange::HistoryColumns {
+                graph: show_graph,
+                author: show_author,
+                date: show_date,
+                sha: show_sha,
+            },
+            cx,
+        );
     }
 
     pub(in crate::view) fn reset_history_column_widths(&mut self, cx: &mut gpui::Context<Self>) {
         self.dismiss_history_layout_popovers(cx);
         self.main_pane
             .update(cx, |pane, cx| pane.reset_history_column_widths(cx));
-        self.schedule_ui_settings_persist(cx);
+        self.schedule_layout_persist(cx);
     }
 
     pub(in crate::view) fn set_history_highlight_commit_chain(
@@ -1074,7 +1187,7 @@ impl GitCometView {
         }
         self.popover_host
             .update(cx, |host, cx| host.set_history_relative_dates(enabled, cx));
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::HistoryRelativeDates(enabled), cx);
     }
 
     pub(in crate::view) fn set_history_tag_preferences(
@@ -1106,7 +1219,13 @@ impl GitCometView {
             tag_fetch_mode,
             verify_commit_signatures,
         });
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(
+            PreferenceChange::HistoryTags {
+                show: show_tags,
+                fetch_mode: tag_fetch_mode,
+            },
+            cx,
+        );
     }
 
     pub(in crate::view) fn set_verify_commit_signatures_preference(
@@ -1131,7 +1250,7 @@ impl GitCometView {
         } else {
             self.cancel_signing_tools_probe();
         }
-        self.schedule_ui_settings_persist(cx);
+        self.save_preference(PreferenceChange::VerifyCommitSignatures(enabled), cx);
     }
 
     pub(in crate::view) fn set_default_tag_type_preference(
@@ -1220,6 +1339,17 @@ impl GitCometView {
             }));
     }
 
+    pub(in crate::view) fn set_submodule_settings_preference(
+        &mut self,
+        settings: gitcomet_state::model::SubmoduleSettings,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.update_ui_preferences(cx, move |preferences| {
+            preferences.submodules = settings;
+        });
+        self.store.dispatch(Msg::SetSubmoduleSettings(settings));
+    }
+
     pub(in crate::view) fn set_files_follow_selected_commit_preference(
         &mut self,
         enabled: bool,
@@ -1253,6 +1383,7 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        let previous = std::mem::replace(&mut self.ui_persistence.receiving, true);
         match change.clone() {
             PreferenceChange::Terminal(next) => self.apply_terminal_preferences(next, cx),
             PreferenceChange::Toast(kind, message) => self.push_toast(kind, message, cx),
@@ -1267,6 +1398,16 @@ impl GitCometView {
             }
             PreferenceChange::ShowRepoTabCloseButton(enabled) => {
                 self.set_show_repo_tab_close_button_preference(enabled, cx)
+            }
+            PreferenceChange::GroupWorktreeTabs => {
+                let enabled = cx
+                    .try_read_global::<TabGrouping>()
+                    .expect("TabGrouping global")
+                    .0;
+                self.update_ui_preferences(cx, move |preferences| {
+                    preferences.appearance.group_worktree_tabs = enabled;
+                });
+                self.store.dispatch(set_tab_grouping(enabled));
             }
             PreferenceChange::ChangeTrackingView(next) => self.set_change_tracking_view(next, cx),
             PreferenceChange::FileListLayout(next) => self.set_file_list_layout(next, cx),
@@ -1290,6 +1431,18 @@ impl GitCometView {
             PreferenceChange::AutoSaveFileEdits(next) => self.set_auto_save_file_edits(next, cx),
             PreferenceChange::OpenNextFileAfterLastChange(next) => {
                 self.set_open_next_file_after_last_change(next, cx)
+            }
+            PreferenceChange::CommitMessageAutoWrap(next) => {
+                self.update_ui_preferences(cx, move |prefs| {
+                    prefs.staging.commit_message_auto_wrap = next
+                });
+                self.sync_commit_message_settings(cx);
+            }
+            PreferenceChange::CommitMessageLimits(next) => {
+                self.update_ui_preferences(cx, move |prefs| {
+                    prefs.staging.commit_message_limits = next
+                });
+                self.sync_commit_message_settings(cx);
             }
             PreferenceChange::RemoteMarkdownImagePolicy(next) => {
                 self.set_remote_markdown_image_policy(next, cx)
@@ -1348,6 +1501,14 @@ impl GitCometView {
             PreferenceChange::MaintenanceRecommendations(enabled) => {
                 self.set_maintenance_recommendation_preference(enabled, cx)
             }
+            PreferenceChange::SubmoduleSettings(settings) => {
+                self.set_submodule_settings_preference(settings, cx)
+            }
+            PreferenceChange::SidebarSections => {
+                if let Some(sidebar) = panes::section_preferences::current_sidebar_preferences(cx) {
+                    self.set_sidebar_sections_preference(sidebar, cx);
+                }
+            }
             PreferenceChange::ResetHistoryColumnWidths => self.reset_history_column_widths(cx),
             PreferenceChange::GitRuntime(runtime) => {
                 self.cancel_large_file_tools_probe();
@@ -1358,6 +1519,7 @@ impl GitCometView {
                 self.accept_large_file_tools_publication(publication, cx);
             }
         }
+        self.ui_persistence.receiving = previous;
     }
 }
 
@@ -1376,7 +1538,16 @@ mod tests {
                 italic_comments,
             };
             assert_eq!(
-                appearance_ui_settings(appearance),
+                appearance_ui_settings(
+                    crate::appearance::Appearance {
+                        density: crate::appearance::UiDensity::Compact,
+                        ui_font_size_px: 12,
+                        editor_font_size_px: 13,
+                        markdown_preview_font_size_px: 14,
+                        italic_comments: !italic_comments,
+                    },
+                    appearance
+                ),
                 session::UiSettings {
                     ui_density: Some("spacious".to_string()),
                     ui_font_size_px: Some(15),
@@ -1387,6 +1558,26 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn changing_italic_comments_leaves_font_sizes_and_density_alone() {
+        let old = crate::appearance::Appearance::default();
+        let new = crate::appearance::Appearance {
+            italic_comments: !old.italic_comments,
+            ..old
+        };
+        assert_eq!(
+            appearance_ui_settings(old, new),
+            session::UiSettings {
+                italic_comments: Some(new.italic_comments),
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            appearance_ui_settings(new, new),
+            session::UiSettings::default()
+        );
     }
 
     struct Blank;

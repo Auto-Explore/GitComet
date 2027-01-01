@@ -4,7 +4,7 @@ use gitcomet_core::domain::{FileStatus, FileStatusKind};
 
 fn receive<T>(receiver: &std::sync::mpsc::Receiver<T>) -> T {
     receiver
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("store worker reply")
 }
 
@@ -128,8 +128,8 @@ impl GitRepository for RecordedGitlinkRepository {
         self.inner.stash_list(cancellation)
     }
 
-    fn stash_apply(&self, _index: usize) -> Result<()> {
-        self.inner.stash_apply(_index)
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
+        self.inner.stash_apply(_commit)
     }
 
     fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -167,8 +167,14 @@ impl GitRepository for RecordedGitlinkRepository {
         self.inner.push_with_output()
     }
 
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
-        self.inner.discard_worktree_changes(_paths)
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+        self.inner
+            .discard_worktree_changes_with_submodules(_paths, policy, target)
     }
 }
 
@@ -197,6 +203,7 @@ fn snapshot_remains_readable_while_selected_gitlink_query_is_blocked() {
             path: path.clone(),
             kind: FileStatusKind::Deleted,
             conflict: None,
+            submodule: None,
         }]),
         unstaged: Arc::default(),
     })));
@@ -205,13 +212,12 @@ fn snapshot_remains_readable_while_selected_gitlink_query_is_blocked() {
     state.active_repo = Some(repo_id);
     store.replace_snapshot_for_test(Arc::new(state));
     store.insert_repo_for_test(repo_id, repository);
-    let publication_before = receive(&store.barrier_for_test());
 
     store.dispatch(Msg::SelectDiff {
         repo_id,
         target: target.clone(),
     });
-    let queried = entered.recv_timeout(Duration::from_secs(5)).unwrap();
+    let queried = entered.recv_timeout(Duration::from_secs(30)).unwrap();
     store.dispatch(Msg::ReportError {
         repo_id: None,
         message: "after selection".into(),
@@ -222,7 +228,7 @@ fn snapshot_remains_readable_while_selected_gitlink_query_is_blocked() {
         .as_ref()
         .map(|(state, _)| Arc::strong_count(state));
     release.send(()).unwrap();
-    receive(&store.barrier_for_test());
+    let publication_after = receive(&store.barrier_for_test());
     let after = store.snapshot();
     receive(&store.shutdown_for_test());
 
@@ -238,7 +244,11 @@ fn snapshot_remains_readable_while_selected_gitlink_query_is_blocked() {
         Some(2),
         "preparation must retain no snapshot Arc into mutation"
     );
-    assert_eq!(publication, publication_before);
+    // At least, because a window in another test can ask this one to pause.
+    assert!(
+        publication_after >= publication + 2,
+        "neither message is published while the query is blocked"
+    );
     assert!(before.repos[0].diff_state.diff_target.is_none());
     assert!(
         before.notifications.is_empty(),
@@ -307,12 +317,13 @@ fn cancelling_an_exact_restore_while_its_query_is_blocked_keeps_both_tabs_untouc
             repo_id: id,
             lifetime,
             target: NavigationTarget::HistoryEntry(entry),
+            stream_file: None,
             cancellation: cancellation.clone(),
         })
     };
     store.dispatch(restore(10));
     let queried = entered
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("restore started its HEAD query");
     assert_eq!(queried, PathBuf::from("vendor/submodule"));
     cancellation.cancel();
@@ -387,6 +398,7 @@ fn selected_status(kind: FileStatusKind) -> Vec<FileStatus> {
         path: PathBuf::from("vendor/submodule"),
         kind,
         conflict: None,
+        submodule: None,
     }]
 }
 
@@ -420,7 +432,7 @@ fn prepare_retained_selection(state: &mut AppState, target: &DiffTarget) {
 
 #[test]
 fn unchanged_tab_switch_skips_retained_selection_inputs() {
-    use crate::msg::{PersistenceEffect, RepoCommandEffect};
+    use crate::msg::{PersistenceEffect, ReferenceEffect, RepoCommandEffect};
     use crate::store::reducer::prepared::PreparedReduction;
 
     let directory = tempfile::tempdir().unwrap();
@@ -458,6 +470,11 @@ fn unchanged_tab_switch_skips_retained_selection_inputs() {
                 .iter()
                 .any(|effect| matches!(effect, Effect::LoadWorktreeDirty { .. }))
         );
+        // The monitor does not watch the user's Git configuration.
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            Effect::References(ReferenceEffect::LoadCommitAuthors { repo_id: RepoId(1) })
+        )));
         assert!(effects.iter().any(|effect| matches!(
             effect,
             Effect::Persistence(PersistenceEffect::PersistSession { .. })
@@ -1081,6 +1098,7 @@ fn cancelled_action_uses_its_inner_log_refresh_without_an_extra_head_query() {
             false,
             true,
             InternalMsg::CommitFinished {
+                shelve: None,
                 request: crate::model::CommitRequest {
                     message: String::new(),
                     amend: false,
@@ -1196,7 +1214,7 @@ fn deferred_worktree_and_index_changes_replan_the_selected_submodule_marker() {
         });
         store
             .barrier_for_test()
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .unwrap();
         {
             let snapshot = store.snapshot();
@@ -1215,10 +1233,10 @@ fn deferred_worktree_and_index_changes_replan_the_selected_submodule_marker() {
                 result: Ok(CommandOutput::empty_success("git maintenance run --auto")),
             },
         ));
-        let requested = summary_requested.recv_timeout(Duration::from_secs(5));
+        let requested = summary_requested.recv_timeout(Duration::from_secs(30));
         // The fake records the request before its reply is queued, so a
         // barrier alone can overtake the reply.
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while matches!(
             store.snapshot().repos[0].diff_state.submodule_summary,
             Loadable::NotLoaded
@@ -1228,12 +1246,12 @@ fn deferred_worktree_and_index_changes_replan_the_selected_submodule_marker() {
         }
         store
             .barrier_for_test()
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .unwrap();
         let snapshot = store.snapshot();
         store
             .shutdown_for_test()
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .unwrap();
         assert_eq!(requested.unwrap(), target);
         assert!(

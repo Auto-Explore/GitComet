@@ -99,11 +99,11 @@ impl DocumentPicker {
     ) -> Self {
         let recents = shared_recents(cx);
         let search = cx.new(|cx| {
-            TextInput::new_inert(
+            TextInput::new(
                 TextInputOptions {
                     placeholder: "Search recent files or type a path…".into(),
                     leading_icon: Some("icons/zoom.svg"),
-                    chromeless: true,
+                    chrome: TextInputChrome::None,
                     // Tab walks the file list.
                     tab: TextInputTab::Report,
                     ..Default::default()
@@ -172,11 +172,11 @@ impl DocumentPicker {
             input.set_text("", cx);
         });
         window.focus(&focus, cx);
-        gpui::AppContext::notify(cx, self.status_bar);
+        gpui::context::AppContextEntity::notify(cx, self.status_bar);
         cx.notify();
     }
 
-    fn close(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+    pub(in crate::view) fn close(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
         if !self.open {
             return;
         }
@@ -187,7 +187,7 @@ impl DocumentPicker {
         } else {
             window.blur(cx);
         }
-        gpui::AppContext::notify(cx, self.status_bar);
+        gpui::context::AppContextEntity::notify(cx, self.status_bar);
         cx.notify();
     }
 
@@ -262,7 +262,7 @@ impl DocumentPicker {
         let entries = self.entries(cx);
         let items = self.items(&entries);
         let layout = components::picker_prompt_layout(&items, &self.query);
-        let len = layout.item_indices.len();
+        let len = layout.row_count();
         if up || shift_tab {
             self.selected = match (self.selected, len) {
                 (_, 0) => None,
@@ -277,12 +277,11 @@ impl DocumentPicker {
             };
         } else if enter {
             // Without arrowing, Enter takes the first row the query left.
-            let ix = self.selected.unwrap_or(0).min(len.saturating_sub(1));
-            if let Some(entry) = layout
-                .item_indices
-                .get(ix)
-                .and_then(|original| entries.get(*original))
-                .cloned()
+            if let Some(entry) =
+                components::PickerPrompt::clamp_selection(self.selected.or(Some(0)), len)
+                    .and_then(|ix| layout.original_index(ix))
+                    .and_then(|original| entries.get(original))
+                    .cloned()
             {
                 self.activate(entry, window, cx);
             }
@@ -328,13 +327,12 @@ impl DocumentPicker {
             .border_t_1()
             .border_color(theme.colors.stroke.subtle)
             .child(
-                components::Button::new("documents_open_file", "Open File…")
+                components::Button::new("documents_open_file", "Open File")
                     .start_slot(svg_icon(
                         "icons/folder.svg",
                         theme.colors.foreground.secondary,
                         scaled_px(14.0),
                     ))
-                    .style(components::ButtonStyle::Subtle)
                     .borderless()
                     .on_click(theme, cx, |this, _, window, cx| this.browse(window, cx))
                     .gitcomet_tooltip(theme, "Choose any file to view or edit".into()),
@@ -342,7 +340,6 @@ impl DocumentPicker {
             .when(has_unsaved, |footer| {
                 footer.child(
                     components::Button::new("documents_save_all", "Save All")
-                        .style(components::ButtonStyle::Subtle)
                         .borderless()
                         .on_click(theme, cx, |this, _, _, cx| {
                             let _ = this.root.update(cx, |root, cx| {
@@ -363,39 +360,42 @@ impl DocumentPicker {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let theme = AppTheme::current(cx);
-        gpui::anchored()
-            .position(position)
-            .snap_to_window()
-            .child(
-                components::popover_surface(theme)
-                    .id("documents_row_menu")
-                    .occlude()
-                    .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.row_menu = None;
-                        cx.notify();
-                    }))
-                    .child(components::context_menu(
+        let scale = ui_scale::UiScale::current(cx);
+        let menu = components::context_menu_surface(theme, scale)
+            .id("documents_row_menu")
+            .role(gpui::Role::Menu)
+            .occlude()
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.row_menu = None;
+                cx.notify();
+            }))
+            .child(components::context_menu(
+                theme,
+                div().p_1().child(
+                    components::ContextMenuEntry::new(
+                        "documents_remove_recent",
+                        components::ContextMenuText::new("Remove from recent documents"),
+                    )
+                    .icon(components::ContextMenuIconSlot::Icon(
+                        "icons/repo_tab_close.svg".into(),
+                    ))
+                    .tone(components::ContextMenuTone::Danger)
+                    .on_select(
                         theme,
-                        div().p_1().child(
-                            components::ContextMenuEntry::new(
-                                "documents_remove_recent",
-                                components::ContextMenuText::new("Remove from recent documents"),
-                            )
-                            .tone(components::ContextMenuTone::Danger)
-                            .on_select(
-                                theme,
-                                ui_scale::current(cx).percent,
-                                cx,
-                                move |this, _: &gpui::ClickEvent, _, cx| {
-                                    update_recent(path.clone(), true, cx);
-                                    this.row_menu = None;
-                                    cx.notify();
-                                },
-                            ),
-                        ),
-                    )),
-            )
+                        scale,
+                        cx,
+                        move |this, _: &gpui::ClickEvent, _, cx| {
+                            update_recent(path.clone(), true, cx);
+                            this.row_menu = None;
+                            cx.notify();
+                        },
+                    )
+                    .role(gpui::Role::MenuItem),
+                ),
+            ));
+        components::anchored_context_menu(menu, scale, None)
+            .position(position)
             .into_any_element()
     }
 }

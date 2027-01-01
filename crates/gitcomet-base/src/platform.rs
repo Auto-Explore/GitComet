@@ -5,6 +5,8 @@ pub mod dirs;
 pub mod resource_limits;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_harness;
+#[cfg(target_os = "linux")]
+pub mod wslg;
 
 /// Detects WSL from explicit environment signals or the Linux kernel release.
 ///
@@ -44,6 +46,11 @@ mod tests {
             false,
             false,
             Some("5.15.90.1-microsoft-standard-WSL2")
+        ));
+        assert!(detect_is_wsl(
+            false,
+            false,
+            Some("6.6.87.2-microsoft-standard-WSL2")
         ));
         assert!(detect_is_wsl(
             false,

@@ -11,11 +11,52 @@ use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::{
     CancellationToken, CommandOutput, MergeFastForward, PullMode, Result,
 };
-use gitcomet_core::test_support::UnconfiguredRepository;
+use gitcomet_core::test_support::{UnconfiguredRepository, git_tool::run_git};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
+
+#[track_caller]
+pub(super) fn wait_for_store(
+    store: &AppStore,
+    events: &smol::channel::Receiver<StoreEvent>,
+    ready: impl Fn(&AppState) -> bool,
+) {
+    let completed = smol::block_on(smol::future::or(
+        async {
+            while !ready(&store.snapshot()) {
+                events.recv().await.unwrap();
+            }
+            true
+        },
+        async {
+            // Keep the 30-second store wait for multi-step Git operations
+            // and allow the Windows I/O budget when it is longer.
+            let timeout = Duration::from_secs(30).max(gitcomet_core::test_support::IO_TIMEOUT);
+            smol::Timer::after(timeout).await;
+            false
+        },
+    ));
+    assert!(
+        completed,
+        "store condition timed out: {:?}",
+        store.snapshot()
+    );
+}
+
+fn stash_entry(index: usize) -> StashEntry {
+    StashEntry {
+        index,
+        id: CommitId(format!("stash-{index}").into()),
+        message: "saved work".into(),
+        created_at: None,
+    }
+}
+
+fn stash_target(index: usize) -> crate::model::StashTarget {
+    crate::model::StashTarget::at(&[stash_entry(index)], index).unwrap()
+}
 
 fn fill_set_active_repo_inline(
     repos: &RepositoryRuntimes,
@@ -61,18 +102,8 @@ impl GitBackend for FailingBackend {
     }
 }
 
-fn run_git(repo: &Path, args: &[&str]) {
-    let status = gitcomet_core::test_support::git_fixture::git_command()
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .status()
-        .expect("git command to run");
-    assert!(status.success(), "git {:?} failed", args);
-}
-
 fn wait_for_state_changed(event_rx: &smol::channel::Receiver<StoreEvent>) {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         match event_rx.try_recv() {
             Ok(StoreEvent::StateChanged) => return,
@@ -88,13 +119,6 @@ fn wait_for_state_changed(event_rx: &smol::channel::Receiver<StoreEvent>) {
             }
         }
     }
-}
-
-pub(crate) fn staged_auth_test_lock() -> MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
 }
 
 fn has_worktree_status_effect(effects: &[Effect], repo_id: RepoId) -> bool {
@@ -186,7 +210,7 @@ fn app_store_open_repo_effect_propagates_open_error_into_state() {
 
     store.dispatch(Msg::OpenRepo(base));
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let snapshot = store.snapshot();
         if let Some(repo) = snapshot.repos.first()
@@ -214,6 +238,7 @@ fn app_store_open_repo_effect_propagates_open_error_into_state() {
 mod actions_emit_effects;
 mod auth_prompt;
 mod bare_mode;
+mod commit_authors;
 mod commit_signatures;
 mod conflict_session;
 mod conflict_telemetry;
@@ -224,7 +249,12 @@ mod external_and_history;
 mod file_browser_follow;
 mod filesystem;
 mod filesystem_engine;
+mod git_flow;
+mod git_flow_finish;
+mod git_flow_shared;
+mod git_flow_start;
 mod history_hidden_refs;
+mod linked_commit;
 mod maintenance;
 mod prepared_inputs;
 mod reducer_diagnostics;

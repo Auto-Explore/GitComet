@@ -18,8 +18,9 @@ use super::*;
 use crate::kit::rope::Rope;
 use crate::kit::text_model::TextModelSnapshot;
 use crate::kit::{HighlightProvider, HighlightProviderResult};
-use crate::view::documents::buffers::{DocumentBuffer, StashedFileEdit};
+use crate::view::documents::buffers::{DocumentBuffer, StashedFileEdit, save_outcome};
 use crate::view::documents::disk::DiskIdentity;
+use crate::view::documents::editor::{EditorViewport, gutter_width};
 use crate::view::documents::text::{
     SaveEncodeError, encode_for_save, file_editor_text_fingerprint,
 };
@@ -222,6 +223,27 @@ impl DiffRenderer {
 /// Long enough that typing a word is one write rather than five, short enough
 /// that "I stopped typing" and "it is on disk" feel like the same moment.
 pub(in crate::view) const FILE_EDITOR_AUTOSAVE_DEBOUNCE_MS: u64 = 800;
+
+/// The repo-relative path Edit opens for `target`, if it has one on disk
+/// and the pane may edit: the editor always opens the workspace copy, so a
+/// commit's file resolves to the same path in the working tree.
+pub(super) fn editable_path<'a>(
+    allow_edit: bool,
+    repo: &RepoState,
+    target: &'a DiffTarget,
+    deleted: bool,
+    is_picture: impl FnOnce(&Path) -> bool,
+) -> Option<&'a Path> {
+    if !allow_edit || repo.is_bare() {
+        return None;
+    }
+    let path = match target {
+        DiffTarget::WorkingTree { .. } if deleted => return None,
+        DiffTarget::WorkingTree { path, .. } | DiffTarget::Commit { path, .. } => path,
+        DiffTarget::CommitRange { .. } => return None,
+    };
+    (!is_picture(path)).then_some(path)
+}
 
 /// The error the user sees for a save that wrote nothing. With `editor`, the
 /// dialog offers to save as UTF-8 and to go to the character.
@@ -510,16 +532,46 @@ impl DiffRenderer {
     /// This is what the Edit action needs: the editor always opens the
     /// workspace copy, so a commit's file resolves to the same path in the
     /// working tree.
-    pub(in crate::view) fn editable_path_for_current_target(&self) -> Option<PathBuf> {
-        if !self.store.policy.allow_edit {
-            return None;
-        }
+    pub(in crate::view) fn editable_path_for_current_target(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<&Path> {
         let repo = self.active_repo()?;
-        match self.bound_diff_state(repo).diff_target.as_ref()? {
-            DiffTarget::WorkingTree { path, .. } => Some(path.clone()),
-            DiffTarget::Commit { path, .. } => Some(path.clone()),
-            _ => None,
+        let diff = self.bound_diff_state(repo);
+        let target = diff.diff_target.as_ref()?;
+        if let Some(stream) = self.stream_body() {
+            return target
+                .file_path()
+                .filter(|_| stream.read(cx).target_is_editable(target, cx));
         }
+        let deleted =
+            self.one_sided_change_side() == Some(gitcomet_core::domain::DiffPreviewTextSide::Old);
+        editable_path(
+            self.store.policy.allow_edit,
+            repo,
+            target,
+            !diff.edit_mode && deleted,
+            |path| !diff.edit_mode && self.preview_is_picture(path),
+        )
+    }
+
+    pub(in crate::view) fn file_editor_save_disabled_reason(&self) -> Option<&'static str> {
+        if self.active_repo().is_some_and(RepoState::is_bare) {
+            return Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE);
+        }
+        let Some(active) = self.editor_documents.active() else {
+            return Some("Open a file in the editor first.");
+        };
+        if self.editor_documents.paused() {
+            return Some("Wait for the current file operation to finish.");
+        }
+        if self.file_editor_loading() {
+            return Some("Wait for the file to load.");
+        }
+        if active.read().saving().is_some() {
+            return Some("Wait for the current save to finish.");
+        }
+        (!self.file_editor_dirty()).then_some("There are no edits to save.")
     }
 
     pub(in crate::view) fn file_editor_is_dirty(&self) -> bool {
@@ -725,9 +777,9 @@ impl DiffRenderer {
                             .file_editor_input
                             .read_with(cx, |input, _| input.text() == text.as_ref());
                         if unchanged {
-                            let read_only = this.file_editor_format_read_only();
+                            let reason = this.file_editor_read_only_reason();
                             let fingerprint = this.file_editor_input.update(cx, |input, cx| {
-                                input.set_read_only(read_only, cx);
+                                input.set_edit_disabled_reason(reason, cx);
                                 file_editor_text_fingerprint(&input.text_snapshot())
                             });
                             document.seat_text(fingerprint, None, cx);
@@ -829,9 +881,10 @@ impl DiffRenderer {
     /// Keep the buffer's format and editability together on reads, restores,
     /// and encoding changes.
     /// Text read in a format it cannot be written back in is view-only.
-    fn file_editor_format_read_only(&self) -> bool {
+    fn file_editor_read_only_reason(&self) -> Option<&'static str> {
         self.file_editor_text_format()
             .is_some_and(|format| !format.is_writable())
+            .then_some(ENCODING_READ_ONLY)
     }
 
     /// Seat freshly read text in the input and establish its disk baseline.
@@ -860,11 +913,11 @@ impl DiffRenderer {
         // file on Windows) grows mixed endings, showing up as a diff on lines
         // nobody touched. The resolved-output buffer does the same.
         let line_ending = crate::kit::TextInput::detect_line_ending(text.as_ref());
-        let read_only = self.file_editor_format_read_only();
+        let reason = self.file_editor_read_only_reason();
         // A place handed over by the preview decides the scroll, not the caret.
         let keeps_view = self.editor_holds_place();
         let snapshot = self.file_editor_input.update(cx, |input, cx| {
-            input.set_read_only(read_only, cx);
+            input.set_edit_disabled_reason(reason, cx);
             input.set_line_ending(line_ending);
             input.set_text(text, cx);
             match cursor {
@@ -1134,14 +1187,17 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) -> Vec<gitcomet_core::filesystem::OperationId> {
         let mut completed = Vec::new();
+        let mut pending = None;
+        let mut handled_document = false;
         for result in &state.filesystem.completed {
-            let Some(document) = self.editor_documents.pending().into_iter().find(|buffer| {
-                buffer
-                    .read()
-                    .saving()
-                    .as_ref()
-                    .is_some_and(|save| save.operation == result.id)
-            }) else {
+            if self.finish_focused_save(result, cx) {
+                completed.push(result.id);
+                continue;
+            }
+            let Some(document) = pending
+                .get_or_insert_with(|| self.editor_documents.pending())
+                .remove(&result.id)
+            else {
                 continue;
             };
             let key = document.read().identity().clone();
@@ -1155,23 +1211,9 @@ impl DiffRenderer {
                     cx,
                 );
             }
-            let outcome = if result.succeeded() {
-                Ok(result.saved_version.clone())
-            } else {
-                Err(result
-                    .items
-                    .iter()
-                    .filter_map(|item| match &item.outcome {
-                        gitcomet_core::filesystem::ItemOutcome::Failed(message) => {
-                            Some(message.as_str())
-                        }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-                    .into())
-            };
+            let outcome = save_outcome(result);
             document.finish_save(result.id, outcome.clone(), cx);
+            handled_document = true;
             completed.push(result.id);
             match outcome {
                 Ok(_) => {
@@ -1203,6 +1245,8 @@ impl DiffRenderer {
                     );
                 }
             }
+        }
+        if handled_document {
             self.editor_documents.release_inactive_clean();
             self.prune_orphaned_file_editor_stash(cx);
             cx.notify();
@@ -1288,7 +1332,7 @@ impl DiffRenderer {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self.editor_documents.pending().is_empty() || self.editor_documents.paused() {
+        if self.editor_documents.has_pending() || self.editor_documents.paused() {
             return;
         }
         self.stash_current_file_editor_buffer(cx);
@@ -1949,11 +1993,11 @@ impl DiffRenderer {
                 .child(components::empty_state(theme, "Edit", message))
                 .when(self.file_editor_dirty(), |d| d.child(div().flex().gap_2()
                     .child(components::Button::new("editor_keep_buffer", "Return to buffer").on_click(theme, cx, |this, _, _, cx| { if let Some(document) = this.editor_documents.active() { document.dismiss_error(cx); } cx.notify(); }))
-                    .child(components::Button::new("editor_reload_disk", "Reload disk contents…").on_click(theme, cx, |_, _, window, cx| {
+                    .child(components::Button::new("editor_reload_disk", "Reload disk contents").on_click(theme, cx, |_, _, window, cx| {
                         let answer = window.prompt(gpui::PromptLevel::Warning, "Discard this buffer and reload?", None, &[gpui::PromptButton::cancel("Cancel"), gpui::PromptButton::new("Reload")], cx);
                         cx.spawn_in(window, async move |view, cx| { if answer.await.ok() == Some(1) { let _ = view.update_in(cx, |this, _, cx| this.discard_file_editor_buffer(cx)); } }).detach();
                     }))
-                    .child(components::Button::new("editor_replace_disk", "Replace disk contents…").on_click(theme, cx, |_, _, window, cx| {
+                    .child(components::Button::new("editor_replace_disk", "Replace disk contents").on_click(theme, cx, |_, _, window, cx| {
                         let answer = window.prompt(gpui::PromptLevel::Warning, "Replace the current disk contents?", Some("This replaces the version saved by another editor."), &[gpui::PromptButton::cancel("Cancel"), gpui::PromptButton::new("Replace")], cx);
                         cx.spawn_in(window, async move |view, cx| { if answer.await.ok() == Some(1) { let _ = view.update_in(cx, |this, _, cx| {
                             this.stash_current_file_editor_buffer(cx);
@@ -2002,7 +2046,6 @@ impl DiffRenderer {
             input.set_content_width_layout(!soft_wrap);
         });
 
-        let editor_font_family = crate::font_preferences::current_editor_font_family(cx);
         let line_count = self
             .file_editor_input
             .read_with(cx, |input, _| input.text_snapshot().line_count())
@@ -2016,7 +2059,7 @@ impl DiffRenderer {
         let row_height = self.theme.editor_row_height(ui_scale_percent);
         // Blame rides in the same gutter as the line numbers rather than in a
         // column of its own, so the editor keeps one scroll-synced strip.
-        let blame_ctx = self.blame_render_ctx();
+        let blame_ctx = self.blame_render_ctx(ui_scale_percent);
         let show_blame = blame_ctx.is_some();
         let blame_width = if show_blame {
             self.annotate_column_width_px(ui_scale_percent)
@@ -2025,184 +2068,61 @@ impl DiffRenderer {
         };
         self.file_editor_blame = blame_ctx;
         self.file_editor_blame_width = blame_width;
-        let gutter_width = file_editor_gutter_width(
+        let gutter_width = gutter_width(
             line_count,
             show_line_numbers,
             ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
         ) + blame_width;
         self.file_editor_gutter_row_height = row_height;
 
-        // A wrapped line owns several rows in the buffer and must own the same
-        // several in the gutter, with its number on the first — the shape the
-        // read-only text view already uses. The projection is a prefix sum over
-        // the buffer's own per-line row counts, so the two cannot drift; it is
-        // rebuilt each frame into a retained buffer rather than cached, because
-        // the element rebuilds its y-offsets from the same array just as often.
-        let gutter_rows = self.rebuild_file_editor_wrap_row_starts(line_count, cx);
+        // Share the buffer's measured rows. Only the first visual row of
+        // each logical line carries a number.
+        self.file_editor_wrap = self.file_editor_input.read(cx).wrap_projection(line_count);
+        let gutter_rows = self.file_editor_wrap.total_rows();
 
         let annotate_handle = (blame_width > px(0.0))
             .then(|| self.annotate_resize_handle(ui_scale_percent, theme, cx));
 
-        let gutter = uniform_list(
-            "file_editor_gutter_list",
-            gutter_rows,
-            cx.processor(Self::render_file_editor_gutter_rows),
-        )
-        .h_full()
-        .min_h(px(0.0))
-        .track_scroll(&self.file_editor_gutter_scroll);
+        let gutter = (show_line_numbers || show_blame).then(|| {
+            let list = uniform_list(
+                "file_editor_gutter_list",
+                gutter_rows,
+                cx.processor(Self::render_file_editor_gutter_rows),
+            );
+            (gutter_width, list)
+        });
 
-        let editor_scroll = self.file_editor_scroll.clone();
-        let gutter_scroll = self.file_editor_gutter_scroll.clone();
-        let scrollbar_gutter = components::Scrollbar::gutter(components::ScrollbarAxis::Vertical);
-        let horizontal_gutter = if soft_wrap {
-            px(0.0)
-        } else {
-            components::Scrollbar::gutter(components::ScrollbarAxis::Horizontal)
-        };
-        let editor_scrollbar =
-            components::Scrollbar::new("file_editor_scrollbar", editor_scroll.clone());
-        #[cfg(test)]
-        let editor_scrollbar = editor_scrollbar.debug_selector("file_editor_scrollbar");
-
-        // Copy the editor's offset into the gutter *before* the list lays out,
-        // not only after its children prepaint. A wheel event updates the
-        // editor's handle before this render runs, so reading it here puts the
-        // gutter on the same offset in the same frame; the prepaint mirror below
-        // is left as the catch-up for offsets the layout itself moves (a caret
-        // autoscroll), which by definition are not known yet.
-        {
-            let target_y = editor_scroll.offset().y;
-            let base = gutter_scroll.0.borrow().base_handle.clone();
-            if base.offset().y != target_y {
-                base.set_offset(point(px(0.0), target_y));
-            }
+        EditorViewport {
+            id: "file_editor",
+            gutter_id: "file_editor_gutter",
+            scroll_id: "file_editor_scroll",
+            vertical_id: "file_editor_scrollbar",
+            horizontal_id: "file_editor_hscrollbar",
+            input: &self.file_editor_input,
+            scroll: &self.file_editor_scroll,
+            gutter_scroll: &self.file_editor_gutter_scroll,
+            wrap: soft_wrap,
         }
+        .render(div().flex_1().h_full(), gutter, theme, cx)
+        .when_some(annotate_handle, |row, handle| row.child(handle))
+        .into_any_element()
+    }
 
-        div()
-            // The gutter is virtualized, so it cannot simply share the editor's
-            // scroll container. Copy the editor's offset into it after layout
-            // instead: the editor is always the master, which is why there is no
-            // reverse sync and no last-synced bookkeeping.
-            .on_children_prepainted({
-                let editor_scroll = editor_scroll.clone();
-                let gutter_scroll = gutter_scroll.clone();
-                move |_bounds, _window, _cx| {
-                    let target_y = editor_scroll.offset().y;
-                    let base = gutter_scroll.0.borrow().base_handle.clone();
-                    if base.offset().y != target_y {
-                        base.set_offset(point(px(0.0), target_y));
-                    }
-                }
-            })
-            .id("file_editor")
-            .debug_selector(|| "file_editor".to_string())
-            .relative()
-            .flex()
-            .flex_1()
-            .h_full()
-            .min_h(px(0.0))
-            .min_w(px(0.0))
-            .bg(theme.colors.editor.background)
-            .font_family(editor_font_family)
-            .when(show_line_numbers || show_blame, |row| {
-                row.child(
-                    div()
-                        .id("file_editor_gutter")
-                        .w(gutter_width)
-                        .h_full()
-                        .pb(horizontal_gutter)
-                        .min_h(px(0.0))
-                        .flex_shrink_0()
-                        .bg(theme.colors.editor.gutter_background)
-                        .border_r_1()
-                        .border_color(theme.colors.editor.indent_guide)
-                        // A wheel over the numbers has to move the code, not
-                        // scroll the gutter out of step with it.
-                        .on_scroll_wheel({
-                            let editor_scroll = editor_scroll.clone();
-                            cx.listener(move |_, event: &gpui::ScrollWheelEvent, window, cx| {
-                                let delta = event.delta.pixel_delta(window.line_height());
-                                let offset = editor_scroll.offset();
-                                let max_y = editor_scroll.max_offset().y.max(px(0.0));
-                                let next_y = (offset.y + delta.y).clamp(-max_y, px(0.0));
-                                if next_y != offset.y {
-                                    editor_scroll.set_offset(point(offset.x, next_y));
-                                    cx.notify();
-                                }
-                                cx.stop_propagation();
-                            })
-                        })
-                        .child(gutter),
-                )
-            })
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .h_full()
-                    .pb(horizontal_gutter)
-                    .min_h(px(0.0))
-                    .child(
-                        div()
-                            .id("file_editor_scroll")
-                            .debug_selector(|| "file_editor_scroll".to_string())
-                            // flex-col so a content-width input overflows to the
-                            // right instead of being shrunk to the viewport,
-                            // which gives the container a horizontal range.
-                            .flex()
-                            .flex_col()
-                            .when(soft_wrap, |d| d.items_stretch())
-                            .when(!soft_wrap, |d| d.items_start())
-                            .w_full()
-                            .min_w(px(0.0))
-                            .h_full()
-                            .min_h(px(0.0))
-                            .pl_2()
-                            .pr(scrollbar_gutter)
-                            .when(soft_wrap, |d| {
-                                restrict_scroll_to_vertical_axis(
-                                    d.overflow_hidden().overflow_y_scroll(),
-                                )
-                            })
-                            .when(!soft_wrap, |d| d.overflow_scroll())
-                            .track_scroll(&self.file_editor_scroll)
-                            .child(self.file_editor_input.clone()),
-                    )
-                    // The track must be outside the moving scroll surface or
-                    // GPUI applies the content offset to the scrollbar itself.
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .bottom(horizontal_gutter)
-                            .w(scrollbar_gutter)
-                            .child(editor_scrollbar.render(theme)),
-                    )
-                    .when(!soft_wrap, |container| {
-                        let scrollbar = components::Scrollbar::horizontal(
-                            "file_editor_hscrollbar",
-                            editor_scroll.clone(),
-                        );
-                        #[cfg(test)]
-                        let scrollbar = scrollbar.debug_selector("file_editor_hscrollbar");
-                        container.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right(scrollbar_gutter)
-                                .bottom_0()
-                                .h(horizontal_gutter)
-                                .child(scrollbar.render(theme)),
-                        )
-                    }),
-            )
-            .when_some(annotate_handle, |row, handle| row.child(handle))
-            .into_any_element()
+    /// How many lines the unsaved buffer has gained (or lost) against the
+    /// revision blame was computed for. Below the first edit, this is what
+    /// puts each row back on the line it came from.
+    pub(in crate::view) fn file_editor_blame_line_delta(&self, cx: &App) -> i64 {
+        self.file_editor_blame.as_ref().map_or(0, |blame| {
+            let buffer = self.file_editor_input.read(cx).text_snapshot();
+            // Blame has an entry per line; the buffer also has a row after
+            // its final line break, or one empty row when it holds nothing.
+            let ends_a_line = buffer
+                .reversed_chars_at(buffer.len())
+                .next()
+                .is_none_or(|last| last == '\n');
+            let buffer_lines = buffer.line_count() - usize::from(ends_a_line);
+            buffer_lines as i64 - blame.line_count() as i64
+        })
     }
 
     fn render_file_editor_gutter_rows(
@@ -2215,54 +2135,22 @@ impl DiffRenderer {
         let row_height = this.file_editor_gutter_row_height;
         let show_line_numbers = this.diff_show_line_numbers;
         let blame_width = this.file_editor_blame_width;
-        let blame_ctx = this.file_editor_blame.clone();
+        let mut blame_ctx = this.file_editor_blame.clone();
         let ui_scale_percent = ui_scale::current(cx).percent;
         let first_dirty_line = this.file_editor_first_dirty_line();
         let annot_hover = this.blame_annot_hover;
-        // How many lines the unsaved buffer has gained (or lost) against the
-        // revision blame was computed for. Below the first edit, this is what
-        // puts each row back on the line it came from.
-        let blame_line_delta = blame_ctx.as_ref().map_or(0i64, |ctx| {
-            let buffer_lines = this.file_editor_input.read(cx).text_snapshot().line_count() as i64;
-            buffer_lines - ctx.line_count() as i64
-        });
+        let blame_line_delta = this.file_editor_blame_line_delta(cx);
         let entity = cx.entity();
 
-        let wrap_row_starts = std::mem::take(&mut this.file_editor_wrap_row_starts);
-
-        let elements = range
+        range
             .map(|visual_ix| {
-                // Without wrap the two spaces are the same; with it, the first
-                // visual row of a line carries its number and blame, and the
-                // continuations carry neither — which is what makes the block
-                // read as one stretched row.
-                let (ix, is_continuation) =
-                    file_editor_line_for_visual_row(&wrap_row_starts, visual_ix);
+                let (ix, is_continuation) = this.file_editor_wrap.line_for_visual_row(visual_ix);
 
                 let blame_line =
                     file_editor_blame_line_for_editor_line(ix, first_dirty_line, blame_line_delta);
-                let blame = blame_ctx
-                    .as_ref()
-                    .filter(|_| !is_continuation)
-                    .and_then(|ctx| {
-                        rows::build_row_blame_paint(
-                            ctx,
-                            false,
-                            None,
-                            blame_line,
-                            // The previous *rendered* line, mapped the same way,
-                            // so run starts are computed in the blamed
-                            // revision's line space rather than the buffer's.
-                            ix.checked_sub(1).and_then(|prev| {
-                                file_editor_blame_line_for_editor_line(
-                                    prev,
-                                    first_dirty_line,
-                                    blame_line_delta,
-                                )
-                            }),
-                            theme,
-                        )
-                    });
+                let blame = blame_ctx.as_mut().and_then(|ctx| {
+                    rows::build_row_blame_paint(ctx, false, None, blame_line, theme)
+                });
 
                 let row = div().id(("file_editor_gutter_row", visual_ix));
                 #[cfg(test)]
@@ -2308,56 +2196,7 @@ impl DiffRenderer {
                     })
                     .into_any_element()
             })
-            .collect();
-
-        this.file_editor_wrap_row_starts = wrap_row_starts;
-        elements
-    }
-
-    /// Refresh the visual-row projection and return how many rows the gutter
-    /// has: one per line when the buffer is not wrapping, one per wrapped row
-    /// when it is.
-    ///
-    /// Returns `line_count` unchanged whenever the buffer's row counts are not
-    /// yet in step with the text — before the first prepaint, or in the frame
-    /// between an edit and the wrap pass — so the gutter falls back to the
-    /// unwrapped mapping rather than to a stale one.
-    fn rebuild_file_editor_wrap_row_starts(
-        &mut self,
-        line_count: usize,
-        cx: &mut gpui::Context<Self>,
-    ) -> usize {
-        // Taken out so the prefix sum can be written straight into the retained
-        // buffer while the input is borrowed — no per-frame allocation, and no
-        // copy of the row counts.
-        let mut starts = std::mem::take(&mut self.file_editor_wrap_row_starts);
-        starts.clear();
-
-        let total = self.file_editor_input.read_with(cx, |input, _| {
-            let rows_per_line = input.wrap_row_counts();
-            if rows_per_line.len() != line_count {
-                return None;
-            }
-            starts.reserve(line_count);
-            let mut total = 0usize;
-            for rows in rows_per_line {
-                starts.push(total);
-                total = total.saturating_add((*rows).max(1));
-            }
-            Some(total)
-        });
-
-        match total {
-            Some(total) => {
-                self.file_editor_wrap_row_starts = starts;
-                total
-            }
-            None => {
-                starts.clear();
-                self.file_editor_wrap_row_starts = starts;
-                line_count
-            }
-        }
+            .collect()
     }
 }
 
@@ -2401,41 +2240,4 @@ pub(in crate::view) fn file_editor_blame_line_for_editor_line(
         return None;
     }
     u32::try_from(mapped).ok()
-}
-
-/// Map a gutter row to its logical line and whether it is a continuation of the
-/// line above.
-///
-/// `starts[line]` is the first gutter row that line owns; an empty `starts`
-/// means the buffer is not wrapping, where the two spaces coincide.
-pub(in crate::view) fn file_editor_line_for_visual_row(
-    starts: &[usize],
-    visual_ix: usize,
-) -> (usize, bool) {
-    if starts.is_empty() {
-        return (visual_ix, false);
-    }
-    // The last line whose first row is at or before this one.
-    let line_ix = starts.partition_point(|&start| start <= visual_ix).max(1) - 1;
-    (line_ix, starts[line_ix] != visual_ix)
-}
-
-/// Width of the editor's line-number gutter: the number cell plus the row's
-/// `px_2` padding, so the container hugs its content and the divider sits right
-/// against the code. The blame column, when shown, is added on top of this.
-pub(in crate::view) fn file_editor_gutter_width(
-    line_count: usize,
-    show_line_numbers: bool,
-    scale: impl Into<ui_scale::UiScale>,
-) -> Pixels {
-    let scale = scale.into();
-    let ui_scale_percent = scale.percent();
-    if !show_line_numbers {
-        return px(0.0);
-    }
-    // `px_2` on each side, scaled with everything else so the number cell is not
-    // clipped once the digits grow with the UI. The digit width itself is already
-    // scaled by `resolved_output_line_no_width`.
-    let padding = ui_scale::design_px_from_percent(8.0 + 8.0, ui_scale_percent);
-    rows::resolved_output_line_no_width(line_count, scale) + padding
 }

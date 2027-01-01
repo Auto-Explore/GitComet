@@ -12,11 +12,6 @@ pub(super) fn panel(
             theme,
             "Fast-forward isn't possible. Choose whether to merge or rebase.",
         )
-        .text(
-            theme,
-            "Merge combines your changes with the upstream branch.",
-        )
-        .text(theme, "Rebase replays your commits on the upstream branch.")
         .render(
             theme,
             dialog_cancel_button(

@@ -23,6 +23,23 @@ fn example_at(executable: &Path, args: &[&str], home: &Path) -> Output {
         .expect("run comet-example")
 }
 
+/// On Unix a child process does the copying: another test forking while this
+/// process held the copy open for writing would make running it fail with
+/// ETXTBSY ("Text file busy").
+fn copy_program(from: &Path, to: &Path) {
+    #[cfg(unix)]
+    assert!(
+        Command::new("cp")
+            .arg(from)
+            .arg(to)
+            .status()
+            .expect("run cp")
+            .success()
+    );
+    #[cfg(not(unix))]
+    std::fs::copy(from, to).map(|_| ()).expect("copy program");
+}
+
 fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
@@ -83,7 +100,7 @@ fn git_tool_setup_registers_only_the_example_tools() {
         .unwrap();
     let source = Path::new(env!("CARGO_BIN_EXE_comet-example"));
     let executable = home.path().join(source.file_name().unwrap());
-    std::fs::copy(source, &executable).unwrap();
+    copy_program(source, &executable);
     let setup = example_at(&executable, &["setup", "--dry-run"], home.path());
     assert_eq!(setup.status.code(), Some(0));
     let setup = stdout(&setup);

@@ -32,8 +32,6 @@ enum BranchHold {
     Operation,
 }
 
-/// Git's `branch_checked_out` for HEAD, rebase and bisect; branches a
-/// `rebase --update-refs` will rewrite are not counted.
 fn worktree_branch_hold(
     repo: &gix::Repository,
     branch_ref_name: &str,
@@ -45,21 +43,29 @@ fn worktree_branch_hold(
         return Ok(Some(BranchHold::Head));
     }
     let git_dir = repo.git_dir();
-    let state_names = |path: PathBuf, expected: &str| {
-        std::fs::read_to_string(path).is_ok_and(|text| text.trim() == expected)
+    let state_names = |path: &str, expected: &str| -> Result<bool> {
+        match fs::read(git_dir.join(path)) {
+            Ok(data) => Ok(data.lines().any(|line| line == expected.as_bytes())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.into()),
+        }
     };
-    let rebasing = ["rebase-merge", "rebase-apply"]
-        .into_iter()
-        .any(|dir| state_names(git_dir.join(dir).join("head-name"), branch_ref_name));
-    let bisecting = branch_ref_name
-        .strip_prefix("refs/heads/")
-        .is_some_and(|branch| state_names(git_dir.join("BISECT_START"), branch));
-    Ok((rebasing || bisecting).then_some(BranchHold::Operation))
+    // Rebase --update-refs reserves additional branches while HEAD is detached.
+    let held = state_names("rebase-merge/head-name", branch_ref_name)?
+        || state_names("rebase-apply/head-name", branch_ref_name)?
+        || state_names("rebase-merge/update-refs", branch_ref_name)?
+        || state_names(
+            "BISECT_START",
+            branch_ref_name
+                .strip_prefix("refs/heads/")
+                .unwrap_or(branch_ref_name),
+        )?;
+    Ok(held.then_some(BranchHold::Operation))
 }
 
 /// The worktree holding a local branch, straight from worktree metadata.
 enum WorktreeHoldingBranch {
-    /// Working directory; validate with `validated_worktree_workdir` before use.
+    /// Working directory; validate with `validated_worktree` before use.
     Workdir(PathBuf),
     /// Private git dir of a linked worktree whose workdir cannot be resolved.
     Unresolved(PathBuf),
@@ -77,16 +83,35 @@ fn branch_in_use_worktree_path(
     repo: &gix::Repository,
     branch: &str,
 ) -> Result<Option<WorktreeHoldingBranch>> {
+    find_branch_holder(repo, branch, false)
+}
+
+fn find_branch_holder(
+    repo: &gix::Repository,
+    branch: &str,
+    require_unique: bool,
+) -> Result<Option<WorktreeHoldingBranch>> {
     // `worktrees()` only lists linked worktrees, so start from the owner repo to
     // include the main worktree even when GitComet is opened from a linked one.
     let owner_repo = repo
         .main_repo()
         .map_err(|e| Error::new(ErrorKind::Backend(format!("gix main_repo: {e}"))))?;
     let branch_ref_name = local_branch_ref_name(branch);
-    if let Some(workdir) = owner_repo.workdir()
-        && worktree_branch_hold(&owner_repo, branch_ref_name.as_str())?.is_some()
+    let holds_branch = |repo: &gix::Repository| match worktree_branch_hold(repo, &branch_ref_name)?
     {
-        return Ok(Some(WorktreeHoldingBranch::Workdir(workdir.to_path_buf())));
+        Some(BranchHold::Operation) if require_unique => Err(Error::new(ErrorKind::Backend(
+            format!("Finish the Git operation using {branch} first."),
+        ))),
+        hold => Ok(hold.is_some()),
+    };
+    let mut holder = None;
+    if let Some(workdir) = owner_repo.workdir()
+        && holds_branch(&owner_repo)?
+    {
+        holder = Some(WorktreeHoldingBranch::Workdir(workdir.to_path_buf()));
+        if !require_unique {
+            return Ok(holder);
+        }
     }
 
     let worktrees = owner_repo
@@ -102,12 +127,19 @@ fn branch_in_use_worktree_path(
             .map_err(|e| {
                 Error::new(ErrorKind::Backend(format!("gix open linked worktree: {e}")))
             })?;
-        if worktree_branch_hold(&linked_repo, branch_ref_name.as_str())?.is_some() {
-            return Ok(Some(worktree));
+        if holds_branch(&linked_repo)? {
+            if !require_unique {
+                return Ok(Some(worktree));
+            }
+            if holder.replace(worktree).is_some() {
+                return Err(Error::new(ErrorKind::Backend(
+                    "Checked out in multiple worktrees.".into(),
+                )));
+            }
         }
     }
 
-    Ok(None)
+    Ok(holder)
 }
 
 fn cannot_force_update_branch_error(command: &str, branch: &str, worktree: &Path) -> Error {
@@ -312,27 +344,9 @@ fn resolve_branch_target_commit_id(repo: &gix::Repository, target: &str) -> Resu
     Ok(object.id)
 }
 
-fn resolve_stash_commit(repo: &gix::Repository, index: usize) -> Result<gix::Commit<'_>> {
-    let stash_spec = stash_spec(index);
-    crate::refs::resolve_required(repo, stash_spec.as_str())
-        .map_err(|e| {
-            Error::new(ErrorKind::Backend(format!(
-                "gix rev-parse {stash_spec}: {e}"
-            )))
-            .with_source(e)
-        })?
-        .object()
-        .map_err(|e| {
-            Error::new(ErrorKind::Backend(format!(
-                "gix stash object {stash_spec}: {e}"
-            )))
-        })?
-        .try_into_commit()
-        .map_err(|e| {
-            Error::new(ErrorKind::Backend(format!(
-                "gix stash commit {stash_spec}: {e}"
-            )))
-        })
+fn resolve_stash_commit(repo: &gix::Repository, stash: gix::ObjectId) -> Result<gix::Commit<'_>> {
+    repo.find_commit(stash)
+        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix stash commit {stash}: {e}"))))
 }
 
 fn stash_untracked_parent_id(stash_commit: &gix::Commit<'_>) -> Option<gix::ObjectId> {
@@ -341,14 +355,13 @@ fn stash_untracked_parent_id(stash_commit: &gix::Commit<'_>) -> Option<gix::Obje
 
 fn stash_untracked_tree<'repo>(
     repo: &'repo gix::Repository,
-    index: usize,
+    stash: gix::ObjectId,
     untracked_parent_id: Option<gix::ObjectId>,
 ) -> Result<Option<gix::Tree<'repo>>> {
-    let stash_spec = stash_spec(index);
     let untracked_parent_id = if let Some(id) = untracked_parent_id {
         id
     } else {
-        match stash_untracked_parent_id(&resolve_stash_commit(repo, index)?) {
+        match stash_untracked_parent_id(&resolve_stash_commit(repo, stash)?) {
             Some(id) => id,
             None => return Ok(None),
         }
@@ -357,14 +370,14 @@ fn stash_untracked_tree<'repo>(
     repo.find_commit(untracked_parent_id)
         .map_err(|e| {
             Error::new(ErrorKind::Backend(format!(
-                "gix stash untracked parent {stash_spec}: {e}"
+                "gix stash untracked parent {stash}: {e}"
             )))
         })?
         .tree()
         .map(Some)
         .map_err(|e| {
             Error::new(ErrorKind::Backend(format!(
-                "gix stash untracked tree {stash_spec}: {e}"
+                "gix stash untracked tree {stash}: {e}"
             )))
         })
 }
@@ -450,9 +463,8 @@ fn tree_entry_fingerprints(
 fn stash_tracked_change_paths(
     repo: &gix::Repository,
     stash_commit: &gix::Commit<'_>,
-    index: usize,
 ) -> Result<FxHashSet<PathBuf>> {
-    let stash_spec = stash_spec(index);
+    let stash_spec = stash_commit.id;
 
     let Some(base_parent_id) = stash_commit.parent_ids().next().map(|id| id.detach()) else {
         return Ok(FxHashSet::default());
@@ -575,7 +587,7 @@ impl GixRepo {
         }
     }
 
-    fn is_own_workdir(&self, path: &Path) -> bool {
+    pub(super) fn is_own_workdir(&self, path: &Path) -> bool {
         path == self.spec.workdir
             || canonicalize_or_original(path.to_path_buf())
                 == canonicalize_or_original(self.spec.workdir.clone())
@@ -584,12 +596,12 @@ impl GixRepo {
     /// Canonical workdir of a worktree holding `branch`, proven to belong to
     /// this repository. Worktree metadata is untrusted input: git runs in this
     /// path and the app opens it as a tab.
-    fn validated_worktree_workdir(
+    fn validated_worktree(
         &self,
         repo: &gix::Repository,
         worktree: WorktreeHoldingBranch,
         branch: &str,
-    ) -> Result<PathBuf> {
+    ) -> Result<(PathBuf, gix::Repository)> {
         let WorktreeHoldingBranch::Workdir(path) = worktree else {
             return Err(Error::new(ErrorKind::Backend(format!(
                 "the worktree holding branch '{branch}' at '{}' is inaccessible",
@@ -603,7 +615,8 @@ impl GixRepo {
                 path.display()
             ))));
         }
-        let holder = crate::open::open_worktree_repo(&path).map_err(|e| {
+        let holder = crate::open::open_worktree_repo_with(&path, repo.open_options().permissions)
+            .map_err(|e| {
             crate::open::map_open_error(e, "gix open worktree holding branch", &path)
         })?;
         let same_repo = canonicalize_or_original(holder.common_dir().to_path_buf())
@@ -614,7 +627,7 @@ impl GixRepo {
                 path.display()
             ))));
         }
-        Ok(path)
+        Ok((path, holder))
     }
 
     pub(super) fn branch_checked_out_in_other_worktree_impl(
@@ -629,8 +642,18 @@ impl GixRepo {
         if matches!(&worktree, WorktreeHoldingBranch::Workdir(path) if self.is_own_workdir(path)) {
             return Ok(None);
         }
-        let path = self.validated_worktree_workdir(&repo, worktree, name)?;
+        let (path, _) = self.validated_worktree(&repo, worktree, name)?;
         Ok((!self.is_own_workdir(&path)).then_some(path))
+    }
+
+    pub(super) fn unique_branch_holder(
+        &self,
+        repo: &gix::Repository,
+        name: &str,
+    ) -> Result<Option<(PathBuf, gix::Repository)>> {
+        find_branch_holder(repo, name, true)?
+            .map(|worktree| self.validated_worktree(repo, worktree, name))
+            .transpose()
     }
 
     pub(super) fn rename_branch_force_impl(&self, old_name: &str, new_name: &str) -> Result<()> {
@@ -676,7 +699,7 @@ impl GixRepo {
 
         let repo = self.reopen_repo()?;
         if let Some(worktree) = branch_in_use_worktree_path(&repo, old_name)? {
-            let path = self.validated_worktree_workdir(&repo, worktree, old_name)?;
+            let (path, _) = self.validated_worktree(&repo, worktree, old_name)?;
             if self.is_own_workdir(&path) {
                 return Err(Error::new(ErrorKind::Backend(format!(
                     "branch '{old_name}' is unexpectedly still checked out here"
@@ -727,7 +750,7 @@ impl GixRepo {
                 None => return Ok(true),
             },
         };
-        Ok(!self.commit_is_ancestor(&tip, &reference)?)
+        Ok(!self.commit_is_ancestor_impl(&tip, &reference)?)
     }
 
     /// The commit `rev` names; exit status 1 from `--verify --quiet` means none.
@@ -871,14 +894,20 @@ impl GixRepo {
         super::log::stash_reflog_entries(&repo)
     }
 
-    pub(super) fn stash_apply_impl(&self, index: usize) -> Result<()> {
-        let preflight = self.stash_apply_preflight(index);
+    fn stash_object_id(&self, commit: &CommitId) -> Result<gix::ObjectId> {
+        super::object_id_from_commit_id(commit, self.repo().object_hash())
+            .ok_or_else(|| Error::new(ErrorKind::Backend("Expected a full stash commit ID".into())))
+    }
+
+    pub(super) fn stash_apply_impl(&self, commit: &CommitId) -> Result<()> {
+        let stash = self.stash_object_id(commit)?;
+        let preflight = self.stash_apply_preflight(stash);
         let mut cmd = self.git_workdir_cmd();
         cmd.arg("-c")
             .arg("core.quotePath=false")
             .arg("stash")
             .arg("apply")
-            .arg(stash_spec(index));
+            .arg(stash.to_string());
         let output = run_git_raw_output(cmd, "git stash apply")?;
 
         if output.status.success() {
@@ -891,7 +920,7 @@ impl GixRepo {
             StashUntrackedRestoreConflicts::default()
         } else {
             self.stash_untracked_restore_conflicts(
-                index,
+                stash,
                 preflight.untracked_parent_id,
                 &stdout,
                 &stderr,
@@ -906,7 +935,7 @@ impl GixRepo {
             // Best-effort merge markers for collided untracked files should never
             // mask the original stash-apply failure we want to surface.
             let _ = self
-                .merge_untracked_restore_conflicts_from_stash(index, untracked_restore_conflicts);
+                .merge_untracked_restore_conflicts_from_stash(stash, untracked_restore_conflicts);
         }
 
         let detail = stash_apply_failure_detail(&stdout, &stderr);
@@ -929,13 +958,20 @@ impl GixRepo {
         run_git_simple(cmd, "git stash drop")
     }
 
-    pub(super) fn stash_branch_impl(&self, name: &str, index: usize) -> Result<()> {
+    pub(super) fn stash_apply_on_new_branch_impl(
+        &self,
+        name: &str,
+        commit: &CommitId,
+    ) -> Result<()> {
         validate_ref_like_arg(name, "branch name")?;
+        // Git implicitly drops a stash named by position, even when a
+        // checkout hook has changed which entry occupies that position.
+        let stash = self.stash_object_id(commit)?;
         let mut cmd = self.git_workdir_cmd();
         cmd.arg("stash")
             .arg("branch")
             .arg(name)
-            .arg(stash_spec(index));
+            .arg(stash.to_string());
         run_git_simple(cmd, "git stash branch")
     }
 
@@ -998,7 +1034,7 @@ impl GixRepo {
 
     fn merge_untracked_restore_conflicts_from_stash(
         &self,
-        index: usize,
+        stash: gix::ObjectId,
         conflicts: StashUntrackedRestoreConflicts,
     ) -> Result<()> {
         let mut stashed_contents = conflicts.stashed_contents;
@@ -1008,7 +1044,7 @@ impl GixRepo {
             .any(|path| !stashed_contents.contains_key(path))
         {
             let repo = self.reopen_repo()?;
-            let tree = stash_untracked_tree(&repo, index, conflicts.untracked_parent_id)?;
+            let tree = stash_untracked_tree(&repo, stash, conflicts.untracked_parent_id)?;
             for path in &conflicts.paths {
                 if stashed_contents.contains_key(path) {
                     continue;
@@ -1078,12 +1114,12 @@ impl GixRepo {
 
     fn stash_untracked_restore_conflicts(
         &self,
-        index: usize,
+        stash: gix::ObjectId,
         untracked_parent_id: Option<gix::ObjectId>,
         stdout: &str,
         stderr: &str,
     ) -> StashUntrackedRestoreConflicts {
-        self.try_stash_untracked_restore_conflicts(index, untracked_parent_id)
+        self.try_stash_untracked_restore_conflicts(stash, untracked_parent_id)
             .unwrap_or_else(|_| {
                 StashUntrackedRestoreConflicts::from_output(stdout, stderr, untracked_parent_id)
             })
@@ -1091,11 +1127,11 @@ impl GixRepo {
 
     fn try_stash_untracked_restore_conflicts(
         &self,
-        index: usize,
+        stash: gix::ObjectId,
         untracked_parent_id: Option<gix::ObjectId>,
     ) -> Result<StashUntrackedRestoreConflicts> {
         let repo = self.reopen_repo()?;
-        let Some(tree) = stash_untracked_tree(&repo, index, untracked_parent_id)? else {
+        let Some(tree) = stash_untracked_tree(&repo, stash, untracked_parent_id)? else {
             return Ok(StashUntrackedRestoreConflicts {
                 untracked_parent_id,
                 ..Default::default()
@@ -1129,19 +1165,19 @@ impl GixRepo {
             .collect())
     }
 
-    fn stash_apply_preflight(&self, index: usize) -> StashApplyPreflight {
-        self.try_stash_apply_preflight(index).unwrap_or_default()
+    fn stash_apply_preflight(&self, stash: gix::ObjectId) -> StashApplyPreflight {
+        self.try_stash_apply_preflight(stash).unwrap_or_default()
     }
 
-    fn try_stash_apply_preflight(&self, index: usize) -> Result<StashApplyPreflight> {
+    fn try_stash_apply_preflight(&self, stash: gix::ObjectId) -> Result<StashApplyPreflight> {
         let worktree_overwrite_blockers = self.worktree_overwrite_blocker_paths()?;
         if worktree_overwrite_blockers.is_empty() {
             return Ok(StashApplyPreflight::default());
         }
 
         let repo = self.reopen_repo()?;
-        let stash_commit = resolve_stash_commit(&repo, index)?;
-        let tracked_change_paths = stash_tracked_change_paths(&repo, &stash_commit, index)?;
+        let stash_commit = resolve_stash_commit(&repo, stash)?;
+        let tracked_change_paths = stash_tracked_change_paths(&repo, &stash_commit)?;
 
         let would_overwrite_worktree_changes = tracked_change_paths.iter().any(|restore_path| {
             worktree_overwrite_blockers
@@ -1157,7 +1193,7 @@ impl GixRepo {
 
     pub(super) fn unstage_impl(&self, paths: &[&Path]) -> Result<()> {
         let repo = self.repo();
-        let has_commits = super::history::gix_head_id_or_none(&repo)?.is_some();
+        let head = super::history::gix_head_id_or_none(&repo)?;
 
         // Unstaging changes what is staged. It must never touch a merge in
         // progress: resetting an unmerged path collapses its stage 1/2/3 entries
@@ -1170,8 +1206,33 @@ impl GixRepo {
             .map(|(path, _)| path)
             .collect();
 
+        // A reset can replace a directory with a file or the reverse. Check
+        // both directions after expanding renames, before the first batch.
+        let reset_paths = |paths: &[&Path]| {
+            if paths.is_empty() {
+                return Ok(());
+            }
+            if !conflicted.is_empty()
+                && let Some(conflict) = super::status::overlapping_index_path(
+                    &paths.iter().copied().collect(),
+                    &conflicted,
+                )
+            {
+                return Err(Error::new(ErrorKind::Backend(format!(
+                    "Cannot unstage these changes without resetting the conflict at {}.",
+                    conflict.display()
+                ))));
+            }
+            run_git_simple_with_paths(
+                &self.spec.workdir,
+                "git reset HEAD",
+                &["reset", "HEAD"],
+                paths,
+            )
+        };
+
         if paths.is_empty() {
-            if has_commits {
+            if head.is_some() {
                 // A bare `git reset` would also end a conflict-free operation
                 // in progress (a resolved merge, a stopped revert).
                 if conflicted.is_empty() && !self.operation_state_on_disk()? {
@@ -1189,15 +1250,7 @@ impl GixRepo {
                 // leaving MERGE_HEAD and every worktree file untouched.
                 let staged = self.staged_index_paths_impl()?;
                 let staged_paths: Vec<&Path> = staged.iter().map(|path| path.as_path()).collect();
-                if staged_paths.is_empty() {
-                    return Ok(());
-                }
-                return run_git_simple_with_paths(
-                    &self.spec.workdir,
-                    "git reset HEAD",
-                    &["reset", "HEAD"],
-                    &staged_paths,
-                );
+                return reset_paths(&staged_paths);
             }
 
             let mut cmd = self.git_workdir_cmd();
@@ -1205,7 +1258,7 @@ impl GixRepo {
             return run_git_simple(cmd, "git rm --cached -r");
         }
 
-        let requested: Vec<&Path> = paths
+        let mut requested: Vec<&Path> = paths
             .iter()
             .copied()
             .filter(|path| !conflicted.contains(*path))
@@ -1214,13 +1267,10 @@ impl GixRepo {
             return Ok(());
         }
 
-        if has_commits {
-            run_git_simple_with_paths(
-                &self.spec.workdir,
-                "git reset HEAD",
-                &["reset", "HEAD"],
-                &requested,
-            )
+        if let Some(head) = head {
+            let sources = self.staged_rename_sources(&repo, head, &requested)?;
+            requested.extend(sources.iter().map(PathBuf::as_path));
+            reset_paths(&requested)
         } else {
             run_git_simple_with_paths(
                 &self.spec.workdir,
@@ -1269,15 +1319,7 @@ impl GixRepo {
     }
 
     pub(super) fn commit_with_outcome_impl(&self, message: &str) -> Result<CommitOperationOutcome> {
-        let local_branch = self.current_branch_name_for_outcome()?;
-        let pre_head = self.head_commit_id_impl()?;
-        self.commit_identity_impl(message, None, false, GitHooks::Run)?;
-        let post_head = self.head_commit_id_impl()?;
-        Ok(CommitOperationOutcome {
-            local_branch,
-            pre_head,
-            post_head,
-        })
+        self.with_commit_outcome(|| self.commit_identity_impl(message, None, false, GitHooks::Run))
     }
 
     fn merge_in_progress_for_commit(&self) -> Result<bool> {
@@ -1296,41 +1338,29 @@ impl GixRepo {
         amend: bool,
         hooks: GitHooks,
     ) -> Result<CommitOperationOutcome> {
-        let local_branch = self.current_branch_name_for_outcome()?;
-        let pre_head = self.head_commit_id_impl()?;
-        self.commit_identity_impl(message, identity, amend, hooks)?;
-        let post_head = self.head_commit_id_impl()?;
-        Ok(CommitOperationOutcome {
-            local_branch,
-            pre_head,
-            post_head,
-        })
+        self.with_commit_outcome(|| self.commit_identity_impl(message, identity, amend, hooks))
     }
 
     pub(super) fn commit_amend_with_outcome_impl(
         &self,
         message: &str,
     ) -> Result<CommitOperationOutcome> {
-        let local_branch = self.current_branch_name_for_outcome()?;
+        self.with_commit_outcome(|| self.commit_amend_impl(message))
+    }
+
+    /// Runs a commit, with the branch and HEAD before and after it.
+    pub(super) fn with_commit_outcome(
+        &self,
+        commit: impl FnOnce() -> Result<()>,
+    ) -> Result<CommitOperationOutcome> {
+        let local_branch = self.current_branch_name()?;
         let pre_head = self.head_commit_id_impl()?;
-        self.commit_amend_impl(message)?;
-        let post_head = self.head_commit_id_impl()?;
+        commit()?;
         Ok(CommitOperationOutcome {
             local_branch,
             pre_head,
-            post_head,
+            post_head: self.head_commit_id_impl()?,
         })
-    }
-}
-
-impl GixRepo {
-    fn current_branch_name_for_outcome(&self) -> Result<Option<String>> {
-        let head = self.current_branch_impl()?;
-        let head = head.trim();
-        if head.is_empty() || head == "HEAD" {
-            return Ok(None);
-        }
-        Ok(Some(head.to_string()))
     }
 }
 
@@ -1501,16 +1531,21 @@ mod tests {
         let workdir = dir.path().join("work");
         fs::create_dir_all(&workdir).expect("create worktree");
         let git = gix::init(&workdir).expect("init repository");
+        // All contents are supplied below. No stash object needs to be read.
+        let stash = gix::ObjectId::null(git.object_hash());
         let repo = GixRepo::new(workdir.clone(), git.into_sync()).expect("open repository");
         let outside = dir.path().join("outside.txt");
         fs::write(&outside, "victim\n").expect("write file outside the worktree");
         let git_config = workdir.join(".git").join("config");
         let config_before = fs::read(&git_config).expect("read git config");
+        let inside = workdir.join("inside.txt");
+        fs::write(&inside, "current\n").expect("write file inside the worktree");
 
         let paths = vec![
             PathBuf::from("../outside.txt"),
             outside.clone(),
             PathBuf::from(".git/config"),
+            PathBuf::from("inside.txt"),
         ];
         let conflicts = StashUntrackedRestoreConflicts {
             stashed_contents: paths
@@ -1520,8 +1555,13 @@ mod tests {
             paths,
             untracked_parent_id: None,
         };
-        let _ = repo.merge_untracked_restore_conflicts_from_stash(0, conflicts);
+        repo.merge_untracked_restore_conflicts_from_stash(stash, conflicts)
+            .expect("merge only paths inside the worktree");
 
+        assert_eq!(
+            fs::read_to_string(&inside).expect("read file inside the worktree"),
+            build_untracked_conflict_markers("current\n", "attacker\n"),
+        );
         assert_eq!(
             fs::read_to_string(&outside).expect("read file outside the worktree"),
             "victim\n",

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
+use crate::view::branch_sidebar::section_order::SectionMove;
 
 /// What the master switch hides, and why it is on by default.
 const HIDDEN_REFS_TOOLTIP: &str = "Refs that coding agents, review systems and Git's own bookkeeping \
@@ -36,6 +37,7 @@ impl SettingsWindowView {
             SettingsCategory::Workspaces => self.workspaces_card(theme, cx),
             SettingsCategory::SecurityPrivacy => self.security_privacy_card(theme, cx),
             SettingsCategory::Terminal => self.terminal_card(theme, cx),
+            SettingsCategory::Sidebar => self.sidebar_card(theme, cx),
             SettingsCategory::ChangeTracking => self.change_tracking_card(theme, cx),
             SettingsCategory::Diff => self.diff_card(theme, cx),
             SettingsCategory::FileEditing => self.file_editing_card(theme, cx),
@@ -112,70 +114,43 @@ impl SettingsWindowView {
         ));
         general_card = general_card.child(browser_open_target_row);
         if self.expanded_section == Some(SettingsSection::BrowserOpenTarget) {
-            let mut detail =
-                self.detail_container("settings_window_browser_open_target_container", theme);
-            for target in crate::app::BrowserOpenTarget::ALL {
-                detail = detail.child(
-                    self.option_row(
-                        format!("settings_window_browser_open_target_{}", target.key()),
-                        target.label(),
-                        Some(target.detail().into()),
-                        self.browser_open_target == target,
-                        theme,
-                    )
-                    .on_activate(
-                        false,
-                        controls::ControlActivation::Action,
-                        cx.listener(move |this, _e: &ClickEvent, _window, cx| {
-                            this.set_browser_open_target(target, cx);
-                        }),
-                    ),
-                );
-            }
-            general_card = general_card.child(detail);
+            let options = crate::app::BrowserOpenTarget::ALL.map(|target| {
+                (
+                    target,
+                    format!("settings_window_browser_open_target_{}", target.key()),
+                    target.label(),
+                    target.detail(),
+                )
+            });
+            general_card = general_card.child(self.choice_list(
+                "settings_window_browser_open_target_container",
+                options,
+                self.browser_open_target,
+                Self::set_browser_open_target,
+                theme,
+                cx,
+            ));
         }
 
         general_card = general_card.child(external_editor_row);
         if self.expanded_section == Some(SettingsSection::ExternalCodeEditor) {
-            let (item_count, list) = if self.external_editor_options_loading() {
-                (
-                    1,
-                    self.empty_dropdown_list("Detecting installed editors…", theme),
-                )
+            let id = "settings_window_external_code_editor_list_container";
+            general_card = general_card.child(if self.external_editor_options_loading() {
+                self.empty_dropdown_list(id, "Detecting installed editors…", theme)
             } else {
-                (
-                    self.external_editor_options.len(),
+                self.dropdown_list(
+                    id,
+                    "settings_window_external_code_editor_scrollbar",
+                    &self.external_editor_scroll,
+                    SettingsOptionLayout::TwoLines,
                     uniform_list(
                         "settings_window_external_code_editor_list",
                         self.external_editor_options.len(),
                         cx.processor(Self::render_external_editor_option_rows),
-                    )
-                    .w_full()
-                    .min_w(px(0.0))
-                    .h_full()
-                    .min_h(px(0.0))
-                    .track_scroll(&self.external_editor_scroll)
-                    .on_scroll_wheel({
-                        let scroll = self.external_editor_scroll.clone();
-                        move |event, window, cx| {
-                            if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                                cx.stop_propagation();
-                            }
-                        }
-                    })
-                    .into_any_element(),
+                    ),
+                    theme,
                 )
-            };
-            general_card = general_card.child(self.dropdown_list_container(
-                "settings_window_external_code_editor_list_container",
-                "settings_window_external_code_editor_scrollbar",
-                self.external_editor_scroll.clone(),
-                item_count,
-                SETTINGS_DROPDOWN_DETAIL_ROW_HEIGHT_PX,
-                SETTINGS_DROPDOWN_DETAIL_LIST_EXTRA_HEIGHT_PX,
-                list,
-                theme,
-            ));
+            });
         }
 
         if self.external_editor_is_custom() {
@@ -323,66 +298,32 @@ impl SettingsWindowView {
             ))
             .child(date_format_row);
         if self.expanded_section == Some(SettingsSection::DateFormat) {
-            let list = uniform_list(
-                "settings_window_date_format_list",
-                DateTimeFormat::all().len(),
-                cx.processor(Self::render_date_format_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.date_format_scroll)
-            .on_scroll_wheel({
-                let scroll = self.date_format_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
-            general_card = general_card.child(self.dropdown_list_container(
+            general_card = general_card.child(self.dropdown_list(
                 "settings_window_date_format_list_container",
                 "settings_window_date_format_scrollbar",
-                self.date_format_scroll.clone(),
-                DateTimeFormat::all().len(),
-                SETTINGS_DROPDOWN_COMPACT_ROW_HEIGHT_PX,
-                SETTINGS_DROPDOWN_COMPACT_LIST_EXTRA_HEIGHT_PX,
-                list,
+                &self.date_format_scroll,
+                SettingsOptionLayout::SingleLine,
+                uniform_list(
+                    "settings_window_date_format_list",
+                    DateTimeFormat::all().len(),
+                    cx.processor(Self::render_date_format_option_rows),
+                ),
                 theme,
             ));
         }
 
         general_card = general_card.child(timezone_row);
         if self.expanded_section == Some(SettingsSection::Timezone) {
-            let list = uniform_list(
-                "settings_window_timezone_list",
-                Timezone::all().len(),
-                cx.processor(Self::render_timezone_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.timezone_scroll)
-            .on_scroll_wheel({
-                let scroll = self.timezone_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
-            general_card = general_card.child(self.dropdown_list_container(
+            general_card = general_card.child(self.dropdown_list(
                 "settings_window_timezone_list_container",
                 "settings_window_timezone_scrollbar",
-                self.timezone_scroll.clone(),
-                Timezone::all().len(),
-                SETTINGS_DROPDOWN_DENSE_DETAIL_ROW_HEIGHT_PX,
-                0.0,
-                list,
+                &self.timezone_scroll,
+                SettingsOptionLayout::SingleLine,
+                uniform_list(
+                    "settings_window_timezone_list",
+                    Timezone::all().len(),
+                    cx.processor(Self::render_timezone_option_rows),
+                ),
                 theme,
             ));
         }
@@ -444,49 +385,27 @@ impl SettingsWindowView {
                             "System default is best effort. Use a custom launcher for predictable cross-platform behavior.",
                         ),
                 )
-                .child(
-                    div()
-                        .px_2()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            self.option_row(
-                                "settings_window_terminal_external_default",
-                                ExternalTerminalMode::SystemDefault.label(),
-                                Some("Use the platform default when possible".into()),
-                                self.terminal_preferences.external_terminal_mode
-                                    == ExternalTerminalMode::SystemDefault,
-                                theme,
-                            )
-                            .on_activate(false, controls::ControlActivation::Action, cx.listener(
-                                |this, _e: &ClickEvent, _window, cx| {
-                                    this.set_external_terminal_mode(
-                                        ExternalTerminalMode::SystemDefault,
-                                        cx,
-                                    );
-                                },
-                            )),
-                        )
-                        .child(
-                            self.option_row(
-                                "settings_window_terminal_external_custom",
-                                ExternalTerminalMode::CustomProgram.label(),
-                                Some("Choose a launcher and explicit arguments".into()),
-                                self.terminal_preferences.external_terminal_mode
-                                    == ExternalTerminalMode::CustomProgram,
-                                theme,
-                            )
-                            .on_activate(false, controls::ControlActivation::Action, cx.listener(
-                                |this, _e: &ClickEvent, _window, cx| {
-                                    this.set_external_terminal_mode(
-                                        ExternalTerminalMode::CustomProgram,
-                                        cx,
-                                    );
-                                },
-                            )),
+                .child(self.choice_list(
+                    "settings_window_terminal_external_list",
+                    [
+                        (
+                            ExternalTerminalMode::SystemDefault,
+                            "settings_window_terminal_external_default",
+                            ExternalTerminalMode::SystemDefault.label(),
+                            "Use the platform default when possible",
                         ),
-                );
+                        (
+                            ExternalTerminalMode::CustomProgram,
+                            "settings_window_terminal_external_custom",
+                            ExternalTerminalMode::CustomProgram.label(),
+                            "Choose a launcher and explicit arguments",
+                        ),
+                    ],
+                    self.terminal_preferences.external_terminal_mode,
+                    Self::set_external_terminal_mode,
+                    theme,
+                    cx,
+                ));
 
             if self.terminal_preferences.external_terminal_mode
                 == ExternalTerminalMode::CustomProgram
@@ -622,53 +541,27 @@ impl SettingsWindowView {
                         .pb_1()
                         .text_size(theme.ui_text(12.0))
                         .text_color(theme.colors.foreground.secondary)
-                        .child(
-                            "Choose what the terminal button opens. Global shortcuts for each can be configured separately.",
-                        ),
+                        .child("Each option can have its own global shortcut."),
                 )
-                .child(
-                    div()
-                        .px_2()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            self.option_row(
-                                "settings_window_terminal_button_embedded",
-                                TerminalButtonTarget::Embedded.label(),
-                                Some("Toggle the embedded terminal panel".into()),
-                                self.terminal_preferences.terminal_button_target
-                                    == TerminalButtonTarget::Embedded,
-                                theme,
-                            )
-                            .on_activate(false, controls::ControlActivation::Action, cx.listener(
-                                |this, _e: &ClickEvent, _window, cx| {
-                                    this.set_terminal_button_target(
-                                        TerminalButtonTarget::Embedded,
-                                        cx,
-                                    );
-                                },
-                            )),
-                        )
-                        .child(
-                            self.option_row(
-                                "settings_window_terminal_button_external",
-                                TerminalButtonTarget::External.label(),
-                                Some("Launch the external terminal".into()),
-                                self.terminal_preferences.terminal_button_target
-                                    == TerminalButtonTarget::External,
-                                theme,
-                            )
-                            .on_activate(false, controls::ControlActivation::Action, cx.listener(
-                                |this, _e: &ClickEvent, _window, cx| {
-                                    this.set_terminal_button_target(
-                                        TerminalButtonTarget::External,
-                                        cx,
-                                    );
-                                },
-                            )),
+                .child(self.plain_choice_list(
+                    "settings_window_terminal_button_list",
+                    [
+                        (
+                            TerminalButtonTarget::Embedded,
+                            "settings_window_terminal_button_embedded",
+                            TerminalButtonTarget::Embedded.label(),
                         ),
-                );
+                        (
+                            TerminalButtonTarget::External,
+                            "settings_window_terminal_button_external",
+                            TerminalButtonTarget::External.label(),
+                        ),
+                    ],
+                    self.terminal_preferences.terminal_button_target,
+                    Self::set_terminal_button_target,
+                    theme,
+                    cx,
+                ));
         }
 
         if let Some(status) = self.terminal_status.clone() {
@@ -727,21 +620,21 @@ impl SettingsWindowView {
             );
 
         let update_check_locked = crate::view::update_checks_disabled_by_environment();
-        let update_check_effective = self.check_for_updates_on_startup && !update_check_locked;
         let update_check_id = "settings_window_check_for_updates_on_startup";
         let update_check_label = "Automatically check for updates on startup";
         let update_check_row = if update_check_locked {
             self.disabled_toggle_row(
                 update_check_id,
                 update_check_label,
-                update_check_effective,
+                false,
+                "GITCOMET_NO_UPDATE_CHECK disables automatic update checks.",
                 theme,
             )
         } else {
             self.toggle_row(
                 update_check_id,
                 update_check_label,
-                update_check_effective,
+                self.check_for_updates_on_startup,
                 theme,
             )
             .on_activate(
@@ -762,9 +655,7 @@ impl SettingsWindowView {
             )
             .child(
                 div()
-                    .px_2()
-                    .pt_1()
-                    .pb_3()
+                    .p_2()
                     .text_size(theme.ui_text(12.0))
                     .text_color(theme.colors.foreground.secondary)
                     .child(
@@ -774,33 +665,16 @@ impl SettingsWindowView {
             .child(allowed_remote_protocols_row);
 
         if self.expanded_section == Some(SettingsSection::AllowedRemoteProtocols) {
-            let list = uniform_list(
-                "settings_window_remote_protocols_list",
-                REMOTE_PROTOCOL_OPTIONS.len(),
-                cx.processor(Self::render_remote_protocol_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.remote_protocols_scroll)
-            .on_scroll_wheel({
-                let scroll = self.remote_protocols_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
-            security_privacy_card = security_privacy_card.child(self.dropdown_list_container(
+            security_privacy_card = security_privacy_card.child(self.dropdown_list(
                 "settings_window_remote_protocols_list_container",
                 "settings_window_remote_protocols_scrollbar",
-                self.remote_protocols_scroll.clone(),
-                REMOTE_PROTOCOL_OPTIONS.len(),
-                SETTINGS_DROPDOWN_DETAIL_ROW_HEIGHT_PX,
-                SETTINGS_DROPDOWN_DETAIL_LIST_EXTRA_HEIGHT_PX,
-                list,
+                &self.remote_protocols_scroll,
+                SettingsOptionLayout::TwoLines,
+                uniform_list(
+                    "settings_window_remote_protocols_list",
+                    REMOTE_PROTOCOL_OPTIONS.len(),
+                    cx.processor(Self::render_remote_protocol_option_rows),
+                ),
                 theme,
             ));
         }
@@ -808,9 +682,7 @@ impl SettingsWindowView {
         security_privacy_card = security_privacy_card
             .child(
                 div()
-                    .px_2()
-                    .pt_1()
-                    .pb_3()
+                    .p_2()
                     .text_size(theme.ui_text(12.0))
                     .text_color(theme.colors.foreground.secondary)
                     .child(
@@ -820,33 +692,16 @@ impl SettingsWindowView {
             .child(remote_markdown_images_row);
 
         if self.expanded_section == Some(SettingsSection::RemoteMarkdownImages) {
-            let list = uniform_list(
-                "settings_window_remote_markdown_images_list",
-                REMOTE_MARKDOWN_IMAGE_OPTIONS.len(),
-                cx.processor(Self::render_remote_markdown_image_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.remote_markdown_images_scroll)
-            .on_scroll_wheel({
-                let scroll = self.remote_markdown_images_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
-            security_privacy_card = security_privacy_card.child(self.dropdown_list_container(
+            security_privacy_card = security_privacy_card.child(self.dropdown_list(
                 "settings_window_remote_markdown_images_list_container",
                 "settings_window_remote_markdown_images_scrollbar",
-                self.remote_markdown_images_scroll.clone(),
-                REMOTE_MARKDOWN_IMAGE_OPTIONS.len(),
-                SETTINGS_DROPDOWN_DETAIL_ROW_HEIGHT_PX,
-                SETTINGS_DROPDOWN_DETAIL_LIST_EXTRA_HEIGHT_PX,
-                list,
+                &self.remote_markdown_images_scroll,
+                SettingsOptionLayout::TwoLines,
+                uniform_list(
+                    "settings_window_remote_markdown_images_list",
+                    REMOTE_MARKDOWN_IMAGE_OPTIONS.len(),
+                    cx.processor(Self::render_remote_markdown_image_option_rows),
+                ),
                 theme,
             ));
         }
@@ -941,33 +796,16 @@ impl SettingsWindowView {
             .child(change_tracking_row);
 
         if self.expanded_section == Some(SettingsSection::ChangeTracking) {
-            let list = uniform_list(
-                "settings_window_change_tracking_list",
-                CHANGE_TRACKING_OPTIONS.len(),
-                cx.processor(Self::render_change_tracking_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.change_tracking_scroll)
-            .on_scroll_wheel({
-                let scroll = self.change_tracking_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
-            change_tracking_card = change_tracking_card.child(self.dropdown_list_container(
+            change_tracking_card = change_tracking_card.child(self.dropdown_list(
                 "settings_window_change_tracking_list_container",
                 "settings_window_change_tracking_scrollbar",
-                self.change_tracking_scroll.clone(),
-                CHANGE_TRACKING_OPTIONS.len(),
-                SETTINGS_DROPDOWN_DETAIL_ROW_HEIGHT_PX,
-                SETTINGS_DROPDOWN_DETAIL_LIST_EXTRA_HEIGHT_PX,
-                list,
+                &self.change_tracking_scroll,
+                SettingsOptionLayout::TwoLines,
+                uniform_list(
+                    "settings_window_change_tracking_list",
+                    CHANGE_TRACKING_OPTIONS.len(),
+                    cx.processor(Self::render_change_tracking_option_rows),
+                ),
                 theme,
             ));
         }
@@ -975,33 +813,16 @@ impl SettingsWindowView {
         change_tracking_card = change_tracking_card.child(file_list_layout_row);
 
         if self.expanded_section == Some(SettingsSection::FileListLayout) {
-            let list = uniform_list(
-                "settings_window_file_list_layout_list",
-                FILE_LIST_LAYOUT_OPTIONS.len(),
-                cx.processor(Self::render_file_list_layout_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.file_list_layout_scroll)
-            .on_scroll_wheel({
-                let scroll = self.file_list_layout_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
-            change_tracking_card = change_tracking_card.child(self.dropdown_list_container(
+            change_tracking_card = change_tracking_card.child(self.dropdown_list(
                 "settings_window_file_list_layout_list_container",
                 "settings_window_file_list_layout_scrollbar",
-                self.file_list_layout_scroll.clone(),
-                FILE_LIST_LAYOUT_OPTIONS.len(),
-                SETTINGS_DROPDOWN_DETAIL_ROW_HEIGHT_PX,
-                SETTINGS_DROPDOWN_DETAIL_LIST_EXTRA_HEIGHT_PX,
-                list,
+                &self.file_list_layout_scroll,
+                SettingsOptionLayout::TwoLines,
+                uniform_list(
+                    "settings_window_file_list_layout_list",
+                    FILE_LIST_LAYOUT_OPTIONS.len(),
+                    cx.processor(Self::render_file_list_layout_option_rows),
+                ),
                 theme,
             ));
         }
@@ -1009,69 +830,154 @@ impl SettingsWindowView {
         change_tracking_card = change_tracking_card.child(file_list_sort_row);
 
         if self.expanded_section == Some(SettingsSection::FileListSort) {
-            let list = uniform_list(
-                "settings_window_file_list_sort_list",
-                FILE_LIST_SORT_OPTIONS.len(),
-                cx.processor(Self::render_file_list_sort_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.file_list_sort_scroll)
-            .on_scroll_wheel({
-                let scroll = self.file_list_sort_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
-            change_tracking_card = change_tracking_card.child(self.dropdown_list_container(
+            change_tracking_card = change_tracking_card.child(self.dropdown_list(
                 "settings_window_file_list_sort_list_container",
                 "settings_window_file_list_sort_scrollbar",
-                self.file_list_sort_scroll.clone(),
-                FILE_LIST_SORT_OPTIONS.len(),
-                SETTINGS_DROPDOWN_DETAIL_ROW_HEIGHT_PX,
-                SETTINGS_DROPDOWN_DETAIL_LIST_EXTRA_HEIGHT_PX,
-                list,
+                &self.file_list_sort_scroll,
+                SettingsOptionLayout::TwoLines,
+                uniform_list(
+                    "settings_window_file_list_sort_list",
+                    FILE_LIST_SORT_OPTIONS.len(),
+                    cx.processor(Self::render_file_list_sort_option_rows),
+                ),
                 theme,
             ));
         }
         change_tracking_card
-            .child(
-                self.toggle_row(
-                    "settings_window_open_next_file_after_last_change",
-                    "Automatically open the next file when the current one has no changes left",
-                    self.open_next_file_after_last_change,
-                    theme,
+            .children(self.open_next_file_rows(no_separator, theme, cx))
+            .children(self.commit_message_rows(no_separator, theme, cx))
+            .children(self.follow_submodule_pointers_rows(no_separator, theme, cx))
+    }
+
+    /// The setting that opens the next file once the open one has no changes
+    /// left, and its help.
+    fn open_next_file_rows(
+        &self,
+        no_separator: gpui::Rgba,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> [AnyElement; 2] {
+        [
+            self.toggle_row(
+                "settings_window_open_next_file_after_last_change",
+                "Automatically open the next file when the current one has no changes left",
+                self.open_next_file_after_last_change,
+                theme,
+            )
+            .border_color(no_separator)
+            .on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(|this, _e: &ClickEvent, _window, cx| {
+                    this.set_open_next_file_after_last_change(
+                        !this.open_next_file_after_last_change,
+                        cx,
+                    );
+                }),
+            )
+            .into_any_element(),
+            div()
+                .debug_selector(|| {
+                    "settings_window_open_next_file_after_last_change_help".to_string()
+                })
+                .px_2()
+                .pb_2()
+                .text_size(theme.ui_text(12.0))
+                .text_color(theme.colors.foreground.secondary)
+                .child(
+                    "When S, U, the gutter buttons, a diff menu or Discard leaves the open file with no changes in its list, the diff opens the next file in that list, or the previous one at the end. When off, the diff stays on the file, or closes if you discarded the whole file. Space and the Stage/Unstage button move to the next file either way.",
                 )
-                .border_color(no_separator)
-                .on_activate(
-                    false,
-                    controls::ControlActivation::Action,
-                    cx.listener(|this, _e: &ClickEvent, _window, cx| {
-                        this.set_open_next_file_after_last_change(
-                            !this.open_next_file_after_last_change,
-                            cx,
-                        );
-                    }),
-                ),
-            )
-            .child(
+                .into_any_element(),
+        ]
+    }
+
+    /// The commit message's column limits, their error, and wrapping.
+    fn commit_message_rows(
+        &self,
+        no_separator: gpui::Rgba,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut rows = vec![
+            self.info_row(
+                "settings_window_commit_summary_warning",
+                "Commit summary warning (columns)",
                 div()
-                    .debug_selector(|| {
-                        "settings_window_open_next_file_after_last_change_help".to_string()
-                    })
-                    .px_2()
-                    .pb_2()
-                    .text_size(theme.ui_text(12.0))
-                    .text_color(theme.colors.foreground.secondary)
-                    .child(
-                        "When S, U, the gutter buttons, a diff menu or Discard leaves the open file with no changes in its list, the diff opens the next file in that list, or the previous one at the end. When off, the diff stays on the file, or closes if you discarded the whole file. Space and the Stage/Unstage button move to the next file either way.",
-                    ),
+                    .w(ui_scale::design_px(NUMBER_INPUT_WIDTH_PX, cx))
+                    .child(self.commit_summary_warning_input.clone()),
+                theme,
             )
+            .into_any_element(),
+            self.info_row(
+                "settings_window_commit_line_limit",
+                "Commit message line limit (columns)",
+                div()
+                    .w(ui_scale::design_px(NUMBER_INPUT_WIDTH_PX, cx))
+                    .child(self.commit_line_limit_input.clone()),
+                theme,
+            )
+            .into_any_element(),
+        ];
+        if let Some(error) = self.commit_limit_error {
+            rows.push(
+                self.field_error("settings_window_commit_limit_error", error, theme)
+                    .into_any_element(),
+            );
+        }
+        rows.push(
+            self.toggle_row(
+                "settings_window_commit_message_auto_wrap",
+                "Wrap commit descriptions as you type",
+                self.commit_message_auto_wrap,
+                theme,
+            )
+            .border_color(no_separator)
+            .on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(|this, _e: &ClickEvent, _window, cx| {
+                    this.set_commit_message_auto_wrap(!this.commit_message_auto_wrap, cx);
+                }),
+            )
+            .into_any_element(),
+        );
+        rows
+    }
+
+    /// The setting that moves submodules after a checkout, and its help.
+    fn follow_submodule_pointers_rows(
+        &self,
+        no_separator: gpui::Rgba,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> [AnyElement; 2] {
+        [
+            self.toggle_row(
+                "settings_window_follow_submodule_pointers",
+                "Move submodules to their new commits",
+                self.follow_submodule_pointers,
+                theme,
+            )
+            .border_color(no_separator)
+            .on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(|this, _e: &ClickEvent, _window, cx| {
+                    this.set_follow_submodule_pointers(!this.follow_submodule_pointers, cx);
+                }),
+            )
+            .into_any_element(),
+            div()
+                .debug_selector(|| "settings_window_follow_submodule_pointers_help".to_string())
+                .px_2()
+                .pb_2()
+                .text_size(theme.ui_text(12.0))
+                .text_color(theme.colors.foreground.secondary)
+                .child(
+                    "When a checkout (Create branch and checkout too), pull, merge, hard reset, or stash apply, pop or branch changes the commit a repository records for a submodule, check that submodule out at the new commit if it matched the old one. A submodule with uncommitted changes stays where it is. Skipped when Git's submodule.recurse is set, since Git moves submodules itself.",
+                )
+                .into_any_element(),
+        ]
     }
 
     /// The Diff card's toggle rows, in the order the card shows them.
@@ -1141,7 +1047,6 @@ impl SettingsWindowView {
     }
 
     fn diff_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {
-        let no_separator = gpui::rgba(0x00000000);
         let diff_scroll_sync_row = self
             .summary_row(
                 "settings_window_diff_scroll_sync",
@@ -1150,7 +1055,6 @@ impl SettingsWindowView {
                 self.expanded_section == Some(SettingsSection::Diff),
                 theme,
             )
-            .border_color(no_separator)
             .on_activate(
                 false,
                 controls::ControlActivation::Action,
@@ -1192,76 +1096,44 @@ impl SettingsWindowView {
                 }),
             );
 
-        let mut diff_card = self.card("settings_window_diff_card", "Diff", theme).child(
-            self.summary_row(
-                "settings_window_diff_engine",
-                "Diff engine",
-                self.diff_engine.label().into(),
-                self.expanded_section == Some(SettingsSection::DiffEngine),
-                theme,
-            )
-            .on_activate(
-                false,
-                controls::ControlActivation::Action,
-                cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.toggle_section(SettingsSection::DiffEngine, cx)
-                }),
-            ),
-        );
+        let mut diff_card = self
+            .card("settings_window_diff_card", "Diff", theme)
+            .child(self.diff_engine_row(theme, cx));
         if self.expanded_section == Some(SettingsSection::DiffEngine) {
-            for engine in DiffEngine::ALL {
+            let engines = DiffEngine::ALL.map(|engine| {
                 let detail = match engine {
                     DiffEngine::LineByLine => "Compare changed lines and words",
                     DiffEngine::Difftastic => "Compare syntax; works in Split and Inline views",
                 };
-                diff_card = diff_card.child(
-                    self.setting_option_row(
-                        format!("settings_window_diff_engine_{}", engine.key()),
-                        engine.label(),
-                        Some(detail.into()),
-                        self.diff_engine == engine,
-                        theme,
-                    )
-                    .on_activate(
-                        false,
-                        controls::ControlActivation::Action,
-                        cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.set_diff_engine(engine, cx)
-                        }),
-                    ),
-                );
-            }
+                (
+                    engine,
+                    format!("settings_window_diff_engine_{}", engine.key()),
+                    engine.label(),
+                    detail,
+                )
+            });
+            diff_card = diff_card.child(self.choice_list(
+                "settings_window_diff_engine_list",
+                engines,
+                self.diff_engine,
+                Self::set_diff_engine,
+                theme,
+                cx,
+            ));
         }
         diff_card = diff_card.child(diff_content_mode_row);
 
         if self.expanded_section == Some(SettingsSection::DiffContentMode) {
-            let list = uniform_list(
-                "settings_window_diff_content_mode_list",
-                DIFF_CONTENT_MODE_OPTIONS.len(),
-                cx.processor(Self::render_diff_content_mode_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.diff_content_mode_scroll)
-            .on_scroll_wheel({
-                let scroll = self.diff_content_mode_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
-            diff_card = diff_card.child(self.dropdown_list_container(
+            diff_card = diff_card.child(self.dropdown_list(
                 "settings_window_diff_content_mode_list_container",
                 "settings_window_diff_content_mode_scrollbar",
-                self.diff_content_mode_scroll.clone(),
-                DIFF_CONTENT_MODE_OPTIONS.len(),
-                SETTINGS_DROPDOWN_DETAIL_ROW_HEIGHT_PX,
-                SETTINGS_DROPDOWN_DETAIL_LIST_EXTRA_HEIGHT_PX,
-                list,
+                &self.diff_content_mode_scroll,
+                SettingsOptionLayout::SingleLine,
+                uniform_list(
+                    "settings_window_diff_content_mode_list",
+                    DIFF_CONTENT_MODE_OPTIONS.len(),
+                    cx.processor(Self::render_diff_content_mode_option_rows),
+                ),
                 theme,
             ));
         }
@@ -1285,33 +1157,16 @@ impl SettingsWindowView {
         diff_card = diff_card.child(diff_view_mode_row);
 
         if self.expanded_section == Some(SettingsSection::DiffViewMode) {
-            let list = uniform_list(
-                "settings_window_diff_view_mode_list",
-                DIFF_VIEW_MODE_OPTIONS.len(),
-                cx.processor(Self::render_diff_view_mode_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.diff_view_mode_scroll)
-            .on_scroll_wheel({
-                let scroll = self.diff_view_mode_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
-            diff_card = diff_card.child(self.dropdown_list_container(
+            diff_card = diff_card.child(self.dropdown_list(
                 "settings_window_diff_view_mode_list_container",
                 "settings_window_diff_view_mode_scrollbar",
-                self.diff_view_mode_scroll.clone(),
-                DIFF_VIEW_MODE_OPTIONS.len(),
-                SETTINGS_DROPDOWN_DETAIL_ROW_HEIGHT_PX,
-                SETTINGS_DROPDOWN_DETAIL_LIST_EXTRA_HEIGHT_PX,
-                list,
+                &self.diff_view_mode_scroll,
+                SettingsOptionLayout::SingleLine,
+                uniform_list(
+                    "settings_window_diff_view_mode_list",
+                    DIFF_VIEW_MODE_OPTIONS.len(),
+                    cx.processor(Self::render_diff_view_mode_option_rows),
+                ),
                 theme,
             ));
         }
@@ -1325,33 +1180,16 @@ impl SettingsWindowView {
             .child(diff_tab_size_row);
 
         if self.expanded_section == Some(SettingsSection::DiffTabSize) {
-            let list = uniform_list(
-                "settings_window_diff_tab_size_list",
-                DIFF_TAB_SIZE_OPTIONS.len(),
-                cx.processor(Self::render_diff_tab_size_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.diff_tab_size_scroll)
-            .on_scroll_wheel({
-                let scroll = self.diff_tab_size_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
-            diff_card = diff_card.child(self.dropdown_list_container(
+            diff_card = diff_card.child(self.dropdown_list(
                 "settings_window_diff_tab_size_list_container",
                 "settings_window_diff_tab_size_scrollbar",
-                self.diff_tab_size_scroll.clone(),
-                DIFF_TAB_SIZE_OPTIONS.len(),
-                SETTINGS_DROPDOWN_COMPACT_ROW_HEIGHT_PX,
-                SETTINGS_DROPDOWN_COMPACT_LIST_EXTRA_HEIGHT_PX,
-                list,
+                &self.diff_tab_size_scroll,
+                SettingsOptionLayout::SingleLine,
+                uniform_list(
+                    "settings_window_diff_tab_size_list",
+                    DIFF_TAB_SIZE_OPTIONS.len(),
+                    cx.processor(Self::render_diff_tab_size_option_rows),
+                ),
                 theme,
             ));
         }
@@ -1363,37 +1201,129 @@ impl SettingsWindowView {
             .child(diff_scroll_sync_row);
 
         if self.expanded_section == Some(SettingsSection::Diff) {
-            let list = uniform_list(
-                "settings_window_diff_scroll_sync_list",
-                DIFF_SCROLL_SYNC_OPTIONS.len(),
-                cx.processor(Self::render_diff_scroll_sync_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.diff_scroll_sync_scroll)
-            .on_scroll_wheel({
-                let scroll = self.diff_scroll_sync_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
-            diff_card = diff_card.child(self.dropdown_list_container(
+            diff_card = diff_card.child(self.dropdown_list(
                 "settings_window_diff_scroll_sync_list_container",
                 "settings_window_diff_scroll_sync_scrollbar",
-                self.diff_scroll_sync_scroll.clone(),
-                DIFF_SCROLL_SYNC_OPTIONS.len(),
-                SETTINGS_DROPDOWN_DETAIL_ROW_HEIGHT_PX,
-                SETTINGS_DROPDOWN_DETAIL_LIST_EXTRA_HEIGHT_PX + 18.0,
-                list,
+                &self.diff_scroll_sync_scroll,
+                SettingsOptionLayout::SingleLine,
+                uniform_list(
+                    "settings_window_diff_scroll_sync_list",
+                    DIFF_SCROLL_SYNC_OPTIONS.len(),
+                    cx.processor(Self::render_diff_scroll_sync_option_rows),
+                ),
                 theme,
             ));
         }
-        diff_card
+        diff_card.children(self.external_tool_settings(theme, cx))
+    }
+
+    fn diff_engine_row(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        self.summary_row(
+            "settings_window_diff_engine",
+            "Diff engine",
+            self.diff_engine.label().into(),
+            self.expanded_section == Some(SettingsSection::DiffEngine),
+            theme,
+        )
+        .on_activate(
+            false,
+            controls::ControlActivation::Action,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.toggle_section(SettingsSection::DiffEngine, cx)
+            }),
+        )
+    }
+
+    fn external_tool_settings(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> [Stateful<gpui::Div>; 2] {
+        [ExternalTool::Diff, ExternalTool::Merge]
+            .map(|kind| self.external_tool_row(kind, theme, cx))
+    }
+
+    fn external_tool_row(
+        &self,
+        kind: ExternalTool,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        use gitcomet_core::external_tool::{DifftoolCommand, MergetoolCommand};
+        let command = kind.current(cx);
+        let (field, id, reset_id, label, hint) = match kind {
+            ExternalTool::Diff => (
+                &self.external_diff,
+                "settings_window_external_diff_tool",
+                "settings_window_external_diff_reset",
+                "External diff command",
+                if command.is_none() {
+                    "Uses Git’s diff.guitool, then diff.tool. Enter a command such as meld $1 $2 to override it."
+                } else {
+                    "$1 is the old file and $2 is the new file. Use a command that waits until you close the comparison."
+                },
+            ),
+            ExternalTool::Merge => (
+                &self.external_merge,
+                "settings_window_external_merge_tool",
+                "settings_window_external_merge_reset",
+                "External merge command",
+                if command.is_none() {
+                    "Uses Git’s merge.tool or merge.guitool. Enter a command such as kdiff3 $1 $2 $3 -o $4 to override it."
+                } else {
+                    "$1 is base, $2 is ours and $3 is theirs. Write the result to $4 and wait until the merge is complete."
+                },
+            ),
+        };
+        let error = field.save_error.as_deref().or_else(|| {
+            command.and_then(|text| match kind {
+                ExternalTool::Diff => DifftoolCommand::parse(text).err(),
+                ExternalTool::Merge => MergetoolCommand::parse(text).err(),
+            })
+        });
+        let input = field.input.clone();
+        let reset = components::Button::new(reset_id, "Use Git default")
+            .style(components::ButtonStyle::Outlined)
+            .disabled_when(command.is_none(), "This tool already uses the Git default.")
+            .on_click(theme, cx, move |_, _, _, cx| {
+                input.update(cx, |input, cx| input.set_text("", cx));
+            });
+        self.detail_container(id, theme)
+            .child(
+                div()
+                    .px_2()
+                    .pt_1()
+                    .text_size(theme.ui_text(14.0))
+                    .child(label),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w(px(0.0)).child(field.input.clone()))
+                    .child(reset),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .pb_1()
+                    .text_size(theme.ui_text(12.0))
+                    .text_color(if error.is_some() {
+                        theme.colors.status.danger.foreground
+                    } else {
+                        theme.colors.foreground.secondary
+                    })
+                    .child(error.unwrap_or(hint).to_owned()),
+            )
     }
 
     fn file_editing_card(
@@ -1460,10 +1390,6 @@ impl SettingsWindowView {
                 }),
             );
 
-        // "Lane", not "chain": what this dims is every lane but the
-        // selected commit's own. A merge's second parent sits on a
-        // lane of its own and washes out with the rest, so the old
-        // label promised an ancestry walk the graph no longer does.
         let highlight_commit_chain_row = self
             .toggle_row(
                 "settings_window_git_log_highlight_commit_chain",
@@ -1548,27 +1474,24 @@ impl SettingsWindowView {
             .child(history_default_mode_row);
 
         if self.expanded_section == Some(SettingsSection::GitLogDefaultMode) {
-            let mut mode_container =
-                self.detail_container("settings_window_git_log_default_mode_container", theme);
-            for spec in crate::view::history_mode::history_mode_ui_specs() {
-                let mode = spec.mode;
-                mode_container = mode_container.child(
-                    self.option_row(
+            let modes = crate::view::history_mode::history_mode_ui_specs()
+                .iter()
+                .map(|spec| {
+                    (
+                        spec.mode,
                         spec.settings_row_id,
                         spec.label,
-                        Some(spec.settings_description.into()),
-                        self.default_history_mode == mode,
-                        theme,
+                        spec.settings_description,
                     )
-                    .on_activate(
-                        false,
-                        controls::ControlActivation::Action,
-                        cx.listener(move |this, _e: &ClickEvent, _window, cx| {
-                            this.set_default_history_mode(mode, cx);
-                        }),
-                    ),
-                );
-            }
+                });
+            let mode_container = self.choice_list(
+                "settings_window_git_log_default_mode_container",
+                modes,
+                self.default_history_mode,
+                Self::set_default_history_mode,
+                theme,
+                cx,
+            );
             git_log_card = git_log_card.child(
                 mode_container.child(
                     div()
@@ -1836,10 +1759,8 @@ impl SettingsWindowView {
             let tooltip = SharedString::from(preset.description);
             let hidden = match settings.preset_visibility(preset, &self.fixed_hidden_refs) {
                 PresetVisibility::Fixed => {
-                    detail = detail.child(
-                        self.disabled_toggle_row(id, label, true, theme)
-                            .gitcomet_tooltip(theme, tooltip),
-                    );
+                    let reason = format!("This build always hides these refs. {tooltip}");
+                    detail = detail.child(self.disabled_toggle_row(id, label, true, reason, theme));
                     continue;
                 }
                 _ if !settings.enabled => continue,
@@ -1958,7 +1879,7 @@ impl SettingsWindowView {
                 "settings_window_auto_fetch_interval",
                 "Fetch interval (minutes)",
                 div()
-                    .w(ui_scale::design_px(AUTO_FETCH_INTERVAL_INPUT_WIDTH_PX, cx))
+                    .w(ui_scale::design_px(NUMBER_INPUT_WIDTH_PX, cx))
                     .child(self.auto_fetch_interval_input.clone()),
                 theme,
             ))
@@ -2170,13 +2091,169 @@ impl SettingsWindowView {
             )
     }
 
+    fn sidebar_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {
+        use crate::view::panes::hidden_sections;
+        let order = &self.sidebar_sections.section_order;
+        let hidden = &self.sidebar_sections.hidden_sections;
+        let known = hidden_sections::known_contributed_sections(cx);
+        let ordered = hidden_sections::ordered_sections(order, &known, hidden);
+        let movable = ordered.len();
+        let mut unordered: Vec<_> = known
+            .into_iter()
+            .filter(|section| section.placement.is_none())
+            .collect();
+        for key in hidden.iter() {
+            if !ordered
+                .iter()
+                .chain(&unordered)
+                .any(|section| section.key.as_ref() == key)
+            {
+                unordered.push(hidden_sections::HideableSection {
+                    key: key.clone().into(),
+                    title: key.clone().into(),
+                    placement: None,
+                });
+            }
+        }
+        let last = movable + unordered.len() - 1;
+        let sections = ordered
+            .into_iter()
+            .enumerate()
+            .map(|(ix, section)| (section, Some(ix)))
+            .chain(unordered.into_iter().map(|section| (section, None)));
+        let no_separator = gpui::rgba(0x00000000);
+        let mut card = self
+            .card("settings_window_sidebar_card", "Sidebar", theme)
+            .child(self.subsection_heading("settings_window_sidebar_sections", "Sections", theme));
+        for (ix, (section, position)) in sections.enumerate() {
+            let shown = !hidden.contains(section.key.as_ref());
+            let key = section.key.clone();
+            let toggle = self
+                .toggle_row(
+                    format!("settings_window_sidebar_section_{}", section.key),
+                    section.title.clone(),
+                    shown,
+                    theme,
+                )
+                .flex_1()
+                .min_w(px(0.0))
+                .when(ix == last, |row| row.border_color(no_separator))
+                .on_activate(
+                    false,
+                    controls::ControlActivation::Action,
+                    cx.listener(move |this, _e: &ClickEvent, _window, cx| {
+                        this.set_sidebar_section_shown(&key, !shown, cx);
+                    }),
+                );
+            card = card.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .child(self.sidebar_section_move_buttons(
+                        &section,
+                        position.map(|at| (at, movable)),
+                        theme,
+                        cx,
+                    ))
+                    .child(toggle),
+            );
+        }
+        card.child(
+            div()
+                .px_2()
+                .pb_2()
+                .flex()
+                .items_start()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(theme.ui_text(12.0))
+                        .text_color(theme.colors.foreground.secondary)
+                        .child(
+                            "Hiding a section removes it from the Branches tab and sidebar search in every repository. You can also hide a section from its header menu. The arrows set the order of the sections in the Branches tab and the minimized sidebar.",
+                        ),
+                )
+                .child(
+                    components::Button::new("settings_window_sidebar_reset_order", "Reset order")
+                        .style(components::ButtonStyle::Outlined)
+                        .disabled_when(order.is_default(), "The sections are in their default order.")
+                        .on_click(theme, cx, |this, _, _window, cx| {
+                            this.reset_sidebar_section_order(cx);
+                        }),
+                ),
+        )
+    }
+
+    fn sidebar_section_move_buttons(
+        &self,
+        section: &crate::view::panes::hidden_sections::HideableSection,
+        position: Option<(usize, usize)>,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        let size = components::in_row_control_height(self.row_scale(theme));
+        // As tall as the row beside it, whose label sits 4px above its middle
+        // (pt_1, pb_3); the 8px at the bottom lifts the arrows to match.
+        let column = div()
+            .flex_none()
+            .self_stretch()
+            .flex()
+            .items_center()
+            .gap_1()
+            .pl_1()
+            .pb_2();
+        let Some((ix, movable)) = position else {
+            let blank = || div().flex_none().size(size);
+            return column.child(blank()).child(blank());
+        };
+        let title = &section.title;
+        let mut button = |way: SectionMove| {
+            let key = section.key.clone();
+            let (name, icon, label, blocked) = match way {
+                SectionMove::Up => (
+                    "up",
+                    "icons/arrow_up.svg",
+                    format!("Move {title} up"),
+                    format!("{title} is already first."),
+                ),
+                SectionMove::Down => (
+                    "down",
+                    "icons/arrow_down.svg",
+                    format!("Move {title} down"),
+                    format!("{title} is already last."),
+                ),
+            };
+            components::Button::new(format!("settings_window_sidebar_move_{name}_{key}"), "")
+                .borderless()
+                .square(size)
+                .style(components::ButtonStyle::Subtle)
+                .tooltip(label.clone())
+                .disabled_when(way.neighbour(ix, movable).is_none(), blocked)
+                .start_slot(svg_icon(
+                    icon,
+                    theme.colors.foreground.secondary,
+                    self.row_scale(theme).px(12.0),
+                ))
+                .on_click(theme, cx, move |this, _, _window, cx| {
+                    this.move_sidebar_section(&key, way, cx);
+                })
+                .flex_none()
+                .aria_label(label)
+        };
+        column
+            .child(button(SectionMove::Up))
+            .child(button(SectionMove::Down))
+    }
+
     fn git_activity_card(
         &self,
         theme: AppTheme,
         cx: &mut gpui::Context<Self>,
     ) -> Stateful<gpui::Div> {
         use gitcomet_state::model::GitActivityAutoOpen;
-        let no_separator = gpui::rgba(0x00000000);
         let options = [
             (
                 GitActivityAutoOpen::OnStart,
@@ -2197,7 +2274,6 @@ impl SettingsWindowView {
                 "Show progress and results in notices; open the output from them when needed.",
             ),
         ];
-        let last = options.len() - 1;
         let card = self
             .card("settings_window_git_activity_card", "Git activity", theme)
             .child(
@@ -2208,75 +2284,69 @@ impl SettingsWindowView {
                     .text_size(theme.ui_text(14.0))
                     .child("Open Git activity automatically"),
             );
-        options.into_iter().enumerate().fold(
-            card,
-            |card, (index, (mode, id, label, description))| {
-                let row = self
-                    .setting_option_row(
-                        id,
-                        label,
-                        Some(description.into()),
-                        self.git_activity_auto_open == mode,
-                        theme,
-                    )
-                    .on_activate(
-                        false,
-                        controls::ControlActivation::Action,
-                        cx.listener(move |this, _e: &ClickEvent, _window, cx| {
-                            this.set_git_activity_auto_open(mode, cx);
-                        }),
-                    );
-                card.child(if index == last {
-                    row.border_color(no_separator)
-                } else {
-                    row
-                })
-            },
-        )
+        card.child(self.choice_list(
+            "settings_window_git_activity_list",
+            options,
+            self.git_activity_auto_open,
+            Self::set_git_activity_auto_open,
+            theme,
+            cx,
+        ))
     }
 
     fn tags_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {
-        let no_separator = gpui::rgba(0x00000000);
+        let options = [
+            (
+                DefaultTagType::Lightweight,
+                "settings_window_tags_default_lightweight",
+                "Lightweight",
+                "A simple tag pointing directly to a commit. No message, no GPG signing.",
+            ),
+            (
+                DefaultTagType::Annotated,
+                "settings_window_tags_default_annotated",
+                "Annotated",
+                "Stores tag author, date, and an optional message. Supports GPG signing.",
+            ),
+        ];
         self.card("settings_window_tags_card", "Tags", theme)
-            .child(
-                self.setting_option_row(
-                    "settings_window_tags_default_lightweight",
-                    "Lightweight",
-                    Some(
-                        "A simple tag pointing directly to a commit. No message, no GPG signing."
-                            .into(),
-                    ),
-                    self.default_tag_type == DefaultTagType::Lightweight,
-                    theme,
-                )
-                .on_activate(
-                    false,
-                    controls::ControlActivation::Action,
-                    cx.listener(|this, _e: &ClickEvent, _window, cx| {
-                        this.set_default_tag_type(DefaultTagType::Lightweight, cx);
-                    }),
-                ),
-            )
-            .child(
-                self.setting_option_row(
-                    "settings_window_tags_default_annotated",
-                    "Annotated",
-                    Some(
-                        "Stores tag author, date, and an optional message. Supports GPG signing."
-                            .into(),
-                    ),
-                    self.default_tag_type == DefaultTagType::Annotated,
-                    theme,
-                )
-                .border_color(no_separator)
-                .on_activate(
-                    false,
-                    controls::ControlActivation::Action,
-                    cx.listener(|this, _e: &ClickEvent, _window, cx| {
-                        this.set_default_tag_type(DefaultTagType::Annotated, cx);
-                    }),
-                ),
-            )
+            .child(self.choice_list(
+                "settings_window_tags_list",
+                options,
+                self.default_tag_type,
+                Self::set_default_tag_type,
+                theme,
+                cx,
+            ))
+    }
+
+    fn git_executable_choices(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let options = [
+            (
+                GitExecutableMode::SystemPath,
+                "settings_window_git_executable_system",
+                "System PATH",
+                "Use the first `git` executable available in the current PATH.",
+            ),
+            (
+                GitExecutableMode::Custom,
+                "settings_window_git_executable_custom",
+                "Custom executable",
+                "Use a specific Git binary and add its directory when Git resolves helper tools.",
+            ),
+        ];
+        self.choice_list(
+            "settings_window_git_executable_list",
+            options,
+            self.git_executable_mode,
+            Self::set_git_executable_mode,
+            theme,
+            cx,
+        )
     }
 
     fn git_executable_card(
@@ -2284,37 +2354,6 @@ impl SettingsWindowView {
         theme: AppTheme,
         cx: &mut gpui::Context<Self>,
     ) -> Stateful<gpui::Div> {
-        let system_git_row = self
-            .setting_option_row(
-                "settings_window_git_executable_system",
-                "System PATH",
-                Some("Use the first `git` executable available in the current PATH.".into()),
-                self.git_executable_mode == GitExecutableMode::SystemPath,
-                theme,
-            )
-            .on_activate(
-                false,
-                controls::ControlActivation::Action,
-                cx.listener(|this, _e: &ClickEvent, _window, cx| {
-                    this.set_git_executable_mode(GitExecutableMode::SystemPath, cx);
-                }),
-            );
-
-        let custom_git_row = self
-        .setting_option_row(
-            "settings_window_git_executable_custom",
-            "Custom executable",
-            Some(
-                "Use a specific Git binary and add its directory when Git resolves helper tools."
-                    .into(),
-            ),
-            self.git_executable_mode == GitExecutableMode::Custom,
-            theme,
-        )
-        .on_activate(false, controls::ControlActivation::Action, cx.listener(|this, _e: &ClickEvent, _window, cx| {
-            this.set_git_executable_mode(GitExecutableMode::Custom, cx);
-        }));
-
         let mut git_executable_card = self
             .card("settings_window_git_executable", "Executables", theme)
             .child(
@@ -2326,8 +2365,7 @@ impl SettingsWindowView {
                     .text_color(theme.colors.foreground.secondary)
                     .child(git_executable_scope_note()),
             )
-            .child(system_git_row)
-            .child(custom_git_row)
+            .child(self.git_executable_choices(theme, cx))
             .child(
                 components::Button::new("settings_window_recheck_executables", "Recheck")
                     .style(components::ButtonStyle::Outlined)

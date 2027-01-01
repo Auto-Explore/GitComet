@@ -209,7 +209,7 @@ for architecture in "${architectures[@]}"; do
 
   (
     cd "$repo_dir"
-    dpkg-scanpackages --multiversion -a "$architecture" pool /dev/null > "${binary_dir#${repo_dir}/}/Packages"
+    dpkg-scanpackages --multiversion -a "$architecture" pool /dev/null > "${binary_dir#"$repo_dir"/}/Packages"
   )
 
   if ! grep -q '^Package:' "${binary_dir}/Packages"; then

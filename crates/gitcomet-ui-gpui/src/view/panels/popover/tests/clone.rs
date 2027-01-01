@@ -53,10 +53,10 @@ fn clone_repo_popover_renders_shortcut_hints_and_separators(cx: &mut gpui::TestA
         let _ = window.draw(app);
     });
 
-    cx.debug_bounds("clone_repo_cancel_hint")
-        .expect("expected clone Cancel shortcut hint");
-    cx.debug_bounds("clone_repo_go_hint")
-        .expect("expected clone shortcut hint");
+    for selector in ["clone_repo_cancel_hint", "clone_repo_go_hint"] {
+        let keys = cx.debug_bounds(selector).expect("clone shortcut hint");
+        assert_eq!(keys.size.height, gpui::px(16.), "{selector}");
+    }
     cx.debug_bounds("clone_repo_cancel_end_slot_separator")
         .expect("expected clone Cancel shortcut separator");
     cx.debug_bounds("clone_repo_go_end_slot_separator")
@@ -387,8 +387,7 @@ fn clone_repo_popover_clone_button_requires_parent_path(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn clone_repo_browse_opens_at_the_typed_parent_folder(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let parent = unique_parent_dir("browse");
     cx.update(|window, app| {
         crate::app::bind_text_input_keys_for_test(app);

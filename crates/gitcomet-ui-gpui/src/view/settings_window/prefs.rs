@@ -1,125 +1,16 @@
 use super::*;
+use crate::view::branch_sidebar::section_order::{SectionMove, SectionOrder};
+use crate::view::panes::{hidden_sections, section_preferences};
+use crate::view::preferences::SidebarPreferences;
 
 impl SettingsWindowView {
-    pub(super) fn persist_preferences(&self, cx: &mut gpui::Context<Self>) {
-        let settings = self.preference_settings();
-
-        cx.background_spawn(async move {
-            let _ = crate::session_writes::persist_ui_settings(settings);
-        })
-        .detach();
-    }
-
-    pub(super) fn preference_settings(&self) -> session::UiSettings {
-        let mut settings = session::UiSettings {
-            repo_picker_sort: None,
-            repo_picker_collapsed_sections: None,
-            window_width: None,
-            window_height: None,
-            sidebar_width: None,
-            details_width: None,
-            sidebar_collapsed: None,
-            repo_sidebar_collapsed_items: None,
-            repo_sidebar_pinned_branches: None,
-            theme_mode: Some(self.theme_mode.key().to_string()),
-            ui_scale_percent: Some(self.default_ui_scale_percent),
-            image_sampling_mode: None,
-            image_smooth_filter: None,
-            window_controls_mode: Some(self.window_controls_mode.key().to_string()),
-            // Renderer changes are persisted separately; ordinary preferences must not overwrite a fallback.
-            windows_renderer: None,
-            browser_open_target: Some(self.browser_open_target.key().to_string()),
-            ui_density: Some(self.appearance_metrics.density.key().to_string()),
-            ui_font_size_px: Some(self.appearance_metrics.ui_font_size_px),
-            editor_font_size_px: Some(self.appearance_metrics.editor_font_size_px),
-            markdown_preview_font_size_px: Some(
-                self.appearance_metrics.markdown_preview_font_size_px,
-            ),
-            italic_comments: Some(self.appearance_metrics.italic_comments),
-            ui_font_family: Some(self.ui_font_family.clone()),
-            editor_font_family: Some(self.editor_font_family.clone()),
-            use_font_ligatures: Some(self.use_font_ligatures),
-            date_time_format: Some(self.date_time_format.key().to_string()),
-            timezone: Some(self.timezone.key()),
-            show_timezone: Some(self.show_timezone),
-            show_repo_tab_close_button: Some(self.show_repo_tab_close_button),
-            change_tracking_view: Some(self.change_tracking_view.key().to_string()),
-            file_list_layout: Some(self.file_list_layout.key().to_string()),
-            file_list_sort: Some(self.file_list_sort.key().to_string()),
-            diff_scroll_sync: Some(self.diff_scroll_sync.key().to_string()),
-            diff_content_mode: Some(self.diff_content_mode.key().to_string()),
-            diff_whitespace_mode: Some(self.diff_whitespace_mode.key().to_string()),
-            diff_case_mode: Some(self.diff_case_mode.key().to_string()),
-            diff_layout_mode: Some(self.diff_layout_mode.key().to_string()),
-            diff_engine: Some(self.diff_engine.key().to_string()),
-            diff_view_mode: Some(self.diff_view_mode.key().to_string()),
-            // Annotate is toggled from the diff toolbar, not the settings window,
-            // so leave it untouched here (None never overwrites the stored value).
-            annotate_enabled: None,
-            diff_reveal_whitespace_chars: Some(self.diff_reveal_whitespace_chars),
-            diff_word_wrap: Some(self.diff_word_wrap),
-            diff_lens: Some(self.diff_lens),
-            diff_tab_size: Some(self.diff_tab_size),
-            diff_show_line_numbers: Some(self.diff_show_line_numbers),
-            allowed_remote_protocols: Some(
-                self.remote_url_policy
-                    .allowed_protocols()
-                    .map(|protocol| protocol.key().to_string())
-                    .collect(),
-            ),
-            remote_markdown_image_policy: Some(self.remote_markdown_image_policy.key().to_string()),
-            check_for_updates_on_startup: Some(self.check_for_updates_on_startup),
-            auto_save_file_edits: Some(self.auto_save_file_edits),
-            open_next_file_after_last_change: Some(self.open_next_file_after_last_change),
-            // Merge tool settings are managed from the resolver's cog menu;
-            // None never overwrites the stored values.
-            mergetool_auto_advance: None,
-            mergetool_collapse_unchanged: None,
-            mergetool_output_scroll_sync: None,
-            mergetool_show_line_numbers: None,
-            mergetool_view_three_way: None,
-            change_tracking_height: None,
-            untracked_height: None,
-            history_branch_names: Some(self.history_branch_names.key().to_string()),
-            history_show_graph: Some(self.history_show_graph),
-            history_show_graph_gradient: Some(self.history_show_graph_gradient),
-            history_show_author: Some(self.history_show_author),
-            history_show_date: Some(self.history_show_date),
-            history_show_sha: Some(self.history_show_sha),
-            history_relative_dates: Some(self.history_relative_dates),
-            history_highlight_commit_chain: Some(self.history_highlight_commit_chain),
-            file_browser_follow_selected_commit: Some(self.files_follow_selected_commit),
-            history_show_tags: Some(self.history_show_tags),
-            history_verify_commit_signatures: Some(self.history_verify_commit_signatures),
-            history_tag_fetch_mode: Some(self.history_tag_fetch_mode),
-            // Filled from `hidden_ref_settings` below.
-            history_hidden_refs_enabled: None,
-            history_hidden_ref_presets: None,
-            history_hidden_ref_prefixes: None,
-            default_history_mode: Some(self.default_history_mode),
-            default_tag_type: Some(self.default_tag_type),
-            git_activity_auto_open: Some(self.git_activity_auto_open),
-            fetch_prune_deleted_remote_branches: Some(self.prune_deleted_remote_branches_on_fetch),
-            pull_fetch_all_branches: Some(
-                self.pull_fetch_scope == gitcomet_core::services::PullFetchScope::AllBranches,
-            ),
-            auto_fetch_enabled: Some(self.auto_fetch.enabled),
-            auto_fetch_interval_minutes: Some(self.auto_fetch.interval),
-            annex_hide_bookkeeping_refs: Some(self.large_file_settings.hide_annex_refs),
-            annex_pull_push_on_adjusted: Some(self.large_file_settings.annex_pull_push),
-            annex_sync_content: Some(self.large_file_settings.annex_sync_content),
-            recommend_repo_maintenance: Some(self.recommend_repo_maintenance),
-            git_executable_path: Some(applied_git_executable_path(&self.runtime_info.git.runtime)),
-            terminal_external_mode: None,
-            terminal_external_program: None,
-            terminal_external_args: None,
-            terminal_action_bar_target: None,
-            external_code_editor: None,
-        };
-        self.terminal_preferences
-            .apply_to_ui_settings(&mut settings);
-        settings.set_hidden_ref_settings(&self.hidden_ref_settings);
-        settings
+    pub(super) fn save_and_broadcast(
+        &self,
+        change: PreferenceChange,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        crate::view::preferences::patch::enqueue(change.settings_patch(), cx);
+        self.broadcast_preference(change, cx);
     }
 
     pub(super) fn apply_terminal_preferences_change(
@@ -132,8 +23,7 @@ impl SettingsWindowView {
         }
 
         self.terminal_preferences = next.clone();
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::Terminal(next), cx);
+        self.save_and_broadcast(PreferenceChange::Terminal(next), cx);
         cx.notify();
     }
 
@@ -376,11 +266,7 @@ impl SettingsWindowView {
         }
 
         self.ui_scale_percent = percent;
-        ui_scale::apply_to_window(window, percent);
-        crate::app::ensure_window_respects_min_size(
-            window,
-            settings_window_min_size_for_percent(percent),
-        );
+        apply_settings_window_scale(window, percent);
         cx.notify();
     }
 
@@ -389,11 +275,91 @@ impl SettingsWindowView {
         change: PreferenceChange,
         cx: &mut gpui::Context<Self>,
     ) {
-        crate::view::preference_sync::apply_to_main_windows_after_this_update(change, cx);
+        crate::view::preference_sync::apply_to_windows_after_this_update(change, cx);
     }
 }
 
 impl SettingsWindowView {
+    pub(super) fn tool_input(
+        placeholder: &'static str,
+        value: String,
+        cx: &mut gpui::Context<Self>,
+    ) -> Entity<components::TextInput> {
+        cx.new(|cx| {
+            let mut input = components::TextInput::new(
+                components::TextInputOptions {
+                    placeholder: placeholder.into(),
+                    ..Default::default()
+                },
+                cx,
+            );
+            input.set_text(value, cx);
+            input
+        })
+    }
+
+    pub(super) fn external_tool_input(
+        kind: ExternalTool,
+        cx: &mut gpui::Context<Self>,
+    ) -> ExternalToolInput {
+        let command = kind.current(cx).unwrap_or_default().to_owned();
+        let input = Self::tool_input("Git default", command, cx);
+        let subscription = cx.observe(&input, move |this, input, cx| {
+            let command = input.read(cx).text().trim();
+            let command = (!command.is_empty()).then_some(command);
+            if kind.current(cx) != command {
+                let command = command.map(str::to_owned);
+                kind.set(command.clone(), cx);
+                this.persist_external_command(kind, command, cx);
+            }
+        });
+        ExternalToolInput {
+            input,
+            _subscription: subscription,
+            save_error: None,
+            draft: Default::default(),
+        }
+    }
+
+    fn command_input(&mut self, kind: ExternalTool) -> &mut ExternalToolInput {
+        match kind {
+            ExternalTool::Diff => &mut self.external_diff,
+            ExternalTool::Merge => &mut self.external_merge,
+        }
+    }
+
+    fn persist_external_command(
+        &mut self,
+        kind: ExternalTool,
+        command: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let mut settings = session::UiSettings::default();
+        match kind {
+            ExternalTool::Diff => settings.external_diff_command = Some(command),
+            ExternalTool::Merge => settings.external_merge_command = Some(command),
+        }
+        let input = self.command_input(kind);
+        input.save_error = None;
+        cx.notify();
+        let Some(receipt) = input.draft.enqueue(settings) else {
+            return;
+        };
+        let revision = input.draft.revision();
+        cx.spawn(async move |view, cx| {
+            if let Ok(Err(error)) = receipt.recv().await {
+                let _ = view.update(cx, |this, cx| {
+                    let input = this.command_input(kind);
+                    if input.draft.revision() == revision {
+                        input.save_error = Some(format!("Could not save command. {error}"));
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn external_editor_is_custom(&self) -> bool {
         matches!(
             self.external_editor_setting,
@@ -414,20 +380,12 @@ impl SettingsWindowView {
         }
     }
 
-    pub(super) fn persist_external_editor_preference(&self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn persist_external_editor_preference(&mut self, cx: &mut gpui::Context<Self>) {
         let setting = self.external_editor_setting.clone();
         crate::external_editor::set_configured_setting_override(setting.clone());
-        let persist_queue = external_editor_preference_persist_queue().clone();
-        let sequence = persist_queue.next();
-        let setting_for_persist = setting.clone();
-        cx.background_spawn(async move {
-            let _ = persist_queue.persist(sequence, || {
-                crate::session_writes::persist_ui_settings(external_editor_preference_settings(
-                    setting_for_persist,
-                ))
-            });
-        })
-        .detach();
+        let _ = self
+            .external_editor_draft
+            .enqueue(external_editor_preference_settings(setting.clone()));
         cx.defer(move |cx| {
             crate::app::refresh_external_editor_app_surfaces_for_setting(setting.as_ref(), cx);
         });
@@ -541,7 +499,13 @@ impl SettingsWindowView {
         if ui_scale::window_override(cx, window.window_handle().window_id()).is_none() {
             self.apply_ui_scale_percent(percent, window, cx);
         }
-        self.persist_preferences(cx);
+        crate::view::preferences::patch::enqueue(
+            session::UiSettings {
+                ui_scale_percent: Some(percent),
+                ..Default::default()
+            },
+            cx,
+        );
         // Other windows without their own zoom follow; deferred, since this
         // window is mid-update.
         cx.defer(crate::app::apply_ui_scale_to_windows);
@@ -560,7 +524,13 @@ impl SettingsWindowView {
         self.window_controls_mode = mode;
         self.expanded_section = None;
         crate::kit::window_chrome::controls::set_current(cx, mode);
-        self.persist_preferences(cx);
+        crate::view::preferences::patch::enqueue(
+            session::UiSettings {
+                window_controls_mode: Some(mode.key().to_owned()),
+                ..Default::default()
+            },
+            cx,
+        );
         cx.defer(|cx| cx.refresh_windows());
         cx.notify();
     }
@@ -576,7 +546,13 @@ impl SettingsWindowView {
 
         self.browser_open_target = target;
         self.expanded_section = None;
-        self.persist_preferences(cx);
+        crate::view::preferences::patch::enqueue(
+            session::UiSettings {
+                browser_open_target: Some(target.key().to_owned()),
+                ..Default::default()
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -595,8 +571,12 @@ impl SettingsWindowView {
             .resolve_theme(window.appearance())
             .with_appearance(self.appearance_metrics);
         self.expanded_section = None;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::ThemeMode(mode.clone()), cx);
+        self.save_and_broadcast(PreferenceChange::ThemeMode(mode.clone()), cx);
+        for handle in repository::open_windows(cx) {
+            let _ = handle.update(cx, |view, window, cx| {
+                view.apply_theme_mode(mode.clone(), window, cx);
+            });
+        }
         cx.notify();
     }
 
@@ -613,7 +593,13 @@ impl SettingsWindowView {
             self.editor_font_family.clone(),
             self.use_font_ligatures,
         );
-        self.persist_preferences(cx);
+        crate::view::preferences::patch::enqueue(
+            session::UiSettings {
+                ui_font_family: Some(self.ui_font_family.clone()),
+                ..Default::default()
+            },
+            cx,
+        );
         self.broadcast_preference(PreferenceChange::Fonts, cx);
         cx.notify();
     }
@@ -631,7 +617,13 @@ impl SettingsWindowView {
             self.editor_font_family.clone(),
             self.use_font_ligatures,
         );
-        self.persist_preferences(cx);
+        crate::view::preferences::patch::enqueue(
+            session::UiSettings {
+                editor_font_family: Some(self.editor_font_family.clone()),
+                ..Default::default()
+            },
+            cx,
+        );
         self.broadcast_preference(PreferenceChange::Fonts, cx);
         cx.notify();
     }
@@ -648,7 +640,13 @@ impl SettingsWindowView {
             self.editor_font_family.clone(),
             self.use_font_ligatures,
         );
-        self.persist_preferences(cx);
+        crate::view::preferences::patch::enqueue(
+            session::UiSettings {
+                use_font_ligatures: Some(enabled),
+                ..Default::default()
+            },
+            cx,
+        );
         self.broadcast_preference(PreferenceChange::Fonts, cx);
         cx.notify();
     }
@@ -664,8 +662,7 @@ impl SettingsWindowView {
 
         self.date_time_format = format;
         self.expanded_section = None;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::DateTimeFormat(format), cx);
+        self.save_and_broadcast(PreferenceChange::DateTimeFormat(format), cx);
         cx.notify();
     }
 
@@ -676,8 +673,7 @@ impl SettingsWindowView {
 
         self.timezone = timezone;
         self.expanded_section = None;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::Timezone(timezone), cx);
+        self.save_and_broadcast(PreferenceChange::Timezone(timezone), cx);
         cx.notify();
     }
 
@@ -687,8 +683,16 @@ impl SettingsWindowView {
         }
 
         self.show_timezone = enabled;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::ShowTimezone(enabled), cx);
+        self.save_and_broadcast(PreferenceChange::ShowTimezone(enabled), cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_group_worktree_tabs(&mut self, enabled: bool, cx: &mut gpui::Context<Self>) {
+        if self.group_worktree_tabs == enabled {
+            return;
+        }
+        self.group_worktree_tabs = enabled;
+        crate::view::preference_sync::publish_tab_grouping(enabled, cx);
         cx.notify();
     }
 
@@ -702,8 +706,7 @@ impl SettingsWindowView {
         }
 
         self.show_repo_tab_close_button = enabled;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::ShowRepoTabCloseButton(enabled), cx);
+        self.save_and_broadcast(PreferenceChange::ShowRepoTabCloseButton(enabled), cx);
         cx.notify();
     }
 
@@ -718,8 +721,7 @@ impl SettingsWindowView {
 
         self.change_tracking_view = next;
         self.expanded_section = None;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::ChangeTrackingView(next), cx);
+        self.save_and_broadcast(PreferenceChange::ChangeTrackingView(next), cx);
         cx.notify();
     }
 
@@ -734,8 +736,7 @@ impl SettingsWindowView {
 
         self.file_list_layout = next;
         self.expanded_section = None;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::FileListLayout(next), cx);
+        self.save_and_broadcast(PreferenceChange::FileListLayout(next), cx);
         cx.notify();
     }
 
@@ -750,8 +751,7 @@ impl SettingsWindowView {
 
         self.file_list_sort = next;
         self.expanded_section = None;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::FileListSort(next), cx);
+        self.save_and_broadcast(PreferenceChange::FileListSort(next), cx);
         cx.notify();
     }
 
@@ -766,8 +766,7 @@ impl SettingsWindowView {
 
         self.diff_scroll_sync = next;
         self.expanded_section = None;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::DiffScrollSync(next), cx);
+        self.save_and_broadcast(PreferenceChange::DiffScrollSync(next), cx);
         cx.notify();
     }
 
@@ -782,8 +781,7 @@ impl SettingsWindowView {
 
         self.diff_content_mode = next;
         self.expanded_section = None;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::DiffContentMode(next), cx);
+        self.save_and_broadcast(PreferenceChange::DiffContentMode(next), cx);
         cx.notify();
     }
 
@@ -797,8 +795,7 @@ impl SettingsWindowView {
         }
 
         self.diff_whitespace_mode = next;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::DiffWhitespaceMode(next), cx);
+        self.save_and_broadcast(PreferenceChange::DiffWhitespaceMode(next), cx);
         cx.notify();
     }
 
@@ -808,8 +805,7 @@ impl SettingsWindowView {
         }
 
         self.diff_case_mode = next;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::DiffCaseMode(next), cx);
+        self.save_and_broadcast(PreferenceChange::DiffCaseMode(next), cx);
         cx.notify();
     }
 
@@ -823,8 +819,7 @@ impl SettingsWindowView {
         }
 
         self.diff_layout_mode = next;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::DiffLayoutMode(next), cx);
+        self.save_and_broadcast(PreferenceChange::DiffLayoutMode(next), cx);
         cx.notify();
     }
 
@@ -835,8 +830,7 @@ impl SettingsWindowView {
 
         self.diff_view_mode = next;
         self.expanded_section = None;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::DiffViewMode(next), cx);
+        self.save_and_broadcast(PreferenceChange::DiffViewMode(next), cx);
         cx.notify();
     }
 
@@ -846,8 +840,7 @@ impl SettingsWindowView {
         }
         self.diff_engine = next;
         self.expanded_section = None;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::DiffEngine(next), cx);
+        self.save_and_broadcast(PreferenceChange::DiffEngine(next), cx);
         cx.notify();
     }
 
@@ -861,8 +854,7 @@ impl SettingsWindowView {
         }
 
         self.diff_reveal_whitespace_chars = next;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::DiffRevealWhitespaceChars(next), cx);
+        self.save_and_broadcast(PreferenceChange::DiffRevealWhitespaceChars(next), cx);
         cx.notify();
     }
 
@@ -872,8 +864,7 @@ impl SettingsWindowView {
         }
 
         self.diff_word_wrap = next;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::DiffWordWrap(next), cx);
+        self.save_and_broadcast(PreferenceChange::DiffWordWrap(next), cx);
         cx.notify();
     }
 
@@ -883,8 +874,7 @@ impl SettingsWindowView {
         }
 
         self.diff_lens = next;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::DiffLens(next), cx);
+        self.save_and_broadcast(PreferenceChange::DiffLens(next), cx);
         cx.notify();
     }
 
@@ -894,8 +884,7 @@ impl SettingsWindowView {
         }
 
         self.diff_tab_size = next;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::DiffTabSize(next), cx);
+        self.save_and_broadcast(PreferenceChange::DiffTabSize(next), cx);
         cx.notify();
     }
 
@@ -905,8 +894,7 @@ impl SettingsWindowView {
         }
 
         self.diff_show_line_numbers = next;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::DiffShowLineNumbers(next), cx);
+        self.save_and_broadcast(PreferenceChange::DiffShowLineNumbers(next), cx);
         cx.notify();
     }
 
@@ -916,8 +904,7 @@ impl SettingsWindowView {
         }
 
         self.auto_save_file_edits = next;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::AutoSaveFileEdits(next), cx);
+        self.save_and_broadcast(PreferenceChange::AutoSaveFileEdits(next), cx);
         cx.notify();
     }
 
@@ -931,8 +918,63 @@ impl SettingsWindowView {
         }
 
         self.open_next_file_after_last_change = next;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::OpenNextFileAfterLastChange(next), cx);
+        self.save_and_broadcast(PreferenceChange::OpenNextFileAfterLastChange(next), cx);
+        cx.notify();
+    }
+
+    pub(super) fn apply_commit_limits(&mut self, cx: &mut gpui::Context<Self>) {
+        let [Some(summary), Some(line)] = [
+            &self.commit_summary_warning_input,
+            &self.commit_line_limit_input,
+        ]
+        .map(|input| {
+            input
+                .read(cx)
+                .text()
+                .trim()
+                .parse::<usize>()
+                .ok()
+                .filter(|n| *n > 0)
+        }) else {
+            self.commit_limit_error = Some("Enter a positive whole number for each column limit.");
+            cx.notify();
+            return;
+        };
+        let Some(limits) = CommitMessageLimits::new(summary, line) else {
+            self.commit_limit_error = Some("The summary warning cannot exceed the line limit.");
+            cx.notify();
+            return;
+        };
+        if self.commit_message_limits != limits {
+            self.commit_message_limits = limits;
+            self.save_and_broadcast(PreferenceChange::CommitMessageLimits(limits), cx);
+        }
+        self.reset_commit_limit_inputs(cx);
+    }
+
+    pub(super) fn reset_commit_limit_inputs(&mut self, cx: &mut gpui::Context<Self>) {
+        self.commit_limit_error = None;
+        let limits = self.commit_message_limits;
+        for (input, value) in [
+            (&self.commit_summary_warning_input, limits.summary_warning),
+            (&self.commit_line_limit_input, limits.line_limit),
+        ] {
+            input.update(cx, |input, cx| input.set_text(value.to_string(), cx));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn set_commit_message_auto_wrap(
+        &mut self,
+        next: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.commit_message_auto_wrap == next {
+            return;
+        }
+
+        self.commit_message_auto_wrap = next;
+        self.save_and_broadcast(PreferenceChange::CommitMessageAutoWrap(next), cx);
         cx.notify();
     }
 
@@ -946,8 +988,7 @@ impl SettingsWindowView {
         }
         self.remote_markdown_image_policy = next;
         self.expanded_section = None;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::RemoteMarkdownImagePolicy(next), cx);
+        self.save_and_broadcast(PreferenceChange::RemoteMarkdownImagePolicy(next), cx);
         cx.notify();
     }
 
@@ -959,8 +1000,7 @@ impl SettingsWindowView {
         let allowed = !self.remote_url_policy.allows(protocol);
         self.remote_url_policy.set_allowed(protocol, allowed);
         let next = self.remote_url_policy;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::RemoteUrlPolicy(next), cx);
+        self.save_and_broadcast(PreferenceChange::RemoteUrlPolicy(next), cx);
         cx.notify();
     }
 
@@ -975,8 +1015,7 @@ impl SettingsWindowView {
             return;
         }
         self.check_for_updates_on_startup = next;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::CheckForUpdatesOnStartup(next), cx);
+        self.save_and_broadcast(PreferenceChange::CheckForUpdatesOnStartup(next), cx);
         cx.notify();
     }
 
@@ -989,8 +1028,7 @@ impl SettingsWindowView {
             return;
         }
         self.history_branch_names = next;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::HistoryBranchNames(next), cx);
+        self.save_and_broadcast(PreferenceChange::HistoryBranchNames(next), cx);
         cx.notify();
     }
 
@@ -1014,8 +1052,7 @@ impl SettingsWindowView {
         self.history_show_author = show_author;
         self.history_show_date = show_date;
         self.history_show_sha = show_sha;
-        self.persist_preferences(cx);
-        self.broadcast_preference(
+        self.save_and_broadcast(
             PreferenceChange::HistoryColumns {
                 graph: show_graph,
                 author: show_author,
@@ -1036,8 +1073,7 @@ impl SettingsWindowView {
             return;
         }
         self.history_highlight_commit_chain = enabled;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::HistoryHighlightCommitChain(enabled), cx);
+        self.save_and_broadcast(PreferenceChange::HistoryHighlightCommitChain(enabled), cx);
         cx.notify();
     }
 
@@ -1050,8 +1086,7 @@ impl SettingsWindowView {
             return;
         }
         self.history_show_graph_gradient = enabled;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::HistoryShowGraphGradient(enabled), cx);
+        self.save_and_broadcast(PreferenceChange::HistoryShowGraphGradient(enabled), cx);
         cx.notify();
     }
 
@@ -1064,8 +1099,7 @@ impl SettingsWindowView {
             return;
         }
         self.files_follow_selected_commit = enabled;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::FilesFollowSelectedCommit(enabled), cx);
+        self.save_and_broadcast(PreferenceChange::FilesFollowSelectedCommit(enabled), cx);
         cx.notify();
     }
 
@@ -1079,8 +1113,7 @@ impl SettingsWindowView {
         }
 
         self.history_relative_dates = enabled;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::HistoryRelativeDates(enabled), cx);
+        self.save_and_broadcast(PreferenceChange::HistoryRelativeDates(enabled), cx);
         cx.notify();
     }
 
@@ -1091,8 +1124,7 @@ impl SettingsWindowView {
 
         self.history_show_tags = enabled;
         let tag_fetch_mode = self.history_tag_fetch_mode;
-        self.persist_preferences(cx);
-        self.broadcast_preference(
+        self.save_and_broadcast(
             PreferenceChange::HistoryTags {
                 show: enabled,
                 fetch_mode: tag_fetch_mode,
@@ -1117,8 +1149,7 @@ impl SettingsWindowView {
         } else {
             self.cancel_signing_tools_probe();
         }
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::VerifyCommitSignatures(enabled), cx);
+        self.save_and_broadcast(PreferenceChange::VerifyCommitSignatures(enabled), cx);
         cx.notify();
     }
 
@@ -1133,8 +1164,7 @@ impl SettingsWindowView {
 
         self.history_tag_fetch_mode = mode;
         let show_tags = self.history_show_tags;
-        self.persist_preferences(cx);
-        self.broadcast_preference(
+        self.save_and_broadcast(
             PreferenceChange::HistoryTags {
                 show: show_tags,
                 fetch_mode: mode,
@@ -1155,8 +1185,7 @@ impl SettingsWindowView {
 
         self.default_history_mode = mode;
         self.expanded_section = None;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::DefaultHistoryMode(mode), cx);
+        self.save_and_broadcast(PreferenceChange::DefaultHistoryMode(mode), cx);
         cx.notify();
     }
 
@@ -1170,8 +1199,7 @@ impl SettingsWindowView {
         }
 
         self.default_tag_type = tag_type;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::DefaultTagType(tag_type), cx);
+        self.save_and_broadcast(PreferenceChange::DefaultTagType(tag_type), cx);
         cx.notify();
     }
 
@@ -1185,8 +1213,7 @@ impl SettingsWindowView {
         }
 
         self.git_activity_auto_open = mode;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::GitActivityAutoOpen(mode), cx);
+        self.save_and_broadcast(PreferenceChange::GitActivityAutoOpen(mode), cx);
         cx.notify();
     }
 
@@ -1199,8 +1226,7 @@ impl SettingsWindowView {
             return;
         }
         self.hidden_ref_settings = settings.clone();
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::HiddenRefSettings(settings), cx);
+        self.save_and_broadcast(PreferenceChange::HiddenRefSettings(settings), cx);
         cx.notify();
     }
 
@@ -1260,8 +1286,7 @@ impl SettingsWindowView {
             return;
         }
         self.large_file_settings = settings;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::LargeFileSettings(settings), cx);
+        self.save_and_broadcast(PreferenceChange::LargeFileSettings(settings), cx);
         cx.notify();
     }
 
@@ -1275,8 +1300,7 @@ impl SettingsWindowView {
         }
 
         self.prune_deleted_remote_branches_on_fetch = enabled;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::RemotePrune(enabled), cx);
+        self.save_and_broadcast(PreferenceChange::RemotePrune(enabled), cx);
         cx.notify();
     }
 
@@ -1290,8 +1314,106 @@ impl SettingsWindowView {
         }
 
         self.pull_fetch_scope = scope;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::PullFetchScope(scope), cx);
+        self.save_and_broadcast(PreferenceChange::PullFetchScope(scope), cx);
+        cx.notify();
+    }
+
+    /// The sidebar preferences a change starts from: the latest published
+    /// ones, which this window may not have applied yet.
+    fn latest_sidebar_sections(&self, cx: &gpui::App) -> SidebarPreferences {
+        section_preferences::current_sidebar_preferences(cx)
+            .unwrap_or_else(|| self.sidebar_sections.clone())
+    }
+
+    fn publish_sidebar_sections(
+        &mut self,
+        sidebar: SidebarPreferences,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.sidebar_sections = sidebar.clone();
+        section_preferences::publish_sidebar_preferences(sidebar, cx);
+        cx.notify();
+    }
+
+    /// Shows or hides one sidebar section in every repository and window.
+    pub(super) fn set_sidebar_section_shown(
+        &mut self,
+        key: &str,
+        shown: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let mut sidebar = self.latest_sidebar_sections(cx);
+        let hidden = Arc::make_mut(&mut sidebar.hidden_sections);
+        let changed = if shown {
+            hidden.remove(key)
+        } else {
+            hidden.insert(key.to_owned())
+        };
+        if changed {
+            self.publish_sidebar_sections(sidebar, cx);
+        }
+    }
+
+    pub(super) fn move_sidebar_section(
+        &mut self,
+        key: &str,
+        way: SectionMove,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let mut sidebar = self.latest_sidebar_sections(cx);
+        let moved = hidden_sections::move_section(
+            &sidebar.section_order,
+            key,
+            way,
+            &hidden_sections::known_contributed_sections(cx),
+            &sidebar.hidden_sections,
+        );
+        if moved != sidebar.section_order {
+            sidebar.section_order = moved;
+            self.publish_sidebar_sections(sidebar, cx);
+        }
+    }
+
+    pub(super) fn reset_sidebar_section_order(&mut self, cx: &mut gpui::Context<Self>) {
+        let mut sidebar = self.latest_sidebar_sections(cx);
+        if !sidebar.section_order.is_default() {
+            sidebar.section_order = SectionOrder::default();
+            self.publish_sidebar_sections(sidebar, cx);
+        }
+    }
+
+    /// Takes a change a main window can make as well as this window. Every
+    /// other preference changes only here, and is already applied.
+    pub(in crate::view) fn apply_preference_change(
+        &mut self,
+        change: &PreferenceChange,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let PreferenceChange::SidebarSections = change
+            && let Some(sidebar) = section_preferences::current_sidebar_preferences(cx)
+            && self.sidebar_sections != sidebar
+        {
+            self.sidebar_sections = sidebar;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_follow_submodule_pointers(
+        &mut self,
+        enabled: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.follow_submodule_pointers == enabled {
+            return;
+        }
+
+        self.follow_submodule_pointers = enabled;
+        self.save_and_broadcast(
+            PreferenceChange::SubmoduleSettings(gitcomet_state::model::SubmoduleSettings {
+                follow_pointers: enabled,
+            }),
+            cx,
+        );
         cx.notify();
     }
 
@@ -1305,8 +1427,7 @@ impl SettingsWindowView {
         }
 
         self.recommend_repo_maintenance = enabled;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::MaintenanceRecommendations(enabled), cx);
+        self.save_and_broadcast(PreferenceChange::MaintenanceRecommendations(enabled), cx);
         cx.notify();
     }
 
@@ -1315,8 +1436,7 @@ impl SettingsWindowView {
             return;
         }
         self.auto_fetch.enabled = enabled;
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::AutoFetch(self.auto_fetch), cx);
+        self.save_and_broadcast(PreferenceChange::AutoFetch(self.auto_fetch), cx);
         cx.notify();
     }
 
@@ -1338,8 +1458,7 @@ impl SettingsWindowView {
         self.auto_fetch.interval = interval;
         self.reset_auto_fetch_interval_input(cx);
         if changed {
-            self.persist_preferences(cx);
-            self.broadcast_preference(PreferenceChange::AutoFetch(self.auto_fetch), cx);
+            self.save_and_broadcast(PreferenceChange::AutoFetch(self.auto_fetch), cx);
         }
     }
 
@@ -1363,10 +1482,12 @@ impl SettingsWindowView {
     }
 
     pub(super) fn set_italic_comments(&mut self, enabled: bool, cx: &mut gpui::Context<Self>) {
-        if self.appearance_metrics.italic_comments == enabled {
+        let mut next = crate::appearance::current(cx);
+        if next.italic_comments == enabled {
             return;
         }
-        self.appearance_metrics.italic_comments = enabled;
+        next.italic_comments = enabled;
+        self.appearance_metrics = next;
         self.publish_appearance(cx);
     }
 
@@ -1384,18 +1505,22 @@ impl SettingsWindowView {
                 input.set_text(value.to_string(), cx);
             }
         });
-        if self.appearance_metrics.size(role) == value {
+        let mut next = crate::appearance::current(cx);
+        if next.size(role) == value {
             return;
         }
-        self.appearance_metrics.set_size(role, value);
+        next.set_size(role, value);
+        self.appearance_metrics = next;
         self.publish_appearance(cx);
     }
 
     pub(super) fn set_density(&mut self, density: UiDensity, cx: &mut gpui::Context<Self>) {
-        if self.appearance_metrics.density == density {
+        let mut next = crate::appearance::current(cx);
+        if next.density == density {
             return;
         }
-        self.appearance_metrics.density = density;
+        next.density = density;
+        self.appearance_metrics = next;
         self.publish_appearance(cx);
     }
 }

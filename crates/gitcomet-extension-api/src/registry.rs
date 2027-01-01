@@ -1,7 +1,7 @@
 //! Collecting, validating, and freezing extension declarations.
 
 use crate::contributions::{
-    BottomPanelDescriptor, CanvasOverlayDescriptor, ChromeDescriptor, CloseGuard,
+    AbortHook, BottomPanelDescriptor, CanvasOverlayDescriptor, ChromeDescriptor, CloseGuard,
     CommandDescriptor, CommitBoxItemDescriptor, CrashReportAction, CrashReportDismiss,
     DetailsTabDescriptor, MenuLocation, RefMenuItemDescriptor, RepositoryEntryGate,
     RepositoryViewDescriptor, SettingsPageDescriptor, SidebarTabDescriptor, StatusItemDescriptor,
@@ -80,6 +80,7 @@ pub struct Registrar {
     history_visit_handlers: Vec<(ContributionId, HistoryVisitHandler)>,
     sidebar_providers: Vec<(ContributionId, crate::SidebarProvider)>,
     sidebar_decorators: Vec<(ContributionId, crate::SidebarDecorator)>,
+    repository_tab_decorators: Vec<(ContributionId, crate::RepositoryTabDecorator)>,
     edition_strip: Vec<(ContributionId, ChromeDescriptor)>,
     title_bar_brand: Vec<(ContributionId, ChromeDescriptor)>,
     status_items: Vec<(ContributionId, StatusItemDescriptor)>,
@@ -93,6 +94,7 @@ pub struct Registrar {
     entry_gates: Vec<(ContributionId, RepositoryEntryGate)>,
     window_gates: Vec<(ContributionId, WindowGateDescriptor)>,
     close_guards: Vec<(ContributionId, CloseGuard)>,
+    abort_hooks: Vec<(ContributionId, AbortHook)>,
     startup_workflows: Vec<(ContributionId, crate::StartupWorkflow)>,
     crash_report_actions: Vec<(ContributionId, CrashReportActions)>,
     update_check_actions: Vec<(ContributionId, UpdateCheckAction)>,
@@ -114,6 +116,7 @@ impl Registrar {
             history_visit_handlers: Vec::new(),
             sidebar_providers: Vec::new(),
             sidebar_decorators: Vec::new(),
+            repository_tab_decorators: Vec::new(),
             edition_strip: Vec::new(),
             title_bar_brand: Vec::new(),
             status_items: Vec::new(),
@@ -127,6 +130,7 @@ impl Registrar {
             entry_gates: Vec::new(),
             window_gates: Vec::new(),
             close_guards: Vec::new(),
+            abort_hooks: Vec::new(),
             startup_workflows: Vec::new(),
             crash_report_actions: Vec::new(),
             update_check_actions: Vec::new(),
@@ -270,6 +274,17 @@ impl Registrar {
     ) -> &mut Self {
         if let Some(id) = self.id(local) {
             self.sidebar_decorators.push((id, decorator));
+        }
+        self
+    }
+
+    pub fn repository_tab_decorator(
+        &mut self,
+        local: impl Into<Cow<'static, str>>,
+        decorator: crate::RepositoryTabDecorator,
+    ) -> &mut Self {
+        if let Some(id) = self.id(local) {
+            self.repository_tab_decorators.push((id, decorator));
         }
         self
     }
@@ -518,6 +533,17 @@ impl Registrar {
         }
         self
     }
+
+    pub fn abort_hook(
+        &mut self,
+        local: impl Into<Cow<'static, str>>,
+        hook: AbortHook,
+    ) -> &mut Self {
+        if let Some(id) = self.id(local) {
+            self.abort_hooks.push((id, hook));
+        }
+        self
+    }
 }
 
 /// The validated, frozen set of every extension's contributions, in
@@ -536,6 +562,7 @@ pub struct Registry {
     history_visit_handlers: Vec<(ContributionId, HistoryVisitHandler)>,
     sidebar_providers: Vec<(ContributionId, crate::SidebarProvider)>,
     sidebar_decorators: Vec<(ContributionId, crate::SidebarDecorator)>,
+    repository_tab_decorators: Vec<(ContributionId, crate::RepositoryTabDecorator)>,
     edition_strip: Vec<(ContributionId, ChromeDescriptor)>,
     title_bar_brand: Vec<(ContributionId, ChromeDescriptor)>,
     status_items: Vec<(ContributionId, StatusItemDescriptor)>,
@@ -549,6 +576,7 @@ pub struct Registry {
     entry_gates: Vec<(ContributionId, RepositoryEntryGate)>,
     window_gates: Vec<(ContributionId, WindowGateDescriptor)>,
     close_guards: Vec<(ContributionId, CloseGuard)>,
+    abort_hooks: Vec<(ContributionId, AbortHook)>,
     startup_workflows: Vec<(ContributionId, crate::StartupWorkflow)>,
     crash_report_actions: Vec<(ContributionId, CrashReportActions)>,
     update_check_actions: Vec<(ContributionId, UpdateCheckAction)>,
@@ -594,89 +622,8 @@ impl Registry {
             registry.absorb(registrar);
         }
 
-        fn duplicates<'a>(
-            ids: impl Iterator<Item = &'a ContributionId>,
-        ) -> Vec<&'a ContributionId> {
-            let mut seen = BTreeSet::new();
-            ids.filter(|id| !seen.insert(*id)).collect()
-        }
-        for (kind, dupes) in [
-            (
-                "window gate",
-                duplicates(registry.window_gates.iter().map(|(id, _)| id)),
-            ),
-            (
-                "repository view",
-                duplicates(registry.repository_views.iter().map(|(id, _)| id)),
-            ),
-            (
-                "bottom panel",
-                duplicates(registry.bottom_panels.iter().map(|(id, _)| id)),
-            ),
-            (
-                "canvas overlay",
-                duplicates(registry.canvas_overlays.iter().map(|(id, _)| id)),
-            ),
-            (
-                "details tab",
-                duplicates(registry.details_tabs.iter().map(|(id, _)| id)),
-            ),
-            (
-                "sidebar tab",
-                duplicates(registry.sidebar_tabs.iter().map(|(id, _)| id)),
-            ),
-            (
-                "history annotator",
-                duplicates(registry.history_annotators.iter().map(|(id, _)| id)),
-            ),
-            (
-                "history visit handler",
-                duplicates(registry.history_visit_handlers.iter().map(|(id, _)| id)),
-            ),
-            (
-                "sidebar provider",
-                duplicates(registry.sidebar_providers.iter().map(|(id, _)| id)),
-            ),
-            (
-                "sidebar decorator",
-                duplicates(registry.sidebar_decorators.iter().map(|(id, _)| id)),
-            ),
-            (
-                "status item",
-                duplicates(registry.status_items.iter().map(|(id, _)| id)),
-            ),
-            (
-                "commit box item",
-                duplicates(registry.commit_box_items.iter().map(|(id, _)| id)),
-            ),
-            (
-                "settings page",
-                duplicates(registry.settings_pages.iter().map(|(id, _)| id)),
-            ),
-            (
-                "command",
-                duplicates(registry.commands.iter().map(|(id, _)| id)),
-            ),
-            (
-                "ref menu item",
-                duplicates(registry.ref_menu_items.iter().map(|(id, _)| id)),
-            ),
-            (
-                "entry gate",
-                duplicates(registry.entry_gates.iter().map(|(id, _)| id)),
-            ),
-            (
-                "startup workflow",
-                duplicates(registry.startup_workflows.iter().map(|(id, _)| id)),
-            ),
-            (
-                "close guard",
-                duplicates(registry.close_guards.iter().map(|(id, _)| id)),
-            ),
-        ] {
-            for id in dupes {
-                error(id.extension(), format!("{kind} {id} is declared twice"));
-            }
+        for (kind, id) in registry.duplicate_contributions() {
+            error(id.extension(), format!("{kind} {id} is declared twice"));
         }
         let mut asset_paths = BTreeSet::new();
         for (path, _) in &registry.assets {
@@ -746,6 +693,101 @@ impl Registry {
         }
     }
 
+    /// Each contribution id declared more than once, with its kind.
+    fn duplicate_contributions(&self) -> Vec<(&'static str, &ContributionId)> {
+        fn duplicates<'a>(
+            ids: impl Iterator<Item = &'a ContributionId>,
+        ) -> Vec<&'a ContributionId> {
+            let mut seen = BTreeSet::new();
+            ids.filter(|id| !seen.insert(*id)).collect()
+        }
+        [
+            (
+                "window gate",
+                duplicates(self.window_gates.iter().map(|(id, _)| id)),
+            ),
+            (
+                "repository view",
+                duplicates(self.repository_views.iter().map(|(id, _)| id)),
+            ),
+            (
+                "bottom panel",
+                duplicates(self.bottom_panels.iter().map(|(id, _)| id)),
+            ),
+            (
+                "canvas overlay",
+                duplicates(self.canvas_overlays.iter().map(|(id, _)| id)),
+            ),
+            (
+                "details tab",
+                duplicates(self.details_tabs.iter().map(|(id, _)| id)),
+            ),
+            (
+                "sidebar tab",
+                duplicates(self.sidebar_tabs.iter().map(|(id, _)| id)),
+            ),
+            (
+                "history annotator",
+                duplicates(self.history_annotators.iter().map(|(id, _)| id)),
+            ),
+            (
+                "history visit handler",
+                duplicates(self.history_visit_handlers.iter().map(|(id, _)| id)),
+            ),
+            (
+                "sidebar provider",
+                duplicates(self.sidebar_providers.iter().map(|(id, _)| id)),
+            ),
+            (
+                "sidebar decorator",
+                duplicates(self.sidebar_decorators.iter().map(|(id, _)| id)),
+            ),
+            (
+                "repository tab decorator",
+                duplicates(self.repository_tab_decorators.iter().map(|(id, _)| id)),
+            ),
+            (
+                "status item",
+                duplicates(self.status_items.iter().map(|(id, _)| id)),
+            ),
+            (
+                "commit box item",
+                duplicates(self.commit_box_items.iter().map(|(id, _)| id)),
+            ),
+            (
+                "settings page",
+                duplicates(self.settings_pages.iter().map(|(id, _)| id)),
+            ),
+            (
+                "command",
+                duplicates(self.commands.iter().map(|(id, _)| id)),
+            ),
+            (
+                "ref menu item",
+                duplicates(self.ref_menu_items.iter().map(|(id, _)| id)),
+            ),
+            (
+                "entry gate",
+                duplicates(self.entry_gates.iter().map(|(id, _)| id)),
+            ),
+            (
+                "startup workflow",
+                duplicates(self.startup_workflows.iter().map(|(id, _)| id)),
+            ),
+            (
+                "close guard",
+                duplicates(self.close_guards.iter().map(|(id, _)| id)),
+            ),
+            (
+                "abort hook",
+                duplicates(self.abort_hooks.iter().map(|(id, _)| id)),
+            ),
+        ]
+        .into_iter()
+        .flat_map(|(kind, dupes)| dupes.into_iter().map(move |id| (kind, id)))
+        .collect()
+    }
+
     /// Appends one extension's contributions after those registered before it.
     fn absorb(&mut self, registrar: Registrar) {
         self.repository_views.extend(registrar.repository_views);
@@ -758,6 +800,8 @@ impl Registry {
             .extend(registrar.history_visit_handlers);
         self.sidebar_providers.extend(registrar.sidebar_providers);
         self.sidebar_decorators.extend(registrar.sidebar_decorators);
+        self.repository_tab_decorators
+            .extend(registrar.repository_tab_decorators);
         self.edition_strip.extend(registrar.edition_strip);
         self.crash_report_actions
             .extend(registrar.crash_report_actions);
@@ -775,6 +819,7 @@ impl Registry {
         self.entry_gates.extend(registrar.entry_gates);
         self.window_gates.extend(registrar.window_gates);
         self.close_guards.extend(registrar.close_guards);
+        self.abort_hooks.extend(registrar.abort_hooks);
         self.startup_workflows.extend(registrar.startup_workflows);
         self.names_history_places |= registrar.names_history_places;
     }
@@ -840,6 +885,11 @@ impl Registry {
 
     pub fn sidebar_decorators(&self) -> &[(ContributionId, crate::SidebarDecorator)] {
         &self.sidebar_decorators
+    }
+
+    /// In registration order; the last that answers for a repository wins.
+    pub fn repository_tab_decorators(&self) -> &[(ContributionId, crate::RepositoryTabDecorator)] {
+        &self.repository_tab_decorators
     }
 
     pub fn history_annotators(&self) -> &[(ContributionId, HistoryAnnotator)] {
@@ -941,6 +991,10 @@ impl Registry {
 
     pub fn close_guards(&self) -> &[(ContributionId, CloseGuard)] {
         &self.close_guards
+    }
+
+    pub fn abort_hooks(&self) -> &[(ContributionId, AbortHook)] {
+        &self.abort_hooks
     }
 }
 

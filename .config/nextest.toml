@@ -59,7 +59,7 @@ test-group = 'native-watch-8'
 inherits = "ci"
 
 [[profile.ci-git-limited.overrides]]
-filter = 'package(=gitcomet-git-gix) | binary(=difftool_git_integration) | binary(=mergetool_git_integration) | binary(=standalone_tool_mode_integration)'
+filter = 'package(=gitcomet-git-gix) | binary(=git_tool_contracts) | binary(=difftool_git_integration) | binary(=mergetool_git_integration) | binary(=standalone_tool_mode_integration)'
 test-group = 'git-heavy'
 
 # Local scheduling experiment: start the six longest measured watcher cases

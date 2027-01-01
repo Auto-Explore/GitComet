@@ -3,7 +3,7 @@
 This repository already contains the basic macOS release flow:
 
 - [`scripts/package-macos.sh`](../scripts/package-macos.sh) builds the macOS app bundle, signs the bundled executable and app when a signing identity is provided, and emits the macOS `.dmg` artifact.
-- [`scripts/notarize-macos.sh`](../scripts/notarize-macos.sh) submits the packaged DMG to Apple's notary service, staples the resulting ticket to the staged `.app` bundle and DMG, and validates the stapled artifacts.
+- [`scripts/notarize-macos.sh`](../scripts/notarize-macos.sh) submits the packaged DMG to Apple's notary service and stops unless Apple accepts it. It then staples the resulting ticket to the staged `.app` bundle and DMG and validates them, retrying `stapler` calls that fail.
 - [`.github/workflows/build-release-artifacts.yml`](../.github/workflows/build-release-artifacts.yml) wires the same process into release CI.
 
 ## What You Need
@@ -80,7 +80,10 @@ Repeat the same packaging and notarization flow on Intel macOS for `--arch x86_6
 The packaging and notarization scripts already run the important checks for you:
 
 - [`scripts/package-macos.sh`](../scripts/package-macos.sh) signs with Hardened Runtime and runs `codesign --verify` on the app and standalone binary.
-- [`scripts/notarize-macos.sh`](../scripts/notarize-macos.sh) submits the DMG with `notarytool`, staples the `.app` and `.dmg`, validates stapling, then runs `codesign --verify` and `spctl --assess`.
+- [`scripts/notarize-macos.sh`](../scripts/notarize-macos.sh) submits the DMG and stops unless Apple returns `Accepted`. When Apple returns another verdict with a submission ID, the script prints the submission log. For a timeout it queries the current status instead.
+- Once Apple accepts the DMG, the script staples and validates the app and DMG, then runs `codesign --verify` and `spctl --assess`. Each `stapler` call gets up to five attempts, with delays of 10, 20, 40 and 80 seconds.
+
+[`scripts/test-notarize-macos.sh`](../scripts/test-notarize-macos.sh) tests the stop and retry paths with stand-ins for Apple's tools on any platform with Bash. Deployment CI runs it whenever the script changes.
 
 After a successful local run, you can manually spot-check the finished artifacts:
 
@@ -93,6 +96,15 @@ xcrun stapler validate dist/gitcomet-v0.2.0-macos-arm64.dmg
 ```
 
 If all of those commands return success, the signed macOS app bundle and DMG are in good shape.
+
+If `notarize-macos.sh` stops with `Stapler failed`, Apple accepted the DMG, but a `stapler` call kept failing. Locally the artifacts are still in `dist/`, so staple both again without resubmitting, then run the checks above:
+
+```bash
+xcrun stapler staple dist/stage/gitcomet-v0.2.0-macos-arm64/GitComet.app
+xcrun stapler staple dist/gitcomet-v0.2.0-macos-arm64.dmg
+```
+
+For a failed release workflow, check that its cleanup job removed the draft release and tag before dispatching it again. A new run rebuilds and resubmits the DMG.
 
 ## GitHub Setup
 

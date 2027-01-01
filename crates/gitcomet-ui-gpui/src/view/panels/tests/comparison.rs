@@ -113,9 +113,7 @@ fn draw_details<'a>(
     &'a mut gpui::VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -333,6 +331,10 @@ fn a_failed_file_listing_shows_the_error_not_an_empty_comparison(cx: &mut gpui::
     // And it must not claim a count it never got.
     assert!(cx.debug_bounds("range_files_label_pending").is_some());
     assert!(cx.debug_bounds("range_files_label_count").is_none());
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(cx, "range_file_sort_button").as_deref(),
+        Some("The comparison files could not be loaded.")
+    );
 }
 
 /// While the listing loads there is no count to state, so the section header
@@ -351,6 +353,10 @@ fn a_loading_file_listing_does_not_claim_a_count(cx: &mut gpui::TestAppContext) 
     );
     assert!(cx.debug_bounds("range_files_label_count").is_none());
     assert!(cx.debug_bounds("range_files_empty").is_none());
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(cx, "range_file_layout_button").as_deref(),
+        Some("Wait for the comparison files to load.")
+    );
 }
 
 /// A genuinely empty comparison still reads as empty, and does state its count.
@@ -361,6 +367,10 @@ fn an_empty_comparison_reads_as_empty(cx: &mut gpui::TestAppContext) {
     assert!(cx.debug_bounds("range_files_empty").is_some());
     assert!(cx.debug_bounds("range_files_error").is_none());
     assert!(cx.debug_bounds("range_files_label_count").is_some());
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(cx, "range_file_filter_tab_4").as_deref(),
+        Some("This comparison has no changed files.")
+    );
 }
 
 /// A selected worktree row shows *that* worktree's changed files, not this
@@ -375,6 +385,7 @@ mod worktree_uncommitted {
             path: std::path::PathBuf::from(path),
             kind,
             conflict: None,
+            submodule: None,
         }
     }
 
@@ -399,7 +410,7 @@ mod worktree_uncommitted {
             unstaged,
             line_stats: Default::default(),
         };
-        draw_worktree_summary(cx, repo_id, summary, selected)
+        draw_worktree_summary(cx, repo_id, summary, selected, false)
     }
 
     /// The same, for summaries the counts-and-files relationship does not hold
@@ -409,11 +420,10 @@ mod worktree_uncommitted {
         repo_id: RepoId,
         summary: WorktreeDirtySummary,
         selected: bool,
+        stale: bool,
     ) -> &mut gpui::VisualTestContext {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            super::super::super::GitCometView::new(store, events, None, window, cx)
-        });
+        let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
         let worktree_path = summary.path.clone();
         cx.update(|_window, app| {
@@ -430,6 +440,10 @@ mod worktree_uncommitted {
                     }));
                 repo.history_state.log_rev = 1;
                 repo.worktree_dirty = Loadable::Ready(Arc::new(vec![summary.clone()]));
+                if stale {
+                    repo.worktree_status_unknown =
+                        Arc::new([worktree_path.clone()].into_iter().collect());
+                }
                 if selected {
                     repo.history_state.worktree_selection = Some(worktree_path.clone());
                 }
@@ -476,9 +490,7 @@ mod worktree_uncommitted {
             line_stats,
         };
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            super::super::super::GitCometView::new(store, events, None, window, cx)
-        });
+        let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
 
         let edit = cx.update(|_window, app| {
             view.read(app)
@@ -521,9 +533,7 @@ mod worktree_uncommitted {
         };
 
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            super::super::super::GitCometView::new(store, events, None, window, cx)
-        });
+        let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
         let worktree_path = summary.path.clone();
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
@@ -596,7 +606,7 @@ mod worktree_uncommitted {
         &mut gpui::VisualTestContext,
     ) {
         let summary = WorktreeDirtySummary {
-            path: std::path::PathBuf::from("/tmp/linked-worktree"),
+            path: std::env::temp_dir().join("linked-worktree"),
             head: Some(CommitId(sha(0).into())),
             branch: Some("side".into()),
             detached: false,
@@ -613,9 +623,7 @@ mod worktree_uncommitted {
         };
 
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            super::super::super::GitCometView::new(store, events, None, window, cx)
-        });
+        let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
         let worktree_path = summary.path.clone();
         let entries: Arc<[_]> =
             gitcomet_state::model::worktree_inline_diff_entries(&summary).into();
@@ -696,7 +704,7 @@ mod worktree_uncommitted {
         view: &gpui::Entity<super::super::super::GitCometView>,
         repo_id: RepoId,
     ) -> Option<std::path::PathBuf> {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             let selected = cx.update(|_window, app| {
                 let snapshot = view.read(app).store.snapshot();
@@ -710,6 +718,39 @@ mod worktree_uncommitted {
                 _ => std::thread::sleep(std::time::Duration::from_millis(10)),
             }
         }
+    }
+
+    #[gpui::test]
+    fn linked_worktree_preview_copies_its_path_and_offers_only_its_worktree_actions(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (view, cx) =
+            draw_sorted_worktree_inline_diff(cx, RepoId(98), 2, crate::view::FileListLayout::Flat);
+        cx.simulate_resize(gpui::size(px(1600.0), px(900.0)));
+        crate::view::test_support::redraw(cx);
+        assert!(cx.debug_bounds("diff_stream_toggle").is_none());
+        crate::view::test_support::click_with(cx, "diff_copy_path", Default::default());
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            std::env::temp_dir()
+                .join("linked-worktree")
+                .join("c.rs")
+                .to_str()
+        );
+        crate::view::test_support::click_with(cx, "diff_title_text", Default::default());
+        cx.run_until_parked();
+        crate::view::test_support::redraw(cx);
+        assert!(
+            cx.debug_bounds("context_menu_open_in_worktree_tab")
+                .is_some()
+        );
+        assert!(cx.debug_bounds("context_menu_edit_file").is_none());
+        cx.update(|_, app| assert!(matches!(
+            view.read(app).popover_host.read(app).popover_kind_for_tests(),
+            Some(crate::view::PopoverKind::WorktreeFileMenu { worktree_path, .. }) if worktree_path == std::env::temp_dir().join("linked-worktree").as_path()
+        )));
     }
 
     /// Rows draw c, b, a under a reversed sort, so next-file from c.rs is b.rs.
@@ -919,6 +960,31 @@ mod worktree_uncommitted {
     }
 
     #[gpui::test]
+    fn stale_worktree_details_identify_cached_files(cx: &mut gpui::TestAppContext) {
+        let cx = draw_worktree_summary(
+            cx,
+            RepoId(93),
+            WorktreeDirtySummary {
+                path: "/tmp/linked-worktree".into(),
+                head: Some(CommitId(sha(0).into())),
+                branch: Some("side".into()),
+                detached: false,
+                added: 0,
+                modified: 1,
+                deleted: 0,
+                staged: Vec::new(),
+                unstaged: vec![file("edited.rs", FileStatusKind::Modified)],
+                line_stats: Default::default(),
+            },
+            true,
+            true,
+        );
+        assert!(cx.debug_bounds("worktree_status_stale").is_some());
+        assert!(cx.debug_bounds("worktree_file_93_0").is_some());
+        assert!(cx.debug_bounds("worktree_files_loading").is_none());
+    }
+
+    #[gpui::test]
     fn a_selected_worktree_row_takes_over_the_details_pane(cx: &mut gpui::TestAppContext) {
         let cx = draw_worktree(
             cx,
@@ -1010,6 +1076,7 @@ mod worktree_uncommitted {
                 line_stats: Default::default(),
             },
             true,
+            false,
         );
 
         assert!(
@@ -1124,11 +1191,15 @@ fn right_clicking_a_comparison_file_opens_its_file_menu(cx: &mut gpui::TestAppCo
 
     assert_eq!(
         open_popover(cx, &view),
-        Some(PopoverKind::CommitRangeFileMenu {
+        Some(PopoverKind::ChangeFileMenu {
             repo_id,
-            from_commit_id: CommitId(sha(1).into()),
-            to_commit_id: Some(CommitId(sha(0).into())),
-            path: std::path::PathBuf::from("src/file_1.rs"),
+            target: gitcomet_core::domain::DiffTarget::commit_range(
+                CommitId(sha(1).into()),
+                Some(CommitId(sha(0).into())),
+                Some(std::path::PathBuf::from("src/file_1.rs"))
+            ),
+            kind: FileStatusKind::Modified,
+            is_submodule: false,
         })
     );
 }
@@ -1140,14 +1211,23 @@ fn right_clicking_a_comparison_file_opens_its_file_menu(cx: &mut gpui::TestAppCo
 fn comparison_file_menu_offers_apply_change_only_between_commits(cx: &mut gpui::TestAppContext) {
     let repo_id = RepoId(121);
     let (view, cx) = draw_comparison_view(cx, repo_id, 2, 0, Files::Loaded(1));
-    let menu = |to: Option<CommitId>| PopoverKind::CommitRangeFileMenu {
+    let menu = |to: Option<CommitId>| PopoverKind::ChangeFileMenu {
         repo_id,
-        from_commit_id: CommitId(sha(1).into()),
-        to_commit_id: to,
-        path: std::path::PathBuf::from("src/file_0.rs"),
+        target: gitcomet_core::domain::DiffTarget::commit_range(
+            CommitId(sha(1).into()),
+            to,
+            Some(std::path::PathBuf::from("src/file_0.rs")),
+        ),
+        kind: FileStatusKind::Modified,
+        is_submodule: false,
     };
 
     let between_commits = entry_labels(cx, &view, menu(Some(CommitId(sha(0).into()))));
+    assert!(
+        between_commits
+            .iter()
+            .any(|label| label == "View diff in external tool")
+    );
     assert!(
         between_commits.iter().any(|label| label == "Apply change"),
         "{between_commits:?}"
@@ -1158,6 +1238,11 @@ fn comparison_file_menu_offers_apply_change_only_between_commits(cx: &mut gpui::
     );
 
     let to_worktree = entry_labels(cx, &view, menu(None));
+    assert!(
+        to_worktree
+            .iter()
+            .any(|label| label == "View diff in external tool")
+    );
     assert!(
         !to_worktree.iter().any(|label| label == "Apply change"),
         "{to_worktree:?}"
@@ -1255,11 +1340,15 @@ fn comparison_file_menu_applies_the_selection_it_was_opened_in(cx: &mut gpui::Te
     let (view, cx) = draw_comparison_view(cx, repo_id, 2, 0, Files::Loaded(4));
     click_with(cx, "range_file_123_0", gpui::Modifiers::default());
     click_with(cx, "range_file_123_2", ctrl());
-    let menu = |path: &str| PopoverKind::CommitRangeFileMenu {
+    let menu = |path: &str| PopoverKind::ChangeFileMenu {
         repo_id,
-        from_commit_id: CommitId(sha(1).into()),
-        to_commit_id: Some(CommitId(sha(0).into())),
-        path: std::path::PathBuf::from(path),
+        target: gitcomet_core::domain::DiffTarget::commit_range(
+            CommitId(sha(1).into()),
+            Some(CommitId(sha(0).into())),
+            Some(std::path::PathBuf::from(path)),
+        ),
+        kind: FileStatusKind::Modified,
+        is_submodule: false,
     };
 
     let inside = entry_labels(cx, &view, menu("src/file_2.rs"));

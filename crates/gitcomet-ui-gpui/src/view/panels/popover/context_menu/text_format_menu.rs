@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::image_preview::ImageMenu;
 use crate::view::mod_helpers::TextFormatMenuSection;
 use crate::view::panes::diff::TextEncodingMenuState;
 use gitcomet_core::text_format::{LineEnding, TextEncoding};
@@ -10,10 +11,10 @@ pub(super) fn model(
 ) -> ContextMenuModel {
     let pane = host.diff_renderer.read(cx);
     match section {
-        TextFormatMenuSection::ImageSampling => {
+        TextFormatMenuSection::Image(ImageMenu::Sampling) => {
             image_sampling_model(crate::view::image_preview::Preferences::current(cx))
         }
-        TextFormatMenuSection::ImageZoom => {
+        TextFormatMenuSection::Image(ImageMenu::Zoom) => {
             use crate::view::image_preview::Zoom;
             let mut items = vec![
                 ContextMenuItem::Header("Image zoom".into()),
@@ -21,7 +22,7 @@ pub(super) fn model(
                     label: "Fit".into(),
                     icon: None,
                     shortcut: Some("0".into()),
-                    disabled: false,
+                    disabled_reason: None,
                     action: Box::new(ContextMenuAction::ImageZoom { zoom: Zoom::Fit }),
                 },
             ];
@@ -36,7 +37,7 @@ pub(super) fn model(
                     },
                     icon: None,
                     shortcut: (percent == 100).then(|| "1".into()),
-                    disabled: false,
+                    disabled_reason: None,
                     action: Box::new(ContextMenuAction::ImageZoom {
                         zoom: Zoom::Scale(f64::from(percent) / 100.0),
                     }),
@@ -73,33 +74,24 @@ pub(super) fn model(
 }
 
 fn image_sampling_model(prefs: crate::view::image_preview::Preferences) -> ContextMenuModel {
-    use crate::view::image_preview::{ImageSamplingMode, ImageSmoothFilter};
+    use crate::view::image_preview::SamplingChoice;
     let mut items = vec![
         ContextMenuItem::Header("Image sampling".into()),
         ContextMenuItem::Description(
             "Auto uses nearest neighbor at 300% and above. 100% preserves original pixels.".into(),
         ),
     ];
-    for mode in ImageSamplingMode::ALL {
-        items.push(ContextMenuItem::Entry {
-            label: mode.label().into(),
-            icon: check(prefs.mode == *mode),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::SetImageSampling { mode: *mode }),
-        });
-    }
+    let entry = |choice: SamplingChoice| ContextMenuItem::Entry {
+        label: choice.label().into(),
+        icon: check(choice.selected(prefs)),
+        shortcut: None,
+        disabled_reason: choice.disabled_reason(prefs).map(Into::into),
+        action: Box::new(ContextMenuAction::SetImageSampling(choice)),
+    };
+    items.extend(SamplingChoice::modes().map(entry));
     items.push(ContextMenuItem::Separator);
     items.push(ContextMenuItem::Header("Smooth filter".into()));
-    for filter in ImageSmoothFilter::ALL {
-        items.push(ContextMenuItem::Entry {
-            label: filter.label().into(),
-            icon: check(prefs.filter == *filter),
-            shortcut: None,
-            disabled: prefs.mode == ImageSamplingMode::Pixels,
-            action: Box::new(ContextMenuAction::SetImageSmoothFilter { filter: *filter }),
-        });
-    }
+    items.extend(SamplingChoice::filters().map(entry));
     ContextMenuModel::new(items)
 }
 
@@ -127,7 +119,7 @@ fn encoding_model(state: &TextEncodingMenuState) -> ContextMenuModel {
         label: auto_label.into(),
         icon: check(state.chosen.is_none()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::SetTextEncoding { encoding: None }),
     });
     let mut group = "";
@@ -140,7 +132,7 @@ fn encoding_model(state: &TextEncodingMenuState) -> ContextMenuModel {
             label: encoding.name().into(),
             icon: check(state.chosen == Some(encoding)),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetTextEncoding {
                 encoding: Some(encoding),
             }),
@@ -201,7 +193,7 @@ fn save_with_entry(
         label: label.into(),
         icon: check(state.save_format == Some(format)),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::SaveWithEncoding { format }),
     }
 }
@@ -276,7 +268,7 @@ fn remember_items(state: &TextEncodingMenuState, chosen: TextEncoding) -> Vec<Co
         label: label.into(),
         icon: None,
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::AddGitattributesRule { rule }),
     };
     let file_pattern = pattern_for_path(&state.path);
@@ -346,7 +338,7 @@ fn tab_size_model(current: u8, chosen: Option<u8>, default: u8) -> ContextMenuMo
             label: format!("Default ({default})").into(),
             icon: check(chosen.is_none()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetTabSize { size: None }),
         },
     ];
@@ -355,7 +347,7 @@ fn tab_size_model(current: u8, chosen: Option<u8>, default: u8) -> ContextMenuMo
             label: format!("{size} spaces").into(),
             icon: check(chosen == Some(size)),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetTabSize { size: Some(size) }),
         });
     }
@@ -382,7 +374,7 @@ fn line_ending_model(editable: bool, policy: SharedString) -> ContextMenuModel {
                 label: format!("Convert to {}", ending.label()).into(),
                 icon: None,
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::ConvertLineEndings { ending }),
             });
         }
@@ -396,27 +388,32 @@ mod tests {
 
     #[test]
     fn pixel_mode_disables_smooth_filters_and_keeps_the_choice() {
-        use crate::view::image_preview::{ImageSamplingMode, ImageSmoothFilter, Preferences};
+        use crate::view::image_preview::{
+            ImageSamplingMode, ImageSmoothFilter, Preferences, SamplingChoice,
+        };
         let model = image_sampling_model(Preferences {
             mode: ImageSamplingMode::Pixels,
             filter: ImageSmoothFilter::Hann,
+            ..Preferences::default()
         });
         let mut filters = 0;
         for item in model.items {
             if let ContextMenuItem::Entry {
-                disabled,
+                disabled_reason,
                 icon,
                 action,
                 ..
             } = item
             {
                 match *action {
-                    ContextMenuAction::SetImageSmoothFilter { filter } => {
+                    ContextMenuAction::SetImageSampling(SamplingChoice::Filter(filter)) => {
                         filters += 1;
-                        assert!(disabled);
+                        assert!(disabled_reason.is_some());
                         assert_eq!(icon.is_some(), filter == ImageSmoothFilter::Hann);
                     }
-                    ContextMenuAction::SetImageSampling { .. } => assert!(!disabled),
+                    ContextMenuAction::SetImageSampling(SamplingChoice::Mode(_)) => {
+                        assert!(disabled_reason.is_none())
+                    }
                     _ => panic!("unexpected image menu action"),
                 }
             }

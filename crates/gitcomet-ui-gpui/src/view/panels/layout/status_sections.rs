@@ -22,24 +22,6 @@ pub(super) fn min_change_tracking_stack_height(
     }
 }
 
-pub(super) fn clamp_vertical_split_height(
-    requested_top: Pixels,
-    total_height: Pixels,
-    min_top: Pixels,
-    min_bottom: Pixels,
-) -> Pixels {
-    if total_height <= px(0.0) {
-        return px(0.0);
-    }
-
-    let min_total = min_top + min_bottom;
-    if total_height <= min_total {
-        return (total_height - min_bottom).max(px(0.0));
-    }
-
-    requested_top.max(min_top).min(total_height - min_bottom)
-}
-
 pub(super) fn resolved_vertical_split_height(
     requested_top: Option<Pixels>,
     total_height: Pixels,
@@ -284,11 +266,7 @@ pub(super) fn status_section_action_count(
     let Some(entry) = repo.status_entry_for_path(*area, path.as_path()) else {
         return 0;
     };
-    usize::from(match section {
-        StatusSection::Untracked => entry.kind == FileStatusKind::Untracked,
-        StatusSection::Unstaged => entry.kind != FileStatusKind::Untracked,
-        StatusSection::CombinedUnstaged | StatusSection::Staged => true,
-    })
+    usize::from(section.includes_kind(entry.kind))
 }
 
 impl DetailsPaneView {
@@ -330,9 +308,9 @@ impl DetailsPaneView {
         {
             return true;
         }
-        // Ctrl/Cmd+U unstages in the staged list and discards (after the
-        // confirmation) in the unstaged ones, as their menus show.
-        if keystroke.key == "u" && area == DiffArea::Unstaged {
+        // Ctrl/Cmd+U and Delete unstage in the staged list and discard (after
+        // the confirmation) in the unstaged ones.
+        if (keystroke.key == "u" || is_remove_key(&keystroke.key)) && area == DiffArea::Unstaged {
             let selection = self.status_section_action_selection(repo_id, section);
             if !selection.paths.is_empty() {
                 self.open_popover_at(
@@ -651,7 +629,7 @@ impl DetailsPaneView {
     ) -> bool {
         if self.status_section_resize.take().is_some() {
             let pane = cx.entity();
-            self.schedule_ui_settings_persist(cx);
+            self.schedule_layout_persist(cx);
             cx.notify();
             cx.defer(move |cx| {
                 pane.update(cx, |_this, cx| {

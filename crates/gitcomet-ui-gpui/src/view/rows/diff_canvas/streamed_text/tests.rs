@@ -20,7 +20,7 @@ fn crlf_paint_payload_clips_highlights_and_keeps_revealed_source() {
                 4,
                 Some(&styled),
                 None,
-                Some(super::super::DiffRowText::Str(raw)),
+                Some(&raw.into()),
                 reveal,
                 region,
                 None,
@@ -158,6 +158,7 @@ fn crlf_streamed_terminal_slice_reconciles_stale_index_and_hit_testing() {
             source_len,
             indexed_display_len,
             false,
+            true,
         );
         assert_eq!(
             take_file_slice_bytes_read_for_tests(),
@@ -220,23 +221,40 @@ fn crlf_streamed_terminal_slice_reconciles_stale_index_and_hit_testing() {
 fn revealed_wrapped_payload_retains_interior_and_terminal_markers() {
     let raw = "ab\rcd\r";
     let styled = build_cached_diff_styled_text_from_relative_highlights(4, raw, &[]);
-    for (range, expected) in [(0..3, "ab␍"), (3..6, "cd␍↵")] {
+    for (range, is_last, expected) in [
+        (0..3, false, "ab␍"),
+        (3..6, true, "cd␍↵"),
+        (3..6, false, "cd␍"),
+        (6..6, true, "↵"),
+    ] {
         let payload = diff_text_paint_payload(
             4,
             Some(&styled),
             None,
-            Some(super::super::DiffRowText::Str(raw)),
+            Some(&raw.into()),
             true,
             DiffTextRegion::Inline,
             Some(DiffTextWrapSlice {
                 wrap_ix: 0,
-                wrap_columns: 3,
+                primary_is_last: is_last,
+                secondary_is_last: is_last,
                 primary_range: super::super::DiffWrapByteRange::from_range(range.clone()),
-                secondary_range: super::super::DiffWrapByteRange::from_range(range),
+                secondary_range: super::super::DiffWrapByteRange::from_range(range.clone()),
             }),
         );
         assert_eq!(payload.text.as_ref(), expected);
-        assert_eq!(payload.offset_map.unwrap().source_len(), 3);
+        assert_eq!(payload.offset_map.unwrap().source_len(), range.len());
+        let slice =
+            build_cached_diff_styled_text_from_relative_highlights(4, &raw[range.clone()], &[]);
+        let streamed = prepare_streamed_diff_slice_for_paint(
+            &slice,
+            &range,
+            raw.len(),
+            raw.len(),
+            true,
+            is_last,
+        );
+        assert_eq!(streamed.styled.text.as_ref(), expected);
     }
 }
 
@@ -305,7 +323,7 @@ fn diff_text_paint_payload_reveals_whitespace_markers() {
         tab_width,
         Some(&styled),
         None,
-        Some(super::super::DiffRowText::Str("a b\t")),
+        Some(&"a b\t".into()),
         true,
         DiffTextRegion::Inline,
         None,
@@ -347,6 +365,36 @@ fn diff_text_paint_payload_keeps_streamed_whitespace_rows_unmaterialized() {
     assert!(payload.highlights.is_empty());
     assert_ne!(payload.text_hash, 0);
     assert!(payload.offset_map.is_none());
+}
+
+#[test]
+fn streamed_word_highlights_come_from_the_diff_palettes_own_token() {
+    use crate::theme::DiffColorKind;
+
+    let mut spec = streamed_query_spec("foo bar baz", "", DiffSearchOptions::default());
+    spec.word_ranges = Arc::from([0..3, 8..11]);
+    for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
+        let modified = theme.colors.diff.modified;
+        for (kind, set, foreground) in [
+            (DiffColorKind::Added, theme.colors.diff.added, None),
+            (DiffColorKind::Removed, theme.colors.diff.removed, None),
+            (
+                DiffColorKind::Modified,
+                modified,
+                (!theme.is_dark).then_some(modified.foreground),
+            ),
+        ] {
+            spec.word_kind = Some(kind);
+            let (styled, _, _) = build_streamed_diff_slice_styled_text(4, theme, &spec, &(4..11));
+            assert_eq!(highlight_ranges(&styled), vec![4..7]);
+            let style = &styled.highlights[0].1;
+            assert_eq!(
+                style.background_color,
+                Some(set.word_background.into_color())
+            );
+            assert_eq!(style.color, foreground.map(IntoColor::into_color));
+        }
+    }
 }
 
 #[test]

@@ -1,5 +1,5 @@
 use crate::git_cli::run_git;
-use gitcomet_core::domain::{BranchPublication, UpstreamDivergence};
+use gitcomet_core::domain::{BranchPublication, Upstream, UpstreamDivergence};
 use gitcomet_core::services::GitBackend;
 use gitcomet_git_gix::GixBackend;
 use std::fs;
@@ -29,9 +29,7 @@ fn upstream_divergence_reports_ahead_and_behind_counts() {
     run_git(&remote_repo, &["init", "--bare", "-b", "main"]);
 
     run_git(&work_repo, &["init", "-b", "main"]);
-    run_git(&work_repo, &["config", "user.email", "you@example.com"]);
-    run_git(&work_repo, &["config", "user.name", "You"]);
-    run_git(&work_repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&work_repo);
     let origin_url = git_remote_url(&remote_repo);
     run_git(
         &work_repo,
@@ -96,9 +94,7 @@ fn upstream_divergence_returns_none_when_branch_has_no_upstream() {
     fs::create_dir_all(&work_repo).unwrap();
 
     run_git(&work_repo, &["init", "-b", "main"]);
-    run_git(&work_repo, &["config", "user.email", "you@example.com"]);
-    run_git(&work_repo, &["config", "user.name", "You"]);
-    run_git(&work_repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&work_repo);
     fs::write(work_repo.join("file.txt"), "base\n").unwrap();
     run_git(&work_repo, &["add", "file.txt"]);
     run_git(
@@ -128,9 +124,7 @@ fn upstream_divergence_reflects_new_upstream_without_reopen() {
     run_git(&remote_repo, &["init", "--bare", "-b", "main"]);
 
     run_git(&work_repo, &["init", "-b", "main"]);
-    run_git(&work_repo, &["config", "user.email", "you@example.com"]);
-    run_git(&work_repo, &["config", "user.name", "You"]);
-    run_git(&work_repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&work_repo);
     let origin_url = git_remote_url(&remote_repo);
     run_git(
         &work_repo,
@@ -190,9 +184,7 @@ fn upstream_divergence_returns_none_on_detached_head() {
     run_git(&remote_repo, &["init", "--bare", "-b", "main"]);
 
     run_git(&work_repo, &["init", "-b", "main"]);
-    run_git(&work_repo, &["config", "user.email", "you@example.com"]);
-    run_git(&work_repo, &["config", "user.name", "You"]);
-    run_git(&work_repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(&work_repo);
     let origin_url = git_remote_url(&remote_repo);
     run_git(
         &work_repo,
@@ -220,9 +212,7 @@ fn upstream_divergence_returns_none_on_detached_head() {
 fn init_work_repo(path: &Path) {
     fs::create_dir_all(path).unwrap();
     run_git(path, &["init", "-b", "main"]);
-    run_git(path, &["config", "user.email", "you@example.com"]);
-    run_git(path, &["config", "user.name", "You"]);
-    run_git(path, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(path);
 }
 
 fn commit_file(repo: &Path, name: &str) {
@@ -350,7 +340,16 @@ fn deleted_upstream_reads_as_gone_without_a_count() {
         branch_publications(&work_repo),
         [
             ("main".to_owned(), BranchPublication::NotMeasured),
-            ("merged".to_owned(), BranchPublication::UpstreamGone),
+            (
+                "merged".to_owned(),
+                BranchPublication::UpstreamGone(
+                    Upstream {
+                        remote: "origin".into(),
+                        branch: "merged".into(),
+                    }
+                    .into()
+                )
+            ),
         ]
     );
 }

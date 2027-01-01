@@ -8,19 +8,6 @@ use gitcomet_core::text_format::{
 };
 use std::path::PathBuf;
 
-fn unique_workdir(label: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "gitcomet_ui_test_{}_{label}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    ));
-    let _ = std::fs::create_dir_all(&dir);
-    dir
-}
-
 const FILE: &str = "menu.txt";
 
 /// A repo showing `FILE` from the working tree as a full-content view.
@@ -97,9 +84,7 @@ fn open_window(
     &mut gpui::VisualTestContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    })
+    super::super::GitCometView::open_test_window(cx, store, events)
 }
 
 fn koi8() -> TextEncoding {
@@ -189,7 +174,10 @@ fn whole_file_diagram_previews_use_decoded_utf16_and_legacy_text(cx: &mut gpui::
                     .clone()
                     .update(app, |pane, cx| {
                         pane.select_all_diff_text(window, cx);
-                        pane.copy_selected_diff_text_to_clipboard(cx);
+                        pane.copy_selected_diff_text_to_clipboard(
+                            window.window_handle().window_id(),
+                            cx,
+                        );
                     });
             });
             assert_eq!(
@@ -343,14 +331,14 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
             ConflictPayload::Absent,
             ConflictPayload::Absent,
         );
-        let file = gitcomet_state::model::ConflictFile::from_shared_conflict_session(
+        let mut file = gitcomet_state::model::ConflictFile::from_shared_conflict_session(
             Path::new(FILE),
             &session,
         );
         assert_eq!(file.base_bytes.as_deref(), Some(original));
         // Ours changed the file and theirs deleted it, so the index holds
         // the original as the base.
-        let workdir = tempfile::tempdir().unwrap();
+        let workdir = crate::test_support::canonical_tempdir();
         let root = workdir.path();
         git(root, &["init", "-q", "-b", "main"]);
         git(root, &["config", "user.name", "GitComet"]);
@@ -373,6 +361,9 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
             .unwrap();
         assert!(!merged.status.success(), "the merge conflicts");
         let mut repo = opening_repo_state(repo_id, workdir.path());
+        repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
+        std::fs::remove_file(workdir.path().join(FILE)).unwrap();
+        file.capture_disk_version(root);
         set_test_file_status_with_conflict(
             &mut repo,
             FILE,
@@ -389,7 +380,6 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
             })
         });
         cx.run_until_parked();
-        let _ = std::fs::remove_file(workdir.path().join(FILE));
         cx.update(|_, app| {
             view.read(app)
                 .diff_renderer
@@ -404,6 +394,7 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
                     );
                 });
         });
+        wait_for_conflict_save(cx, &view);
         assert_eq!(std::fs::read(workdir.path().join(FILE)).unwrap(), original);
     }
 }
@@ -648,6 +639,9 @@ fn auto_save_close_waits_only_for_dispatched_writes(cx: &mut gpui::TestAppContex
                 ),
                 true,
             );
+            // Busy with the edit, the store would put the close off.
+            let store = cx.update(|_, app| view.read(app).store.clone());
+            let paused = store.pause_worker_for_test();
             cx.update(|window, app| {
                 view.update(app, |view, cx| {
                     view.diff_renderer.update(cx, |pane, cx| {
@@ -690,6 +684,7 @@ fn auto_save_close_waits_only_for_dispatched_writes(cx: &mut gpui::TestAppContex
                     }
                 });
             });
+            drop(paused);
             if writable {
                 // The queued write lands in the file's own encoding.
                 finish_editor_saves(&view, cx);

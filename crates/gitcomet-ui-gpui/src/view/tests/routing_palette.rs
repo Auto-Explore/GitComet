@@ -4,7 +4,14 @@ use super::*;
 
 #[test]
 fn status_section_shortcuts_leave_modified_app_and_text_chords_alone() {
-    for chord in ["ctrl-a", "secondary-a", "ctrl-s", "secondary-u", "space"] {
+    for chord in [
+        "ctrl-a",
+        "secondary-a",
+        "ctrl-s",
+        "secondary-u",
+        "space",
+        "delete",
+    ] {
         assert!(
             is_status_section_shortcut(&gpui::Keystroke::parse(chord).unwrap()),
             "{chord}"
@@ -17,12 +24,30 @@ fn status_section_shortcuts_leave_modified_app_and_text_chords_alone() {
         "secondary-shift-a",
         "alt-a",
         "alt-space",
+        "secondary-delete",
+        "shift-delete",
         "f4",
         "secondary-f",
     ] {
         assert!(
             !is_status_section_shortcut(&gpui::Keystroke::parse(chord).unwrap()),
             "{chord}"
+        );
+    }
+}
+
+#[test]
+fn backspace_removes_only_on_macos() {
+    for (key, is_macos, removes) in [
+        ("delete", true, true),
+        ("delete", false, true),
+        ("backspace", true, true),
+        ("backspace", false, false),
+    ] {
+        assert_eq!(
+            is_remove_key_for(key, is_macos),
+            removes,
+            "{key} {is_macos}"
         );
     }
 }
@@ -177,9 +202,7 @@ fn push_request_offers_standard_remote_for_untracked_branch() {
 
     assert_eq!(
         push_request(&repo, &Default::default()),
-        PushRequest::SetUpstream {
-            remote: "origin".to_string()
-        }
+        PushRequest::SetUpstream { remote: "origin" }
     );
     assert!(!head_branch_has_live_upstream(&repo));
 }
@@ -197,9 +220,7 @@ fn push_request_uses_first_remote_when_origin_is_absent() {
 
     assert_eq!(
         push_request(&repo, &Default::default()),
-        PushRequest::SetUpstream {
-            remote: "upstream".to_string()
-        }
+        PushRequest::SetUpstream { remote: "upstream" }
     );
 }
 
@@ -236,9 +257,7 @@ fn push_request_on_an_annex_adjusted_branch_never_offers_set_upstream() {
     };
     assert_eq!(
         push_request(&repo, &settings),
-        PushRequest::SetUpstream {
-            remote: "origin".into()
-        }
+        PushRequest::SetUpstream { remote: "origin" }
     );
     for support in [
         Loadable::NotLoaded,
@@ -251,10 +270,56 @@ fn push_request_on_an_annex_adjusted_branch_never_offers_set_upstream() {
     repo.large_file_support = Loadable::Ready(Arc::default());
     assert_eq!(
         push_request(&repo, &Default::default()),
-        PushRequest::SetUpstream {
-            remote: "origin".into()
-        }
+        PushRequest::SetUpstream { remote: "origin" }
     );
+}
+
+#[test]
+fn push_waits_for_the_branch_list_before_reporting_no_commits() {
+    let mut repo = repo_with_push_state(None, Loadable::Loading);
+    let check = |repo: &RepoState, reason| {
+        let actions = BranchActions::new(repo, &Default::default());
+        assert_eq!(actions.push().unavailable_reason(), Some(reason));
+        assert_eq!(actions.tag_push_unavailable(), Some(reason));
+    };
+
+    repo.branches = Loadable::Loading;
+    check(&repo, "The repository is still loading");
+    repo.branches = Loadable::Ready(Arc::new(Vec::new()));
+    check(&repo, "Make a commit on this branch first");
+    repo.head_branch = Loadable::Loading;
+    check(&repo, "The repository is still loading");
+}
+
+#[test]
+fn push_with_tags_refuses_a_detached_head_during_and_after_checkout() {
+    let mut repo = repo_with_push_state(
+        None,
+        Loadable::Ready(Arc::new(vec![Remote {
+            name: "origin".into(),
+            url: None,
+            default_branch: None,
+        }])),
+    );
+    let check_detached = |repo: &RepoState| {
+        let actions = BranchActions::new(repo, &Default::default());
+        assert_eq!(actions.push(), PushRequest::Push);
+        assert_eq!(
+            actions.tag_push_unavailable(),
+            Some("HEAD is detached — check out a branch first")
+        );
+    };
+    assert_eq!(
+        BranchActions::new(&repo, &Default::default()).tag_push_unavailable(),
+        None
+    );
+    repo.detached_head_commit = Some(CommitId("deadbeef".into()));
+    check_detached(&repo);
+    repo.detached_head_commit = None;
+    for name in ["HEAD", ""] {
+        repo.head_branch = Loadable::Ready(name.into());
+        check_detached(&repo);
+    }
 }
 
 #[test]
@@ -263,27 +328,16 @@ fn push_request_distinguishes_no_remotes_from_loading_data() {
     let loading = repo_with_push_state(None, Loadable::Loading);
 
     assert_eq!(
-        push_request(&no_remotes, &Default::default()),
-        PushRequest::NoRemotes
-    );
-    assert_eq!(
-        push_request(&loading, &Default::default()),
-        PushRequest::NotReady
-    );
-    assert_eq!(
-        PushRequest::NoRemotes.unavailable_reason(),
+        push_request(&no_remotes, &Default::default()).unavailable_reason(),
         Some("Add a remote to push to first")
     );
     assert_eq!(
-        PushRequest::NotReady.unavailable_reason(),
+        push_request(&loading, &Default::default()).unavailable_reason(),
         Some("The repository is still loading")
     );
     assert_eq!(PushRequest::Push.unavailable_reason(), None);
     assert_eq!(
-        PushRequest::SetUpstream {
-            remote: "origin".into()
-        }
-        .unavailable_reason(),
+        PushRequest::SetUpstream { remote: "origin" }.unavailable_reason(),
         None
     );
 }
@@ -686,9 +740,9 @@ fn composed_characters_take_priority_over_repository_shortcuts(cx: &mut gpui::Te
             .read(app)
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
             .clone();
-        window.focus(&input.read(app).focus_handle(), app);
+        window.focus(&input.read(app).focus_handle(app), app);
     });
     test_support::redraw(cx);
     cx.update(|window, app| {
@@ -696,7 +750,9 @@ fn composed_characters_take_priority_over_repository_shortcuts(cx: &mut gpui::Te
             .read(app)
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
+            .read(app)
+            .input()
             .clone();
         input.update(app, |input, cx| {
             assert!(gpui::EntityInputHandler::accepts_text_input(
@@ -816,8 +872,7 @@ fn shortcut_cheat_sheet_searches_dismisses_and_opens_from_the_palette(
 #[gpui::test]
 fn shortcut_dialog_keeps_inside_clicks_and_dismisses_outside(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         view.update(app, |view, cx| view.toggle_shortcut_help(window, cx));
     });
@@ -843,8 +898,7 @@ fn shortcut_dialog_keeps_inside_clicks_and_dismisses_outside(cx: &mut gpui::Test
 #[gpui::test]
 fn shortcut_dialog_only_mounts_rows_near_the_viewport(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, app| {
         view.update(app, |view, cx| view.toggle_shortcut_help(window, cx));
     });
@@ -979,6 +1033,7 @@ fn command_palette_stage_all_asks_before_staging_unresolved_conflicts(
                 path: conflicted.clone(),
                 kind: gitcomet_core::domain::FileStatusKind::Modified,
                 conflict: Some(gitcomet_core::domain::FileConflictKind::BothModified),
+                submodule: None,
             }]),
         }
         .into(),
@@ -1135,6 +1190,54 @@ fn window_activation_dispatch_is_throttled_per_repo() {
         ),
         Some(Msg::RepoActivated { repo_id: got }) if got == repo_id
     ));
+}
+
+#[test]
+fn window_activation_rechecks_the_tabs_on_its_own_throttle() {
+    use gitcomet_state::msg::RepoTabsMsg;
+
+    let mut state = view_state_with_active_ready_repo(RepoId(1));
+    let opened = Instant::now();
+    let mut refreshed = ActivationRefreshes::opened(&state, opened);
+    let mut dispatched = |state: &AppState, after: Duration| {
+        activation_refresh_msgs(
+            state,
+            &mut refreshed,
+            opened + after,
+            REPO_ACTIVATION_THROTTLE,
+        )
+        .collect::<Vec<_>>()
+    };
+
+    assert!(
+        dispatched(&state, Duration::from_secs(1)).is_empty(),
+        "opening the window just read every tab"
+    );
+    let both = dispatched(&state, REPO_ACTIVATION_THROTTLE);
+    assert!(
+        matches!(
+            both.as_slice(),
+            [
+                Msg::RepoActivated { .. },
+                Msg::RepoTabs(RepoTabsMsg::Recheck)
+            ]
+        ),
+        "{both:?}"
+    );
+    assert!(dispatched(&state, REPO_ACTIVATION_THROTTLE + Duration::from_secs(1)).is_empty());
+
+    // The selected tab failed to open: it has no refresh of its own, and
+    // the recheck is all that can find its folder again.
+    state.repos[0].open = Loadable::Error("gone".into());
+    let failed = dispatched(&state, REPO_ACTIVATION_THROTTLE * 2);
+    assert!(
+        matches!(failed.as_slice(), [Msg::RepoTabs(RepoTabsMsg::Recheck)]),
+        "{failed:?}"
+    );
+
+    state.repos.clear();
+    state.active_repo = None;
+    assert!(dispatched(&state, REPO_ACTIVATION_THROTTLE * 3).is_empty());
 }
 
 #[test]
@@ -1420,8 +1523,7 @@ fn focused_mergetool_keeps_titlebar_actions_without_repo_tabs_or_command_palette
 #[gpui::test]
 fn window_deactivation_clears_live_pointer_feedback(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (_view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (_view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|window, _| window.activate());
     test_support::redraw(cx);
     cx.simulate_mouse_down(
@@ -1866,8 +1968,7 @@ fn toggle_italic_comments_command_flips_the_shared_appearance(cx: &mut gpui::Tes
         "the palette finds the italic comments toggle without a repository"
     );
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     for enabled in [true, false] {
         cx.update(|window, app| {
             view.update(app, |view, cx| {

@@ -334,17 +334,23 @@ pub(super) fn maybe_sync_synced_scroll_offsets_with_master<const N: usize>(
 
 impl DiffRenderer {
     pub(super) fn diff_split_scroll_handles(&self) -> [ScrollHandle; 2] {
+        self.diff_list_handles().map(uniform_list_base_handle)
+    }
+
+    pub(in crate::view) fn conflict_source_scrolls(&self) -> [&UniformListScrollHandle; 3] {
         [
-            uniform_list_base_handle(&self.diff_scroll),
-            uniform_list_base_handle(&self.diff_split_right_scroll),
+            &self.conflict_resolver_diff_scroll,
+            &self.conflict_preview_ours_scroll,
+            &self.conflict_preview_theirs_scroll,
         ]
     }
 
     pub(super) fn conflict_preview_scroll_handles(&self) -> [ScrollHandle; 4] {
+        let [first, middle, last] = self.conflict_source_scrolls().map(uniform_list_base_handle);
         [
-            uniform_list_base_handle(&self.conflict_resolver_diff_scroll),
-            uniform_list_base_handle(&self.conflict_preview_ours_scroll),
-            uniform_list_base_handle(&self.conflict_preview_theirs_scroll),
+            first,
+            middle,
+            last,
             self.conflict_resolved_output_editor_scroll.clone(),
         ]
     }
@@ -402,6 +408,17 @@ impl DiffRenderer {
         );
         maybe_sync_synced_scroll_offsets(
             &handles,
+            &mut self.diff_split_last_synced_x,
+            SyncedScrollAxis::Horizontal,
+            self.diff_scroll_sync,
+        );
+    }
+
+    /// A stream section's split columns scroll sideways together, as the
+    /// preference says; the stream scrolls their rows.
+    pub(in crate::view) fn sync_stream_split_scroll(&mut self) {
+        maybe_sync_synced_scroll_offsets(
+            &self.diff_split_scroll_handles(),
             &mut self.diff_split_last_synced_x,
             SyncedScrollAxis::Horizontal,
             self.diff_scroll_sync,
@@ -491,17 +508,23 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn main_pane_content_width(&self) -> Pixels {
-        if let Some(width) = self.hosted_content_width {
+        if let Some(width) = self.measured_content_width {
             return width;
         }
 
-        super::pane_content_width_for_layout(
+        super::pane_content_width_for_layout_from_non_main_width(
             self.last_window_size.width,
-            self.layout_sidebar_render_width,
-            self.layout_details_render_width,
-            self.layout_sidebar_collapsed,
-            self.layout_details_collapsed,
+            self.layout_side_panes_width,
         )
+    }
+
+    /// The main pane's width in a main window `total` wide, from the side
+    /// panes as they are now.
+    pub(in crate::view) fn layout_content_width(&self, total: Pixels, cx: &App) -> Pixels {
+        let width = self
+            .live_side_panes_width(cx)
+            .unwrap_or(self.layout_side_panes_width);
+        super::pane_content_width_for_layout_from_non_main_width(total, width)
     }
 
     /// The diff's columns as it lays them out.
@@ -512,10 +535,8 @@ impl DiffRenderer {
     /// The columns the diff lays out in `mode`.
     pub(in crate::view) fn diff_columns_for(&self, mode: DiffViewMode) -> DiffColumns {
         let width = self.main_pane_content_width();
-        let gutter = self.diff_vertical_scrollbar_gutter_for_column(
-            DiffHorizontalScrollColumn::Primary,
-            self.diff_scroll.clone(),
-        );
+        let gutter =
+            self.diff_vertical_scrollbar_gutter_for_column(DiffHorizontalScrollColumn::Primary);
         match mode {
             DiffViewMode::Inline => DiffColumns {
                 split: width,
@@ -534,7 +555,16 @@ impl DiffRenderer {
                 DiffColumns {
                     split,
                     widths: [left, right],
-                    gutters: if synced { [px(0.0); 2] } else { [gutter; 2] },
+                    gutters: if synced {
+                        [px(0.0); 2]
+                    } else {
+                        [
+                            gutter,
+                            self.diff_vertical_scrollbar_gutter_for_column(
+                                DiffHorizontalScrollColumn::SplitRight,
+                            ),
+                        ]
+                    },
                     shared_gutter,
                 }
             }

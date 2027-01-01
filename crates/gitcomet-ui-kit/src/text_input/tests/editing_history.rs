@@ -63,13 +63,12 @@ fn multiline_submit_on_enter_keeps_shift_enter_as_line_break(cx: &mut gpui::Test
 
 #[gpui::test]
 fn single_line_shift_enter_is_a_noop(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -118,13 +117,12 @@ fn undo_history_keeps_no_whole_document_caches(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn redo_restores_text_after_undo(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -148,13 +146,12 @@ fn redo_restores_text_after_undo(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn edit_delta_queue_retains_multiple_edits_and_undo_redo(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -183,13 +180,12 @@ fn edit_delta_queue_retains_multiple_edits_and_undo_redo(cx: &mut gpui::TestAppC
 
 #[gpui::test]
 fn redo_is_cleared_by_a_new_edit_after_undo(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -218,13 +214,12 @@ fn redo_is_cleared_by_a_new_edit_after_undo(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn redo_is_noop_when_input_is_read_only(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });
@@ -245,6 +240,39 @@ fn redo_is_noop_when_input_is_read_only(cx: &mut gpui::TestAppContext) {
             assert_eq!(input.selection.redo_stack.len(), 1);
         });
     });
+}
+
+#[gpui::test]
+fn locked_field_explains_the_edit_block_until_it_is_released(cx: &mut gpui::TestAppContext) {
+    let (input, cx) = multiline_input(cx);
+    let reason = "Wait for the current save to finish.";
+    input.update(cx, |input, cx| {
+        input.set_text("name", cx);
+        input.set_edit_disabled_reason(Some(reason), cx);
+    });
+    crate::test_support::redraw(cx);
+    cx.simulate_mouse_move(point(px(14.0), px(14.0)), None, gpui::Modifiers::default());
+    crate::tooltip::clear_visible_tooltip_text_for_test();
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    crate::test_support::redraw(cx);
+    assert_eq!(
+        crate::tooltip::tooltip_text_for_test().as_deref(),
+        Some(reason)
+    );
+    cx.update(|window, app| {
+        input.update(app, |input, cx| {
+            input.replace_text_in_range(Some(0..4), "new", window, cx);
+            assert_eq!(input.text(), "name");
+            input.set_read_only(false, cx);
+            input.replace_text_in_range(Some(0..4), "new", window, cx);
+            assert_eq!(input.text(), "new");
+        });
+    });
+    crate::tooltip::clear_visible_tooltip_text_for_test();
+    crate::test_support::redraw(cx);
+    assert_eq!(crate::tooltip::tooltip_text_for_test(), None);
 }
 
 #[gpui::test]

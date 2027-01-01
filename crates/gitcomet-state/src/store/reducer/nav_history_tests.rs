@@ -140,11 +140,13 @@ fn directory_move_preserves_the_index_path_for_a_deletion_and_retires_removed_un
                     path: path.clone(),
                     kind: first,
                     conflict: None,
+                    submodule: None,
                 },
                 FileStatus {
                     path: other.clone(),
                     kind: second,
                     conflict: None,
+                    submodule: None,
                 },
             ]),
             ..Default::default()
@@ -667,6 +669,7 @@ fn closure_and_replay_messages_are_not_view_navigations() {
     assert!(!pushes(&Msg::ClearCommitSelection {
         request_id: None,
         repo_id: RepoId(1),
+        close_diff: false,
     }));
     assert!(!pushes(&Msg::ViewerNavBack { repo_id: RepoId(1) }));
     assert!(!pushes(&Msg::ViewerNavForward { repo_id: RepoId(1) }));

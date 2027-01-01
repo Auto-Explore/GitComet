@@ -1,6 +1,7 @@
 use super::*;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::Upstream;
+use gitcomet_core::services::MergeOptions;
 
 static MERGETOOL_TRACE_TEST_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
@@ -32,6 +33,9 @@ pub(super) fn schedule_effect_with_state_for_test(
             repo_load_executor: &repo_load_executor,
             interactive_executor: &interactive,
             worktree_scan_executor: &std::sync::LazyLock::new(|| {
+                super::super::executor::TaskExecutor::new(1)
+            }),
+            tab_read_executor: &std::sync::LazyLock::new(|| {
                 super::super::executor::TaskExecutor::new(1)
             }),
             session_persist_executor,
@@ -114,6 +118,37 @@ fn recv_effect_message(
             }
             message => return Ok(message),
         }
+    }
+}
+
+/// The worker sends progress, then completion, then OpenRepo on success only.
+/// Check the channel through disconnection so a late OpenRepo cannot go unnoticed.
+#[track_caller]
+fn recv_clone_result(rx: &std::sync::mpsc::Receiver<Msg>, dest: &Path) -> Result<CommandOutput> {
+    use crate::msg::InternalMsg::{CloneRepoFinished, CloneRepoProgress};
+    use std::sync::mpsc::RecvTimeoutError;
+
+    let deadline = Instant::now() + gitcomet_core::test_support::IO_TIMEOUT;
+    let next = || rx.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    let result = loop {
+        match next() {
+            Ok(Msg::Internal(CloneRepoProgress { .. })) => {}
+            Ok(Msg::Internal(CloneRepoFinished {
+                dest: path, result, ..
+            })) => {
+                assert_eq!(path, dest);
+                break result;
+            }
+            other => panic!("expected clone completion, got {other:?}"),
+        }
+    };
+    if result.is_ok() {
+        let open = next().expect("expected OpenRepo after a successful clone");
+        assert!(matches!(open, Msg::OpenRepo(path) if path == dest));
+    }
+    match next() {
+        Err(RecvTimeoutError::Disconnected) => result,
+        other => panic!("unexpected message after clone completion: {other:?}"),
     }
 }
 
@@ -226,13 +261,13 @@ impl GitRepository for UnsupportedRepo {
     fn merge_ref_with_output(
         &self,
         reference: &str,
-        fast_forward: MergeFastForward,
+        options: &MergeOptions,
     ) -> Result<CommandOutput> {
         if let Some(calls) = self.merge_ref_calls.as_ref() {
             calls
                 .lock()
                 .expect("merge ref recording mutex")
-                .push((reference.to_string(), fast_forward));
+                .push((reference.to_string(), options.fast_forward));
         }
         unsupported_repo_result()
     }
@@ -267,7 +302,7 @@ impl GitRepository for UnsupportedRepo {
         cancellation.check_cancelled()?;
         Ok(result)
     }
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         unsupported_repo_result()
     }
     fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -301,7 +336,12 @@ impl GitRepository for UnsupportedRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         unsupported_repo_result()
     }
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported_repo_result()
     }
     fn rename_source_at_commit(&self, _path: &Path, _commit: &CommitId) -> Result<Option<PathBuf>> {
@@ -506,7 +546,7 @@ impl GitRepository for MetadataSchedulingRepo {
         cancellation.check_cancelled()?;
         Ok(result)
     }
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         unsupported_repo_result()
     }
     fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -539,7 +579,12 @@ impl GitRepository for MetadataSchedulingRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         unsupported_repo_result()
     }
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported_repo_result()
     }
 }
@@ -712,7 +757,7 @@ impl GitRepository for SelectedDiffSchedulingRepo {
         cancellation.check_cancelled()?;
         Ok(result)
     }
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         unsupported_repo_result()
     }
     fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -745,7 +790,12 @@ impl GitRepository for SelectedDiffSchedulingRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         unsupported_repo_result()
     }
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported_repo_result()
     }
 }
@@ -756,6 +806,18 @@ struct RecordingLogRepo {
 }
 
 impl GitRepository for RecordingLogRepo {
+    fn log_file_page_cancellable(
+        &self,
+        path: &Path,
+        _limit: usize,
+        _cursor: Option<&LogCursor>,
+        cancellation: &gitcomet_core::services::CancellationToken,
+    ) -> Result<Arc<LogPage>> {
+        self.calls.lock().unwrap().push(path.display().to_string());
+        cancellation.check_cancelled()?;
+        unsupported_repo_result()
+    }
+
     fn spec(&self) -> &RepoSpec {
         &self.spec
     }
@@ -935,7 +997,7 @@ impl GitRepository for RecordingLogRepo {
         cancellation.check_cancelled()?;
         Ok(result)
     }
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         unsupported_repo_result()
     }
     fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -968,7 +1030,12 @@ impl GitRepository for RecordingLogRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         unsupported_repo_result()
     }
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported_repo_result()
     }
 }
@@ -983,13 +1050,19 @@ struct RecordingCheckoutRepo {
     /// Reported by `current_branch`; unsupported when `None`.
     current_branch: Option<String>,
     prepared_barrier: Option<PreparedPatchBarrier>,
-    /// Holds `fetch_all` and `pull` until released.
+    /// Holds a network operation until released.
     remote_barrier: Option<PreparedPatchBarrier>,
 }
 
 struct PreparedPatchBarrier {
     started: std::sync::mpsc::Sender<()>,
     release: Arc<(Mutex<bool>, Condvar)>,
+}
+
+fn wait_for_remote_call(started: &std::sync::mpsc::Receiver<()>) {
+    started
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the remote operation to start");
 }
 
 impl RecordingCheckoutRepo {
@@ -1038,8 +1111,37 @@ fn branch_already_exists_error(command: &str, name: &str) -> Error {
 }
 
 impl GitRepository for RecordingCheckoutRepo {
+    fn list_worktrees(
+        &self,
+        _cancellation: &CancellationToken,
+    ) -> Result<Vec<gitcomet_core::domain::Worktree>> {
+        let gate = super::mutation_gate::for_repo(self);
+        self.record(
+            if gate.try_read().is_err() {
+                "exclusive"
+            } else {
+                "shared"
+            }
+            .to_owned(),
+        );
+        unsupported_repo_result()
+    }
+
     fn spec(&self) -> &RepoSpec {
         &self.spec
+    }
+
+    fn stash_create_selected(
+        &self,
+        request: &gitcomet_core::stash::StashRequest,
+    ) -> Result<gitcomet_core::stash::StashOutcome> {
+        assert!(super::mutation_gate::for_repo(self).try_read().is_err());
+        self.record(format!(
+            "{} {:?}",
+            request.message,
+            request.selected.keys().collect::<Vec<_>>()
+        ));
+        Ok(gitcomet_core::stash::StashOutcome::Created)
     }
 
     fn apply_prepared_diff_patch(
@@ -1208,7 +1310,7 @@ impl GitRepository for RecordingCheckoutRepo {
         cancellation.check_cancelled()?;
         Ok(result)
     }
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         unsupported_repo_result()
     }
     fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -1230,6 +1332,18 @@ impl GitRepository for RecordingCheckoutRepo {
     fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
         self.remote_call("fetch")
     }
+    fn prepare_branch_fast_forward<'a>(
+        &'a self,
+        request: &'a gitcomet_core::branch_ops::FastForwardBranch,
+    ) -> Result<gitcomet_core::services::PreparedFastForward<'a>> {
+        assert!(request.fetch);
+        let output = self.remote_call("fetch topic")?;
+        Ok(Box::new(move || {
+            assert!(super::mutation_gate::for_repo(self).try_read().is_err());
+            self.record("update topic".into());
+            Ok(output)
+        }))
+    }
     fn pull(
         &self,
         _mode: PullMode,
@@ -1240,7 +1354,12 @@ impl GitRepository for RecordingCheckoutRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         unsupported_repo_result()
     }
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _target: gitcomet_core::submodule_checkout::DiscardTarget,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         unsupported_repo_result()
     }
 }
@@ -1356,6 +1475,7 @@ fn run_effect_with_fixture(
     msg_rx
 }
 
+mod branch_ops;
 mod cancellation;
 mod interactive_load_tests;
 mod load_scheduling;
@@ -1364,3 +1484,6 @@ mod prepared_patch;
 mod repository_operations;
 mod retries_errors;
 mod reword;
+mod submodule_checkout;
+mod submodule_push;
+mod submodule_shelve;

@@ -3,9 +3,22 @@ use super::*;
 use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
-use gitcomet_core::domain::HeadTracking;
-use gitcomet_state::model::RepoIncomingState;
+use crate::view::lane_colors::{
+    BranchLaneColors, BranchLaneColorsCache, LaneTone, SelectedLaneColors, detached_head, lane_rgba,
+};
+use crate::view::repository_names;
+use gitcomet_core::domain::{DIVERGENCE_COUNT_CAP, HeadTracking};
+use gitcomet_extension_api::RepositoryTabEdge;
+use gitcomet_state::model::RepoTrackingState;
+use gitcomet_state::msg::RepoTabSource;
+use layout::{Content, GroupSpan, Header, Slot};
 use rustc_hash::FxHasher;
+use std::ops::RangeInclusive;
+use std::path::Path;
+
+mod drag;
+mod layout;
+mod status;
 use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -13,6 +26,8 @@ use std::rc::Rc;
 pub(in super::super) struct RepoTabsBarView {
     store: Arc<AppStore>,
     state: Arc<AppState>,
+    tab_colors: BranchLaneColorsCache,
+    selected_lanes: Entity<SelectedLaneColors>,
     _ui_model_subscription: gpui::Subscription,
     root_view: WeakEntity<GitCometView>,
     open_terminal_repo_ids: FxHashSet<RepoId>,
@@ -33,6 +48,10 @@ pub(in super::super) struct RepoTabsBarView {
     notify_fingerprint: u64,
     repo_tab_drag_visual: Option<RepoTabDragVisual>,
     tab_scroll: components::TabBarScroll,
+    collapsed: FxHashSet<Arc<Path>>,
+    slots: Vec<Slot>,
+    group_names: Vec<SharedString>,
+    window_width: Pixels,
     /// Active repo the strip last scrolled into view, so a repo the user
     /// switched to is revealed without fighting manual scrolling.
     revealed_repo: Option<RepoId>,
@@ -40,11 +59,14 @@ pub(in super::super) struct RepoTabsBarView {
     pending_reveal: Option<(RepoId, u8)>,
     /// Timestamp of the last edge-drag auto-scroll step, for pacing the next.
     drag_scroll_tick: Option<Instant>,
+    /// What extensions say goes on in each open repository.
+    tab_statuses: Option<status::TabStatuses>,
 }
 
 #[derive(Clone, Debug)]
 struct RepoTabDrag {
-    repo_id: RepoId,
+    source: RepoTabSource,
+    window: gpui::WindowId,
     cursor_offset_x: Rc<Cell<Pixels>>,
     tab_width: Rc<Cell<Pixels>>,
     direction_anchor_x: Rc<Cell<Pixels>>,
@@ -76,7 +98,7 @@ impl RepoTabDrag {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RepoTabDragVisual {
-    repo_id: RepoId,
+    source: RepoTabSource,
     left: Pixels,
 }
 
@@ -112,11 +134,13 @@ const REPO_TAB_DRAG_SCROLL_MAX_STEP: Duration = Duration::from_millis(50);
 const REPO_TAB_FONT_SIZE_PX: f32 = 13.0;
 const REPO_TAB_CONTENT_HEIGHT_PX: f32 = 18.0;
 const REPO_TAB_STATUS_SIZE_PX: f32 = components::REPOSITORY_BADGE_SIZE_PX;
+/// An extension's status icon, drawn inside the box its edge keeps for it.
+const REPO_TAB_STATUS_ICON_SIZE_PX: f32 = 14.0;
 const REPO_TAB_LABEL_GAP_PX: f32 = 6.0;
 const REPO_TAB_CLOSE_FADE_WIDTH_PX: f32 = 16.0;
-/// Counts above this show as `↓99+`; the tooltip keeps the exact number.
-const REPO_TAB_INCOMING_MAX_SHOWN: usize = 99;
 pub(in crate::view) const REPO_TAB_SIDE_PADDING_PX: f32 = 14.0;
+const WORKTREE_TAB_SIDE_PADDING_PX: f32 = 8.0;
+const JOINED_TAB_SIDE_PADDING_PX: f32 = 6.0;
 const REPO_TAB_HOVER_BOX_X_OVERHANG_PX: f32 = 4.0;
 const REPO_TAB_HOVER_BOX_Y_OVERHANG_PX: f32 = 3.0;
 const REPO_TAB_HOVER_BOX_RADIUS_PX: f32 = 4.0;
@@ -150,15 +174,17 @@ fn repo_tab_drag_direction(
     }
 }
 
-fn repo_tab_text_width(label: SharedString, font_size: Pixels, window: &mut Window) -> Pixels {
+fn repo_tab_text_width(label: SharedString, can_emphasize: bool, window: &mut Window) -> Pixels {
     if label.is_empty() {
         return px(0.0);
     }
-    let style = window.text_style();
-    let run = style.to_run(label.len());
+    let mut run = window.text_style().to_run(label.len());
+    if can_emphasize {
+        run.font.weight = gpui::FontWeight::SEMIBOLD;
+    }
     window
         .text_system()
-        .shape_line(label, font_size, &[run])
+        .shape_line(label, px(REPO_TAB_FONT_SIZE_PX), &[run])
         .width
 }
 
@@ -183,19 +209,129 @@ fn repo_tab_close_button_fill(
     )
 }
 
+impl GroupSpan {
+    fn pinned_offset(self, scroll: &components::TabBarScroll) -> Pixels {
+        let viewport = scroll.viewport();
+        let Some(header) = scroll.tab_bounds(self.header) else {
+            return px(0.0);
+        };
+        let Some(last) = scroll.tab_bounds(self.last) else {
+            return px(0.0);
+        };
+        let room = viewport.size.width - header.size.width;
+        if room < px(components::Tab::MIN_WIDTH_PX + components::Tab::HORIZONTAL_MARGIN_PX)
+            || last.right() - header.left() <= viewport.size.width
+        {
+            return px(0.0);
+        }
+        (viewport.left() - header.left())
+            .min(last.right() - header.right())
+            .max(px(0.0))
+    }
+
+    fn content_left(self, scroll: &components::TabBarScroll) -> Pixels {
+        let viewport = scroll.viewport();
+        let Some(header) = scroll.tab_bounds(self.header) else {
+            return viewport.left();
+        };
+        (header.right() + self.pinned_offset(scroll)).max(viewport.left())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TabMotion {
+    Snap,
+    Continue,
+    Slide,
+}
+
+impl TabMotion {
+    fn for_layout(
+        previous: &[Slot],
+        entries: &[layout::Entry<'_>],
+        layout_changed: bool,
+        resized: bool,
+    ) -> Self {
+        let before = previous.iter().copied().filter_map(Slot::attachment);
+        let mut after = entries.iter().filter_map(|entry| entry.slot.attachment());
+        if before.clone().next().is_none() && after.clone().next().is_none() {
+            return Self::Slide;
+        }
+        if resized || previous.len() != entries.len() {
+            return Self::Snap;
+        }
+        if !layout_changed {
+            return Self::Continue;
+        }
+        let mut links: FxHashSet<_> = before.collect();
+        if after.any(|link| !links.remove(&link)) || !links.is_empty() {
+            Self::Snap
+        } else {
+            Self::Slide
+        }
+    }
+}
+
 struct RepoTabSlide {
     id: ElementId,
     child: Option<AnyElement>,
-    drag_left: Option<Pixels>,
+    slot: Slot,
+    scroll: components::TabBarScroll,
+    band: gpui::Rgba,
+    motion: TabMotion,
+    drag: Option<(usize, Pixels)>,
+}
+
+#[derive(Default)]
+struct TabPaint {
+    clip: Option<gpui::ContentMask<Pixels>>,
+    band: Option<Bounds<Pixels>>,
 }
 
 impl RepoTabSlide {
-    fn new(id: impl Into<ElementId>, child: impl IntoElement, drag_left: Option<Pixels>) -> Self {
-        Self {
-            id: id.into(),
-            child: Some(child.into_any_element()),
-            drag_left,
+    fn drag_offset(&self) -> Option<Pixels> {
+        let (source, left) = self.drag?;
+        Some(left - self.scroll.tab_bounds(source)?.left())
+    }
+
+    fn group_layout(&self, bounds: Bounds<Pixels>, offset: &mut Pixels) -> TabPaint {
+        let mut paint = TabPaint::default();
+        let Some(group) = self.slot.group else {
+            return paint;
+        };
+        let pin = group.pinned_offset(&self.scroll);
+        if matches!(self.slot.source, RepoTabSource::Group(_)) {
+            if self.drag.is_none() && pin > px(0.0) {
+                *offset = pin;
+            }
+            if let Some(last) = self.scroll.tab_bounds(group.last) {
+                let left = bounds.left() + *offset;
+                let right = last.right()
+                    + if self.drag.is_some() {
+                        *offset
+                    } else {
+                        px(0.0)
+                    };
+                paint.band = Some(Bounds::new(
+                    point(left, bounds.top() + px(2.0)),
+                    gpui::size(
+                        (right - left).max(bounds.size.width),
+                        bounds.size.height - px(6.0),
+                    ),
+                ));
+            }
+        } else if pin > px(0.0) && self.drag.is_none() {
+            let viewport = self.scroll.viewport();
+            let left = group.content_left(&self.scroll);
+            paint.clip = Some(gpui::ContentMask {
+                fade_out: Default::default(),
+                bounds: Bounds::new(
+                    point(left, viewport.top()),
+                    gpui::size((viewport.right() - left).max(px(0.0)), viewport.size.height),
+                ),
+            });
         }
+        paint
     }
 }
 
@@ -225,7 +361,7 @@ impl RepoTabSlideState {
 
 impl Element for RepoTabSlide {
     type RequestLayoutState = AnyElement;
-    type PrepaintState = ();
+    type PrepaintState = TabPaint;
 
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone())
@@ -256,33 +392,40 @@ impl Element for RepoTabSlide {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let now = Instant::now();
-        let offset_x = window.with_element_state(
+        let drag_offset = self.drag_offset();
+        let layout_x = bounds.left() + self.scroll.scrolled();
+        let mut offset_x = window.with_element_state(
             global_id.expect("repo tab slide requires a stable element id"),
             |state: Option<RepoTabSlideState>, window| {
-                let mut state = state.unwrap_or(RepoTabSlideState {
-                    layout_x: bounds.left(),
-                    from_offset_x: px(0.0),
-                    started_at: now - REPO_TAB_SLIDE_DURATION,
-                });
+                let mut state = state
+                    .filter(|state| match self.motion {
+                        TabMotion::Snap => false,
+                        TabMotion::Continue => state.layout_x == layout_x,
+                        TabMotion::Slide => true,
+                    })
+                    .unwrap_or(RepoTabSlideState {
+                        layout_x,
+                        from_offset_x: px(0.0),
+                        started_at: now - REPO_TAB_SLIDE_DURATION,
+                    });
 
-                let offset_x = if let Some(drag_left) = self.drag_left {
-                    let offset_x = drag_left - bounds.left();
-                    state.layout_x = bounds.left();
+                let offset_x = if let Some(offset_x) = drag_offset {
+                    state.layout_x = layout_x;
                     state.from_offset_x = offset_x;
                     state.started_at = now;
                     offset_x
-                } else if state.layout_x != bounds.left() {
+                } else if state.layout_x != layout_x {
                     let current_offset_x = state.offset_at(now);
                     let previous_visual_x = state.layout_x + current_offset_x;
-                    state.layout_x = bounds.left();
-                    state.from_offset_x = previous_visual_x - bounds.left();
+                    state.layout_x = layout_x;
+                    state.from_offset_x = previous_visual_x - layout_x;
                     state.started_at = now;
                     state.from_offset_x
                 } else {
                     state.offset_at(now)
                 };
 
-                if self.drag_left.is_none() && offset_x != px(0.0) {
+                if drag_offset.is_none() && offset_x != px(0.0) {
                     window.request_animation_frame();
                 }
 
@@ -290,9 +433,13 @@ impl Element for RepoTabSlide {
             },
         );
 
-        window.with_element_offset(point(offset_x, px(0.0)), |window| {
-            child.prepaint(window, cx);
+        let paint = self.group_layout(bounds, &mut offset_x);
+        window.with_content_mask(paint.clip, |window| {
+            window.with_element_offset(point(offset_x, px(0.0)), |window| {
+                child.prepaint(window, cx);
+            });
         });
+        paint
     }
 
     fn paint(
@@ -301,11 +448,18 @@ impl Element for RepoTabSlide {
         _inspector_id: Option<&InspectorElementId>,
         _bounds: Bounds<Pixels>,
         child: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
+        prepaint: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        child.paint(window, cx);
+        if let Some(band) = prepaint.band {
+            window.paint_quad(
+                gpui::PaintQuad::new(band)
+                    .background(self.band)
+                    .corner_radii(px(5.0)),
+            );
+        }
+        window.with_content_mask(prepaint.clip, |window| child.paint(window, cx));
     }
 }
 
@@ -315,17 +469,137 @@ struct RepoTabSpinnerDelayState {
     show_spinner: bool,
 }
 
+struct RepoTabSelection {
+    active_color: Option<gpui::Rgba>,
+    spans: [Option<RangeInclusive<usize>>; 2],
+}
+
+impl RepoTabSelection {
+    fn span(&self, ix: usize) -> Option<&RangeInclusive<usize>> {
+        self.spans.iter().flatten().find(|span| span.contains(&ix))
+    }
+}
+
+struct RepoTabLabel {
+    name: SharedString,
+    initials_color: Option<gpui::Rgba>,
+    checkout: Option<SharedString>,
+    tracking: Option<components::RepositoryTracking>,
+    status_width: Pixels,
+    padding: Pixels,
+    natural_width: Pixels,
+}
+
 impl RepoTabsBarView {
+    fn measure_tab_label(
+        &self,
+        repo: &RepoState,
+        (name, checkout): (SharedString, Option<SharedString>),
+        initials_color: Option<gpui::Rgba>,
+        ix: usize,
+        window: &mut Window,
+    ) -> RepoTabLabel {
+        let slot = self.slots[ix];
+        let in_shared_tab = slot.last > ix || slot.attachment().is_some();
+        let tracking = Self::repo_tab_tracking_mark(repo);
+        let status_width = tracking.map_or(px(REPO_TAB_STATUS_SIZE_PX), |tracking| {
+            components::repository_tracking_box_width(
+                tracking,
+                crate::view::chrome::chrome_scale(),
+                window,
+            )
+        });
+        let mut width = status_width
+            + px(REPO_TAB_LABEL_GAP_PX)
+            + repo_tab_text_width(name.clone(), in_shared_tab, window);
+        let checkout = checkout.map(|folder| {
+            let suffix: SharedString = format!("· {folder}").into();
+            width += px(REPO_TAB_LABEL_GAP_PX + 2.0)
+                + repo_tab_text_width(suffix.clone(), in_shared_tab, window);
+            suffix
+        });
+        if self.open_terminal_repo_ids.contains(&repo.id) {
+            width += px(REPO_TAB_LABEL_GAP_PX + REPO_TAB_STATUS_SIZE_PX);
+        }
+        if self
+            .extension_status(repo, RepositoryTabEdge::Trailing)
+            .is_some()
+        {
+            width += px(REPO_TAB_LABEL_GAP_PX + REPO_TAB_STATUS_SIZE_PX);
+        }
+        if in_shared_tab || slot.group.is_some() {
+            width = width.ceil() + px(2.0);
+        }
+        let padding = if in_shared_tab {
+            px(JOINED_TAB_SIDE_PADDING_PX)
+        } else if slot.group.is_some() {
+            px(WORKTREE_TAB_SIDE_PADDING_PX)
+        } else {
+            px(REPO_TAB_SIDE_PADDING_PX)
+        };
+        let natural_width = if in_shared_tab {
+            let close = px(components::REMOVE_BUTTON_SIZE_PX + REPO_TAB_CLOSE_FADE_WIDTH_PX);
+            components::Tab::fitted_width(width.max(status_width + close), padding)
+        } else {
+            components::Tab::natural_width(width, padding)
+        };
+        RepoTabLabel {
+            name,
+            initials_color,
+            checkout,
+            tracking,
+            status_width,
+            padding,
+            natural_width,
+        }
+    }
+
     fn notify_fingerprint(state: &AppState) -> u64 {
         let mut hasher = FxHasher::default();
         state.active_repo.hash(&mut hasher);
+        state.repo_tab_mode.hash(&mut hasher);
+        if state.repo_tab_mode == gitcomet_state::model::RepoTabMode::Grouped
+            && state
+                .repos
+                .iter()
+                .filter(|repo| repo.worktrees.ready().is_some())
+                .nth(1)
+                .is_some()
+        {
+            for group in state.repo_tab_groups() {
+                if group.worktrees.len() > 1 {
+                    group
+                        .latest_worktrees()
+                        .map(|(repo, _)| repo.id)
+                        .hash(&mut hasher);
+                }
+            }
+        }
         state.repos.len().hash(&mut hasher);
         for repo in &state.repos {
             repo.id.hash(&mut hasher);
             repo.spec.workdir.hash(&mut hasher);
+            repo.tab_common_dir().hash(&mut hasher);
+            repo.restored_tab_branch.hash(&mut hasher);
+            repo.superprojects.hash(&mut hasher);
+            repo.submodules_rev.hash(&mut hasher);
+            repo.staged_status_rev.hash(&mut hasher);
+            repo.open_rev.hash(&mut hasher);
+            repo.can_identify_checkout().hash(&mut hasher);
+            repo.accepts_restored_tab_location().hash(&mut hasher);
+            repo.awaiting_tab_location().hash(&mut hasher);
+            repo.is_backend_parked().hash(&mut hasher);
+            repository_names::custom_name(repo).hash(&mut hasher);
+            repo.is_linked_worktree.hash(&mut hasher);
+            repo.lifetime().hash(&mut hasher);
+            repo.head_branch_rev.hash(&mut hasher);
+            repo.worktrees_rev.hash(&mut hasher);
+            repo.branches_rev.hash(&mut hasher);
+            repo.remote_branches_rev.hash(&mut hasher);
+            detached_head(repo).hash(&mut hasher);
             repo.feedback.missing_on_disk.hash(&mut hasher);
             Self::repo_tab_tracking(repo)
-                .map(|tracking| (tracking, repo.incoming_is_stale()))
+                .map(|tracking| (tracking, repo.tracking_is_stale()))
                 .hash(&mut hasher);
         }
         if let Some(repo_id) = state.active_repo
@@ -344,6 +618,45 @@ impl RepoTabsBarView {
         // Busy is left out: it flips on every background refresh, and only
         // the delayed spinner shows it (see `shows_spinner`).
         hasher.finish()
+    }
+
+    fn tab_palette(
+        &self,
+        groups: &[gitcomet_state::model::RepoTabGroup<'_>],
+        theme: AppTheme,
+        cx: &App,
+    ) -> (Option<Arc<BranchLaneColors>>, Option<gpui::Rgba>) {
+        let Some(repo) = self
+            .state
+            .repos
+            .iter()
+            .find(|repo| Some(repo.id) == self.state.active_repo)
+        else {
+            return (None, None);
+        };
+        let lanes = self.selected_lanes.read(cx);
+        let selection = lanes.for_repo(repo.id);
+        let colors = selection.colors(&self.tab_colors, repo);
+        let active = colors
+            .current_worktree(repo)
+            .map(|index| selection.worktree_color(theme, index));
+        if !repo.is_submodule() {
+            return (Some(colors), active);
+        }
+        let active = detached_head(repo)
+            .or_else(|| repo.current_local_branch().map(|branch| &branch.target))
+            .and_then(|head| selection.commits.commit_color(theme, head))
+            .or(active);
+        let group = groups.iter().find(|group| {
+            group
+                .worktrees
+                .iter()
+                .any(|tree| tree.repo.id != repo.id && tree.contains(repo.id))
+        });
+        let palette = group.map_or(colors, |group| {
+            layout::worktree_palette(group, &self.tab_colors)
+        });
+        (Some(palette), active)
     }
 
     fn shows_spinner(&self, repo: &RepoState) -> bool {
@@ -376,24 +689,17 @@ impl RepoTabsBarView {
     }
 
     fn repo_tab_tracking(repo: &RepoState) -> Option<&HeadTracking> {
-        match &repo.incoming {
-            RepoIncomingState::Unknown => None,
-            RepoIncomingState::Current(snapshot) | RepoIncomingState::Stale(snapshot) => {
+        match &repo.tracking {
+            RepoTrackingState::Unknown => None,
+            RepoTrackingState::Current(snapshot) | RepoTrackingState::Stale(snapshot) => {
                 Some(&snapshot.tracking)
             }
         }
     }
 
-    fn repo_tab_incoming_text(repo: &RepoState) -> Option<SharedString> {
+    fn repo_tab_tracking_mark(repo: &RepoState) -> Option<components::RepositoryTracking> {
         let divergence = Self::repo_tab_tracking(repo)?.divergence()?;
-        if divergence.behind == 0 {
-            return None;
-        }
-        Some(if divergence.behind > REPO_TAB_INCOMING_MAX_SHOWN {
-            format!("↓{REPO_TAB_INCOMING_MAX_SHOWN}+").into()
-        } else {
-            format!("↓{}", divergence.behind).into()
-        })
+        components::RepositoryTracking::of(divergence.ahead, divergence.behind)
     }
 
     fn repo_tab_tooltip(repo: &RepoState) -> SharedString {
@@ -406,10 +712,19 @@ impl RepoTabsBarView {
         }
 
         let detail = match Self::repo_tab_tracking(repo) {
-            None => "Incoming commits unknown.".to_string(),
-            Some(HeadTracking::Detached) => {
-                "Detached HEAD; incoming commits unavailable.".to_string()
+            None if repo.is_submodule() => {
+                use crate::view::worktree_checkouts::WorktreeHead;
+                let branch = repo.restored_tab_branch.as_deref().map(SharedString::new);
+                match WorktreeHead::of(branch.as_ref(), false, Some(repo)) {
+                    WorktreeHead::Branch(branch) => {
+                        format!("{branch}\nPull and push counts unknown.")
+                    }
+                    WorktreeHead::Detached => "Detached HEAD".to_owned(),
+                    WorktreeHead::Unknown => "Pull and push counts unknown.".to_owned(),
+                }
             }
+            None => "Pull and push counts unknown.".to_string(),
+            Some(HeadTracking::Detached) => "Detached HEAD; no branch to pull or push.".to_string(),
             Some(HeadTracking::Untracked { branch }) => {
                 format!("{branch} has no remote upstream.")
             }
@@ -417,41 +732,33 @@ impl RepoTabsBarView {
                 branch,
                 upstream,
                 divergence,
-            }) => match divergence {
-                None => format!(
-                    "{branch} tracks {}/{}; incoming commit counts are unavailable.",
-                    upstream.remote, upstream.branch
-                ),
-                Some(divergence) => {
-                    let mut detail = if divergence.behind == 0 {
-                        format!(
-                            "{branch} has no incoming commits from {}/{}.",
-                            upstream.remote, upstream.branch
-                        )
-                    } else {
-                        let noun = if divergence.behind == 1 {
-                            "commit"
-                        } else {
-                            "commits"
-                        };
-                        format!(
-                            "{branch} is {} {noun} behind {}/{}.",
-                            divergence.behind, upstream.remote, upstream.branch
-                        )
-                    };
-                    if divergence.ahead > 0 {
-                        let noun = if divergence.ahead == 1 {
-                            "commit"
-                        } else {
-                            "commits"
-                        };
-                        detail.push_str(&format!(" {} local {noun} ahead.", divergence.ahead));
+            }) => {
+                let upstream = format!("{}/{}", upstream.remote, upstream.branch);
+                let commits = |count: usize| match count {
+                    1 => "1 commit".to_owned(),
+                    DIVERGENCE_COUNT_CAP => format!("at least {count} commits"),
+                    count => format!("{count} commits"),
+                };
+                match divergence.map(|divergence| (divergence.ahead, divergence.behind)) {
+                    None => {
+                        format!("{branch} tracks {upstream}; pull and push counts are unavailable.")
                     }
-                    detail
+                    Some((0, 0)) => format!("{branch} is up to date with {upstream}."),
+                    Some((0, behind)) => {
+                        format!("{branch} is {} behind {upstream}.", commits(behind))
+                    }
+                    Some((ahead, 0)) => {
+                        format!("{branch} is {} ahead of {upstream}.", commits(ahead))
+                    }
+                    Some((ahead, behind)) => format!(
+                        "{branch} is {} behind and {} ahead of {upstream}.",
+                        commits(behind),
+                        commits(ahead)
+                    ),
                 }
-            },
+            }
         };
-        let freshness = if Self::repo_tab_tracking(repo).is_some() && repo.incoming_is_stale() {
+        let freshness = if Self::repo_tab_tracking(repo).is_some() && repo.tracking_is_stale() {
             "\nLast known tracking information; it may be out of date."
         } else {
             ""
@@ -465,6 +772,37 @@ impl RepoTabsBarView {
 
     fn repo_tab_shows_missing_warning(repo: &RepoState, show_spinner: bool) -> bool {
         repo.feedback.missing_on_disk && !show_spinner
+    }
+
+    /// What an extension has going on in `repo`, for that edge of its tab
+    /// and for its tooltip.
+    fn extension_status(
+        &self,
+        repo: &RepoState,
+        edge: RepositoryTabEdge,
+    ) -> Option<&gitcomet_extension_api::RepositoryTabStatus> {
+        self.tab_statuses.as_ref()?.of(repo, edge)
+    }
+
+    /// Asks the extensions for each open repository's status again, when
+    /// their signals or the open repositories moved. Reads the window's
+    /// root view for its host, so only from this view's own render.
+    fn sync_extension_statuses(&mut self, cx: &App) {
+        let Some(statuses) = &mut self.tab_statuses else {
+            return;
+        };
+        let host = self
+            .root_view
+            .read_with(cx, |root, _| {
+                root.extension_window
+                    .as_ref()
+                    .map(|extension| extension.host())
+            })
+            .ok()
+            .flatten();
+        if let Some(host) = host {
+            statuses.sync(&self.state, &host, cx);
+        }
     }
 
     fn repo_tab_click_message(
@@ -516,11 +854,29 @@ impl RepoTabsBarView {
             .appearance
             .show_repo_tab_close_button;
         let notify_fingerprint = Self::notify_fingerprint(&state);
+        repository_names::lookup_tabs(None, &state, &store, cx);
+        gitcomet_ui_kit::globals::subscribe::<repository_names::RepositoryNames, _>(
+            cx,
+            |this, cx| {
+                if this
+                    .state
+                    .repos
+                    .iter()
+                    .any(|repo| repo.shared_preferences.is_none())
+                {
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
         let subscription = cx.observe(&ui_model, |this, model, cx| {
             let next = Arc::clone(&model.read(cx).state);
             let next_fingerprint = Self::notify_fingerprint(&next);
             let showed_spinner = this.active_tab_shows_spinner();
 
+            if next_fingerprint != this.notify_fingerprint {
+                repository_names::lookup_tabs(Some(&this.state), &next, &this.store, cx);
+            }
             this.state = next;
             this.update_repo_tab_spinner_delay(cx);
 
@@ -548,6 +904,8 @@ impl RepoTabsBarView {
         let mut this = Self {
             store,
             state,
+            tab_colors: ui_model.read(cx).branch_lane_colors.clone(),
+            selected_lanes: AppUiModel::observe_lane_colors(&ui_model, cx),
             _ui_model_subscription: subscription,
             root_view,
             open_terminal_repo_ids: FxHashSet::default(),
@@ -563,9 +921,14 @@ impl RepoTabsBarView {
             notify_fingerprint,
             repo_tab_drag_visual: None,
             tab_scroll: components::TabBarScroll::new(),
+            collapsed: FxHashSet::default(),
+            slots: Vec::new(),
+            group_names: Vec::new(),
+            window_width: px(0.0),
             revealed_repo: None,
             pending_reveal: None,
             drag_scroll_tick: None,
+            tab_statuses: status::TabStatuses::new(cx),
         };
         this.update_repo_tab_spinner_delay(cx);
         this
@@ -641,15 +1004,49 @@ impl RepoTabsBarView {
         let Some((repo_id, attempts)) = self.pending_reveal else {
             return;
         };
-        let Some(ix) = self.state.repos.iter().position(|r| r.id == repo_id) else {
+        let Some(ix) = self
+            .slots
+            .iter()
+            .position(|slot| slot.checkout() == Some(repo_id))
+        else {
+            self.pending_reveal = None;
             return;
         };
-        if self.tab_scroll.is_measured() {
-            if self.tab_scroll.tab_is_visible(ix) || attempts >= MAX_REVEAL_ATTEMPTS {
+        if attempts >= MAX_REVEAL_ATTEMPTS {
+            self.pending_reveal = None;
+            return;
+        }
+        if attempts > 0 && self.tab_scroll.is_measured() {
+            if let Some(span) = self.slots[ix].group
+                && let (Some(header), Some(last)) = (
+                    self.tab_scroll.tab_bounds(span.header),
+                    self.tab_scroll.tab_bounds(span.last),
+                )
+                && last.right() - header.left() <= self.tab_scroll.viewport().size.width
+            {
+                let viewport = self.tab_scroll.viewport();
+                let delta = (header.left() - viewport.left()).min(px(0.0))
+                    + (last.right() - viewport.right()).max(px(0.0));
+                if !self.tab_scroll.scroll_by(delta) {
+                    self.pending_reveal = None;
+                    return;
+                }
+            } else if let Some(span) = self.slots[ix].group
+                && let Some(bounds) = self.tab_scroll.tab_bounds(ix)
+                && span.pinned_offset(&self.tab_scroll) > px(0.0)
+                && bounds.left() < span.content_left(&self.tab_scroll)
+            {
+                self.tab_scroll.scroll_by(
+                    bounds.left()
+                        - span.content_left(&self.tab_scroll)
+                        - px(components::Tab::HORIZONTAL_MARGIN_PX),
+                );
+            } else if self.tab_scroll.tab_is_visible(ix) {
                 self.pending_reveal = None;
                 return;
+            } else {
+                self.tab_scroll.scroll_to_tab(ix);
             }
-            self.tab_scroll.scroll_to_tab(ix);
         }
 
         self.pending_reveal = Some((repo_id, attempts + 1));
@@ -661,7 +1058,7 @@ impl RepoTabsBarView {
     /// render loop rather than drag-move events, re-picking the drop target on
     /// every step as tabs slide past underneath.
     fn drive_repo_tab_drag_scroll(&mut self, window: &mut Window) {
-        let Some(dragged) = self.repo_tab_drag_visual.map(|drag| drag.repo_id) else {
+        let Some(dragged) = self.repo_tab_drag_visual.map(|drag| drag.source) else {
             self.drag_scroll_tick = None;
             return;
         };
@@ -690,83 +1087,15 @@ impl RepoTabsBarView {
         self.drag_scroll_tick = Some(now);
 
         let delta = px(REPO_TAB_DRAG_SCROLL_PX_PER_SEC * step.as_secs_f32() * direction);
+        let delta = self.drag_scroll_delta(dragged, delta);
+        if delta == px(0.0) && !step.is_zero() {
+            self.drag_scroll_tick = None;
+            return;
+        }
         if self.tab_scroll.scroll_by(delta) {
-            self.reorder_dragged_repo_tab_at(dragged, cursor_x);
+            self.reorder_at(dragged, cursor_x, direction as i8);
         }
         window.request_animation_frame();
-    }
-
-    /// Pen the dragged tab inside the strip it belongs to. The pointer is free
-    /// to roam the whole title bar, so without this the tab follows it out past
-    /// either end and paints over the window chrome. Held against an edge the
-    /// tab now stops there while the strip auto-scrolls underneath.
-    fn clamp_repo_tab_drag_left(&self, left: Pixels, repo_id: RepoId, tab_width: Pixels) -> Pixels {
-        let viewport = self.tab_scroll.viewport();
-        // The drag records its own width on the first move over the dragged tab;
-        // until then fall back to the width the strip laid out for it.
-        let tab_width = if tab_width > px(0.0) {
-            tab_width
-        } else {
-            self.state
-                .repos
-                .iter()
-                .position(|repo| repo.id == repo_id)
-                .and_then(|ix| self.tab_scroll.tab_bounds(ix))
-                .map_or(px(0.0), |bounds| bounds.size.width)
-        };
-        // Travel is bounded by the run of tabs, not the whole strip: while they
-        // fit, the space past the last one belongs to the add-repo button and
-        // the window-drag filler, and a tab dragged into it would float there
-        // detached. Once the tabs overflow, their ends leave the viewport and
-        // it becomes the tighter bound.
-        let last_ix = self.state.repos.len().saturating_sub(1);
-        let min_left = self
-            .tab_scroll
-            .tab_bounds(0)
-            .map_or(viewport.left(), |bounds| bounds.left().max(viewport.left()));
-        let tabs_right = self
-            .tab_scroll
-            .tab_bounds(last_ix)
-            .map_or(viewport.right(), |bounds| {
-                bounds.right().min(viewport.right())
-            });
-        // A tab wider than the space it may travel has nowhere to go; pin it to
-        // the left edge rather than inverting the clamp range.
-        let max_left = (tabs_right - tab_width).max(min_left);
-        left.clamp(min_left, max_left)
-    }
-
-    /// Re-runs the drop-target decision for a pointer that hasn't moved, using
-    /// the tab now sitting under it.
-    fn reorder_dragged_repo_tab_at(&mut self, dragged: RepoId, cursor_x: Pixels) {
-        let target = self.state.repos.iter().enumerate().find_map(|(ix, repo)| {
-            let bounds = self.tab_scroll.tab_bounds(ix)?;
-            (cursor_x >= bounds.left() && cursor_x < bounds.right()).then(|| {
-                (
-                    repo.id,
-                    self.state.repos.get(ix + 1).map(|next| next.id),
-                    bounds.center().x,
-                )
-            })
-        });
-
-        let Some((target_repo_id, next_repo_id, center_x)) = target else {
-            return;
-        };
-        if target_repo_id == dragged {
-            return;
-        }
-
-        let insert_before = repo_tab_insert_before_for_drag_cursor(
-            target_repo_id,
-            next_repo_id,
-            f32::from(cursor_x),
-            f32::from(center_x),
-        );
-        self.store.dispatch(Msg::ReorderRepoTabs {
-            repo_id: dragged,
-            insert_before,
-        });
     }
 
     /// The live runtime's spinner delay, for this view only: forcing the
@@ -882,445 +1211,608 @@ impl RepoTabsBarView {
     }
 }
 
-impl Render for RepoTabsBarView {
-    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        if self.repo_tab_drag_visual.is_some() && !cx.has_active_drag() {
-            self.repo_tab_drag_visual = None;
-        }
+impl RepoTabsBarView {
+    fn close_overlay(
+        repo_id: RepoId,
+        label_bg: gpui::Rgba,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        let close_tooltip: SharedString = "Close repository".into();
 
+        let close_button = div()
+            .id(("repo_tab_close", repo_id.0))
+            .debug_selector(move || format!("repo_tab_close_{}", repo_id.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(components::REMOVE_BUTTON_SIZE_PX))
+            .rounded(px(theme.radii.row))
+            // Fully cover any label ink beneath the button; the sibling
+            // ramp transitions into this exact background.
+            .bg(label_bg)
+            .control_interaction(
+                controls::InteractionStyle::destructive(theme).on_surface(label_bg),
+                controls::InteractionState::default(),
+            )
+            .child(svg_icon(
+                components::REMOVE_BUTTON_ICON,
+                theme.colors.status.danger.foreground,
+                px(components::REMOVE_BUTTON_ICON_SIZE_PX),
+            ))
+            .on_activate(
+                false,
+                controls::ControlActivation::Nested,
+                cx.listener(move |this, _e: &ClickEvent, _w, cx| {
+                    this.close_repo_tab(repo_id, cx);
+                }),
+            )
+            .gitcomet_tooltip(theme, close_tooltip);
+        div()
+            .flex()
+            .items_center()
+            .h(px(components::REMOVE_BUTTON_SIZE_PX))
+            .child(
+                components::trailing_fade(label_bg, px(REPO_TAB_CLOSE_FADE_WIDTH_PX))
+                    .debug_selector(move || format!("repo_tab_close_fade_{}", repo_id.0)),
+            )
+            .child(close_button)
+    }
+
+    fn checkout_badge(
+        &self,
+        repo: &RepoState,
+        measured: &RepoTabLabel,
+        label_bg: gpui::Rgba,
+        cx: &App,
+    ) -> gpui::Div {
         let theme = AppTheme::current(cx);
-        let drag_direction_reversal = px(REPO_TAB_DIRECTION_REVERSAL_PX);
-        let active = self.active_repo_id();
-        let spinner = |id: (&'static str, u64), color: gpui::Rgba| {
-            svg_spinner(id, color, px(REPO_TAB_STATUS_SIZE_PX))
-        };
-        // Tabs are transparent, so a label fading out has to land on whatever
-        // is actually behind it: the bar for an idle tab, the content strip
-        // for the active one.
-        let workspace_color = crate::workspaces::with_workspace_for_window(
-            cx,
-            window.window_handle().window_id(),
-            |workspace| workspace.color,
-        )
-        .flatten();
-        let strip_bg = crate::view::chrome::title_bar_background(
-            theme,
-            window.is_window_active(),
-            workspace_color,
+        let repo_id = repo.id;
+        let is_active = self.active_repo_id() == Some(repo_id);
+        let show_spinner = self.shows_spinner(repo);
+        // The spinner and the warning keep the slot as they always have; an
+        // extension's leading status takes it from the tracking mark and
+        // the badge.
+        let extension_status = self
+            .extension_status(repo, RepositoryTabEdge::Leading)
+            .filter(|_| !show_spinner);
+        let status_width = measured.status_width;
+        let show_missing_warning = Self::repo_tab_shows_missing_warning(repo, show_spinner);
+        let tracking = measured
+            .tracking
+            .filter(|_| extension_status.is_none() && !show_spinner && !show_missing_warning);
+        let show_initials = extension_status.is_none()
+            && !show_spinner
+            && !show_missing_warning
+            && tracking.is_none();
+        let status_color = with_alpha(
+            theme.colors.foreground.primary,
+            if theme.is_dark { 0.72 } else { 0.62 },
         );
-
-        // Reveal the active tab when the repository changes, then leave the
-        // offset alone so manual scrolling sticks.
-        if self.revealed_repo != active {
-            self.revealed_repo = active;
-            self.pending_reveal = active.map(|repo_id| (repo_id, 0));
-        }
-        self.reveal_pending_repo_tab(window);
-        self.drive_repo_tab_drag_scroll(window);
-
-        let tab_horizontal_padding = px(REPO_TAB_SIDE_PADDING_PX);
-        let repo_tab_labels = self
-            .state
-            .repos
-            .iter()
-            .map(|repo| path_display::repo_path_name(&repo.spec.workdir))
-            .collect::<Vec<_>>();
-        let incoming_labels = self
-            .state
-            .repos
-            .iter()
-            .map(Self::repo_tab_incoming_text)
-            .collect::<Vec<_>>();
-        // The count takes the repository mark's place, so it only widens the
-        // tab when it needs more room than the mark's square.
-        let status_slot_widths = incoming_labels
-            .iter()
-            .map(|label| {
-                label.as_ref().map_or(px(REPO_TAB_STATUS_SIZE_PX), |label| {
-                    components::repository_behind_box_width(
-                        label,
-                        crate::view::chrome::chrome_scale(),
-                        window,
+        let badge_color = if is_active {
+            theme.colors.accent.foreground
+        } else {
+            status_color
+        };
+        div()
+            .flex_none()
+            .h(px(REPO_TAB_STATUS_SIZE_PX))
+            .w(status_width)
+            .flex()
+            .items_center()
+            .justify_center()
+            .when_some(extension_status, |slot, extension| {
+                status::drawn_in(slot, extension, repo_id, RepositoryTabEdge::Leading, theme)
+            })
+            .when(show_spinner, |d| {
+                d.debug_selector(move || format!("repo_tab_busy_spinner_{}", repo_id.0))
+                    .child(
+                        svg_spinner(
+                            ("repo_tab_busy_spinner", repo_id.0),
+                            badge_color,
+                            px(REPO_TAB_STATUS_SIZE_PX),
+                        )
+                        .into_any_element(),
                     )
-                })
             })
-            .collect::<Vec<_>>();
-        let natural_tab_widths = self
-            .state
-            .repos
-            .iter()
-            .zip(&repo_tab_labels)
-            .zip(&status_slot_widths)
-            .map(|((repo, label), status_width)| {
-                let text_width =
-                    repo_tab_text_width(label.clone(), px(REPO_TAB_FONT_SIZE_PX), window);
-                let terminal_width = if self.open_terminal_repo_ids.contains(&repo.id) {
-                    px(REPO_TAB_LABEL_GAP_PX + REPO_TAB_STATUS_SIZE_PX)
-                } else {
-                    px(0.0)
-                };
-                let content_width =
-                    *status_width + px(REPO_TAB_LABEL_GAP_PX) + text_width + terminal_width;
-                components::Tab::natural_width(content_width, tab_horizontal_padding)
-            })
-            .collect::<Vec<_>>();
-        let mut bar = components::TabBar::new("repo_tab_bar").scroll(self.tab_scroll.clone());
-        for (ix, repo) in self.state.repos.iter().enumerate() {
-            let repo_id = repo.id;
-            let next_repo_id = self.state.repos.get(ix + 1).map(|r| r.id);
-            let is_active = Some(repo_id) == active;
-            let show_spinner = self.shows_spinner(repo);
-            let context_menu_invoker: SharedString = format!("repo_tab_{}", repo_id.0).into();
-            let context_menu_active =
-                self.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
-            let next_context_menu_active = next_repo_id.is_some_and(|next_repo_id| {
-                self.active_context_menu_invoker
-                    .as_ref()
-                    .is_some_and(|invoker| {
-                        invoker.as_ref() == format!("repo_tab_{}", next_repo_id.0)
-                    })
-            });
-            let show_inactive_separator = !is_active
-                && !context_menu_active
-                && next_repo_id.is_some()
-                && next_repo_id != active
-                && !next_context_menu_active;
-            let context_menu_invoker_for_right_click = context_menu_invoker.clone();
-            let is_hovered = self.hovered_repo_tab == Some(repo_id);
-            let is_pressed = self.pressed_repo_tab == Some(repo_id);
-            let label = repo_tab_labels[ix].clone();
-            let incoming_label = incoming_labels[ix].clone();
-            let initials: SharedString = components::repository_initials(label.as_ref()).into();
-            let label_bg = controls::InteractionStyle::new(theme).resolved_background(
-                strip_bg,
-                controls::InteractionState::default().selected(
-                    is_active || context_menu_active,
-                    theme.colors.surface.chrome,
-                ),
-                if is_pressed {
-                    controls::InteractionFeedback::Pressed
-                } else if is_hovered {
-                    controls::InteractionFeedback::Hovered
-                } else {
-                    controls::InteractionFeedback::Resting
-                },
-            );
-            let drag_left = self
-                .repo_tab_drag_visual
-                .filter(|drag| drag.repo_id == repo_id)
-                .map(|drag| drag.left);
-
-            let tooltip = Self::repo_tab_tooltip(repo);
-            let close_tooltip: SharedString = "Close repository".into();
-
-            let close_button = div()
-                .id(("repo_tab_close", repo_id.0))
-                .debug_selector(move || format!("repo_tab_close_{}", repo_id.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(components::REMOVE_BUTTON_SIZE_PX))
-                .rounded(px(theme.radii.row))
-                // Fully cover any label ink beneath the button; the sibling
-                // ramp transitions into this exact background.
-                .bg(label_bg)
-                .control_interaction(
-                    controls::InteractionStyle::destructive(theme).on_surface(label_bg),
-                    controls::InteractionState::default(),
-                )
-                .child(svg_icon(
-                    components::REMOVE_BUTTON_ICON,
-                    theme.colors.status.danger.foreground,
-                    px(components::REMOVE_BUTTON_ICON_SIZE_PX),
+            .when(show_missing_warning, |d| {
+                d.child(svg_icon(
+                    "icons/warning.svg",
+                    theme.colors.status.warning.foreground,
+                    px(12.0),
                 ))
-                .on_activate(
-                    false,
-                    controls::ControlActivation::Nested,
-                    cx.listener(move |this, _e: &ClickEvent, _w, cx| {
-                        this.close_repo_tab(repo_id, cx);
-                    }),
-                )
-                .gitcomet_tooltip(theme, close_tooltip.clone());
-            let close_overlay = div()
-                .flex()
-                .items_center()
-                .h(px(components::REMOVE_BUTTON_SIZE_PX))
-                .child(
-                    components::trailing_fade(label_bg, px(REPO_TAB_CLOSE_FADE_WIDTH_PX))
-                        .debug_selector(move || format!("repo_tab_close_fade_{}", repo_id.0)),
-                )
-                .child(close_button);
-
-            let mut tab = components::Tab::new(("repo_tab", repo_id.0))
-                .selected(is_active || context_menu_active)
-                .horizontal_padding(tab_horizontal_padding)
-                .responsive_width(natural_tab_widths[ix]);
-            if is_hovered && self.show_close_button {
-                tab = tab.end_slot(close_overlay);
-            }
-
-            // One status slot, highest priority first: spinner, missing
-            // warning, incoming count, initials.
-            let show_missing_warning = Self::repo_tab_shows_missing_warning(repo, show_spinner);
-            let incoming_label = incoming_label.filter(|_| !show_spinner && !show_missing_warning);
-            let show_initials = !show_spinner && !show_missing_warning && incoming_label.is_none();
-            let status_color = with_alpha(
-                theme.colors.foreground.primary,
-                if theme.is_dark { 0.72 } else { 0.62 },
-            );
-            let badge_color = if is_active {
-                theme.colors.accent.foreground
-            } else {
-                status_color
-            };
-            let tab_label = div()
-                .relative()
-                .flex()
-                .flex_1()
-                .items_center()
-                .h(px(REPO_TAB_CONTENT_HEIGHT_PX))
-                .gap(px(REPO_TAB_LABEL_GAP_PX))
-                .min_w(px(0.0))
-                // Idle tabs highlight only their compact content box. The
-                // plate overhang adds breathing room around the initials and
-                // label without changing tab measurement or hit geometry.
-                .child(
-                    div()
-                        .debug_selector(move || format!("repo_tab_hover_box_{}", repo_id.0))
-                        .absolute()
-                        .top(px(-REPO_TAB_HOVER_BOX_Y_OVERHANG_PX))
-                        .bottom(px(-REPO_TAB_HOVER_BOX_Y_OVERHANG_PX))
-                        .left(px(-REPO_TAB_HOVER_BOX_X_OVERHANG_PX))
-                        .right(px(-REPO_TAB_HOVER_BOX_X_OVERHANG_PX))
-                        .rounded(px(REPO_TAB_HOVER_BOX_RADIUS_PX))
-                        .bg(label_bg),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .h(px(REPO_TAB_STATUS_SIZE_PX))
-                        .w(status_slot_widths[ix])
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .when(show_spinner, |d| {
-                            d.debug_selector(move || format!("repo_tab_busy_spinner_{}", repo_id.0))
-                                .child(
-                                    spinner(("repo_tab_busy_spinner", repo_id.0), badge_color)
-                                        .into_any_element(),
-                                )
-                        })
-                        .when(show_missing_warning, |d| {
-                            d.child(svg_icon(
-                                "icons/warning.svg",
-                                theme.colors.status.warning.foreground,
-                                px(12.0),
-                            ))
-                        })
-                        .when_some(incoming_label, |d, incoming| {
-                            d.child(
-                                components::repository_behind_box(
-                                    theme,
-                                    crate::view::chrome::chrome_scale(),
-                                    incoming,
-                                    status_slot_widths[ix],
-                                    repo.incoming_is_stale(),
-                                )
-                                .debug_selector(move || format!("repo_tab_incoming_{}", repo_id.0)),
-                            )
-                        })
-                        .when(show_initials, |d| {
-                            d.child(
-                                components::repository_initials_box(
-                                    theme,
-                                    crate::view::chrome::chrome_scale(),
-                                    initials.clone(),
-                                    is_active,
-                                )
-                                .debug_selector(move || format!("repo_tab_initials_{}", repo_id.0)),
-                            )
-                        }),
-                )
-                .child(
-                    // A name too long for the tab fades into the tab's own
-                    // background rather than being cut mid-glyph.
-                    components::FadingText::new(
-                        div()
-                            .debug_selector(move || format!("repo_tab_label_text_{}", repo_id.0))
-                            .text_size(px(REPO_TAB_FONT_SIZE_PX))
-                            .line_height(px(REPO_TAB_CONTENT_HEIGHT_PX))
-                            .child(label),
+            })
+            .when_some(tracking, |d, tracking| {
+                d.child(
+                    components::repository_tracking_box(
+                        theme,
+                        crate::view::chrome::chrome_scale(),
+                        tracking,
+                        status_width,
+                        repo.tracking_is_stale(),
                         label_bg,
                     )
-                    .render(crate::view::chrome::chrome_scale())
-                    .debug_selector(move || format!("repo_tab_label_{}", repo_id.0))
+                    .debug_selector(move || format!("repo_tab_tracking_{}", repo_id.0)),
+                )
+            })
+            .when(show_initials, |d| {
+                d.child(
+                    components::RepositoryBadge::for_name(&measured.name, repo.is_submodule())
+                        .render(
+                            theme,
+                            crate::view::chrome::chrome_scale(),
+                            is_active,
+                            measured.initials_color,
+                        )
+                        .debug_selector(move || format!("repo_tab_initials_{}", repo_id.0)),
+                )
+            })
+    }
+
+    fn checkout_label(
+        &self,
+        repo: &RepoState,
+        measured: RepoTabLabel,
+        grouped: bool,
+        label_bg: gpui::Rgba,
+        cx: &App,
+    ) -> gpui::Div {
+        let theme = AppTheme::current(cx);
+        let repo_id = repo.id;
+        let badge = self.checkout_badge(repo, &measured, label_bg, cx);
+        let RepoTabLabel {
+            name: label,
+            checkout,
+            ..
+        } = measured;
+        let keep_suffix = grouped && label.contains('/');
+        let text = div()
+            .debug_selector(move || format!("repo_tab_label_text_{}", repo_id.0))
+            .text_size(px(REPO_TAB_FONT_SIZE_PX))
+            .line_height(px(REPO_TAB_CONTENT_HEIGHT_PX))
+            .child(label);
+        let name = if keep_suffix {
+            div()
+                .min_w(px(0.0))
+                .child(text.truncate().text_ellipsis_start())
+        } else {
+            components::FadingText::new(text, label_bg).render(crate::view::chrome::chrome_scale())
+        };
+        div()
+            .relative()
+            .flex()
+            .flex_1()
+            .items_center()
+            .h(px(REPO_TAB_CONTENT_HEIGHT_PX))
+            .gap(px(REPO_TAB_LABEL_GAP_PX))
+            .min_w(px(0.0))
+            // Idle tabs highlight only their compact content box. The
+            // plate overhang adds breathing room around the initials and
+            // label without changing tab measurement or hit geometry.
+            .child(
+                div()
+                    .debug_selector(move || format!("repo_tab_hover_box_{}", repo_id.0))
+                    .absolute()
+                    .top(px(-REPO_TAB_HOVER_BOX_Y_OVERHANG_PX))
+                    .bottom(px(-REPO_TAB_HOVER_BOX_Y_OVERHANG_PX))
+                    .left(px(-REPO_TAB_HOVER_BOX_X_OVERHANG_PX))
+                    .right(px(-REPO_TAB_HOVER_BOX_X_OVERHANG_PX))
+                    .rounded(px(REPO_TAB_HOVER_BOX_RADIUS_PX))
+                    .bg(label_bg),
+            )
+            .child(badge)
+            .child(
+                name.debug_selector(move || format!("repo_tab_label_{}", repo_id.0))
                     .flex_1(),
+            )
+            .when_some(checkout, |d, checkout| {
+                d.child(
+                    div()
+                        .min_w(px(0.0))
+                        .max_w(relative(0.65))
+                        .truncate()
+                        .text_ellipsis_start()
+                        .debug_selector(move || format!("repo_tab_checkout_{}", repo_id.0))
+                        .text_size(px(REPO_TAB_FONT_SIZE_PX))
+                        .line_height(px(REPO_TAB_CONTENT_HEIGHT_PX))
+                        .text_color(theme.colors.foreground.secondary)
+                        .child(checkout),
                 )
-                .when(self.open_terminal_repo_ids.contains(&repo_id), |d| {
-                    d.child(
+            })
+            .when(self.open_terminal_repo_ids.contains(&repo_id), |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .debug_selector(move || format!("repo_tab_terminal_{}", repo_id.0))
+                        .child(svg_icon(
+                            "icons/terminal.svg",
+                            theme.colors.accent.foreground,
+                            px(REPO_TAB_STATUS_SIZE_PX),
+                        )),
+                )
+            })
+            .when_some(
+                self.extension_status(repo, RepositoryTabEdge::Trailing),
+                |d, extension| {
+                    d.child(status::drawn_in(
                         div()
-                            .debug_selector(move || format!("repo_tab_terminal_{}", repo_id.0))
-                            .child(svg_icon(
-                                "icons/terminal.svg",
-                                theme.colors.accent.foreground,
-                                px(REPO_TAB_STATUS_SIZE_PX),
-                            )),
-                    )
-                });
-
-            let tab = tab
-                .child(tab_label)
-                .render(theme)
-                .relative()
-                .when(show_inactive_separator, |tab| {
-                    tab.child(
-                        div()
-                            .debug_selector(move || {
-                                format!("repo_tab_separator_after_{}", repo_id.0)
-                            })
-                            .absolute()
-                            // Paint in the margin the two neighbouring tabs
-                            // share, so the divider sits in their gap rather
-                            // than on either tab shape.
-                            .right(px(-components::Tab::HORIZONTAL_MARGIN_PX))
-                            .top(px(7.0))
-                            .w(px(1.0))
-                            .h(px(16.0))
-                            .bg(with_alpha(
-                                components::Tab::outline_color(theme),
-                                if theme.is_dark { 0.55 } else { 0.50 },
-                            )),
-                    )
-                })
-                .debug_selector(move || format!("repo_tab_{}", repo_id.0))
-                .on_drag(
-                    RepoTabDrag {
+                            .flex_none()
+                            .size(px(REPO_TAB_STATUS_SIZE_PX))
+                            .flex()
+                            .items_center()
+                            .justify_center(),
+                        extension,
                         repo_id,
-                        cursor_offset_x: Rc::new(Cell::new(px(0.0))),
-                        tab_width: Rc::new(Cell::new(px(0.0))),
-                        direction_anchor_x: Rc::new(Cell::new(px(0.0))),
-                        direction: Rc::new(Cell::new(0)),
-                    },
-                    move |drag, offset, window, cx| {
-                        drag.cursor_offset_x.set(offset.x);
-                        drag.direction_anchor_x.set(window.mouse_position().x);
-                        cx.new(|_cx| RepoTabDragCarrier)
-                    },
-                )
-                .can_drop(move |dragged, _window, _cx| {
-                    dragged.downcast_ref::<RepoTabDrag>().is_some()
-                })
-                .on_drag_move(cx.listener(
-                    move |this, e: &gpui::DragMoveEvent<RepoTabDrag>, _w, cx| {
-                        let drag = e.drag(cx);
-                        let dragged_repo_id = drag.repo_id;
-                        if dragged_repo_id == repo_id {
-                            drag.tab_width.set(e.bounds.size.width);
-                            return;
-                        }
+                        RepositoryTabEdge::Trailing,
+                        theme,
+                    ))
+                },
+            )
+    }
 
-                        let direction =
-                            drag.update_direction(e.event.position.x, drag_direction_reversal);
-                        let dragged_ix = this
-                            .state
-                            .repos
-                            .iter()
-                            .position(|repo| repo.id == dragged_repo_id);
-                        match (direction, dragged_ix) {
-                            (1, Some(dragged_ix)) if ix <= dragged_ix => return,
-                            (-1, Some(dragged_ix)) if ix >= dragged_ix => return,
-                            _ => {}
-                        }
+    fn tab_selection(&self, active_color: Option<gpui::Rgba>) -> RepoTabSelection {
+        let menu = self
+            .active_context_menu_invoker
+            .as_deref()
+            .and_then(|invoker| invoker.strip_prefix("repo_tab_")?.parse().ok().map(RepoId));
+        let spans = [self.active_repo_id(), menu].map(|id| {
+            let id = id?;
+            let mut first = self
+                .slots
+                .iter()
+                .position(|slot| slot.checkout() == Some(id))?;
+            while self.slots[first].attachment().is_some() {
+                first = self.slots[first].parent?;
+            }
+            Some(first..=self.slots[first].last)
+        });
+        RepoTabSelection {
+            active_color,
+            spans,
+        }
+    }
 
-                        let drag_center_x = drag.center_x(e.event.position.x);
-                        let Some(insert_before) = repo_tab_insert_before_for_drop(
-                            repo_id,
-                            next_repo_id,
-                            point(drag_center_x, e.event.position.y),
-                            e.bounds,
-                            direction,
-                        ) else {
-                            return;
-                        };
+    fn render_checkout(
+        &self,
+        ix: usize,
+        tab: layout::Checkout<'_>,
+        selection: &RepoTabSelection,
+        strip_bg: gpui::Rgba,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let theme = AppTheme::current(cx);
+        let repo = tab.repo;
+        let repo_id = repo.id;
+        let is_active = Some(repo_id) == self.active_repo_id();
+        let open = selection.span(ix);
+        let joined = open.filter(|span| span.start() != span.end());
+        let next = self.slots.get(ix + 1);
+        let joined_left = self.slots[ix].attachment().is_some();
+        let joined_right = next.is_some_and(|next| next.attachment().is_some());
+        let show_inactive_separator = open.is_none()
+            && selection.span(ix + 1).is_none()
+            && !joined_right
+            && next.is_some_and(|next| {
+                next.group == self.slots[ix].group && next.checkout().is_some()
+            });
+        let context_menu_invoker: SharedString = format!("repo_tab_{}", repo_id.0).into();
+        let context_menu_active =
+            self.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
+        let is_hovered = self.hovered_repo_tab == Some(repo_id);
+        let is_pressed = self.pressed_repo_tab == Some(repo_id);
+        let label_bg = controls::InteractionStyle::new(theme).resolved_background(
+            if open.is_some() {
+                theme.colors.surface.chrome
+            } else {
+                strip_bg
+            },
+            controls::InteractionState::default().selected(
+                is_active || context_menu_active,
+                theme.colors.surface.chrome,
+            ),
+            if is_pressed {
+                controls::InteractionFeedback::Pressed
+            } else if is_hovered {
+                controls::InteractionFeedback::Hovered
+            } else {
+                controls::InteractionFeedback::Resting
+            },
+        );
 
-                        this.store.dispatch(Msg::ReorderRepoTabs {
-                            repo_id: dragged_repo_id,
-                            insert_before,
-                        });
-                    },
-                ))
-                .on_drop(cx.listener(move |this, _drag: &RepoTabDrag, _w, cx| {
+        let grouped = self.slots[ix].group.is_some();
+        let initials_color = if is_active {
+            selection.active_color
+        } else {
+            tab.sibling_lane
+                .map(|index| lane_rgba(theme, index, LaneTone::Washed))
+        };
+        let measured = self.measure_tab_label(repo, tab.parts, initials_color, ix, window);
+        let mut tab = components::Tab::new(("repo_tab", repo_id.0))
+            .selected(is_active || context_menu_active)
+            .horizontal_padding(measured.padding)
+            .responsive_width(measured.natural_width);
+        if is_hovered && self.show_close_button {
+            tab = tab.end_slot(Self::close_overlay(repo_id, label_bg, theme, cx));
+        }
+        let tooltip = self.checkout_tooltip(repo, grouped, &measured.name);
+        let tab_label = self
+            .checkout_label(repo, measured, grouped, label_bg, cx)
+            .when(joined.is_some() && is_active, |label| {
+                label.font_weight(gpui::FontWeight::SEMIBOLD)
+            });
+        let tab = tab.child(tab_label);
+        let tab = match joined {
+            Some(span) => tab.render_joined(theme, &self.tab_scroll, ix, span),
+            None => tab.render(theme),
+        };
+        tab.relative()
+            .when(joined_left, |tab| tab.ml_0())
+            .when(joined_right, |tab| tab.mr_0())
+            .when(show_inactive_separator, |tab| {
+                tab.child(Self::inactive_tab_separator(repo_id, theme))
+            })
+            .debug_selector(move || format!("repo_tab_{}", repo_id.0))
+            .on_hover(cx.listener(move |this, hovering: &bool, _w, cx| {
+                if *hovering {
+                    this.hovered_repo_tab = Some(repo_id);
+                } else if this.hovered_repo_tab == Some(repo_id) {
                     this.hovered_repo_tab = None;
-                    this.pressed_repo_tab = None;
-                    this.clear_repo_tab_drag_visual(cx);
+                }
+                cx.notify();
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _e: &MouseDownEvent, _w, cx| {
+                    this.pressed_repo_tab = Some(repo_id);
                     cx.notify();
-                }))
-                .on_hover(cx.listener(move |this, hovering: &bool, _w, cx| {
-                    if *hovering {
-                        this.hovered_repo_tab = Some(repo_id);
-                    } else if this.hovered_repo_tab == Some(repo_id) {
-                        this.hovered_repo_tab = None;
-                    }
+                }),
+            )
+            .on_pointer_click(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.hovered_repo_tab = Some(repo_id);
+                    let invoker = context_menu_invoker.clone();
+                    let anchor = e.position;
+                    let _ = this.root_view.request(
+                        RootRequest::OpenPopoverAt(
+                            (PopoverKind::RepoTabMenu { repo_id }).invoked_by(invoker),
+                            anchor,
+                        ),
+                        Some(window),
+                        cx,
+                    );
                     cx.notify();
-                }))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _e: &MouseDownEvent, _w, cx| {
-                        this.pressed_repo_tab = Some(repo_id);
-                        cx.notify();
+                }),
+            )
+            .gitcomet_tooltip(theme, tooltip)
+            .on_activate(
+                false,
+                controls::ControlActivation::Composite,
+                cx.listener(move |this, _e: &ClickEvent, _w, cx| {
+                    this.activate_repo_tab(repo_id, cx)
+                }),
+            )
+            .on_aux_click(cx.listener(move |this, e: &ClickEvent, _w, cx| {
+                if !e.is_middle_click() {
+                    return;
+                }
+
+                cx.stop_propagation();
+                this.close_repo_tab(repo_id, cx);
+            }))
+    }
+
+    fn checkout_tooltip(
+        &self,
+        repo: &RepoState,
+        grouped: bool,
+        name: &SharedString,
+    ) -> SharedString {
+        let mut tooltip = Self::repo_tab_tooltip(repo);
+        if grouped && !repo.is_submodule() && Self::repo_tab_tracking(repo).is_none() {
+            tooltip = format!("{name}\n{tooltip}").into();
+        }
+        for edge in [RepositoryTabEdge::Trailing, RepositoryTabEdge::Leading] {
+            if let Some(line) = self
+                .extension_status(repo, edge)
+                .and_then(|status| status.tooltip.as_ref())
+            {
+                tooltip = format!("{line}\n{tooltip}").into();
+            }
+        }
+        tooltip
+    }
+
+    fn inactive_tab_separator(repo_id: RepoId, theme: AppTheme) -> gpui::Div {
+        div()
+            .debug_selector(move || format!("repo_tab_separator_after_{}", repo_id.0))
+            .absolute()
+            // Paint in the margin the two neighbouring tabs share, so the
+            // divider sits in their gap rather than on either tab shape.
+            .right(px(-components::Tab::HORIZONTAL_MARGIN_PX))
+            .top(px(7.0))
+            .w(px(1.0))
+            .h(px(16.0))
+            .bg(with_alpha(
+                components::Tab::outline_color(theme),
+                if theme.is_dark { 0.55 } else { 0.50 },
+            ))
+    }
+
+    fn group_snapshot(
+        &self,
+        key: &Arc<Path>,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Arc<RepoGroupClose>> {
+        let names = repository_names::RepositoryNames::snapshot(cx);
+        let workspace =
+            crate::workspaces::borrow_workspace_for_window(cx, window.window_handle().window_id());
+        layout::group_close(key, &self.state, &names, workspace)
+    }
+
+    fn open_group_menu(
+        &self,
+        key: &Arc<Path>,
+        invoker: &SharedString,
+        anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(group) = self.group_snapshot(key, window, cx) {
+            let menu = PopoverKind::RepoTabGroupMenu(group).invoked_by(invoker.clone());
+            let _ =
+                self.root_view
+                    .request(RootRequest::OpenPopoverAt(menu, anchor), Some(window), cx);
+        }
+    }
+
+    fn render_header(
+        &self,
+        ix: usize,
+        header: Header,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let theme = AppTheme::current(cx);
+        let Header {
+            key,
+            name,
+            count,
+            collapsed,
+        } = header;
+        let id = self.slots[ix].source.repo_id().0;
+        let chevron = if collapsed {
+            "icons/chevron_right.svg"
+        } else {
+            "icons/chevron_down.svg"
+        };
+        let action = if collapsed { "Expand" } else { "Collapse" };
+        let tooltip: SharedString = format!(
+            "{action} {name} ({count} tabs)\n{}",
+            path_display::home_relative_display(&key)
+        )
+        .into();
+        let menu_key = key.clone();
+        let keyboard_key = key.clone();
+        let close_key = key.clone();
+        let invoker: SharedString = format!("repo_tab_group_{id}").into();
+        let keyboard_invoker = invoker.clone();
+        let menu_open = self.active_context_menu_invoker.as_ref() == Some(&invoker);
+        div()
+            .id(("repo_tab_group", id))
+            .debug_selector(move || format!("repo_tab_group_{id}"))
+            .group("repo_tab_header")
+            .on_any_mouse_down(|event, window, _| {
+                if event.button != MouseButton::Left {
+                    window.prevent_default();
+                }
+            })
+            .flex_none()
+            .h_full()
+            .max_w(px(174.0))
+            .ml(px(if ix == 0 { 0.0 } else { 6.0 }))
+            .px(px(6.0))
+            .pb(px(2.0))
+            .flex()
+            .items_center()
+            .block_mouse_except_scroll()
+            .child(
+                div()
+                    .flex()
+                    .min_w(px(0.0))
+                    .items_center()
+                    .gap(px(4.0))
+                    .h(px(24.0))
+                    .px(px(3.0))
+                    .rounded(px(theme.radii.row))
+                    .when(menu_open, |header| {
+                        header.bg(theme.colors.interaction.hover_background)
+                    })
+                    .group_hover_style("repo_tab_header", move |header| {
+                        header.bg(theme.colors.interaction.hover_background)
+                    })
+                    .text_color(theme.colors.foreground.primary)
+                    .text_size(px(REPO_TAB_FONT_SIZE_PX))
+                    .line_height(px(REPO_TAB_CONTENT_HEIGHT_PX))
+                    .child(
+                        svg_icon(chevron, theme.colors.foreground.secondary, px(12.0)).flex_none(),
+                    )
+                    .child(
+                        div()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(name),
+                    )
+                    .when(collapsed, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(move || format!("repo_tab_group_count_{id}"))
+                                .flex_none()
+                                .text_color(theme.colors.foreground.secondary)
+                                .child(count.to_string()),
+                        )
                     }),
-                )
-                .on_pointer_click(
-                    MouseButton::Right,
-                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+            )
+            .on_pointer_click(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_group_menu(&menu_key, &invoker, event.position, window, cx);
+                }),
+            )
+            .on_key_down(
+                cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    let key = &event.keystroke;
+                    if key.key == "f10"
+                        && key.modifiers.shift
+                        && key.modifiers.number_of_modifiers() == 1
+                        && let Some(bounds) = this.tab_scroll.tab_bounds(ix)
+                        && let Some(span) = this.slots.get(ix).and_then(|slot| slot.group)
+                    {
                         cx.stop_propagation();
-                        this.hovered_repo_tab = Some(repo_id);
-                        let invoker = context_menu_invoker_for_right_click.clone();
-                        let anchor = e.position;
+                        let mut anchor = bounds.bottom_left();
+                        anchor.x += span.pinned_offset(&this.tab_scroll);
+                        this.open_group_menu(&keyboard_key, &keyboard_invoker, anchor, window, cx);
+                    }
+                }),
+            )
+            .on_aux_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if event.is_middle_click() {
+                    cx.stop_propagation();
+                    if let Some(group) = this.group_snapshot(&close_key, window, cx) {
                         let _ = this.root_view.request(
-                            RootRequest::OpenPopoverAt(
-                                (PopoverKind::RepoTabMenu { repo_id }).invoked_by(invoker),
-                                anchor,
-                            ),
+                            RootRequest::open_centered(PopoverKind::CloseRepoGroupConfirm(group)),
                             Some(window),
                             cx,
                         );
-                        cx.notify();
-                    }),
-                )
-                .gitcomet_tooltip(theme, tooltip.clone())
-                .on_activate(
-                    false,
-                    controls::ControlActivation::Composite,
-                    cx.listener(move |this, _e: &ClickEvent, _w, cx| {
-                        this.activate_repo_tab(repo_id, cx)
-                    }),
-                )
-                .on_aux_click(cx.listener(move |this, e: &ClickEvent, _w, cx| {
-                    if !e.is_middle_click() {
-                        return;
                     }
-
+                }
+            }))
+            .control_interaction(
+                controls::InteractionStyle::header(theme).pointer_feedback(false),
+                controls::InteractionState::default(),
+            )
+            .cursor_pointer()
+            .on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
-                    this.close_repo_tab(repo_id, cx);
-                }));
+                    if !this.collapsed.remove(&key) {
+                        this.collapsed.insert(key.clone());
+                    }
+                    cx.notify();
+                }),
+            )
+            .gitcomet_tooltip(theme, tooltip)
+    }
 
-            let sliding_tab = RepoTabSlide::new(("repo_tab_slide", repo_id.0), tab, drag_left);
-            if drag_left.is_some() {
-                bar = bar.tab(gpui::deferred(sliding_tab).priority(1));
-            } else {
-                bar = bar.tab(sliding_tab);
-            }
-        }
-
-        // A single interactive element: putting the hover style on an inner
-        // non-interactive div makes the highlight lag behind the pointer.
-        // Browser-style "+" at the end of the repository run: one entry point
-        // for opening or cloning a repository. Keeping it in the same scroll
-        // row makes it hug the final tab instead of occupying blank title-bar
-        // space, with a little trailing room before the title-bar badge.
+    fn add_button(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> gpui::Div {
         let root_view = self.root_view.clone();
-        let add_repo = div()
+        div()
             .flex_none()
             // Only the visible control row should intercept title-bar input.
             // A full-height child here blocks window dragging in the blank
@@ -1354,64 +1846,15 @@ impl Render for RepoTabsBarView {
                     .debug_selector(|| "add_repo_menu".to_string())
                     .block_mouse_except_scroll()
                     .gitcomet_tooltip(theme, "Add repository".into()),
-            );
+            )
+    }
 
-        // Keeps repository-tab drag reordering alive across the empty part of
-        // the strip. Ordinary pointer input falls through to the title bar's
-        // shared drag surface underneath.
-        let tab_strip_drag_listener = cx.listener(
-            move |this, e: &gpui::DragMoveEvent<RepoTabDrag>, _window, cx| {
-                let (repo_id, cursor_offset_x, drag_center_x, dragged_tab_width) = {
-                    let drag = e.drag(cx);
-                    let drag_center_x = drag.center_x(e.event.position.x);
-                    drag.update_direction(e.event.position.x, drag_direction_reversal);
-                    (
-                        drag.repo_id,
-                        drag.cursor_offset_x.get(),
-                        drag_center_x,
-                        drag.tab_width.get(),
-                    )
-                };
-                let visual = RepoTabDragVisual {
-                    repo_id,
-                    left: this.clamp_repo_tab_drag_left(
-                        e.event.position.x - cursor_offset_x,
-                        repo_id,
-                        dragged_tab_width,
-                    ),
-                };
-                if this.repo_tab_drag_visual != Some(visual) {
-                    this.repo_tab_drag_visual = Some(visual);
-                    cx.notify();
-                }
-
-                // A sliding neighbour can briefly leave the pointer over the
-                // strip-level hitbox. That is not an instruction to append
-                // the dragged tab: only the area genuinely after the final
-                // repository is the trailing drop zone.
-                let Some(last_tab_right) = this
-                    .state
-                    .repos
-                    .len()
-                    .checked_sub(1)
-                    .and_then(|ix| this.tab_scroll.tab_bounds(ix))
-                    .map(|bounds| bounds.right())
-                else {
-                    return;
-                };
-                if drag_center_x < last_tab_right {
-                    return;
-                }
-
-                this.store.dispatch(Msg::ReorderRepoTabs {
-                    repo_id,
-                    insert_before: None,
-                });
-            },
-        );
-
-        let bar = bar.tab_end(add_repo).render();
-        let external_drop_target = div()
+    fn external_drop_target(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
             .id("repo_external_folder_drop_target")
             .debug_selector(|| "repo_external_folder_drop_target".to_string())
             .absolute()
@@ -1473,14 +1916,158 @@ impl Render for RepoTabsBarView {
                     });
                     cx.notify();
                 }),
+            )
+    }
+
+    fn refresh_slots(&mut self, entries: &[layout::Entry<'_>], window: &mut Window) -> TabMotion {
+        let active = self.active_repo_id();
+        let slots = entries.iter().map(|entry| entry.slot);
+        let group_names = entries.iter().filter_map(|entry| match &entry.content {
+            Content::Header(header) => Some(&header.name),
+            Content::Checkout(..) => None,
+        });
+        let renamed = !self.group_names.iter().eq(group_names.clone());
+        if renamed {
+            self.group_names.clear();
+            self.group_names.extend(group_names.cloned());
+        }
+        let width = window.viewport_size().width;
+        let resized = width != self.window_width;
+        let layout_changed = !self.slots.iter().copied().eq(slots.clone());
+        let motion = TabMotion::for_layout(&self.slots, entries, layout_changed, resized);
+        let keep_visible = self.repo_tab_drag_visual.is_none()
+            && (renamed || layout_changed || resized)
+            && active.is_some_and(|id| {
+                self.slots
+                    .iter()
+                    .position(|slot| slot.checkout() == Some(id))
+                    .is_some_and(|ix| self.tab_scroll.tab_is_visible(ix))
+            });
+        self.window_width = width;
+        if layout_changed {
+            self.slots.clear();
+            self.slots.extend(slots);
+        }
+        if self.revealed_repo != active || keep_visible {
+            self.revealed_repo = active;
+            self.pending_reveal = active.map(|repo_id| (repo_id, 0));
+        }
+        self.reveal_pending_repo_tab(window);
+        self.drive_repo_tab_drag_scroll(window);
+        motion
+    }
+
+    fn slide(
+        &self,
+        ix: usize,
+        tab: gpui::Stateful<gpui::Div>,
+        band: gpui::Rgba,
+        motion: TabMotion,
+        window: &Window,
+    ) -> AnyElement {
+        let slot = self.slots[ix];
+        let kind = if matches!(slot.source, RepoTabSource::Group(_)) {
+            "repo_tab_group_slide"
+        } else {
+            "repo_tab_slide"
+        };
+        let drag = self.repo_tab_drag_visual.and_then(|drag| {
+            let mut source = ix;
+            while self.slots[source].source != drag.source {
+                source = self.slots[source].parent?;
+            }
+            Some((source, drag.left))
+        });
+        #[cfg(test)]
+        let tab = tab.when(drag.is_some(), |tab| {
+            tab.child(tests::drag_font_probe(window.text_style().font()))
+        });
+        let tab = tab.when(drag.is_some(), |tab| tab.font(window.text_style().font()));
+        let slide = RepoTabSlide {
+            id: (kind, slot.source.repo_id().0).into(),
+            child: Some(self.draggable(tab, ix, window).into_any_element()),
+            slot,
+            scroll: self.tab_scroll.clone(),
+            band,
+            motion,
+            drag,
+        };
+        if drag.is_some() {
+            gpui::deferred(slide)
+                .priority(1)
+                .content_mask(gpui::ContentMask {
+                    fade_out: Default::default(),
+                    bounds: self.tab_scroll.viewport(),
+                })
+                .into_any_element()
+        } else {
+            slide.into_any_element()
+        }
+    }
+}
+
+impl Render for RepoTabsBarView {
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        if self.repo_tab_drag_visual.is_some() && !cx.has_active_drag() {
+            self.repo_tab_drag_visual = None;
+        }
+        self.sync_extension_statuses(cx);
+        let theme = AppTheme::current(cx);
+        let names = repository_names::RepositoryNames::snapshot(cx);
+        let state = self.state.clone();
+        let groups = state.repo_tab_groups();
+        let (palette, active_color) = self.tab_palette(&groups, theme, cx);
+        let (workspace_color, entries) = {
+            let workspace = crate::workspaces::borrow_workspace_for_window(
+                cx,
+                window.window_handle().window_id(),
             );
+            let entries = layout::project(
+                &groups,
+                state.active_repo,
+                &names,
+                workspace,
+                &mut self.collapsed,
+                palette.as_deref(),
+            );
+            (workspace.and_then(|ws| ws.color), entries)
+        };
+        let strip_bg = crate::view::chrome::title_bar_background(
+            theme,
+            window.is_window_active(),
+            workspace_color,
+        );
+
+        let sidebar = theme.colors.sidebar;
+        let background = composite_over(theme.colors.surface.chrome, sidebar.background);
+        let band = composite_over(background, sidebar.tab_track);
+        let mut motion = self.refresh_slots(&entries, window);
+        if !window.is_window_active() || cx.reduce_motion() {
+            motion = TabMotion::Snap;
+        }
+        let selection = self.tab_selection(active_color);
+        let mut bar = components::TabBar::new("repo_tab_bar").scroll(self.tab_scroll.clone());
+        for (ix, entry) in entries.into_iter().enumerate() {
+            let bg = if entry.slot.group.is_some() {
+                band
+            } else {
+                strip_bg
+            };
+            let tab = match entry.content {
+                Content::Header(header) => self.render_header(ix, header, cx),
+                Content::Checkout(tab) => self.render_checkout(ix, tab, &selection, bg, window, cx),
+            };
+            bar = bar.tab(self.slide(ix, tab, band, motion, window));
+        }
+        let bar = bar.tab_end(self.add_button(theme, cx)).render();
+        let external_drop_target = self.external_drop_target(theme, cx);
         div()
             .relative()
             .size_full()
             .child(bar)
             .child(external_drop_target)
             .id("repo_tabs_responsive_root")
-            .on_drag_move(tab_strip_drag_listener)
+            .on_drag_move(cx.listener(Self::move_tab))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _e: &MouseUpEvent, _w, cx| {
@@ -1497,17 +2084,18 @@ impl Render for RepoTabsBarView {
                     }
                 }),
             )
-            .can_drop(|dragged, _window, _cx| dragged.downcast_ref::<RepoTabDrag>().is_some())
-            .on_drop(cx.listener(|this, drag: &RepoTabDrag, _w, cx| {
-                // Drop on the bar (but not on a specific tab) -> move to end.
-                this.store.dispatch(Msg::ReorderRepoTabs {
-                    repo_id: drag.repo_id,
-                    insert_before: None,
-                });
-                this.hovered_repo_tab = None;
-                this.pressed_repo_tab = None;
-                this.clear_repo_tab_drag_visual(cx);
-                cx.notify();
+            .can_drop(|dragged, window, _cx| {
+                dragged
+                    .downcast_ref::<RepoTabDrag>()
+                    .is_some_and(|drag| drag.window == window.window_handle().window_id())
+            })
+            .on_drop(cx.listener(|this, drag: &RepoTabDrag, window, cx| {
+                if drag.window == window.window_handle().window_id() {
+                    this.hovered_repo_tab = None;
+                    this.pressed_repo_tab = None;
+                    this.clear_repo_tab_drag_visual(cx);
+                    cx.notify();
+                }
             }))
     }
 }
@@ -1557,14 +2145,31 @@ mod tests {
         RepoTabsBarView, repo_tab_close_button_fill, repo_tab_drag_direction,
         repo_tab_insert_before_for_drag_cursor, repo_tab_insert_before_for_drop,
     };
+    use crate::view::components::RepositoryTracking;
+    use crate::view::repository_names;
     use gitcomet_core::domain::{HeadTracking, RepoSpec, Upstream, UpstreamDivergence};
     use gitcomet_state::model::{
-        AppState, RepoId, RepoIncomingSnapshot, RepoIncomingState, RepoState,
+        AppState, RepoId, RepoState, RepoTrackingSnapshot, RepoTrackingState,
     };
     use gitcomet_state::msg::Msg;
     use gpui::{Bounds, point, px, size};
     use std::path::PathBuf;
     use std::time::UNIX_EPOCH;
+
+    pub(super) fn drag_font_probe(font: gpui::Font) -> impl gpui::IntoElement {
+        use gpui::Styled as _;
+        gpui::canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                assert_eq!(
+                    window.text_style().font(),
+                    font,
+                    "dragging should preserve the font used to paint tab initials"
+                );
+            },
+        )
+        .absolute()
+    }
 
     fn repo_state(path: &str) -> RepoState {
         RepoState::new_opening(
@@ -1656,11 +2261,28 @@ mod tests {
     }
 
     #[test]
-    fn repo_tab_tooltip_reports_unknown_incoming_commits() {
+    fn submodule_tooltips_identify_the_checkout_without_tracking_data() {
+        use gitcomet_state::model::Loadable;
+        let mut repo = repo_state("/tmp/project/lib");
+        repo.superprojects = [PathBuf::from("/tmp/project")].into();
+        for (head, detail) in [
+            ("HEAD", "Detached HEAD"),
+            ("fix", "fix\nPull and push counts unknown."),
+        ] {
+            repo.head_branch = Loadable::Ready(head.into());
+            assert_eq!(
+                RepoTabsBarView::repo_tab_tooltip(&repo).as_ref(),
+                format!("/tmp/project/lib\n{detail}")
+            );
+        }
+    }
+
+    #[test]
+    fn repo_tab_tooltip_reports_unknown_tracking() {
         let repo = repo_state("/tmp/repo");
         assert_eq!(
             RepoTabsBarView::repo_tab_tooltip(&repo).as_ref(),
-            "/tmp/repo\nIncoming commits unknown."
+            "/tmp/repo\nPull and push counts unknown."
         );
     }
 
@@ -1676,12 +2298,12 @@ mod tests {
     }
 
     #[test]
-    fn repo_tab_incoming_distinguishes_known_counts_and_unavailable_tracking() {
+    fn repo_tab_tracking_distinguishes_known_counts_and_unavailable_tracking() {
         let mut repo = repo_state("/tmp/repo");
         for (tracking, explanation) in [
             (
                 HeadTracking::Detached,
-                "Detached HEAD; incoming commits unavailable.",
+                "Detached HEAD; no branch to pull or push.",
             ),
             (
                 HeadTracking::Untracked {
@@ -1698,41 +2320,41 @@ mod tests {
                     },
                     divergence: None,
                 },
-                "main tracks origin/main; incoming commit counts are unavailable.",
+                "main tracks origin/main; pull and push counts are unavailable.",
             ),
-            (tracked(0), "main has no incoming commits from origin/main."),
+            (tracked(0), "main is up to date with origin/main."),
         ] {
-            repo.incoming = RepoIncomingState::Current(RepoIncomingSnapshot {
+            repo.tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
                 tracking,
                 checked_at: UNIX_EPOCH,
             });
-            assert_eq!(RepoTabsBarView::repo_tab_incoming_text(&repo), None);
+            assert_eq!(RepoTabsBarView::repo_tab_tracking_mark(&repo), None);
             assert_eq!(
                 RepoTabsBarView::repo_tab_tooltip(&repo).as_ref(),
                 format!("/tmp/repo\n{explanation}")
             );
         }
-        repo.incoming = RepoIncomingState::Current(RepoIncomingSnapshot {
+        repo.tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
             tracking: tracked(3),
             checked_at: UNIX_EPOCH,
         });
         assert_eq!(
-            RepoTabsBarView::repo_tab_incoming_text(&repo).as_deref(),
-            Some("↓3")
+            RepoTabsBarView::repo_tab_tracking_mark(&repo),
+            Some(RepositoryTracking::Behind(3))
         );
         assert_eq!(
             RepoTabsBarView::repo_tab_tooltip(&repo).as_ref(),
             "/tmp/repo\nmain is 3 commits behind origin/main."
         );
-        repo.incoming = RepoIncomingState::Stale(RepoIncomingSnapshot {
+        repo.tracking = RepoTrackingState::Stale(RepoTrackingSnapshot {
             tracking: tracked(3),
             checked_at: UNIX_EPOCH,
         });
         // Staleness is the badge colour and the tooltip; the text keeps the
         // badge width stable.
         assert_eq!(
-            RepoTabsBarView::repo_tab_incoming_text(&repo).as_deref(),
-            Some("↓3")
+            RepoTabsBarView::repo_tab_tracking_mark(&repo),
+            Some(RepositoryTracking::Behind(3))
         );
         assert_eq!(
             RepoTabsBarView::repo_tab_tooltip(&repo).as_ref(),
@@ -1741,28 +2363,143 @@ mod tests {
     }
 
     #[test]
-    fn repo_tab_incoming_caps_large_counts_to_fit_the_status_slot() {
+    fn repo_tab_marks_unpushed_commits_and_drops_the_counts_when_both_sides_wait() {
         let mut repo = repo_state("/tmp/repo");
-        for (behind, text) in [(99, "↓99"), (100, "↓99+"), (12345, "↓99+")] {
-            repo.incoming = RepoIncomingState::Current(RepoIncomingSnapshot {
-                tracking: tracked(behind),
+        for (ahead, behind, mark, detail) in [
+            (
+                2,
+                0,
+                RepositoryTracking::Ahead(2),
+                "main is 2 commits ahead of origin/main.",
+            ),
+            (
+                2,
+                3,
+                RepositoryTracking::Diverged,
+                "main is 3 commits behind and 2 commits ahead of origin/main.",
+            ),
+            (
+                100_000,
+                99_999,
+                RepositoryTracking::Diverged,
+                "main is 99999 commits behind and at least 100000 commits ahead of origin/main.",
+            ),
+        ] {
+            repo.tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
+                tracking: HeadTracking::Tracking {
+                    branch: "main".into(),
+                    upstream: Upstream {
+                        remote: "origin".into(),
+                        branch: "main".into(),
+                    },
+                    divergence: Some(UpstreamDivergence { ahead, behind }),
+                },
                 checked_at: UNIX_EPOCH,
             });
+            assert_eq!(RepoTabsBarView::repo_tab_tracking_mark(&repo), Some(mark));
             assert_eq!(
-                RepoTabsBarView::repo_tab_incoming_text(&repo).as_deref(),
-                Some(text)
+                RepoTabsBarView::repo_tab_tooltip(&repo).as_ref(),
+                format!("/tmp/repo\n{detail}")
             );
         }
+    }
+
+    #[test]
+    fn repo_tab_tooltip_keeps_the_exact_count_of_a_capped_mark() {
+        let mut repo = repo_state("/tmp/repo");
+        repo.tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
+            tracking: tracked(12345),
+            checked_at: UNIX_EPOCH,
+        });
+        assert_eq!(
+            RepoTabsBarView::repo_tab_tracking_mark(&repo).map(RepositoryTracking::label),
+            Some("↓99+".into())
+        );
+        assert!(RepoTabsBarView::repo_tab_tooltip(&repo).contains("12345 commits behind"));
+        repo.tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
+            tracking: tracked(100_000),
+            checked_at: UNIX_EPOCH,
+        });
         assert!(
-            RepoTabsBarView::repo_tab_tooltip(&repo).contains("12345 commits behind"),
-            "the tooltip keeps the exact count"
+            RepoTabsBarView::repo_tab_tooltip(&repo).contains("at least 100000 commits behind")
         );
     }
 
     #[test]
-    fn repo_tab_incoming_fingerprint_tracks_inactive_counts_identity_and_effective_freshness() {
+    fn custom_name_changes_inactive_tab_and_preserves_linked_checkout() {
+        let mut state = AppState::test_default();
+        let mut repo = repo_state("/tmp/feature");
+        repo.is_linked_worktree = true;
+        repo.shared_preferences = Some(gitcomet_state::model::RepositoryPreferencesSnapshot {
+            key: repo.repository_key(),
+            revision: 1,
+            preferences: Default::default(),
+        });
+        state.repos.push(repo);
+        let before = RepoTabsBarView::notify_fingerprint(&state);
+        assert_eq!(
+            repository_names::tab_parts(&state.repos[0], &Default::default()),
+            ("feature".into(), None)
+        );
+        let snapshot = state.repos[0].shared_preferences.as_mut().unwrap();
+        std::sync::Arc::make_mut(&mut snapshot.preferences).custom_name = Some("Comet".into());
+        assert_ne!(before, RepoTabsBarView::notify_fingerprint(&state));
+        assert_eq!(
+            repository_names::tab_parts(&state.repos[0], &Default::default()),
+            ("Comet".into(), Some("feature".into()))
+        );
+        assert_eq!(
+            repository_names::display_name(&state.repos[0]).as_ref(),
+            "Comet · feature"
+        );
+        state.repos[0].is_linked_worktree = false;
+        assert_eq!(
+            repository_names::tab_parts(&state.repos[0], &Default::default()),
+            ("Comet".into(), None)
+        );
+    }
+
+    #[gpui::test]
+    fn restored_tabs_show_the_shared_name_before_activation(cx: &mut gpui::TestAppContext) {
+        let repo = repo_state("/tmp/feature");
+        assert!(repo.shared_preferences.is_none());
+        let target = gitcomet_state::store::repository_settings::RepositorySettingsTarget {
+            key: repo.repository_key(),
+            workdir: repo.spec.workdir.clone(),
+            custom_name: Some("Comet".into()),
+            linked: true,
+        };
+        cx.update(|app| {
+            repository_names::saved(&target, app);
+            let names = repository_names::RepositoryNames::snapshot(app);
+            assert_eq!(
+                repository_names::tab_parts(&repo, &names),
+                ("Comet".into(), Some("feature".into()))
+            );
+        });
+    }
+
+    #[test]
+    fn repo_tab_repaints_when_an_inactive_worktrees_lane_changes() {
+        let mut state = AppState {
+            repos: vec![repo_state("/tmp/repo")],
+            ..AppState::test_default()
+        };
+        let before = RepoTabsBarView::notify_fingerprint(&state);
+        state.repos[0].head_branch_rev += 1;
+        let switched = RepoTabsBarView::notify_fingerprint(&state);
+        assert_ne!(before, switched);
+        state.repos[0].worktrees_rev += 1;
+        let listed = RepoTabsBarView::notify_fingerprint(&state);
+        assert_ne!(switched, listed);
+        state.repos[0].detached_head_commit = Some(gitcomet_core::domain::CommitId("new".into()));
+        assert_ne!(listed, RepoTabsBarView::notify_fingerprint(&state));
+    }
+
+    #[test]
+    fn repo_tab_tracking_fingerprint_tracks_inactive_counts_identity_and_effective_freshness() {
         let mut repo = repo_state("/tmp/repo");
-        repo.incoming = RepoIncomingState::Current(RepoIncomingSnapshot {
+        repo.tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
             tracking: tracked(3),
             checked_at: UNIX_EPOCH,
         });
@@ -1771,7 +2508,7 @@ mod tests {
             ..AppState::test_default()
         };
         let first = RepoTabsBarView::notify_fingerprint(&state);
-        state.repos[0].incoming = RepoIncomingState::Current(RepoIncomingSnapshot {
+        state.repos[0].tracking = RepoTrackingState::Current(RepoTrackingSnapshot {
             tracking: tracked(12),
             checked_at: UNIX_EPOCH,
         });
@@ -1792,10 +2529,10 @@ mod tests {
         let failed = RepoTabsBarView::notify_fingerprint(&state);
         assert_ne!(changed_count, failed);
         assert_eq!(
-            RepoTabsBarView::repo_tab_incoming_text(&state.repos[0]).as_deref(),
-            Some("↓12")
+            RepoTabsBarView::repo_tab_tracking_mark(&state.repos[0]),
+            Some(RepositoryTracking::Behind(12))
         );
-        if let RepoIncomingState::Current(snapshot) = &mut state.repos[0].incoming {
+        if let RepoTrackingState::Current(snapshot) = &mut state.repos[0].tracking {
             snapshot.tracking = HeadTracking::Tracking {
                 branch: "release".into(),
                 upstream: Upstream {

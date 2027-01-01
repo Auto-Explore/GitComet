@@ -173,6 +173,7 @@ impl TextInput {
 
     pub(super) fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
         self.interaction.arrow_up_pressed = true;
+        self.interaction.arrow_up_at_top_pressed = self.row_start(self.cursor_offset()) == 0;
         if let Some((target, preferred_x)) = self.vertical_move_target(
             self.cursor_offset(),
             -1.0,
@@ -188,6 +189,13 @@ impl TextInput {
 
     pub(super) fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
         self.interaction.arrow_down_pressed = true;
+        if self.commit_message
+            && self.content.snapshot().line_count() == 1
+            && self.row_end(self.cursor_offset()) == self.content.len()
+        {
+            self.move_to_description(cx);
+            return;
+        }
         if let Some((target, preferred_x)) = self.vertical_move_target(
             self.cursor_offset(),
             1.0,
@@ -272,7 +280,7 @@ impl TextInput {
         };
         let Some(line) = lines
             .get(starts.lines_starting_through(offset).saturating_sub(1))
-            .or_else(|| lines.first())
+            .or_else(|| lines.get(0))
         else {
             return self.logical_row_boundaries(offset);
         };
@@ -419,6 +427,15 @@ impl TextInput {
         };
         let caret_point = self.caret_point_for_hit_testing(cursor)?;
         let preferred_x = preferred_x.unwrap_or(caret_point.x);
+        if self.commit_message {
+            let summary_end = self.content.snapshot().line_range(0).end;
+            if direction < 0.0 && self.row_start(cursor) == summary_end + 1 {
+                return Some((summary_end, preferred_x));
+            }
+            if direction > 0.0 && self.row_end(cursor) == summary_end {
+                return Some(((summary_end + 1).min(self.content.len()), preferred_x));
+            }
+        }
         let target = point(preferred_x, caret_point.y + line_height * direction);
         Some((self.index_for_position(target), preferred_x))
     }
@@ -503,7 +520,7 @@ impl TextInput {
     }
 
     /// `None` before the first paint and while the container has no height.
-    fn vertical_scroll_frame(&self) -> Option<VerticalScrollFrame> {
+    fn vertical_scroll_frame(&self, window: &Window) -> Option<VerticalScrollFrame> {
         let handle = self.interaction.vertical_scroll_handle.clone()?;
         let text_bounds = self.current_text_bounds()?;
         let viewport_height = handle.bounds().size.height.max(px(0.0));
@@ -515,10 +532,8 @@ impl TextInput {
         // against a temporary, shorter document and correcting it next frame.
         let extent_stale = self.multiline
             && self.soft_wrap
-            && self.wrap.cache.is_some_and(|cache| {
-                (self.layout.line_height * cache.rows as f32 - text_bounds.size.height).abs()
-                    > px(1.0)
-            });
+            && self.wrap.cache.is_some()
+            && (self.document_height(window) - text_bounds.size.height).abs() > px(1.0);
         let current = handle.offset();
         let view = handle.bounds();
         let child_top = view.top() + current.y;
@@ -569,7 +584,7 @@ impl TextInput {
         let Some(mut reveal) = self.interaction.pending_top_reveal else {
             return false;
         };
-        let Some(frame) = self.vertical_scroll_frame() else {
+        let Some(frame) = self.vertical_scroll_frame(window) else {
             return false;
         };
         if reveal
@@ -796,13 +811,14 @@ impl TextInput {
     /// Returns whether the reveal needs another frame.
     pub(super) fn ensure_cursor_visible_in_vertical_scroll(
         &mut self,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.interaction.vertical_scroll_handle.is_none() {
             self.interaction.pending_cursor_autoscroll = false;
             return false;
         }
-        let Some(frame) = self.vertical_scroll_frame() else {
+        let Some(frame) = self.vertical_scroll_frame(window) else {
             return false;
         };
         let waiting_for_layout =
@@ -1161,7 +1177,7 @@ impl TextInput {
 
     fn wrapped_line_for_offset(
         starts: &LineStarts,
-        lines: &[EditorLine],
+        lines: &WrappedLines,
         offset: usize,
     ) -> (usize, usize) {
         let mut ix = starts.lines_starting_through(offset);
@@ -1331,6 +1347,27 @@ impl TextInput {
         }
     }
 
+    pub(super) fn mouse_down_index(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        if self.commit_message
+            && !self.read_only
+            && !(event.button == MouseButton::Left && event.modifiers.shift)
+            && self.content.snapshot().line_count() == 1
+            && let Some(bounds) = self.current_text_bounds()
+            && event.position.y
+                >= bounds.top()
+                    + self.description_top(self.layout.line_height, self.summary_gap(window))
+        {
+            self.move_to_description(cx);
+            return Some(self.cursor_offset());
+        }
+        self.try_index_for_mouse_position(event.position)
+    }
+
     pub(super) fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -1351,7 +1388,7 @@ impl TextInput {
         cx.stop_propagation();
         window.focus(&self.focus_handle, cx);
         self.show_cursor();
-        let index = self.try_index_for_mouse_position(event.position);
+        let index = self.mouse_down_index(event, window, cx);
         self.interaction.vertical_motion_x = None;
 
         if event.modifiers.shift {
@@ -1549,13 +1586,9 @@ impl TextInput {
                 let local_x = position.x - bounds.left();
                 truncated_line_source_offset_for_x(line, local_x).min(self.content.len())
             }
-            TextInputLayout::Wrapped {
-                lines,
-                y_offsets,
-                row_counts,
-            } => {
+            TextInputLayout::Wrapped { lines, y_offsets } => {
                 let local_y = position.y - bounds.top();
-                let line_ix = wrapped_line_index_for_y(y_offsets, row_counts, line_height, local_y);
+                let line_ix = wrapped_line_index_for_y(y_offsets, local_y);
                 let line_ix = line_ix.min(lines.len().saturating_sub(1));
                 if require_shaped && !self.layout.painted_line_range.contains(&line_ix) {
                     return None;
@@ -1640,13 +1673,9 @@ impl TextInput {
                 let local_x = position.x - bounds.left();
                 truncated_line_source_offset_for_x(line, local_x).min(self.content.len())
             }
-            TextInputLayout::Wrapped {
-                lines,
-                y_offsets,
-                row_counts,
-            } => {
+            TextInputLayout::Wrapped { lines, y_offsets } => {
                 let local_y = position.y - bounds.top();
-                let line_ix = wrapped_line_index_for_y(y_offsets, row_counts, line_height, local_y);
+                let line_ix = wrapped_line_index_for_y(y_offsets, local_y);
                 let line_ix = line_ix.min(lines.len().saturating_sub(1));
                 let local_x = position.x - bounds.left();
                 let local_y_in_line =

@@ -62,8 +62,7 @@ fn open_window(
     let registry = Registry::build(vec![Box::new(Writer { builds })]).unwrap();
     cx.update(|app| extension_host::install(registry, app));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             test_support::push_test_state(
@@ -106,18 +105,21 @@ fn handle(
 fn input(
     view: &Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
-) -> Entity<components::TextInput> {
+) -> Entity<crate::view::commit_message_editor::CommitMessageEditor> {
     cx.update(|_, app| {
         view.read(app)
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
             .clone()
     })
 }
 
-fn text(input: &Entity<components::TextInput>, cx: &mut gpui::VisualTestContext) -> String {
-    cx.update(|_, app| input.read(app).text().to_string())
+fn text(
+    input: &Entity<crate::view::commit_message_editor::CommitMessageEditor>,
+    cx: &mut gpui::VisualTestContext,
+) -> String {
+    cx.update(|_, app| input.read(app).text(app))
 }
 
 #[gpui::test]
@@ -170,7 +172,7 @@ fn a_message_replaces_the_box_without_taking_focus(cx: &mut gpui::TestAppContext
     cx.run_until_parked();
 
     assert_eq!(text(&input, cx), "Add the retry");
-    cx.update(|window, app| assert!(!input.read(app).focus_handle().is_focused(window)));
+    cx.update(|window, app| assert!(!input.read(app).contains_focus(window, app)));
 }
 
 #[gpui::test]

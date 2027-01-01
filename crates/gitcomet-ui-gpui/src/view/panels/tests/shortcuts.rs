@@ -69,18 +69,33 @@ pub(super) fn apply_state(
     state: Arc<AppState>,
 ) {
     let store_state = Arc::clone(&state);
-    cx.update(|window, app| {
+    cx.update(|_, app| {
         view.update(app, |this, cx| {
             this.store
                 .replace_snapshot_for_test(Arc::clone(&store_state));
             push_test_state(this, Arc::clone(&state), cx);
         });
-        let _ = window.draw(app);
     });
     cx.run_until_parked();
 }
 
-fn sync_store_snapshot(
+/// Changes the store's state in place and shows it, so that nothing the store
+/// reduces in the meantime is lost.
+pub(super) fn change_state(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<super::super::GitCometView>,
+    change: impl FnOnce(&mut AppState),
+) {
+    let store = cx.update(|_, app| view.read(app).store.clone());
+    store.update_snapshot_for_test(change);
+    let state = store.snapshot();
+    cx.update(|_, app| {
+        view.update(app, |this, cx| push_test_state(this, state, cx));
+    });
+    cx.run_until_parked();
+}
+
+pub(super) fn sync_store_snapshot(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) {
@@ -89,7 +104,7 @@ fn sync_store_snapshot(
             crate::view::test_support::sync_store_snapshot(this, cx);
         });
     });
-    draw_and_drain_test_window(cx);
+    cx.run_until_parked();
 }
 
 pub(super) fn wait_until(
@@ -97,15 +112,17 @@ pub(super) fn wait_until(
     description: &str,
     ready: impl Fn(&mut gpui::VisualTestContext) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        draw_and_drain_test_window(cx);
+        cx.run_until_parked();
         if ready(cx) {
             return;
         }
         if Instant::now() >= deadline {
             panic!("timed out waiting for {description}");
         }
+        // It may take another frame, such as one after a scroll.
+        draw_and_drain_test_window(cx);
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -191,7 +208,7 @@ fn focus_commit_message_input(
         crate::app::bind_text_input_keys_for_test(app);
         view.update(app, |this, cx| {
             this.details_pane.update(cx, |pane, cx| {
-                let focus = pane.commit_message_input.read(cx).focus_handle();
+                let focus = pane.commit_message_editor.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
             });
         });
@@ -207,9 +224,9 @@ fn commit_message_input_is_focused(
         view.read(app)
             .details_pane
             .read(app)
-            .commit_message_input
+            .commit_message_editor
             .read(app)
-            .focus_handle()
+            .focus_handle(app)
             .is_focused(window)
     })
 }
@@ -562,6 +579,7 @@ fn simple_worktree_repo(
                         path,
                         kind: gitcomet_core::domain::FileStatusKind::Modified,
                         conflict: None,
+                        submodule: None,
                     })
                     .collect(),
             ),

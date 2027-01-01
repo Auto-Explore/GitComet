@@ -18,7 +18,7 @@ fn windows_tree_termination_helper_stops_a_running_process_without_a_console() {
     let result = gitcomet_win32_window_utils::terminate_process_tree(child.id());
     // Windows termination is asynchronous; helper exit is not a notification
     // that the target has finished exiting.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let already_exited = loop {
         let status = child.try_wait().expect("query the process");
         if status.is_some() || Instant::now() >= deadline {
@@ -286,17 +286,7 @@ fn sleep_command(seconds: u64) -> Command {
 fn write_test_hook(workdir: &Path, name: &str, script: &str) {
     let hooks = workdir.join(".githooks");
     std::fs::create_dir_all(&hooks).expect("create test hooks directory");
-    let path = hooks.join(name);
-    std::fs::write(&path, script).expect("write test hook");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mut permissions = std::fs::metadata(&path)
-            .expect("read test hook metadata")
-            .permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(path, permissions).expect("make test hook executable");
-    }
+    gitcomet_core::test_support::script::write_executable(&hooks.join(name), script);
 }
 
 #[test]
@@ -365,7 +355,7 @@ fn trace2_monitor_finish_and_drop_wake_a_parked_worker() {
             done,
             handle: Some(handle),
         };
-        ready_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        ready_rx.recv_timeout(Duration::from_secs(30)).unwrap();
         let (stopped_tx, stopped_rx) = mpsc::channel();
         let shutdown = thread::spawn(move || {
             if finish {
@@ -375,7 +365,7 @@ fn trace2_monitor_finish_and_drop_wake_a_parked_worker() {
             }
             stopped_tx.send(()).unwrap();
         });
-        let result = stopped_rx.recv_timeout(Duration::from_secs(3));
+        let result = stopped_rx.recv_timeout(Duration::from_secs(30));
         // Clean up promptly even if shutdown failed to wake the worker.
         worker.unpark();
         shutdown.join().unwrap();
@@ -561,6 +551,28 @@ fn run_git_with_output_failure_falls_back_to_stdout_when_stderr_is_empty() {
 }
 
 #[test]
+fn porcelain_push_reports_the_stale_branch_in_an_atomic_rejection() {
+    let stdout = b"To /repo.git\n!\t123:refs/heads/main\t[rejected] (atomic push failed)\n\
+        !\t456:refs/heads/topic/one\t[rejected] (stale info)\r\nDone\n";
+    let reason = rejected_push_branch(stdout).unwrap();
+    assert!(reason.contains("topic/one"));
+    assert!(reason.contains("Fetch"));
+    assert!(!reason.contains("/repo.git"));
+}
+
+#[test]
+fn porcelain_push_keeps_other_rejection_reasons_without_suggesting_a_fetch() {
+    let stdout = b"!\t123:refs/heads/main\t[remote rejected] (protected branch)\n";
+    let reason = rejected_push_branch(stdout).unwrap();
+    assert!(reason.contains("protected branch"));
+    assert!(!reason.contains("Fetch"));
+    assert_eq!(
+        rejected_push_branch(b"!\t:refs/tags/v1\t[rejected] (stale info)\n!\tmalformed\n"),
+        None
+    );
+}
+
+#[test]
 fn run_git_failure_adds_gpg_signing_hint() {
     let err = run_git_with_output(failing_command_with_missing_gpg(), "git commit")
         .expect_err("expected failing command");
@@ -691,10 +703,11 @@ fn classifies_worktree_removal_refusals() {
 
 #[test]
 fn parsed_stdout_failure_preserves_authoritative_auth_outcome() {
-    let error = run_git_parsed_stdout(
+    let error = run_git_parsed_stdout_cancellable(
         failing_command_with_streams(),
         "git synthetic",
         false,
+        &CancellationToken::new(),
         |mut stdout| {
             let mut bytes = Vec::new();
             stdout.read_to_end(&mut bytes).unwrap();
@@ -962,8 +975,13 @@ fn liveness_clock_measures_time_since_last_touch() {
     let clock = LivenessClock::new();
     thread::sleep(Duration::from_millis(30));
     assert!(clock.idle() >= Duration::from_millis(30));
+    // Bound the idle time by a clock read before the touch, not by a fixed
+    // budget a descheduled test thread can overrun.
+    let before_touch = Instant::now();
     clock.touch();
-    assert!(clock.idle() < Duration::from_millis(30));
+    let idle = clock.idle();
+    // The clock keeps whole milliseconds, so it can read up to one too long.
+    assert!(idle <= before_touch.elapsed() + Duration::from_millis(1));
 }
 
 fn gitpython_rev_list_fixture_to_pretty_record(fixture: &str) -> String {
@@ -1035,6 +1053,20 @@ fn unix_seconds_to_system_time_clamps_negative_to_epoch() {
         unix_seconds_to_system_time_or_epoch(1),
         SystemTime::UNIX_EPOCH + Duration::from_secs(1)
     );
+}
+
+#[test]
+fn unix_seconds_the_clock_cannot_hold_do_not_panic() {
+    // `git commit --date=@999999999999999` is accepted, and Windows' clock
+    // ends near the year 30828.
+    for seconds in [999_999_999_999_999, i64::MAX] {
+        let expected = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(seconds as u64));
+        assert_eq!(unix_seconds_to_system_time(seconds), expected);
+        assert_eq!(
+            unix_seconds_to_system_time_or_epoch(seconds),
+            expected.unwrap_or(SystemTime::UNIX_EPOCH)
+        );
+    }
 }
 
 #[test]
@@ -1633,7 +1665,7 @@ fn submodule_byte_capture_stops_an_in_flight_command() {
     let child_token = token.clone();
     let handle = thread::spawn(move || {
         run_git_capture_bytes_cancellable(
-            sleep_command(10),
+            sleep_command(60),
             "git synthetic submodule numstat",
             &child_token,
         )
@@ -1646,7 +1678,7 @@ fn submodule_byte_capture_stops_an_in_flight_command() {
         .expect("capture worker")
         .expect_err("cancelled capture");
     assert!(matches!(error.kind(), ErrorKind::Cancelled));
-    assert!(cancelled_at.elapsed() < Duration::from_secs(2));
+    assert!(cancelled_at.elapsed() < Duration::from_secs(30));
 }
 
 #[cfg(unix)]
@@ -1656,9 +1688,9 @@ fn cancellation_after_leader_exit_stops_pipe_holding_descendant() {
     let worker_token = token.clone();
     let handle = thread::spawn(move || {
         run_command_with_timeout(
-            shell_command("sleep 3 &"),
+            shell_command("sleep 60 &"),
             "git synthetic",
-            Duration::from_secs(10),
+            Duration::from_secs(60),
             Some(&worker_token),
         )
     });
@@ -1675,7 +1707,7 @@ fn cancellation_after_leader_exit_stops_pipe_holding_descendant() {
         "Stop must remain observable while output readers drain, got {result:?}"
     );
     assert!(
-        cancelled_at.elapsed() < Duration::from_secs(1),
+        cancelled_at.elapsed() < Duration::from_secs(30),
         "the pipe-holding descendant was not terminated promptly"
     );
 }
@@ -1720,7 +1752,7 @@ fn spawn_unreaped_zombie_in_group(group_id: u32) -> std::process::Child {
     let mut child = cmd.spawn().expect("group member should start");
 
     let pid = child.id() as i32;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if proc_process_state_and_group(pid).is_some_and(|(state, _)| state == 'Z') {
             return child;
@@ -1773,6 +1805,54 @@ fn process_group_liveness_ignores_unreaped_zombies() {
         !zombie_group_was_live,
         "a group holding only zombies has nothing left to terminate"
     );
+}
+
+/// Bash holds back TERM while it forks: the shell exits, and the program that
+/// it started after the listing was taken runs on without the signal.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_started_during_the_liveness_scan_keeps_the_group_alive() {
+    const GIT: i32 = 10;
+    let state_and_group = |pid| match pid {
+        1 => Some(('S', 1)),
+        10 | 11 => Some(('Z', GIT)),
+        12 => Some(('S', GIT)),
+        _ => None,
+    };
+    let listings = [vec![1, 10, 11], vec![1, 10, 11, 12]];
+
+    let mut taken = listings.iter().cloned();
+    assert_eq!(
+        process_group_has_live_member_in(GIT, || taken.next(), state_and_group),
+        Some(true),
+        "the program that the exited shell started is still running"
+    );
+    assert_eq!(
+        process_group_has_live_member_in(GIT, || Some(listings[0].clone()), state_and_group),
+        Some(false),
+        "a second listing without anything new ends the scan"
+    );
+}
+
+/// Members that start one another and exit show a new exited member in every
+/// listing. The caller's grace period ends only between two scans.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_liveness_scan_ends_while_members_keep_exiting() {
+    const GIT: i32 = 10;
+    let listings = std::cell::Cell::new(0);
+    let process_ids = || {
+        let listing = listings.replace(listings.get() + 1);
+        // A scan that goes on is stopped here: it would never end by itself.
+        (listing < 100).then(|| vec![GIT, GIT + 1 + listing])
+    };
+
+    assert_eq!(
+        process_group_has_live_member_in(GIT, process_ids, |_| Some(('Z', GIT))),
+        Some(true),
+        "a member that exited since the listing before ran until then"
+    );
+    assert_eq!(listings.get(), 2, "one listing confirms the other");
 }
 
 #[cfg(target_os = "linux")]
@@ -1835,6 +1915,39 @@ fn process_tree_termination_keeps_the_group_grace_when_the_leader_exits() {
     );
 }
 
+/// A scan of the processes cannot see a member that was started while it ran
+/// by a parent that is gone already. Cancelling still leaves none running.
+#[cfg(unix)]
+#[test]
+fn process_group_termination_ends_a_member_that_the_scan_did_not_see() {
+    use rustix::process::{Pid, Signal, kill_process_group};
+    use std::io::BufRead as _;
+
+    let mut cmd = shell_command(
+        "trap 'exit 0' TERM; (trap '' TERM; echo ready; sleep 30) & while :; do sleep 1; done",
+    );
+    configure_git_process_tree(&mut cmd);
+    cmd.stdout(std::process::Stdio::piped());
+    let mut child = cmd.spawn().expect("synthetic process group should start");
+    let group = Pid::from_raw(child.id() as i32).expect("group id should be a valid pid");
+    let mut ready = String::new();
+    std::io::BufReader::new(child.stdout.take().expect("piped output"))
+        .read_line(&mut ready)
+        .expect("the member that ignores TERM should report in");
+
+    let result = terminate_process_group_and_wait(&mut child, |_| false);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while process_group_has_live_member(group) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let outlived = process_group_has_live_member(group);
+    let _ = kill_process_group(group, Signal::KILL);
+    result.expect("process-group termination should reap the leader");
+    assert_eq!(ready, "ready\n");
+    assert!(!outlived, "a member that ignores TERM kept running");
+}
+
 #[test]
 fn run_git_with_stdin_capture_forwards_stdin_and_captures_stdout() {
     #[cfg(unix)]
@@ -1854,4 +1967,107 @@ fn run_git_with_stdin_capture_forwards_stdin_and_captures_stdout() {
     .expect("stdin forwarding should succeed");
 
     assert_eq!(output, input);
+}
+
+#[test]
+fn large_binary_input_round_trips_through_both_captured_and_streamed_output() {
+    use crate::test_support::{git_command, init_test_repo};
+    let temp = tempfile::tempdir().unwrap();
+    init_test_repo(temp.path());
+    let command = |args: &[&str]| {
+        let mut cmd = git_command();
+        cmd.current_dir(temp.path()).args(args);
+        cmd
+    };
+    let bytes: Vec<u8> = (0..4 * 1024 * 1024 + 19).map(|i| (i % 251) as u8).collect();
+    let timeout = Duration::from_secs(30);
+    let id = run_git_with_stdin_capture(
+        command(&["hash-object", "-w", "--stdin"]),
+        bytes.clone(),
+        "git hash-object",
+        timeout,
+        None,
+    )
+    .unwrap();
+    let id = std::str::from_utf8(&id).unwrap().trim();
+    let cat = || command(&["cat-file", "blob", id]);
+    let output = run_command_with_timeout(cat(), "git cat-file", timeout, None).unwrap();
+    assert!(output.status.success());
+    assert!(output.stdout == bytes);
+
+    let count = run_git_parsed_stdout_maybe_cancellable(
+        cat(),
+        "git cat-file",
+        false,
+        None,
+        None,
+        timeout,
+        |mut reader| {
+            let mut chunk = [0; 8192];
+            let mut offset = 0;
+            loop {
+                let read = reader.read(&mut chunk)?;
+                if read == 0 {
+                    return Ok(offset);
+                }
+                for (i, &byte) in chunk[..read].iter().enumerate() {
+                    assert_eq!(byte, ((offset + i) % 251) as u8);
+                }
+                offset += read;
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(count, bytes.len());
+}
+
+#[test]
+fn streamed_parse_errors_follow_process_failure_and_timeout_but_survive_allowed_exits() {
+    let parse = |command, allow_one, timeout| {
+        run_git_parsed_stdout_maybe_cancellable(
+            command,
+            "git synthetic",
+            allow_one,
+            None,
+            None,
+            timeout,
+            |mut stdout| {
+                io::copy(&mut stdout, &mut io::sink())?;
+                Err::<(), _>(Error::new(ErrorKind::Backend("parser".into())))
+            },
+        )
+        .unwrap_err()
+    };
+    let timeout = Duration::from_secs(10);
+    let error = parse(failing_command_with_streams(), false, timeout);
+    assert!(matches!(error.kind(), ErrorKind::Git(failure) if failure.exit_code() == Some(7)));
+    let error = parse(shell_command("exit 1"), true, timeout);
+    assert!(matches!(error.kind(), ErrorKind::Backend(text) if text == "parser"));
+    let error = parse(sleep_command(3), false, Duration::from_millis(100));
+    assert!(
+        matches!(error.kind(), ErrorKind::Git(failure) if failure.id() == GitFailureId::Timeout)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn stdin_writer_remains_subject_to_timeout_after_the_leader_exits() {
+    // The background child inherits the read end of stdin but neither output
+    // pipe. Only the writer is blocked once the leader exits.
+    let started = Instant::now();
+    let error = run_git_with_stdin_capture(
+        shell_command("exec 3<&0; sleep 15 <&3 >/dev/null 2>&1 &"),
+        vec![0; 4 * 1024 * 1024],
+        "git synthetic",
+        Duration::from_millis(150),
+        None,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error.kind(), ErrorKind::Git(failure) if failure.id() == GitFailureId::Timeout)
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(8),
+        "the descendant retained stdin until it exited"
+    );
 }

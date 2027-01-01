@@ -11,6 +11,7 @@ pub enum ReferenceEffect {
     LoadTags { repo_id: RepoId },
     LoadRemoteTags { repo_id: RepoId },
     LoadRefMetadata { repo_id: RepoId },
+    LoadCommitAuthors { repo_id: RepoId },
 }
 
 impl ReferenceEffect {
@@ -23,7 +24,8 @@ impl ReferenceEffect {
             | Self::LoadUpstreamDivergence { repo_id }
             | Self::LoadTags { repo_id }
             | Self::LoadRemoteTags { repo_id }
-            | Self::LoadRefMetadata { repo_id } => repo_id,
+            | Self::LoadRefMetadata { repo_id }
+            | Self::LoadCommitAuthors { repo_id } => repo_id,
         }
     }
 
@@ -60,6 +62,10 @@ impl ReferenceEffect {
                 result: Err(error),
             },
             ReferenceEffect::LoadRefMetadata { repo_id } => InternalMsg::RefMetadataLoaded {
+                repo_id,
+                result: Err(error),
+            },
+            ReferenceEffect::LoadCommitAuthors { repo_id } => InternalMsg::CommitAuthorsLoaded {
                 repo_id,
                 result: Err(error),
             },

@@ -58,7 +58,10 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) -> Option<DiffBarNav> {
         let repo_id = repo_id?;
-        if !self.store.policy.file_navigation || !show_diff_file_navigation(self.view_mode) {
+        if self.is_stream_section()
+            || !self.store.policy.file_navigation
+            || !show_diff_file_navigation(self.view_mode)
+        {
             return None;
         }
         if self.hosted_decor.is_some() {
@@ -88,6 +91,19 @@ impl DiffRenderer {
         })
     }
 
+    pub(super) fn file_action_target(&self, cx: &App) -> Option<&DiffTarget> {
+        let target = self
+            .bound_diff_state(self.active_repo()?)
+            .diff_target
+            .as_ref()?;
+        if let Some(stream) = self.stream_body()
+            && stream.read(cx).viewed_target() != Some(target)
+        {
+            return None;
+        }
+        Some(target)
+    }
+
     /// What the bar's Stage button would do, the same as Space: `None` unless
     /// the window's own pane shows a working-tree file's diff outside the
     /// conflict resolver and staging is allowed.
@@ -111,7 +127,7 @@ impl DiffRenderer {
         if diff_state.content_preview {
             return None;
         }
-        let DiffTarget::WorkingTree { path, area, .. } = diff_state.diff_target.as_ref()? else {
+        let DiffTarget::WorkingTree { path, area, .. } = self.file_action_target(cx)? else {
             return None;
         };
         let (area, path) = (*area, path.clone());
@@ -149,13 +165,9 @@ impl DiffRenderer {
             });
         })
         .with_icon(icon)
-        .enabled(!is_bare)
+        .disabled_reason(is_bare.then_some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE))
         .with_shortcut("space")
-        .with_tooltip(if is_bare {
-            gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE.into()
-        } else {
-            action.tooltip()
-        })
+        .with_tooltip(action.tooltip())
         .framed()
         .render("diff_bar_stage", (), theme, scale)
     }
@@ -191,7 +203,6 @@ impl DiffRenderer {
         .render("file_editor_cancel", (), theme, scale);
 
         let pane = cx.entity().downgrade();
-        let is_bare = self.active_repo().is_some_and(RepoState::is_bare);
         let save = components::ActionButton::new("save", "Save", move |(), cx| {
             let _ = handle.update(cx, |_, window, cx| {
                 let _ = pane.update(cx, |pane, cx| {
@@ -199,19 +210,10 @@ impl DiffRenderer {
                 });
             });
         })
-        .enabled(
-            !is_bare
-                && self.file_editor_is_dirty()
-                && !self.file_editor_loading()
-                && self.file_editor_key().is_some(),
-        )
+        .disabled_reason(self.file_editor_save_disabled_reason())
         .with_icon("icons/disk.svg")
         .with_shortcut("secondary-s")
-        .with_tooltip(if is_bare {
-            gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE
-        } else {
-            "Save the file and return"
-        })
+        .with_tooltip("Save the file and return")
         .framed()
         .render("file_editor_save", (), theme, scale);
 
@@ -247,26 +249,52 @@ impl DiffRenderer {
             .collect()
     }
 
+    fn diff_bar_stats(&self) -> Option<(usize, usize)> {
+        (self.diff_view == DiffViewMode::Split && self.is_collapsed_diff_projection_active())
+            .then(|| self.collapsed_diff_total_file_stat())
+            .flatten()
+    }
+
+    fn diff_format_chips(&self, cx: &mut gpui::Context<Self>) -> Option<AnyElement> {
+        if let Some(stream) = self.stream_body() {
+            let renderer = stream.read(cx).viewed_text_renderer()?;
+            renderer.update(cx, |pane, cx| pane.text_format_chips(cx))
+        } else {
+            self.image_format_chips(cx)
+                .or_else(|| self.text_format_chips(cx))
+        }
+    }
+
+    fn image_bar(&self, cx: &mut gpui::Context<Self>) -> Option<AnyElement> {
+        let chips = self.image_format_chips(cx)?;
+        Some(
+            components::bottom_bar(self.theme, crate::ui_scale::UiScale::current(cx))
+                .flex_none()
+                .justify_center()
+                .child(chips)
+                .into_any_element(),
+        )
+    }
+
     /// The diff's bottom bar: the file arrows and "3 of 43 files" on the
     /// left, format chips centred, and actions at the right. File-history
     /// controls sit beside file navigation. `None` when it would be empty.
     pub(super) fn diff_bar(
         &self,
         repo_id: Option<RepoId>,
+        nav: Option<DiffBarNav>,
         window: &Window,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
+        if self.is_stream_section() {
+            return self.image_bar(cx);
+        }
         let theme = self.theme;
         let scale = crate::ui_scale::UiScale::current(cx);
-        let nav = self.diff_bar_nav(repo_id, cx);
-        let image_chips = self.image_format_chips(cx);
-        let image_toolbar = image_chips.is_some();
-        let chips = image_chips.or_else(|| self.text_format_chips(cx));
+        let chips = self.diff_format_chips(cx);
+        let image_toolbar = self.image_preview_active;
         let viewer_nav = self.diff_viewer_nav_cluster(theme, cx);
-        let stats = (self.diff_view == DiffViewMode::Split
-            && self.is_collapsed_diff_projection_active())
-        .then(|| self.collapsed_diff_total_file_stat())
-        .flatten();
+        let stats = self.diff_bar_stats();
         // Owner items first, so the built-in primary action stays rightmost.
         let mut actions = self.hosted_bar_items(theme, scale);
         if let Some(action) = repo_id.and_then(|repo_id| self.stage_action(repo_id, cx)) {
@@ -292,16 +320,15 @@ impl DiffRenderer {
                          label: &'static str,
                          keys: Vec<SharedString>,
                          delta: i8,
-                         enabled: bool,
+                         disabled_reason: Option<&'static str>,
                          cx: &mut gpui::Context<Self>| {
-                components::nav_arrow_button(id, icon, theme, scale, enabled)
+                components::nav_arrow_button(id, icon, theme, scale, disabled_reason)
+                    .tooltip_keyed(label, keys)
                     .on_click(theme, cx, move |this, _e, window, cx| {
                         if this.try_select_adjacent_diff_file(repo_id, delta, window, cx) {
                             cx.notify();
                         }
                     })
-                    .debug_selector(move || id.to_string())
-                    .gitcomet_tooltip_keyed(theme, label.into(), keys)
             };
             let position = nav.position.map(|(index, count)| {
                 div()
@@ -329,7 +356,7 @@ impl DiffRenderer {
                     "Previous file",
                     crate::view::shortcut_labels::previous_file_shortcuts(),
                     -1,
-                    nav.can_prev,
+                    (!nav.can_prev).then_some("There is no previous file in this list."),
                     cx,
                 ))
                 .child(arrow(
@@ -338,7 +365,7 @@ impl DiffRenderer {
                     "Next file",
                     crate::view::shortcut_labels::next_file_shortcuts(),
                     1,
-                    nav.can_next,
+                    (!nav.can_next).then_some("There is no next file in this list."),
                     cx,
                 ))
                 .children(position)

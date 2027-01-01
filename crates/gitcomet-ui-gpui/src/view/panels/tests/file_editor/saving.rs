@@ -4,8 +4,7 @@ use super::*;
 fn crlf_editor_save_preserves_line_endings(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let dir = tempfile::tempdir().unwrap();
     let path = PathBuf::from("file.txt");
     let original = "alpha\r\nbeta\r\ngamma\r\n";
@@ -72,8 +71,7 @@ fn crlf_editor_save_preserves_line_endings(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn repository_editor_rejects_saves_through_a_symlinked_directory(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let repository = directory.path().join("repo");
     let external = directory.path().join("external");
@@ -140,9 +138,7 @@ fn failed_autosaves_reach_the_unsaved_edits_prompt_without_retrying_forever(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let repo_id = gitcomet_state::model::RepoId(1941);
     let relative = PathBuf::from("file.txt");
@@ -230,9 +226,7 @@ fn releasing_filesystem_pauses_keeps_manual_stashed_edits_unsaved(cx: &mut gpui:
 #[gpui::test]
 async fn file_editor_marks_dirty_on_edit_and_clean_after_save(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(941);
     let workdir = unique_workdir("file_editor_dirty");
@@ -295,11 +289,79 @@ async fn file_editor_marks_dirty_on_edit_and_clean_after_save(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+fn the_path_marks_unsaved_edits_and_exit_editing_keeps_the_buffer(cx: &mut gpui::TestAppContext) {
+    use crate::view::test_support::click_with;
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store.clone(), events);
+    let dir = tempfile::tempdir().unwrap();
+    let path = Path::new("edited.txt");
+    let id = RepoId(1957);
+    std::fs::write(dir.path().join(path), "original").unwrap();
+    let renderer = crate::view::test_support::diff_renderer(cx, &view);
+    cx.update(|_, app| {
+        view.update(app, |root, cx| {
+            let mut state = editor_state(id, dir.path(), path);
+            let selected = &mut Arc::make_mut(&mut state).repos[0]
+                .file_browser
+                .selection
+                .paths;
+            selected.insert(path.to_owned());
+            selected.insert("other.txt".into());
+            push_test_state(root, state, cx);
+        });
+        renderer.update(app, |pane, cx| {
+            pane.auto_save_file_edits = false;
+            pane.ensure_file_editor_loaded(cx);
+        });
+    });
+    cx.run_until_parked();
+    draw_and_drain_test_window(cx);
+    assert!(cx.debug_bounds("diff_unsaved").is_none());
+    assert!(cx.debug_bounds("diff_edit").is_none());
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.file_editor_input.update(cx, |input, cx| {
+                assert_eq!(input.text(), "original");
+                input.replace_utf8_range(0..0, "new ", cx);
+            })
+        })
+    });
+    draw_and_drain_test_window(cx);
+    let dot = cx.debug_bounds("diff_unsaved").unwrap();
+    assert!(cx.debug_bounds("diff_title_text").unwrap().right() <= dot.left());
+    assert!(dot.right() <= cx.debug_bounds("diff_copy_path").unwrap().left());
+    click_with(cx, "diff_title_text", Default::default());
+    draw_and_drain_test_window(cx);
+    let entries = cx.update(|_, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| host.open_menu_labels_for_test(cx))
+    });
+    for label in [
+        "Cut",
+        "Delete permanently",
+        "Trash",
+        "Duplicate",
+        "Add to .gitignore",
+    ] {
+        assert!(!entries.iter().any(|entry| entry == label), "{entries:?}");
+    }
+    assert!(entries.iter().any(|entry| entry == "Discard unsaved edits"));
+    click_with(cx, "context_menu_exit_editing", Default::default());
+    draw_and_drain_test_window(cx);
+    super::super::shortcuts::wait_until(cx, "editor closed", |_| {
+        !store.snapshot().repos[0].diff_state.edit_mode
+    });
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(path)).unwrap(),
+        "original"
+    );
+    assert!(cx.update(|_, app| renderer.read(app).file_edits_are_unsaved_for(id, path)));
+}
+
+#[gpui::test]
 async fn file_editor_keeps_an_unsaved_buffer_across_a_file_switch(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(942);
     let workdir = unique_workdir("file_editor_stash");
@@ -377,9 +439,7 @@ async fn alt_e_toggles_the_editor_and_ctrl_s_saves_and_exits_while_it_has_focus(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(944);
     let workdir = unique_workdir("file_editor_shortcuts");
@@ -464,9 +524,7 @@ async fn typing_and_undoing_returns_the_buffer_to_clean(cx: &mut gpui::TestAppCo
     // byte-identical to disk hashed differently and the buffer could never
     // settle. It has to be big enough to span several chunks (512 bytes each).
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(945);
     let workdir = unique_workdir("file_editor_fingerprint");
@@ -537,9 +595,7 @@ async fn the_load_placeholder_is_never_saved_over_the_file(cx: &mut gpui::TestAp
     // a scheduling accident, so this reconstructs the state it produced rather
     // than trying to race it.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(954);
     let workdir = unique_workdir("file_editor_placeholder");
@@ -598,9 +654,7 @@ async fn saving_keeps_the_caret_and_the_undo_stack(cx: &mut gpui::TestAppContext
     // input before re-reading, so every save re-seated the buffer — resetting
     // the caret to 0 and clearing undo, once per auto-save.
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(955);
     let workdir = unique_workdir("file_editor_save_caret");
@@ -669,13 +723,11 @@ async fn saving_keeps_the_caret_and_the_undo_stack(cx: &mut gpui::TestAppContext
 }
 
 #[gpui::test]
-async fn review_regression_moving_a_repository_prompts_before_detaching_dirty_editor_buffers(
+async fn moving_a_repository_prompts_before_detaching_dirty_editor_buffers(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(962);
     let workdir = unique_workdir("file_editor_move_dirty_repo");
@@ -756,9 +808,7 @@ fn cancel_editor_from_action_bar(
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(964);
     let workdir = unique_workdir("file_editor_cancel_exits");
@@ -875,9 +925,7 @@ fn file_editor_saves_stay_paused_until_rename_retargets_the_unsaved_buffer(
 ) {
     use gitcomet_core::filesystem::{DocumentIdentity, Filesystem, Operation, Request};
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let workdir =
         gitcomet_core::path_utils::canonicalize_or_original(directory.path().to_path_buf());
@@ -917,6 +965,10 @@ fn file_editor_saves_stay_paused_until_rename_retargets_the_unsaved_buffer(
             .update(app, |pane, cx| {
                 assert!(pane.file_editor_dirty());
                 pane.filesystem_pause(request.id, cx);
+                assert_eq!(
+                    pane.file_editor_save_disabled_reason(),
+                    Some("Wait for the current file operation to finish.")
+                );
                 pane.save_file_editor_buffer(cx);
                 assert!(pane.editor_documents.pending().is_empty());
             });
@@ -971,9 +1023,7 @@ fn file_editor_saves_stay_paused_until_rename_retargets_the_unsaved_buffer(
 async fn saving_from_the_action_bar_exits_the_editor(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
 
     let repo_id = gitcomet_state::model::RepoId(976);
     let workdir = unique_workdir("file_editor_save_exits");
@@ -997,6 +1047,11 @@ async fn saving_from_the_action_bar_exits_the_editor(cx: &mut gpui::TestAppConte
     });
     cx.run_until_parked();
 
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(cx, "file_editor_save").as_deref(),
+        Some("There are no edits to save.")
+    );
     let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
     cx.update(|_window, app| {
         diff_renderer.update(app, |pane, cx| {
@@ -1088,9 +1143,7 @@ async fn saving_from_the_action_bar_exits_the_editor(cx: &mut gpui::TestAppConte
 fn save_completion_after_navigation(cx: &mut gpui::TestAppContext, autosave: bool, paused: bool) {
     cx.skip_drawing();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
+    let (view, cx) = super::super::GitCometView::open_test_window(cx, store, events);
     let directory = tempfile::tempdir().unwrap();
     let workdir =
         gitcomet_core::path_utils::canonicalize_or_original(directory.path().to_path_buf());
@@ -1206,5 +1259,79 @@ fn save_completion_after_navigation(cx: &mut gpui::TestAppContext, autosave: boo
         assert!(pane.read(app).file_editor_stash().is_empty());
         assert!(pane.read(app).unsaved_file_edit_labels().is_empty());
         assert!(pane.read(app).file_editor_error().is_none());
+    });
+}
+
+#[gpui::test]
+fn editor_matches_a_batch_of_completed_saves_to_their_original_buffers(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::documents::buffers::BufferSave;
+    use gitcomet_core::filesystem::{
+        DocumentIdentity, ItemOutcome, ItemResult, OperationId, OperationResult,
+    };
+    use gitcomet_state::model::{AppState, RepoId};
+    cx.skip_drawing();
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let dir = tempfile::tempdir().unwrap();
+    let repo_id = RepoId(89272);
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            push_test_state(
+                view,
+                editor_state(repo_id, dir.path(), Path::new("other.txt")),
+                cx,
+            );
+        })
+    });
+    let pane = crate::view::test_support::diff_renderer(cx, &view);
+    cx.update(|_, app| {
+        pane.update(app, |pane, cx| {
+            pane.auto_save_file_edits = false;
+            let [first, second, unrelated] = std::array::from_fn(|_| OperationId::allocate());
+            let [a, b] = [(first, "a"), (second, "b")].map(|(id, name)| {
+                let path = dir.path().join(name);
+                pane.editor_documents
+                    .activate(DocumentIdentity(path.clone()), repo_id, cx);
+                let doc = pane.editor_documents.active().unwrap().clone();
+                doc.seat_text(1, None, cx);
+                doc.edit(2, None, cx);
+                doc.retain_text("draft".into(), 0, 2);
+                assert!(doc.begin_save(BufferSave::new(id, path, 2), "draft".into(), cx));
+                doc
+            });
+            pane.editor_documents.deactivate();
+            let mut state = AppState::test_default();
+            let result = |id, outcome| OperationResult {
+                id,
+                saved_version: None,
+                moved_versions: Default::default(),
+                items: vec![ItemResult {
+                    source: dir.path().to_path_buf(),
+                    destination: None,
+                    outcome,
+                }],
+                changes: Vec::new(),
+                journal: None,
+                undo_available: false,
+                redo_available: false,
+            };
+            state.filesystem.completed.extend([
+                result(second, ItemOutcome::Failed("write failed".into())),
+                result(unrelated, ItemOutcome::Completed),
+                result(first, ItemOutcome::Completed),
+                result(second, ItemOutcome::Completed),
+            ]);
+            assert_eq!(pane.process_file_editor_saves(&state, cx), [second, first]);
+            assert!(!a.read().dirty());
+            assert!(b.read().dirty());
+            assert_eq!(
+                b.read().error().map(|message| message.as_str()),
+                Some("write failed")
+            );
+            assert!(!pane.editor_documents.has_pending());
+            assert!(pane.process_file_editor_saves(&state, cx).is_empty());
+        })
     });
 }

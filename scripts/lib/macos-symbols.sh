@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # macOS symbol extraction helpers for package-macos.sh. Sourced, not executed.
-# shellcheck disable=SC2154,SC2034  # repo_root, mode, arch, bin_src, symbols_abs are caller-defined; SYMBOL_INPUT is exported for the caller.
+# shellcheck disable=SC2154,SC2034  # repo_root, mode, arch, bin_src are caller-defined; SYMBOL_INPUT is exported for the caller.
 #
 # Requires the caller to have defined: bin_src (the packaged binary),
-# repo_root, mode (debug|release), arch, and symbols_abs (absolute store root).
+# repo_root, mode (debug|release), and arch. Pass the absolute store root as $1.
 # Emits the resolved dSYM input via SYMBOL_INPUT.
 #
 # The ordering is transactional: symbols are extracted while the build output
@@ -13,6 +13,7 @@
 # place once the checks pass.
 
 extract_macos_symbols() {
+  local symbols_abs="$1"
   # Read the .dSYM rather than the binary: with split-debuginfo = "packed" the
   # DWARF lives in the bundle, and the binary alone would yield symbols with no
   # line numbers.
@@ -111,19 +112,12 @@ extract_macos_symbols() {
     exit 1
   fi
 
-  # A dSYM carries DWARF but not __eh_frame, which stays in the linked binary,
-  # and dump_syms reads a single file with no macOS equivalent of the .pdb/.exe
-  # re-pairing it does on Windows. Requiring CFI here would fail every macOS
-  # release; the warning keeps the gap visible instead.
-  #
-  # --module-name must match the executable a crash report names, which is
-  # Contents/MacOS/gitcomet in the bundle.
   "${repo_root}/scripts/emit-breakpad-symbols.sh" \
     --input "$symbol_input" \
+    --unwind-binary "$bin_src" \
     --store "$symbols_abs" \
     --arch "$arch" \
-    --module-name gitcomet \
-    --allow-missing-cfi
+    --module-name gitcomet
 
   SYMBOL_INPUT="$symbol_input"
 }

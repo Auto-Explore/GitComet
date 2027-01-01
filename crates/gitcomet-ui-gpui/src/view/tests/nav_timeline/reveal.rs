@@ -75,3 +75,62 @@ fn input_at_the_activated_repo_supersedes_its_deferred_reveal(cx: &mut gpui::Tes
 
     assert_history(&view, cx, 2, None);
 }
+
+#[gpui::test]
+fn an_extension_history_diff_in_another_tab_is_one_visit(cx: &mut gpui::TestAppContext) {
+    let (views, view, cx) = open_window_with_views(cx, 2);
+    views.enter_queue(&view, cx, 1);
+    views.visit(&view, cx, 1, REVIEW);
+    let origin = assert_review(&view, cx, 1, REVIEW, Live);
+    let (host, repository) = host_and_repository(&view, cx, 2);
+    let target = DiffTarget::working_tree("src/file.rs".into(), DiffArea::Unstaged);
+    let side = SidePanelPlacement::RightEdge;
+    cx.update(|_, app| {
+        host.open_history_diff(&repository, target.clone(), Some(side), app)
+            .unwrap()
+    });
+    settle(&view, cx);
+    let landing = assert_history(&view, cx, 2, None);
+    let primary = test_support::diff_renderer(cx, &view);
+    cx.update(|_, app| {
+        let renderer = primary.read(app);
+        assert_eq!(renderer.rendered_diff_target(), Some(&target));
+        assert_eq!(
+            renderer.effective_placement(),
+            crate::view::DiffPlacement::Side(side)
+        );
+    });
+    step(&view, cx, false);
+    assert_eq!(assert_review(&view, cx, 1, REVIEW, Live), origin);
+    step(&view, cx, true);
+    assert_eq!(assert_history(&view, cx, 2, None), landing);
+}
+
+#[gpui::test]
+fn an_extension_history_diff_respects_a_pending_unsaved_edits_prompt(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = open_window(cx, 1);
+    let (host, repository) = host_and_repository(&view, cx, 1);
+    let primary = test_support::diff_renderer(cx, &view);
+    let before = cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.pending_unsaved_file_edits_prompt = Some(UnsavedFileEditsPrompt {
+                action: UnsavedFileEditsAction::QuitApp,
+                files: vec!["a".into()],
+                waiting_for_writes: false,
+            });
+            let before = primary.read(cx).placement();
+            let target = DiffTarget::working_tree("b".into(), DiffArea::Unstaged);
+            host.open_history_diff(&repository, target, Some(SidePanelPlacement::LeftEdge), cx)
+                .unwrap();
+            before
+        })
+    });
+    settle(&view, cx);
+    cx.update(|_, app| {
+        let renderer = primary.read(app);
+        assert_eq!(renderer.placement(), before);
+        assert!(renderer.rendered_diff_target().is_none());
+    });
+}

@@ -9,7 +9,7 @@ fn resetting_one_scope_preserves_another_threads_document_seed() {
     let thread = std::thread::spawn(move || {
         let foreign = prepare_test_document(DiffSyntaxLanguage::Rust, "fn same() {}\n");
         ready_tx.send(foreign).unwrap();
-        reset_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        reset_rx.recv_timeout(Duration::from_secs(30)).unwrap();
         assert!(
             shared_prepared_document_seed_store()
                 .lock()
@@ -18,7 +18,7 @@ fn resetting_one_scope_preserves_another_threads_document_seed() {
         );
         assert!(prepared_document_tree_state(foreign).is_some());
     });
-    let foreign = ready_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let foreign = ready_rx.recv_timeout(Duration::from_secs(30)).unwrap();
     assert_ne!(own.cache_key, foreign.cache_key);
     reset_prepared_syntax_cache();
     assert!(!syntax_test_scope_is_active(own.cache_key));

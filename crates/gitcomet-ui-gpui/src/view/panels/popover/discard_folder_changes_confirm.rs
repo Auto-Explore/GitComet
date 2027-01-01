@@ -41,7 +41,10 @@ pub(super) fn panel(
         ),
         components::Button::new("discard_folder_changes_go", "Discard")
             .style(components::ButtonStyle::Danger)
-            .disabled(count == 0)
+            .disabled_when(
+                count == 0,
+                "There are no changes to discard in this folder.",
+            )
             .on_click(theme, cx, move |this, _e, _w, cx| {
                 let mut paths = this
                     .details_pane
@@ -53,9 +56,11 @@ pub(super) fn panel(
                         repo_id,
                         path: paths.remove(0),
                     }),
-                    _ => this
-                        .store
-                        .dispatch(Msg::DiscardWorktreeChangesPaths { repo_id, paths }),
+                    _ => this.store.dispatch(Msg::DiscardWorktreeChangesPaths {
+                        repo_id,
+                        paths,
+                        target: gitcomet_core::submodule_checkout::DiscardTarget::Index,
+                    }),
                 }
                 this.close_popover(cx);
             }),

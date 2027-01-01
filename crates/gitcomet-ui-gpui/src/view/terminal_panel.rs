@@ -887,20 +887,39 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) {
         self.pending_terminal_shutdown_prompt = None;
-        if self.request_late_close_guards(&prompt.action, cx) {
+        if !self.group_close_still_valid(&prompt.action, cx)
+            || self.request_late_close_guards(&prompt.action, cx)
+        {
             return;
         }
         self.perform_close_action(prompt.action, window, cx);
     }
 
-    /// Terminates the action's terminals and performs it. Every guard has
-    /// passed by the time this runs.
+    pub(crate) fn shutdown_all_terminals(&self) {
+        for session in self.terminal_sessions.values() {
+            for instance in &session.instances {
+                shutdown_terminal_instance(instance, true);
+            }
+        }
+    }
+
+    /// A delete can start while a later confirmation is open. Check again
+    /// before shutting down any terminals, including those in other windows.
     pub(in crate::view) fn perform_close_action(
         &mut self,
         action: TerminalShutdownAction,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if action == TerminalShutdownAction::QuitApp {
+            self.pending_quit_other_views.clear();
+            // Release this root before the app visits every window.
+            cx.defer(crate::app::confirm_quit);
+            return;
+        }
+        if !self.group_close_still_valid(&action, cx) || self.recheck_window_deletes(&action, cx) {
+            return;
+        }
         terminate_terminals_for_action(self, &action);
         match action {
             TerminalShutdownAction::CloseRepo { repo_id } => {
@@ -910,6 +929,7 @@ impl GitCometView {
             TerminalShutdownAction::CloseRepos {
                 repo_ids,
                 activate_after,
+                ..
             } => {
                 self.store.dispatch(Msg::CloseRepos {
                     repo_ids,
@@ -961,20 +981,7 @@ impl GitCometView {
                     crate::app::finish_workspace_delete(cx, window_id, workspace_id);
                 });
             }
-            TerminalShutdownAction::QuitApp => {
-                for weak in self.pending_quit_other_views.drain(..) {
-                    if let Some(view) = weak.upgrade() {
-                        view.update(cx, |v, _cx| {
-                            for session in v.terminal_sessions.values() {
-                                for instance in &session.instances {
-                                    shutdown_terminal_instance(instance, true);
-                                }
-                            }
-                        });
-                    }
-                }
-                cx.defer(crate::app::finish_quit_or_restart);
-            }
+            TerminalShutdownAction::QuitApp => unreachable!("quit is handled by the app"),
         }
     }
 
@@ -1174,30 +1181,31 @@ impl GitCometView {
         )
     }
 
+    fn clearable_terminal_session(&self, repo_id: RepoId, cx: &gpui::App) -> Option<u64> {
+        let session = self.terminal_sessions.get(&repo_id)?.active_instance()?;
+        session
+            .viewport
+            .read(cx)
+            .term_lock
+            .as_ref()
+            .map(|_| session.session_seq)
+    }
+
     fn render_terminal_header(
         &mut self,
         theme: AppTheme,
-        active_repo: RepoId,
+        repo_id: RepoId,
         tabs: &[SharedString],
         active_index: usize,
         focused: bool,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let external_repo = active_repo;
-        let clear_repo = active_repo;
-        let clear_session = self
-            .terminal_sessions
-            .get(&active_repo)
-            .and_then(|s| s.active_instance())
-            .filter(|instance| instance.viewport.read(cx).term_lock.is_some())
-            .map(|instance| instance.session_seq);
-        let close_repo = active_repo;
-        let repo_id = active_repo;
+        let clear_session = self.clearable_terminal_session(repo_id, cx);
         let ui_scale = crate::ui_scale::UiScale::current(cx);
         let control_height = components::control_height(ui_scale);
 
         let icon_btn =
-            move |id: &'static str, icon: &'static str, tip: &'static str, disabled: bool| {
+            move |id: &'static str, icon, tip: &'static str, reason: Option<&'static str>| {
                 div()
                     .id(id)
                     .flex()
@@ -1205,16 +1213,18 @@ impl GitCometView {
                     .justify_center()
                     .size(control_height)
                     .rounded(px(theme.radii.row))
-                    .control_interaction(
+                    .control_interaction_with_help(
+                        theme,
                         InteractionStyle::new(theme),
-                        InteractionState::default().disabled(disabled),
+                        InteractionState::default(),
+                        reason.map(Into::into),
+                        Some((tip.into(), Vec::new())),
                     )
                     .child(svg_icon(
                         icon,
                         theme.colors.foreground.primary,
                         ui_scale.px(14.0),
                     ))
-                    .gitcomet_tooltip(theme, tip.into())
             };
 
         let mut tabs_row = div()
@@ -1344,13 +1354,13 @@ impl GitCometView {
                             "terminal_open_external",
                             "icons/open_external.svg",
                             "Open in external terminal",
-                            false,
+                            None,
                         )
                         .on_activate(
                             false,
                             controls::ControlActivation::Action,
                             cx.listener(move |this, _e: &gpui::ClickEvent, _window, cx| {
-                                this.open_external_terminal_for_repo(external_repo, cx);
+                                this.open_external_terminal_for_repo(repo_id, cx);
                             }),
                         ),
                     )
@@ -1359,7 +1369,9 @@ impl GitCometView {
                             "terminal_clear",
                             "icons/broom.svg",
                             "Clear Screen and Scrollback",
-                            clear_session.is_none(),
+                            clear_session
+                                .is_none()
+                                .then_some("There is no active terminal buffer."),
                         )
                         .debug_selector(|| "terminal_clear".to_string())
                         .on_activate(
@@ -1367,7 +1379,7 @@ impl GitCometView {
                             controls::ControlActivation::Action,
                             cx.listener(move |this, _e: &gpui::ClickEvent, window, cx| {
                                 let Some(viewport) = clear_session.and_then(|seq| {
-                                    this.terminal_viewport_for_session(clear_repo, seq)
+                                    this.terminal_viewport_for_session(repo_id, seq)
                                 }) else {
                                     return;
                                 };
@@ -1388,15 +1400,15 @@ impl GitCometView {
                             "terminal_close",
                             "icons/generic_close.svg",
                             "Close terminal",
-                            false,
+                            None,
                         )
                         .on_activate(
                             false,
                             controls::ControlActivation::Action,
                             cx.listener(move |this, _e: &gpui::ClickEvent, _window, cx| {
                                 cx.stop_propagation();
-                                if !this.request_close_terminal_for_repo(close_repo, cx) {
-                                    this.close_terminal_for_repo(close_repo, cx);
+                                if !this.request_close_terminal_for_repo(repo_id, cx) {
+                                    this.close_terminal_for_repo(repo_id, cx);
                                 }
                             }),
                         ),
@@ -1488,7 +1500,7 @@ impl GitCometView {
                 "terminal_panel_resize",
                 components::ResizeGripAxis::Horizontal,
                 self.terminal_panel_resize.is_some(),
-                Some(theme.colors.stroke.subtle),
+                Some(theme.colors.stroke.default),
             ))
             .on_resize_drag(TerminalPanelResizeDrag)
             .on_mouse_down(
@@ -1521,7 +1533,7 @@ impl GitCometView {
                 MouseButton::Left,
                 cx.listener(|this, _e, _w, cx| {
                     if this.terminal_panel_resize.take().is_some() {
-                        this.schedule_ui_settings_persist(cx);
+                        this.schedule_layout_persist(cx);
                         cx.notify();
                     }
                 }),
@@ -1530,7 +1542,7 @@ impl GitCometView {
                 MouseButton::Left,
                 cx.listener(|this, _e, _w, cx| {
                     if this.terminal_panel_resize.take().is_some() {
-                        this.schedule_ui_settings_persist(cx);
+                        this.schedule_layout_persist(cx);
                         cx.notify();
                     }
                 }),
@@ -1700,13 +1712,7 @@ fn terminate_terminals_for_action(view: &mut GitCometView, action: &TerminalShut
         }
         TerminalShutdownAction::CloseWindow
         | TerminalShutdownAction::DeleteWorkspace { .. }
-        | TerminalShutdownAction::QuitApp => {
-            for session in view.terminal_sessions.values() {
-                for instance in &session.instances {
-                    shutdown_terminal_instance(instance, true);
-                }
-            }
-        }
+        | TerminalShutdownAction::QuitApp => view.shutdown_all_terminals(),
     }
 }
 

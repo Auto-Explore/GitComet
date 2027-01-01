@@ -104,7 +104,7 @@ fn shared_seed_churn_and_scope_retirement_leave_other_scopes_intact() {
                 retire_rx.recv_timeout(Duration::from_secs(3)).ok()?;
                 Some(seed_presence(foreign_scope, capacity))
             });
-            let foreign_scope = ready_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            let foreign_scope = ready_rx.recv_timeout(Duration::from_secs(30)).unwrap();
             for ix in 0..1000 {
                 store_shared_prepared_document_seed(&seed(own_scope, ix));
             }

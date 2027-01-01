@@ -225,16 +225,16 @@ impl CommonRepository {
         }
         let mut stores = self.stores.lock().expect("shared object stores");
         stores.retain(|store| store.strong_count() != 0);
-        let previous = stores
-            .iter()
-            .rev()
-            .filter_map(Weak::upgrade)
-            .find(|store| store.key == key);
-        if let Some(shared) = &previous
-            && shared.reusable.load(Ordering::Acquire)
-        {
-            repo.objects = shared.objects.clone();
-            return shared.clone();
+        let mut previous = None;
+        for shared in stores.iter().rev().filter_map(Weak::upgrade) {
+            if shared.key != key {
+                continue;
+            }
+            if shared.can_reuse_objects_at(repo.objects.path()) {
+                repo.objects = shared.objects.clone();
+                return shared;
+            }
+            previous.get_or_insert(shared);
         }
         let shared = Arc::new(SharedStore {
             // Replacing mappings after an I/O failure preserves interpretation
@@ -379,7 +379,13 @@ struct Request(Arc<Build>);
 
 impl Drop for Request {
     fn drop(&mut self) {
-        let mut state = self.0.state.lock().expect("history build");
+        // A lease is also dropped while its holder unwinds, where a second
+        // panic would abort the process.
+        let mut state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         state.requesters -= 1;
         if state.requesters == 0 {
             self.0.cancellation.cancel();
@@ -409,6 +415,16 @@ fn queue(job: Job) -> Result<()> {
 }
 
 impl SharedStore {
+    fn can_reuse_objects_at(&self, path: &Path) -> bool {
+        let origin = self.objects.path();
+        // Git's worktrees/<id>/../../objects stops resolving once <id> is removed.
+        self.reusable.load(Ordering::Acquire)
+            && (origin == path
+                || !origin
+                    .components()
+                    .any(|c| c == std::path::Component::ParentDir))
+    }
+
     /// Whether a fresh open of `repo` would attach this store again.
     pub fn is_current(&self, repo: &gix::Repository, private_scope: u64) -> bool {
         self.reusable.load(Ordering::Acquire) && StoreKey::read(repo, private_scope) == self.key
@@ -583,6 +599,31 @@ impl Drop for CommonRepository {
 mod tests {
     use super::*;
     use gitcomet_core::domain::HistoryMode;
+
+    #[test]
+    fn dropping_the_last_request_cancels_a_build_whose_lock_is_poisoned() {
+        let build = Arc::new(Build {
+            state: Mutex::new(BuildState {
+                progress: None,
+                result: None,
+                requesters: 1,
+            }),
+            changed: Condvar::new(),
+            cancellation: CancellationToken::new(),
+        });
+        let request = Request(build.clone());
+        let poisoner = build.clone();
+        std::thread::spawn(move || {
+            let _state = poisoner.state.lock().unwrap();
+            panic!("poison the build's lock");
+        })
+        .join()
+        .unwrap_err();
+        assert!(build.state.is_poisoned());
+
+        drop(request);
+        assert!(build.cancellation.is_cancelled());
+    }
 
     #[test]
     fn released_directory_identities_allow_parent_renames_without_reusing_old_keys() {

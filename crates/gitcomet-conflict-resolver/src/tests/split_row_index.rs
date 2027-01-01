@@ -1356,6 +1356,85 @@ fn resolved_output_projection_deep_range_walk_matches_point_lookups() {
 }
 
 #[test]
+fn resolved_output_projection_reads_a_sparse_fragment_across_its_checkpoints() {
+    let mut text: String = (0..(LARGE_CONFLICT_BLOCK_DIFF_MAX_LINES + 700))
+        .map(|line_ix| format!("line-{line_ix}\n"))
+        .collect();
+    text.push_str("unterminated tail");
+    let expected: Vec<String> = text.split('\n').map(str::to_string).collect();
+    let segments = vec![ConflictSegment::Text(text.into())];
+    let projection = ResolvedOutputProjection::from_segments(&segments);
+    assert_eq!(projection.len(), expected.len());
+
+    let last = expected.len() - 1;
+    for range in [
+        0..expected.len(),
+        255..258,
+        256..600,
+        511..513,
+        last - 2..last + 1,
+        last..last + 5,
+    ] {
+        let mut walked = Vec::new();
+        projection.for_each_line_text_in_range(&segments, range.clone(), |line_ix, line| {
+            walked.push((line_ix, line.to_string()));
+        });
+        let visible = range.start..range.end.min(expected.len());
+        assert_eq!(
+            walked,
+            visible
+                .clone()
+                .map(|line_ix| (line_ix, expected[line_ix].clone()))
+                .collect::<Vec<_>>(),
+            "range walk over {range:?}"
+        );
+        for line_ix in visible {
+            assert_eq!(
+                projection.line_text(&segments, line_ix).as_deref(),
+                Some(expected[line_ix].as_str()),
+                "point lookup of line {line_ix}"
+            );
+        }
+    }
+}
+
+/// `cargo test -p gitcomet-conflict-resolver --lib timing_sparse_projection --
+/// --ignored --nocapture`: reading a long conflict-free stretch of the resolved
+/// output as a whole, as it is after each pick, and as one painted window.
+#[test]
+#[ignore = "timing probe"]
+fn timing_sparse_projection_line_reads() {
+    for lines in [20_000usize, 40_000, 150_000] {
+        let mut input: String = (0..lines)
+            .map(|ix| format!("    let value_{ix} = compute(ix, {ix});\n"))
+            .collect();
+        input.push_str("<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\ntail\n");
+        let segments = parse_conflict_markers(&input);
+        let projection = ResolvedOutputProjection::from_segments(&segments);
+        let best_read = |range: std::ops::Range<usize>, rounds: usize| {
+            (0..rounds)
+                .map(|_| {
+                    let started = std::time::Instant::now();
+                    let mut bytes = 0usize;
+                    projection.for_each_line_text_in_range(&segments, range.clone(), |_, line| {
+                        bytes += line.len();
+                    });
+                    std::hint::black_box(bytes);
+                    started.elapsed()
+                })
+                .min()
+                .unwrap_or_default()
+        };
+        let window_start = projection.len() / 2 + 200;
+        println!(
+            "timing sparse_projection lines {lines} whole_output {:?} window_of_60 {:?}",
+            best_read(0..projection.len(), 5),
+            best_read(window_start..window_start + 60, 50)
+        );
+    }
+}
+
+#[test]
 fn derive_region_resolution_updates_from_segments_uses_block_choices() {
     use gitcomet_core::conflict_session::ConflictRegionResolution as R;
     use gitcomet_core::merge::{MergeSource, OrderedSelection};

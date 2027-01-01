@@ -44,19 +44,22 @@ pub(in super::super) fn model(
         ));
     }
     items.push(ContextMenuItem::Separator);
-    let mut entry = |label: &str, icon: &'static str, disabled: bool, action: ContextMenuAction| {
+    let mut entry = |label: &str,
+                     icon: &'static str,
+                     disabled_reason: Option<SharedString>,
+                     action: ContextMenuAction| {
         items.push(ContextMenuItem::Entry {
             label: label.to_owned().into(),
             icon: Some(icon.into()),
             shortcut: None,
-            disabled,
+            disabled_reason,
             action: Box::new(action),
         });
     };
     entry(
         "Open file at this commit",
         "icons/file.svg",
-        false,
+        None,
         ContextMenuAction::OpenFileAtCommit {
             repo_id,
             commit_id: commit_id.clone(),
@@ -66,7 +69,13 @@ pub(in super::super) fn model(
     entry(
         "Open file at parent",
         "icons/file.svg",
-        commit.is_none_or(|commit| commit.parent_ids.is_empty()),
+        match commit {
+            None => Some("Parent information for this commit is unavailable.".into()),
+            Some(commit) if commit.parent_ids.is_empty() => {
+                Some("This commit has no parent.".into())
+            }
+            _ => None,
+        },
         ContextMenuAction::OpenFileAtCommitParent {
             repo_id,
             commit_id: commit_id.clone(),
@@ -76,7 +85,7 @@ pub(in super::super) fn model(
     entry(
         "Show changes to this file",
         "icons/open_external.svg",
-        false,
+        None,
         ContextMenuAction::ShowFileChangesAtCommit {
             repo_id,
             commit_id: commit_id.clone(),
@@ -86,7 +95,7 @@ pub(in super::super) fn model(
     entry(
         "Reveal in history",
         "icons/history.svg",
-        false,
+        None,
         ContextMenuAction::RevealHistoryCommit {
             repo_id,
             commit_id: commit_id.clone(),
@@ -95,10 +104,8 @@ pub(in super::super) fn model(
     entry(
         "Copy SHA",
         "icons/copy.svg",
-        false,
-        ContextMenuAction::CopyCommitSha {
-            commit_id: commit_id.clone(),
-        },
+        None,
+        ShaKind::Commit.action(commit_id.clone()),
     );
     items.push(ContextMenuItem::Separator);
     if !is_submodule {

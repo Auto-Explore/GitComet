@@ -1,4 +1,5 @@
 use super::*;
+use crate::repo::conflict_stages::gix_index_stage_blob_bytes_optional;
 
 fn open_repo(workdir: &Path) -> gix::Repository {
     gix::open(workdir).unwrap()
@@ -48,35 +49,23 @@ fn test_git_config_get_existing_key() {
 }
 
 #[test]
-fn test_git_config_get_with_scope_local_ignores_worktree_config() {
-    let tmp = tempfile::tempdir().unwrap();
-    let workdir = tmp.path();
-    gitcomet_core::test_support::git_fixture::git_command()
-        .arg("-C")
-        .arg(workdir)
-        .arg("init")
-        .output()
-        .unwrap();
-    gitcomet_core::test_support::git_fixture::git_command()
-        .arg("-C")
-        .arg(workdir)
-        .args(["config", "extensions.worktreeConfig", "true"])
-        .output()
-        .unwrap();
-    gitcomet_core::test_support::git_fixture::git_command()
-        .arg("-C")
-        .arg(workdir)
-        .args(["config", "--worktree", "mergetool.fake.cmd", "worktree-cmd"])
-        .output()
-        .unwrap();
+fn worktree_config_is_repository_controlled() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    init_repo(root);
+    git_config(root, &["extensions.worktreeConfig", "true"]);
+    let key = "mergetool.fake.cmd";
+    git_config(root, &["--worktree", key, "worktree-cmd"]);
 
-    let repo = open_repo(workdir);
+    let repo = open_repo_with_trusted_config(root, &[]);
     assert_eq!(
-        git_config_get(&repo, "mergetool.fake.cmd").unwrap(),
-        Some("worktree-cmd".to_string())
+        git_config_get_with_scope(&repo, key, GitConfigScope::Repository)
+            .unwrap()
+            .as_deref(),
+        Some("worktree-cmd")
     );
     assert_eq!(
-        git_config_get_with_scope(&repo, "mergetool.fake.cmd", GitConfigScope::Local).unwrap(),
+        git_config_get_with_scope(&repo, key, GitConfigScope::Trusted).unwrap(),
         None
     );
 }
@@ -385,7 +374,7 @@ fn test_choose_mergetool_name_errors_when_no_tool_configured() {
     let err = choose_mergetool_name(None, None, GuiDefault::False, false).unwrap_err();
     assert!(matches!(
         err.kind(),
-        ErrorKind::Backend(message) if message.contains("merge.tool or merge.guitool")
+        ErrorKind::Git(failure) if failure.id() == GitFailureId::MergetoolNotConfigured
     ));
 }
 
@@ -818,6 +807,28 @@ fn repo_local_tool_path_yields_to_trusted_path_without_consent() {
     );
     let cfg = resolve_mergetool_config(&repo, false).unwrap();
     assert_eq!(cfg.tool_path.as_deref(), Some("/opt/trusted-tool"));
+}
+
+#[test]
+fn worktree_mergetool_command_requires_consent_and_respects_trusted_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    init_repo(root);
+    git_config(root, &["extensions.worktreeConfig", "true"]);
+    git_config(root, &["--worktree", "mergetool.fake.cmd", "worktree-cmd"]);
+
+    let repo = open_repo_with_trusted_config(root, &["merge.tool=fake"]);
+    let err = resolve_mergetool_config(&repo, false).unwrap_err();
+    assert!(err.to_string().contains("mergetool.fake.cmd"), "{err}");
+
+    let trusted =
+        open_repo_with_trusted_config(root, &["merge.tool=fake", "mergetool.fake.cmd=trusted-cmd"]);
+    let cfg = resolve_mergetool_config(&trusted, false).unwrap();
+    assert_eq!(cfg.tool_cmd.as_deref(), Some("trusted-cmd"));
+
+    allow_test_repo_local_mergetool_command(root, "fake");
+    let cfg = resolve_mergetool_config(&repo, false).unwrap();
+    assert_eq!(cfg.tool_cmd.as_deref(), Some("worktree-cmd"));
 }
 
 #[test]

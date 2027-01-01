@@ -1,4 +1,54 @@
 use super::*;
+use crate::git_cli::git_stdout;
+
+#[cfg(unix)]
+#[test]
+fn conflict_session_keeps_stages_without_reading_a_replaced_worktree_link() {
+    test_git_env::ensure_initialized();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    run_git(repo, &["init"]);
+    let ours = hash_blob(repo, b"ours\n");
+    let theirs = hash_blob(repo, b"theirs\n");
+    set_unmerged_stages(repo, "a.txt", None, Some(&ours), Some(&theirs));
+    let external = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(external.path(), b"private\n").unwrap();
+    std::os::unix::fs::symlink(external.path(), repo.join("a.txt")).unwrap();
+    let opened = GixBackend.open(repo).unwrap();
+    let session = opened
+        .conflict_session(Path::new("a.txt"), None)
+        .unwrap()
+        .unwrap();
+    assert!(session.current.is_none());
+    assert_eq!(session.ours.as_bytes(), Some(b"ours\n".as_slice()));
+    assert_eq!(session.theirs.as_bytes(), Some(b"theirs\n".as_slice()));
+    assert_eq!(fs::read(external.path()).unwrap(), b"private\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn conflict_session_keeps_both_link_targets_available_for_checkout() {
+    test_git_env::ensure_initialized();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    setup_both_modified_symlink_conflict(repo, "link", "ours.txt", "theirs.txt");
+    fs::create_dir(repo.join("ours.txt")).unwrap();
+    let opened = GixBackend.open(repo).unwrap();
+    let path = Path::new("link");
+    let session = opened.conflict_session(path, None).unwrap().unwrap();
+    assert!(session.current.is_none());
+    assert_eq!(session.ours.as_bytes(), Some(b"ours.txt".as_slice()));
+    assert_eq!(session.theirs.as_bytes(), Some(b"theirs.txt".as_slice()));
+    assert!(opened.conflict_file_stages(path).unwrap().is_some());
+    opened
+        .checkout_conflict_side(path, ConflictSide::Theirs)
+        .unwrap();
+    assert_eq!(
+        fs::read_link(repo.join(path)).unwrap(),
+        Path::new("theirs.txt")
+    );
+    assert!(repo.join("ours.txt").is_dir());
+}
 
 #[test]
 fn status_and_conflict_stages_cover_all_conflict_kinds() {
@@ -7,9 +57,7 @@ fn status_and_conflict_stages_cover_all_conflict_kinds() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "seed.txt", "seed\n");
     run_git(repo, &["add", "seed.txt"]);
@@ -238,9 +286,7 @@ fn checkout_conflict_side_resolves_all_conflict_stage_shapes() {
             let repo = dir.path();
 
             run_git(repo, &["init"]);
-            run_git(repo, &["config", "user.email", "you@example.com"]);
-            run_git(repo, &["config", "user.name", "You"]);
-            run_git(repo, &["config", "commit.gpgsign", "false"]);
+            crate::git_cli::configure_test_commits(repo);
 
             write(repo, "seed.txt", "seed\n");
             run_git(repo, &["add", "seed.txt"]);
@@ -379,9 +425,7 @@ fn accept_conflict_deletion_resolves_delete_outcome_conflicts() {
         let repo = dir.path();
 
         run_git(repo, &["init"]);
-        run_git(repo, &["config", "user.email", "you@example.com"]);
-        run_git(repo, &["config", "user.name", "You"]);
-        run_git(repo, &["config", "commit.gpgsign", "false"]);
+        crate::git_cli::configure_test_commits(repo);
 
         write(repo, "seed.txt", "seed\n");
         run_git(repo, &["add", "seed.txt"]);
@@ -445,9 +489,7 @@ fn status_reports_single_conflict_for_modify_delete() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\n");
     run_git(repo, &["add", "a.txt"]);
@@ -501,9 +543,7 @@ fn status_reports_conflict_kind_for_add_add() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "base.txt", "base\n");
     run_git(repo, &["add", "base.txt"]);
@@ -551,9 +591,7 @@ fn conflict_file_stages_preserve_non_utf8_bytes() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     let base_bytes = b"\x00base\xff\n".to_vec();
     let ours_bytes = b"\x00ours\xff\n".to_vec();
@@ -623,9 +661,7 @@ fn checkout_conflict_side_resolves_non_utf8_binary_conflict() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     let base_bytes = b"\x00base\xff\n".to_vec();
     let ours_bytes = b"\x00ours\xff\n".to_vec();
@@ -697,9 +733,7 @@ fn conflict_session_both_deleted_binary_prefers_decision_strategy() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "seed.txt", "seed\n");
     run_git(repo, &["add", "seed.txt"]);
@@ -743,9 +777,7 @@ fn diff_file_text_handles_modify_delete_conflicts() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\n");
     run_git(repo, &["add", "a.txt"]);
@@ -792,9 +824,7 @@ fn checkout_conflict_side_resolves_modify_delete_using_ours() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\n");
     run_git(repo, &["add", "a.txt"]);
@@ -850,9 +880,7 @@ fn checkout_conflict_side_resolves_modify_delete_using_theirs() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\n");
     run_git(repo, &["add", "a.txt"]);
@@ -912,9 +940,7 @@ fn checkout_conflict_side_stages_resolution() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\n");
     run_git(repo, &["add", "a.txt"]);
@@ -970,9 +996,7 @@ fn discard_resolves_merge_conflicts_as_ours_beside_plain_changes() {
     let repo = dir.path();
 
     run_git(repo, &["init"]);
-    run_git(repo, &["config", "user.email", "you@example.com"]);
-    run_git(repo, &["config", "user.name", "You"]);
-    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    crate::git_cli::configure_test_commits(repo);
 
     write(repo, "a.txt", "base\n");
     write(repo, "b.txt", "b\n");
@@ -1023,6 +1047,97 @@ fn discard_resolves_merge_conflicts_as_ours_beside_plain_changes() {
         repo.join(".git/MERGE_HEAD").exists(),
         "the merge stays in progress"
     );
+}
+
+fn override_command(action: &str) -> gitcomet_core::external_tool::MergetoolCommand {
+    let exe = env!("CARGO_BIN_EXE_gitcomet-test-mergetool");
+    gitcomet_core::external_tool::MergetoolCommand::parse(&format!(
+        r#""{exe}" override-{action} $1 "$2" $3 $4"#,
+    ))
+    .unwrap()
+}
+
+#[test]
+fn launch_mergetool_override_uses_the_conflict_stages_and_stages_only_the_result() {
+    test_git_env::ensure_initialized();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    let name = "both $2 & sides.txt";
+    setup_both_modified_text_conflict(repo, name, "ours\n", "theirs\n");
+    run_git(repo, &["config", "merge.tool", "other"]);
+    run_git(repo, &["config", "mergetool.other.cmd", "touch unexpected"]);
+    run_git(repo, &["config", "mergetool.keepTemporaries", "true"]);
+    let config = fs::read(repo.join(".git/config")).unwrap();
+    let opened = GixBackend.open(repo).unwrap();
+    let result = opened
+        .launch_mergetool_with_command(Path::new(name), &override_command("merge"))
+        .unwrap();
+    assert!(result.success, "{result:?}");
+    let expected = b"base\nours\ntheirs\n";
+    assert_eq!(result.merged_contents.as_deref(), Some(expected.as_slice()));
+    assert_eq!(fs::read(repo.join(name)).unwrap(), expected);
+    assert_eq!(
+        git_stdout(repo, &["show", &format!(":{name}")]),
+        "base\nours\ntheirs"
+    );
+    assert!(git_stdout(repo, &["ls-files", "-u"]).is_empty());
+    assert!(!repo.join("unexpected").exists());
+    assert_eq!(fs::read(repo.join(".git/config")).unwrap(), config);
+    let inputs = fs::read_to_string(repo.join(format!("{name}.inputs"))).unwrap();
+    assert_eq!(inputs.lines().count(), 3);
+    for path in inputs.lines().map(Path::new) {
+        assert!(path.is_absolute() && !path.starts_with(repo));
+        assert!(!path.exists());
+    }
+}
+
+#[test]
+fn launch_mergetool_override_only_opens_unresolved_stages_even_without_a_base() {
+    test_git_env::ensure_initialized();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    setup_both_added_text_conflict(repo, "new.txt", "ours\n", "theirs\n");
+    let opened = GixBackend.open(repo).unwrap();
+    let command = override_command("merge");
+    let launch = || opened.launch_mergetool_with_command(Path::new("new.txt"), &command);
+    let result = launch().unwrap();
+    assert!(result.success, "{result:?}");
+    assert_eq!(git_stdout(repo, &["show", ":new.txt"]), "ours\ntheirs");
+
+    fs::remove_file(repo.join("new.txt.inputs")).unwrap();
+    fs::write(repo.join("new.txt"), "later edit\n").unwrap();
+    let retry = launch();
+    assert!(!repo.join("new.txt.inputs").exists(), "{retry:?}");
+    assert!(retry.unwrap_err().to_string().contains("no longer"));
+    assert_eq!(fs::read(repo.join("new.txt")).unwrap(), b"later edit\n");
+    assert_eq!(git_stdout(repo, &["show", ":new.txt"]), "ours\ntheirs");
+}
+
+#[test]
+fn launch_mergetool_override_keeps_failed_or_unresolved_conflicts_unstaged() {
+    test_git_env::ensure_initialized();
+    for action in ["fail", "markers", "noop"] {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        setup_both_modified_text_conflict(repo, "a.txt", "ours\n", "theirs\n");
+        let index = git_stdout(repo, &["ls-files", "-u"]);
+        assert!(!index.is_empty());
+        let opened = GixBackend.open(repo).unwrap();
+        let result =
+            opened.launch_mergetool_with_command(Path::new("a.txt"), &override_command(action));
+        if action == "markers" {
+            let error = result.unwrap_err();
+            assert!(
+                error.to_string().contains("unresolved conflict markers"),
+                "{error}"
+            );
+        } else {
+            let result = result.unwrap();
+            assert!(!result.success, "{result:?}");
+            assert_eq!(result.output.exit_code, Some(i32::from(action == "fail")));
+        }
+        assert_eq!(git_stdout(repo, &["ls-files", "-u"]), index);
+    }
 }
 
 #[cfg(unix)]

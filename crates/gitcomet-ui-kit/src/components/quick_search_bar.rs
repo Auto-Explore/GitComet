@@ -10,26 +10,24 @@
 //! rather than disappearing.
 
 use super::shortcut_keys::secondary_shortcut;
-use super::{Button, ButtonStyle, ContextMenuEntry, ContextMenuIconSlot, control_height};
+use super::{
+    Button, ButtonStyle, ContextMenuEntry, ContextMenuIconSlot, SIDEBAR_COMPACT_WIDTH_PX,
+    SIDEBAR_INPUT_INSET_PX, control_height,
+};
 use crate::icons::svg_icon;
+use crate::interaction::{ControlActivation, ControlInteractionExt as _};
 use crate::theme::{AppTheme, with_alpha};
 use crate::tooltip::GitCometTooltipExt as _;
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Bounds, Context, Div, Pixels, SharedString, Window, anchored, canvas, deferred,
-    div, point, px,
+    AnyElement, Bounds, Context, Div, Pixels, SharedString, Window, canvas, deferred, div, point,
+    px,
 };
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// The bar's match case, whole word and regex toggles.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct SearchToggles {
-    pub match_case: bool,
-    pub whole_word: bool,
-    pub regex: bool,
-}
+pub use gitcomet_base::TextSearchOptions as SearchToggles;
 
 pub const QUICK_SEARCH_PREV_MATCH_TOOLTIP: &str = "Previous match";
 pub const QUICK_SEARCH_NEXT_MATCH_TOOLTIP: &str = "Next match";
@@ -86,6 +84,7 @@ fn close_tooltip() -> (SharedString, Vec<SharedString>) {
 }
 
 type BarCallback<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
+type StepCallback<V> = Rc<dyn Fn(&mut V, bool, &mut Window, &mut Context<V>)>;
 type OptionsCallback<V> = Rc<dyn Fn(&mut V, SearchToggles, &mut Window, &mut Context<V>)>;
 
 /// What the bar's match label reports.
@@ -106,11 +105,37 @@ pub enum QuickSearchStatus {
         total: usize,
         complete: bool,
     },
+    /// A search over several files: `total` matches in `files` of them,
+    /// `current` the focused one's zero-based index over all of them.
+    /// `complete` is false while files are still being searched.
+    Stream {
+        current: Option<usize>,
+        total: usize,
+        files: usize,
+        complete: bool,
+    },
     /// The search could not run.
     Failed,
 }
 
 impl QuickSearchStatus {
+    fn navigation_blocker(self) -> &'static str {
+        match self {
+            Self::Empty => "Enter a search term first.",
+            Self::InvalidRegex => "Fix the regular expression first.",
+            Self::Searching => "Wait for search results.",
+            Self::Failed => "The search failed. Try another query.",
+            Self::NoMatches => "No matches were found.",
+            Self::Position {
+                complete: false, ..
+            }
+            | Self::Stream {
+                complete: false, ..
+            } => "Wait for search results.",
+            Self::Position { .. } | Self::Stream { .. } => "There are no matches to navigate to.",
+        }
+    }
+
     pub fn label(self) -> SharedString {
         match self {
             Self::Empty | Self::NoMatches => "No matches".into(),
@@ -129,6 +154,36 @@ impl QuickSearchStatus {
                     None => format!("{total}{more} matches").into(),
                 }
             }
+            Self::Stream {
+                current,
+                total,
+                files,
+                complete,
+            } => {
+                let more = if complete { "" } else { "+" };
+                let files = match files {
+                    1 => "1 file".to_string(),
+                    files => format!("{files} files"),
+                };
+                match current {
+                    Some(ix) => format!("{} of {total}{more} in {files}", ix + 1).into(),
+                    None => format!("{total}{more} in {files}").into(),
+                }
+            }
+        }
+    }
+
+    fn brief_label(self) -> SharedString {
+        match self {
+            Self::Position {
+                current: None,
+                total,
+                complete,
+            } => format!("{total}{}", if complete { "" } else { "+" }).into(),
+            Self::InvalidRegex => "Invalid".into(),
+            Self::Searching => "…".into(),
+            Self::NoMatches => "None".into(),
+            _ => self.label(),
         }
     }
 
@@ -171,6 +226,8 @@ pub struct QuickSearchFeatures {
     pub toggles: bool,
     pub newline: bool,
     pub navigation: bool,
+    /// The match label names files too ("7 of 23 in 4 files").
+    pub wide_label: bool,
 }
 
 /// Fixed widths, in design pixels at 100%, before the ui scale.
@@ -178,6 +235,12 @@ const PAD_X_PX: f32 = 4.0;
 const GAP_PX: f32 = 2.0;
 const ICON_SLOT_PX: f32 = 22.0;
 const LABEL_PX: f32 = 72.0;
+/// The label slot for [`QuickSearchStatus::Stream`]: "999 of 9999+ in 99 files".
+const WIDE_LABEL_PX: f32 = 168.0;
+
+fn label_px(wide: bool) -> f32 {
+    if wide { WIDE_LABEL_PX } else { LABEL_PX }
+}
 /// The narrowest input any tier but [`QuickSearchTier::Minimal`] accepts.
 const MIN_INPUT_PX: f32 = 120.0;
 /// The input's width when a floating bar has room to spare.
@@ -185,6 +248,29 @@ const FLOATING_INPUT_PX: f32 = 220.0;
 /// Width a tier must clear by before the bar grows back into it, so a width
 /// right on a boundary does not flip tiers each frame.
 const HYSTERESIS_PX: f32 = 8.0;
+const SIDEBAR_FULL_WIDTH_PX: f32 = 320.0;
+const SIDEBAR_ICON_SLOT_PX: f32 = 26.0;
+const SIDEBAR_RADIUS_PX: f32 = 5.0;
+
+enum Placement {
+    Docked,
+    Floating,
+    Sidebar(gpui::FocusHandle),
+}
+
+fn sidebar_tier(width: Pixels, scale: UiScale) -> QuickSearchTier {
+    let panel = width + scale.px(SIDEBAR_INPUT_INSET_PX) * 2.0;
+    // The match label grows with the UI font while the toggle buttons
+    // have fixed slots. Keep room for the query before showing them inline.
+    let extra_label = (scale.ui_text(LABEL_PX) - scale.px(LABEL_PX)).max(px(0.0));
+    if panel >= scale.px(SIDEBAR_FULL_WIDTH_PX) + extra_label {
+        QuickSearchTier::NoNavigation
+    } else if panel > scale.px(SIDEBAR_COMPACT_WIDTH_PX) {
+        QuickSearchTier::Overflow
+    } else {
+        QuickSearchTier::Minimal
+    }
+}
 
 struct Widths {
     icon_button: Pixels,
@@ -229,7 +315,7 @@ fn tier_width(
                 controls.extend([w.option_button; 3]);
             }
             if tier == QuickSearchTier::Full {
-                controls.push(ui_scale.px(LABEL_PX));
+                controls.push(ui_scale.px(label_px(features.wide_label)));
                 controls.extend([w.icon_button; 2]);
             }
         }
@@ -314,10 +400,34 @@ impl QuickSearchState {
 }
 
 struct Navigation<V> {
-    can_step: bool,
-    on_prev: BarCallback<V>,
-    on_next: BarCallback<V>,
+    disabled_reason: Option<&'static str>,
+    on_step: StepCallback<V>,
 }
+
+struct MatchStep {
+    suffix: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    key: &'static str,
+    forward: bool,
+}
+
+const MATCH_STEPS: [MatchStep; 2] = [
+    MatchStep {
+        suffix: "prev",
+        icon: "icons/arrow_up.svg",
+        label: QUICK_SEARCH_PREV_MATCH_TOOLTIP,
+        key: "F2",
+        forward: false,
+    },
+    MatchStep {
+        suffix: "next",
+        icon: "icons/arrow_down.svg",
+        label: QUICK_SEARCH_NEXT_MATCH_TOOLTIP,
+        key: "F3",
+        forward: true,
+    },
+];
 
 /// Builder for the quick search bar. Element ids and debug selectors are
 /// derived from `id_prefix`: `{prefix}_input_slot`, `{prefix}_icon`,
@@ -333,7 +443,8 @@ pub struct QuickSearchBar<V: 'static> {
     on_newline: Option<BarCallback<V>>,
     navigation: Option<Navigation<V>>,
     on_close: Option<BarCallback<V>>,
-    floating: bool,
+    placement: Placement,
+    wide_label: bool,
 }
 
 impl<V: 'static> QuickSearchBar<V> {
@@ -351,7 +462,8 @@ impl<V: 'static> QuickSearchBar<V> {
             on_newline: None,
             navigation: None,
             on_close: None,
-            floating: false,
+            placement: Placement::Docked,
+            wide_label: false,
         }
     }
 
@@ -367,7 +479,12 @@ impl<V: 'static> QuickSearchBar<V> {
     /// A bar that floats over content: it keeps a natural width and sits at
     /// the right of the space it is given. Without this the bar fills it.
     pub fn floating(mut self) -> Self {
-        self.floating = true;
+        self.placement = Placement::Floating;
+        self
+    }
+
+    pub fn sidebar(mut self, input: gpui::FocusHandle) -> Self {
+        self.placement = Placement::Sidebar(input);
         self
     }
 
@@ -395,14 +512,20 @@ impl<V: 'static> QuickSearchBar<V> {
     pub fn navigation(
         mut self,
         can_step: bool,
-        on_prev: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
-        on_next: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+        on_step: impl Fn(&mut V, bool, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
         self.navigation = Some(Navigation {
-            can_step,
-            on_prev: Rc::new(on_prev),
-            on_next: Rc::new(on_next),
+            disabled_reason: (!can_step).then_some(self.status.navigation_blocker()),
+            on_step: Rc::new(on_step),
         });
+        self
+    }
+
+    /// Reserves the wide match label slot for a host whose status can name
+    /// files ([`QuickSearchStatus::Stream`]). The host sets it for every
+    /// status, so the bar keeps one width while results arrive.
+    pub fn wide_label(mut self, wide: bool) -> Self {
+        self.wide_label = wide;
         self
     }
 
@@ -420,6 +543,7 @@ impl<V: 'static> QuickSearchBar<V> {
             toggles: self.options.is_some(),
             newline: self.on_newline.is_some(),
             navigation: self.navigation.is_some(),
+            wide_label: self.wide_label,
         }
     }
 
@@ -428,10 +552,21 @@ impl<V: 'static> QuickSearchBar<V> {
     /// bar that is the whole width it may grow to.
     pub fn render(self, theme: AppTheme, ui_scale: UiScale, cx: &mut Context<V>) -> Div {
         let features = self.features();
-        let tier = self.state.tier();
         let state = Rc::clone(&self.state);
         let owner = cx.entity_id();
-        let floating = self.floating;
+        let floating = matches!(self.placement, Placement::Floating);
+        let sidebar_focus = match &self.placement {
+            Placement::Sidebar(focus) => Some(focus.clone()),
+            _ => None,
+        };
+        let sidebar = sidebar_focus.is_some();
+        let tier = if sidebar {
+            state.width.get().map_or(QuickSearchTier::Minimal, |width| {
+                sidebar_tier(width, ui_scale)
+            })
+        } else {
+            state.tier()
+        };
         let natural_width = floating
             .then(|| {
                 [QuickSearchTier::Full, QuickSearchTier::NoNavigation]
@@ -444,8 +579,8 @@ impl<V: 'static> QuickSearchBar<V> {
         let bar = self.render_bar(tier, theme, ui_scale, cx).w_full();
         // A tier without the in-row label shows the status under the bar;
         // not for an empty query, which would only add a line.
-        let label = status.label();
-        let status_line = (!(features.navigation && tier.shows_navigation())
+        let status_line = (!sidebar
+            && !(features.navigation && tier.shows_navigation())
             && status != QuickSearchStatus::Empty)
             .then(|| {
                 div()
@@ -460,7 +595,7 @@ impl<V: 'static> QuickSearchBar<V> {
                         let prefix = prefix.clone();
                         move || format!("{prefix}_match_label")
                     })
-                    .child(label)
+                    .child(status.label())
             });
         let column = div()
             .flex()
@@ -489,8 +624,11 @@ impl<V: 'static> QuickSearchBar<V> {
                         if state.width.replace(Some(width)) == Some(width) {
                             return;
                         }
-                        let next =
-                            quick_search_tier_for_width(width, features, state.tier(), ui_scale);
+                        let next = if sidebar {
+                            sidebar_tier(width, ui_scale)
+                        } else {
+                            quick_search_tier_for_width(width, features, state.tier(), ui_scale)
+                        };
                         if next != state.tier() {
                             state.tier.set(next);
                             if next.shows_toggles() {
@@ -501,7 +639,23 @@ impl<V: 'static> QuickSearchBar<V> {
                             cx.defer(move |cx| cx.notify(owner));
                         }
                     },
-                    |_, _, _, _| {},
+                    move |bounds, _, window, _| {
+                        if let Some(focus) = &sidebar_focus
+                            && focus.is_focused(window)
+                        {
+                            let stroke = if status.is_error() {
+                                theme.colors.sidebar.danger
+                            } else {
+                                theme.colors.interaction.selected_indicator
+                            };
+                            window.paint_quad(
+                                gpui::PaintQuad::new(bounds.dilate(px(1.0)))
+                                    .corner_radii(ui_scale.px(SIDEBAR_RADIUS_PX) + px(1.0))
+                                    .border_widths(1.0)
+                                    .border_color(stroke),
+                            );
+                        }
+                    },
                 )
                 .absolute()
                 .top_0()
@@ -511,6 +665,60 @@ impl<V: 'static> QuickSearchBar<V> {
             .child(column)
     }
 
+    fn sidebar_match_label(
+        &self,
+        tier: QuickSearchTier,
+        theme: AppTheme,
+        ui_scale: UiScale,
+        cx: &mut Context<V>,
+    ) -> AnyElement {
+        let status = self.status;
+        let prefix = self.id_prefix.clone();
+        let label = div()
+            .debug_selector(move || format!("{prefix}_match_label"))
+            .min_w(px(0.0))
+            .overflow_hidden()
+            .text_ellipsis()
+            .h(quick_search_row_height(ui_scale))
+            .mx(ui_scale.px(4.0))
+            .flex()
+            .items_center()
+            .whitespace_nowrap()
+            .text_size(theme.ui_text(12.0))
+            .text_color(
+                if status.is_error() || status == QuickSearchStatus::NoMatches {
+                    theme.colors.sidebar.warning
+                } else {
+                    theme.colors.sidebar.secondary
+                },
+            )
+            .child(if tier.shows_toggles() {
+                status.label()
+            } else {
+                status.brief_label()
+            });
+        let Some(nav) = self
+            .navigation
+            .as_ref()
+            .filter(|nav| nav.disabled_reason.is_none())
+        else {
+            return label.into_any_element();
+        };
+        let on_step = Rc::clone(&nav.on_step);
+        label
+            .id(SharedString::from(format!("{}_step", self.id_prefix)))
+            .cursor_pointer()
+            .gitcomet_tooltip(theme, "Next match (Shift-click for previous)".into())
+            .on_activate(
+                false,
+                ControlActivation::PreserveFocus,
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    on_step(this, !event.modifiers().shift, window, cx);
+                }),
+            )
+            .into_any_element()
+    }
+
     fn render_bar(
         self,
         tier: QuickSearchTier,
@@ -518,6 +726,9 @@ impl<V: 'static> QuickSearchBar<V> {
         ui_scale: UiScale,
         cx: &mut Context<V>,
     ) -> Div {
+        let sidebar = matches!(self.placement, Placement::Sidebar(_));
+        let match_label = (sidebar && self.status != QuickSearchStatus::Empty)
+            .then(|| self.sidebar_match_label(tier, theme, ui_scale, cx));
         let Self {
             id_prefix: prefix,
             state,
@@ -527,185 +738,55 @@ impl<V: 'static> QuickSearchBar<V> {
             on_newline,
             navigation,
             on_close,
-            floating: _,
+            wide_label,
+            ..
         } = self;
-        let id = |suffix: &str| -> SharedString { format!("{prefix}_{suffix}").into() };
-        let selector = |suffix: &str| {
-            let selector = format!("{prefix}_{suffix}");
-            move || selector
-        };
-
-        let w = widths(ui_scale);
-        let option_selected_bg = quick_search_selected_bg(theme);
-        let label_color = status_color(status, theme);
-        let icon_button = |suffix: &str, icon: &'static str, color| {
-            Button::new(id(suffix), "")
-                .start_slot(svg_icon(icon, color, ui_scale.px(14.0)))
-                .borderless()
-                .style(ButtonStyle::Subtle)
-        };
-
-        // Multi-line input grows downwards; the controls stay on the first row.
-        // The bar occludes so a floating one does not click through.
-        let mut bar = div()
-            .occlude()
-            .flex()
-            .items_start()
-            .min_w(px(0.0))
-            .gap(ui_scale.px(GAP_PX))
-            .px(ui_scale.px(PAD_X_PX))
-            .rounded(px(theme.radii.control))
-            .border_1()
-            .border_color(if status.is_error() {
-                theme.colors.status.danger.foreground
-            } else {
-                theme.colors.stroke.default
-            })
-            .bg(theme.colors.surface.raised);
-
-        if tier.shows_icon() {
-            bar = bar.child(
-                div()
-                    .id(id("icon"))
-                    .debug_selector(selector("icon"))
-                    .flex_none()
-                    .w(ui_scale.px(ICON_SLOT_PX))
-                    .h(w.row)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(svg_icon(
-                        QUICK_SEARCH_ICON,
-                        theme.colors.foreground.secondary,
-                        ui_scale.px(13.0),
-                    ))
-                    .gitcomet_tooltip(theme, "Search: type to find or filter".into()),
-            );
-        }
-
-        bar = bar.child(
-            div()
-                .relative()
-                .flex_1()
-                .min_w(px(0.0))
-                // One control row tall at least, the input centred on it.
-                .min_h(w.row)
-                .flex()
-                .flex_col()
-                .justify_center()
-                .debug_selector(selector("input_slot"))
-                .children(input),
-        );
-
+        let has_options = options
+            .as_ref()
+            .is_some_and(|(toggles, _)| *toggles != SearchToggles::default());
+        let layout = BarLayout::new(prefix, theme, ui_scale, sidebar);
+        let w = &layout.widths;
+        let mut bar = layout.input_row(tier, input, status).children(match_label);
         if tier.shows_toggles() {
-            if let Some(on_newline) = on_newline.clone() {
-                bar = bar.child(
-                    icon_button(
-                        "newline",
-                        "icons/line_break.svg",
-                        theme.colors.foreground.primary,
-                    )
-                    .on_click(theme, cx, move |this, _e, window, cx| {
-                        on_newline(this, window, cx);
-                    })
-                    .flex_none()
-                    .w(w.icon_button)
-                    .h(w.row)
-                    .gitcomet_tooltip_keyed(
-                        theme,
-                        "Insert a newline: search across several lines".into(),
-                        vec!["Shift+Enter".into()],
-                    )
-                    .debug_selector(selector("newline")),
-                );
-            }
-            if let Some((options, on_toggle)) = options.clone() {
-                for toggle in TOGGLES {
-                    let on_toggle = on_toggle.clone();
-                    bar = bar.child(
-                        Button::new(id(toggle.suffix), toggle.label)
-                            .borderless()
-                            .style(ButtonStyle::Subtle)
-                            .selected((toggle.get)(options))
-                            .selected_bg(option_selected_bg)
-                            .on_click(theme, cx, move |this, _e, window, cx| {
-                                let mut next = options;
-                                (toggle.flip)(&mut next);
-                                on_toggle(this, next, window, cx);
-                            })
-                            .flex_none()
-                            .w(w.option_button)
-                            .h(w.row)
-                            .gitcomet_tooltip(theme, toggle.tooltip.into())
-                            .debug_selector(selector(toggle.suffix)),
-                    );
-                }
-            }
+            bar = layout.append_options(bar, on_newline.clone(), options.clone(), cx);
         }
-
         if tier.shows_navigation()
             && let Some(nav) = navigation.as_ref()
         {
-            bar = bar.child(
-                div()
-                    .flex_none()
-                    .w(ui_scale.px(LABEL_PX))
-                    .h(w.row)
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_size(theme.ui_text(12.0))
-                    .text_color(label_color)
-                    .debug_selector(selector("match_label"))
-                    .child(status.label()),
-            );
-            for (suffix, icon, tooltip, key, on_step) in [
-                (
-                    "prev",
-                    "icons/arrow_up.svg",
-                    QUICK_SEARCH_PREV_MATCH_TOOLTIP,
-                    "F2",
-                    nav.on_prev.clone(),
-                ),
-                (
-                    "next",
-                    "icons/arrow_down.svg",
-                    QUICK_SEARCH_NEXT_MATCH_TOOLTIP,
-                    "F3",
-                    nav.on_next.clone(),
-                ),
-            ] {
-                bar = bar.child(
-                    icon_button(suffix, icon, theme.colors.foreground.primary)
-                        .disabled(!nav.can_step)
-                        .on_click(theme, cx, move |this, _e, window, cx| {
-                            on_step(this, window, cx);
-                        })
-                        .flex_none()
-                        .w(w.icon_button)
-                        .h(w.row)
-                        .gitcomet_tooltip_keyed(theme, tooltip.into(), vec![key.into()])
-                        .debug_selector(selector(suffix)),
-                );
-            }
+            bar = layout.append_navigation(bar, nav, status, wide_label, cx);
         }
 
         let has_menu = !tier.shows_toggles()
             && (options.is_some() || on_newline.is_some() || navigation.is_some());
+        // A narrow sidebar bar keeps its close in the "⋮" menu too.
+        let close_in_menu = sidebar && has_menu;
         let mut menu = None;
         if has_menu {
             let open = state.menu_open();
             let toggle_state = Rc::clone(&state);
-            bar = bar.child(
-                icon_button(
+            let more = layout
+                .icon_button(
                     "more",
                     "icons/more_vertical.svg",
-                    theme.colors.foreground.secondary,
+                    if sidebar && has_options {
+                        theme.colors.sidebar.option_foreground
+                    } else if sidebar {
+                        theme.colors.sidebar.secondary
+                    } else {
+                        theme.colors.foreground.secondary
+                    },
                 )
-                .open(open)
-                .on_click_with_bounds(theme, cx, move |_this, _e, bounds, _window, cx| {
+                .open(open);
+            let more = if sidebar {
+                more.square(w.option_button)
+                    .selected(has_options)
+                    .selected_bg(layout.option_selected_bg())
+                    .selection_outline(false)
+            } else {
+                more
+            };
+            bar = bar.child(
+                more.on_click_with_bounds(theme, cx, move |_this, _e, bounds, _window, cx| {
                     if toggle_state.menu.take().is_none() {
                         toggle_state.menu.set(Some(bounds));
                     }
@@ -714,17 +795,25 @@ impl<V: 'static> QuickSearchBar<V> {
                 .flex_none()
                 .w(w.icon_button)
                 .h(w.row)
-                .gitcomet_tooltip(theme, "More search options".into())
-                .debug_selector(selector("more")),
+                .when(sidebar, |button| {
+                    button
+                        .size(w.option_button)
+                        .mt(((w.row - w.option_button) / 2.0).max(px(0.0)))
+                })
+                .when(!open, |button| {
+                    button.gitcomet_tooltip(theme, "More search options".into())
+                })
+                .debug_selector(layout.selector("more_slot")),
             );
             if let Some(anchor) = state.menu.get() {
                 menu = Some(render_menu(
                     MenuParts {
-                        prefix: prefix.clone(),
+                        prefix: layout.prefix.clone(),
                         state: Rc::clone(&state),
                         options,
                         on_newline,
                         navigation,
+                        on_close: on_close.clone().filter(|_| close_in_menu),
                     },
                     anchor,
                     theme,
@@ -734,27 +823,301 @@ impl<V: 'static> QuickSearchBar<V> {
             }
         }
 
-        if let Some(on_close) = on_close {
+        if !close_in_menu && let Some(on_close) = on_close {
             let (close_tip, close_keys) = close_tooltip();
             bar = bar.child(
-                icon_button(
-                    "close",
-                    "icons/generic_close.svg",
-                    theme.colors.foreground.secondary,
-                )
-                .style(ButtonStyle::Transparent)
-                .on_click(theme, cx, move |this, _e, window, cx| {
-                    on_close(this, window, cx);
-                })
-                .flex_none()
-                .w(w.icon_button)
-                .h(w.row)
-                .gitcomet_tooltip_keyed(theme, close_tip, close_keys)
-                .debug_selector(selector("close")),
+                layout
+                    .icon_button(
+                        "close",
+                        "icons/generic_close.svg",
+                        if sidebar {
+                            theme.colors.sidebar.secondary
+                        } else {
+                            theme.colors.foreground.secondary
+                        },
+                    )
+                    .style(ButtonStyle::Transparent)
+                    .on_click(theme, cx, move |this, _e, window, cx| {
+                        on_close(this, window, cx);
+                    })
+                    .flex_none()
+                    .w(w.icon_button)
+                    .h(w.row)
+                    .when(sidebar, |button| {
+                        button
+                            .min_w(px(0.0))
+                            .p_0()
+                            .h(w.icon_button)
+                            .mt(((w.row - w.icon_button) / 2.0).max(px(0.0)))
+                    })
+                    .gitcomet_tooltip_keyed(theme, close_tip, close_keys),
             );
         }
 
         bar.children(menu)
+    }
+}
+
+/// The input and controls share sizing and selectors across the floating,
+/// embedded and sidebar placements.
+struct BarLayout {
+    prefix: SharedString,
+    theme: AppTheme,
+    ui_scale: UiScale,
+    sidebar: bool,
+    widths: Widths,
+}
+
+impl BarLayout {
+    fn new(prefix: SharedString, theme: AppTheme, ui_scale: UiScale, sidebar: bool) -> Self {
+        let mut w = widths(ui_scale);
+        if sidebar {
+            w.icon_button = ui_scale.px(SIDEBAR_ICON_SLOT_PX);
+            w.option_button = ui_scale.px(24.0);
+        }
+        Self {
+            prefix,
+            theme,
+            ui_scale,
+            sidebar,
+            widths: w,
+        }
+    }
+
+    fn id(&self, suffix: &str) -> SharedString {
+        format!("{}_{suffix}", self.prefix).into()
+    }
+
+    fn selector<'a>(&'a self, suffix: &'a str) -> impl FnOnce() -> String + 'a {
+        move || format!("{}_{suffix}", self.prefix)
+    }
+
+    fn icon_button(&self, suffix: &str, icon: &'static str, color: gpui::Rgba) -> Button {
+        Button::new(self.id(suffix), "")
+            .start_slot(svg_icon(icon, color, self.ui_scale.px(14.0)))
+            .borderless()
+    }
+
+    fn option_selected_bg(&self) -> gpui::Rgba {
+        if self.sidebar {
+            self.theme.colors.sidebar.option_background
+        } else {
+            quick_search_selected_bg(self.theme)
+        }
+    }
+
+    fn input_row(
+        &self,
+        tier: QuickSearchTier,
+        input: Vec<AnyElement>,
+        status: QuickSearchStatus,
+    ) -> Div {
+        let theme = self.theme;
+        let sidebar = self.sidebar;
+        let ui_scale = self.ui_scale;
+        let w = &self.widths;
+        // Multi-line input grows downwards; the controls stay on the first row.
+        // The bar occludes so a floating one does not click through.
+        let mut bar = div()
+            .occlude()
+            .flex()
+            .items_start()
+            .min_w(px(0.0))
+            .gap(ui_scale.px(GAP_PX))
+            .map(|bar| {
+                if sidebar {
+                    bar.pl(ui_scale.px(2.0))
+                        .pr(ui_scale.px(3.0))
+                        .rounded(ui_scale.px(SIDEBAR_RADIUS_PX))
+                        .bg(theme.colors.surface.input)
+                } else {
+                    bar.px(ui_scale.px(PAD_X_PX))
+                        .rounded(px(theme.radii.control))
+                        .border_1()
+                        .border_color(if status.is_error() {
+                            theme.colors.status.danger.foreground
+                        } else {
+                            theme.colors.stroke.default
+                        })
+                        .bg(theme.colors.surface.raised)
+                }
+            });
+
+        if tier.shows_icon() || sidebar {
+            bar = bar.child(
+                div()
+                    .id(self.id("icon"))
+                    .debug_selector(self.selector("icon"))
+                    .flex_none()
+                    .w(ui_scale.px(if sidebar {
+                        SIDEBAR_ICON_SLOT_PX
+                    } else {
+                        ICON_SLOT_PX
+                    }))
+                    .h(w.row)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(svg_icon(
+                        QUICK_SEARCH_ICON,
+                        if sidebar {
+                            theme.colors.sidebar.muted
+                        } else {
+                            theme.colors.foreground.secondary
+                        },
+                        ui_scale.px(if sidebar { 14.0 } else { 13.0 }),
+                    ))
+                    .gitcomet_tooltip(theme, "Search: type to find or filter".into()),
+            );
+        }
+
+        bar = bar.child(
+            div()
+                .relative()
+                .flex_1()
+                // A long match count gives way before the query disappears.
+                .min_w(if sidebar {
+                    ui_scale.ui_text(36.0)
+                } else {
+                    px(0.0)
+                })
+                // One control row tall at least, the input centred on it.
+                .min_h(w.row)
+                .flex()
+                .flex_col()
+                .justify_center()
+                .debug_selector(self.selector("input_slot"))
+                .children(input),
+        );
+
+        if sidebar && status == QuickSearchStatus::Empty && tier != QuickSearchTier::Minimal {
+            bar = bar.child(
+                div()
+                    .debug_selector(self.selector("key_hint"))
+                    .flex_none()
+                    .my_auto()
+                    .px(ui_scale.px(6.0))
+                    .mr(ui_scale.px(4.0))
+                    .rounded(ui_scale.px(3.0))
+                    .bg(theme.colors.sidebar.background)
+                    .text_color(theme.colors.sidebar.secondary)
+                    .text_size(theme.ui_text(12.0))
+                    .line_height(ui_scale.row_height(16.0, 18.0))
+                    .child("/"),
+            );
+        }
+        bar
+    }
+
+    fn append_options<V: 'static>(
+        &self,
+        mut bar: Div,
+        on_newline: Option<BarCallback<V>>,
+        options: Option<(SearchToggles, OptionsCallback<V>)>,
+        cx: &mut Context<V>,
+    ) -> Div {
+        let theme = self.theme;
+        let sidebar = self.sidebar;
+        let w = &self.widths;
+        if let Some(on_newline) = on_newline {
+            bar = bar.child(
+                self.icon_button(
+                    "newline",
+                    "icons/line_break.svg",
+                    theme.colors.foreground.primary,
+                )
+                .on_click(theme, cx, move |this, _e, window, cx| {
+                    on_newline(this, window, cx);
+                })
+                .flex_none()
+                .w(w.icon_button)
+                .h(w.row)
+                .gitcomet_tooltip_keyed(
+                    theme,
+                    "Insert a newline: search across several lines".into(),
+                    vec!["Shift+Enter".into()],
+                ),
+            );
+        }
+        if let Some((options, on_toggle)) = options {
+            for toggle in TOGGLES {
+                let on_toggle = on_toggle.clone();
+                bar = bar.child(
+                    Button::new(self.id(toggle.suffix), toggle.label)
+                        .borderless()
+                        .selected((toggle.get)(options))
+                        .selected_bg(self.option_selected_bg())
+                        .selection_outline(!sidebar)
+                        .on_click(theme, cx, move |this, _e, window, cx| {
+                            let mut next = options;
+                            (toggle.flip)(&mut next);
+                            on_toggle(this, next, window, cx);
+                        })
+                        .flex_none()
+                        .w(w.option_button)
+                        .h(w.row)
+                        .when(sidebar, |button| {
+                            button
+                                .min_w(px(0.0))
+                                .p_0()
+                                .h(w.option_button)
+                                .mt(((w.row - w.option_button) / 2.0).max(px(0.0)))
+                                .text_size(theme.ui_text(11.5))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(if (toggle.get)(options) {
+                                    theme.colors.sidebar.option_foreground
+                                } else {
+                                    theme.colors.sidebar.secondary
+                                })
+                        })
+                        .gitcomet_tooltip(theme, toggle.tooltip.into()),
+                );
+            }
+        }
+        bar
+    }
+
+    fn append_navigation<V: 'static>(
+        &self,
+        mut bar: Div,
+        nav: &Navigation<V>,
+        status: QuickSearchStatus,
+        wide_label: bool,
+        cx: &mut Context<V>,
+    ) -> Div {
+        let theme = self.theme;
+        let ui_scale = self.ui_scale;
+        let w = &self.widths;
+        bar = bar.child(
+            div()
+                .flex_none()
+                .w(ui_scale.px(label_px(wide_label)))
+                .h(w.row)
+                .flex()
+                .items_center()
+                .justify_end()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_size(theme.ui_text(12.0))
+                .text_color(status_color(status, theme))
+                .debug_selector(self.selector("match_label"))
+                .child(status.label()),
+        );
+        for step in MATCH_STEPS {
+            let on_step = Rc::clone(&nav.on_step);
+            bar = bar.child(
+                self.icon_button(step.suffix, step.icon, theme.colors.foreground.primary)
+                    .disabled_reason(nav.disabled_reason)
+                    .tooltip_keyed(step.label, vec![step.key.into()])
+                    .on_click(theme, cx, move |this, _e, window, cx| {
+                        on_step(this, step.forward, window, cx);
+                    })
+                    .flex_none()
+                    .w(w.icon_button)
+                    .h(w.row),
+            );
+        }
+        bar
     }
 }
 
@@ -810,6 +1173,7 @@ struct MenuParts<V: 'static> {
     options: Option<(SearchToggles, OptionsCallback<V>)>,
     on_newline: Option<BarCallback<V>>,
     navigation: Option<Navigation<V>>,
+    on_close: Option<BarCallback<V>>,
 }
 
 /// The "⋮" menu: what the narrow bar hid, under the button that opened it.
@@ -826,6 +1190,7 @@ fn render_menu<V: 'static>(
         options,
         on_newline,
         navigation,
+        on_close,
     } = parts;
     let id = |suffix: &str| -> SharedString { format!("{prefix}_menu_{suffix}").into() };
     let mut items: Vec<AnyElement> = Vec::new();
@@ -846,6 +1211,7 @@ fn render_menu<V: 'static>(
                         (toggle.flip)(&mut next);
                         on_toggle(this, next, window, cx);
                     })
+                    .role(gpui::Role::MenuItem)
                     .gitcomet_tooltip(theme, toggle.tooltip.into())
                     .into_any_element(),
             );
@@ -861,6 +1227,7 @@ fn render_menu<V: 'static>(
                     close.menu.set(None);
                     on_newline(this, window, cx);
                 })
+                .role(gpui::Role::MenuItem)
                 .gitcomet_tooltip(
                     theme,
                     "Insert a newline: search across several lines".into(),
@@ -869,60 +1236,59 @@ fn render_menu<V: 'static>(
         );
     }
     if let Some(nav) = navigation {
-        for (suffix, icon, label, key, on_step) in [
-            (
-                "prev",
-                "icons/arrow_up.svg",
-                QUICK_SEARCH_PREV_MATCH_TOOLTIP,
-                "F2",
-                nav.on_prev,
-            ),
-            (
-                "next",
-                "icons/arrow_down.svg",
-                QUICK_SEARCH_NEXT_MATCH_TOOLTIP,
-                "F3",
-                nav.on_next,
-            ),
-        ] {
+        for step in MATCH_STEPS {
+            let on_step = Rc::clone(&nav.on_step);
             items.push(
-                ContextMenuEntry::new(id(suffix), label)
-                    .icon(ContextMenuIconSlot::Icon(icon.into()))
-                    .shortcut(Some(key.into()))
-                    .disabled(!nav.can_step)
+                ContextMenuEntry::new(id(step.suffix), step.label)
+                    .icon(ContextMenuIconSlot::Icon(step.icon.into()))
+                    .shortcut(Some(step.key.into()))
+                    .disabled_reason(nav.disabled_reason)
                     .on_select(theme, ui_scale, cx, move |this, _, window, cx| {
-                        on_step(this, window, cx);
+                        on_step(this, step.forward, window, cx);
                     })
+                    .role(gpui::Role::MenuItem)
                     .into_any_element(),
             );
         }
     }
+    if let Some(on_close) = on_close {
+        let close = Rc::clone(&state);
+        let (label, keys) = close_tooltip();
+        items.push(super::context_menu_separator(theme, ui_scale).into_any_element());
+        items.push(
+            ContextMenuEntry::new(id("close"), label)
+                .icon(ContextMenuIconSlot::Icon("icons/generic_close.svg".into()))
+                .shortcut(keys.into_iter().next())
+                .on_select(theme, ui_scale, cx, move |this, _, window, cx| {
+                    close.menu.set(None);
+                    on_close(this, window, cx);
+                })
+                .into_any_element(),
+        );
+    }
 
     let dismiss = Rc::clone(&state);
+    let menu = super::context_menu_surface(theme, ui_scale)
+        .id(SharedString::from(format!("{prefix}_menu")))
+        .role(gpui::Role::Menu)
+        .debug_selector({
+            let prefix = prefix.clone();
+            move || format!("{prefix}_menu")
+        })
+        .p(ui_scale.px(4.0))
+        .flex()
+        .flex_col()
+        .occlude()
+        .on_mouse_down_out(cx.listener(move |_this, _e, _window, cx| {
+            if dismiss.dismiss_menu() {
+                cx.notify();
+            }
+        }))
+        .children(items);
     deferred(
-        anchored()
+        super::anchored_context_menu(menu, ui_scale, None)
             .position(point(anchor.right(), anchor.bottom() + ui_scale.px(4.0)))
-            .anchor(gpui::Anchor::TopRight)
-            .snap_to_window_with_margin(ui_scale.px(8.0))
-            .child(
-                super::popover_surface(theme)
-                    .id(SharedString::from(format!("{prefix}_menu")))
-                    .debug_selector({
-                        let prefix = prefix.clone();
-                        move || format!("{prefix}_menu")
-                    })
-                    .min_w(ui_scale.px(200.0))
-                    .p(ui_scale.px(4.0))
-                    .flex()
-                    .flex_col()
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(move |_this, _e, _window, cx| {
-                        if dismiss.dismiss_menu() {
-                            cx.notify();
-                        }
-                    }))
-                    .children(items),
-            ),
+            .anchor(gpui::Anchor::TopRight),
     )
     .priority(1)
     .into_any_element()
@@ -931,6 +1297,125 @@ fn render_menu<V: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct OverflowMenu;
+
+    impl gpui::Render for OverflowMenu {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            render_menu(
+                MenuParts {
+                    prefix: "search".into(),
+                    state: QuickSearchState::new(),
+                    options: Some((SearchToggles::default(), Rc::new(|_, _, _, _| {}))),
+                    on_newline: None,
+                    navigation: None,
+                    on_close: None,
+                },
+                Bounds::new(point(px(300.), px(20.)), gpui::size(px(28.), px(28.))),
+                AppTheme::gitcomet_dark(),
+                UiScale::from_percent(150),
+                cx,
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn quick_search_menu_fits_the_window_when_zoomed_and_resized(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| OverflowMenu);
+        for width in [800., 360.] {
+            cx.simulate_resize(gpui::size(px(width), px(650.)));
+            crate::test_support::refresh_and_draw(cx);
+            let menu = cx.debug_bounds("search_menu").unwrap();
+            assert!(menu.size.width >= px(420_f32.min(width - 24.)), "{menu:?}");
+            assert!(
+                menu.left() >= px(12.) && menu.right() <= px(width - 12.),
+                "{menu:?}"
+            );
+        }
+    }
+
+    struct Search {
+        wide: Rc<QuickSearchState>,
+        side: Rc<QuickSearchState>,
+        narrow: Rc<QuickSearchState>,
+        focus: gpui::FocusHandle,
+        steps: Vec<bool>,
+    }
+
+    impl Render for Search {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let theme = AppTheme::gitcomet_dark();
+            let scale = UiScale::from_percent(100);
+            let bar = |prefix: &'static str, state: &Rc<QuickSearchState>| {
+                QuickSearchBar::<Self>::new(
+                    prefix,
+                    state,
+                    QuickSearchStatus::Position {
+                        current: Some(0),
+                        total: 3,
+                        complete: true,
+                    },
+                )
+                .navigation(true, |this, forward, _, _| this.steps.push(forward))
+            };
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(bar("wide", &self.wide).render(theme, scale, cx))
+                .child(
+                    bar("side", &self.side)
+                        .sidebar(self.focus.clone())
+                        .render(theme, scale, cx),
+                )
+                .child(
+                    div()
+                        .w(px(130.0))
+                        .child(bar("narrow", &self.narrow).render(theme, scale, cx)),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn inline_buttons_sidebar_and_overflow_step_in_the_same_directions(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (view, cx) = cx.add_window_view(|_, cx| Search {
+            wide: QuickSearchState::new(),
+            side: QuickSearchState::new(),
+            narrow: QuickSearchState::new(),
+            focus: cx.focus_handle(),
+            steps: vec![],
+        });
+        cx.simulate_resize(gpui::size(px(740.0), px(480.0)));
+        crate::test_support::refresh_and_draw(cx);
+        crate::test_support::refresh_and_draw(cx);
+        for (selector, shift) in [
+            ("wide_prev", false),
+            ("wide_next", false),
+            ("side_match_label", true),
+            ("side_match_label", false),
+            ("narrow_more", false),
+            ("context_menu_entry_icon_Previous match", false),
+            ("context_menu_entry_icon_Next match", false),
+        ] {
+            let target = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing {selector}"));
+            cx.simulate_click(
+                target.center(),
+                gpui::Modifiers {
+                    shift,
+                    ..Default::default()
+                },
+            );
+            crate::test_support::refresh_and_draw(cx);
+        }
+        assert_eq!(
+            view.read_with(cx, |view, _| view.steps.clone()),
+            [false, true, false, true, false, true]
+        );
+    }
 
     #[test]
     fn quick_search_status_labels() {
@@ -952,6 +1437,31 @@ mod tests {
         assert_eq!(position(None, 10, true), "10 matches");
         assert_eq!(position(None, 10, false), "10+ matches");
         assert_eq!(position(None, 1, true), "1 match");
+
+        let stream = |current, total, files, complete| {
+            label(QuickSearchStatus::Stream {
+                current,
+                total,
+                files,
+                complete,
+            })
+        };
+        assert_eq!(stream(Some(6), 23, 4, true), "7 of 23 in 4 files");
+        assert_eq!(stream(Some(6), 23, 4, false), "7 of 23+ in 4 files");
+        assert_eq!(stream(None, 3, 1, true), "3 in 1 file");
+    }
+
+    #[test]
+    fn a_label_that_names_files_needs_a_wider_bar() {
+        let scale = UiScale::from_percent(100);
+        let wide = QuickSearchFeatures {
+            wide_label: true,
+            ..ALL
+        };
+        assert!(
+            tier_width(QuickSearchTier::Full, wide, MIN_INPUT_PX, scale)
+                > tier_width(QuickSearchTier::Full, ALL, MIN_INPUT_PX, scale)
+        );
     }
 
     #[test]
@@ -966,6 +1476,7 @@ mod tests {
         toggles: true,
         newline: false,
         navigation: true,
+        wide_label: false,
     };
 
     fn needed(tier: QuickSearchTier, features: QuickSearchFeatures, scale: UiScale) -> Pixels {

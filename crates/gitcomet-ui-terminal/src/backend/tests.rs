@@ -134,27 +134,48 @@ fn build_row_handles_empty_cells() {
     assert!(runs.is_empty());
 }
 
+fn word_cells(text: &str) -> Vec<AlacCell> {
+    text.chars()
+        .map(|c| AlacCell {
+            c,
+            ..Default::default()
+        })
+        .collect()
+}
+
 #[test]
 fn word_bounds_expands_over_word_chars() {
-    let chars: Vec<char> = "  cargo build  ".chars().collect();
+    let cells = word_cells("  cargo build  ");
     // Click inside "cargo" (index 3) -> covers cols 2..=6.
-    assert_eq!(terminal_word_bounds(&chars, 3), Some((2, 6)));
+    assert_eq!(terminal_word_bounds(&cells, 3, false), Some((2, 6)));
     // Click inside "build" (index 9) -> covers cols 8..=12.
-    assert_eq!(terminal_word_bounds(&chars, 9), Some((8, 12)));
+    assert_eq!(terminal_word_bounds(&cells, 9, false), Some((8, 12)));
 }
 
 #[test]
 fn word_bounds_includes_path_punctuation() {
-    let chars: Vec<char> = "see ./src/main.rs now".chars().collect();
+    let cells = word_cells("see ./src/main.rs now");
     // "./src/main.rs" spans cols 4..=16 (dots, slashes kept).
-    assert_eq!(terminal_word_bounds(&chars, 8), Some((4, 16)));
+    assert_eq!(terminal_word_bounds(&cells, 8, false), Some((4, 16)));
 }
 
 #[test]
 fn word_bounds_none_on_whitespace_or_oob() {
-    let chars: Vec<char> = "a b".chars().collect();
-    assert_eq!(terminal_word_bounds(&chars, 1), None); // space
-    assert_eq!(terminal_word_bounds(&chars, 99), None); // out of bounds
+    let cells = word_cells("a b");
+    assert_eq!(terminal_word_bounds(&cells, 1, false), None); // space
+    assert_eq!(terminal_word_bounds(&cells, 99, false), None); // out of bounds
+}
+
+#[test]
+fn word_drag_includes_wide_punctuation_without_making_it_a_word() {
+    let mut cells = word_cells("a。 b");
+    cells[1].flags.insert(Flags::WIDE_CHAR);
+    cells[2].flags.insert(Flags::WIDE_CHAR_SPACER);
+    for col in [1, 2] {
+        assert_eq!(terminal_word_bounds(&cells, col, false), None);
+        assert_eq!(terminal_word_bounds(&cells, col, true), Some((1, 2)));
+    }
+    assert_eq!(terminal_word_bounds(&cells, 4, true), None);
 }
 
 #[test]
@@ -831,6 +852,79 @@ fn merge_background_rects_empty_input() {
     let rects: Vec<TerminalBackgroundRect> = vec![];
     let merged = merge_background_rects(&rects);
     assert!(merged.is_empty());
+}
+
+#[test]
+fn merge_background_rects_joins_runs_that_start_on_different_rows() {
+    let red = gpui::rgb(0xff0000);
+    let rects = vec![
+        make_bg_rect(0, 0, 5, red),
+        make_bg_rect(1, 0, 5, red),
+        make_bg_rect(1, 10, 5, red),
+        make_bg_rect(2, 10, 5, red),
+    ];
+    let merged = merge_background_rects(&rects);
+    let runs: Vec<_> = merged
+        .iter()
+        .map(|rect| (rect.row, rect.col, rect.num_rows))
+        .collect();
+    assert_eq!(runs, [(0, 0, 2), (1, 10, 2)]);
+}
+
+#[test]
+fn merge_background_rects_ends_a_run_at_a_gap_or_another_colour() {
+    let red = gpui::rgb(0xff0000);
+    let blue = gpui::rgb(0x0000ff);
+    let rects = vec![
+        make_bg_rect(0, 0, 5, red),
+        make_bg_rect(1, 0, 5, blue),
+        make_bg_rect(2, 0, 5, red),
+        make_bg_rect(4, 0, 5, red),
+    ];
+    let merged = merge_background_rects(&rects);
+    let runs: Vec<_> = merged
+        .iter()
+        .map(|rect| (rect.row, rect.num_rows))
+        .collect();
+    assert_eq!(runs, [(0, 1), (1, 1), (2, 1), (4, 1)]);
+}
+
+/// Cost of merging one frame's background rects: a prompt with a few coloured
+/// spans, panels that run down the screen, and output with a colour per cell.
+#[test]
+#[ignore = "timing probe"]
+fn timing_merge_background_rects() {
+    for (label, rects_per_row, runs_down_the_screen) in [
+        ("prompt", 3usize, false),
+        ("panels", 20, true),
+        ("wide_panels", 60, true),
+        ("colour_per_cell", 200, false),
+    ] {
+        let rows = 60usize;
+        let mut rects = Vec::new();
+        for row in 0..rows {
+            for ix in 0..rects_per_row {
+                let color = if runs_down_the_screen {
+                    gpui::rgb(0x100000 + ix as u32)
+                } else {
+                    gpui::rgb(((row * 977 + ix * 31) % 0xffffff) as u32)
+                };
+                rects.push(make_bg_rect(row as i32, (ix * 3) as i32, 2, color));
+            }
+        }
+        let mut best = std::time::Duration::MAX;
+        let mut merged_len = 0;
+        for _ in 0..7 {
+            let start = std::time::Instant::now();
+            let merged = std::hint::black_box(merge_background_rects(&rects));
+            best = best.min(start.elapsed());
+            merged_len = merged.len();
+        }
+        println!(
+            "timing merge_background_rects {label} rects {} merged {merged_len} best {best:?}",
+            rects.len()
+        );
+    }
 }
 
 // -----------------------------------------------------------------------

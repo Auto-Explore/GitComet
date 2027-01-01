@@ -16,25 +16,215 @@ pub(super) struct PresentedHistory {
     height: Pixels,
 }
 
+/// What a scroll offset rests on: a commit, or a worktree row some rows above
+/// its commit.
+pub(super) struct ViewportAnchor<'a> {
+    pub visible_ix: usize,
+    pub commit: CommitId,
+    worktree_path: Option<&'a std::path::Path>,
+    rows_to_commit: usize,
+}
+
+impl ViewportAnchor<'_> {
+    /// The top row that keeps this anchor in place in `plan`. If its worktree
+    /// row is gone, the commit, now at `commit_ix`, stays where it was.
+    pub(super) fn list_ix(
+        &self,
+        plan: &HistoryListPlan,
+        repo: &RepoState,
+        commit_ix: Option<usize>,
+    ) -> Option<usize> {
+        self.worktree_path
+            .and_then(|path| worktree_row_list_ix(plan, Some(repo), path))
+            .or_else(|| {
+                let commit = plan.list_ix_for_visible(commit_ix?);
+                Some(commit.saturating_sub(self.rows_to_commit))
+            })
+    }
+}
+
+/// An append preserves the drawn edge, even if its projection is still building.
+pub(super) fn extends_history_page(shown: &LogPage, live: &LogPage) -> bool {
+    let len = shown.commits.len();
+    (live.commits.len() > len
+        || (live.commits.len() == len && live.next_cursor != shown.next_cursor))
+        && shown
+            .commits
+            .last()
+            .is_none_or(|edge| live.commits[len - 1].id == edge.id)
+}
+
 impl HistoryView {
-    pub(super) fn next_history_page(&self) -> Option<(RepoId, &Arc<LogPage>)> {
-        let repo = self.active_repo()?;
-        let history = &repo.history_state;
-        let Loadable::Ready(page) = &history.log else {
+    /// At the very top, follow new rows. Otherwise, resolve the offset against
+    /// the rows it was drawn with, whatever has loaded since. Rows drawn for
+    /// another scope still name the right commit, or one not listed.
+    pub(super) fn viewport_anchor(&self, top: usize, within: f64) -> Option<ViewportAnchor<'_>> {
+        if top == 0 && within == 0.0 {
             return None;
+        }
+        let row_in = |plan: &HistoryListPlan| {
+            let (visible_ix, worktree_ix) = match plan.row_at(top)? {
+                HistoryListRow::WorkingTreeSummary => return None,
+                HistoryListRow::Commit { visible_ix } => (visible_ix, None),
+                HistoryListRow::WorktreeUncommitted {
+                    visible_ix,
+                    worktree_ix,
+                } => (visible_ix, Some(worktree_ix)),
+            };
+            let rows_to_commit = plan.list_ix_for_visible(visible_ix) - top;
+            Some((visible_ix, worktree_ix, rows_to_commit))
         };
-        if history.log_loading_more
+        if let Some(shown) = &self.indexed.presentation {
+            let (visible_ix, worktree_ix, rows_to_commit) = row_in(&self.indexed.plan)?;
+            return Some(ViewportAnchor {
+                visible_ix,
+                commit: shown.graph.projection.commit_id(visible_ix)?,
+                worktree_path: worktree_ix
+                    .and_then(|ix| self.indexed.worktrees.get(ix))
+                    .map(|worktree| worktree.path.as_path()),
+                rows_to_commit,
+            });
+        }
+        let shown = self.presented_history.as_ref()?;
+        let (visible_ix, worktree_ix, rows_to_commit) = row_in(&shown.plan)?;
+        let raw = shown.visible_indices.get(visible_ix)?;
+        Some(ViewportAnchor {
+            visible_ix,
+            commit: shown.page.commits.get(raw)?.id.clone(),
+            worktree_path: worktree_ix
+                .and_then(|ix| shown.worktree_paths.get(ix))
+                .map(PathBuf::as_path),
+            rows_to_commit,
+        })
+    }
+
+    /// Every tab scrolls the same paged list. Take it to the top as a tab
+    /// opens, since a diff can keep the list from being drawn.
+    pub(in crate::view) fn reset_paged_list(&mut self) {
+        self.presented_history = None;
+        let mut scroll = self.history_scroll.0.borrow_mut();
+        scroll.deferred_scroll_to_item = None;
+        scroll.base_handle.set_offset(point(px(0.0), px(0.0)));
+    }
+
+    pub(super) fn opening_tip_pending(&self) -> bool {
+        self.pending_history_reveal
+            .as_ref()
+            .is_some_and(|reveal| reveal.target == HistoryRevealTarget::OpeningTip)
+    }
+
+    pub(super) fn reveal_opening_worktree(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(opening) = self.opening_tab.take() else {
+            return;
+        };
+        let Some(repo) = self.active_repo() else {
+            return;
+        };
+        if repo.is_bare()
+            || repo.history_state.selected_commit.is_some()
+            || repo.history_state.worktree_selection.is_some()
+            || !self.pending_history_selections.is_empty()
+            || self.pending_history_reveal.is_some()
+            || repo.browsing_commit().is_some()
+        {
+            return;
+        }
+        if !matches!(opening, OpeningTab::Worktree) {
+            match &repo.open {
+                Loadable::Loading | Loadable::NotLoaded => {
+                    self.opening_tab = Some(match opening {
+                        OpeningTab::New => OpeningTab::Loading(window.focused(cx)),
+                        waiting => waiting,
+                    });
+                    return;
+                }
+                Loadable::Error(_) => return,
+                Loadable::Ready(()) => {}
+            }
+            if !self.state.repos.iter().any(|other| {
+                other.id != repo.id
+                    && ((repo.common_dir.is_some() && other.common_dir == repo.common_dir)
+                        || other.worktrees.ready().is_some_and(|trees| {
+                            trees.iter().any(|tree| tree.path == repo.spec.workdir)
+                        }))
+            }) {
+                return;
+            }
+            if !matches!(&opening, OpeningTab::Loading(previous) if window.focused(cx) != *previous)
+            {
+                window.focus(&self.history_panel_focus_handle, cx);
+            }
+        }
+        if repo.shows_uncommitted_changes_row() {
+            if let Some(logical) = &mut self.scroll_interaction.borrow_mut().logical {
+                logical.set_position(0.0);
+            } else {
+                self.history_scroll
+                    .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+            }
+            return;
+        }
+        let status_known = (repo.worktree_status_entries().is_some()
+            && repo.staged_status_entries().is_some())
+            || matches!(repo.status, Loadable::Error(_));
+        if status_known && let Some(commit_id) = history_head(repo) {
+            self.pending_history_reveal = Some(PendingHistoryReveal {
+                repo_id: repo.id,
+                commit_id,
+                fallback_scope: Some(LogScope::FullReachable),
+                target: HistoryRevealTarget::OpeningTip,
+            });
+        } else if !matches!(&repo.history_state.log, Loadable::Error(_))
+            && (!status_known || waiting_for_history_head(repo))
+        {
+            self.opening_tab = Some(OpeningTab::Worktree);
+        }
+    }
+
+    pub(super) fn next_history_page(&self) -> Option<(RepoId, &Arc<LogPage>)> {
+        let (repo, page) = self.current_paged_log()?;
+        let history = &repo.history_state;
+        if page.next_cursor.is_none()
+            || history.log_loading_more
             || repo.loads_in_flight.log_in_flight()
             || history.indexed.loading
-            || history.indexed.index.is_some()
-            || page.next_cursor.is_none()
+            || history
+                .indexed
+                .index
+                .as_ref()
+                .is_some_and(|index| history.log_snapshot.as_ref() == Some(&index.snapshot))
         {
             return None;
         }
-        self.history_cache
-            .as_ref()
-            .filter(|cache| cache.base.request.repo_id == repo.id && Arc::ptr_eq(&cache.page, page))
-            .map(|_| (repo.id, page))
+        Some((repo.id, page))
+    }
+
+    pub(super) fn paged_log_for_commit_steps(&self) -> Option<(&RepoState, &Arc<LogPage>)> {
+        let (repo, shown, live) = self.paged_log_sources()?;
+        (Arc::ptr_eq(shown, live) || extends_history_page(shown, live)).then_some((repo, shown))
+    }
+
+    pub(super) fn current_paged_log(&self) -> Option<(&RepoState, &Arc<LogPage>)> {
+        let (repo, shown, live) = self.paged_log_sources()?;
+        Arc::ptr_eq(shown, live).then_some((repo, live))
+    }
+
+    fn paged_log_sources(&self) -> Option<(&RepoState, &Arc<LogPage>, &Arc<LogPage>)> {
+        let repo = self.active_repo()?;
+        let Loadable::Ready(page) = &repo.history_state.log else {
+            return None;
+        };
+        let cache = self.history_cache.as_ref()?;
+        let request = &cache.base.request;
+        (request.repo_id == repo.id
+            && request.history_scope == repo.history_state.history_scope
+            && request.history_author_filter == repo.history_state.history_author_filter
+            && request.history_focus == repo.history_state.history_focus)
+            .then_some((repo, &cache.page, page))
     }
 
     pub(super) fn load_next_history_page(&mut self, repo_id: RepoId, page: &Arc<LogPage>) {

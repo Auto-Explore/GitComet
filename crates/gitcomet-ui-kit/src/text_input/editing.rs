@@ -2,11 +2,22 @@ use super::state::*;
 use super::wrap::line_display_columns;
 use super::*;
 use gitcomet_text::rope::Rope;
+use std::borrow::Cow;
 
 pub(super) enum EditSelection {
     AfterInsertion,
     Preserve,
     Composition(Option<Range<usize>>),
+}
+
+/// Where an edit's text came from: only typed text wraps at the hard-wrap column.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum EditOrigin {
+    Typed,
+    Paste,
+    Composition,
+    Programmatic,
+    Navigation,
 }
 
 /// The single replaced span between two texts, as `(old_range, new_range)`.
@@ -452,6 +463,17 @@ impl TextInput {
             return;
         }
         if self.selection.range.is_empty() {
+            if self.commit_message
+                && self.cursor_offset() == self.content.snapshot().line_range(0).end + 1
+            {
+                self.set_cursor_offset(self.cursor_offset() - 1, cx);
+                return;
+            }
+            if self.cursor_offset() == 0 {
+                self.interaction.backspace_at_start_pressed = true;
+                cx.notify();
+                return;
+            }
             self.extend_selection_to(self.previous_boundary(self.cursor_offset()), cx)
         }
         self.replace_text_in_range(None, "", window, cx)
@@ -608,7 +630,13 @@ impl TextInput {
         new_text: &str,
         cx: &mut Context<Self>,
     ) -> Range<usize> {
-        self.apply_edit(range, new_text, EditSelection::AfterInsertion, cx)
+        self.apply_edit(
+            range,
+            new_text,
+            EditSelection::AfterInsertion,
+            EditOrigin::Programmatic,
+            cx,
+        )
     }
 
     /// Shift one caret/selection endpoint across an edit that replaced
@@ -633,21 +661,64 @@ impl TextInput {
         }
     }
 
+    /// Fold a typed line break into the edit, so it lands and undoes as one.
+    fn with_typed_line_break<'a>(
+        &self,
+        range: Range<usize>,
+        new_text: &'a str,
+        origin: EditOrigin,
+    ) -> (Range<usize>, Cow<'a, str>) {
+        let unchanged = |range| (range, Cow::Borrowed(new_text));
+        let Some(column) = self.hard_wrap_column else {
+            return unchanged(range);
+        };
+        if origin != EditOrigin::Typed || !self.multiline {
+            return unchanged(range);
+        }
+        let (line_start, _) = self.logical_row_boundaries(range.start);
+        if self.commit_message && line_start == 0 {
+            return unchanged(range);
+        }
+        let line_before = &self.text()[line_start..range.start];
+        let Some(line_break) =
+            super::hard_wrap::typed_line_break(line_before, new_text, column, self.tab_size)
+        else {
+            return unchanged(range);
+        };
+        let wrapped_range = line_start + line_break.blank.start..range.end;
+        let wrapped_text = format!(
+            "{}{}{}{}",
+            self.line_ending,
+            &line_before[line_break.indent],
+            &line_before[line_break.blank.end..],
+            new_text
+        );
+        if self.edit_alters_protected_range(&wrapped_range, &wrapped_text) {
+            return unchanged(range);
+        }
+        (wrapped_range, Cow::Owned(wrapped_text))
+    }
+
     pub(super) fn apply_edit(
         &mut self,
         range: Range<usize>,
         new_text: &str,
         selection: EditSelection,
+        origin: EditOrigin,
         cx: &mut Context<Self>,
     ) -> Range<usize> {
         let undo_snapshot = self.current_undo_snapshot();
         let range = self.normalized_utf8_range(range);
+        let (range, new_text) = self.with_typed_line_break(range, new_text, origin);
+        let new_text = new_text.as_ref();
         let previous_selection = self.selection.range.clone();
         let previous_reversed = self.selection.reversed;
         let inserted = self.replace_content_range(range.clone(), new_text, cx);
         self.shift_protected_ranges_for_edit(&range, &inserted);
-        self.push_undo_snapshot(undo_snapshot);
-        self.selection.redo_stack.clear();
+        if origin != EditOrigin::Navigation {
+            self.push_undo_snapshot(undo_snapshot);
+            self.selection.redo_stack.clear();
+        }
         self.selection
             .pending_text_edit_deltas
             .push((range.clone(), inserted.clone()));
@@ -749,7 +820,13 @@ impl TextInput {
             let cursor = self.cursor_offset();
             return cursor..cursor;
         };
-        self.apply_edit(range, &new_text, EditSelection::Preserve, cx)
+        self.apply_edit(
+            range,
+            &new_text,
+            EditSelection::Preserve,
+            EditOrigin::Programmatic,
+            cx,
+        )
     }
 
     /// Replace the current selection range with `new_text`.

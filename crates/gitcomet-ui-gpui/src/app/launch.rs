@@ -13,6 +13,34 @@ pub struct FocusedMergetoolConfig {
     pub label_base: String,
 }
 
+impl FocusedMergetoolConfig {
+    pub fn validated(mut self) -> std::io::Result<Self> {
+        use gitcomet_core::path_utils::{
+            strip_windows_verbatim_prefix, symlink_free_write_target, validated_repo_relative_path,
+        };
+        use std::io::{Error, ErrorKind};
+        let root = strip_windows_verbatim_prefix(self.repo_path);
+        let canonical = gitcomet_core::path_utils::canonical_worktree_root(&root)?;
+        let path = strip_windows_verbatim_prefix(self.conflicted_file_path);
+        let relative = if path.is_absolute() {
+            path.strip_prefix(&root)
+                .or_else(|_| path.strip_prefix(&canonical))
+                .map_err(|_| {
+                    Error::new(
+                        ErrorKind::InvalidInput,
+                        "merge target is outside the worktree",
+                    )
+                })?
+        } else {
+            &path
+        };
+        self.conflicted_file_path = validated_repo_relative_path(relative)?;
+        symlink_free_write_target(&canonical, &self.conflicted_file_path)?;
+        self.repo_path = canonical;
+        Ok(self)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiRunOutcome {
     CleanShutdown,
@@ -37,6 +65,7 @@ pub(super) struct WindowLaunchConfig {
 pub(super) struct CleanShutdownTracker {
     pub(super) requested: Arc<AtomicBool>,
 }
+gitcomet_ui_kit::global_state!(CleanShutdownTracker);
 
 impl Default for CleanShutdownTracker {
     fn default() -> Self {
@@ -46,12 +75,16 @@ impl Default for CleanShutdownTracker {
     }
 }
 
-impl gpui::Global for CleanShutdownTracker {}
-
 #[derive(Clone)]
 pub(super) struct GitCometBackendGlobal(pub(super) Arc<dyn GitBackend>);
+gitcomet_ui_kit::global_state!(GitCometBackendGlobal);
 
-impl gpui::Global for GitCometBackendGlobal {}
+pub(crate) fn repository_settings(
+    cx: &App,
+) -> Option<gitcomet_state::store::repository_settings::RepositorySettings> {
+    let backend = &cx.try_read_global::<GitCometBackendGlobal>()?.0;
+    Some(gitcomet_state::store::repository_settings::RepositorySettings::shared(backend.clone()))
+}
 
 pub(super) type ShutdownCallback = Arc<dyn Fn() + Send + Sync>;
 
@@ -146,6 +179,8 @@ pub(crate) fn ensure_window_respects_min_size(window: &mut Window, min_size: Siz
 /// deterministic without touching the user's files.
 pub(crate) fn install_live_kit_policy() {
     crate::ui_runtime::install(crate::ui_runtime::UiRuntime::live());
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    crate::linux_gui_env::LinuxDisplay::install();
     crate::theme::set_user_themes_dir(session::user_themes_dir());
 }
 
@@ -377,6 +412,13 @@ fn run_mergetool_with_extensions(
     on_shutdown: Option<ShutdownCallback>,
     on_fatal_panic: Option<FatalPanicObserver>,
 ) -> i32 {
+    let config = match config.validated() {
+        Ok(config) => config,
+        Err(err) => {
+            eprintln!("Invalid mergetool destination: {err}");
+            return FOCUSED_MERGETOOL_EXIT_ERROR;
+        }
+    };
     install_live_kit_policy();
     if let Err(err) = ensure_graphics_device_available("focused mergetool GPUI launch") {
         eprintln!("Failed to launch focused mergetool window: {err}");
@@ -574,17 +616,20 @@ pub(super) fn run_windowed_app(
     let handle = application.run(move |cx: &mut App| {
         gitcomet_core::startup_trace::mark("event_loop_callback");
         if let Some(exit) = launch.startup_exit.clone() {
-            cx.set_global(gitcomet_extension_api::host::RecoveredExit(exit));
+            gitcomet_ui_kit::globals::set(cx, gitcomet_extension_api::host::RecoveredExit(exit));
         }
-        cx.set_global(clean_shutdown_tracker);
+        gitcomet_ui_kit::globals::set(cx, clean_shutdown_tracker);
+        #[cfg(target_os = "linux")]
+        crate::view::wslg::initialize(launch.view_config.view_mode, cx);
         #[cfg(target_os = "windows")]
-        cx.set_global(renderer_session);
+        gitcomet_ui_kit::globals::set(cx, renderer_session);
         crate::ui_probe::start_if_enabled(cx);
         crate::environment::initialize(cx);
-        cx.set_global(GitCometBackendGlobal(Arc::clone(&backend)));
+        gitcomet_ui_kit::globals::set(cx, GitCometBackendGlobal(Arc::clone(&backend)));
         configure_filesystem_journal_storage();
         cx.on_app_quit(|_| {
             AppStore::shutdown_background_fetches();
+            AppStore::flush_session_updates();
             // GPUI only waits 200 ms for returned futures. Journal directories
             // can be large, so finish cleanup before that timeout starts.
             gitcomet_core::filesystem::cleanup_on_shutdown();
@@ -694,7 +739,8 @@ pub(super) fn open_initial_gitcomet_windows(
         return;
     }
 
-    let ui_session = session::load();
+    let ui_session = crate::session_writes::load_for_window(cx);
+    crate::view::repository_names::initialize(ui_session.has_custom_repository_names, cx);
     let all_workspaces = ui_session.workspaces.clone();
     crate::workspaces::initialize(cx, all_workspaces.clone());
     open_initial_gitcomet_windows_after_workspace_initialization(
@@ -836,7 +882,7 @@ pub(super) fn open_gitcomet_window(
     launch: &WindowLaunchConfig,
 ) -> gpui::WindowHandle<GitCometView> {
     clear_clean_shutdown_request(cx);
-    let ui_session = session::load();
+    let ui_session = crate::session_writes::load_for_window(cx);
     {
         let _stage = gitcomet_core::startup_trace::span("register_ui_font");
         if let Err(err) =
@@ -888,7 +934,13 @@ pub(super) fn open_gitcomet_window(
             WindowBounds::Windowed(Bounds::centered(None, fallback_size, cx)),
             None,
         ),
-        Some(placement) => restored_workspace_window_bounds(placement, fallback_size, min_size, cx),
+        Some(placement) => restored_window_bounds(
+            placement,
+            fallback_size,
+            min_size,
+            crate::workspaces::WorkspaceWindow::Main,
+            cx,
+        ),
     };
     let window_title = launch.title.clone();
     let app_id = launch.app_id.clone();
@@ -904,13 +956,18 @@ pub(super) fn open_gitcomet_window(
     // The store's own workers can open the active repository while the native
     // window initializes its renderer. Entry gates and store settings are applied
     // before any repository request, and the view consumes this decision once.
-    let bootstrap =
-        crate::view::window_bootstrap::PreparedWindowBootstrap::new(&store, view_config, cx);
+    let bootstrap = crate::view::window_bootstrap::PreparedWindowBootstrap::new(
+        &store,
+        view_config,
+        ui_session,
+        cx,
+    );
 
     let window = crate::ui_probe::time_section("open main window", || {
         let _stage = gitcomet_core::startup_trace::span("open_window");
-        cx.open_window(
-            with_main_window_background(WindowOptions {
+        open_placed_window(
+            cx,
+            with_window_appearance(WindowOptions {
                 window_bounds: Some(window_bounds),
                 window_min_size: Some(min_size),
                 titlebar: Some(TitlebarOptions {
@@ -922,9 +979,9 @@ pub(super) fn open_gitcomet_window(
                 }),
                 app_id: Some(app_id),
                 display_id,
-                window_decorations: Some(WindowDecorations::Client),
                 icon: crate::assets::window_icon(),
                 is_movable: true,
+                app_owns_titlebar_drag: true,
                 is_resizable: true,
                 ..Default::default()
             }),
@@ -946,7 +1003,7 @@ pub(super) fn open_gitcomet_window(
     })
     .unwrap_or_else(|err| panic!("{}", window_open_failure_message(&err)));
 
-    if let Some(readiness) = cx.try_global::<StartupReadiness>().cloned() {
+    if let Some(readiness) = cx.try_read_global::<StartupReadiness>().cloned() {
         readiness.observe(cx);
     }
 
@@ -967,16 +1024,24 @@ pub(super) fn window_open_failure_message(err: &anyhow::Error) -> String {
     )
 }
 
-/// Windows and macOS use their default opaque surfaces. Linux client-side
-/// decorations retain transparency around the inset rounded frame.
+/// WSLg X11 owns the title bar and resize edges. Request its native frame
+/// explicitly for every window, even if a compositor advertises client
+/// decorations. Only Linux client frames need a transparent inset.
 ///
 /// `GITCOMET_WINDOW_BACKGROUND=opaque|transparent` overrides the choice for
 /// compositor and startup diagnostics.
-pub(crate) fn with_main_window_background(mut options: WindowOptions) -> WindowOptions {
+pub(crate) fn with_window_appearance(mut options: WindowOptions) -> WindowOptions {
+    use crate::linux_gui_env::LinuxDisplay;
+    let native_frame = LinuxDisplay::current() == Some(LinuxDisplay::WslgX11);
+    options.window_decorations = Some(if native_frame {
+        WindowDecorations::Server
+    } else {
+        WindowDecorations::Client
+    });
     let transparent = match std::env::var("GITCOMET_WINDOW_BACKGROUND") {
         Ok(value) if value.trim().eq_ignore_ascii_case("opaque") => false,
         Ok(value) if value.trim().eq_ignore_ascii_case("transparent") => true,
-        _ => !cfg!(any(target_os = "macos", target_os = "windows")),
+        _ => !native_frame && !cfg!(any(target_os = "macos", target_os = "windows")),
     };
     #[cfg(target_os = "macos")]
     {
@@ -1024,9 +1089,15 @@ fn apply_ui_scale_to_window(cx: &mut App, handle: AnyWindowHandle, percent: u32)
             return;
         }
 
-        // A pop-out: its views read the scale while rendering, so redraw.
         if window.rem_size() != ui_scale::rem_size_for_percent(percent) {
-            ui_scale::apply_to_window(window, percent);
+            if handle
+                .downcast::<crate::view::settings_window::repository::RepositoryWindow>()
+                .is_some()
+            {
+                crate::view::settings_window::apply_settings_window_scale(window, percent);
+            } else {
+                ui_scale::apply_to_window(window, percent);
+            }
             window.refresh();
         }
     });
@@ -1103,7 +1174,7 @@ pub(crate) fn open_extension_workspace(
     cx: &mut App,
 ) -> Result<gitcomet_extension_api::WindowHost, gitcomet_extension_api::HostError> {
     let backend = cx
-        .try_global::<GitCometBackendGlobal>()
+        .try_read_global::<GitCometBackendGlobal>()
         .ok_or(gitcomet_extension_api::HostError::Unsupported)?
         .0
         .clone();

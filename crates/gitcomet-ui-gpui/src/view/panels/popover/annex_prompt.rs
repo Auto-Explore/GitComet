@@ -123,10 +123,16 @@ pub(super) fn prompt_command(
 }
 
 /// The listing when it has something to drop.
-pub(super) fn droppable_unused(repo: Option<&RepoState>) -> Option<&Arc<AnnexUnused>> {
-    match &repo?.annex_unused {
-        Loadable::Ready(unused) if !unused.entries.is_empty() => Some(unused),
-        _ => None,
+pub(super) fn droppable_unused(
+    repo: Option<&RepoState>,
+) -> Result<&Arc<AnnexUnused>, &'static str> {
+    match &repo.ok_or(OPEN_REPO_REASON)?.annex_unused {
+        Loadable::Ready(unused) if !unused.entries.is_empty() => Ok(unused),
+        Loadable::Ready(_) => Err("There is no unused content to drop."),
+        Loadable::Error(_) => Err("git-annex could not check for unused content."),
+        Loadable::Loading | Loadable::NotLoaded => {
+            Err("Wait for git-annex to check for unused content.")
+        }
     }
 }
 
@@ -176,7 +182,7 @@ fn unused_body(theme: AppTheme, repo: Option<&RepoState>, mut body: gpui::Div) -
         theme,
         unused_summary(&repo.annex_unused),
     ));
-    if let Some(unused) = droppable_unused(Some(repo)) {
+    if let Ok(unused) = droppable_unused(Some(repo)) {
         let mut list = div()
             .px_2()
             .pb_1()
@@ -221,10 +227,14 @@ pub(super) fn panel(
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
     // Shared with state: this runs on every repaint of every annex prompt.
     let unused = droppable_unused(repo).cloned();
-    let verdict = prompt_command(prompt, &text, unused.as_ref());
+    let verdict = prompt_command(prompt, &text, unused.as_ref().ok());
     let force_drop = matches!(prompt, AnnexPrompt::ForceDrop { .. });
     let is_unused = matches!(prompt, AnnexPrompt::Unused);
-    let can_drop_unused = droppable_unused(repo).is_some();
+    let disabled_reason = if is_unused {
+        unused.as_ref().err().copied()
+    } else {
+        verdict.as_ref().err().copied()
+    };
     let mut body = div()
         .flex()
         .flex_col()
@@ -286,9 +296,9 @@ pub(super) fn panel(
     let force_unused = is_unused.then(|| {
         components::Button::new("annex_prompt_force_unused", "Drop without verified copies")
             .style(components::ButtonStyle::Danger)
-            .disabled(!can_drop_unused)
+            .disabled_reason(disabled_reason)
             .on_click(theme, cx, move |this, _e, window, cx| {
-                let Some(unused) = unused.clone() else {
+                let Ok(unused) = unused.clone() else {
                     return;
                 };
                 this.store.dispatch(Msg::RunLargeFileCommand {
@@ -328,7 +338,7 @@ pub(super) fn panel(
                             } else {
                                 components::ButtonStyle::Filled
                             })
-                            .disabled(verdict.is_err() || (is_unused && !can_drop_unused))
+                            .disabled_reason(disabled_reason)
                             .on_click(theme, cx, move |this, _e, window, cx| {
                                 if is_unused {
                                     if let Ok(command) = verdict.clone() {

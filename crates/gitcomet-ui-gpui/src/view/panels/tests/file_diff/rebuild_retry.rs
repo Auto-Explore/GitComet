@@ -59,9 +59,7 @@ fn failed_file_diff_rebuild_retries_once_per_reselection(cx: &mut gpui::TestAppC
         std::fs::create_dir(&new).unwrap();
 
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            super::super::super::GitCometView::new(store, events, None, window, cx)
-        });
+        let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
         let repo_id = RepoId(75506);
         let show_revision = |cx: &mut gpui::VisualTestContext, revision| {
             let mut repo = opening_repo_state(repo_id, workdir);
