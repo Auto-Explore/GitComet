@@ -1410,16 +1410,45 @@ fn keep_submodule_git_dir(dir: &Path) -> bool {
     {
         return true;
     }
-    // LFS storage can have a custom name. If the repository's settings
-    // cannot be read, leave the repository for recovery.
-    if !has("config") {
-        return has("objects");
+    let custom_or_unreadable = if has("config") {
+        gix::config::File::from_git_dir(dir.to_owned()).map_or(true, |config| {
+            config
+                .string("lfs.storage")
+                .is_some_and(|path| !path.is_empty())
+        })
+    } else {
+        has("objects")
+    };
+    custom_or_unreadable || has_additional_object_store(dir).unwrap_or(true)
+}
+
+/// A former or branch-specific lfs.storage may no longer be configured.
+/// Check the directories before deleting anything, skipping symlink entries.
+fn has_additional_object_store(git_dir: &Path) -> std::io::Result<bool> {
+    let objects = git_dir.join("objects");
+    let mut pending = vec![git_dir.to_owned()];
+    while let Some(dir) = pending.pop() {
+        // Git stores loose objects as files under objects/xx. With
+        // lfs.storage = . the LFS store adds another directory level.
+        let loose_objects = dir.parent() == Some(objects.as_path())
+            && dir.file_name().is_some_and(|name| name.len() == 2);
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            if loose_objects
+                || (dir != git_dir
+                    && entry
+                        .file_name()
+                        .eq_ignore_ascii_case(std::ffi::OsStr::new("objects")))
+            {
+                return Ok(true);
+            }
+            pending.push(entry.path());
+        }
     }
-    gix::config::File::from_git_dir(dir.to_owned()).map_or(true, |config| {
-        config
-            .string("lfs.storage")
-            .is_some_and(|path| !path.is_empty())
-    })
+    Ok(false)
 }
 
 fn remove_submodule_git_dir(git_dir: &Path, logical_name: &Path) -> Result<Option<PathBuf>> {

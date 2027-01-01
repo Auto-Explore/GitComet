@@ -38,7 +38,7 @@ GitComet never polls the LFS server for locks. It loads them when the repository
 
 ## Removing a submodule
 
-**Remove submodule** removes the checkout and stages its removal in the parent. When GitComet finds an LFS store or a custom `lfs.storage` setting, it keeps the submodule's Git directory and reports its path in the command output. This preserves local objects and the refs that reach them. Commit or save working changes before removing the checkout.
+**Remove submodule** removes the checkout and stages its removal in the parent. When GitComet finds an LFS store or a custom `lfs.storage` setting, it keeps the submodule's Git directory and reports its path in the command output. This includes stores left behind after the setting changed. If you restore the submodule, set `lfs.storage` back to the original location to access those objects. Commit or save working changes before removing the checkout.
 
 ## Long transfers
 

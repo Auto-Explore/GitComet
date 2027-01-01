@@ -262,6 +262,25 @@ fn remove_submodule_git_dir_keeps_shared_and_unreadable_repositories() {
 }
 
 #[test]
+fn submodule_cleanup_distinguishes_git_objects_from_inactive_lfs_stores() {
+    for (store, keep) in [
+        ("objects/0a", false),
+        ("objects/0a/ff", true),
+        ("former/nested/objects/12/ab", true),
+    ] {
+        let git = tempfile::tempdir().unwrap();
+        let module = git.path().join("modules/sub");
+        let payload = module.join(store).join("1234567890");
+        std::fs::create_dir_all(payload.parent().unwrap()).unwrap();
+        std::fs::write(&payload, b"content").unwrap();
+        std::fs::create_dir_all(module.join("objects/info/commit-graphs")).unwrap();
+        std::fs::write(module.join("config"), b"[lfs]\n\tstorage =\n").unwrap();
+        remove_submodule_git_dir(git.path(), Path::new("sub")).unwrap();
+        assert_eq!(payload.is_file(), keep, "{store}");
+    }
+}
+
+#[test]
 fn resolve_submodule_logical_name_rejects_names_that_escape_modules_dir() {
     for name in ["../../escape", "/tmp/gitcomet-victim"] {
         let tmp = tempfile::tempdir().expect("tempdir");

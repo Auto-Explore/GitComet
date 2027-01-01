@@ -1631,6 +1631,8 @@ fn remove_submodule_keeps_local_large_file_stores_and_their_git_history() {
         ("annexed", "annex/objects"),
         ("large", "lfs/objects"),
         ("custom", "my store/objects"),
+        ("previous", "archive/old store/objects/aa/bb"),
+        ("shared-root", "objects/aa/bb"),
         ("nested", "modules/inner/annex/objects"),
     ] {
         let path = Path::new("checkout");
