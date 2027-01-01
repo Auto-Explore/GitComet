@@ -595,6 +595,41 @@ fn a_stream_heading_leaves_out_the_host_controls_its_owner_does_not_list(
     );
 }
 
+/// Opens the first file's menu from its pinned heading's path and gives
+/// the menu's entries.
+fn open_file_menu(followed: &mut Followed) -> Vec<String> {
+    let path = followed
+        .cx
+        .debug_bounds("diff_stream_pinned_path_0")
+        .expect("the first file opens at its change, under its pinned heading");
+    followed
+        .cx
+        .simulate_click(path.center(), gpui::Modifiers::default());
+    followed.draw();
+    followed.cx.update(|_, app| {
+        let host = followed.view.read(app).popover_host.clone();
+        host.update(app, |host, cx| host.open_menu_labels_for_test(cx))
+    })
+}
+
+fn close_file_menu(followed: &mut Followed) {
+    followed.cx.update(|_, app| {
+        let host = followed.view.read(app).popover_host.clone();
+        host.update(app, |host, cx| host.close_popover(cx));
+    });
+    followed.draw();
+}
+
+/// Clicks an entry of the open menu, in the window that draws it.
+fn click_menu_entry(followed: &mut Followed, selector: &'static str) {
+    let mut shell = gpui::VisualTestContext::from_window(followed.shell, followed.cx);
+    shell.update(|window, app| {
+        let _ = window.draw(app);
+    });
+    click_debug_selector(&mut shell, selector);
+    followed.draw();
+}
+
 #[gpui::test]
 fn the_file_menu_holds_the_view_choices_of_a_heading_without_view_controls(
     cx: &mut gpui::TestAppContext,
@@ -610,21 +645,7 @@ fn the_file_menu_holds_the_view_choices_of_a_heading_without_view_controls(
         }
     });
     let mut followed = follow_with_options(cx, options);
-    let file_menu_labels = |followed: &mut Followed| {
-        let path = followed
-            .cx
-            .debug_bounds("diff_stream_pinned_path_0")
-            .expect("the first file opens at its change, under its pinned heading");
-        followed
-            .cx
-            .simulate_click(path.center(), gpui::Modifiers::default());
-        followed.draw();
-        followed.cx.update(|_, app| {
-            let host = followed.view.read(app).popover_host.clone();
-            host.update(app, |host, cx| host.open_menu_labels_for_test(cx))
-        })
-    };
-    let with_view_controls = file_menu_labels(&mut followed);
+    let with_view_controls = open_file_menu(&mut followed);
     assert!(
         with_view_controls
             .iter()
@@ -632,25 +653,17 @@ fn the_file_menu_holds_the_view_choices_of_a_heading_without_view_controls(
             && !with_view_controls.iter().any(|label| label == "Collapsed"),
         "{with_view_controls:?}"
     );
-    followed.cx.update(|_, app| {
-        let host = followed.view.read(app).popover_host.clone();
-        host.update(app, |host, cx| host.close_popover(cx));
-    });
+    close_file_menu(&mut followed);
 
     listed.set(false);
     followed.draw();
-    let without = file_menu_labels(&mut followed);
+    let without = open_file_menu(&mut followed);
     assert!(
         without.iter().any(|label| label == "Copy absolute path")
             && without.iter().any(|label| label == "Collapsed"),
         "{without:?}"
     );
-    let mut shell = gpui::VisualTestContext::from_window(followed.shell, followed.cx);
-    shell.update(|window, app| {
-        let _ = window.draw(app);
-    });
-    click_debug_selector(&mut shell, "context_menu_collapsed");
-    followed.draw();
+    click_menu_entry(&mut followed, "context_menu_collapsed");
     let stream = followed.stream();
     followed.cx.update(|_, app| {
         let renderer = stream
@@ -659,6 +672,60 @@ fn the_file_menu_holds_the_view_choices_of_a_heading_without_view_controls(
             .unwrap()
             .read(app);
         assert_eq!(renderer.diff_content_mode, DiffContentMode::Collapsed);
+    });
+}
+
+#[gpui::test]
+fn the_file_menu_stages_the_file_of_a_heading_without_stage_where_the_policy_allows(
+    cx: &mut gpui::TestAppContext,
+) {
+    let clicked = Rc::new(RefCell::new(Vec::new()));
+    let listed = Rc::new(Cell::new(true));
+    let stage = listed.clone();
+    let options = header_list(&clicked, move || {
+        if stage.get() {
+            vec!["view", "stage"]
+        } else {
+            vec!["view"]
+        }
+    });
+    let mut followed = follow_with_options(cx, options);
+    let offers_stage = |followed: &mut Followed| {
+        let labels = open_file_menu(followed);
+        assert!(
+            labels.iter().any(|label| label == "Copy absolute path"),
+            "{labels:?}"
+        );
+        labels.iter().any(|label| label == "Stage")
+    };
+    assert!(!offers_stage(&mut followed), "the heading holds Stage");
+    close_file_menu(&mut followed);
+
+    listed.set(false);
+    let pane = followed.pane.clone();
+    followed
+        .cx
+        .update(|_, app| pane.set_policy(DiffPanePolicy::read_only(), app));
+    followed.draw();
+    assert!(!offers_stage(&mut followed), "the policy forbids staging");
+    close_file_menu(&mut followed);
+
+    followed
+        .cx
+        .update(|_, app| pane.set_policy(DiffPanePolicy::default(), app));
+    followed.draw();
+    assert!(
+        followed
+            .cx
+            .debug_bounds("diff_stream_pinned_stage_0")
+            .is_none()
+    );
+    assert!(offers_stage(&mut followed));
+    click_menu_entry(&mut followed, "context_menu_stage");
+    let root = followed._dir.path().to_path_buf();
+    followed.settle("the first file staged", |_| {
+        crate::test_support::git(&root, &["diff", "--cached", "--name-only"])
+            == format!("{}\n", FILES[0]).into_bytes()
     });
 }
 

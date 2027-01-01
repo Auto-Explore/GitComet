@@ -619,17 +619,34 @@ impl DiffStreamView {
         let Some(section) = self.sections.get(ix) else {
             return;
         };
-        let heading = self.source.header_items(&section.entry.target, cx);
-        let view_items = if heading
-            .iter()
-            .any(|item| matches!(item, DiffHeaderItem::ViewControls))
-        {
-            Vec::new()
-        } else {
-            self.view_menu_items(section, cx)
-        };
+        let items = self.left_out_of_the_heading(section, anchor, cx);
         self.source
-            .open_file_menu(&section.entry, view_items, anchor, window, cx);
+            .open_file_menu(&section.entry, items, anchor, window, cx);
+    }
+
+    /// Menu entries for the host controls the section's heading leaves out:
+    /// Stage or Unstage, then the view choices.
+    fn left_out_of_the_heading(
+        &self,
+        section: &StreamSection,
+        anchor: Point<Pixels>,
+        cx: &Context<Self>,
+    ) -> Vec<HostedMenuItem> {
+        let heading = self.source.header_items(&section.entry.target, cx);
+        let lists = |control: fn(&DiffHeaderItem) -> bool| heading.iter().any(control);
+        let mut groups = Vec::new();
+        if !lists(|item| matches!(item, DiffHeaderItem::StageToggle))
+            && let Some(stage) = self.stage_action(&section.entry)
+        {
+            let toggle_at = stage.toggle.toggle_at;
+            let run = HostedAction::new(stage.label, move |cx| toggle_at(anchor, cx));
+            groups.push(vec![HostedMenuItem::action(run).with_icon(stage.icon)]);
+        }
+        if !lists(|item| matches!(item, DiffHeaderItem::ViewControls)) {
+            groups.push(self.view_menu_items(section, cx));
+        }
+        groups.retain(|group| !group.is_empty());
+        groups.join(&HostedMenuItem::Separator)
     }
 
     pub(super) fn section_controls(

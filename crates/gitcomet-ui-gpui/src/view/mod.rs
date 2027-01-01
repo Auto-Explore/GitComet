@@ -67,7 +67,7 @@ struct MenuContext {
     /// A diff heading acts on its file even inside a larger sidebar selection.
     diff_file: Option<Box<DiffTarget>>,
     /// Entries added after the menu's own and above a destructive last entry:
-    /// an extension's, or a stream heading's view choices.
+    /// an extension's, or the host controls a stream heading leaves out.
     extension_items: Vec<gitcomet_extension_api::HostedMenuItem>,
 }
 
@@ -103,8 +103,8 @@ impl PopoverRequest {
     }
 
     /// Adds entries to the menu's own: an extension's, e.g. a sidebar
-    /// decorator's for the row the menu is on, or a stream heading's view
-    /// choices.
+    /// decorator's for the row the menu is on, or the host controls a
+    /// stream heading leaves out.
     pub(in crate::view) fn with_extension_items(
         mut self,
         items: Vec<gitcomet_extension_api::HostedMenuItem>,

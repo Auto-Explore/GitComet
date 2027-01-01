@@ -1761,6 +1761,13 @@ impl VariableHeightListDecoration for PinnedHeading {
     }
 }
 
+struct StageAction {
+    toggle: source::StageToggle,
+    key: &'static str,
+    label: &'static str,
+    icon: &'static str,
+}
+
 impl DiffStreamView {
     fn section_heading(
         &self,
@@ -1844,6 +1851,26 @@ impl DiffStreamView {
             .into_any_element()
     }
 
+    /// `entry`'s Stage or Unstage, where this stream and its source offer
+    /// it: the heading's button, or the file menu's entry under a heading
+    /// that leaves the button out.
+    fn stage_action(&self, entry: &StreamEntry) -> Option<StageAction> {
+        if self.view_mode != GitCometViewMode::Normal {
+            return None;
+        }
+        let toggle = self.source.stage_toggle(entry)?;
+        let (key, label, icon) = match toggle.area {
+            DiffArea::Unstaged => ("stage", "Stage", "icons/plus.svg"),
+            DiffArea::Staged => ("unstage", "Unstage", "icons/minus.svg"),
+        };
+        Some(StageAction {
+            toggle,
+            key,
+            label,
+            icon,
+        })
+    }
+
     fn section_stage_button(
         &self,
         entry: &StreamEntry,
@@ -1851,19 +1878,18 @@ impl DiffStreamView {
         ix: usize,
         layout: controls::HeadingLayout,
     ) -> Option<AnyElement> {
-        if self.view_mode != GitCometViewMode::Normal {
-            return None;
-        }
-        let source::StageToggle {
-            area,
-            path,
-            repo_lifetime,
-            toggle_at,
-        } = self.source.stage_toggle(entry)?;
-        let (action, label, icon) = match area {
-            DiffArea::Unstaged => ("stage", "Stage", "icons/plus.svg"),
-            DiffArea::Staged => ("unstage", "Unstage", "icons/minus.svg"),
-        };
+        let StageAction {
+            toggle:
+                source::StageToggle {
+                    path,
+                    repo_lifetime,
+                    toggle_at,
+                    ..
+                },
+            key: action,
+            label,
+            icon,
+        } = self.stage_action(entry)?;
         let button_id = format!("{id}_{action}_{repo_lifetime}_{path:?}");
         let button = if layout.compact() {
             self.heading_icon(button_id, icon, layout.scale)

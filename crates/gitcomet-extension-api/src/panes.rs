@@ -665,8 +665,9 @@ pub enum DiffHeaderItem {
 
 /// What a stream heading holds after its path, drawn in list order. A host
 /// control or a button id shows once, at its first place. A host control
-/// left out is hidden from the heading only: the view choices move into the
-/// file's menu, and [`DiffPanePolicy`] still decides what the user may do.
+/// left out is hidden from the heading only: Stage and the view choices
+/// move into the file's menu, and [`DiffPanePolicy`] still decides what the
+/// user may do.
 ///
 /// Called during drawing for regular and pinned headings and when the
 /// file's menu opens, possibly more than once per target and before the

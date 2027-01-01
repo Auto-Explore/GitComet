@@ -829,11 +829,11 @@ impl StreamSource {
         crate::view::file_paths::absolute_diff_path(&self.repo()?.spec.workdir, &entry.target)
     }
 
-    /// Opens `entry`'s file menu with `view_items` after its own entries.
+    /// Opens `entry`'s file menu with `added` after its own entries.
     pub(super) fn open_file_menu(
         &self,
         entry: &StreamEntry,
-        view_items: Vec<HostedMenuItem>,
+        added: Vec<HostedMenuItem>,
         anchor: Point<Pixels>,
         window: &mut Window,
         cx: &mut App,
@@ -844,7 +844,7 @@ impl StreamSource {
             {
                 renderer.update(cx, |pane, cx| {
                     if let Some(menu) = pane.file_path_menu(&entry.target) {
-                        let menu = menu.with_extension_items(view_items);
+                        let menu = menu.with_extension_items(added);
                         pane.open_popover_at(menu, anchor, window, cx);
                     }
                 });
@@ -870,7 +870,7 @@ impl StreamSource {
                 request: Box::new(
                     request
                         .for_diff_file(&entry.target)
-                        .with_extension_items(view_items),
+                        .with_extension_items(added),
                 ),
                 anchor: DiffPopoverAnchor::Point(anchor),
                 pane: None,
