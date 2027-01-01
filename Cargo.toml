@@ -36,6 +36,7 @@ exclude = [
   "vendor/block",
   "vendor/block/test_utils",
   "vendor/gix-filter",
+  "vendor/gix-status",
   "crates/gitcomet-filesystem-native",
   "crates/win32-window-utils",
   "vendor/tree-sitter-asm",
@@ -116,6 +117,8 @@ rust-version = "1.100.1"
 block = { path = "vendor/block" }
 # Keep ownership of Git filter children through startup, use and cleanup.
 gix-filter = { path = "vendor/gix-filter" }
+# Require content checks for racily modified files with zeroed index sizes.
+gix-status = { path = "vendor/gix-status" }
 
 [workspace.dependencies]
 # Internal crates
