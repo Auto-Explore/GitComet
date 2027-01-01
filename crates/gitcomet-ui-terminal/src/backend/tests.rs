@@ -134,27 +134,48 @@ fn build_row_handles_empty_cells() {
     assert!(runs.is_empty());
 }
 
+fn word_cells(text: &str) -> Vec<AlacCell> {
+    text.chars()
+        .map(|c| AlacCell {
+            c,
+            ..Default::default()
+        })
+        .collect()
+}
+
 #[test]
 fn word_bounds_expands_over_word_chars() {
-    let chars: Vec<char> = "  cargo build  ".chars().collect();
+    let cells = word_cells("  cargo build  ");
     // Click inside "cargo" (index 3) -> covers cols 2..=6.
-    assert_eq!(terminal_word_bounds(&chars, 3), Some((2, 6)));
+    assert_eq!(terminal_word_bounds(&cells, 3, false), Some((2, 6)));
     // Click inside "build" (index 9) -> covers cols 8..=12.
-    assert_eq!(terminal_word_bounds(&chars, 9), Some((8, 12)));
+    assert_eq!(terminal_word_bounds(&cells, 9, false), Some((8, 12)));
 }
 
 #[test]
 fn word_bounds_includes_path_punctuation() {
-    let chars: Vec<char> = "see ./src/main.rs now".chars().collect();
+    let cells = word_cells("see ./src/main.rs now");
     // "./src/main.rs" spans cols 4..=16 (dots, slashes kept).
-    assert_eq!(terminal_word_bounds(&chars, 8), Some((4, 16)));
+    assert_eq!(terminal_word_bounds(&cells, 8, false), Some((4, 16)));
 }
 
 #[test]
 fn word_bounds_none_on_whitespace_or_oob() {
-    let chars: Vec<char> = "a b".chars().collect();
-    assert_eq!(terminal_word_bounds(&chars, 1), None); // space
-    assert_eq!(terminal_word_bounds(&chars, 99), None); // out of bounds
+    let cells = word_cells("a b");
+    assert_eq!(terminal_word_bounds(&cells, 1, false), None); // space
+    assert_eq!(terminal_word_bounds(&cells, 99, false), None); // out of bounds
+}
+
+#[test]
+fn word_drag_includes_wide_punctuation_without_making_it_a_word() {
+    let mut cells = word_cells("a。 b");
+    cells[1].flags.insert(Flags::WIDE_CHAR);
+    cells[2].flags.insert(Flags::WIDE_CHAR_SPACER);
+    for col in [1, 2] {
+        assert_eq!(terminal_word_bounds(&cells, col, false), None);
+        assert_eq!(terminal_word_bounds(&cells, col, true), Some((1, 2)));
+    }
+    assert_eq!(terminal_word_bounds(&cells, 4, true), None);
 }
 
 #[test]

@@ -136,7 +136,7 @@ impl GixRepo {
                 }
 
                 // Stage the file
-                let mut add = self.git_workdir_cmd();
+                let mut add = self.git_index_write_cmd();
                 add.arg("add");
                 push_literal_paths(&mut add, [path]);
                 run_git_simple(add, "git add (after mergetool)")?;
@@ -144,7 +144,7 @@ impl GixRepo {
                 Some(bytes)
             }
             MergedFileState::Missing => {
-                let mut rm = self.git_workdir_cmd();
+                let mut rm = self.git_index_write_cmd();
                 rm.arg("rm");
                 push_literal_paths(&mut rm, [path]);
                 run_git_simple(rm, "git rm (after mergetool)")?;

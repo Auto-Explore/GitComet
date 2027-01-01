@@ -506,6 +506,13 @@ impl super::GixRepo {
         cmd
     }
 
+    /// For a user-started command, which may stage, unlock or check out files.
+    fn git_annex_action(&self, args: &[&str]) -> std::process::Command {
+        let mut cmd = self.git_index_write_cmd();
+        cmd.arg("annex").args(args);
+        cmd
+    }
+
     /// Run a `--json` annex command over paths, streaming `--json-progress`
     /// lines into the activity panel. Fails when any item failed, with
     /// git-annex's own reason per file. Runs until done or cancelled: a
@@ -529,7 +536,7 @@ impl super::GixRepo {
         if paths.is_empty() && !names_targets {
             return Err(backend(format!("{label}: no paths given")));
         }
-        let mut cmd = self.git_annex(&["--json", "--json-error-messages"]);
+        let mut cmd = self.git_annex_action(&["--json", "--json-error-messages"]);
         cmd.args(args);
         if !paths.is_empty() {
             cmd.arg("--").args(paths);
@@ -642,7 +649,7 @@ impl super::GixRepo {
     /// A user-started command: runs until done or cancelled, since git-annex
     /// prints nothing while one file transfers or one tree is checked out.
     fn run_annex_plain(&self, args: &[&str], extra: &[&str], label: &str) -> Result<CommandOutput> {
-        let mut cmd = self.git_annex(args);
+        let mut cmd = self.git_annex_action(args);
         cmd.args(extra);
         run_git_with_output_until_done(cmd, label)
     }
@@ -695,7 +702,7 @@ impl super::GixRepo {
             );
             let _scope = gitcomet_core::git_operation::attach(&quiet);
             // Nobody can cancel this one, so it keeps the silence deadline.
-            let _ = run_git_with_output(self.git_annex(&["restage"]), "git annex restage");
+            let _ = run_git_with_output(self.git_annex_action(&["restage"]), "git annex restage");
         }
         result
     }
@@ -835,7 +842,7 @@ impl super::GixRepo {
                     &[],
                     "git annex sync",
                 )?;
-                let mut cmd = self.git_workdir_cmd();
+                let mut cmd = self.git_index_write_cmd();
                 cmd.args(["checkout", base.as_str(), "--"]);
                 let checked_out = run_git_with_output_until_done(cmd, "git checkout")?;
                 Ok(super::lfs::combine(
@@ -1017,7 +1024,7 @@ impl super::GixRepo {
     /// runs the assistant until stopped, so it outlives the command runner's
     /// timeout. A thread reaps it when it exits.
     fn spawn_annex_webapp(&self) -> Result<CommandOutput> {
-        let mut cmd = self.git_annex(&["webapp"]);
+        let mut cmd = self.git_annex_action(&["webapp"]);
         cmd.stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());

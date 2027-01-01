@@ -83,6 +83,34 @@ fn all_files_clean_up_and_apply_with_the_original_index_and_binary_bytes() {
 }
 
 #[test]
+fn stashing_staged_changes_preserves_the_file_monitor_cache() {
+    let dir = fixture();
+    let repo = dir.path();
+    gitcomet_core::test_support::git_fixture::configure_file_monitor_marker(repo);
+    write(repo, "file", "staged\n");
+    write(repo, "other", "keep staged\n");
+    run_git(repo, &["add", "file", "other"]);
+    let has_monitor = || {
+        gix::open_opts(repo, gix::open::Options::isolated())
+            .unwrap()
+            .open_index()
+            .unwrap()
+            .fs_monitor()
+            .is_some()
+    };
+    assert!(has_monitor(), "fixture did not record the monitor cache");
+    let opened = GixBackend.open(repo).unwrap();
+    let selection = request(opened.as_ref(), &["file"]);
+    assert_eq!(
+        opened.stash_create_selected(&selection).unwrap(),
+        StashOutcome::Created
+    );
+    assert!(has_monitor(), "selective stash dropped the monitor cache");
+    assert_eq!(run_git_output(repo, &["show", ":other"]), "keep staged");
+    assert_eq!(run_git_output(repo, &["show", "stash^2:file"]), "staged");
+}
+
+#[test]
 fn selecting_only_unstaged_edits_preserves_the_index_byte_for_byte() {
     let dir = fixture();
     let repo = dir.path();

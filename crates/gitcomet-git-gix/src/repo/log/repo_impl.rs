@@ -330,7 +330,7 @@ impl GixRepo {
             return None;
         }
         let mut cmd = self.git_workdir_cmd();
-        crate::util::push_read_only_diff_flags(&mut cmd);
+        crate::util::push_display_diff_flags(&mut cmd);
         cmd.args([
             "diff",
             "--cached",
