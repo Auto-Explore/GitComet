@@ -379,6 +379,34 @@ fn a_file_whose_name_changed_case_is_kept() {
     }
 }
 
+/// A shared file ID does not make two directory entries the same name.
+#[test]
+fn a_case_only_rename_with_two_hard_links_still_needs_agreement() {
+    let f = Fixture::new();
+    f.write("dir/Foo.txt", "old\n");
+    if f.exists("dir/foo.txt") {
+        return;
+    }
+    let old = f.commit();
+    run_git(&f.repo, &["mv", "dir/Foo.txt", "dir/foo.txt"]);
+    f.write("dir/foo.txt", "new\n");
+    f.commit();
+    append_config(&f.repo, &[("core.ignorecase", "true")]);
+    let agreed = f.losses(&old, &["dir"]).unwrap().unwrap();
+    assert_eq!(agreed, losses(&["dir/foo.txt"], &[]));
+
+    fs::hard_link(f.repo.join("dir/foo.txt"), f.repo.join("dir/Foo.txt")).unwrap();
+
+    assert_eq!(
+        f.losses(&old, &["dir"]).unwrap(),
+        Some(losses(&["dir/foo.txt"], &["dir/Foo.txt"]))
+    );
+    f.restore_agreeing(&old, &["dir"], agreed)
+        .expect_err("the new name was not in the preview");
+    assert_eq!(f.read("dir/Foo.txt"), "new\n");
+    assert_eq!(f.read("dir/foo.txt"), "new\n");
+}
+
 /// Git can track one folder of such a disk under two spellings. Restoring one
 /// of them leaves the files under the other alone.
 #[test]

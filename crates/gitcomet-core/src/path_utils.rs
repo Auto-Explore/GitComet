@@ -1,5 +1,58 @@
+use rustc_hash::FxHashMap;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+
+/// Directory listings for one operation. Two hard links can share a file ID,
+/// and some filesystems give one entry different IDs through different names.
+/// Check the actual names in each directory where the spellings differ.
+#[derive(Default)]
+pub struct WorktreeCaseAliases {
+    counts: FxHashMap<PathBuf, Option<FxHashMap<String, usize>>>,
+}
+
+impl WorktreeCaseAliases {
+    fn name_counts(dir: &Path) -> io::Result<FxHashMap<String, usize>> {
+        let mut counts = FxHashMap::default();
+        for entry in dir.read_dir()? {
+            let name = entry?.file_name().to_string_lossy().to_lowercase();
+            *counts.entry(name).or_default() += 1;
+        }
+        Ok(counts)
+    }
+
+    /// Do both spellings reach a single entry? An ambiguous or unreadable
+    /// directory must never hide a possible deletion from a restore preview.
+    pub fn same_entry(&mut self, root: &Path, a: &Path, b: &Path) -> bool {
+        if a.to_string_lossy().to_lowercase() != b.to_string_lossy().to_lowercase() {
+            return false;
+        }
+        let (Ok(a), Ok(b)) = (
+            validated_repo_relative_path(a),
+            validated_repo_relative_path(b),
+        ) else {
+            return false;
+        };
+        let mut parent = root.to_path_buf();
+        for (left, right) in a.iter().zip(b.iter()) {
+            // Never enumerate a directory reached through a worktree symlink.
+            if parent != root && !parent.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                return false;
+            }
+            if left != right {
+                let counts = self
+                    .counts
+                    .entry(parent.clone())
+                    .or_insert_with(|| Self::name_counts(&parent).ok());
+                let name = left.to_string_lossy().to_lowercase();
+                if counts.as_ref().and_then(|names| names.get(&name)) != Some(&1) {
+                    return false;
+                }
+            }
+            parent.push(left);
+        }
+        parent.symlink_metadata().is_ok() && root.join(b).symlink_metadata().is_ok()
+    }
+}
 
 /// Normalize a repository path while refusing paths that can escape the
 /// worktree or address Git's private metadata.

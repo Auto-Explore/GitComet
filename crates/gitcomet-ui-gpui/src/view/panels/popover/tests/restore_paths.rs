@@ -259,6 +259,44 @@ fn file_history_restores_the_name_a_renamed_file_had(cx: &mut gpui::TestAppConte
     assert_eq!(fixture.read("guide.txt"), "new\n");
 }
 
+#[gpui::test]
+fn file_history_distinguishes_a_recreated_file_after_a_case_only_rename(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (fixture, cx) = Fixture::new(cx, &[]);
+    let root = fixture.dir.path();
+    git(root, &["mv", "readme.txt", "README.txt"]);
+    git(root, &["commit", "-qm", "rename"]);
+    let separate = !root.join("readme.txt").exists();
+    if separate {
+        fs::write(root.join("readme.txt"), "mine\n").unwrap();
+    }
+
+    fixture.activate(
+        cx,
+        ContextMenuAction::RestorePaths {
+            repo_id: REPO,
+            commit_id: fixture.old.clone(),
+            paths: vec!["README.txt".into()],
+            follow_renames: true,
+        },
+    );
+    cx.run_until_parked();
+
+    let Some(PopoverKind::RestorePathsConfirm {
+        target, renamed_to, ..
+    }) = fixture.open_popover(cx)
+    else {
+        panic!("the confirmation opens");
+    };
+    assert_eq!(renamed_to, separate.then(|| PathBuf::from("README.txt")));
+    assert_eq!(
+        target.agreed.overwritten,
+        if separate { target.paths } else { Vec::new() }
+    );
+    assert!(target.agreed.removed.is_empty());
+}
+
 /// A file the commit has under no name is one that restoring deletes.
 #[gpui::test]
 fn file_history_deletes_a_file_the_commit_had_deleted(cx: &mut gpui::TestAppContext) {

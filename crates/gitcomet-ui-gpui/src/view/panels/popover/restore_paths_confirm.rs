@@ -5,6 +5,7 @@ use super::{
 };
 use crate::view::OPERATION_RUNNING_REASON;
 use gitcomet_core::domain::{RestorePathsLosses, RestorePathsTarget};
+use gitcomet_core::path_utils::WorktreeCaseAliases;
 use gitcomet_core::services::{CancellationToken, GitRepository, Result};
 use gpui::InteractiveElement as _;
 use std::path::PathBuf;
@@ -51,9 +52,7 @@ fn use_name_at_commit(
         return Ok(None);
     };
     let now = std::mem::replace(path, then);
-    // On a disk that ignores case, both names lead to the same file.
-    let one_file = now.to_string_lossy().to_lowercase() == path.to_string_lossy().to_lowercase()
-        && std::fs::symlink_metadata(repo.spec().workdir.join(&*path)).is_ok();
+    let one_file = WorktreeCaseAliases::default().same_entry(&repo.spec().workdir, &now, path);
     Ok((!one_file).then_some(now))
 }
 

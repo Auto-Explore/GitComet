@@ -13,6 +13,7 @@ use crate::util::{
 };
 use gitcomet_core::domain::{CommitId, RestorePathsLosses, RestorePathsTarget};
 use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::path_utils::WorktreeCaseAliases;
 use gitcomet_core::services::{
     CancellationToken, CommandOutput, RESTORE_PATHS_UNCHANGED_SENTINEL, Result,
 };
@@ -379,15 +380,13 @@ impl GixRepo {
         removed: &FxHashSet<&'a Path>,
         at_commit: &'a FxHashSet<PathBuf>,
     ) -> Vec<(&'a Path, &'a Path)> {
-        let on_disk = |path: &Path| self.spec.workdir.join(path);
+        let mut aliases = WorktreeCaseAliases::default();
         let old_names: FxHashMap<String, &Path> =
             removed.iter().map(|path| (folded(path), *path)).collect();
         at_commit
             .iter()
             .filter_map(|new| Some((*old_names.get(&folded(new))?, new.as_path())))
-            .filter(|(old, new)| {
-                same_file::is_same_file(on_disk(old), on_disk(new)).unwrap_or(false)
-            })
+            .filter(|(old, new)| aliases.same_entry(&self.spec.workdir, old, new))
             .collect()
     }
 
