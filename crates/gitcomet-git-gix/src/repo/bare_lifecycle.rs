@@ -155,7 +155,7 @@ impl OpenedTopology {
         {
             return Err(Error::new(ErrorKind::RepositoryChanged));
         }
-        let mut inputs = self
+        let inputs = self
             .config_inputs
             .lock()
             .expect("repository topology inputs");
@@ -167,20 +167,19 @@ impl OpenedTopology {
                 .iter()
                 .map(|(path, _)| config_input_stamp(path))
                 .collect();
-            if before.iter().any(|stamp| stamp.uncacheable_nonce.is_some()) {
-                // An unreadable input cannot be memoized. Ask Git for this
-                // operation without serializing other native checks on the
-                // configuration lock; later operations must revalidate too.
-                drop(inputs);
-                return if native_mode(root)? == self.mode {
-                    Ok(())
-                } else {
-                    Err(Error::new(ErrorKind::RepositoryChanged))
-                };
-            }
+            // A background read can wait for a Git slot. Holding this
+            // mutex would also block foreground operations with free slots.
+            drop(inputs);
             if native_mode(root)? != self.mode {
                 return Err(Error::new(ErrorKind::RepositoryChanged));
             }
+            if before.iter().any(|stamp| stamp.uncacheable_nonce.is_some()) {
+                return Ok(());
+            }
+            let mut inputs = self
+                .config_inputs
+                .lock()
+                .expect("repository topology inputs");
             let after: Vec<_> = inputs
                 .iter()
                 .map(|(path, _)| config_input_stamp(path))

@@ -1,5 +1,6 @@
 use super::GixRepo;
 use super::bare_lifecycle::{ConversionLock, OperationLock};
+use crate::util::background::CommandCancellationScope;
 use crate::util::{git_workdir_cmd_for, path_buf_from_git_bytes, run_git_metadata_capture};
 use gitcomet_core::domain::{
     BareConversionHead, BareConversionLayout, BareConversionPreview, BareModeDisabled,
@@ -116,6 +117,19 @@ impl GixRepo {
         Ok(lease)
     }
 
+    /// Validating the lease can itself need Git after a config change.
+    /// Attach the token before validation and retain it for nested reads.
+    pub(super) fn cancellable_operation_lease(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<(
+        super::bare_lifecycle::OperationLease,
+        CommandCancellationScope,
+    )> {
+        let scope = CommandCancellationScope::enter(cancellation)?;
+        Ok((self.operation_lease()?, scope))
+    }
+
     pub(super) fn require_working_tree(&self) -> Result<()> {
         if self.repository_mode_impl()? == RepositoryMode::Bare {
             return Err(Error::new(ErrorKind::BareUnsupported));
@@ -146,8 +160,7 @@ impl GixRepo {
         preview: &BareConversionPreview,
         cancellation: &CancellationToken,
     ) -> Result<BareModeDisabled> {
-        cancellation.check_cancelled()?;
-        self.ensure_current()?;
+        crate::util::background::with_command_cancellation(cancellation, || self.ensure_current())?;
         let source = self
             .conversion_preview
             .lock()

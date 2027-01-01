@@ -2333,3 +2333,107 @@ fn history_rename_wait_expires_in_the_queue_without_spawning_git() {
     });
     assert_eq!(BUDGET.in_use(), 0);
 }
+
+#[test]
+fn nested_command_scopes_keep_outer_cancellation_and_restore_the_thread() {
+    let outer = CancellationToken::new();
+    let inner = CancellationToken::new();
+    let result = background::with_command_cancellation(&outer, || {
+        background::with_command_cancellation(&inner, || {
+            outer.cancel();
+            assert!(!background::background_git_enabled());
+            assert!(command_cancellation_requested(None, None));
+            Ok(())
+        })
+    });
+    assert!(matches!(result.unwrap_err().kind(), ErrorKind::Cancelled));
+    assert!(!command_cancellation_requested(None, None));
+    assert!(!inner.is_cancelled());
+}
+
+#[test]
+fn a_queued_status_can_cancel_while_rechecking_the_repository_mode() {
+    use super::process_budget::{ProcessBudget, ProcessPriority, with_git_process_budget};
+    use gitcomet_core::services::GitBackend as _;
+    static BUDGET: ProcessBudget = ProcessBudget::new(2, 1);
+    let dir = tempfile::tempdir().unwrap();
+    git_success(dir.path(), &["init", "-q"]);
+    let repo = crate::GixBackend.open(dir.path()).unwrap();
+    git_success(dir.path(), &["config", "test.changed", "yes"]);
+    let held = BUDGET
+        .acquire(ProcessPriority::Background, || false)
+        .unwrap();
+    let token = CancellationToken::new();
+    thread::scope(|scope| {
+        let (tx, rx) = mpsc::channel();
+        let child = token.clone();
+        let pending = Arc::clone(&repo);
+        scope.spawn(move || {
+            let _ = tx.send(with_git_process_budget(&BUDGET, || pending.status(&child)));
+        });
+        BUDGET.wait_for_waiter();
+        // A foreground read can still revalidate the same checkout using
+        // its own slot while the status command waits.
+        let (done, read) = mpsc::channel();
+        scope.spawn(move || {
+            let operation = GitOperationContext::new("Read tags", |_, _| {});
+            let _scope = git_operation::attach(&operation);
+            let _ = done.send(with_git_process_budget(&BUDGET, || {
+                repo.list_tags(&CancellationToken::new())
+            }));
+        });
+        let tags = read.recv_timeout(Duration::from_secs(2));
+        token.cancel();
+        let result = rx.recv_timeout(Duration::from_secs(2));
+        drop(held);
+        let error = result.expect("cancelled while queued").unwrap_err();
+        assert!(matches!(error.kind(), ErrorKind::Cancelled), "{error}");
+        assert!(tags.expect("topology lock was free").unwrap().is_empty());
+    });
+    assert_eq!(BUDGET.peak(), 2);
+    assert_eq!(BUDGET.in_use(), 0);
+}
+
+#[test]
+fn cancelled_open_stops_while_its_metadata_command_is_still_queued() {
+    static BUDGET: process_budget::ProcessBudget = process_budget::ProcessBudget::new(1, 0);
+    let dir = tempfile::tempdir().unwrap();
+    git_success(dir.path(), &["init", "-q"]);
+    assert_cancelled_open(dir.path(), &BUDGET);
+}
+
+#[test]
+fn cancelled_open_stops_while_its_reftable_version_check_is_still_queued() {
+    static BUDGET: process_budget::ProcessBudget = process_budget::ProcessBudget::new(1, 0);
+    let dir = tempfile::tempdir().unwrap();
+    git_success(dir.path(), &["init", "-q", "--ref-format=reftable"]);
+    assert_cancelled_open(dir.path(), &BUDGET);
+}
+
+fn assert_cancelled_open(workdir: &Path, budget: &'static process_budget::ProcessBudget) {
+    use super::process_budget::{ProcessPriority, with_git_process_budget};
+    use gitcomet_core::services::GitBackend as _;
+    let held = budget
+        .acquire(ProcessPriority::Background, || false)
+        .unwrap();
+    let token = CancellationToken::new();
+    thread::scope(|scope| {
+        let (tx, rx) = mpsc::channel();
+        let child = token.clone();
+        scope.spawn(move || {
+            let result = with_git_process_budget(budget, || {
+                crate::GixBackend
+                    .open_cancellable(workdir, &child)
+                    .map(drop)
+            });
+            let _ = tx.send(result);
+        });
+        budget.wait_for_waiter();
+        token.cancel();
+        let result = rx.recv_timeout(Duration::from_secs(2));
+        drop(held);
+        let error = result.expect("cancelled while still queued").unwrap_err();
+        assert!(matches!(error.kind(), ErrorKind::Cancelled), "{error}");
+    });
+    assert_eq!(budget.in_use(), 0);
+}
