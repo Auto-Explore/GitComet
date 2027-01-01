@@ -19,7 +19,7 @@ use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::conflict_session::{ConflictRegionResolution, ConflictResolverStrategy};
 use gitcomet_core::domain::{CommitId, DiffTarget, FileConflictKind};
-use gitcomet_core::error::Error;
+use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{
     CheckoutRemoteBranchMode, CommandOutput, GitHooks, InteractiveRebaseEntry, PullMode,
     SafePushAfterCommitTarget,
@@ -758,6 +758,10 @@ pub(super) fn commit_finished(
         }
         Err(e) => {
             let summary = format_failure_summary(label, &e);
+            if let ErrorKind::CommitHeadChanged { head, .. } = e.kind() {
+                repo_state.set_recent_commit_messages(Loadable::NotLoaded);
+                super::git_hook_activity::report_commit_head_change(repo_state, head);
+            }
             if !handled_by_prompt {
                 repo_state.feedback_mut().last_error = Some(summary.clone());
             }

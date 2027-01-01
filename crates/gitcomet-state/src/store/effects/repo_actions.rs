@@ -16,9 +16,9 @@ use std::sync::Arc;
 
 use super::super::{RepoId, executor::TaskExecutor, worker_channel::StoreWorkerSender};
 use super::util::{
-    GitOperationTask, SKIPPING_HOOKS_CONTEXT, message_subject, missing_repo_error, path_context,
-    paths_context, run_with_git_auth, send_or_log, short_commit_id, single_line_context,
-    spawn_with_repo, spawn_with_repo_or_else,
+    GitOperationTask, message_subject, missing_repo_error, path_context, paths_context,
+    run_with_git_auth, send_or_log, short_commit_id, single_line_context, spawn_with_repo,
+    spawn_with_repo_or_else,
 };
 
 /// Runs a repo action against the repo's handle, or finishes it at once when
@@ -1165,10 +1165,22 @@ pub(super) fn following_submodule_pointers<T>(
 fn commit_context(message: &str, hooks: GitHooks) -> Option<String> {
     let subject = message_subject(message).unwrap_or_else(|| "No commit message".to_string());
     Some(if hooks.skipped() {
-        format!("{subject} · {SKIPPING_HOOKS_CONTEXT}")
+        format!("{subject} · skipping pre-commit and commit-msg")
     } else {
         subject
     })
+}
+
+#[test]
+fn commit_activity_names_only_the_hooks_skipped_by_no_verify() {
+    assert_eq!(
+        commit_context("ship\n\nbody", GitHooks::Run).as_deref(),
+        Some("ship")
+    );
+    assert_eq!(
+        commit_context("ship\n\nbody", GitHooks::Skip).as_deref(),
+        Some("ship · skipping pre-commit and commit-msg")
+    );
 }
 
 pub(super) fn schedule_commit(
@@ -1259,7 +1271,10 @@ pub(super) fn schedule_record_submodule_commit(
     use crate::model::SubmoduleRecord;
     let (label, context) = match &record {
         SubmoduleRecord::New { message } => ("Commit", commit_context(message, hooks)),
-        SubmoduleRecord::Amend { .. } => ("Amend commit", Some(path.display().to_string())),
+        SubmoduleRecord::Amend { .. } => (
+            "Amend commit",
+            commit_context(&path.to_string_lossy(), hooks),
+        ),
     };
     schedule_repo_action_with_result(
         executor,

@@ -147,6 +147,29 @@ pub(super) fn apply_event(
     repo.feedback_mut().hook_activity_rev = repo.feedback.hook_activity_rev.wrapping_add(1);
 }
 
+/// The hook dialog can be the only feedback visible after Stop. Keep the
+/// changed tip with this operation even if the command log is closed.
+pub(super) fn report_commit_head_change(
+    repo: &mut RepoState,
+    head: &gitcomet_core::domain::CommitId,
+) {
+    use gitcomet_core::git_operation::{GitOutputChunk, GitOutputStream};
+    let Some(id) = repo.feedback.command_log_operation_id else {
+        return;
+    };
+    let warning = GitOutputChunk {
+        stream: GitOutputStream::Stderr,
+        text: format!("\nHEAD changed to {head}.\nCheck the local history before retrying.\n"),
+    };
+    apply_event(
+        repo,
+        id,
+        GitOperationEvent::Output {
+            chunks: vec![warning],
+        },
+    );
+}
+
 fn latest_line_in(output: &VecDeque<GitHookOutputChunk>) -> Option<String> {
     let tail = tail_text_in(output, MAX_LATEST_LINE_BYTES * 2);
     let complete = tail.rfind(['\r', '\n']).map(|end| &tail[..end])?;
