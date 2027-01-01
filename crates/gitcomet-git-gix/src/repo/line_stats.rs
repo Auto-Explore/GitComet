@@ -744,13 +744,10 @@ const CONVERSION_ATTRIBUTES: [&str; 6] = [
 
 /// The worktree->git filters and the attributes a read decides on.
 struct Filters<'repo> {
-    pipeline: gix::filter::Pipeline<'repo>,
+    pipeline: super::read_filters::ReadFilters<'repo>,
     index: gix::worktree::IndexPersistedOrInMemory,
-    attributes: gix::AttributeStack<'repo>,
     /// [`CONVERSION_ATTRIBUTES`] as the last path matched them.
     selected: gix::attrs::search::Outcome,
-    /// Filter drivers with a clean or process program configured.
-    cleaning_drivers: Vec<gix::bstr::BString>,
     /// The values of [`super::diff::WORKTREE_CONVERSION_CONFIG`], hashed.
     config: u64,
     /// A file's raw sniff window, reused across files.
@@ -780,38 +777,23 @@ struct FoundFile<'a, 'repo> {
 
 impl<'repo> WorktreeReader<'repo> {
     fn new(repo: &'repo gix::Repository, workdir: &'repo std::path::Path) -> Self {
-        let filters = repo
-            .filter_pipeline(None)
-            .ok()
-            .and_then(|(pipeline, index)| {
-                let attributes = repo
-                    .attributes_only(
-                        &index,
-                        gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
-                    )
-                    .ok()?;
-                let cleaning_drivers = gix::filter::Pipeline::options(repo)
-                    .ok()?
-                    .drivers
-                    .into_iter()
-                    .filter(|driver| driver.clean.is_some() || driver.process.is_some())
-                    .map(|driver| driver.name)
-                    .collect();
-                let snapshot = repo.config_snapshot();
-                let mut config = FxHasher::default();
-                for key in super::diff::WORKTREE_CONVERSION_CONFIG {
-                    snapshot.string(key).hash(&mut config);
-                }
-                Some(Filters {
-                    selected: attributes.selected_attribute_matches(CONVERSION_ATTRIBUTES),
-                    pipeline,
-                    index,
-                    attributes,
-                    cleaning_drivers,
-                    config: config.finish(),
-                    window: Vec::with_capacity(COMMIT_STATS_BINARY_SNIFF_BYTES),
-                })
-            });
+        let filters = repo.filter_pipeline(None).ok().map(|(pipeline, index)| {
+            let pipeline = super::read_filters::ReadFilters::new(pipeline);
+            let snapshot = repo.config_snapshot();
+            let mut config = FxHasher::default();
+            for key in super::diff::WORKTREE_CONVERSION_CONFIG {
+                snapshot.string(key).hash(&mut config);
+            }
+            Filters {
+                selected: pipeline
+                    .attributes
+                    .selected_attribute_matches(CONVERSION_ATTRIBUTES),
+                pipeline,
+                index,
+                config: config.finish(),
+                window: Vec::with_capacity(COMMIT_STATS_BINARY_SNIFF_BYTES),
+            }
+        });
         Self {
             repo,
             workdir,
@@ -845,6 +827,7 @@ impl<'repo> WorktreeReader<'repo> {
         let filters = self.filters.as_mut()?;
         let path = gix::path::into_bstr(relative).ok()?;
         filters
+            .pipeline
             .attributes
             .at_entry(path.as_ref(), None)
             .ok()?
@@ -857,13 +840,12 @@ impl<'repo> WorktreeReader<'repo> {
             (states.next(), states.next())
         };
         let driver = match filter {
-            Some(StateRef::Value(name)) => filters
-                .cleaning_drivers
-                .iter()
-                .find(|driver| **driver == name.as_bstr()),
+            Some(StateRef::Value(name)) if filters.pipeline.cleans(name.as_bstr()) => {
+                Some(name.as_bstr())
+            }
             _ => None,
         };
-        if driver.is_some_and(|driver| *driver == super::large_files::LFS_FILTER_DRIVER) {
+        if driver.is_some_and(|driver| driver == super::large_files::LFS_FILTER_DRIVER) {
             return None;
         }
         let cleans = driver.is_some();
@@ -933,7 +915,6 @@ impl FoundFile<'_, '_> {
         let Filters {
             pipeline,
             index,
-            attributes,
             window,
             ..
         } = self.filters;
@@ -942,7 +923,7 @@ impl FoundFile<'_, '_> {
         if self.encoded {
             let text = super::text_attributes::resolve_text_attributes_on(
                 self.repo,
-                attributes,
+                &mut pipeline.attributes,
                 self.relative,
             );
             if super::text_attributes::decodes_working_tree_encoding(&text) {

@@ -256,7 +256,7 @@ impl GixRepo {
     /// Shared message-editor setup. Dedicated rewords run this command
     /// directly, without the generic Continue action's other sequencer fallbacks.
     pub(super) fn rebase_continue_command(&self) -> Result<Command> {
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         let repo = self.repo();
         match persisted_reword_state(repo.path()) {
             PersistedReword::Ready {
@@ -569,7 +569,7 @@ impl GixRepo {
         let identity = RewordCommitIdentity::from_commit(&target)?;
         // Edits made while a signing prompt is open are not part of this
         // operation, and must not be discarded by a failed retry's rollback.
-        let mut check = self.git_workdir_cmd();
+        let mut check = self.git_index_write_cmd();
         check.args(["diff", "--quiet", "--ignore-submodules=none"]);
         let label = "git diff --quiet --ignore-submodules=none";
         let output = run_git_raw_output(check, label)?;
@@ -652,7 +652,7 @@ impl GixRepo {
         if !self.index_matches(Some(id))? {
             return Ok(());
         }
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.args(["read-tree", "-m", "-u", "HEAD"]);
         run_git_with_output(cmd, "git read-tree -m -u HEAD").map(|_| ())
     }
@@ -724,7 +724,7 @@ impl GixRepo {
     }
 
     fn abort_reword_rebase(&self) -> Result<()> {
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("rebase").arg("--abort");
         run_git_with_output(cmd, "git rebase --abort").map(|_| ())
     }
@@ -746,7 +746,7 @@ impl GixRepo {
             &configured_comment_prefixes(&self.repo()),
             &[message.as_bytes().to_vec()],
         )?;
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         if let Some(comment_char) = comment_char {
             cmd.arg("-c").arg(comment_char_config(comment_char));
         }
@@ -781,7 +781,7 @@ impl GixRepo {
             .with_context("create rebase scripts", None)
         })?;
 
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.env(
             "GIT_SEQUENCE_EDITOR",
             shell_quote_path(&scripts.seq_editor_path),
