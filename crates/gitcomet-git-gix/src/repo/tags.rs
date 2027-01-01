@@ -56,6 +56,40 @@ fn local_tags_to_prune(local_tags_output: &str, remote_tags: &FxHashSet<String>)
         .collect()
 }
 
+fn lookup_remote_tags(
+    remotes: &[String],
+    cancellation: &CancellationToken,
+    lookup: impl Fn(&str) -> Vec<RemoteTag> + Sync,
+) -> Result<Vec<RemoteTag>> {
+    let next = AtomicUsize::new(0);
+    let tags = thread::scope(|scope| -> Result<_> {
+        let mut workers = Vec::new();
+        for _ in 0..remotes.len().min(REMOTE_TAG_LOOKUPS_AT_ONCE) {
+            workers.push(thread::Builder::new().spawn_scoped(scope, || {
+                let mut found = Vec::new();
+                while let Some(remote) = remotes.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if cancellation.is_cancelled() {
+                        break;
+                    }
+                    found.extend(lookup(remote));
+                }
+                found
+            })?);
+        }
+        let mut tags = Vec::new();
+        for worker in workers {
+            tags.extend(worker.join().map_err(|_| {
+                Error::new(ErrorKind::Backend(
+                    "Remote tag lookup worker panicked".into(),
+                ))
+            })?);
+        }
+        Ok(tags)
+    })?;
+    cancellation.check_cancelled()?;
+    Ok(tags)
+}
+
 /// One more object read per tag: an annotated tag's own object for its
 /// tagger, or a lightweight tag's commit for its committer.
 fn tag_created(
@@ -184,30 +218,7 @@ impl GixRepo {
                 Err(_) => Vec::new(),
             }
         };
-        let next = AtomicUsize::new(0);
-        let mut remote_tags: Vec<RemoteTag> = thread::scope(|scope| {
-            let workers: Vec<_> = (0..remotes.len().min(REMOTE_TAG_LOOKUPS_AT_ONCE))
-                .map(|_| {
-                    scope.spawn(|| {
-                        let mut found = Vec::new();
-                        while let Some(remote) = remotes.get(next.fetch_add(1, Ordering::Relaxed)) {
-                            if cancellation.is_cancelled() {
-                                break;
-                            }
-                            found.append(&mut lookup(remote));
-                        }
-                        found
-                    })
-                })
-                .collect();
-            workers
-                .into_iter()
-                .filter_map(|worker| worker.join().ok())
-                .flatten()
-                .collect()
-        });
-
-        cancellation.check_cancelled()?;
+        let mut remote_tags = lookup_remote_tags(&remotes, cancellation, lookup)?;
         remote_tags.sort_unstable_by(|a, b| {
             a.remote
                 .cmp(&b.remote)
@@ -610,6 +621,40 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\trefs/tags/hotfix\n";
             .list_tags_cancellable_impl(&cancellation)
             .expect_err("cancelled tag listing should fail");
         assert!(matches!(error.kind(), ErrorKind::Cancelled));
+    }
+
+    #[test]
+    fn remote_tag_lookups_hold_at_four_and_leave_queued_remotes_on_cancellation() {
+        use std::sync::{Mutex, mpsc};
+        use std::time::Duration;
+
+        let remotes = (0..9).map(|i| format!("fork-{i}")).collect::<Vec<_>>();
+        let token = CancellationToken::new();
+        let (started, arrivals) = mpsc::channel();
+        let gate = Mutex::new(());
+        std::thread::scope(|scope| {
+            // Hold each lookup inside the callback until we cancel. Each
+            // arrival therefore represents a distinct live lookup.
+            let hold = gate.lock().unwrap();
+            let listing = scope.spawn(|| {
+                super::lookup_remote_tags(&remotes, &token, |remote| {
+                    started.send(remote.to_owned()).unwrap();
+                    drop(gate.lock().unwrap());
+                    Vec::new()
+                })
+            });
+            let active: FxHashSet<_> = (0..4)
+                .map(|_| arrivals.recv_timeout(Duration::from_secs(5)).unwrap())
+                .collect();
+            let extra = arrivals.recv_timeout(Duration::from_millis(100));
+            token.cancel();
+            drop(hold);
+            let error = listing.join().unwrap().unwrap_err();
+            assert!(matches!(error.kind(), ErrorKind::Cancelled));
+            assert_eq!(active.len(), 4);
+            assert_eq!(extra, Err(mpsc::RecvTimeoutError::Timeout));
+            assert!(arrivals.try_recv().is_err(), "started a queued remote");
+        });
     }
 
     #[test]
