@@ -177,6 +177,7 @@ impl HistoryView {
                 commit_id,
                 fallback_scope: Some(LogScope::FullReachable),
                 target: HistoryRevealTarget::OpeningTip,
+                store_request: None,
             });
         } else if !matches!(&repo.history_state.log, Loadable::Error(_))
             && (!status_known || waiting_for_history_head(repo))
