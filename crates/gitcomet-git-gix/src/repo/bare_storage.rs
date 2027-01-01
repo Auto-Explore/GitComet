@@ -6,8 +6,8 @@ use crate::repo::bare_lifecycle::{
     ConversionLock, DirectoryIdentity, coordination_path, sibling_path,
 };
 use crate::util::{
-    git_command_failed_error, git_workdir_cmd_for, run_git_capture_bytes_cancellable,
-    run_git_raw_output,
+    git_command_failed_error, git_index_write_cmd_for, git_workdir_cmd_for,
+    run_git_capture_bytes_cancellable, run_git_raw_output,
 };
 use gitcomet_core::domain::RepositoryMode;
 use gitcomet_core::error::{BareConversionRefusal, Error, ErrorKind};
@@ -450,7 +450,7 @@ fn checkout_staged(
     source: &Preflight,
     cancellation: &CancellationToken,
 ) -> Result<()> {
-    let mut cmd = git_workdir_cmd_for(root);
+    let mut cmd = git_index_write_cmd_for(root);
     cmd.arg("--git-dir")
         .arg(root.join(".git"))
         .arg("--work-tree")

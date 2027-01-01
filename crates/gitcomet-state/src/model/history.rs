@@ -12,6 +12,28 @@ use std::sync::Arc;
 pub struct FileHistoryRequestId(pub(crate) u64);
 
 impl HistoryState {
+    /// Where the reveal of `request` stands. Request ids grow with each
+    /// reveal, so a later acknowledgment means this one was replaced.
+    pub fn reveal_progress(&self, request: u64) -> RevealProgress<'_> {
+        match self.reveal_ack {
+            Some(ack) if ack.id == request => match (self.revealed_commit(), &self.reveal_target) {
+                (Some(commit_id), _) => RevealProgress::Resolved(commit_id),
+                (None, Some(_)) => RevealProgress::Resolving,
+                (None, None) => RevealProgress::Ended,
+            },
+            Some(ack) if ack.id > request => RevealProgress::Ended,
+            _ => RevealProgress::Unseen,
+        }
+    }
+
+    /// The commit the pending reveal resolved to, while History looks for
+    /// its row.
+    pub(crate) fn revealed_commit(&self) -> Option<&CommitId> {
+        self.reveal_target
+            .as_ref()
+            .filter(|_| self.reveal_ack.is_some_and(|ack| ack.resolved))
+    }
+
     pub fn head_first_page(&self, scope: LogScope) -> Option<&LogPage> {
         if self.history_author_filter.is_some() || !self.history_focus.head_is_first(scope) {
             return None;
@@ -165,6 +187,28 @@ pub struct DiffFollowRow {
     pub old_path: Option<PathBuf>,
 }
 
+/// How far the store is with the reveal one `Msg::RevealCommit` started.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RevealProgress<'a> {
+    /// The store has not processed the request yet.
+    Unseen,
+    /// The reference is still being resolved.
+    Resolving,
+    /// The reference names this commit, now selected, and History has yet to
+    /// finish looking for its row.
+    Resolved(&'a CommitId),
+    /// The lookup failed, or another selection or reveal took its place.
+    Ended,
+}
+
+/// The last `Msg::RevealCommit` the store processed, and whether its
+/// reference has resolved to a commit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct RevealRequest {
+    id: u64,
+    resolved: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct HistoryState {
     pub indexed: crate::indexed_history::IndexedHistoryState,
@@ -198,12 +242,10 @@ pub struct HistoryState {
     /// Last processed UI selection request, even when it did not change focus.
     /// Automatic store reconciliation leaves this acknowledgment unchanged.
     pub selection_ack: Option<u64>,
-    /// The commit a "reveal in history" is currently walking toward.
-    ///
-    /// It is selected the moment the reveal starts, before the log has paged far
-    /// enough to contain its row, so page reconciliation has to be told not to
-    /// mistake "not loaded yet" for "no longer exists".
+    /// The requested reference until lookup succeeds, then the selected commit
+    /// until History finishes looking for its row.
     pub reveal_target: Option<CommitId>,
+    pub reveal_ack: Option<RevealRequest>,
     pub commit_details: Loadable<Shared<CommitDetails>>,
     pub commit_details_rev: u64,
     pub pending_diff_follow: Option<PendingDiffFollow>,
@@ -376,6 +418,7 @@ impl Default for HistoryState {
             selected_commit_id_rev: 0,
             selection_ack: None,
             reveal_target: None,
+            reveal_ack: None,
             commit_details: Loadable::NotLoaded,
             commit_details_rev: 0,
             pending_diff_follow: None,
@@ -846,8 +889,25 @@ impl RepoState {
         self.bump_log_rev();
     }
 
-    pub(crate) fn set_reveal_target(&mut self, v: Option<CommitId>) {
-        self.history_state.reveal_target = v;
+    pub(crate) fn clear_reveal_target(&mut self) {
+        self.history_state.reveal_target = None;
+    }
+
+    /// Start the reveal of `reference` that the UI numbered `request`.
+    pub(crate) fn begin_reveal(&mut self, reference: CommitId, request: u64) {
+        self.history_state.reveal_target = Some(reference);
+        self.history_state.reveal_ack = Some(RevealRequest {
+            id: request,
+            resolved: false,
+        });
+    }
+
+    /// The pending reveal's reference names `commit_id`.
+    pub(crate) fn resolve_reveal(&mut self, commit_id: CommitId) {
+        self.history_state.reveal_target = Some(commit_id);
+        if let Some(request) = &mut self.history_state.reveal_ack {
+            request.resolved = true;
+        }
     }
 
     /// Start a new Reveal Commit lookup, returning the request id the reply has
@@ -913,7 +973,7 @@ impl RepoState {
         // means the user moved on, and the reveal's exemption from page
         // reconciliation retires with it.
         if self.history_state.reveal_target != v {
-            self.history_state.reveal_target = None;
+            self.clear_reveal_target();
         }
         // A diff follow waits for one selection's details and ends with it.
         if self

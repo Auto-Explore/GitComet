@@ -2,7 +2,9 @@
 //! Flow's.
 
 use super::GixRepo;
-use crate::util::{bytes_to_text_preserving_utf8, git_workdir_cmd_for, run_git_flow_hook_output};
+use crate::util::{
+    bytes_to_text_preserving_utf8, git_index_write_cmd_for, run_git_flow_hook_output,
+};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::git_flow::hooks::FlowHookRequest;
 use gitcomet_core::git_flow::run::FlowRefusal;
@@ -98,7 +100,7 @@ fn script_command(workdir: &Path, script: &Path, through_sh: bool) -> Command {
     if !through_sh {
         return background_command(script);
     }
-    let mut command = git_workdir_cmd_for(workdir);
+    let mut command = git_index_write_cmd_for(workdir);
     command
         .arg("-c")
         .arg(format!("alias.{SH_ALIAS}=!sh"))

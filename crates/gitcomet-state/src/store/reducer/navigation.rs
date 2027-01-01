@@ -129,7 +129,7 @@ fn apply(
     {
         // The restored preview names its own revision independently of the selected row.
         repo.file_browser.pending_reopen = None;
-        repo.set_reveal_target(None);
+        repo.clear_reveal_target();
         effects::hold_restored_selection(repo);
     }
     finalize_reduced_state(state);

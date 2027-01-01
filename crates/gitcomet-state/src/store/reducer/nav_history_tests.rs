@@ -611,6 +611,7 @@ fn exact_replay_leaves_canvas_routing_to_the_window_and_a_reveal_requests_it() {
             Msg::RevealCommit {
                 repo_id,
                 reference: CommitId("abc".into()),
+                request: 1,
             },
             4,
         ),

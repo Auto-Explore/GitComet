@@ -896,13 +896,13 @@ impl GixRepo {
         let repo = self.repo();
 
         if !gix_index_stage_exists(&repo, path, desired_stage)? {
-            let mut rm = self.git_workdir_cmd();
+            let mut rm = self.git_index_write_cmd();
             rm.arg("rm");
             push_literal_paths(&mut rm, [path]);
             return run_git_with_output(rm, "git rm --");
         }
 
-        let mut checkout = self.git_workdir_cmd();
+        let mut checkout = self.git_index_write_cmd();
         checkout.arg("checkout");
         match side {
             ConflictSide::Ours => {
@@ -915,7 +915,7 @@ impl GixRepo {
         push_literal_paths(&mut checkout, [path]);
         let checkout_out = run_git_with_output(checkout, "git checkout --ours/--theirs")?;
 
-        let mut add = self.git_workdir_cmd();
+        let mut add = self.git_index_write_cmd();
         add.arg("add");
         push_literal_paths(&mut add, [path]);
         let add_out = run_git_with_output(add, "git add --")?;
@@ -937,7 +937,7 @@ impl GixRepo {
     }
 
     pub(super) fn accept_conflict_deletion_impl(&self, path: &Path) -> Result<CommandOutput> {
-        let mut rm = self.git_workdir_cmd();
+        let mut rm = self.git_index_write_cmd();
         rm.arg("rm");
         push_literal_paths(&mut rm, [path]);
         run_git_with_output(rm, "git rm --")
@@ -971,7 +971,7 @@ impl GixRepo {
             .arg(path);
         let checkout_out = run_git_with_output(checkout, "git checkout-index --stage=1")?;
 
-        let mut add = self.git_workdir_cmd();
+        let mut add = self.git_index_write_cmd();
         add.arg("add");
         push_literal_paths(&mut add, [path]);
         let add_out = run_git_with_output(add, "git add --")?;

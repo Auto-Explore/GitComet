@@ -20,14 +20,13 @@ impl<'a> TemporaryIndex<'a> {
     }
 
     fn command(&self, name: &str) -> Command {
-        let mut command = self.repo.git_workdir_cmd();
-        command.env("GIT_INDEX_FILE", &self.path).args([
-            "-c",
-            "core.splitIndex=false",
-            "-c",
-            "core.fsmonitor=false",
-            name,
-        ]);
+        self.with_index(self.repo.git_workdir_cmd(), name)
+    }
+
+    fn with_index(&self, mut command: Command, name: &str) -> Command {
+        command
+            .env("GIT_INDEX_FILE", &self.path)
+            .args(["-c", "core.splitIndex=false", name]);
         command
     }
 
@@ -46,6 +45,14 @@ impl<'a> TemporaryIndex<'a> {
         &self,
         entries: impl Iterator<Item = (&'b Path, Option<&'b StashBlob>)>,
     ) -> Result<()> {
+        self.update_with(self.command("update-index"), entries)
+    }
+
+    fn update_with<'b>(
+        &self,
+        mut cmd: Command,
+        entries: impl Iterator<Item = (&'b Path, Option<&'b StashBlob>)>,
+    ) -> Result<()> {
         let mut input = Vec::new();
         let zero = self.repo.repo().object_hash().null();
         for (path, entry) in entries {
@@ -57,7 +64,6 @@ impl<'a> TemporaryIndex<'a> {
             input.extend_from_slice(&path_bytes(path)?);
             input.push(0);
         }
-        let mut cmd = self.command("update-index");
         cmd.args(["-z", "--index-info"]);
         run_input(cmd, input, "git update-index --index-info")
     }
@@ -81,7 +87,7 @@ impl<'a> TemporaryIndex<'a> {
         run_input(command, path_list(paths)?, "git checkout-index")
     }
 
-    pub(super) fn copy_current(&self) -> Result<()> {
+    fn copy_current(&self) -> Result<()> {
         let path = self.repo.repo().index_path();
         match std::fs::copy(&path, &self.path) {
             Ok(_) => Ok(()),
@@ -90,7 +96,16 @@ impl<'a> TemporaryIndex<'a> {
         }
     }
 
-    pub(super) fn prepare_lock(&self, lock: &mut gix::lock::File) -> Result<()> {
+    pub(super) fn prepare_lock<'b>(
+        &self,
+        lock: &mut gix::lock::File,
+        entries: impl Iterator<Item = (&'b Path, Option<&'b StashBlob>)>,
+    ) -> Result<()> {
+        // This copy replaces the live index. Keep its file monitor data when
+        // updating it, even though Git is still writing a temporary file.
+        self.copy_current()?;
+        let cmd = self.with_index(self.repo.git_index_write_cmd(), "update-index");
+        self.update_with(cmd, entries)?;
         let mut file = std::fs::File::open(&self.path)?;
         std::io::copy(&mut file, lock)?;
         Ok(())

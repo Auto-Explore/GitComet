@@ -31,7 +31,7 @@ pub(in crate::view) use bar::StreamBarChanged;
 use controls::SectionDisplay;
 use gitcomet_core::diff_engine::DiffEngine;
 use gitcomet_core::domain::{DiffArea, DiffTarget};
-use gitcomet_extension_api::DiffFile;
+use gitcomet_extension_api::{DiffFile, DiffHeaderItem};
 use gitcomet_state::diff_session::DiffViewId;
 use gitcomet_state::model::{AppState, Loadable};
 use gitcomet_state::msg::ChangedPaths;
@@ -1777,6 +1777,13 @@ impl VariableHeightListDecoration for PinnedHeading {
     }
 }
 
+struct StageAction {
+    toggle: source::StageToggle,
+    key: &'static str,
+    label: &'static str,
+    icon: &'static str,
+}
+
 impl DiffStreamView {
     fn section_heading(
         &self,
@@ -1791,22 +1798,20 @@ impl DiffStreamView {
         let scale = ui_scale::UiScale::current(cx).with_appearance(theme.metrics);
         let section = &self.sections[ix];
         let entry = &section.entry;
-        let action = self.source.header_button(&entry.target, cx).map(|button| {
-            self.heading_icon(format!("{id}_action_{ix}"), button.icon, scale)
-                .gitcomet_tooltip(theme, button.action.label().clone())
-                .on_activate(false, ControlActivation::Nested, move |_, _, cx| {
-                    button.action.invoke(cx)
-                })
-        });
-        let layout = controls::HeadingLayout {
-            scale,
-            width: self.scroll.handle().bounds().size.width
-                - if action.is_some() {
-                    components::in_row_control_height(scale) + components::icon_pad_x(scale) * 2.
-                } else {
-                    px(0.)
-                },
-        };
+        let items = self.source.header_items(&entry.target, cx);
+        let width = self.scroll.handle().bounds().size.width;
+        let layout = controls::HeadingLayout::new(scale, width, &items, window, cx);
+        let items: Vec<AnyElement> = items
+            .into_iter()
+            .filter_map(|item| match item {
+                DiffHeaderItem::Button(button) => Some(
+                    self.section_action(button, id, ix, layout)
+                        .into_any_element(),
+                ),
+                DiffHeaderItem::ViewControls => self.section_controls(ix, id, layout, cx),
+                DiffHeaderItem::StageToggle => self.section_stage_button(entry, id, ix, layout),
+            })
+            .collect();
         let text: SharedString = entry.key.display().to_string().into();
         let file = (self.source.key(), &entry.key);
         let selection_id = canvas_target("diff_stream_selection", file);
@@ -1841,8 +1846,7 @@ impl DiffStreamView {
             .w_full()
             .flex()
             .items_center()
-            .gap_2()
-            .when(layout.compact(), |heading| heading.gap_1())
+            .gap(layout.gap())
             .px_2()
             .bg(background)
             .border_y_1()
@@ -1859,10 +1863,28 @@ impl DiffStreamView {
             })
             .child(icon)
             .child(self.section_path(text, ix, id, scale, cx))
-            .children(self.section_controls(ix, id, layout, cx))
-            .children(action)
-            .children(self.section_stage_button(entry, id, ix, layout))
+            .children(items)
             .into_any_element()
+    }
+
+    /// `entry`'s Stage or Unstage, where this stream and its source offer
+    /// it: the heading's button, or the file menu's entry under a heading
+    /// that leaves the button out.
+    fn stage_action(&self, entry: &StreamEntry) -> Option<StageAction> {
+        if self.view_mode != GitCometViewMode::Normal {
+            return None;
+        }
+        let toggle = self.source.stage_toggle(entry)?;
+        let (key, label, icon) = match toggle.area {
+            DiffArea::Unstaged => ("stage", "Stage", "icons/plus.svg"),
+            DiffArea::Staged => ("unstage", "Unstage", "icons/minus.svg"),
+        };
+        Some(StageAction {
+            toggle,
+            key,
+            label,
+            icon,
+        })
     }
 
     fn section_stage_button(
@@ -1872,19 +1894,18 @@ impl DiffStreamView {
         ix: usize,
         layout: controls::HeadingLayout,
     ) -> Option<AnyElement> {
-        if self.view_mode != GitCometViewMode::Normal {
-            return None;
-        }
-        let source::StageToggle {
-            area,
-            path,
-            repo_lifetime,
-            toggle_at,
-        } = self.source.stage_toggle(entry)?;
-        let (action, label, icon) = match area {
-            DiffArea::Unstaged => ("stage", "Stage", "icons/plus.svg"),
-            DiffArea::Staged => ("unstage", "Unstage", "icons/minus.svg"),
-        };
+        let StageAction {
+            toggle:
+                source::StageToggle {
+                    path,
+                    repo_lifetime,
+                    toggle_at,
+                    ..
+                },
+            key: action,
+            label,
+            icon,
+        } = self.stage_action(entry)?;
         let button_id = format!("{id}_{action}_{repo_lifetime}_{path:?}");
         let button = if layout.compact() {
             self.heading_icon(button_id, icon, layout.scale)

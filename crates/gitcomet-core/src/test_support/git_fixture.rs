@@ -64,6 +64,17 @@ pub fn append_config(repo: &Path, values: &[(&str, &str)]) {
     append_config_file(&repo.join(".git/config"), values);
 }
 
+/// Git runs the monitor from the checkout root. Relative paths keep the
+/// temporary directory's name out of the shell script and the command.
+pub fn configure_file_monitor_marker(repo: &Path) -> PathBuf {
+    super::script::write_executable(
+        &repo.join(".git/file-monitor"),
+        "#!/bin/sh\n: > .git/file-monitor-ran\nprintf 'fixture\\0/\\0'\n",
+    );
+    append_config(repo, &[("core.fsmonitor", ".git/file-monitor")]);
+    repo.join(".git/file-monitor-ran")
+}
+
 /// As `append_config`, for a fresh submodule checkout, whose `.git` file names
 /// the directory that holds its config.
 pub fn append_submodule_config(checkout: &Path, values: &[(&str, &str)]) {

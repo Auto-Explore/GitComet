@@ -1,8 +1,7 @@
 use super::{gix_first_parent_optional, gix_revision_path_blob_entry_optional};
 use crate::repo::{GixRepo, history, status};
 use crate::util::{
-    disable_fsmonitor, path_buf_from_git_bytes, run_git_capture_bytes_cancellable,
-    run_git_parsed_stdout_cancellable,
+    path_buf_from_git_bytes, run_git_capture_bytes_cancellable, run_git_parsed_stdout_cancellable,
 };
 use gitcomet_core::domain::{DiffArea, DiffTarget, ExternalDiffFiles, FileStatusKind};
 use gitcomet_core::error::{Error, ErrorKind};
@@ -301,8 +300,6 @@ impl GixRepo {
             command.args(["cat-file", "blob"]);
         } else {
             let mut attributes = self.git_workdir_cmd();
-            disable_fsmonitor(&mut attributes);
-            disable_fsmonitor(&mut command);
             if let Some(tree) = blob.attribute_tree {
                 let source = format!("--attr-source={tree}");
                 command.arg(&source);
