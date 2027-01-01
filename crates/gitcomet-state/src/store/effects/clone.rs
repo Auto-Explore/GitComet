@@ -582,24 +582,29 @@ pub(super) fn schedule_clone_repo(
             Err(e) => Err(Error::from(e).with_context("wait for git clone", Some(dest))),
         };
 
-        if active_clone.cancel_requested() {
+        let aborted = active_clone.cancel_requested();
+        if aborted {
             result = clean_up_aborted_clone(result, dest, dest_preexisted);
         }
 
-        let ok = result.is_ok();
+        let cloned = result.is_ok();
         send_or_log(&msg_tx, finished(result));
-
-        if ok {
-            send_or_log(
-                &msg_tx,
-                if request.options.update_submodules {
-                    Msg::OpenRepoThenUpdateSubmodules(request.dest)
-                } else {
-                    Msg::OpenRepo(request.dest)
-                },
-            );
+        if let Some(open) = repository_to_open(request, cloned, left_a_repository && !aborted) {
+            send_or_log(&msg_tx, open);
         }
     });
+}
+
+/// What opens once a clone has ended: the clone, or the repository Git kept
+/// where only its checkout failed, so the checkout can be finished there.
+fn repository_to_open(request: CloneRequest, cloned: bool, kept_by_git: bool) -> Option<Msg> {
+    match (cloned, kept_by_git) {
+        (true, _) if request.options.update_submodules => {
+            Some(Msg::OpenRepoThenUpdateSubmodules(request.dest))
+        }
+        (true, _) | (false, true) => Some(Msg::OpenRepo(request.dest)),
+        (false, false) => None,
+    }
 }
 
 pub(super) fn schedule_abort_clone_repo(_msg_tx: StoreWorkerSender, dest: PathBuf) {
@@ -1007,6 +1012,28 @@ mod tests {
         options: CloneOptions,
         remote_url_policy: RemoteUrlPolicy,
     ) -> Result<CommandOutput, Error> {
+        how_it_finished(clone_messages(url, dest, options, remote_url_policy))
+    }
+
+    fn how_it_finished(messages: Vec<Msg>) -> Result<CommandOutput, Error> {
+        messages
+            .into_iter()
+            .find_map(|message| match message {
+                Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished { result, .. }) => {
+                    Some(result)
+                }
+                _ => None,
+            })
+            .expect("the clone reports how it finished")
+    }
+
+    /// Everything a clone tells the store, in order, until it has ended.
+    fn clone_messages(
+        url: &str,
+        dest: &Path,
+        options: CloneOptions,
+        remote_url_policy: RemoteUrlPolicy,
+    ) -> Vec<Msg> {
         let executor = TaskExecutor::new(1);
         let (sender, messages) = std::sync::mpsc::channel();
         schedule_clone_repo(
@@ -1020,15 +1047,19 @@ mod tests {
             remote_url_policy,
             None,
         );
+        messages.into_iter().collect()
+    }
+
+    fn opened(messages: &[Msg]) -> Vec<&Path> {
         messages
-            .into_iter()
-            .find_map(|message| match message {
-                Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished { result, .. }) => {
-                    Some(result)
+            .iter()
+            .filter_map(|message| match message {
+                Msg::OpenRepo(path) | Msg::OpenRepoThenUpdateSubmodules(path) => {
+                    Some(path.as_path())
                 }
                 _ => None,
             })
-            .expect("the clone reports how it finished")
+            .collect()
     }
 
     #[test]
@@ -1116,7 +1147,11 @@ mod tests {
         }
 
         fn clone(url: &str, dest: &Path) -> Result<CommandOutput, Error> {
-            run_clone(
+            how_it_finished(clone_telling(url, dest))
+        }
+
+        fn clone_telling(url: &str, dest: &Path) -> Vec<Msg> {
+            clone_messages(
                 url,
                 dest,
                 CloneOptions::default(),
@@ -1229,9 +1264,15 @@ mod tests {
             let dest = root.path().join("clone");
             let _installed = signing_in(&server, TOKEN);
 
-            let failed = clone(&server.url(), &dest).expect_err("no large file can be downloaded");
+            let told = clone_telling(&server.url(), &dest);
 
             assert!(dest.join(".git").is_dir(), "the repository Git made stays");
+            assert_eq!(
+                opened(&told),
+                [dest.as_path()],
+                "and is opened, where its checkout can be finished"
+            );
+            let failed = how_it_finished(told).expect_err("no large file can be downloaded");
             let ErrorKind::Git(failure) = failed.kind() else {
                 panic!("a Git failure: {failed:?}");
             };
@@ -1256,9 +1297,13 @@ mod tests {
             let server = served(root.path());
             let _nothing = git_credentials::install(None);
 
-            let refused = clone(&server.url(), &root.path().join("clone"));
+            let told = clone_telling(&server.url(), &root.path().join("clone"));
 
-            assert!(refused.is_err(), "nothing signs this clone in");
+            assert_eq!(opened(&told), [] as [&Path; 0], "Git kept no repository");
+            assert!(
+                how_it_finished(told).is_err(),
+                "nothing signs this clone in"
+            );
             assert_eq!(server.authorized_requests(), [] as [String; 0]);
         }
     }
