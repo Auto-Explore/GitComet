@@ -924,7 +924,25 @@ fn external_diff_uses_local_lfs_content_above_the_text_preview_limit() {
     fs::write(root.join("a.bin"), &payload).unwrap();
     run_git(root, &["add", "a.bin"]);
     let pointer = git_stdout_raw(root, &["cat-file", "blob", ":a.bin"]);
-    assert!(pointer.starts_with("version https://git-lfs"));
+    let staged = gitcomet_core::lfs::parse_pointer(pointer.as_bytes()).expect("staged LFS pointer");
+    assert_eq!(staged.size, payload.len() as u64, "staged payload size");
+    let assert_content = |path: &Path| {
+        let actual = fs::read(path).unwrap();
+        if actual != payload {
+            // Distinguish an incorrect fixture object from a pointer left in
+            // the snapshot, without printing a 17 MiB assertion diff.
+            let object = root
+                .join(".git/lfs")
+                .join(gitcomet_core::lfs::object_relative_path(&staged.oid));
+            let stored = fs::read(object).map(|data| data == payload);
+            panic!(
+                "wrong content in {path:?}, expected {} bytes, got {}, raw pointer = {}, local object matches payload = {stored:?}",
+                payload.len(),
+                actual.len(),
+                actual == pointer.as_bytes(),
+            );
+        }
+    };
     fs::write(root.join("a.bin"), b"new payload").unwrap();
     let opened = GixBackend.open(root).unwrap();
     let compare = |directory: &Path| {
@@ -937,13 +955,14 @@ fn external_diff_uses_local_lfs_content_above_the_text_preview_limit() {
     };
     let snapshots = tempfile::tempdir().unwrap();
     let files = compare(snapshots.path()).unwrap();
-    assert!(fs::read(files.old).unwrap() == payload);
+    assert_content(&files.old);
     assert_eq!(fs::read(files.new).unwrap(), b"new payload");
 
-    fs::write(root.join("a.bin"), pointer).unwrap();
+    fs::write(root.join("a.bin"), &pointer).unwrap();
     let snapshots = tempfile::tempdir().unwrap();
     let files = compare(snapshots.path()).unwrap();
-    assert!(fs::read(files.new).unwrap() == payload);
+    assert_content(&files.old);
+    assert_content(&files.new);
 
     fs::remove_dir_all(root.join(".git/lfs/objects")).unwrap();
     let snapshots = tempfile::tempdir().unwrap();
