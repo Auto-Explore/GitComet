@@ -142,7 +142,7 @@ An extension that knows of repositories elsewhere, such as an account's on a Git
 - **Update:** the host asks `listing` while it draws, and again only after the source's `SlotSignal` has moved. After the list changes, bump the signal and invalidate `Slot::Home` in each window.
 - **Reading:** `listing` must not start work. The host calls `RepositorySource::on_shown` when Home comes into view and when its window becomes active again, once that update has ended. Start reading there.
 
-A Settings window has no Clone dialog, so `open_clone_dialog` answers `HostError::Unsupported` there. Open it in the main window instead, as [Reaching a main window from Settings](#reaching-a-main-window-from-settings) says.
+Only a main window has a Clone dialog, so `open_clone_dialog` answers `HostError::Unsupported` in a Settings, focused diff or merge tool window. Open it in the main window instead, as [Reaching a main window from Settings](#reaching-a-main-window-from-settings) says. Nothing opens while the main window lets no repository in, as behind a window gate or without Git.
 
 ### Reaching a main window from Settings
 

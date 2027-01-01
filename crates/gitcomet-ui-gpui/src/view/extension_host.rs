@@ -1297,6 +1297,9 @@ impl WindowHostImpl for HostWindow {
     }
     fn open_clone_dialog(&self, address: &str, cx: &mut App) -> Result<(), HostError> {
         self.live()?;
+        if self.kind != gitcomet_core::identity::WindowKind::Main {
+            return Err(HostError::Unsupported);
+        }
         let weak = self.view.clone();
         let window = self.window_handle;
         let address = address.to_owned();

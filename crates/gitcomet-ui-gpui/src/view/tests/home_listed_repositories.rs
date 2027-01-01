@@ -154,19 +154,6 @@ fn listed_names(
     })
 }
 
-fn clone_dialog_address(
-    view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-) -> Option<String> {
-    cx.run_until_parked();
-    test_support::redraw(cx);
-    cx.update(|_window, app| {
-        let host = view.read(app).popover_host.read(app);
-        host.is_kind_open(&PopoverKind::CloneRepo)
-            .then(|| host.clone_address_for_test(app))
-    })
-}
-
 fn open_menu(
     view: &gpui::Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
@@ -375,11 +362,11 @@ fn enter_on_a_listed_repository_opens_the_clone_dialog_with_its_address(
     cx: &mut gpui::TestAppContext,
 ) {
     let (_forge, view, cx) = listed_home(cx, |forge| repositories(vec![api(forge), web()]));
-    assert_eq!(clone_dialog_address(&view, cx), None);
+    assert!(!clone_dialog(&view, cx).0);
 
     press(cx, "down down enter");
 
-    assert_eq!(clone_dialog_address(&view, cx).as_deref(), Some(API_HTTPS));
+    assert_eq!(clone_dialog(&view, cx), (true, API_HTTPS.to_owned()));
 }
 
 #[gpui::test]
@@ -389,7 +376,7 @@ fn clicking_a_listed_repository_that_is_cloned_opens_it_where_it_is(cx: &mut gpu
     click(cx, "home_listed_2", gpui::MouseButton::Left);
     test_support::drain_store_worker(&view, cx);
 
-    assert_eq!(clone_dialog_address(&view, cx), None);
+    assert!(!clone_dialog(&view, cx).0);
     let opened = cx.update(|_window, app| {
         view.read(app)
             .store
@@ -420,7 +407,7 @@ fn a_listed_repositorys_own_activation_runs_in_place_of_the_hosts(cx: &mut gpui:
     test_support::drain_store_worker(&view, cx);
 
     assert_eq!(*activated.borrow(), ["api", "web"]);
-    assert_eq!(clone_dialog_address(&view, cx), None);
+    assert!(!clone_dialog(&view, cx).0);
     let opened = cx.update(|_window, app| {
         view.read(app)
             .store
@@ -490,9 +477,8 @@ fn a_right_click_opens_a_listed_repositorys_menu_and_selects_it(cx: &mut gpui::T
 
     assert_eq!(open_menu_then_close(&view, cx), menu_entries());
     assert_eq!(selected(&view, cx), Some(2));
-    assert_eq!(
-        clone_dialog_address(&view, cx),
-        None,
+    assert!(
+        !clone_dialog(&view, cx).0,
         "a right click does not activate the row"
     );
 }
@@ -506,7 +492,7 @@ fn a_listed_repositorys_button_opens_its_menu_without_activating_the_row(
     click(cx, "home_listed_1_menu", gpui::MouseButton::Left);
 
     assert_eq!(open_menu_then_close(&view, cx), menu_entries());
-    assert_eq!(clone_dialog_address(&view, cx), None);
+    assert!(!clone_dialog(&view, cx).0);
 }
 
 #[gpui::test]
@@ -695,7 +681,7 @@ fn setup_steps_are_rows_that_run_when_activated(cx: &mut gpui::TestAppContext) {
     click(cx, "home_listed_step_0", gpui::MouseButton::Left);
     cx.run_until_parked();
     assert_eq!(forge.connected.get(), 2, "and so does a click");
-    assert_eq!(clone_dialog_address(&view, cx), None);
+    assert!(!clone_dialog(&view, cx).0);
 }
 
 #[gpui::test]
@@ -728,7 +714,7 @@ fn an_extension_opens_the_clone_dialog_with_an_address_of_its_choice(
     cx.update(|_window, app| host.open_clone_dialog(API_SSH, app))
         .unwrap();
 
-    assert_eq!(clone_dialog_address(&view, cx).as_deref(), Some(API_SSH));
+    assert_eq!(clone_dialog(&view, cx), (true, API_SSH.to_owned()));
 }
 
 /// A Settings window beside what is already open, with the host the fixture
@@ -775,7 +761,7 @@ fn a_settings_window_opens_the_clone_dialog_in_the_main_window(cx: &mut gpui::Te
             .id()
     });
     assert_eq!(opened_in, Ok(main));
-    assert_eq!(clone_dialog_address(&view, cx).as_deref(), Some(API_SSH));
+    assert_eq!(clone_dialog(&view, cx), (true, API_SSH.to_owned()));
 }
 
 #[gpui::test]

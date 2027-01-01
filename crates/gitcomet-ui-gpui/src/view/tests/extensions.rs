@@ -291,6 +291,62 @@ fn the_examples_chrome_rows_and_gate_reach_a_main_window(cx: &mut gpui::TestAppC
     assert!(!add_repository_blocked(cx));
 }
 
+const TEAM_API: &str = "https://example.com/team/api.git";
+
+#[gpui::test]
+fn a_focused_diff_or_merge_window_opens_no_clone_dialog(cx: &mut gpui::TestAppContext) {
+    cx.update(install_example);
+    for mode in [
+        GitCometViewMode::FocusedDiff,
+        GitCometViewMode::FocusedMergetool,
+    ] {
+        let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            GitCometView::new_with_config(store, events, config_for(mode), window, cx)
+        });
+        let host = cx.update(|_, app| {
+            extension_host::window_opened(&view, app);
+            view.read(app).extension_window.as_ref().unwrap().host()
+        });
+
+        let asked = cx.update(|_, app| host.open_clone_dialog(TEAM_API, app));
+
+        assert_eq!(asked, Err(HostError::Unsupported), "{mode:?}");
+        assert_eq!(clone_dialog(&view, cx), (false, String::new()), "{mode:?}");
+    }
+}
+
+#[gpui::test]
+fn a_gated_main_window_opens_no_clone_dialog_until_its_gate_lifts(cx: &mut gpui::TestAppContext) {
+    cx.update(install_example);
+    let workdir = tempfile::tempdir().unwrap();
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    let host = cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            test_support::push_test_state(this, state_with_repo(RepoId(1), workdir.path()), cx)
+        });
+        extension_host::window_opened(&view, app);
+        view.read(app).extension_window.as_ref().unwrap().host()
+    });
+    cx.update(|_window, app| review::set_gated(true, app));
+    cx.run_until_parked();
+
+    cx.update(|_window, app| host.open_clone_dialog(TEAM_API, app))
+        .expect("a main window has a Clone dialog");
+    assert_eq!(
+        clone_dialog(&view, cx),
+        (false, String::new()),
+        "the gate holds the dialog and the address it would have shown"
+    );
+
+    cx.update(|_window, app| review::set_gated(false, app));
+    cx.run_until_parked();
+    cx.update(|_window, app| host.open_clone_dialog(TEAM_API, app))
+        .expect("a main window has a Clone dialog");
+    assert_eq!(clone_dialog(&view, cx), (true, TEAM_API.to_owned()));
+}
+
 /// The example's "Mark reviewed" row is one line: its count is a note after
 /// the label, its copy button follows, and its menu's "⋮" ends the row.
 #[gpui::test]

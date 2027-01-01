@@ -1581,13 +1581,17 @@ impl GitCometView {
         }
     }
 
-    /// Opens the Clone dialog with `address` in its URL field.
+    /// Opens the Clone dialog with `address` in its URL field, unless the
+    /// window lets no repository in just now.
     pub(super) fn open_clone_dialog(
         &mut self,
         address: String,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.blocks_repository_management_actions() {
+            return;
+        }
         self.popover_host
             .update(cx, |host, cx| host.set_clone_address(address, cx));
         self.open_popover_centered(PopoverKind::CloneRepo, window, cx);

@@ -1009,9 +1009,10 @@ impl WindowHost {
     }
 
     /// Open the Clone dialog with `address` filled in, once the current
-    /// update ends. The user still chooses where the clone goes. A Settings
-    /// window has no Clone dialog and answers [`HostError::Unsupported`]:
-    /// ask its [`main_window`](Self::main_window).
+    /// update ends. The user still chooses where the clone goes. Nothing
+    /// opens while the window lets no repository in, as behind a gate. Only
+    /// a main window has a Clone dialog; any other kind answers
+    /// [`HostError::Unsupported`]: ask its [`main_window`](Self::main_window).
     pub fn open_clone_dialog(&self, address: &str, cx: &mut App) -> Result<(), HostError> {
         self.0.open_clone_dialog(address, cx)
     }
