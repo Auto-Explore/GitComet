@@ -2787,7 +2787,7 @@ impl GitCometView {
                     let in_diff = !pane.history_takes_search(window, cx);
                     let drawn_by = match pane.active_content(cx) {
                         MainPaneContent::Split if !in_diff => pane.history_view.entity_id(),
-                        MainPaneContent::Split => target.entity_id(),
+                        MainPaneContent::Split | MainPaneContent::Diff => target.entity_id(),
                         _ if pane.external_diff_window() == Some(window_handle) => {
                             target.entity_id()
                         }

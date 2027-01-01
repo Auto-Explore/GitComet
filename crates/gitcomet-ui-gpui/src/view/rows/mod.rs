@@ -1342,12 +1342,11 @@ pub(in crate::view) use diff_text::has_pending_prepared_diff_syntax_chunk_builds
 // `DiffTextPairMatch::kind`.
 pub(in crate::view) use diff_text::{
     BackgroundPreparedDiffSyntaxDocument, DiffSearchMatchEmphasis, DiffSyntaxBudget,
-    DiffSyntaxEdit, DiffSyntaxLanguage, DiffSyntaxMode, LiveSyntaxDocument, LiveSyntaxSnapshot,
-    LiveSyntaxSyncOutcome, PREPARED_DIFF_SYNTAX_DOCUMENT_MAX_TEXT_BYTES,
+    DiffSyntaxEdit, DiffSyntaxLanguage, DiffSyntaxMode, DiffTextWrapper, LiveSyntaxDocument,
+    LiveSyntaxSnapshot, LiveSyntaxSyncOutcome, PREPARED_DIFF_SYNTAX_DOCUMENT_MAX_TEXT_BYTES,
     PrepareDiffSyntaxDocumentResult, PreparedDiffSyntaxDocument, PreparedDiffSyntaxLine,
     PreparedDiffSyntaxReparseSeed, SyntaxPair, default_diff_syntax_budget,
-    diff_syntax_language_for_path, diff_wrap_ranges_for_text,
-    drain_completed_prepared_diff_syntax_chunk_builds,
+    diff_syntax_language_for_path, drain_completed_prepared_diff_syntax_chunk_builds,
     drain_completed_prepared_diff_syntax_chunk_builds_for_document,
     has_pending_prepared_diff_syntax_chunk_builds, inject_background_prepared_diff_syntax_document,
     line_display_text, live_syntax_document_supported, live_syntax_reparse,
@@ -1370,10 +1369,9 @@ pub(in crate::view) use self::diff_canvas::annotation::{
 
 pub(in crate::view) use self::diff_canvas::{
     AnnotArea, DiffStageHover, DiffStageSlot, DiffTextWrapSlice, DiffWrapByteRange,
-    LineNumberCells, diff_change_bar_width as diff_canvas_change_bar_width,
-    diff_row_horizontal_padding as diff_canvas_row_horizontal_padding,
-    diff_text_wrap_char_width as diff_canvas_text_wrap_char_width, horizontal_column,
-    is_streamable_diff_text, whitespace_visible_diff_offset_map,
+    DiffWrapMetrics, LineNumberCells, diff_change_bar_width as diff_canvas_change_bar_width,
+    diff_row_horizontal_padding as diff_canvas_row_horizontal_padding, diff_text_wrap_metrics,
+    horizontal_column, is_streamable_diff_text, whitespace_visible_diff_offset_map,
 };
 #[cfg(test)]
 pub(in crate::view) use self::diff_canvas::{
@@ -1381,6 +1379,7 @@ pub(in crate::view) use self::diff_canvas::{
     clear_focused_change_block_paint_log_for_tests,
     diff_inline_text_start as diff_canvas_inline_text_start, diff_paint_log_for_tests,
     diff_single_column_text_start as diff_canvas_single_column_text_start,
+    diff_text_wrap_char_width as diff_canvas_text_wrap_char_width,
     focused_change_block_paint_log_for_tests,
 };
 

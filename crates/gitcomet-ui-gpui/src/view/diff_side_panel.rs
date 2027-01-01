@@ -53,13 +53,5 @@ impl GitCometView {
     pub(super) fn set_canvas_width(&self, width: Option<Pixels>, cx: &mut Context<Self>) {
         self.main_pane
             .update(cx, |pane, _| pane.canvas_width = width);
-        self.diff_renderer.update(cx, |pane, _| {
-            if !matches!(
-                pane.effective_placement(),
-                DiffPlacement::Side(_) | DiffPlacement::ExternalWindow
-            ) {
-                pane.measured_content_width = width;
-            }
-        });
     }
 }

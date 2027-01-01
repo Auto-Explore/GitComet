@@ -369,17 +369,51 @@ impl DiffPaneView {
         }
     }
 
-    fn prepare_rows(&self, theme: AppTheme, window: &mut Window, cx: &mut App) {
-        let Some(renderer) = &self.renderer else {
-            return;
+    fn render_rows(&self, theme: AppTheme) -> AnyElement {
+        let Some(renderer) = self.renderer.clone() else {
+            return div().into_any_element();
         };
-        renderer.update(cx, |pane, cx| {
-            if pane.theme != theme {
-                pane.set_theme(theme, cx);
-            }
-            pane.sync_hosted_row_height(window, cx);
-        });
-        crate::view::panes::diff::measure_hosted_views(renderer, window, cx);
+        let explicit = self.options.content_width.map(px);
+        let pane_id = self.view_id.0;
+        // Measure the pane before wrapping text and sizing hosted views.
+        // Otherwise a resize can leave the old line breaks until the next input.
+        gpui::container_query(move |size, window, cx| {
+            renderer.update(cx, |pane, cx| {
+                pane.measured_content_width = Some(explicit.unwrap_or(size.width));
+                if pane.theme != theme {
+                    pane.set_theme(theme, cx);
+                }
+                pane.sync_hosted_row_height(window, cx);
+            });
+            crate::view::panes::diff::measure_hosted_views(&renderer, window, cx);
+            let markers = renderer.update(cx, |pane, _| pane.hosted_markers());
+            let ui_scale = ui_scale::UiScale::current(cx);
+            div()
+                .size_full()
+                .relative()
+                .child(renderer)
+                .when(!markers.is_empty(), |list| {
+                    list.child(
+                        div()
+                            .debug_selector(move || format!("hosted_diff_{pane_id}_markers"))
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .right_0()
+                            .w(ui_scale.px(4.0))
+                            .children(markers.iter().map(|(fraction, color)| {
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .top(gpui::relative(*fraction))
+                                    .h(ui_scale.px(2.0))
+                                    .bg(*color)
+                            })),
+                    )
+                })
+        })
+        .into_any_element()
     }
 
     fn notify_loaded(&mut self, cx: &mut gpui::Context<Self>) {
@@ -1239,7 +1273,6 @@ impl Render for DiffPaneView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         self.prepare_renderer(window, cx);
         let theme = self.host.theme(cx);
-        self.prepare_rows(theme, window, cx);
         let ui_scale = ui_scale::UiScale::current(cx);
         let pane_id = self.view_id.0;
         // The renderer shows its own loading, empty and file error states.
@@ -1306,11 +1339,6 @@ impl Render for DiffPaneView {
                         })
                     }))
             });
-        let markers = self
-            .renderer
-            .as_ref()
-            .map(|renderer| renderer.update(cx, |pane, _| pane.hosted_markers()))
-            .unwrap_or_default();
         div()
             .id(("hosted_diff_pane", self.view_id.0))
             .debug_selector(move || format!("hosted_diff_{pane_id}"))
@@ -1331,59 +1359,7 @@ impl Render for DiffPaneView {
                         .child(status),
                 )
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .relative()
-                    .child(if let Some(renderer) = &self.renderer {
-                        let measured = renderer.downgrade();
-                        let explicit = self.options.content_width;
-                        div()
-                            .size_full()
-                            .relative()
-                            .child(renderer.clone())
-                            .child(
-                                gpui::canvas(
-                                    move |bounds, _, cx| {
-                                        let width = explicit.map(px).unwrap_or(bounds.size.width);
-                                        let _ = measured.update(cx, |pane, cx| {
-                                            if pane.measured_content_width != Some(width) {
-                                                pane.measured_content_width = Some(width);
-                                                cx.notify();
-                                            }
-                                        });
-                                    },
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .size_full(),
-                            )
-                            .into_any_element()
-                    } else {
-                        div().into_any_element()
-                    })
-                    .when(!markers.is_empty(), |list| {
-                        list.child(
-                            div()
-                                .debug_selector(move || format!("hosted_diff_{pane_id}_markers"))
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .right_0()
-                                .w(ui_scale.px(4.0))
-                                .children(markers.iter().map(|(fraction, color)| {
-                                    div()
-                                        .absolute()
-                                        .left_0()
-                                        .right_0()
-                                        .top(gpui::relative(*fraction))
-                                        .h(ui_scale.px(2.0))
-                                        .bg(*color)
-                                })),
-                        )
-                    }),
-            )
+            .child(div().flex_1().min_h(px(0.0)).child(self.render_rows(theme)))
     }
 }
 

@@ -462,10 +462,15 @@ fn full_chrome_layout_caches_the_pane_subviews() {
             .contains("MainPaneContent::History=>self.history_view.clone().into_any_element()"),
         "expected the cached compositor to render its retained history view"
     );
+    let renderer: String = include_str!("../panes/diff.rs")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
     assert!(
-        normalized_main
-            .contains("MainPaneContent::Diff=>self.diff_renderer.clone().into_any_element()"),
-        "expected the cached compositor to render its retained diff renderer"
+        normalized_main.contains(
+            "MainPaneContent::Diff=>DiffRenderer::measured_view(self.diff_renderer.clone())"
+        ) && renderer.contains("stable_cached_fill_view(diff)"),
+        "expected the cached compositor to measure and reuse its retained diff renderer"
     );
     assert!(
         normalized.contains("content.child(stable_cached_fill_view(self.sidebar_pane.clone()"),

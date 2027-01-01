@@ -659,6 +659,8 @@ pub(in crate::view) use gitcomet_ui_kit::restrict_scroll_to_vertical_axis;
 // was requested through `notify` on some other view (spinner ticks, store
 // updates elsewhere) and its own bounds, content mask and text style are
 // unchanged; `window.refresh()` frames (hover changes) bypass every cache.
+// The view around it is such another view, so a change notifies the cached view
+// itself.
 //
 // Unmounting is safe: GPUI keeps only the element states accessed during a
 // frame, so a pane collapsed for one frame loses its cache entry and renders
@@ -700,8 +702,8 @@ fn stable_cached_views_enabled() -> bool {
 
 fn stable_cached_view<V: Render>(view: Entity<V>, style: StyleRefinement) -> AnyElement {
     let view = AnyView::from(view);
-    // Most visual tests need uncached mounts because GPUI's reuse path does not
-    // replay test-only debug bounds. Focused cache-invalidation tests opt in so
+    // Visual tests may draw again without notifying the view they changed, so
+    // they mount views uncached. Focused cache-invalidation tests opt in so
     // production cache behavior remains covered.
     if stable_cached_views_enabled() {
         view.cached(style).into_any_element()

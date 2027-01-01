@@ -1105,5 +1105,6 @@ mod marker_map;
 mod navigation;
 mod rebuild_retry;
 mod selection;
+mod wrap_fuzz;
 mod wrapping;
 mod zero_rows;
