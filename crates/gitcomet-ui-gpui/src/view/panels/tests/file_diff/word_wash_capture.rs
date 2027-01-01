@@ -1,7 +1,6 @@
 //! GPU captures of the changed-word washes (#870) in the split diff and in the
 //! merge tool's three-way columns, for looking at rather than asserting.
 
-#[cfg(target_os = "linux")]
 use super::capture_support::{capture, wait_for_pane};
 use super::*;
 
@@ -64,26 +63,28 @@ FROM dbo.NumberPlan AS NP
 WHERE national_significant_number IS NOT NULL
 ";
 
-const SQL_CONFLICTED: &str = "\
+const SQL_CONFLICTED: &str = concat!(
+    "\
 SELECT NP.national_significant_number
 FROM dbo.NumberPlan AS NP
   INNER JOIN
   (
     dbo.MobileOperators AS MO
     INNER JOIN dbo.MobileOperatorGroups AS MOG ON MO.fk_GroupID = MOG.pk_GroupID
-<<<<<<< ours
-    INNER JOIN dbo.MobileOperatorCountries AS MOC ON MOC.pk_CountryID = MOG.fk_CountryID
-=======
-    INNER JOIN dbo.MobileOperatorCountries AS C ON C.pk_CountryID = MOG.fk_CountryID
->>>>>>> theirs
-  ) ON MO.MNC = NP.mobile_network_code
+",
+    "<<<<<<< ours\n",
+    "    INNER JOIN dbo.MobileOperatorCountries AS MOC ON MOC.pk_CountryID = MOG.fk_CountryID\n",
+    "=======\n",
+    "    INNER JOIN dbo.MobileOperatorCountries AS C ON C.pk_CountryID = MOG.fk_CountryID\n",
+    ">>>>>>> theirs\n",
+    "  ) ON MO.MNC = NP.mobile_network_code
     AND MO.MCC = NP.mobile_country_code
     AND [country_code] = CountryCode
 WHERE national_significant_number IS NOT NULL
-";
+",
+);
 
 #[test]
-#[cfg(target_os = "linux")]
 #[ignore = "renders diff word washes using the native text backend and a GPU"]
 fn diff_word_wash_visual_capture() {
     use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};

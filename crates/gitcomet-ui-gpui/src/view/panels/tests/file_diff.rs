@@ -617,7 +617,7 @@ fn focused_change_block_rows(
 
 mod cache_and_blame;
 #[cfg(target_os = "linux")]
-mod capture_support;
+pub(super) mod capture_support;
 mod fixtures;
 mod scrolling;
 mod syntax;
@@ -1103,6 +1103,7 @@ mod folding;
 mod ignore_case;
 mod layout;
 mod lens;
+#[cfg(target_os = "linux")]
 mod lens_capture;
 mod marker_map;
 mod navigation;
@@ -1111,6 +1112,7 @@ mod rebuild_retry;
 mod row_capture;
 mod row_paint;
 mod selection;
+#[cfg(target_os = "linux")]
 mod word_wash_capture;
 mod wrap_fuzz;
 mod wrapping;

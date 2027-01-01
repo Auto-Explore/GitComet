@@ -4,7 +4,6 @@
 use super::*;
 
 #[test]
-#[cfg(target_os = "linux")]
 #[ignore = "renders the settings window using the native text backend and a GPU"]
 fn diff_colors_setting_visual_capture() {
     let directory =

@@ -1,7 +1,6 @@
 //! GPU captures of the Diff Lens (#872) under the split diff, for looking at
 //! rather than asserting.
 
-#[cfg(target_os = "linux")]
 use super::capture_support::{capture, draw_frame, wait_for_pane};
 use super::*;
 use gitcomet_core::file_diff::FileDiffRowKind;
@@ -49,7 +48,6 @@ fn atlas_fixture() -> (String, String, String) {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
 #[ignore = "renders the Diff Lens using the native text backend and a GPU"]
 fn diff_lens_visual_capture() {
     let directory =

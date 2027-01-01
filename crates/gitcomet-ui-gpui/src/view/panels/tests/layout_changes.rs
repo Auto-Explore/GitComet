@@ -2,6 +2,8 @@
 //! marks only its real edit, a line break that may change meaning marks the
 //! text it moved, and every write takes the whole compared block.
 
+#[cfg(target_os = "linux")]
+use super::file_diff::capture_support::wait_for_pane;
 use super::file_diff::push_regular_diff_content_mode_state;
 use super::shortcuts::{app_state_with_active_repo, apply_state};
 use super::*;
@@ -64,6 +66,7 @@ diff --git a/app/report.py b/app/report.py
 };
 
 /// A JavaScript block body split onto lines: its braces do not join them.
+#[cfg(target_os = "linux")]
 const MOVED_SCRIPT: Change = Change {
     path: "web/pick.js",
     old: "function pick(a, value) {\n  if (a) { return value }\n  return null\n}\n",
@@ -217,6 +220,7 @@ fn visible_ix_for_line(pane: &DiffRenderer, text: &str) -> usize {
 }
 
 /// One blame line per line of `text`, from two commits in turn.
+#[cfg(target_os = "linux")]
 fn blame_lines(text: &str) -> Vec<gitcomet_core::services::BlameLine> {
     text.lines()
         .enumerate()
@@ -723,7 +727,6 @@ fn the_lens_paints_moved_text_as_moved(cx: &mut gpui::TestAppContext) {
 #[cfg(target_os = "linux")]
 #[ignore = "renders the layout comparison using the native text backend and a GPU"]
 fn layout_changes_visual_capture() {
-    const CAPTURE_ROUNDS: usize = 50;
     let directory = std::path::PathBuf::from(
         std::env::var_os("GITCOMET_DIFF_UI_CAPTURE_DIR").expect("capture directory"),
     );
@@ -778,21 +781,11 @@ fn layout_changes_visual_capture() {
                 });
             })
             .unwrap();
-        for _ in 0..CAPTURE_ROUNDS {
-            cx.run_until_parked();
-            let ready = handle
-                .read_with(&cx, |view, app| {
-                    let pane = view.diff_pane().read(app);
-                    pane.file_diff_cache_inflight.is_none()
-                        && pane.is_file_diff_view_active()
-                        && pane.diff_visible_len() > 0
-                })
-                .unwrap();
-            if ready {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
+        wait_for_pane(&mut cx, handle, REWRAP.path, |pane| {
+            pane.file_diff_cache_inflight.is_none()
+                && pane.is_file_diff_view_active()
+                && pane.diff_visible_len() > 0
+        });
         capture(&mut cx, &format!("{diff_view:?}").to_lowercase());
     }
     handle
@@ -815,7 +808,6 @@ fn layout_changes_visual_capture() {
 #[cfg(target_os = "linux")]
 #[ignore = "renders moved text using the native text backend and a GPU"]
 fn moved_text_visual_capture() {
-    const CAPTURE_ROUNDS: usize = 50;
     let directory = std::path::PathBuf::from(
         std::env::var_os("GITCOMET_DIFF_UI_CAPTURE_DIR").expect("capture directory"),
     );
@@ -889,22 +881,12 @@ fn moved_text_visual_capture() {
                         });
                     })
                     .unwrap();
-                for _ in 0..CAPTURE_ROUNDS {
-                    cx.run_until_parked();
-                    let ready = handle
-                        .read_with(&cx, |view, app| {
-                            let pane = view.diff_pane().read(app);
-                            pane.file_diff_cache_inflight.is_none()
-                                && pane.file_diff_cache_path.as_deref()
-                                    == Some(std::path::Path::new(change.path))
-                                && pane.diff_visible_len() > 0
-                        })
-                        .unwrap();
-                    if ready {
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
+                let path = workdir.join(change.path);
+                wait_for_pane(&mut cx, handle, change.path, |pane| {
+                    pane.file_diff_cache_inflight.is_none()
+                        && pane.file_diff_cache_path.as_ref() == Some(&path)
+                        && pane.diff_visible_len() > 0
+                });
                 capture(
                     &mut cx,
                     &format!("{name}-{diff_view:?}-{theme_name}").to_lowercase(),
@@ -997,18 +979,6 @@ fn review_states_visual_capture() {
         })
         .unwrap();
     };
-    let wait_for = |cx: &mut gpui::HeadlessAppContext, ready: &dyn Fn(&DiffRenderer) -> bool| {
-        for _ in 0..CAPTURE_ROUNDS {
-            cx.run_until_parked();
-            let done = handle
-                .read_with(cx, |view, app| ready(view.diff_pane().read(app)))
-                .unwrap();
-            if done {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-    };
     let show = |cx: &mut gpui::HeadlessAppContext,
                 theme: AppTheme,
                 change: &Change,
@@ -1030,10 +1000,10 @@ fn review_states_visual_capture() {
                 });
             })
             .unwrap();
-        let path = std::path::PathBuf::from(change.path);
-        wait_for(cx, &|pane| {
+        let path = workdir.join(change.path);
+        wait_for_pane(cx, handle, change.path, |pane| {
             pane.file_diff_cache_inflight.is_none()
-                && pane.file_diff_cache_path.as_deref() == Some(path.as_path())
+                && pane.file_diff_cache_path.as_ref() == Some(&path)
                 && pane.diff_visible_len() > 0
         });
     };
@@ -1137,7 +1107,7 @@ fn review_states_visual_capture() {
                     .update(cx, |pane, cx| pane.set_annotate_enabled(true, cx));
             })
             .unwrap();
-        wait_for(&mut cx, &|pane| {
+        wait_for_pane(&mut cx, handle, "blame annotations", |pane| {
             pane.annotation_active() && pane.diff_visible_len() > 0
         });
         update_pane(&mut cx, &anchor_on("    return"));
@@ -1230,7 +1200,7 @@ fn review_states_visual_capture() {
                 push_test_state(view, app_state_with_active_repo(repo), cx);
             })
             .unwrap();
-        wait_for(&mut cx, &|pane| {
+        wait_for_pane(&mut cx, handle, "the directory patch", |pane| {
             pane.is_worktree_target_directory() && !pane.is_file_diff_view_active()
         });
         open_cog(&mut cx);
@@ -1248,7 +1218,9 @@ fn review_states_visual_capture() {
             RepoId(70976),
             DiffViewMode::Split,
         );
-        wait_for(&mut cx, &|pane| pane.structural_diff_active());
+        wait_for_pane(&mut cx, handle, "the structural diff", |pane| {
+            pane.structural_diff_active()
+        });
         open_cog(&mut cx);
         capture(&mut cx, &format!("cog-difftastic-{name}"));
         close_cog(&mut cx);
@@ -1320,11 +1292,15 @@ fn review_states_visual_capture() {
                     .clone()
             })
             .unwrap();
-        for _ in 0..CAPTURE_ROUNDS {
+        for round in 0..CAPTURE_ROUNDS {
             cx.run_until_parked();
             if cx.update(|app| renderer.read(app).diff_visible_len() > 0) {
                 break;
             }
+            assert!(
+                round + 1 < CAPTURE_ROUNDS,
+                "timed out waiting for the focused diff"
+            );
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         cx.update(|app| renderer.update(app, |pane, cx| pane.set_diff_lens(true, cx)));

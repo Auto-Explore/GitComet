@@ -8,7 +8,7 @@ type CaptureWindow = gpui::WindowHandle<super::super::super::GitCometView>;
 const CAPTURE_ROUNDS: usize = 50;
 
 /// Draws until `ready` holds for the diff pane.
-pub(super) fn wait_for_pane(
+pub(in crate::view::panels::tests) fn wait_for_pane(
     cx: &mut gpui::HeadlessAppContext,
     handle: CaptureWindow,
     what: &str,
