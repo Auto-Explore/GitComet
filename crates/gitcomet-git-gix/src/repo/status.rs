@@ -1141,9 +1141,12 @@ where
     drop(timing);
     #[cfg(feature = "benchmarks")]
     let timing = crate::status_trace::StageTimer::new("worker-policy");
-    // Holds the workers' slots in the process budget until the walk ends.
-    let workers = worker_limit::for_index(repo, index, cancellation)?;
-    let thread_limit = workers.threads;
+    let thread_limit = worker_limit::for_index(
+        repo,
+        index,
+        &mut resource_cache.filter.worktree_filter,
+        cancellation,
+    )?;
     #[cfg(feature = "benchmarks")]
     drop(timing);
     #[cfg(feature = "benchmarks")]
@@ -1187,7 +1190,6 @@ where
             )))
         }
     })?;
-    drop(workers);
     #[cfg(feature = "benchmarks")]
     {
         drop(timing);

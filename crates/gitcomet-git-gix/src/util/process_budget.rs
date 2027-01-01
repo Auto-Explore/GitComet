@@ -92,9 +92,6 @@ impl ProcessPermit<'_> {
 
 impl Drop for ProcessPermit<'_> {
     fn drop(&mut self) {
-        if self.slots == 0 {
-            return;
-        }
         let mut state = self.budget.lock();
         state.in_use -= self.slots;
         drop(state);
@@ -211,18 +208,6 @@ impl ProcessBudget {
         let limit = self.limit(priority);
         let mut state = self.lock();
         (state.in_use < limit).then(|| self.take(&mut state, 1))
-    }
-
-    /// Takes up to `wanted` free slots without waiting, possibly none.
-    pub(crate) fn try_acquire_up_to(
-        &self,
-        priority: ProcessPriority,
-        wanted: usize,
-    ) -> ProcessPermit<'_> {
-        let limit = self.limit(priority);
-        let mut state = self.lock();
-        let slots = wanted.min(limit.saturating_sub(state.in_use));
-        self.take(&mut state, slots)
     }
 
     #[cfg(test)]
@@ -396,25 +381,6 @@ mod tests {
             .unwrap();
         assert_eq!(both.slots(), 2);
         assert_eq!(budget.in_use(), 2);
-    }
-
-    #[test]
-    fn a_walk_takes_only_the_slots_left_without_waiting() {
-        let budget = ProcessBudget::new(6, 2);
-        let command = budget.acquire(ProcessPriority::Background, never).unwrap();
-        let walk = budget.try_acquire_up_to(ProcessPriority::Background, 8);
-        assert_eq!(walk.slots(), 3);
-        let starved = budget.try_acquire_up_to(ProcessPriority::Background, 8);
-        assert_eq!(starved.slots(), 0);
-        assert_eq!(
-            budget
-                .try_acquire_up_to(ProcessPriority::Foreground, 8)
-                .slots(),
-            2
-        );
-        drop((command, walk, starved));
-        assert_eq!(budget.in_use(), 0);
-        assert_eq!(budget.peak(), 6);
     }
 
     #[test]

@@ -54,6 +54,7 @@ impl State {
     /// Return the process outcomes for inspection or conversion into an error with [`Outcome::into_result()`].
     pub fn shutdown(&mut self, mode: Mode) -> std::result::Result<Outcome, std::io::Error> {
         let mut out = Vec::with_capacity(self.running.len());
+        let _reservation = self.reservation.take();
         self.failed.clear();
         for (_, process) in self.running.drain() {
             match mode {

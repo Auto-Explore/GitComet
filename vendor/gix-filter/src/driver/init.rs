@@ -24,15 +24,16 @@ impl State {
         operation: Operation,
         rela_path: &BStr,
     ) -> Result<Option<Process<'_>>> {
+        use gix_error::{ResultExt, message};
         match driver.process.as_ref() {
             Some(process) => {
                 let running = match self.running.remove(process) {
                     Some(running) => running,
                     None => {
-                        use gix_error::{ResultExt, message};
                         if self.failed.contains(process) {
                             gix_error::bail!(message!("Filter '{}' failed to start earlier in this pipeline", driver.name));
                         }
+                        self.before_spawn().or_raise(|| message("Could not reserve filter process"))?;
                         let start = spawn_driver(process.clone(), &self.context).and_then(|(child, command)| {
                             let client =
                                 process::Client::handshake(child, "git-filter", &[2], &["clean", "smudge", "delay"])
@@ -74,6 +75,7 @@ impl State {
                     None => return Ok(None),
                 };
 
+                self.before_spawn().or_raise(|| message("Could not reserve filter process"))?;
                 let (child, command) = spawn_driver(cmd, &self.context)?;
                 Ok(Some(Process::SingleFile { child, command }))
             }

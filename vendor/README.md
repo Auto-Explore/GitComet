@@ -16,6 +16,13 @@ child. Normal shutdown still closes the pipes and waits for Git-compatible
 exit. A pipeline remembers failed process starts until shutdown so a
 missing helper cannot trigger a new attempt on every file.
 
+For synchronous status walks the backend also installs a reservation on
+each worker's first filter launch. The worker keeps that reservation until
+its driver cache has shut down. If the number of configured drivers exceeds
+the capacity for one worker, it closes and reaps a cached driver before
+launching another. Pipelines that can have outstanding delayed results
+do not use this option.
+
 When updating gix, compare the patched driver with the new release and run
 the [filter tests](../crates/gitcomet-git-gix/src/repo/status/filter_tests.rs).
 
