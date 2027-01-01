@@ -40,6 +40,16 @@ enum Comparison {
     EmptyAnnexContent,
 }
 
+fn clean_driver_names(pipeline: &mut gix::filter::plumbing::Pipeline) -> Vec<BString> {
+    pipeline
+        .options_mut()
+        .drivers
+        .iter()
+        .filter(|driver| driver.required || driver.process.is_some() || driver.clean.is_some())
+        .map(|driver| driver.name.clone())
+        .collect()
+}
+
 impl<Find: gix::objs::Find + gix::objs::FindHeader> WorktreeEq<'_, Find> {
     fn comparison(&mut self, entry: &gix::index::Entry, size: u64) -> Comparison {
         let check_empty_key = self.annex && size == 0 && !entry.id.is_empty_blob();
@@ -193,16 +203,7 @@ where
         *state = State::AttributesStack(std::mem::take(attributes));
     }
     let attributes = ctx.resource_cache.attr_stack;
-    let drivers: Vec<_> = ctx
-        .resource_cache
-        .filter
-        .worktree_filter
-        .options_mut()
-        .drivers
-        .iter()
-        .filter(|driver| driver.required || driver.process.is_some() || driver.clean.is_some())
-        .map(|driver| driver.name.clone())
-        .collect();
+    let drivers = clean_driver_names(&mut ctx.resource_cache.filter.worktree_filter);
     let compare = WorktreeEq {
         index,
         annex,
