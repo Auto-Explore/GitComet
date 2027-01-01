@@ -252,7 +252,8 @@ pub(super) struct HomeView {
     tooltip_host: WeakEntity<TooltipHost>,
     /// The window's own workspace, which the list leaves out.
     workspace_id: Option<WorkspaceId>,
-    /// Whether the window shows Home; keys reaching a hidden search box do nothing.
+    /// Whether the window shows Home's lists; keys reaching a hidden search
+    /// box do nothing.
     active: bool,
     pub(super) search_input: Entity<components::TextInput>,
     _search_input_subscription: gpui::Subscription,
@@ -569,9 +570,12 @@ impl HomeView {
             }
             self.rows = next;
         }
+        // A selection that followed its row, or stayed put, moves nothing on
+        // screen. One that had to land on another row is scrolled to.
+        let placed = self.selected;
         let count = self.rows.len();
         self.selected = (count > 0).then(|| self.selected.unwrap_or(0).min(count - 1));
-        if previous.is_some() && self.selected != previous {
+        if previous.is_some() && self.selected != placed {
             self.scroll_selection_into_view();
         }
     }

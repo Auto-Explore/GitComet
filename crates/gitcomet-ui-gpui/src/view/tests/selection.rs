@@ -427,6 +427,57 @@ fn removing_the_selected_repository_selects_the_one_that_takes_its_place(
 }
 
 #[gpui::test]
+fn removing_a_row_above_the_selection_leaves_the_list_where_it_was(cx: &mut gpui::TestAppContext) {
+    let recents = (0..50)
+        .map(|ix| PathBuf::from(format!("/work/repo-{ix:02}")))
+        .collect::<Vec<_>>();
+    let row = |cx: &mut gpui::VisualTestContext, ix: usize| {
+        cx.run_until_parked();
+        test_support::redraw(cx);
+        cx.debug_bounds(
+            format!(
+                "home_recent_{}",
+                gitcomet_state::session::path_storage_key(Path::new(&format!(
+                    "/work/repo-{ix:02}"
+                )))
+            )
+            .leak(),
+        )
+    };
+    let (view, cx) = home_view_with(cx, Vec::new(), recents);
+    let at_the_top = row(cx, 0).expect("the first row");
+    press(cx, "up");
+    assert_eq!(home_selected(&view, cx), Some(49));
+    assert_eq!(row(cx, 0), None, "the list followed the selection down");
+    let list = cx.debug_bounds("home_recent_list").expect("list frame");
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: list.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(100_000.0))),
+        ..Default::default()
+    });
+    assert_eq!(row(cx, 0), Some(at_the_top), "wheeled back to the top");
+
+    cx.update(|_window, app| {
+        let home = view.read(app).home.clone();
+        home.update(app, |home, cx| {
+            home.recent_repos.remove(0);
+            cx.notify();
+        });
+    });
+
+    assert_eq!(
+        row(cx, 1),
+        Some(at_the_top),
+        "the next row took the removed one's place, under the pointer"
+    );
+    assert_eq!(
+        home_selected(&view, cx),
+        Some(48),
+        "and the selection is still on its repository"
+    );
+}
+
+#[gpui::test]
 fn home_cross_deletes_a_saved_workspace_but_not_an_open_one(cx: &mut gpui::TestAppContext) {
     let saved = named_saved_workspace("Saved", "/work/a");
     let saved_id = saved.id;
