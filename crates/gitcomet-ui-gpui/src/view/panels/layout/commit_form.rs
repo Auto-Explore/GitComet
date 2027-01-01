@@ -379,6 +379,44 @@ impl DetailsPaneView {
             .debug_selector(|| "previous_commit_messages_button".to_string())
     }
 
+    fn commit_message_card(&self, theme: AppTheme, repo_key: u64) -> gpui::Div {
+        let commit_message = div()
+            .id(("commit_message_container", repo_key))
+            .w_full()
+            .min_w(px(0.0))
+            .child(self.commit_message_editor.clone());
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .border_1()
+            .border_color(theme.colors.stroke.default)
+            .rounded(px(theme.radii.panel))
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_3()
+                    .py_1p5()
+                    .border_b_1()
+                    .border_color(theme.colors.stroke.subtle)
+                    .child(
+                        div()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .text_size(theme.ui_text(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.colors.foreground.primary)
+                            .child("Commit Message"),
+                    )
+                    .child(self.commit_message_readout.clone()),
+            )
+            .child(div().px_3().py_2().child(commit_message))
+    }
+
     pub(in crate::view) fn commit_box(&mut self, cx: &mut gpui::Context<Self>) -> gpui::Div {
         let theme = AppTheme::current(cx);
         let ui_scale_percent = crate::ui_scale::current(cx).percent;
@@ -412,11 +450,6 @@ impl DetailsPaneView {
             ),
             None => (commit_tooltip.into(), push_tooltip.into()),
         };
-        let commit_message = div()
-            .id(("commit_message_container", repo_key))
-            .w_full()
-            .min_w(px(0.0))
-            .child(self.commit_message_editor.clone());
         let start_slot =
             |id: &'static str, icon_selector: &'static str| -> components::ButtonSlot {
                 if commit_in_flight {
@@ -519,41 +552,11 @@ impl DetailsPaneView {
         let parent_card = parent_record
             .zip(child)
             .map(|(record, child)| self.parent_message_card(record, child, record_on, cx));
-        let message_card = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .border_1()
-            .border_color(theme.colors.stroke.default)
-            .rounded(px(theme.radii.panel))
-            .overflow_hidden()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .px_3()
-                    .py_1p5()
-                    .border_b_1()
-                    .border_color(theme.colors.stroke.subtle)
-                    .child(
-                        div()
-                            .min_w(px(0.0))
-                            .truncate()
-                            .text_size(theme.ui_text(13.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.colors.foreground.primary)
-                            .child("Commit Message"),
-                    )
-                    .child(self.commit_message_readout.clone()),
-            )
-            .child(div().px_3().py_2().child(commit_message));
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(message_card)
+            .child(self.commit_message_card(theme, repo_key))
             .children(self.commit_author_line(amend, theme, cx))
             .when_some(parent_card, |form, card| form.child(card))
             .child(
