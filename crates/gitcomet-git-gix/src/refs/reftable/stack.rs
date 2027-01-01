@@ -218,7 +218,7 @@ impl Stack {
 }
 
 #[test]
-fn repository_tag_error_retains_reftable_io_cause_through_backend_wrapping() {
+fn repository_tag_error_retains_reftable_io_cause() {
     use gitcomet_core::services::GitBackend as _;
     use std::error::Error as _;
 
@@ -243,13 +243,9 @@ fn repository_tag_error_retains_reftable_io_cause_through_backend_wrapping() {
     let expected = std::fs::read(&list).unwrap_err();
 
     let error = repo.list_tags(&cancellation).unwrap_err();
-    assert!(
-        matches!(error.kind(), ErrorKind::Backend(message) if message.starts_with("gix references: "))
-    );
-    let source = error.source().unwrap().downcast_ref::<Error>().unwrap();
-    assert_eq!(source.context().unwrap().operation(), "read reftable list");
-    assert_eq!(source.context().unwrap().path(), Some(list.as_path()));
-    let io = source
+    assert_eq!(error.context().unwrap().operation(), "read reftable list");
+    assert_eq!(error.context().unwrap().path(), Some(list.as_path()));
+    let io = error
         .source()
         .unwrap()
         .downcast_ref::<std::io::Error>()
