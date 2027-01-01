@@ -11,7 +11,9 @@
 //! with a reply box and a button closing it. A file's notes and discussions
 //! go once the pane lets go of the file. While "Scroll through all files"
 //! is on, the current pane stacks the list's files, each with its own
-//! decoration, and the file scrolled to is the current one. The
+//! decoration, and the file scrolled to is the current one. A stacked file
+//! with flagged lines offers to clear them in its heading, before the host's
+//! own controls. The
 //! current pane can pop out into a window of its own and comes back when
 //! that window closes. Its action-bar context names the comparison and marks
 //! the repository reviewed. When the repository has linked worktrees, the
@@ -20,10 +22,11 @@
 use gitcomet_core::domain::{CommitId, DiffTarget};
 use gitcomet_extension_api::{
     ChangeSource, DiffAnnotation, DiffAnnotations, DiffBar, DiffBarItem, DiffFile, DiffFileDecor,
-    DiffFileNavigation, DiffHostedView, DiffInset, DiffLegendItem, DiffLineRange, DiffLineSide,
-    DiffPane, DiffPaneEvent, DiffPaneOptions, DiffPanePolicy, DiffScrollAnchor, FileList,
-    FileListFilterChip, FileListGroups, FileListMarks, FileListMode, FileListVisible, HostedAction,
-    PopOutWindow, RepositoryViewContext, RepositoryWatch, RowGlyph, RowMark,
+    DiffFileNavigation, DiffHeaderButton, DiffHeaderItem, DiffHostedView, DiffInset,
+    DiffLegendItem, DiffLineRange, DiffLineSide, DiffPane, DiffPaneEvent, DiffPaneOptions,
+    DiffPanePolicy, DiffScrollAnchor, FileList, FileListFilterChip, FileListGroups, FileListMarks,
+    FileListMode, FileListVisible, HostedAction, PopOutWindow, RepositoryViewContext,
+    RepositoryWatch, RowGlyph, RowMark,
 };
 use gitcomet_ui_kit::components::{Button, TextInput, TextInputOptions};
 use gitcomet_ui_kit::gpui::prelude::*;
@@ -225,6 +228,7 @@ impl ChangesView {
         let (back, ahead) = (view.clone(), view.clone());
         let owner = cx.weak_entity();
         let decorated = cx.weak_entity();
+        let headed = cx.weak_entity();
         DiffPaneOptions {
             on_event: Some(Rc::new(move |event, cx| {
                 let _ = owner.update(cx, |this, cx| match event {
@@ -249,6 +253,7 @@ impl ChangesView {
                     step(&ahead, 1, cx);
                 })),
             },
+            stream_header: Some(Rc::new(move |target, cx| heading(&headed, target, cx))),
             bar: self.current_bar(cx),
             ..DiffPaneOptions::default()
         }
@@ -393,6 +398,17 @@ impl ChangesView {
         if flags.is_empty() {
             self.flags.remove(path);
         }
+        self.show_flags_of(path, cx);
+    }
+
+    fn clear_flags(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if self.flags.remove(path).is_some() {
+            self.show_flags_of(path, cx);
+        }
+    }
+
+    /// Shows `path`'s changed flags in its diff, its heading and the list.
+    fn show_flags_of(&mut self, path: &Path, cx: &mut Context<Self>) {
         self.flags_revision += 1;
         self.refresh(path, cx);
         self.show_legend(cx);
@@ -534,6 +550,33 @@ impl ChangesView {
         current.set_bar(bar, cx);
         cx.notify();
     }
+}
+
+/// A stacked file's heading: the host's own controls, after a button that
+/// clears the file's flags and says how many.
+fn heading(view: &WeakEntity<ChangesView>, target: &DiffTarget, cx: &App) -> Vec<DiffHeaderItem> {
+    let host_controls = [DiffHeaderItem::ViewControls, DiffHeaderItem::StageToggle];
+    let flagged = target.file_path().and_then(|path| {
+        let count = view.upgrade()?.read(cx).flags.get(path)?.len();
+        Some((path.to_path_buf(), count))
+    });
+    let Some((path, count)) = flagged else {
+        return host_controls.into();
+    };
+    let view = view.clone();
+    let clear = HostedAction::new("Clear this file's flags", move |cx| {
+        let _ = view.update(cx, |this, cx| this.clear_flags(&path, cx));
+    });
+    let label = match count {
+        1 => "Clear 1 flag".to_string(),
+        count => format!("Clear {count} flags"),
+    };
+    let clear_flags =
+        DiffHeaderButton::new("clear_flags", crate::review::FLAG_OFF_ICON_PATH, clear)
+            .with_label(label);
+    std::iter::once(DiffHeaderItem::Button(clear_flags))
+        .chain(host_controls)
+        .collect()
 }
 
 /// Picks the file `direction` places from the current one, as a click on it

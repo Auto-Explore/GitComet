@@ -1262,6 +1262,64 @@ fn open_changes_view(
 }
 
 #[gpui::test]
+fn the_example_clears_a_stacked_files_flags_from_its_heading(cx: &mut gpui::TestAppContext) {
+    use gitcomet_state::diff_session::DiffStreamMsg;
+    use gitcomet_state::model::DiffSelectionMode;
+    let (_dir, store, view, cx) = open_repository(cx);
+    let (list_id, changes) = open_changes_view(cx, &view, &store);
+    click_debug_selector(
+        cx,
+        selector(format!("hosted_file_list_{list_id}_file_a.rs")),
+    );
+    settle(cx, &view, &store, "the first pick", |_| {
+        store.snapshot().repos[0].diff_sessions.len() == 1
+    });
+    let current_id = store.snapshot().repos[0]
+        .diff_sessions
+        .keys()
+        .next()
+        .unwrap()
+        .0;
+    settle(cx, &view, &store, "the current pane's rows", |cx| {
+        cx.debug_bounds(selector(format!("hosted_diff_{current_id}_gutter_0")))
+            .is_some()
+    });
+    click_debug_selector(cx, selector(format!("hosted_diff_{current_id}_gutter_0")));
+    publish(cx, &view, store.snapshot());
+
+    store.dispatch(DiffStreamMsg::SetMode {
+        mode: DiffSelectionMode::Stream,
+    });
+    settle(cx, &view, &store, "the flagged file's heading", |cx| {
+        cx.debug_bounds("diff_stream_section_action_0_clear_flags")
+            .is_some()
+    });
+    let flags = cx
+        .debug_bounds("diff_stream_section_action_0_clear_flags")
+        .unwrap();
+    let view_controls = ["diff_stream_section_inline_0", "diff_stream_section_view_0"]
+        .into_iter()
+        .find_map(|selector| cx.debug_bounds(selector))
+        .expect("the flagged file's view controls");
+    assert!(
+        flags.right() <= view_controls.left(),
+        "{flags:?} {view_controls:?}"
+    );
+    assert!(
+        cx.debug_bounds("diff_stream_section_action_1_clear_flags")
+            .is_none()
+    );
+
+    cx.simulate_click(flags.center(), gpui::Modifiers::default());
+    publish(cx, &view, store.snapshot());
+    assert!(cx.update(|_window, app| changes.read(app).flagged_paths().is_empty()));
+    assert!(
+        cx.debug_bounds("diff_stream_section_action_0_clear_flags")
+            .is_none()
+    );
+}
+
+#[gpui::test]
 fn the_example_changes_view_shows_picks_in_two_panes(cx: &mut gpui::TestAppContext) {
     let (_dir, store, view, cx) = open_repository(cx);
     let (list_id, changes) = open_changes_view(cx, &view, &store);

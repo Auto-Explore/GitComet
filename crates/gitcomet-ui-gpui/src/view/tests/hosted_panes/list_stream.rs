@@ -57,6 +57,8 @@ struct Followed<'a> {
     holder: gpui::Entity<PaneHolder>,
     store: AppStore,
     view: gpui::Entity<GitCometView>,
+    /// The window that draws the menus a hosted pane opens.
+    shell: gpui::AnyWindowHandle,
     cx: &'a mut gpui::VisualTestContext,
     pane: DiffPane,
     list: FileList,
@@ -128,9 +130,11 @@ fn follow_with_options(cx: &mut gpui::TestAppContext, options: DiffPaneOptions) 
         mode: DiffSelectionMode::Stream,
     });
     let shown = pane.view();
+    let shell = app_cx.update(|window, _| window.window_handle());
     let (holder, cx) = cx.add_window_view(move |_, _| PaneHolder(shown));
     let mut followed = Followed {
         holder,
+        shell,
         _dir: dir,
         store,
         view,
@@ -418,39 +422,71 @@ fn a_stream_header_button_acts_on_its_file_without_scrolling(cx: &mut gpui::Test
     }
 }
 
-/// Every heading has a button. Only the regular heading gets the optional label.
+/// Every heading holds one button between the host's controls. Only the
+/// regular heading gets the optional label.
 fn header_buttons(
     clicked: &Rc<RefCell<Vec<DiffTarget>>>,
     label: Option<gpui::SharedString>,
 ) -> DiffPaneOptions {
-    use gitcomet_extension_api::{DiffHeaderButton, HostedAction};
+    use gitcomet_extension_api::{DiffHeaderButton, DiffHeaderItem, HostedAction};
     let record = clicked.clone();
     DiffPaneOptions {
-        stream_header_button: Some(Rc::new(move |target, _| {
+        stream_header: Some(Rc::new(move |target, _| {
             let record = record.clone();
             let label = label.as_ref().filter(|_| *target == unstaged(FILES[2]));
             let target = target.clone();
             let button = DiffHeaderButton::new(
+                "check",
                 "icons/check.svg",
                 HostedAction::new("Check file", move |_| {
                     record.borrow_mut().push(target.clone())
                 }),
             );
-            Some(if let Some(label) = label {
-                button.with_label(label.clone())
-            } else {
-                button
-            })
+            vec![
+                DiffHeaderItem::ViewControls,
+                DiffHeaderItem::Button(if let Some(label) = label {
+                    button.with_label(label.clone())
+                } else {
+                    button
+                }),
+                DiffHeaderItem::StageToggle,
+            ]
         })),
         ..Default::default()
     }
 }
 
-/// Show the third file below the pinned second file. Return the regular
-/// button's bounds first, followed by the pinned button's.
-fn stream_button_bounds(
-    followed: &mut Followed,
-) -> (gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>) {
+/// A heading's items as `list` names them: "view", "stage", or a button's
+/// id, which `clicked` records when the button runs.
+fn header_list(
+    clicked: &Rc<RefCell<Vec<&'static str>>>,
+    list: impl Fn() -> Vec<&'static str> + 'static,
+) -> DiffPaneOptions {
+    use gitcomet_extension_api::{DiffHeaderButton, DiffHeaderItem, HostedAction};
+    let record = clicked.clone();
+    DiffPaneOptions {
+        stream_header: Some(Rc::new(move |_, _| {
+            list()
+                .into_iter()
+                .map(|name| match name {
+                    "view" => DiffHeaderItem::ViewControls,
+                    "stage" => DiffHeaderItem::StageToggle,
+                    id => {
+                        let record = record.clone();
+                        let run = HostedAction::new(id, move |_| record.borrow_mut().push(id));
+                        DiffHeaderItem::Button(
+                            DiffHeaderButton::new(id, "icons/check.svg", run).with_label(id),
+                        )
+                    }
+                })
+                .collect()
+        })),
+        ..Default::default()
+    }
+}
+
+/// Show the third file's heading below the pinned second file's.
+fn show_a_regular_heading_under_a_pinned_one(followed: &mut Followed) {
     followed.scroll_into(FILES[1]);
     let stream = followed.stream();
     let top = followed.top_of(FILES[2]) - px(180.);
@@ -458,12 +494,199 @@ fn stream_button_bounds(
         .cx
         .update(|_, app| stream.update(app, |s, cx| s.scroll_to(top, cx)));
     followed.draw();
+}
+
+/// The regular heading's button's bounds, then the pinned heading's.
+fn stream_button_bounds(
+    followed: &mut Followed,
+) -> (gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>) {
+    show_a_regular_heading_under_a_pinned_one(followed);
     let bounds =
         |followed: &mut Followed, selector| followed.cx.debug_bounds(selector).expect(selector);
     (
-        bounds(followed, "diff_stream_section_action_2"),
-        bounds(followed, "diff_stream_pinned_action_1"),
+        bounds(followed, "diff_stream_section_action_2_check"),
+        bounds(followed, "diff_stream_pinned_action_1_check"),
     )
+}
+
+#[gpui::test]
+fn a_stream_heading_draws_its_items_in_the_order_its_owner_lists(cx: &mut gpui::TestAppContext) {
+    let clicked = Rc::new(RefCell::new(Vec::new()));
+    let options = header_list(&clicked, || vec!["first", "stage", "second", "view"]);
+    let mut followed = follow_with_options(cx, options);
+    show_a_regular_heading_under_a_pinned_one(&mut followed);
+
+    for selectors in [
+        [
+            "diff_stream_section_action_2_first",
+            "diff_stream_section_stage_2",
+            "diff_stream_section_action_2_second",
+            "diff_stream_section_inline_2",
+        ],
+        [
+            "diff_stream_pinned_action_1_first",
+            "diff_stream_pinned_stage_1",
+            "diff_stream_pinned_action_1_second",
+            "diff_stream_pinned_inline_1",
+        ],
+    ] {
+        let drawn = selectors.map(|selector| {
+            followed
+                .cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector}"))
+        });
+        assert!(
+            drawn.is_sorted_by_key(|bounds| bounds.left()),
+            "{selectors:?}: {drawn:?}"
+        );
+        for (button, id) in [(drawn[0], "first"), (drawn[2], "second")] {
+            followed
+                .cx
+                .simulate_click(button.center(), Default::default());
+            followed.draw();
+            assert_eq!(clicked.borrow_mut().drain(..).collect::<Vec<_>>(), [id]);
+        }
+    }
+}
+
+#[gpui::test]
+fn a_stream_heading_leaves_out_the_host_controls_its_owner_does_not_list(
+    cx: &mut gpui::TestAppContext,
+) {
+    let clicked = Rc::new(RefCell::new(Vec::new()));
+    let listed = Rc::new(Cell::new(true));
+    let host_controls = listed.clone();
+    let options = header_list(&clicked, move || {
+        if host_controls.get() {
+            vec!["view", "only", "stage"]
+        } else {
+            vec!["only"]
+        }
+    });
+    let mut followed = follow_with_options(cx, options);
+    let host_parts = [
+        "diff_stream_section_inline_0",
+        "diff_stream_section_stage_0",
+    ];
+    for part in host_parts {
+        assert!(followed.cx.debug_bounds(part).is_some(), "{part}");
+    }
+
+    listed.set(false);
+    followed.draw();
+    for part in host_parts {
+        assert!(followed.cx.debug_bounds(part).is_none(), "{part}");
+    }
+    assert!(
+        followed
+            .cx
+            .debug_bounds("diff_stream_section_action_0_only")
+            .is_some()
+    );
+}
+
+#[gpui::test]
+fn the_file_menu_holds_the_view_choices_of_a_heading_without_view_controls(
+    cx: &mut gpui::TestAppContext,
+) {
+    let clicked = Rc::new(RefCell::new(Vec::new()));
+    let listed = Rc::new(Cell::new(true));
+    let view_controls = listed.clone();
+    let options = header_list(&clicked, move || {
+        if view_controls.get() {
+            vec!["view", "stage"]
+        } else {
+            vec!["stage"]
+        }
+    });
+    let mut followed = follow_with_options(cx, options);
+    let file_menu_labels = |followed: &mut Followed| {
+        let path = followed
+            .cx
+            .debug_bounds("diff_stream_pinned_path_0")
+            .expect("the first file opens at its change, under its pinned heading");
+        followed
+            .cx
+            .simulate_click(path.center(), gpui::Modifiers::default());
+        followed.draw();
+        followed.cx.update(|_, app| {
+            let host = followed.view.read(app).popover_host.clone();
+            host.update(app, |host, cx| host.open_menu_labels_for_test(cx))
+        })
+    };
+    let with_view_controls = file_menu_labels(&mut followed);
+    assert!(
+        with_view_controls
+            .iter()
+            .any(|label| label == "Copy absolute path")
+            && !with_view_controls.iter().any(|label| label == "Collapsed"),
+        "{with_view_controls:?}"
+    );
+    followed.cx.update(|_, app| {
+        let host = followed.view.read(app).popover_host.clone();
+        host.update(app, |host, cx| host.close_popover(cx));
+    });
+
+    listed.set(false);
+    followed.draw();
+    let without = file_menu_labels(&mut followed);
+    assert!(
+        without.iter().any(|label| label == "Copy absolute path")
+            && without.iter().any(|label| label == "Collapsed"),
+        "{without:?}"
+    );
+    let mut shell = gpui::VisualTestContext::from_window(followed.shell, followed.cx);
+    shell.update(|window, app| {
+        let _ = window.draw(app);
+    });
+    click_debug_selector(&mut shell, "context_menu_collapsed");
+    followed.draw();
+    let stream = followed.stream();
+    followed.cx.update(|_, app| {
+        let renderer = stream
+            .read(app)
+            .file_renderer(&unstaged(FILES[0]))
+            .unwrap()
+            .read(app);
+        assert_eq!(renderer.diff_content_mode, DiffContentMode::Collapsed);
+    });
+}
+
+#[gpui::test]
+fn a_header_button_keeps_its_label_in_less_room_without_the_host_controls(
+    cx: &mut gpui::TestAppContext,
+) {
+    let clicked = Rc::new(RefCell::new(Vec::new()));
+    let listed = Rc::new(Cell::new(false));
+    let host_controls = listed.clone();
+    let options = header_list(&clicked, move || {
+        if host_controls.get() {
+            vec!["view", "labelled", "stage"]
+        } else {
+            vec!["labelled"]
+        }
+    });
+    let mut followed = follow_with_options(cx, options);
+    let button = |followed: &mut Followed| {
+        followed.draw();
+        followed
+            .cx
+            .debug_bounds("diff_stream_section_action_0_labelled")
+            .unwrap()
+    };
+    let labelled = button(&mut followed).size.width;
+    let height = followed
+        .cx
+        .update(|window, _| window.viewport_size().height);
+    let between_the_two_turning_points = labelled + px(280.);
+    followed
+        .cx
+        .simulate_resize(gpui::size(between_the_two_turning_points, height));
+    assert_eq!(button(&mut followed).size.width, labelled);
+
+    listed.set(true);
+    assert!(button(&mut followed).size.width < labelled);
 }
 
 #[gpui::test]

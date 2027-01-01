@@ -11,8 +11,9 @@ use crate::view::panes::diff::services::{DiffCommand, DiffCommands, DiffPopoverA
 use crate::view::{StatusSection, StatusSectionEntries};
 use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, FileStatusKind};
 use gitcomet_extension_api::{
-    ChangeSource, DiffFile, DiffFileDecorProvider, DiffHeaderButton, DiffHeaderButtonProvider,
-    DiffPaneEvent, DiffPaneEventHandler, DiffPaneOptions, DiffPanePolicy, RepositoryHandle,
+    ChangeSource, DiffFile, DiffFileDecorProvider, DiffHeaderItem, DiffHeaderProvider,
+    DiffPaneEvent, DiffPaneEventHandler, DiffPaneOptions, DiffPanePolicy, HostedMenuItem,
+    RepositoryHandle,
 };
 use gitcomet_state::diff_session::{DiffStreamMsg, DiffViewId, StreamOwner};
 use gitcomet_state::model::{
@@ -115,8 +116,28 @@ pub(in crate::view) struct HostedOwner {
     pub pane: WeakEntity<crate::view::hosted::diff_pane::DiffPaneView>,
     pub file_viewed: FileViewed,
     pub file_decor: Option<DiffFileDecorProvider>,
-    pub header_button: Option<DiffHeaderButtonProvider>,
+    pub header: Option<DiffHeaderProvider>,
     pub on_event: Option<DiffPaneEventHandler>,
+}
+
+/// Each host control and each button id at its first place.
+fn first_places(items: Vec<DiffHeaderItem>) -> Vec<DiffHeaderItem> {
+    let (mut view_controls, mut stage_toggle) = (false, false);
+    let mut buttons: Vec<SharedString> = Vec::new();
+    items
+        .into_iter()
+        .filter(|item| match item {
+            DiffHeaderItem::ViewControls => !std::mem::replace(&mut view_controls, true),
+            DiffHeaderItem::StageToggle => !std::mem::replace(&mut stage_toggle, true),
+            DiffHeaderItem::Button(button) => {
+                let first = !buttons.contains(&button.id);
+                if first {
+                    buttons.push(button.id.clone());
+                }
+                first
+            }
+        })
+        .collect()
 }
 
 struct HostedPane {
@@ -609,11 +630,17 @@ impl StreamSource {
         });
     }
 
-    pub(super) fn header_button(&self, target: &DiffTarget, cx: &App) -> Option<DiffHeaderButton> {
-        let Home::HostedPane(pane) = &self.home else {
-            return None;
+    /// What `target`'s heading holds after its path: the owner's list, or
+    /// the host's own controls where no owner gives one.
+    pub(super) fn header_items(&self, target: &DiffTarget, cx: &App) -> Vec<DiffHeaderItem> {
+        let owned = match &self.home {
+            Home::Selection { .. } => None,
+            Home::HostedPane(pane) => pane.owner.header.as_ref(),
         };
-        pane.owner.header_button.as_ref()?(target, cx)
+        match owned {
+            Some(header) => first_places(header(target, cx)),
+            None => vec![DiffHeaderItem::ViewControls, DiffHeaderItem::StageToggle],
+        }
     }
 
     /// The owner's decoration for a stacked file; a selection stream's
@@ -802,9 +829,11 @@ impl StreamSource {
         crate::view::file_paths::absolute_diff_path(&self.repo()?.spec.workdir, &entry.target)
     }
 
+    /// Opens `entry`'s file menu with `view_items` after its own entries.
     pub(super) fn open_file_menu(
         &self,
         entry: &StreamEntry,
+        view_items: Vec<HostedMenuItem>,
         anchor: Point<Pixels>,
         window: &mut Window,
         cx: &mut App,
@@ -815,6 +844,7 @@ impl StreamSource {
             {
                 renderer.update(cx, |pane, cx| {
                     if let Some(menu) = pane.file_path_menu(&entry.target) {
+                        let menu = menu.with_extension_items(view_items);
                         pane.open_popover_at(menu, anchor, window, cx);
                     }
                 });
@@ -837,12 +867,48 @@ impl StreamSource {
         };
         self.commands.defer(
             DiffCommand::OpenPopover {
-                request: Box::new(request.for_diff_file(&entry.target)),
+                request: Box::new(
+                    request
+                        .for_diff_file(&entry.target)
+                        .with_extension_items(view_items),
+                ),
                 anchor: DiffPopoverAnchor::Point(anchor),
                 pane: None,
                 window: window.window_handle(),
             },
             cx,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gitcomet_extension_api::{DiffHeaderButton, HostedAction};
+
+    #[test]
+    fn a_repeated_host_control_or_button_id_keeps_its_first_place() {
+        let button = |id: &'static str| {
+            let run = HostedAction::new(id, |_| {});
+            DiffHeaderItem::Button(DiffHeaderButton::new(id, "icons/check.svg", run))
+        };
+        let kept = first_places(vec![
+            button("a"),
+            DiffHeaderItem::ViewControls,
+            button("a"),
+            DiffHeaderItem::StageToggle,
+            DiffHeaderItem::ViewControls,
+            button("b"),
+            DiffHeaderItem::StageToggle,
+        ]);
+        let names: Vec<&str> = kept
+            .iter()
+            .map(|item| match item {
+                DiffHeaderItem::Button(button) => button.id.as_ref(),
+                DiffHeaderItem::ViewControls => "view",
+                DiffHeaderItem::StageToggle => "stage",
+            })
+            .collect();
+        assert_eq!(names, ["a", "view", "stage", "b"]);
     }
 }

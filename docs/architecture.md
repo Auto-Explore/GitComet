@@ -500,9 +500,13 @@ The viewed file is the pane's own state. A scroll or a step into another file se
 
 A hosted stream offers file actions through its path menus. Its panes keep their own selection and policy. Only History’s stream gives way to the built-in editor. Stage follows the pane's policy.
 
-A hosted stream can show one action per file through `DiffPaneOptions::stream_header_button`. It queries the owner as it draws each regular or pinned heading, including headings that are still loading. The action runs after the click and targets the file in that heading without moving the viewport.
+A hosted pane's owner can list what each heading holds after its path through `DiffPaneOptions::stream_header`. The list is drawn in its order and mixes three kinds of `DiffHeaderItem`: the owner's buttons, the host's view controls and the host's Stage or Unstage. The stream asks for the list as it draws each regular or pinned heading, including headings that are still loading, and when it opens the file's menu. Without `stream_header` a heading holds the host's view controls, then Stage or Unstage.
 
-The button is an icon, with the action's label as its tooltip. An owner can add a visible label with `DiffHeaderButton::with_label`, and the icon and label are then one click target. The heading counts the label's width against its room, so its view controls move into the View menu sooner. A heading too narrow for its labels shows the icon alone.
+A host control or a button id shows once, at its first place in the list. A host control left out is hidden from the heading only. The view choices of a heading without view controls join the file's menu, which also keeps Stage, and `DiffPanePolicy` still decides what the user may do.
+
+A `DiffHeaderButton` is an icon, with its action's label as its tooltip and an id the owner chooses. Its action runs after the click and targets the file in that heading without moving the viewport. An owner can add a visible label with `DiffHeaderButton::with_label`, and the icon and label are then one click target.
+
+The list sets how wide a heading must be before it shortens. That width counts each button with its label, and each listed host control whether or not the file draws it. Labels therefore move the view controls into the View menu sooner, and a heading too narrow for its labels shows every button as its icon alone.
 
 Each stacked file is decorated as a file of its own. When a section loads, the stream asks the pane owner's `file_decor` for its file in a deferred callback, and gives the answer to the section's renderer if the section still shows that file. A section that unloads, is retargeted or leaves the list lets go of its decoration with `FileReleased`, and so does every section when the stream closes. `refresh_file` asks again for a loaded section. While the stream stands in for the pane's body, the pane's own file holds no decoration.
 

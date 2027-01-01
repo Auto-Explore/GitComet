@@ -583,14 +583,22 @@ pub type DiffFileDecorProvider = Rc<dyn Fn(&DiffFile, &mut App) -> DiffFileDecor
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct DiffHeaderButton {
+    /// The owner's name for the button, unique within one heading. It keeps
+    /// focus and a press on the same button while the list around it changes.
+    pub id: SharedString,
     pub icon: &'static str,
     pub action: crate::HostedAction,
     pub label: Option<SharedString>,
 }
 
 impl DiffHeaderButton {
-    pub fn new(icon: &'static str, action: crate::HostedAction) -> Self {
+    pub fn new(
+        id: impl Into<SharedString>,
+        icon: &'static str,
+        action: crate::HostedAction,
+    ) -> Self {
         Self {
+            id: id.into(),
             icon,
             action,
             label: None,
@@ -606,10 +614,28 @@ impl DiffHeaderButton {
     }
 }
 
-/// Called during drawing for regular and pinned headings, possibly more
-/// than once per target and before the file has loaded. Keep this lookup
-/// cheap. The host defers the action until after the click.
-pub type DiffHeaderButtonProvider = Rc<dyn Fn(&DiffTarget, &App) -> Option<DiffHeaderButton>>;
+/// One entry after a stream heading's path.
+#[derive(Clone)]
+pub enum DiffHeaderItem {
+    /// The owner's own button.
+    Button(DiffHeaderButton),
+    /// The host's view toggles, or its View menu in a narrow heading.
+    ViewControls,
+    /// The host's Stage or Unstage, for a file the pane's policy lets the
+    /// user stage.
+    StageToggle,
+}
+
+/// What a stream heading holds after its path, drawn in list order. A host
+/// control or a button id shows once, at its first place. A host control
+/// left out is hidden from the heading only: the view choices move into the
+/// file's menu, and [`DiffPanePolicy`] still decides what the user may do.
+///
+/// Called during drawing for regular and pinned headings and when the
+/// file's menu opens, possibly more than once per target and before the
+/// file has loaded. Keep this lookup cheap. The host defers a button's
+/// action until after the click.
+pub type DiffHeaderProvider = Rc<dyn Fn(&DiffTarget, &App) -> Vec<DiffHeaderItem>>;
 
 /// The changes Down and F3 step through in `target`, as the pane draws them,
 /// numbered from zero at the top. `count` is the total, and `current` is the
@@ -649,8 +675,9 @@ pub struct DiffPaneOptions {
     pub style: DiffRowStyle,
     /// Each loaded file's decoration; `None` decorates none.
     pub file_decor: Option<DiffFileDecorProvider>,
-    /// Optional per-file action in a hosted stream's headings.
-    pub stream_header_button: Option<DiffHeaderButtonProvider>,
+    /// What a hosted stream's headings hold after the path; `None` keeps
+    /// the host's own controls.
+    pub stream_header: Option<DiffHeaderProvider>,
     /// The bottom bar's place in the owner's list and its buttons.
     pub bar: DiffBar,
 }

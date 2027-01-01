@@ -31,7 +31,7 @@ pub(in crate::view) use bar::StreamBarChanged;
 use controls::SectionDisplay;
 use gitcomet_core::diff_engine::DiffEngine;
 use gitcomet_core::domain::{DiffArea, DiffTarget};
-use gitcomet_extension_api::DiffFile;
+use gitcomet_extension_api::{DiffFile, DiffHeaderItem};
 use gitcomet_state::diff_session::DiffViewId;
 use gitcomet_state::model::{AppState, Loadable};
 use gitcomet_state::msg::ChangedPaths;
@@ -1775,15 +1775,20 @@ impl DiffStreamView {
         let scale = ui_scale::UiScale::current(cx).with_appearance(theme.metrics);
         let section = &self.sections[ix];
         let entry = &section.entry;
-        let button = self.source.header_button(&entry.target, cx);
-        let layout = controls::HeadingLayout {
-            scale,
-            width: self.scroll.handle().bounds().size.width,
-            action_room: button.as_ref().map_or(px(0.), |button| {
-                controls::heading_action_room(button, scale, window, cx)
-            }),
-        };
-        let action = button.map(|button| self.section_action(button, id, ix, layout));
+        let items = self.source.header_items(&entry.target, cx);
+        let width = self.scroll.handle().bounds().size.width;
+        let layout = controls::HeadingLayout::new(scale, width, &items, window, cx);
+        let items: Vec<AnyElement> = items
+            .into_iter()
+            .filter_map(|item| match item {
+                DiffHeaderItem::Button(button) => Some(
+                    self.section_action(button, id, ix, layout)
+                        .into_any_element(),
+                ),
+                DiffHeaderItem::ViewControls => self.section_controls(ix, id, layout, cx),
+                DiffHeaderItem::StageToggle => self.section_stage_button(entry, id, ix, layout),
+            })
+            .collect();
         let text: SharedString = entry.key.display().to_string().into();
         let file = (self.source.key(), &entry.key);
         let selection_id = canvas_target("diff_stream_selection", file);
@@ -1818,8 +1823,7 @@ impl DiffStreamView {
             .w_full()
             .flex()
             .items_center()
-            .gap_2()
-            .when(layout.compact(), |heading| heading.gap_1())
+            .gap(layout.gap())
             .px_2()
             .bg(background)
             .border_y_1()
@@ -1836,9 +1840,7 @@ impl DiffStreamView {
             })
             .child(icon)
             .child(self.section_path(text, ix, id, scale, cx))
-            .children(self.section_controls(ix, id, layout, cx))
-            .children(action)
-            .children(self.section_stage_button(entry, id, ix, layout))
+            .children(items)
             .into_any_element()
     }
 
