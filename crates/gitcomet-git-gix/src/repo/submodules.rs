@@ -399,17 +399,21 @@ impl GixRepo {
         push_literal_paths(&mut cmd2, [path]);
         let out2 = run_git_with_output(cmd2, &format!("git rm -f {}", path.display()))?;
 
-        cleanup_removed_submodule_metadata(&workdir, &git_dir, &logical_name).map_err(|err| {
-            Error::new(ErrorKind::Backend(format!(
-                "Removed submodule '{}' from the worktree and index, but failed to clean metadata: {err}",
-                path.display()
-            ))).with_source(err)
-})?;
+        let kept = cleanup_removed_submodule_metadata(&workdir, &git_dir, &logical_name)
+            .map_err(|err| {
+                Error::new(ErrorKind::Backend(format!(
+                    "Removed submodule '{}' from the worktree and index, but failed to clean metadata: {err}",
+                    path.display()
+                )))
+                .with_source(err)
+            })?;
+        let note = kept.map(|dir| format!("Kept {} to preserve local data.", dir.display()));
 
         Ok(CommandOutput {
             command: format!("Remove submodule {}", path.display()),
             stdout: [out1.stdout.trim_end(), out2.stdout.trim_end()]
                 .into_iter()
+                .chain(note.as_deref())
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n"),
@@ -1186,17 +1190,16 @@ fn cleanup_failed_submodule_add_leftovers(
     logical_name: &Path,
 ) -> Result<()> {
     remove_failed_submodule_checkout(workdir, git_dir, path, logical_name)?;
-    cleanup_removed_submodule_metadata(workdir, git_dir, logical_name)
+    cleanup_removed_submodule_metadata(workdir, git_dir, logical_name).map(drop)
 }
 
 fn cleanup_removed_submodule_metadata(
     workdir: &Path,
     git_dir: &Path,
     logical_name: &Path,
-) -> Result<()> {
+) -> Result<Option<PathBuf>> {
     remove_local_submodule_config_section_if_present(workdir, logical_name)?;
-    remove_submodule_git_dir(git_dir, logical_name)?;
-    Ok(())
+    remove_submodule_git_dir(git_dir, logical_name)
 }
 
 fn remove_failed_submodule_checkout(
@@ -1395,15 +1398,42 @@ fn unsafe_submodule_name_error(logical_name: &Path) -> Error {
     )))
 }
 
-fn remove_submodule_git_dir(git_dir: &Path, logical_name: &Path) -> Result<()> {
+/// Git leaves the module repository behind on removal. Keep it intact if
+/// it may own local content, including stores in nested repositories.
+/// A recursive delete can lose the only copy of an LFS object or fail
+/// halfway through a read-only annex, after deleting refs and config.
+fn keep_submodule_git_dir(dir: &Path) -> bool {
+    let has = |name: &str| dir.join(name).try_exists().unwrap_or(true);
+    if ["annex", "lfs", "modules", "worktrees"]
+        .into_iter()
+        .any(has)
+    {
+        return true;
+    }
+    // LFS storage can have a custom name. If the repository's settings
+    // cannot be read, leave the repository for recovery.
+    if !has("config") {
+        return has("objects");
+    }
+    gix::config::File::from_git_dir(dir.to_owned()).map_or(true, |config| {
+        config
+            .string("lfs.storage")
+            .is_some_and(|path| !path.is_empty())
+    })
+}
+
+fn remove_submodule_git_dir(git_dir: &Path, logical_name: &Path) -> Result<Option<PathBuf>> {
     validate_submodule_git_dir_name(logical_name)?;
     let modules_root = git_dir.join("modules");
     let module_dir = modules_root.join(logical_name);
     if !module_dir.starts_with(&modules_root) {
         return Err(unsafe_submodule_name_error(logical_name));
     }
-    if !module_dir.exists() {
-        return Ok(());
+    if !module_dir.try_exists()? {
+        return Ok(None);
+    }
+    if keep_submodule_git_dir(&module_dir) {
+        return Ok(Some(module_dir));
     }
 
     fs::remove_dir_all(&module_dir).map_err(|e| {
@@ -1414,7 +1444,8 @@ fn remove_submodule_git_dir(git_dir: &Path, logical_name: &Path) -> Result<()> {
         .with_source(e)
         .with_context("remove submodule Git directory", Some(&module_dir))
     })?;
-    prune_empty_module_parent_dirs(&modules_root, &module_dir)
+    prune_empty_module_parent_dirs(&modules_root, &module_dir)?;
+    Ok(None)
 }
 
 fn prune_empty_module_parent_dirs(modules_root: &Path, removed_dir: &Path) -> Result<()> {

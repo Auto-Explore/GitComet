@@ -243,6 +243,25 @@ fn remove_submodule_git_dir_removes_nested_module_and_prunes_empty_parents() {
 }
 
 #[test]
+fn remove_submodule_git_dir_keeps_shared_and_unreadable_repositories() {
+    let tmp = tempfile::tempdir().unwrap();
+    let git = tmp.path().join(".git");
+    let module = git.join("modules/retained");
+    std::fs::create_dir_all(module.join("objects")).unwrap();
+    let config = module.join("config");
+    let check = || {
+        remove_submodule_git_dir(&git, Path::new("retained")).unwrap();
+        assert!(module.join("objects").is_dir());
+    };
+    check();
+    std::fs::write(&config, b"[invalid\n").unwrap();
+    check();
+    std::fs::write(&config, b"[core]\n\tbare = false\n").unwrap();
+    std::fs::create_dir_all(module.join("worktrees/another")).unwrap();
+    check();
+}
+
+#[test]
 fn resolve_submodule_logical_name_rejects_names_that_escape_modules_dir() {
     for name in ["../../escape", "/tmp/gitcomet-victim"] {
         let tmp = tempfile::tempdir().expect("tempdir");

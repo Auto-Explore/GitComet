@@ -71,6 +71,10 @@ backup directory=/media/usb/annex
 - **Use git-annex pull and push on adjusted branches** is on by default. On an adjusted branch, Pull, Push and commit & push run `git annex pull` and `git annex push`. A plain merge into an adjusted branch would commit the adjusted files to the wrong branch, and a plain push would publish the adjusted branch. Pull from another branch, push with tags and force push have no git-annex equivalent, so GitComet refuses them there; check out the base branch to use them. Without git-annex installed, Pull and Push are refused on an adjusted branch for the same reason.
 - **git-annex pull, push and sync also move file content** is off by default, so these commands only exchange branches.
 
+## Removing a submodule
+
+**Remove submodule** removes the checkout and stages its removal in the parent. GitComet keeps the submodule's Git directory when it contains an annex or nested repositories. The command output shows where it kept the data. Save edits to unlocked files before removing the checkout.
+
 ## Troubleshooting
 
 - **A drop was refused.** Copy the file to another repository first, raise trust in a repository that has it, or lower numcopies with **Set number of copies**.
