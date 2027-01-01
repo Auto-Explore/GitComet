@@ -450,8 +450,8 @@ impl GitChild {
 
 /// Report whether a process group still holds a member that can run.
 ///
-/// `kill(-pgid, 0)` — what `test_kill_process_group` performs — also succeeds
-/// for zombies, and a descendant that outlives our leader is reparented to the
+/// On Linux, `kill(-pgid, 0)` — what `test_kill_process_group` performs — also
+/// succeeds for zombies, and a descendant that outlives our leader goes to the
 /// init process, which in a container frequently never reaps (GitHub Actions
 /// runs job containers with `tail -f /dev/null` as init). Such a zombie answers
 /// the signal probe forever and would keep every cancellation waiting out the
@@ -574,9 +574,9 @@ pub(super) fn terminate_process_tree_and_wait(
 }
 
 /// Ends the process group that `child` leads: with TERM, and with KILL once
-/// `has_live_member` finds none or the grace period is over. KILL reaches
-/// every member at once, also one that `has_live_member` could not see: a
-/// program that was started during the search by a parent that is gone since.
+/// `has_live_member` finds none or the grace period is over. KILL also ends a
+/// member that `has_live_member` could not see: a program that was started
+/// during the search by a parent that is gone since.
 #[cfg(unix)]
 pub(super) fn terminate_process_group_and_wait(
     child: &mut std::process::Child,
@@ -602,7 +602,16 @@ pub(super) fn terminate_process_group_and_wait(
         }
         thread::sleep(Duration::from_millis(10));
     }
-    let _ = kill_process_group(group, Signal::KILL);
+    // Linux signals the whole group at once. macOS can miss a program that a
+    // member is just starting, so repeat KILL there until it finds nobody. It
+    // finds no zombies, so the leader needs no reaping first.
+    let deadline = Instant::now() + GIT_PROCESS_TERMINATE_GRACE;
+    while kill_process_group(group, Signal::KILL).is_ok()
+        && cfg!(not(target_os = "linux"))
+        && Instant::now() < deadline
+    {
+        thread::sleep(Duration::from_millis(10));
+    }
     match leader_status {
         Some(status) => Ok(status),
         None => child.wait(),
