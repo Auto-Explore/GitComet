@@ -6,7 +6,7 @@ clock-calls gitcomet-core 10 -
 clock-calls gitcomet-git-gix 58 the age of a saved preview decides whether it is pruned
 clock-calls gitcomet-state 56 -
 clock-calls gitcomet-ui-gpui 72 a Refresh click joins the refresh its window activation started
-diff-renderer-refs gitcomet-ui-gpui 1634 a preview's file is read only inside the working tree: its tests
+diff-renderer-refs gitcomet-ui-gpui 1632 -
 enum-variants gitcomet-state::Effect 77 submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; tab sweep: the batched read of unselected tabs
 enum-variants gitcomet-state::InternalMsg 85 submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; who a commit will be from: the author load and the identity resolver's presence; tab sweep: the reply to a batch of tab reads
 enum-variants gitcomet-state::Msg 247 FollowDiffToFirstRow carries the first visible file after a commit change so the reducer can validate the follow request. Submodule sync: push guard, checkout prompt, following pointers, shelve and linked commit messages; who a commit will be from: the author load and the identity resolver's presence; worktree removal records the UI acknowledges; commit reveal: the missing row History reports for a commit outside the log
@@ -84,7 +84,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/binary_conflict.rs::render
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs::render_conflict_resolver_pane 996 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/decision_conflict.rs::render_decision_conflict_resolver 187 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff.rs::render_markdown_diff_preview 186 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff.rs::render_selected_file_diff 248 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff.rs::render_selected_file_diff 249 a selector for the test of a failed image preview
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_bar.rs::diff_bar 165 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_text.rs::render_text_diff 314 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::diff_view 755 -
