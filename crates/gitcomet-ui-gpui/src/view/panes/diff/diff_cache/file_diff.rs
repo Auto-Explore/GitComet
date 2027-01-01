@@ -155,6 +155,13 @@ fn plan_line_to_inline_row_maps(
     (old_line_to_inline_row, new_line_to_inline_row)
 }
 
+/// A split row's zero-based line indices, without fetching either side's text.
+struct SplitLines {
+    kind: gitcomet_core::file_diff::FileDiffRowKind,
+    old: Option<usize>,
+    new: Option<usize>,
+}
+
 /// The line an inline row draws, zero-based.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InlineLine {
@@ -826,71 +833,48 @@ impl StreamedFileDiffSource {
         Some((run_ix, row_ix.saturating_sub(run_start)))
     }
 
-    fn split_row(&self, row_ix: usize) -> Option<FileDiffRow> {
-        let (run_ix, local_ix) =
+    fn split_lines(&self, row_ix: usize) -> Option<SplitLines> {
+        use gitcomet_core::file_diff::FileDiffPlanRun as Run;
+
+        let (run_ix, offset) =
             Self::locate_run(self.split_run_starts(), self.plan.row_count, row_ix)?;
         let run = self.plan.runs.get(run_ix)?;
-        let mut row = match run {
-            gitcomet_core::file_diff::FileDiffPlanRun::Context {
+        let line = |start: usize| Some(start.saturating_add(offset));
+        let (old, new) = match *run {
+            Run::Context {
                 old_start,
                 new_start,
                 ..
-            } => {
-                let old_ix = old_start.saturating_add(local_ix);
-                let new_ix = new_start.saturating_add(local_ix);
-                FileDiffRow {
-                    kind: gitcomet_core::file_diff::FileDiffRowKind::Context,
-                    old_line: line_number(old_ix),
-                    new_line: line_number(new_ix),
-                    old: Some(self.old_line_shared_text(old_ix)),
-                    new: Some(self.new_line_shared_text(new_ix)),
-                    eof_newline: None,
-                }
             }
-            gitcomet_core::file_diff::FileDiffPlanRun::Remove { old_start, .. } => {
-                let old_ix = old_start.saturating_add(local_ix);
-                FileDiffRow {
-                    kind: gitcomet_core::file_diff::FileDiffRowKind::Remove,
-                    old_line: line_number(old_ix),
-                    new_line: None,
-                    old: Some(self.old_line_shared_text(old_ix)),
-                    new: None,
-                    eof_newline: None,
-                }
-            }
-            gitcomet_core::file_diff::FileDiffPlanRun::Add { new_start, .. } => {
-                let new_ix = new_start.saturating_add(local_ix);
-                FileDiffRow {
-                    kind: gitcomet_core::file_diff::FileDiffRowKind::Add,
-                    old_line: None,
-                    new_line: line_number(new_ix),
-                    old: None,
-                    new: Some(self.new_line_shared_text(new_ix)),
-                    eof_newline: None,
-                }
-            }
-            gitcomet_core::file_diff::FileDiffPlanRun::Modify {
+            | Run::Modify {
                 old_start,
                 new_start,
                 ..
-            } => {
-                let old_ix = old_start.saturating_add(local_ix);
-                let new_ix = new_start.saturating_add(local_ix);
-                FileDiffRow {
-                    kind: gitcomet_core::file_diff::FileDiffRowKind::Modify,
-                    old_line: line_number(old_ix),
-                    new_line: line_number(new_ix),
-                    old: Some(self.old_line_shared_text(old_ix)),
-                    new: Some(self.new_line_shared_text(new_ix)),
-                    eof_newline: None,
-                }
-            }
+            } => (line(old_start), line(new_start)),
+            Run::Remove { old_start, .. } => (line(old_start), None),
+            Run::Add { new_start, .. } => (None, line(new_start)),
         };
+        Some(SplitLines {
+            kind: run.kind(),
+            old,
+            new,
+        })
+    }
 
-        if row_ix + 1 == self.plan.row_count {
-            row.eof_newline = self.plan.eof_newline;
-        }
-        Some(row)
+    fn split_row(&self, row_ix: usize) -> Option<FileDiffRow> {
+        let lines = self.split_lines(row_ix)?;
+        Some(FileDiffRow {
+            kind: lines.kind,
+            old_line: lines.old.and_then(line_number),
+            new_line: lines.new.and_then(line_number),
+            old: lines.old.map(|ix| self.old_line_shared_text(ix)),
+            new: lines.new.map(|ix| self.new_line_shared_text(ix)),
+            eof_newline: if row_ix + 1 == self.plan.row_count {
+                self.plan.eof_newline
+            } else {
+                None
+            },
+        })
     }
 
     /// The line inline row `inline_ix` draws. A block layout comparison
@@ -1016,21 +1000,13 @@ impl StreamedFileDiffSource {
         gitcomet_core::file_diff::FileDiffLineText,
         gitcomet_core::file_diff::FileDiffLineText,
     )> {
-        let (run_ix, local_ix) =
-            Self::locate_run(self.split_run_starts(), self.plan.row_count, row_ix)?;
-        let gitcomet_core::file_diff::FileDiffPlanRun::Modify {
-            old_start,
-            new_start,
-            ..
-        } = self.plan.runs.get(run_ix)?
-        else {
+        let lines = self.split_lines(row_ix)?;
+        if lines.kind != gitcomet_core::file_diff::FileDiffRowKind::Modify {
             return None;
-        };
-        let old_ix = old_start.saturating_add(local_ix);
-        let new_ix = new_start.saturating_add(local_ix);
+        }
         Some((
-            self.old_line_shared_text(old_ix),
-            self.new_line_shared_text(new_ix),
+            self.old_line_shared_text(lines.old?),
+            self.new_line_shared_text(lines.new?),
         ))
     }
 
@@ -1041,43 +1017,8 @@ impl StreamedFileDiffSource {
         Option<gitcomet_core::file_diff::FileDiffLineText>,
         Option<gitcomet_core::file_diff::FileDiffLineText>,
     )> {
-        let (run_ix, local_ix) =
-            Self::locate_run(self.split_run_starts(), self.plan.row_count, row_ix)?;
-        let run = self.plan.runs.get(run_ix)?;
-        match *run {
-            gitcomet_core::file_diff::FileDiffPlanRun::Context {
-                old_start,
-                new_start,
-                ..
-            } => {
-                let old_ix = old_start.saturating_add(local_ix);
-                let new_ix = new_start.saturating_add(local_ix);
-                Some((
-                    Some(self.old_line_shared_text(old_ix)),
-                    Some(self.new_line_shared_text(new_ix)),
-                ))
-            }
-            gitcomet_core::file_diff::FileDiffPlanRun::Remove { old_start, .. } => {
-                let old_ix = old_start.saturating_add(local_ix);
-                Some((Some(self.old_line_shared_text(old_ix)), None))
-            }
-            gitcomet_core::file_diff::FileDiffPlanRun::Add { new_start, .. } => {
-                let new_ix = new_start.saturating_add(local_ix);
-                Some((None, Some(self.new_line_shared_text(new_ix))))
-            }
-            gitcomet_core::file_diff::FileDiffPlanRun::Modify {
-                old_start,
-                new_start,
-                ..
-            } => {
-                let old_ix = old_start.saturating_add(local_ix);
-                let new_ix = new_start.saturating_add(local_ix);
-                Some((
-                    Some(self.old_line_shared_text(old_ix)),
-                    Some(self.new_line_shared_text(new_ix)),
-                ))
-            }
-        }
+        let row = self.split_row(row_ix)?;
+        Some((row.old, row.new))
     }
 
     fn inline_modify_pair_texts(

@@ -7,15 +7,15 @@ use std::sync::Arc;
 
 use super::{
     FileDiffCacheError, IndexedFileDiffSource, InlineLine, PagedFileDiffInlineRows,
-    PagedFileDiffRows, StreamedFileDiffSource, line_number,
+    PagedFileDiffRows, StreamedFileDiffSource,
 };
 use crate::view::rows;
 use crate::view::{DiffCaseMode, DiffComparison, DiffWhitespaceMode};
 use gitcomet_core::domain::DiffLineKind;
 use gitcomet_core::file_diff::{FileDiffPlan, FileDiffPlanRun, FileDiffRowKind, LineToRowMap};
 use gitcomet_core::layout_diff::{
-    ComparedBlock, LayoutLexer, LayoutOptions, LayoutRules, LexState, SpanKind, WordSpan,
-    compare_block,
+    ComparedBlock, LayoutLexer, LayoutOptions, LayoutRules, LexState, MAX_BLOCK_ITEMS_PER_SIDE,
+    SpanKind, WordSpan, compare_block,
 };
 use gitcomet_core::services::CancellationToken;
 
@@ -83,18 +83,17 @@ impl LayoutBlock {
         }
     }
 
-    /// The marks on a one-based line of either side.
-    fn marks(&self, old: bool, line: u32) -> Option<&LineMarks> {
+    /// The marks on a zero-based line of either side.
+    fn marks(&self, old: bool, line: usize) -> Option<&LineMarks> {
         let (lines, marks) = if old {
             (&self.old_lines, &self.old)
         } else {
             (&self.new_lines, &self.new)
         };
-        let ix = usize::try_from(line).ok()?.checked_sub(1)?;
-        marks.get(ix.checked_sub(lines.start)?)
+        marks.get(line.checked_sub(lines.start)?)
     }
 
-    fn marked(&self, old: bool, line: Option<u32>) -> bool {
+    fn marked(&self, old: bool, line: Option<usize>) -> bool {
         line.and_then(|line| self.marks(old, line))
             .is_some_and(LineMarks::is_marked)
     }
@@ -169,6 +168,7 @@ fn plan_blocks(plan: &FileDiffPlan) -> Vec<PlanBlock> {
     // there, and at EOF if changing the final newline needs to stay visible.
     let candidate = |block: &PlanBlock| {
         (block.old_lines.len() != 1 || block.new_lines.len() != 1)
+            && block.old_lines.len().max(block.new_lines.len()) < MAX_BLOCK_ITEMS_PER_SIDE
             && (block.split_rows.end != plan.row_count || plan.eof_newline.is_none())
     };
     let mut blocks = Vec::new();
@@ -218,39 +218,27 @@ struct SideBlock<'a> {
     lines: Vec<&'a str>,
 }
 
-/// Streams one side once, keeping each block's lines and starting state.
+/// Read blocks in file order. Advance the lexer only as far as the
+/// next block's start, so the last (often only) block is lexed just once.
 /// `None` when the side's text no longer matches its index.
-fn side_blocks<'a>(
-    source: &IndexedFileDiffSource,
+fn block_reader<'a>(
+    source: &'a IndexedFileDiffSource,
     text: &'a str,
-    lines_of: impl Fn(&PlanBlock) -> Range<usize>,
-    blocks: &[PlanBlock],
-    rules: &LayoutRules,
-) -> Option<Vec<SideBlock<'a>>> {
-    let line = |ix: usize| text.get(source.line_byte_range(ix)?);
+    rules: &'a LayoutRules,
+) -> impl FnMut(Range<usize>) -> Option<SideBlock<'a>> {
+    let line = move |ix: usize| text.get(source.line_byte_range(ix)?);
     let mut lexer = LayoutLexer::new(rules);
     let mut lexed = 0;
-    blocks
-        .iter()
-        .map(|block| {
-            let lines = lines_of(block);
-            for ix in lexed..lines.start {
-                lexer.advance_line(line(ix)?);
-            }
-            let start = lexer.state();
-            let mut texts = Vec::with_capacity(lines.len());
-            for ix in lines.clone() {
-                let text = line(ix)?;
-                texts.push(text);
-                lexer.advance_line(text);
-            }
-            lexed = lexed.max(lines.end);
-            Some(SideBlock {
-                start,
-                lines: texts,
-            })
+    move |lines| {
+        for ix in lexed..lines.start {
+            lexer.advance_line(line(ix)?);
+        }
+        lexed = lines.start;
+        Some(SideBlock {
+            start: lexer.state(),
+            lines: lines.map(line).collect::<Option<_>>()?,
         })
-        .collect()
+    }
 }
 
 /// Compares the layout of each change block. `Ok(None)` when no block could
@@ -270,7 +258,10 @@ pub(super) fn compare_layout(
     {
         return Ok(None);
     }
-    let mut blocks = plan_blocks(plan);
+    if cancel.is_cancelled() {
+        return Err(FileDiffCacheError::Cancelled);
+    }
+    let blocks = plan_blocks(plan);
     if blocks.is_empty() {
         return Ok(None);
     }
@@ -288,35 +279,29 @@ pub(super) fn compare_layout(
                 .is_some_and(|line| line.trim().is_empty())
         })
     };
-    blocks.retain(|block| {
-        (!block.old_lines.is_empty() || blank(new_source, &new_text, &block.new_lines))
-            && (!block.new_lines.is_empty() || blank(old_source, &old_text, &block.old_lines))
-    });
-    let (Some(old_sides), Some(new_sides)) = (
-        side_blocks(
-            old_source,
-            &old_text,
-            |block| block.old_lines.clone(),
-            &blocks,
-            rules,
-        ),
-        side_blocks(
-            new_source,
-            &new_text,
-            |block| block.new_lines.clone(),
-            &blocks,
-            rules,
-        ),
-    ) else {
-        return Ok(None);
-    };
+    let mut read_old = block_reader(old_source, &old_text, rules);
+    let mut read_new = block_reader(new_source, &new_text, rules);
     let options = LayoutOptions {
         rules,
         ignore_case: comparison.case == DiffCaseMode::Ignore,
         ignore_whitespace: comparison.whitespace == DiffWhitespaceMode::Ignore,
     };
     let mut judged = Vec::new();
-    for ((block, old), new) in blocks.into_iter().zip(old_sides).zip(new_sides) {
+    for block in blocks {
+        if cancel.is_cancelled() {
+            return Err(FileDiffCacheError::Cancelled);
+        }
+        if (block.old_lines.is_empty() && !blank(new_source, &new_text, &block.new_lines))
+            || (block.new_lines.is_empty() && !blank(old_source, &old_text, &block.old_lines))
+        {
+            continue;
+        }
+        let (Some(old), Some(new)) = (
+            read_old(block.old_lines.clone()),
+            read_new(block.new_lines.clone()),
+        ) else {
+            return Ok(None);
+        };
         let compared = compare_block(
             &old.lines,
             &new.lines,
@@ -366,12 +351,12 @@ impl StreamedFileDiffSource {
                 *flag = false;
             }
             for row in block.split_rows.clone() {
-                let Some(source) = self.split_row(row) else {
+                let Some(lines) = self.split_lines(row) else {
                     continue;
                 };
                 self.split_visual_kinds[row] = match (
-                    block.marked(true, source.old_line),
-                    block.marked(false, source.new_line),
+                    block.marked(true, lines.old),
+                    block.marked(false, lines.new),
                 ) {
                     (true, true) => FileDiffRowKind::Modify,
                     (true, false) => FileDiffRowKind::Remove,
@@ -386,8 +371,7 @@ impl StreamedFileDiffSource {
                 } else {
                     new_line_to_inline_row.set(line_ix, row);
                 }
-                self.inline_visual_kinds[row] = match (old, block.marked(old, line_number(line_ix)))
-                {
+                self.inline_visual_kinds[row] = match (old, block.marked(old, Some(line_ix))) {
                     (true, true) => DiffLineKind::Remove,
                     (false, true) => DiffLineKind::Add,
                     (_, false) => DiffLineKind::Context,
@@ -403,12 +387,8 @@ impl PagedFileDiffRows {
     /// for a side with no line in one.
     fn layout_marks(&self, row: usize, old: bool) -> Option<Option<&LineMarks>> {
         let block = self.source.layout.as_ref()?.block_for_split_row(row)?;
-        let source = self.source.split_row(row)?;
-        let line = if old {
-            source.old_line
-        } else {
-            source.new_line
-        };
+        let lines = self.source.split_lines(row)?;
+        let line = if old { lines.old } else { lines.new };
         Some(line.and_then(|line| block.marks(old, line)))
     }
 
@@ -452,7 +432,7 @@ impl PagedFileDiffInlineRows {
     fn layout_marks(&self, row: usize) -> Option<Option<&LineMarks>> {
         let block = self.source.layout.as_ref()?.block_for_inline_row(row)?;
         let (old, line_ix) = block.inline_side(row);
-        Some(line_number(line_ix).and_then(|line| block.marks(old, line)))
+        Some(block.marks(old, line_ix))
     }
 
     /// An inline row's changed words inside a judged block; `None` outside

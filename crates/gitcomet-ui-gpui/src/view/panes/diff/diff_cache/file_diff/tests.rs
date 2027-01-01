@@ -1334,6 +1334,49 @@ fn split_kinds(
 }
 
 #[test]
+fn layout_marks_leave_file_backed_line_caches_cold() {
+    use gitcomet_core::domain::{FileDiffText, FileDiffTextSource};
+
+    let dir = tempfile::tempdir().unwrap();
+    let side = |name: &str, body: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, body).unwrap();
+        Some(FileDiffTextSource::new(path))
+    };
+    let file = FileDiffText::new_sources(
+        "report.sql".into(),
+        side("old.sql", REWRAP_OLD),
+        side("new.sql", REWRAP_NEW),
+    );
+    let rebuild = build_file_diff_cache_rebuild(&file, dir.path()).unwrap();
+    let rows = &rebuild.row_provider;
+    // Test builds materialize convenience copies of every row. Start the
+    // mark lookups with empty caches as they would be on a cold page.
+    let caches = [&rows.source.old_source, &rows.source.new_source].map(|side| {
+        let IndexedFileDiffContent::File { recent_lines, .. } = &side.content else {
+            panic!("expected file-backed lines");
+        };
+        recent_lines.slots.lock().unwrap().clear();
+        recent_lines
+    });
+    assert_eq!(rows.layout_changed_ranges(0, true).unwrap().len(), 1);
+    assert!(rows.layout_moved_ranges(1, false).is_empty());
+    for cache in caches {
+        assert!(cache.slots.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_fence_opened_in_an_earlier_change_protects_later_code() {
+    let rebuild = layout_rebuild_for_test(
+        "notes.md",
+        "intro\n```js\nkeep\ncall(one, two);\n```\n",
+        "updated intro\n```ts\nkeep\ncall(one,\n  two);\n```\n",
+    );
+    assert_eq!(rebuild.row_provider.compared_block_lines(3), None);
+}
+
+#[test]
 fn default_comparison_shows_only_a_rewraps_real_edit() {
     use gitcomet_core::domain::DiffLineKind as DK;
     use gitcomet_core::file_diff::FileDiffRowKind as RK;
