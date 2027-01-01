@@ -555,13 +555,17 @@ impl HomeView {
         let previous = self.selected;
         if !current {
             let next = self.compute_rows(&names, cx);
-            if let Some(ix) = previous
-                && self.rows.inputs.as_ref().is_some_and(|inputs| {
+            // The index counts rows across all three columns, so a change
+            // to any of them can move the selected row. Where the row is
+            // gone, one a new name or listing took out selects the first
+            // row, and one the user removed leaves its neighbour selected.
+            if let Some(ix) = previous {
+                let relisted = self.rows.inputs.as_ref().is_some_and(|inputs| {
                     inputs.label_revision != names.label_revision
                         || inputs.listed_revision != listed_revision
-                })
-            {
-                self.selected = self.rows.remap_selection(ix, &next);
+                });
+                let without_its_row = previous.filter(|_| !relisted);
+                self.selected = self.rows.remap_selection(ix, &next).or(without_its_row);
             }
             self.rows = next;
         }

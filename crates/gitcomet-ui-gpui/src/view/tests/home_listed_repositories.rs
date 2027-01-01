@@ -565,6 +565,29 @@ fn the_selection_follows_its_repository_to_a_new_place_in_the_listing(
 }
 
 #[gpui::test]
+fn the_selection_stays_on_its_repository_when_a_column_before_it_grows(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_forge, view, cx) = listed_home(cx, |forge| repositories(vec![api(forge)]));
+    press(cx, "down down");
+    assert_eq!(selected(&view, cx), Some(2));
+
+    cx.update(|_window, app| {
+        let home = view.read(app).home.clone();
+        home.update(app, |home, cx| {
+            home.recent_repos.insert(0, PathBuf::from("/work/d"));
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    test_support::redraw(cx);
+
+    assert_eq!(selected(&view, cx), Some(3));
+    press(cx, "enter");
+    assert_eq!(clone_dialog(&view, cx), (true, API_HTTPS.to_owned()));
+}
+
+#[gpui::test]
 fn home_tells_the_source_when_its_list_comes_into_view(cx: &mut gpui::TestAppContext) {
     let (forge, view, cx) = listed_home(cx, |_| RepositoryListingBody::Loading);
     assert_eq!(forge.shown.get(), 1, "once Home is drawn");

@@ -396,6 +396,37 @@ fn home_cross_removes_a_recent_repository(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn removing_the_selected_repository_selects_the_one_that_takes_its_place(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = home_view_with(
+        cx,
+        Vec::new(),
+        vec![
+            PathBuf::from("/work/c"),
+            PathBuf::from("/work/d"),
+            PathBuf::from("/work/e"),
+        ],
+    );
+    press(cx, "down");
+    assert_eq!(home_selected(&view, cx), Some(1));
+    let cross = cx
+        .debug_bounds("home_recent_remove_1")
+        .expect("remove cross on the selected repository");
+
+    cx.simulate_click(cross.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    test_support::redraw(cx);
+
+    let recents = cx.update(|_window, app| view.read(app).home.read(app).recent_repos.clone());
+    assert_eq!(
+        recents,
+        vec![PathBuf::from("/work/c"), PathBuf::from("/work/e")]
+    );
+    assert_eq!(home_selected(&view, cx), Some(1));
+}
+
+#[gpui::test]
 fn home_cross_deletes_a_saved_workspace_but_not_an_open_one(cx: &mut gpui::TestAppContext) {
     let saved = named_saved_workspace("Saved", "/work/a");
     let saved_id = saved.id;
