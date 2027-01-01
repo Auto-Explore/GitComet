@@ -32,6 +32,10 @@ pub struct ListedRepository {
     /// Where it is cloned on this machine. The host opens it there, and
     /// clones it otherwise.
     pub local: Option<PathBuf>,
+    /// Run by Enter and a click in place of the host's own choice between
+    /// opening `local` and the Clone dialog. The row shows its label where
+    /// the host's "Open" or "Clone" would be.
+    pub activation: Option<HostedAction>,
     /// Opened on right click, from the row's button and with Shift+F10.
     pub menu: Option<RepositoryMenu>,
 }
@@ -50,6 +54,7 @@ impl ListedRepository {
             icon: None,
             address: address.into(),
             local: None,
+            activation: None,
             menu: None,
         }
     }
@@ -71,6 +76,11 @@ impl ListedRepository {
 
     pub fn with_local(mut self, path: impl Into<PathBuf>) -> Self {
         self.local = Some(path.into());
+        self
+    }
+
+    pub fn with_activation(mut self, activation: HostedAction) -> Self {
+        self.activation = Some(activation);
         self
     }
 

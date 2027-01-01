@@ -401,6 +401,51 @@ fn clicking_a_listed_repository_that_is_cloned_opens_it_where_it_is(cx: &mut gpu
     assert!(opened, "the repository is opened, not cloned again");
 }
 
+#[gpui::test]
+fn a_listed_repositorys_own_activation_runs_in_place_of_the_hosts(cx: &mut gpui::TestAppContext) {
+    let activated = Rc::new(RefCell::new(Vec::new()));
+    let acting = |name: &'static str| {
+        let activated = activated.clone();
+        HostedAction::new(name, move |_| activated.borrow_mut().push(name))
+    };
+    let (_forge, view, cx) = listed_home(cx, |forge| {
+        repositories(vec![
+            api(forge).with_activation(acting("api")),
+            web().with_activation(acting("web")),
+        ])
+    });
+
+    click(cx, "home_listed_1", gpui::MouseButton::Left);
+    click(cx, "home_listed_2", gpui::MouseButton::Left);
+    test_support::drain_store_worker(&view, cx);
+
+    assert_eq!(*activated.borrow(), ["api", "web"]);
+    assert_eq!(clone_dialog_address(&view, cx), None);
+    let opened = cx.update(|_window, app| {
+        view.read(app)
+            .store
+            .snapshot()
+            .repos
+            .iter()
+            .any(|repo| repo.spec.workdir == Path::new("/work/web"))
+    });
+    assert!(!opened, "the extension's action stands in for opening it");
+}
+
+#[test]
+fn a_listed_repository_says_what_activating_it_does() {
+    let acting = HostedAction::new("Import", |_| {});
+    let uncloned = ListedRepository::new("1", "team/api", API_HTTPS);
+
+    assert_eq!(home::listed_verb(&uncloned), "Clone");
+    assert_eq!(home::listed_verb(&web()), "Open");
+    assert_eq!(
+        home::listed_verb(&uncloned.clone().with_activation(acting.clone())),
+        "Import"
+    );
+    assert_eq!(home::listed_verb(&web().with_activation(acting)), "Import");
+}
+
 fn menu_entries() -> Option<Vec<String>> {
     Some(vec!["Open on the forge".to_string()])
 }

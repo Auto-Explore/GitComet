@@ -183,6 +183,16 @@ fn scroll_into_view(page: &ScrollHandle, row: Bounds<Pixels>) -> bool {
     true
 }
 
+/// What activating a listed repository does, in a word: its own activation's
+/// label, else whether the host opens or clones it.
+pub(super) fn listed_verb(repository: &ListedRepository) -> SharedString {
+    match (&repository.activation, &repository.local) {
+        (Some(activation), _) => activation.label().clone(),
+        (None, Some(_)) => "Open".into(),
+        (None, None) => "Clone".into(),
+    }
+}
+
 fn listed_row_id(repository: &ListedRepository) -> SharedString {
     format!("home_listed_{}", repository.id).into()
 }
@@ -596,18 +606,22 @@ impl HomeView {
         }
     }
 
-    /// Runs a step, opens a repository where it is cloned, and offers to
-    /// clone one that is not.
+    /// Runs a step or a repository's own activation. A repository without
+    /// one is opened where it is cloned, and offered for cloning otherwise.
     fn activate_listed(&self, row: &ListedRow, cx: &mut gpui::Context<Self>) {
-        match row {
-            ListedRow::Step(step) => step.action.invoke(cx),
-            ListedRow::Repository(repository) => match (&repository.local, &self.listed) {
-                (Some(path), _) => cx.emit(HomeEvent::OpenRepository(path.clone())),
-                (None, Some(listed)) => {
-                    let _ = listed.host.open_clone_dialog(&repository.address, cx);
-                }
-                (None, None) => {}
-            },
+        let repository = match row {
+            ListedRow::Step(step) => return step.action.invoke(cx),
+            ListedRow::Repository(repository) => repository,
+        };
+        if let Some(activation) = &repository.activation {
+            return activation.invoke(cx);
+        }
+        match (&repository.local, &self.listed) {
+            (Some(path), _) => cx.emit(HomeEvent::OpenRepository(path.clone())),
+            (None, Some(listed)) => {
+                let _ = listed.host.open_clone_dialog(&repository.address, cx);
+            }
+            (None, None) => {}
         }
     }
 
@@ -1220,11 +1234,7 @@ impl HomeView {
                 .flex_none()
                 .text_size(theme.ui_text(12.0))
                 .text_color(theme.colors.foreground.secondary)
-                .child(if repository.local.is_some() {
-                    "Open"
-                } else {
-                    "Clone"
-                })
+                .child(listed_verb(repository))
                 .into_any_element(),
         );
         let button_size = scale.px(LISTED_MENU_BUTTON_SIZE_PX);
