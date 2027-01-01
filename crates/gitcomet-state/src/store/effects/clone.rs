@@ -1098,6 +1098,89 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn a_clone_aborted_during_its_checkout_opens_nothing() {
+        use gitcomet_core::test_support::git_tool::{commit_all, init_repo, write_file};
+        // The filter says it has started and then waits to be let go, so
+        // the checkout lasts until the clone has been aborted. Aborting
+        // stops Git alone, and its output stays open while the filter runs.
+        let mut fixture = None;
+        let with_the_filter_as_the_users_own = gitcomet_core::test_support::child_test::in_child(
+            "GITCOMET_CLONE_TEST_HOLDS_CHECKOUT",
+            module_path!(),
+            "a_clone_aborted_during_its_checkout_opens_nothing",
+            |child| {
+                let root = tempfile::tempdir().expect("fixture directory");
+                let pipe = |name: &str| {
+                    let pipe = root.path().join(name);
+                    let made = std::process::Command::new("mkfifo")
+                        .arg(&pipe)
+                        .status()
+                        .expect("run mkfifo");
+                    assert!(made.success());
+                    pipe
+                };
+                let users_config = root.path().join("gitconfig");
+                fs::write(
+                    &users_config,
+                    format!(
+                        "[filter \"held\"]\n\tsmudge = \"echo > '{}'; read line < '{}'\"\n",
+                        pipe("started").display(),
+                        pipe("let-go").display()
+                    ),
+                )
+                .expect("the user's Git configuration");
+                child
+                    .env("GIT_CONFIG_GLOBAL", &users_config)
+                    .env("GIT_CONFIG_NOSYSTEM", "1");
+                fixture = Some(root);
+            },
+        );
+        if !with_the_filter_as_the_users_own {
+            return;
+        }
+        let users_config = PathBuf::from(std::env::var_os("GIT_CONFIG_GLOBAL").expect("set above"));
+        let root = users_config.parent().expect("the fixture directory");
+        let (started, let_go) = (root.join("started"), root.join("let-go"));
+        let source = root.join("source");
+        fs::create_dir(&source).expect("create the source repository");
+        init_repo(&source);
+        write_file(&source, ".gitattributes", "*.bin filter=held\n");
+        write_file(&source, "a.bin", "held\n");
+        commit_all(&source, "a held file");
+
+        for was_there in [false, true] {
+            let dest = root.join(format!("clone-{was_there}"));
+            if was_there {
+                fs::create_dir(&dest).expect("an empty destination");
+            }
+            let (started, let_go, aborted) = (started.clone(), let_go.clone(), dest.clone());
+            let abort = std::thread::spawn(move || {
+                fs::read(started).expect("the checkout has started");
+                let (sender, _messages) = std::sync::mpsc::channel();
+                schedule_abort_clone_repo(StoreWorkerSender::for_test_msg_sender(sender), aborted);
+                fs::write(let_go, "\n").expect("let the filter go");
+            });
+
+            let told = clone_messages(
+                &source.to_string_lossy(),
+                &dest,
+                CloneOptions::default(),
+                RemoteUrlPolicy::default(),
+            );
+
+            assert_eq!(opened(&told), [] as [&Path; 0], "{was_there}");
+            let finished = how_it_finished(told).expect_err("the clone was aborted");
+            assert!(
+                matches!(finished.kind(), ErrorKind::Cancelled),
+                "{was_there}: {finished:?}"
+            );
+            abort.join().expect("the abort ran");
+            assert_eq!(dest.exists(), was_there, "only what the clone made goes");
+        }
+    }
+
+    #[cfg(unix)]
     mod provided_credentials {
         use super::*;
         use gitcomet_core::auth::AuthChallenge;
