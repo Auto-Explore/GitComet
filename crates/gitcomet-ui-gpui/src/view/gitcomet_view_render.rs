@@ -104,6 +104,9 @@ impl Render for GitCometView {
             .map(cursor_style_for_resize_edge)
             .unwrap_or(CursorStyle::Arrow);
 
+        let home_lists_shown = gate_content.is_none() && self.home_lists_shown();
+        self.home
+            .update(cx, |home, cx| home.set_active(home_lists_shown, cx));
         let center_content = gate_content.unwrap_or_else(|| self.center_content(window, cx));
         let mut body = div()
             .flex()

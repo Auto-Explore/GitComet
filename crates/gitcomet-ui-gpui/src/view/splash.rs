@@ -268,6 +268,15 @@ impl GitCometView {
         )
     }
 
+    /// Whether Home's lists are what the content area shows, where no
+    /// window gate covers it: no document over them, nor the screen that
+    /// stands in while Git is looked for.
+    pub(super) fn home_lists_shown(&self) -> bool {
+        self.is_home_screen_active()
+            && !self.documents_active
+            && self.state.git_runtime.is_available()
+    }
+
     fn is_startup_repository_loading_screen_active(&self) -> bool {
         should_show_startup_repository_loading_screen(
             self.view_mode,
@@ -928,9 +937,6 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let home_active = self.is_home_screen_active();
-        self.home
-            .update(cx, |home, cx| home.set_active(home_active, cx));
         if let Some(pane) = &self.focused_diff_pane {
             return self.focused_diff_content(pane);
         }

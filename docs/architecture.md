@@ -140,7 +140,7 @@ An extension that knows of repositories elsewhere, such as an account's on a Git
 - **Activate:** Enter or a click opens a row that has a path, and opens the Clone dialog with the row's address for one that has none. A row built with `ListedRepository::with_activation(action)` runs that action instead and shows its label in place of "Open" or "Clone", for an extension that has something to do before the clone or the opening. A setup step runs its action.
 - **Menu:** a row's menu opens on right click, from the row's button and with Shift+F10. An entry that clones from another address calls `WindowHost::open_clone_dialog(address)`.
 - **Update:** the host asks `listing` while it draws, and again only after the source's `SlotSignal` has moved. After the list changes, bump the signal and invalidate `Slot::Home` in each window.
-- **Reading:** `listing` must not start work. The host calls `RepositorySource::on_shown` when Home comes into view and when its window becomes active again, once that update has ended. Start reading there.
+- **Reading:** `listing` must not start work. The host calls `RepositorySource::on_shown` when Home's lists come into view and when their window becomes active again, once that update has ended. Lists behind a document, a window gate or the screen shown while Git is looked for or missing are not in view. Start reading there.
 
 Only a main window has a Clone dialog, so `open_clone_dialog` answers `HostError::Unsupported` in a Settings, focused diff or merge tool window. Open it in the main window instead, as [Reaching a main window from Settings](#reaching-a-main-window-from-settings) says. Nothing opens while the main window lets no repository in, as behind a window gate or without Git.
 

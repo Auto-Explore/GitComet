@@ -113,14 +113,24 @@ fn listed_home(
     gpui::Entity<GitCometView>,
     &mut gpui::VisualTestContext,
 ) {
+    listed_home_beside(cx, body, Vec::new())
+}
+
+/// As `listed_home`, with `others` installed beside the fixture extension.
+fn listed_home_beside(
+    cx: &mut gpui::TestAppContext,
+    body: impl FnOnce(&Rc<Forge>) -> RepositoryListingBody,
+    others: Vec<Box<dyn Extension>>,
+) -> (
+    Rc<Forge>,
+    gpui::Entity<GitCometView>,
+    &mut gpui::VisualTestContext,
+) {
     let forge = Forge::new();
     *forge.body.borrow_mut() = body(&forge);
-    cx.update(|cx| {
-        super::super::extension_host::install(
-            Registry::build(vec![Box::new(ForgeExtension(forge.clone()))]).unwrap(),
-            cx,
-        )
-    });
+    let mut extensions: Vec<Box<dyn Extension>> = vec![Box::new(ForgeExtension(forge.clone()))];
+    extensions.extend(others);
+    cx.update(|cx| super::super::extension_host::install(Registry::build(extensions).unwrap(), cx));
     let (view, cx) = home_view_with(
         cx,
         vec![named_saved_workspace("Alpha", "/work/a")],
@@ -601,6 +611,106 @@ fn home_tells_the_source_when_its_list_comes_into_view(cx: &mut gpui::TestAppCon
     cx.run_until_parked();
 
     assert_eq!(forge.shown.get(), 2, "and when Home's lists are read again");
+}
+
+/// Has a window reread Home's lists, as it does when it becomes active.
+fn reactivate(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+    cx.update(|_window, app| {
+        let home = view.read(app).home.clone();
+        home.update(app, |home, cx| home.refresh_repositories(cx));
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_source_is_told_only_while_git_is_there_to_show_its_list(cx: &mut gpui::TestAppContext) {
+    let (forge, view, cx) = listed_home(cx, |_| RepositoryListingBody::Loading);
+    assert_eq!(forge.shown.get(), 1);
+    let covering_states = [
+        (
+            gitcomet_core::process::GitExecutableAvailability::Checking,
+            "while Git is looked for",
+        ),
+        (unavailable_git_runtime_state().availability, "without Git"),
+    ];
+    for (told, (availability, when)) in (1..).zip(covering_states) {
+        let mut covered = AppState::test_default();
+        covered.git_runtime.availability = availability;
+        test_support::publish_state(&view, covered, cx);
+        assert!(cx.debug_bounds("home_listed_list").is_none(), "{when}");
+        reactivate(&view, cx);
+        assert_eq!(forge.shown.get(), told, "nothing is read {when}");
+
+        test_support::publish_state(&view, AppState::test_default(), cx);
+        assert!(cx.debug_bounds("home_listed_list").is_some(), "{when}");
+        assert_eq!(forge.shown.get(), told + 1, "the list is back: {when}");
+    }
+}
+
+/// Covers Home's lists in the window of `view`, or uncovers them again.
+type Cover = fn(&gpui::Entity<GitCometView>, &mut gpui::VisualTestContext, bool);
+
+fn cover_with_a_document(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    covered: bool,
+) {
+    cx.update(|_window, app| {
+        view.update(app, |root, cx| {
+            root.documents_active = covered;
+            cx.notify();
+        })
+    });
+}
+
+fn raise_the_gate(
+    _view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    gated: bool,
+) {
+    cx.update(|_window, app| gitcomet_extension_example::review::set_gated(gated, app));
+}
+
+#[gpui::test]
+fn the_source_is_told_only_while_no_document_or_gate_covers_its_list(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (forge, view, cx) = listed_home_beside(
+        cx,
+        |_| RepositoryListingBody::Loading,
+        vec![Box::new(
+            gitcomet_extension_example::review::ReviewExtension,
+        )],
+    );
+    assert_eq!(forge.shown.get(), 1);
+    let covers: [(Cover, &str); 2] = [
+        (cover_with_a_document, "behind a document"),
+        (raise_the_gate, "behind a window gate"),
+    ];
+    for (told, (cover, whereabouts)) in (1..).zip(covers) {
+        cover(&view, cx, true);
+        cx.run_until_parked();
+        test_support::redraw(cx);
+        assert!(
+            cx.debug_bounds("home_listed_list").is_none(),
+            "{whereabouts}"
+        );
+        reactivate(&view, cx);
+        assert_eq!(forge.shown.get(), told, "nothing is read {whereabouts}");
+
+        cover(&view, cx, false);
+        cx.run_until_parked();
+        test_support::redraw(cx);
+        assert!(
+            cx.debug_bounds("home_listed_list").is_some(),
+            "{whereabouts}"
+        );
+        assert_eq!(
+            forge.shown.get(),
+            told + 1,
+            "the list is back: {whereabouts}"
+        );
+    }
 }
 
 #[gpui::test]
