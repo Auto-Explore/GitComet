@@ -1024,21 +1024,7 @@ impl super::GixRepo {
     /// runs the assistant until stopped, so it outlives the command runner's
     /// timeout. A thread reaps it when it exits.
     fn spawn_annex_webapp(&self) -> Result<CommandOutput> {
-        let mut cmd = self.git_annex_action(&["webapp"]);
-        cmd.stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        let mut child = cmd.spawn().map_err(|e| {
-            backend(format!("could not start git annex webapp: {e}"))
-                .with_source(e)
-                .with_context("start git annex webapp", Some(Path::new(cmd.get_program())))
-        })?;
-        std::thread::Builder::new()
-            .name("git-annex-webapp".into())
-            .spawn(move || {
-                let _ = child.wait();
-            })
-            .map_err(Error::from)?;
+        crate::util::start_git_service(self.git_annex_action(&["webapp"]), "git annex webapp")?;
         Ok(CommandOutput {
             command: "git annex webapp".to_string(),
             stdout: "Started the git-annex webapp; it opens in your browser.".to_string(),

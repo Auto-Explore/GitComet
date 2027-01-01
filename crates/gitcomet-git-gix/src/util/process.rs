@@ -1,5 +1,6 @@
 //! Running git: command setup, auth, timeouts, cancellation, and process-tree cleanup.
 
+use super::process_budget::{ProcessDeadline, ProcessPermit};
 use super::*;
 
 mod lifecycle;
@@ -177,9 +178,33 @@ pub(super) fn command_may_require_auth(cmd: &Command) -> bool {
     })
 }
 
+/// Ordinary Git commands get a fresh silence interval on progress. History
+/// and previews have an absolute deadline, including their time in the queue.
+#[derive(Clone, Copy)]
+pub(super) enum CommandTimeout {
+    Silence(Duration),
+    Deadline(ProcessDeadline),
+}
+
+impl CommandTimeout {
+    fn deadline(self) -> Option<ProcessDeadline> {
+        match self {
+            Self::Silence(_) => None,
+            Self::Deadline(end) => Some(end),
+        }
+    }
+
+    fn remaining(self, clock: &LivenessClock) -> Duration {
+        match self {
+            Self::Silence(limit) => limit.saturating_sub(clock.idle()),
+            Self::Deadline(end) => end.remaining(),
+        }
+    }
+}
+
 pub(super) fn git_timeout_error(
     label: &str,
-    timeout: Duration,
+    timeout: CommandTimeout,
     exit_code: Option<i32>,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
@@ -191,10 +216,13 @@ pub(super) fn git_timeout_error(
             exit_code,
             stdout,
             stderr,
-            Some(format!(
-                "after {} seconds without output or progress (set {GIT_COMMAND_TIMEOUT_ENV} to override)",
-                timeout.as_secs()
-            )),
+            Some(match timeout {
+                CommandTimeout::Silence(limit) => format!(
+                    "after {} seconds without output or progress (set {GIT_COMMAND_TIMEOUT_ENV} to override)",
+                    limit.as_secs()
+                ),
+                CommandTimeout::Deadline(_) => "at the request deadline".to_owned(),
+            }),
         )
         .with_auth_outcome(AuthOutcome::Unknown),
     ))
@@ -413,28 +441,96 @@ pub(super) fn command_cancellation_requested(
 ) -> bool {
     cancellation.is_some_and(CancellationToken::is_cancelled)
         || operation_cancellation.is_some_and(CancellationToken::is_cancelled)
-        || super::background::background_git_cancelled()
+        || super::background::command_scope_cancelled()
 }
 
 /// Waits for a slot in the process-wide Git budget ([`super::process_budget`]).
 /// A queued command watches the same cancellation as its run, so a refresh
 /// superseded while it waits never starts a process.
-pub(super) fn acquire_git_process_slot(
+fn acquire_git_process_slots(
     cancellation: Option<&CancellationToken>,
     operation: Option<&GitOperationContext>,
-) -> Result<super::process_budget::ProcessPermit<'static>> {
+    slots: usize,
+    deadline: Option<ProcessDeadline>,
+) -> Result<Option<ProcessPermit<'static>>> {
     use super::process_budget::{ProcessPriority, git_processes};
     let priority = if operation.is_some() {
         ProcessPriority::Foreground
     } else {
         ProcessPriority::Background
     };
-    git_processes().acquire(priority, || {
+    git_processes().acquire_until(priority, slots, deadline, || {
         command_cancellation_requested(
             cancellation,
             operation.map(GitOperationContext::cancellation),
         )
     })
+}
+
+fn acquire_git_process_slot(
+    cancellation: Option<&CancellationToken>,
+    operation: Option<&GitOperationContext>,
+) -> Result<ProcessPermit<'static>> {
+    acquire_git_process_slots(cancellation, operation, 1, None)
+        .map(|permit| permit.expect("no deadline"))
+}
+
+/// Reserve the update-ref process and, when needed, one sequential read-tree
+/// process. Never wait for more capacity while holding prepared ref locks.
+pub(crate) fn reserve_ref_transaction(sync_worktrees: bool) -> Result<ProcessPermit<'static>> {
+    let slots = 1 + usize::from(sync_worktrees);
+    acquire_git_process_slots(None, git_operation::current().as_ref(), slots, None)
+        .map(|permit| permit.expect("no deadline"))
+}
+
+/// Run a user-started, long-lived Git service. Keep room for the four
+/// foreground commands and a background transaction even when the services
+/// never stop. The reaper owns both permits until the child exits.
+pub(crate) fn start_git_service(mut cmd: Command, label: &'static str) -> Result<()> {
+    use super::process_budget::{
+        GIT_PROCESS_FOREGROUND_RESERVE, GIT_PROCESS_LIMIT, ProcessBudget, ProcessPriority,
+    };
+    static SERVICES: ProcessBudget =
+        ProcessBudget::new(GIT_PROCESS_LIMIT - GIT_PROCESS_FOREGROUND_RESERVE - 2, 0);
+    reject_cancelled_operation()?;
+    let service = SERVICES
+        .try_acquire(ProcessPriority::Background)
+        .ok_or_else(|| {
+            Error::new(ErrorKind::Backend(format!(
+                "Too many Git services running. Stop one before starting {label}."
+            )))
+        })?;
+    let slot = acquire_git_process_slot(None, git_operation::current().as_ref())?;
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // Create the reaper first. Thread creation can fail under exactly the
+    // resource pressure this limit is meant to handle.
+    let (started, result) = mpsc::sync_channel(1);
+    thread::Builder::new().name(label.into()).spawn(move || {
+        let permits = (service, slot);
+        match cmd.spawn() {
+            Ok(mut child) => {
+                let _ = started.send(Ok(()));
+                let _ = child.wait();
+            }
+            Err(error) => {
+                drop(permits);
+                let error = Error::new(ErrorKind::Backend(format!(
+                    "Could not start {label}: {error}"
+                )))
+                .with_source(error)
+                .with_context(label, Some(Path::new(cmd.get_program())));
+                let _ = started.send(Err(error));
+            }
+        }
+    })?;
+    result.recv().map_err(|error| {
+        Error::new(ErrorKind::Backend(format!(
+            "Could not start {label}: {error}"
+        )))
+        .with_source(error)
+    })?
 }
 
 pub(super) fn reject_cancelled_command(
@@ -464,8 +560,19 @@ enum GitChild {
     HookJob(Box<dyn process_wrap::std::ChildWrapper>),
 }
 
+impl Drop for GitChild {
+    fn drop(&mut self) {
+        // Starting pipe workers can fail after spawn, especially under
+        // process pressure. A completed wait caches its status, so the
+        // normal path never signals a process or waits a second time.
+        if matches!(self.leader().try_wait(), Ok(None)) {
+            let _ = self.terminate_and_wait();
+        }
+    }
+}
+
 impl GitChild {
-    fn spawn(mut command: Command, label: &str, mode: CommandMode) -> Result<Self> {
+    fn spawn(mut command: Command, label: &str, mode: CommandMode<'_>) -> Result<Self> {
         match mode {
             // Assign Git to the job before its shell can start descendants.
             // A later taskkill /T can miss them if an intermediate shell exits.
@@ -650,7 +757,7 @@ pub(super) fn terminate_process_group_and_wait(
         return child.wait();
     };
     let _ = kill_process_group(group, Signal::TERM);
-    let deadline = Instant::now() + GIT_PROCESS_TERMINATE_GRACE;
+    let deadline = ProcessDeadline::after(GIT_PROCESS_TERMINATE_GRACE);
     let mut leader_status = None;
     loop {
         if leader_status.is_none() {
@@ -658,7 +765,7 @@ pub(super) fn terminate_process_group_and_wait(
         }
         // The leader can exit before a TERM-resistant hook descendant, so wait
         // for the group and not for its leader.
-        if !has_live_member(group) || Instant::now() >= deadline {
+        if !has_live_member(group) || deadline.expired() {
             break;
         }
         thread::sleep(Duration::from_millis(10));
@@ -692,25 +799,26 @@ const PREVIEW_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) struct GitPreviewBatch<'a> {
     cancellation: &'a CancellationToken,
-    clock: LivenessClock,
+    deadline: ProcessDeadline,
 }
 
 impl<'a> GitPreviewBatch<'a> {
     pub(crate) fn new(cancellation: &'a CancellationToken) -> Self {
         Self {
             cancellation,
-            clock: LivenessClock::new(),
+            deadline: ProcessDeadline::after(PREVIEW_TIMEOUT),
         }
     }
 
     pub(crate) fn run(&self, command: Command, label: &str) -> Result<GitOutput> {
-        self.cancellation.check_cancelled()?;
-        let Some(remaining) = PREVIEW_TIMEOUT.checked_sub(self.clock.idle()) else {
-            return Err(Error::new(ErrorKind::Backend(format!(
-                "{label} took too long to finish."
-            ))));
-        };
-        run_command_with_timeout_auth(command, label, remaining, Some(self.cancellation), false)
+        run_command_with_timeout_auth_activity(
+            command,
+            label,
+            CommandTimeout::Deadline(self.deadline),
+            Some(self.cancellation),
+            false,
+            CommandMode::Standard,
+        )
     }
 }
 
@@ -721,7 +829,7 @@ pub(crate) fn run_git_preview_output(
     label: &str,
     cancellation: &CancellationToken,
 ) -> Result<GitOutput> {
-    run_command_with_timeout_auth(cmd, label, PREVIEW_TIMEOUT, Some(cancellation), false)
+    GitPreviewBatch::new(cancellation).run(cmd, label)
 }
 
 /// Background reads leave credentials staged for a user-initiated command
@@ -775,7 +883,7 @@ pub(crate) fn run_git_flow_hook_output(
     run_command_with_timeout_auth_activity(
         cmd,
         label,
-        git_command_timeout(),
+        CommandTimeout::Silence(git_command_timeout()),
         Some(cancellation),
         false,
         CommandMode::FlowHook,
@@ -800,7 +908,7 @@ pub(super) fn run_command_with_timeout_auth(
     run_command_with_timeout_auth_activity(
         cmd,
         label,
-        timeout,
+        CommandTimeout::Silence(timeout),
         cancellation,
         allow_auth,
         CommandMode::Standard,
@@ -842,19 +950,22 @@ impl AskpassContext {
     }
 }
 
-enum CommandMode {
+enum CommandMode<'a> {
     Standard,
     Metadata,
     FlowHook,
+    /// The caller holds both slots until the transaction finishes. Borrow
+    /// exclusively so only one worktree command can use the second slot.
+    WorktreeSync(&'a mut ProcessPermit<'static>),
 }
 
 fn run_command_with_timeout_auth_activity(
     mut cmd: Command,
     label: &str,
-    timeout: Duration,
+    timeout: CommandTimeout,
     cancellation: Option<&CancellationToken>,
     allow_auth: bool,
-    mode: CommandMode,
+    mode: CommandMode<'_>,
 ) -> Result<GitOutput> {
     let mut timing = crate::command_trace::CommandTimer::new(label);
     configure_background_command(&mut cmd);
@@ -866,11 +977,22 @@ fn run_command_with_timeout_auth_activity(
         operation.as_ref().map(GitOperationContext::cancellation),
     )?;
     // Held until the child is reaped and its pipes drained.
-    let _process_slot = acquire_git_process_slot(cancellation, operation.as_ref())?;
+    let _process_slot = match &mode {
+        CommandMode::WorktreeSync(permit) => {
+            assert_eq!(permit.slots(), 2, "worktree sync needs a reserved slot");
+            None
+        }
+        _ => Some(
+            acquire_git_process_slots(cancellation, operation.as_ref(), 1, timeout.deadline())?
+                .ok_or_else(|| git_timeout_error(label, timeout, None, Vec::new(), Vec::new()))?,
+        ),
+    };
     timing.stage("process-slot");
     let liveness = LivenessClock::new();
     let activity = match mode {
-        CommandMode::Standard | CommandMode::FlowHook => operation.as_ref(),
+        CommandMode::Standard | CommandMode::FlowHook | CommandMode::WorktreeSync(_) => {
+            operation.as_ref()
+        }
         CommandMode::Metadata => None,
     };
     let trace2 = Trace2Monitor::start(&mut cmd, activity, &liveness);
@@ -882,24 +1004,37 @@ fn run_command_with_timeout_auth_activity(
     let strip_progress = cmd.get_args().any(|arg| arg == "--progress");
 
     timing.stage("prepare");
+    reject_cancelled_command(
+        cancellation,
+        operation.as_ref().map(GitOperationContext::cancellation),
+    )?;
+    if timeout.deadline().is_some_and(ProcessDeadline::expired) {
+        return Err(git_timeout_error(
+            label,
+            timeout,
+            None,
+            Vec::new(),
+            Vec::new(),
+        ));
+    }
     let mut child = GitChild::spawn(cmd, label, mode)?;
     timing.stage("spawn");
 
-    let (activity_sender, activity_handle) = start_activity_output_aggregator(activity);
+    let (activity_sender, activity_handle) = start_activity_output_aggregator(activity)?;
     let stdout_handle = spawn_read_pipe(
         child.leader().stdout().take(),
         activity_sender
             .as_ref()
             .map(|sender| (sender.clone(), GitOutputStream::Stdout)),
         liveness.clone(),
-    );
+    )?;
     let stderr_handle = spawn_read_pipe(
         child.leader().stderr().take(),
         activity_sender
             .as_ref()
             .map(|sender| (sender.clone(), GitOutputStream::Stderr)),
         liveness.clone(),
-    );
+    )?;
     drop(activity_sender);
 
     let ChildWaitOutcome {
@@ -967,7 +1102,7 @@ pub(crate) fn run_git_metadata_output(cmd: Command, label: &str) -> Result<GitOu
     run_command_with_timeout_auth_activity(
         cmd,
         label,
-        git_command_timeout(),
+        CommandTimeout::Silence(git_command_timeout()),
         None,
         false,
         CommandMode::Metadata,
@@ -996,6 +1131,7 @@ pub(crate) fn run_git_with_stdin_capture(
 ) -> Result<Vec<u8>> {
     use std::io::Write as _;
 
+    let timeout = CommandTimeout::Silence(timeout);
     let mut timing = crate::command_trace::CommandTimer::new(label);
     configure_background_command(&mut cmd);
     configure_git_process_tree(&mut cmd);
@@ -1015,31 +1151,35 @@ pub(crate) fn run_git_with_stdin_capture(
         .stderr(Stdio::piped());
 
     timing.stage("prepare");
+    reject_cancelled_command(
+        cancellation,
+        operation.as_ref().map(GitOperationContext::cancellation),
+    )?;
     let mut child = GitChild::spawn(cmd, label, CommandMode::Standard)?;
     timing.stage("spawn");
 
     let stdin = child.leader().stdin().take();
-    let writer = thread::spawn(move || {
+    let writer = thread::Builder::new().spawn(move || {
         if let Some(mut stdin) = stdin {
             let _ = stdin.write_all(&input);
             // Dropping `stdin` here closes the pipe so git sees EOF.
         }
-    });
-    let (activity_sender, activity_handle) = start_activity_output_aggregator(operation.as_ref());
+    })?;
+    let (activity_sender, activity_handle) = start_activity_output_aggregator(operation.as_ref())?;
     let stdout_handle = spawn_read_pipe(
         child.leader().stdout().take(),
         activity_sender
             .as_ref()
             .map(|sender| (sender.clone(), GitOutputStream::Stdout)),
         liveness.clone(),
-    );
+    )?;
     let stderr_handle = spawn_read_pipe(
         child.leader().stderr().take(),
         activity_sender
             .as_ref()
             .map(|sender| (sender.clone(), GitOutputStream::Stderr)),
         liveness.clone(),
-    );
+    )?;
     drop(activity_sender);
 
     let ChildWaitOutcome {
@@ -1190,6 +1330,7 @@ where
     T: Send + 'static,
     F: FnOnce(ActivityReader<ChildStdout>) -> Result<T> + Send + 'static,
 {
+    let timeout = CommandTimeout::Silence(timeout);
     let mut timing = crate::command_trace::CommandTimer::new(label);
     configure_background_command(&mut cmd);
     configure_git_process_tree(&mut cmd);
@@ -1211,6 +1352,10 @@ where
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
     timing.stage("prepare");
+    reject_cancelled_command(
+        cancellation,
+        operation.as_ref().map(GitOperationContext::cancellation),
+    )?;
     let mut child = GitChild::spawn(cmd, label, CommandMode::Standard)?;
     timing.stage("spawn");
     let stdout = child.leader().stdout().take().ok_or_else(|| {
@@ -1218,20 +1363,20 @@ where
             "{label} did not provide piped stdout"
         )))
     })?;
-    let (activity_sender, activity_handle) = start_activity_output_aggregator(operation.as_ref());
+    let (activity_sender, activity_handle) = start_activity_output_aggregator(operation.as_ref())?;
     let stderr_handle = spawn_read_pipe(
         child.leader().stderr().take(),
         activity_sender
             .as_ref()
             .map(|sender| (sender.clone(), GitOutputStream::Stderr)),
         liveness.clone(),
-    );
+    )?;
     drop(activity_sender);
     let stdout = ActivityReader {
         inner: stdout,
         liveness: liveness.clone(),
     };
-    let stdout_handle = thread::spawn(move || parse_stdout(stdout));
+    let stdout_handle = thread::Builder::new().spawn(move || parse_stdout(stdout))?;
 
     let ChildWaitOutcome {
         status,
@@ -1306,6 +1451,25 @@ pub(super) fn run_git_checked_output(cmd: Command, label: &str) -> Result<GitOut
 
 pub(crate) fn run_git_simple(cmd: Command, label: &str) -> Result<()> {
     run_git_checked_output(cmd, label)?;
+    Ok(())
+}
+
+pub(crate) fn run_git_worktree_sync(
+    cmd: Command,
+    label: &str,
+    reservation: &mut ProcessPermit<'static>,
+) -> Result<()> {
+    let output = run_command_with_timeout_auth_activity(
+        cmd,
+        label,
+        CommandTimeout::Silence(git_command_timeout()),
+        None,
+        true,
+        CommandMode::WorktreeSync(reservation),
+    )?;
+    if !output.status.success() {
+        return Err(git_command_failed_error(label, output));
+    }
     Ok(())
 }
 
@@ -1448,10 +1612,17 @@ pub(crate) fn run_git_capture_bytes_within(
     wait: Option<Duration>,
     cancellation: &CancellationToken,
 ) -> Result<Option<Vec<u8>>> {
-    let Some(wait) = wait else {
+    let Some(deadline) = wait.map(ProcessDeadline::after) else {
         return run_git_capture_bytes_cancellable(cmd, label, cancellation).map(Some);
     };
-    match run_command_with_timeout(cmd, label, wait, Some(cancellation)) {
+    match run_command_with_timeout_auth_activity(
+        cmd,
+        label,
+        CommandTimeout::Deadline(deadline),
+        Some(cancellation),
+        true,
+        CommandMode::Standard,
+    ) {
         Ok(output) if output.status.success() => Ok(Some(output.stdout)),
         Ok(output) => Err(git_command_failed_error(label, output)),
         Err(error)

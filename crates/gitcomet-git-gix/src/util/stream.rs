@@ -6,8 +6,8 @@ pub(super) fn spawn_read_pipe(
     pipe: Option<impl std::io::Read + Send + 'static>,
     activity: Option<(mpsc::Sender<(GitOutputStream, String)>, GitOutputStream)>,
     liveness: LivenessClock,
-) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
+) -> io::Result<thread::JoinHandle<Vec<u8>>> {
+    thread::Builder::new().spawn(move || {
         let mut buf = Vec::new();
         let mut stream_pending = Vec::new();
         if let Some(mut reader) = pipe {
@@ -139,12 +139,12 @@ impl ActivityOutputBuffer {
 
 pub(super) fn start_activity_output_aggregator(
     context: Option<&GitOperationContext>,
-) -> ActivityOutputAggregator {
+) -> io::Result<ActivityOutputAggregator> {
     let Some(context) = context.cloned() else {
-        return (None, None);
+        return Ok((None, None));
     };
     let (sender, receiver) = mpsc::channel::<(GitOutputStream, String)>();
-    let handle = thread::spawn(move || {
+    let handle = thread::Builder::new().spawn(move || {
         let mut buffer = ActivityOutputBuffer::default();
         loop {
             match receiver.recv_timeout(buffer.wait(Instant::now())) {
@@ -168,8 +168,8 @@ pub(super) fn start_activity_output_aggregator(
                 chunks: buffer.take(),
             });
         }
-    });
-    (Some(sender), Some(handle))
+    })?;
+    Ok((Some(sender), Some(handle)))
 }
 
 pub(super) fn join_activity_output_aggregator(handle: Option<thread::JoinHandle<()>>) {

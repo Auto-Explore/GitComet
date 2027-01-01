@@ -4,8 +4,8 @@ use super::history::gix_head_id_or_none;
 use super::{GixRepo, object_id_from_commit_id, oid_to_arc_str};
 use crate::util::{
     bytes_to_text_preserving_utf8, fnv1a_64, git_index_write_cmd_for, git_workdir_cmd_for,
-    push_literal_paths, run_git_simple, run_git_with_output, stable_path_bytes,
-    submodule_script_path,
+    push_literal_paths, run_git_metadata_output, run_git_simple, run_git_with_output,
+    stable_path_bytes, submodule_script_path,
 };
 use diff_summary::{submodule_commit_diff_summary, submodule_worktree_diff_summary};
 use gitcomet_core::domain::{
@@ -1722,7 +1722,7 @@ fn git_config_get_bool_global(trust_root: &Path, key: &str) -> Result<Option<boo
         .arg("--get")
         .arg(key);
 
-    let output = cmd.output().map_err(Error::from)?;
+    let output = run_git_metadata_output(cmd, "git config --global --type=bool --get")?;
 
     if output.status.success() {
         let value = bytes_to_text_preserving_utf8(&output.stdout);

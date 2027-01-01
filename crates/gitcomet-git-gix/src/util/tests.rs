@@ -104,7 +104,7 @@ fn activity_output_drains_final_partial_batch_on_disconnect() {
             captured.lock().unwrap().extend(chunks);
         }
     });
-    let (sender, handle) = start_activity_output_aggregator(Some(&context));
+    let (sender, handle) = start_activity_output_aggregator(Some(&context)).unwrap();
     sender
         .as_ref()
         .unwrap()
@@ -782,7 +782,7 @@ fn run_command_with_timeout_returns_structured_timeout_failure() {
 fn git_timeout_reason_survives_nonempty_output() {
     let error = git_timeout_error(
         "git -C /repo pull --rebase --no-prune -- origin refs/heads/main",
-        Duration::from_secs(300),
+        CommandTimeout::Silence(Duration::from_secs(300)),
         None,
         b"Updating abc123..def456\n".to_vec(),
         b"Receiving objects: 45%\r".to_vec(),
@@ -823,6 +823,19 @@ fn git_command_wait_poll_is_short_for_fast_commands_and_capped_for_slow_ones() {
         git_command_wait_poll(Duration::from_millis(50), Duration::ZERO),
         None
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn history_rename_wait_is_not_extended_by_progress() {
+    let output = run_git_capture_bytes_within(
+        shell_command("for i in 1 2 3 4 5 6; do echo tick; sleep 0.1; done"),
+        "git synthetic",
+        Some(Duration::from_millis(300)),
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    assert!(output.is_none());
 }
 
 #[cfg(unix)]
@@ -2221,23 +2234,26 @@ fn a_command_cancelled_while_queued_for_the_process_budget_never_starts() {
         .expect("take the only slot");
     let cancellation = CancellationToken::new();
     thread::scope(|scope| {
-        let queued = scope.spawn(|| {
-            with_git_process_budget(&BUDGET, || {
+        let (tx, rx) = mpsc::channel();
+        let token = cancellation.clone();
+        scope.spawn(move || {
+            let result = with_git_process_budget(&BUDGET, || {
                 run_command_with_timeout(
                     Command::new("gitcomet-command-that-must-not-be-spawned"),
                     "git queued",
                     Duration::from_secs(30),
-                    Some(&cancellation),
+                    Some(&token),
                 )
-            })
+            });
+            let _ = tx.send(result);
         });
-        thread::sleep(Duration::from_millis(100));
-        assert!(!queued.is_finished(), "the command must wait for a slot");
+        BUDGET.wait_for_waiter();
         cancellation.cancel();
-        let error = queued.join().expect("join command thread").unwrap_err();
+        let result = rx.recv_timeout(Duration::from_secs(2));
+        drop(held);
+        let error = result.expect("cancelled while still queued").unwrap_err();
         assert!(matches!(error.kind(), ErrorKind::Cancelled), "{error}");
     });
-    drop(held);
     assert_eq!(BUDGET.peak(), 1);
 }
 
@@ -2256,4 +2272,64 @@ fn user_operations_run_while_background_commands_fill_the_process_budget() {
         .expect("a user operation takes the reserved slot");
     assert!(output.status.success());
     assert_eq!(BUDGET.peak(), 2);
+}
+
+#[test]
+fn failed_git_service_start_returns_its_slot() {
+    use super::process_budget::{ProcessBudget, with_git_process_budget};
+    static BUDGET: ProcessBudget = ProcessBudget::new(1, 0);
+    let result = with_git_process_budget(&BUDGET, || {
+        start_git_service(
+            Command::new("gitcomet-test-missing-service"),
+            "test service",
+        )
+    });
+    assert!(matches!(result.unwrap_err().kind(), ErrorKind::Backend(_)));
+    assert_eq!(BUDGET.peak(), 1);
+    assert_eq!(BUDGET.in_use(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn git_service_keeps_its_slot_until_exit() {
+    use super::process_budget::{ProcessBudget, with_git_process_budget};
+    static BUDGET: ProcessBudget = ProcessBudget::new(1, 0);
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = shell_command("for i in 1 2 3 4 5; do test -e release && exit 0; sleep 1; done");
+    cmd.current_dir(dir.path());
+    with_git_process_budget(&BUDGET, || start_git_service(cmd, "test service")).unwrap();
+    assert_eq!(BUDGET.in_use(), 1);
+    std::fs::write(dir.path().join("release"), "").unwrap();
+    let start = Instant::now();
+    while BUDGET.in_use() != 0 {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn history_rename_wait_expires_in_the_queue_without_spawning_git() {
+    use super::process_budget::{ProcessBudget, ProcessPriority, with_git_process_budget};
+    static BUDGET: ProcessBudget = ProcessBudget::new(1, 0);
+    let held = BUDGET
+        .acquire(ProcessPriority::Background, || false)
+        .unwrap();
+    thread::scope(|scope| {
+        let (tx, rx) = mpsc::channel();
+        scope.spawn(move || {
+            let result = with_git_process_budget(&BUDGET, || {
+                run_git_capture_bytes_within(
+                    Command::new("gitcomet-command-that-must-not-be-spawned"),
+                    "git log",
+                    Some(Duration::from_millis(100)),
+                    &CancellationToken::new(),
+                )
+            });
+            let _ = tx.send(result);
+        });
+        let result = rx.recv_timeout(Duration::from_secs(2));
+        drop(held);
+        assert_eq!(result.expect("expired while still queued").unwrap(), None);
+    });
+    assert_eq!(BUDGET.in_use(), 0);
 }
