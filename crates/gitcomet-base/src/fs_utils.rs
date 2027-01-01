@@ -125,6 +125,13 @@ pub fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     temporary.write_all(bytes)?;
     make_file_private(temporary.as_file());
     temporary.as_file().sync_all()?;
+    persist_replacing_file(temporary, path)
+}
+
+/// Atomically publish a file staged beside `path`. The caller controls the
+/// staged file's contents, permissions and durability before handing it over.
+/// On Windows a short-lived reader can prevent replacing the destination.
+pub fn persist_replacing_file(temporary: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         persist_with_windows_retry(temporary, |temporary| temporary.persist(path))
@@ -137,7 +144,7 @@ pub fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 // MoveFileExW can deny replacement while a reader holds the destination open,
-// even with Rust's default sharing flags. Retry the same synced temporary file
+// even with Rust's default sharing flags. Retry the same staged file
 // so a brief read (or a scanner's handle) cannot discard the user's last save.
 #[cfg(any(windows, test))]
 fn persist_with_windows_retry(

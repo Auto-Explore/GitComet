@@ -158,6 +158,7 @@ fn crlf_streamed_terminal_slice_reconciles_stale_index_and_hit_testing() {
             source_len,
             indexed_display_len,
             false,
+            true,
         );
         assert_eq!(
             take_file_slice_bytes_read_for_tests(),
@@ -220,7 +221,12 @@ fn crlf_streamed_terminal_slice_reconciles_stale_index_and_hit_testing() {
 fn revealed_wrapped_payload_retains_interior_and_terminal_markers() {
     let raw = "ab\rcd\r";
     let styled = build_cached_diff_styled_text_from_relative_highlights(4, raw, &[]);
-    for (range, expected) in [(0..3, "ab␍"), (3..6, "cd␍↵")] {
+    for (range, is_last, expected) in [
+        (0..3, false, "ab␍"),
+        (3..6, true, "cd␍↵"),
+        (3..6, false, "cd␍"),
+        (6..6, true, "↵"),
+    ] {
         let payload = diff_text_paint_payload(
             4,
             Some(&styled),
@@ -230,13 +236,25 @@ fn revealed_wrapped_payload_retains_interior_and_terminal_markers() {
             DiffTextRegion::Inline,
             Some(DiffTextWrapSlice {
                 wrap_ix: 0,
-                wrap_columns: 3,
+                primary_is_last: is_last,
+                secondary_is_last: is_last,
                 primary_range: super::super::DiffWrapByteRange::from_range(range.clone()),
-                secondary_range: super::super::DiffWrapByteRange::from_range(range),
+                secondary_range: super::super::DiffWrapByteRange::from_range(range.clone()),
             }),
         );
         assert_eq!(payload.text.as_ref(), expected);
-        assert_eq!(payload.offset_map.unwrap().source_len(), 3);
+        assert_eq!(payload.offset_map.unwrap().source_len(), range.len());
+        let slice =
+            build_cached_diff_styled_text_from_relative_highlights(4, &raw[range.clone()], &[]);
+        let streamed = prepare_streamed_diff_slice_for_paint(
+            &slice,
+            &range,
+            raw.len(),
+            raw.len(),
+            true,
+            is_last,
+        );
+        assert_eq!(streamed.styled.text.as_ref(), expected);
     }
 }
 

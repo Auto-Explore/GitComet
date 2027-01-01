@@ -90,8 +90,9 @@ pub(super) fn prepare_streamed_diff_slice_for_paint(
     source_len: usize,
     indexed_display_len: usize,
     reveal_whitespace_chars: bool,
+    is_last_slice: bool,
 ) -> PreparedStreamedDiffSlice {
-    let ends_at_line_end = source_range.end == source_len;
+    let ends_at_line_end = source_range.end == source_len && is_last_slice;
     if reveal_whitespace_chars {
         return PreparedStreamedDiffSlice {
             styled: whitespace_visible_styled_text(styled, ends_at_line_end),
@@ -259,11 +260,12 @@ pub(super) fn whitespace_marker_len(ch: char) -> usize {
 fn display_range_for_source_range(
     map: &DiffTextOffsetMap,
     source_range: &Range<usize>,
+    is_last: bool,
 ) -> Range<usize> {
     let source_start = source_range.start.min(map.source_len());
     let source_end = source_range.end.min(map.source_len());
     let display_start = map.display_offset_for_source(source_start);
-    let display_end = if source_end >= map.source_len() {
+    let display_end = if is_last && source_end >= map.source_len() {
         map.display_len()
     } else {
         map.display_offset_for_source(source_end)
@@ -804,7 +806,13 @@ pub(super) fn diff_text_paint_payload(
             let source_range = wrap.range_for_region(region);
             let display_range = offset_map
                 .as_ref()
-                .map(|map| display_range_for_source_range(map, &source_range))
+                .map(|map| {
+                    display_range_for_source_range(
+                        map,
+                        &source_range,
+                        wrap.is_last_for_region(region),
+                    )
+                })
                 .unwrap_or_else(|| source_range.clone());
             let ends_at_line_end = display_range.end == styled.text.len();
             wrapped = display_styled_slice(styled, display_range.clone(), ends_at_line_end);

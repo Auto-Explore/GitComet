@@ -2,7 +2,7 @@
 //! clone effect.
 //!
 //! Git and SSH run an askpass helper to obtain credentials without a TTY.
-//! GitComet stages the user's credentials in [`super::stage_git_auth`] and
+//! GitComet stages the user's credentials with [`super::ScopedStagedGitAuth`] and
 //! hands them to the helper through environment variables, so secrets never
 //! appear on a command line. Prompt text the helper echoes back to its log
 //! files records whether each request received a response. Independently

@@ -223,16 +223,6 @@ fn a_pinned_branch_and_its_copy_in_the_tree_open_on_their_own() {
 
 #[test]
 fn opening_details_in_a_50k_row_list_reuses_its_searched_rows() {
-    crate::perf_alloc::in_allocation_test_process(
-        concat!(
-            module_path!(),
-            "::opening_details_in_a_50k_row_list_reuses_its_searched_rows"
-        ),
-        check_large_list_expansion,
-    );
-}
-
-fn check_large_list_expansion() {
     let count = 25_000;
     let mut repo = repo_state(RepoId(1), "/tmp/repo");
     repo.head_branch = Loadable::Ready("topic-000000".into());

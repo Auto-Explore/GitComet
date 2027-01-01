@@ -6,8 +6,8 @@ use gitcomet_core::test_support::git_tool::{
     commit_all, configure_mergetool_command, configure_mergetool_selection,
     configure_mergetool_trust_exit_code, has_unmerged_entries_for_path,
     import_conflict_base_and_theirs, init_repo, output_text, run_git, run_git_capture,
-    run_git_capture_in, run_git_capture_with_env, run_git_with_stdin, setup_overlapping_conflict,
-    shell_quote, write_file,
+    run_git_capture_in, run_git_capture_with_env, run_git_with_stdin,
+    setup_delete_delete_rename_conflict, setup_overlapping_conflict, shell_quote, write_file,
 };
 #[path = "support/gitcomet_bin.rs"]
 mod gitcomet_test_bin;
@@ -118,38 +118,6 @@ fn configure_meld_path_override_to_gitcomet(repo: &Path, trust_exit_code: bool) 
             ("mergetool.keepBackup", "false"),
         ],
     );
-}
-
-/// Create the t7610-style rename/rename setup that presents as a delete/delete
-/// conflict at `a/a/file.txt` when merging `move-to-b` into `move-to-c`.
-///
-/// Returns `true` when a merge conflict is present and mergetool scenarios
-/// should run. Some git versions may auto-resolve; callers can skip on `false`.
-fn setup_delete_delete_rename_conflict(repo: &Path) -> bool {
-    init_repo(repo);
-
-    // Base file at a/a/file.txt
-    fs::create_dir_all(repo.join("a/a")).unwrap();
-    write_file(repo, "a/a/file.txt", "one\ntwo\n3\n4\n");
-    commit_all(repo, "base file");
-
-    // move-to-b branch: rename + edit.
-    run_git(repo, &["checkout", "-b", "move-to-b"]);
-    fs::create_dir_all(repo.join("b/b")).unwrap();
-    run_git(repo, &["mv", "a/a/file.txt", "b/b/file.txt"]);
-    write_file(repo, "b/b/file.txt", "one\ntwo\n4\n");
-    commit_all(repo, "move to b");
-
-    // move-to-c branch: rename + edit.
-    run_git(repo, &["checkout", "main"]);
-    run_git(repo, &["checkout", "-b", "move-to-c"]);
-    fs::create_dir_all(repo.join("c/c")).unwrap();
-    run_git(repo, &["mv", "a/a/file.txt", "c/c/file.txt"]);
-    write_file(repo, "c/c/file.txt", "one\ntwo\n3\n");
-    commit_all(repo, "move to c");
-
-    let merge_output = run_git_capture(repo, &["merge", "move-to-b"]);
-    !merge_output.status.success()
 }
 
 fn read_recorded_argv(log_path: &Path) -> Vec<String> {
@@ -824,10 +792,7 @@ fn git_mergetool_delete_delete_choice_d_deletes_original_path() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path();
 
-    if !setup_delete_delete_rename_conflict(repo) {
-        // Auto-resolved by git version under test.
-        return;
-    }
+    setup_delete_delete_rename_conflict(repo);
 
     configure_gitcomet_mergetool(repo);
 
@@ -836,6 +801,10 @@ fn git_mergetool_delete_delete_choice_d_deletes_original_path() {
     assert!(
         output.status.success(),
         "expected delete/delete resolution with 'd' to succeed\n{text}"
+    );
+    assert!(
+        !has_unmerged_entries_for_path(repo, "a/a/file.txt"),
+        "{text}"
     );
     assert!(
         !repo.join("a/a/file.txt").exists(),
@@ -849,9 +818,7 @@ fn git_mergetool_delete_delete_choice_m_keeps_modified_destination() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path();
 
-    if !setup_delete_delete_rename_conflict(repo) {
-        return;
-    }
+    setup_delete_delete_rename_conflict(repo);
 
     configure_gitcomet_mergetool(repo);
 
@@ -860,6 +827,10 @@ fn git_mergetool_delete_delete_choice_m_keeps_modified_destination() {
     assert!(
         output.status.success(),
         "expected delete/delete resolution with 'm' to succeed\n{text}"
+    );
+    assert!(
+        !has_unmerged_entries_for_path(repo, "a/a/file.txt"),
+        "{text}"
     );
     assert!(
         repo.join("b/b/file.txt").exists(),
@@ -877,9 +848,7 @@ fn git_mergetool_delete_delete_choice_a_aborts_with_nonzero() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path();
 
-    if !setup_delete_delete_rename_conflict(repo) {
-        return;
-    }
+    setup_delete_delete_rename_conflict(repo);
 
     configure_gitcomet_mergetool(repo);
 
@@ -888,6 +857,10 @@ fn git_mergetool_delete_delete_choice_a_aborts_with_nonzero() {
     assert!(
         !output.status.success(),
         "expected delete/delete 'a' abort to return non-zero\n{text}"
+    );
+    assert!(
+        has_unmerged_entries_for_path(repo, "a/a/file.txt"),
+        "{text}"
     );
     assert!(
         !repo.join("a/a/file.txt").exists(),
@@ -902,20 +875,26 @@ fn git_mergetool_keep_temporaries_delete_delete_abort_keeps_stage_files() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path();
 
-    if !setup_delete_delete_rename_conflict(repo) {
-        // Some git versions may auto-resolve this rename/rename setup.
-        return;
-    }
+    setup_delete_delete_rename_conflict(repo);
 
     configure_gitcomet_mergetool(repo);
-    run_git(repo, &["config", "mergetool.keepTemporaries", "true"]);
-    run_git(repo, &["config", "mergetool.writeToTemp", "false"]);
+    append_config(
+        repo,
+        &[
+            ("mergetool.keepTemporaries", "true"),
+            ("mergetool.writeToTemp", "false"),
+        ],
+    );
 
     let output = run_git_with_stdin(repo, &["mergetool", "a/a/file.txt"], "a\n");
     let text = output_text(&output);
     assert!(
         !output.status.success(),
         "expected abort to return non-zero for delete/delete conflict\n{text}"
+    );
+    assert!(
+        has_unmerged_entries_for_path(repo, "a/a/file.txt"),
+        "{text}"
     );
 
     let temp_dir = repo.join("a/a");

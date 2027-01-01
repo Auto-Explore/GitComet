@@ -16,8 +16,8 @@ use std::alloc::System as Allocator;
 #[cfg(not(test))]
 pub type PerfTrackingAllocator = stats_alloc::StatsAlloc<Allocator>;
 
-/// `StatsAlloc` always counts, and the tests' threads would compete for its
-/// counters on every allocation.
+/// `StatsAlloc` counts every thread, so tests running in parallel would add to
+/// each other's measurements and compete for its counters.
 #[cfg(test)]
 pub type PerfTrackingAllocator = gitcomet_tree_sitter_alloc::MeasuredAllocator<Allocator>;
 
@@ -169,43 +169,6 @@ impl From<TreeSitterAllocMetrics> for PerfAllocMetrics {
     }
 }
 
-/// Run an allocation assertion alone because the metrics count allocations
-/// from every thread in the process.
-///
-/// The test runner's own thread is still there. It allocates once, when it
-/// starts to wait for the test, and that can fall into the measurement. So a
-/// guard fails only when it fails in three processes in a row, which code that
-/// allocates always does.
-#[cfg(test)]
-pub(crate) fn in_allocation_test_process(full_name: &str, guard: impl FnOnce()) {
-    const CHILD: &str = "GITCOMET_ALLOCATION_TEST_CHILD";
-    let (_, test_name) = full_name.split_once("::").expect("qualified test name");
-    let completed = format!("allocation guard completed: {test_name}");
-    if let Some(child_name) = std::env::var_os(CHILD) {
-        assert_eq!(child_name, std::ffi::OsStr::new(test_name));
-        guard();
-        eprintln!("{completed}");
-        return;
-    }
-
-    let mut failure = String::new();
-    for _ in 0..3 {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
-            .env(CHILD, test_name)
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if output.status.success() && stderr.lines().filter(|line| *line == completed).count() == 1
-        {
-            return;
-        }
-        failure = format!("{}\nstdout:\n{stdout}\nstderr:\n{stderr}", output.status);
-    }
-    panic!("allocation guard {test_name} did not complete: {failure}");
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,15 +179,30 @@ mod tests {
     #[test]
     fn measure_allocations_tracks_requested_bytes() {
         let (_value, metrics) = measure_allocations(|| vec![0u8; 256]);
-        assert!(metrics.alloc_ops > 0);
-        assert!(metrics.alloc_bytes >= 256);
+        assert_eq!(metrics.alloc_ops, 1);
+        assert_eq!(metrics.alloc_bytes, 256);
+    }
+
+    #[test]
+    fn a_measurement_never_counts_another_threads_measurement() {
+        std::thread::scope(|scope| {
+            for thread in 0..8 {
+                scope.spawn(move || {
+                    for _ in 0..200 {
+                        if thread % 2 == 0 {
+                            measure_allocations(|| std::hint::black_box(vec![0u8; 64]));
+                        } else {
+                            let (_, metrics) = measure_allocations(|| {});
+                            assert!(metrics.is_zero(), "{metrics:?}");
+                        }
+                    }
+                });
+            }
+        });
     }
 
     #[test]
     fn stats_conversion_tracks_net_alloc_bytes() {
-        // `measure_allocations` observes a process-global allocator, so parallel
-        // test activity can perturb live net bytes. Cover the net-byte math with
-        // a deterministic `Stats` conversion instead.
         let metrics = PerfAllocMetrics::from(Stats {
             allocations: 3,
             deallocations: 1,

@@ -3,9 +3,8 @@
 use crate::git_cli::{git_stdout, run_git};
 use crate::squash::rewrite_by_rebase;
 use gitcomet_core::auth::{
-    AuthOutcome, GitAuthKind, SSH_PASSPHRASE_PROMPT_MARKER, StagedGitAuth,
-    clear_session_passphrase, clear_staged_git_auth, load_session_passphrases,
-    stage_git_auth_for_current_thread,
+    AuthOutcome, GitAuthKind, SSH_PASSPHRASE_PROMPT_MARKER, StagedGitAuth, clear_staged_git_auth,
+    load_session_passphrases, stage_git_auth_for_current_thread,
 };
 use gitcomet_core::domain::CommitId;
 use gitcomet_core::error::ErrorKind;
@@ -18,7 +17,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use crate::{auth_test_lock, test_git_env};
+use crate::test_git_env;
 
 const PASSPHRASE: &str = "correct horse battery staple";
 
@@ -30,6 +29,18 @@ fn ssh_signing_available() -> bool {
             String::from_utf8_lossy(&output.stderr).contains("-Y")
                 || String::from_utf8_lossy(&output.stdout).contains("-Y")
         })
+}
+
+fn in_signing_child(name: &str) -> bool {
+    if !crate::in_isolated_auth_test(module_path!(), name) {
+        return false;
+    }
+    if !ssh_signing_available() {
+        eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
+        return false;
+    }
+    test_git_env::ensure_initialized();
+    true
 }
 
 fn init_signing_repo(dir: &Path) -> std::path::PathBuf {
@@ -86,14 +97,9 @@ fn open(repo: &Path) -> std::sync::Arc<dyn GitRepository> {
 
 #[test]
 fn missing_ssh_signing_passphrase_preserves_the_observed_prompt() {
-    if !ssh_signing_available() {
-        eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
+    if !in_signing_child("missing_ssh_signing_passphrase_preserves_the_observed_prompt") {
         return;
     }
-    let _auth_guard = auth_test_lock();
-    test_git_env::ensure_initialized();
-    clear_staged_git_auth();
-    clear_session_passphrase();
     let dir = tempfile::tempdir().expect("create temp directory");
     let repo = init_signing_repo(dir.path());
 
@@ -117,19 +123,15 @@ fn missing_ssh_signing_passphrase_preserves_the_observed_prompt() {
 
 #[test]
 fn independently_validated_ssh_signing_passphrase_is_reused_for_the_session() {
+    if !in_signing_child("independently_validated_ssh_signing_passphrase_is_reused_for_the_session")
+    {
+        return;
+    }
     use gitcomet_core::auth::{
         AuthChallenge, PassphraseValidation, remember_verified_passphrase, validate_passphrase,
     };
     use gitcomet_core::services::CancellationToken;
 
-    if !ssh_signing_available() {
-        eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
-        return;
-    }
-    let _auth_guard = auth_test_lock();
-    test_git_env::ensure_initialized();
-    clear_staged_git_auth();
-    clear_session_passphrase();
     let dir = tempfile::tempdir().expect("create temp directory");
     let repo = init_signing_repo(dir.path());
 
@@ -182,20 +184,15 @@ fn independently_validated_ssh_signing_passphrase_is_reused_for_the_session() {
     open(&repo)
         .commit_with_outcome("second signed commit")
         .expect("second signed commit should reuse the session passphrase");
-
-    clear_session_passphrase();
 }
 
 #[test]
 fn successful_signing_does_not_promote_an_unvalidated_staged_answer_to_cache() {
-    if !ssh_signing_available() {
-        eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
+    if !in_signing_child(
+        "successful_signing_does_not_promote_an_unvalidated_staged_answer_to_cache",
+    ) {
         return;
     }
-    let _auth_guard = auth_test_lock();
-    test_git_env::ensure_initialized();
-    clear_staged_git_auth();
-    clear_session_passphrase();
     let dir = tempfile::tempdir().expect("create temp directory");
     let repo = init_signing_repo(dir.path());
     stage_git_auth_for_current_thread(StagedGitAuth {
@@ -222,25 +219,19 @@ fn successful_signing_does_not_promote_an_unvalidated_staged_answer_to_cache() {
         missing.auth_outcome(),
         Some(AuthOutcome::NeedsInput(_))
     ));
-    clear_session_passphrase();
 }
 
 #[test]
 fn unlocked_ssh_key_survives_pull_refused_for_local_changes() {
+    if !in_signing_child("unlocked_ssh_key_survives_pull_refused_for_local_changes") {
+        return;
+    }
     use gitcomet_core::auth::{
         PassphraseValidation, remember_verified_passphrase, validate_passphrase,
     };
     use gitcomet_core::error::GitFailureId;
     use gitcomet_core::services::{CancellationToken, PullMode};
 
-    if !ssh_signing_available() {
-        eprintln!("skipping: ssh-keygen is unavailable");
-        return;
-    }
-    let _auth_guard = auth_test_lock();
-    test_git_env::ensure_initialized();
-    clear_staged_git_auth();
-    clear_session_passphrase();
     let dir = tempfile::Builder::new().prefix("gc-").tempdir().unwrap();
     let source = init_signing_repo(dir.path());
     run_git(
@@ -389,19 +380,13 @@ fn unlocked_ssh_key_survives_pull_refused_for_local_changes() {
     };
     assert_eq!(conflict.id(), GitFailureId::StoppedAtConflicts);
     assert_eq!(conflict.auth_outcome(), Some(&AuthOutcome::Verified));
-    clear_session_passphrase();
 }
 
 #[test]
 fn revert_needing_a_signing_passphrase_resumes_when_replayed() {
-    if !ssh_signing_available() {
-        eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
+    if !in_signing_child("revert_needing_a_signing_passphrase_resumes_when_replayed") {
         return;
     }
-    let _auth_guard = auth_test_lock();
-    test_git_env::ensure_initialized();
-    clear_staged_git_auth();
-    clear_session_passphrase();
     let dir = tempfile::tempdir().expect("create temp directory");
     let repo = init_signing_repo(dir.path());
     run_git(
@@ -450,20 +435,13 @@ fn revert_needing_a_signing_passphrase_resumes_when_replayed() {
             .unwrap(),
         SequencerState::None
     );
-
-    clear_session_passphrase();
 }
 
 #[test]
 fn reword_head_retries_signing_without_committing_staged_changes() {
-    if !ssh_signing_available() {
-        eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
+    if !in_signing_child("reword_head_retries_signing_without_committing_staged_changes") {
         return;
     }
-    let _auth_guard = auth_test_lock();
-    test_git_env::ensure_initialized();
-    clear_staged_git_auth();
-    clear_session_passphrase();
     let dir = tempfile::tempdir().unwrap();
     let repo = init_signing_repo(dir.path());
     run_git(
@@ -520,19 +498,13 @@ fn reword_head_retries_signing_without_committing_staged_changes() {
         "Signed message"
     );
     assert!(git_stdout(&repo, &["cat-file", "-p", "HEAD"]).contains("gpgsig"));
-    clear_session_passphrase();
 }
 
 #[test]
 fn reword_signing_continuation_keeps_its_target_through_repeated_failures() {
-    if !ssh_signing_available() {
-        eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
+    if !in_signing_child("reword_signing_continuation_keeps_its_target_through_repeated_failures") {
         return;
     }
-    let _auth_guard = auth_test_lock();
-    test_git_env::ensure_initialized();
-    clear_staged_git_auth();
-    clear_session_passphrase();
     let dir = tempfile::tempdir().unwrap();
     let repo = init_signing_repo(dir.path());
     rewrite_by_rebase(&repo);
@@ -675,19 +647,13 @@ fn reword_signing_continuation_keeps_its_target_through_repeated_failures() {
         git_stdout(&repo, &["log", "-1", "--format=%B", "HEAD^"]),
         "Signed again"
     );
-    clear_session_passphrase();
 }
 
 #[test]
 fn reword_continue_keeps_a_later_signing_challenge_after_making_progress() {
-    if !ssh_signing_available() {
-        eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
+    if !in_signing_child("reword_continue_keeps_a_later_signing_challenge_after_making_progress") {
         return;
     }
-    let _auth_guard = auth_test_lock();
-    test_git_env::ensure_initialized();
-    clear_staged_git_auth();
-    clear_session_passphrase();
     let dir = tempfile::tempdir().unwrap();
     let repo = init_signing_repo(dir.path());
     rewrite_by_rebase(&repo);
@@ -788,24 +754,17 @@ fn reword_continue_keeps_a_later_signing_challenge_after_making_progress() {
         git_stdout(&repo, &["log", "-1", "--format=%B"]),
         "Descendant"
     );
-    clear_session_passphrase();
 }
 
 /// `git history` signs every commit before it moves the branch: without the
 /// passphrase there is nothing to resume, and the retry starts over.
 #[test]
 fn reword_in_place_starts_over_with_the_signing_passphrase() {
-    if !ssh_signing_available() {
-        eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
+    if !crate::git_is_at_least(GitVersion::HISTORY_SQUASH)
+        || !in_signing_child("reword_in_place_starts_over_with_the_signing_passphrase")
+    {
         return;
     }
-    if !crate::git_is_at_least(GitVersion::HISTORY_SQUASH) {
-        return;
-    }
-    let _auth_guard = auth_test_lock();
-    test_git_env::ensure_initialized();
-    clear_staged_git_auth();
-    clear_session_passphrase();
     let dir = tempfile::tempdir().unwrap();
     let repo = init_unsigned_history(dir.path());
     let target = CommitId(git_stdout(&repo, &["rev-parse", "HEAD^"]).into());
@@ -841,7 +800,6 @@ fn reword_in_place_starts_over_with_the_signing_passphrase() {
         .reword_commit_with_output(&target, "Signed target")
         .unwrap();
     clear_staged_git_auth();
-    clear_session_passphrase();
     assert_eq!(
         outcome.rewritten_id,
         Some(CommitId(git_stdout(&repo, &["rev-parse", "HEAD^"]).into()))
@@ -863,17 +821,11 @@ fn reword_in_place_starts_over_with_the_signing_passphrase() {
 /// passphrase has to leave one.
 #[test]
 fn squash_without_the_signing_passphrase_pauses_a_rebase() {
-    if !ssh_signing_available() {
-        eprintln!("skipping: ssh-keygen with `-Y sign` is unavailable");
+    if !crate::git_is_at_least(GitVersion::HISTORY_SQUASH)
+        || !in_signing_child("squash_without_the_signing_passphrase_pauses_a_rebase")
+    {
         return;
     }
-    if !crate::git_is_at_least(GitVersion::HISTORY_SQUASH) {
-        return;
-    }
-    let _auth_guard = auth_test_lock();
-    test_git_env::ensure_initialized();
-    clear_staged_git_auth();
-    clear_session_passphrase();
     let dir = tempfile::tempdir().unwrap();
     let repo = init_unsigned_history(dir.path());
     let base = git_stdout(&repo, &["rev-parse", "HEAD~3"]);

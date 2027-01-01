@@ -104,17 +104,14 @@ fn unborn_repository_watches_subfolders_without_creating_index() {
         !rules.failed,
         "a missing first index is a valid empty snapshot"
     );
-    let (_watcher, outcome, rx) = rules.start_watcher(&root);
+    let (watcher, outcome) = rules.start_watcher(&root);
     assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
-    ready(&root, &rx);
+    watcher.events.ready(&root);
     fs::write(root.join("source/file.txt"), "after").unwrap();
     fs::write(root.join("node_modules/pkg/ignored"), "churn").unwrap();
-    let events = drain_monitor(&rx, Duration::from_secs(3));
-    assert!(
-        events
-            .iter()
-            .any(|event| event.paths.contains(&root.join("source/file.txt")))
-    );
+    let events = watcher
+        .events
+        .collect(vec![root.join("source/file.txt")], QUIET_WINDOW);
     assert!(
         events
             .iter()
@@ -135,6 +132,57 @@ fn corrupt_index_is_not_treated_as_an_empty_repository() {
     index[..4].copy_from_slice(b"BAD!");
     fs::write(path, index).unwrap();
     assert!(load_gitignore_rules(&root).failed);
+}
+
+#[test]
+fn root_restored_after_failed_registration_recovers_on_revalidation() {
+    restored_root_recovers(false);
+}
+
+#[test]
+fn index_change_after_failed_registration_restores_full_coverage() {
+    restored_root_recovers(true);
+}
+
+fn restored_root_recovers(change_index: bool) {
+    let temp = unique_temp_dir("gitcomet-registration-gap");
+    let base = normalized(&temp.path().canonicalize().unwrap());
+    let root = base.join("repository");
+    let parked = base.join("parked");
+    init_repo_for_ignore_tests(&root);
+    let coverage = Arc::new(MonitorCoverage::default());
+    let mut move_once = Some((root.clone(), parked.clone()));
+    let monitor = RunningMonitor::start_custom(
+        &root,
+        Arc::new(gitcomet_git_gix::GixBackend),
+        MonitorConfig {
+            before_registration: Some(Box::new(move || {
+                if let Some((from, to)) = move_once.take() {
+                    fs::rename(from, to).unwrap();
+                }
+            })),
+            coverage: coverage.clone(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        coverage.get(),
+        RepoWatchCoverage::Disabled(WatchDisabledReason::NativeUnavailable)
+    );
+    // Restore the same directory so the policy inputs still match discovery.
+    // When the root returns between the policy and index checks, only the
+    // index can look different. Reproduce that observation without a race.
+    if change_index {
+        fs::remove_file(parked.join(".git/index")).unwrap();
+    }
+    fs::rename(&parked, &root).unwrap();
+    monitor.revalidate();
+    monitor.drain_delivered();
+    assert_eq!(coverage.get(), RepoWatchCoverage::Full);
+    assert!(monitor.rx.try_iter().any(|message| matches!(
+        message,
+        Msg::RepoExternallyChanged { change, .. } if change.worktree && change.index && change.git_state
+    )));
 }
 
 #[test]
@@ -197,7 +245,7 @@ fn root_replacement_during_failed_discovery_retries_with_the_new_repository() {
         "the first discovery must fail in the rename gap"
     );
 
-    let (_watcher, outcome, _rx) = rules.start_watcher(&root);
+    let (_watcher, outcome) = rules.start_watcher(&root);
     assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
     assert!(!rules.failed);
     assert!(!rules.is_ignored_rel(Path::new("generated"), Some(true)));
@@ -216,8 +264,8 @@ fn changed_snapshot_during_replacement(index: bool) {
     fs::write(root.join("vendor/pkg/real.txt"), "before").unwrap();
     fs::write(root.join(".gitignore"), "vendor/\n").unwrap();
     let mut rules = load_gitignore_rules(&root);
-    let (old, _, rx) = rules.start_watcher(&root);
-    ready(&root, &rx);
+    let (old, _) = rules.start_watcher(&root);
+    old.events.ready(&root);
     drop(old);
     rules.reload(&root);
     let hook_root = root.clone();
@@ -235,17 +283,13 @@ fn changed_snapshot_during_replacement(index: bool) {
         })),
         ..Default::default()
     };
-    let (_watcher, outcome, rx) = rules.start_watcher(&root);
+    let (watcher, outcome) = rules.start_watcher(&root);
     assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
-    ready(&root, &rx);
+    watcher.events.ready(&root);
     fs::write(root.join("vendor/pkg/real.txt"), "after").unwrap();
-    let events = drain_monitor(&rx, Duration::from_secs(3));
-    assert!(
-        events
-            .iter()
-            .any(|event| event.paths.contains(&root.join("vendor/pkg/real.txt"))),
-        "replacement validated a stale ignore/index snapshot: {events:?}"
-    );
+    watcher
+        .events
+        .collect(vec![root.join("vendor/pkg/real.txt")], Duration::ZERO);
 }
 
 #[test]

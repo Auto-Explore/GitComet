@@ -173,8 +173,20 @@ impl AppStore {
     #[doc(hidden)]
     pub fn replace_snapshot_for_test(&self, state: Arc<AppState>) {
         self.reduce_queued_for_test();
-        let mut current = self.state.write().unwrap_or_else(|e| e.into_inner());
-        *current = state;
+        self.set_test_snapshot(state);
+    }
+
+    /// Drain earlier reductions and keep the worker parked until the caller
+    /// has read this exact snapshot. The guard does not hold a state lock.
+    #[must_use]
+    pub fn pause_with_snapshot_for_test(&self, state: Arc<AppState>) -> impl Drop + use<> {
+        let paused = self.pause_worker_for_test();
+        self.set_test_snapshot(state);
+        paused
+    }
+
+    fn set_test_snapshot(&self, state: Arc<AppState>) {
+        *self.state.write().unwrap_or_else(|e| e.into_inner()) = state;
     }
 
     /// Changes the state in place. A test that replaces it with a changed copy

@@ -19,6 +19,12 @@ fn multi_cherry_pick_plan(
     if !(selection.is_multi() && selection.contains(commit_id)) {
         return None;
     }
+    // Never silently cherry-pick just the listed part of a selection. The order
+    // is a stable baseline: before the editor becomes available, the
+    // repository-backed setup load follows the complete graph through
+    // unselected commits and corrects any ancestry inversions caused by clock
+    // skew.
+    let selected = super::commit_selection::rows_oldest_first(repo, &selection.commits)?;
     let lanes = crate::view::lane_colors::BranchLaneColors::for_repo(repo);
     let style = crate::view::caches::HistoryGraphStyle::for_repo(repo, &lanes);
     let initial_color = |id: &str| {
@@ -26,52 +32,32 @@ fn multi_cherry_pick_plan(
         tips.priority.assign(tips.seed(id), |_| true)
     };
     if let Some(index) = &repo.history_state.indexed.range_index {
-        let mut selected: Vec<_> = selection
-            .commits
+        let entries = selected
             .iter()
-            .filter_map(|id| index.position(id.as_ref()).map(|row| (row, id)))
+            .map(|(row, id)| {
+                let summary = repo
+                    .history_state
+                    .indexed
+                    .commit(&index.snapshot, *row)
+                    .map_or_else(String::new, |commit| commit.summary.to_string());
+                InteractiveRebaseEntry {
+                    action: InteractiveRebaseAction::Pick,
+                    commit_id: id.as_ref().to_owned(),
+                    message: summary.clone(),
+                    summary,
+                    new_message: None,
+                }
+            })
             .collect();
-        if selected.len() == selection.commits.len() {
-            selected.sort_unstable_by_key(|(row, _)| std::cmp::Reverse(*row));
-            let entries = selected
-                .iter()
-                .map(|(row, id)| {
-                    let summary = repo
-                        .history_state
-                        .indexed
-                        .commit(&index.snapshot, *row)
-                        .map_or_else(String::new, |commit| commit.summary.to_string());
-                    InteractiveRebaseEntry {
-                        action: InteractiveRebaseAction::Pick,
-                        commit_id: id.as_ref().to_owned(),
-                        message: summary.clone(),
-                        summary,
-                        new_message: None,
-                    }
-                })
-                .collect();
-            let colors = selected
-                .iter()
-                .map(|(_, id)| (id.as_ref().to_owned(), initial_color(id.as_ref())))
-                .collect();
-            return Some((entries, colors));
-        }
-        // Never silently cherry-pick just the loaded part of a selection.
-        return None;
+        let colors = selected
+            .iter()
+            .map(|(_, id)| (id.as_ref().to_owned(), initial_color(id.as_ref())))
+            .collect();
+        return Some((entries, colors));
     }
     let Loadable::Ready(page) = &repo.history_state.log else {
         return None;
     };
-
-    let mut selected = page
-        .commits
-        .iter()
-        .enumerate()
-        .filter(|(_, commit)| selection.contains(&commit.id))
-        .collect::<Vec<_>>();
-    if selected.len() < 2 {
-        return None;
-    }
 
     let branches = repo.branches.ready().map_or(&[][..], |b| b.as_slice());
     let stashes = repo.stashes.ready().map_or(&[][..], |s| s.as_slice());
@@ -87,15 +73,10 @@ fn multi_cherry_pick_plan(
         &page.commits,
         &style,
     );
-    // Use reversed page order as the stable oldest-first baseline. Before the
-    // editor becomes available, the repository-backed setup load follows the
-    // complete graph through unselected commits and corrects any ancestry
-    // inversions caused by clock skew.
-    selected.reverse();
-
     let mut entries = Vec::with_capacity(selected.len());
     let mut source_colors = Vec::with_capacity(selected.len());
-    for (page_ix, commit) in selected {
+    for (page_ix, _) in selected {
+        let commit = &page.commits[page_ix];
         entries.push(InteractiveRebaseEntry {
             action: InteractiveRebaseAction::Pick,
             commit_id: commit.id.as_ref().to_string(),
@@ -166,6 +147,20 @@ fn remote_names_to_copy(
         })
         .map(|branch| format!("{}/{}", branch.remote, branch.name))
         .collect()
+}
+
+fn permalink_entry(repo: &RepoState, sha: &str) -> Option<ContextMenuItem> {
+    let Loadable::Ready(remotes) = &repo.remotes else {
+        return None;
+    };
+    let permalink = permalink::commit_permalink(remotes, &repo.ssh_config, sha)?;
+    Some(ContextMenuItem::Entry {
+        label: "Copy commit permalink".into(),
+        icon: Some("icons/copy.svg".into()),
+        shortcut: None,
+        disabled_reason: None,
+        action: Box::new(ContextMenuAction::copy_text("Commit link", permalink)),
+    })
 }
 
 pub(super) fn model(
@@ -321,18 +316,8 @@ fn model_with_header(
             });
         }
     }
-    if let Some(permalink) = repo.and_then(|repo| match &repo.remotes {
-        Loadable::Ready(remotes) => permalink::commit_permalink(remotes, &repo.ssh_config, &sha),
-        _ => None,
-    }) {
-        items.push(ContextMenuItem::Entry {
-            label: "Copy commit permalink".into(),
-            icon: Some("icons/copy.svg".into()),
-            shortcut: None,
-            disabled_reason: None,
-            action: Box::new(ContextMenuAction::copy_text("Commit link", permalink)),
-        });
-    }
+    items.push(super::commit_messages::entry(repo_id, repo, commit_id));
+    items.extend(repo.and_then(|repo| permalink_entry(repo, &sha)));
     items.push(super::comparison_submenu(
         repo_id,
         repo,

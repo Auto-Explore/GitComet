@@ -454,6 +454,15 @@ mod tests {
 
     #[test]
     fn help_and_version_print_without_preparing_or_running() {
+        // Clap writes straight to stdout, bypassing libtest's per-test capture.
+        if !gitcomet_core::test_support::child_test::in_child(
+            "GITCOMET_TEST_HELP_AND_VERSION",
+            module_path!(),
+            "help_and_version_print_without_preparing_or_running",
+            |_| {},
+        ) {
+            return;
+        }
         for flag in ["--help", "--version"] {
             let outcome = parse(&["gitcomet", flag]).unwrap();
             let CliOutcome::Inform(info) = &outcome else {

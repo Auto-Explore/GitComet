@@ -403,6 +403,10 @@ pub(in crate::view) enum ContextMenuAction {
         repo_id: RepoId,
         commit_id: CommitId,
     },
+    CopyCommitMessages {
+        repo_id: RepoId,
+        commit_ids: Arc<Vec<CommitId>>,
+    },
     MarkForComparison {
         repo_id: RepoId,
         commit_id: CommitId,

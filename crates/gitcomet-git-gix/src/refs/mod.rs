@@ -5,6 +5,8 @@ pub(crate) mod files;
 mod reftable;
 mod revision;
 mod state;
+#[cfg(test)]
+mod tests;
 mod write;
 pub(crate) use config::reload_conditional_includes;
 pub(crate) use revision::{local_branch_rev_arg, resolve, resolve_required};
@@ -18,7 +20,7 @@ use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CancellationToken, Result};
 use gix::bstr::ByteSlice as _;
 use itertools::Itertools as _;
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,7 +130,7 @@ pub(crate) struct RefsView<'r> {
     common: Option<Arc<reftable::Stack>>,
     private: Option<Arc<reftable::Stack>>,
     other_worktrees: RefCell<std::collections::BTreeMap<std::path::PathBuf, Arc<reftable::Stack>>>,
-    files: OnceCell<gix::reference::iter::Platform<'r>>,
+    packed: files::PackedRefs,
     cancellation: CancellationToken,
 }
 
@@ -167,7 +169,7 @@ pub(crate) fn view_cancellable<'r>(
         common,
         private,
         other_worktrees: RefCell::default(),
-        files: OnceCell::new(),
+        packed: files::PackedRefs::default(),
         cancellation: cancellation.clone(),
     })
 }
@@ -441,32 +443,13 @@ impl<'r> RefsView<'r> {
         }
     }
 
-    fn files(&self) -> Result<&gix::reference::iter::Platform<'r>> {
-        if self.files.get().is_none() {
-            let _ = self.files.set(self.repo.references().map_err(failure)?);
-        }
-        self.files
-            .get()
-            .ok_or_else(|| failure("reference iterator unavailable"))
-    }
     fn iter<'v>(&'v self, prefix: &'v [u8]) -> Result<RefIter<'v, 'r>> {
         if self.common.is_none() {
-            let iter = if prefix == b"refs/" {
-                self.files()?.all()
-            } else {
-                self.files()?.prefixed(prefix.as_bstr())
-            }
-            .map_err(failure)?;
-            // One snapshot per walk, as gix's own peeling iterator keeps.
-            let packed = self.repo.refs.cached_packed_buffer().map_err(failure)?;
+            let (iter, packed) = files::list(self.repo, prefix, &self.packed, &self.cancellation)?;
             return Ok(RefIter::Files {
-                iter: Box::new(iter),
-                records_peeled: files::packed_refs_record_peeled(
-                    self.repo,
-                    packed.as_ref(),
-                    prefix,
-                ),
-                packed,
+                iter,
+                records_peeled: files::packed_refs_record_peeled(self.repo, packed, prefix),
+                packed: packed.cloned(),
                 peel: false,
             });
         }
@@ -527,7 +510,7 @@ type ReftableRecords<'v> = Box<dyn Iterator<Item = (&'v Vec<u8>, &'v reftable::R
 
 pub(crate) enum RefIter<'v, 'r> {
     Files {
-        iter: Box<gix::reference::iter::Iter<'v, 'r>>,
+        iter: files::Refs<'v, 'r>,
         packed: Option<gix::refs::file::packed::SharedBufferSnapshot>,
         /// The packed-refs file records the peeled object of each annotated
         /// tag among these refs, so an entry without one is none.

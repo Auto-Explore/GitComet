@@ -478,7 +478,7 @@ pub(super) fn rows_signature(repo: &RepoState) -> u64 {
         repo.remote_branches_rev.hash(hasher);
         repo.ref_metadata_rev.hash(hasher);
         repo.annex_refs_hidden.hash(hasher);
-        super::rows_cache::date_bucket(std::time::SystemTime::now()).hash(hasher);
+        super::rows_cache::current_date_bucket().hash(hasher);
     })
 }
 

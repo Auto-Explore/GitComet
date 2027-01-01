@@ -3036,6 +3036,21 @@ fn soft_wrapped_quote_lines_join_into_one_paragraph() {
 }
 
 #[test]
+fn inline_diff_keeps_both_versions_when_only_the_visible_prefix_matches() {
+    let first = parse("first").rows.remove(0);
+    let extra = parse("extra").rows.remove(0);
+    let groups = markdown_diff_row_groups(
+        vec![first.clone(), markdown_preview_spacer_row()],
+        &[Some(0)],
+        vec![first, extra],
+        &[Some(0)],
+    );
+    let (inline, from_old) = inline_markdown_diff_document(&groups);
+    assert_eq!(row_texts(&inline), ["first", "first", "extra"]);
+    assert_eq!(from_old, [true, false, false]);
+}
+
+#[test]
 fn inline_diff_shows_an_unchanged_code_line_once() {
     // Only the second line changed; it now runs past 80 columns, which flips a
     // per-block flag no renderer reads and used to block merging `keep`.
