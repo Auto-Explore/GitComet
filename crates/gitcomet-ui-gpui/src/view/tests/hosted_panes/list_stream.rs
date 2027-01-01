@@ -457,12 +457,15 @@ fn header_buttons(
 }
 
 /// A heading's items as `list` names them: "view", "stage", or a button's
-/// id, which `clicked` records when the button runs.
+/// id, which `clicked` records when the button runs. A button named for a
+/// style takes it, and the one named "disabled" is disabled.
 fn header_list(
     clicked: &Rc<RefCell<Vec<&'static str>>>,
     list: impl Fn() -> Vec<&'static str> + 'static,
 ) -> DiffPaneOptions {
-    use gitcomet_extension_api::{DiffHeaderButton, DiffHeaderItem, HostedAction};
+    use gitcomet_extension_api::{
+        DiffHeaderButton, DiffHeaderButtonStyle, DiffHeaderItem, HostedAction,
+    };
     let record = clicked.clone();
     DiffPaneOptions {
         stream_header: Some(Rc::new(move |_, _| {
@@ -474,9 +477,15 @@ fn header_list(
                     id => {
                         let record = record.clone();
                         let run = HostedAction::new(id, move |_| record.borrow_mut().push(id));
-                        DiffHeaderItem::Button(
-                            DiffHeaderButton::new(id, "icons/check.svg", run).with_label(id),
-                        )
+                        let button =
+                            DiffHeaderButton::new(id, "icons/check.svg", run).with_label(id);
+                        DiffHeaderItem::Button(match id {
+                            "accent" => button.with_style(DiffHeaderButtonStyle::Accent),
+                            "selected" => button.with_style(DiffHeaderButtonStyle::Selected),
+                            "danger" => button.with_style(DiffHeaderButtonStyle::Danger),
+                            "disabled" => button.disabled_reason(Some("Nothing to check")),
+                            _ => button,
+                        })
                     }
                 })
                 .collect()
@@ -687,6 +696,88 @@ fn a_header_button_keeps_its_label_in_less_room_without_the_host_controls(
 
     listed.set(true);
     assert!(button(&mut followed).size.width < labelled);
+}
+
+/// The visible fill a control paints under its content.
+fn painted_ground(followed: &mut Followed, selector: &'static str) -> Option<gpui::Rgba> {
+    crate::test_support::painted_control_quads(followed.cx, selector)
+        .into_iter()
+        .filter_map(|(fill, _)| crate::kit::test_support::solid_color(&fill))
+        .find(|fill| fill.alpha > 0.0)
+}
+
+fn narrow_the_window(followed: &mut Followed) {
+    let height = followed
+        .cx
+        .update(|window, _| window.viewport_size().height);
+    followed.cx.simulate_resize(gpui::size(px(300.), height));
+    followed.draw();
+}
+
+#[gpui::test]
+fn a_header_button_draws_the_ground_of_its_style_with_and_without_its_label(
+    cx: &mut gpui::TestAppContext,
+) {
+    let clicked = Rc::new(RefCell::new(Vec::new()));
+    let options = header_list(&clicked, || vec!["plain", "accent", "selected", "danger"]);
+    let mut followed = follow_with_options(cx, options);
+    let grounds = |followed: &mut Followed| {
+        [
+            "diff_stream_pinned_action_0_plain",
+            "diff_stream_pinned_action_0_accent",
+            "diff_stream_pinned_action_0_selected",
+            "diff_stream_pinned_action_0_danger",
+        ]
+        .map(|selector| painted_ground(followed, selector))
+    };
+    let width = |followed: &mut Followed| {
+        let button = "diff_stream_pinned_action_0_selected";
+        followed.cx.debug_bounds(button).expect(button).size.width
+    };
+
+    let labelled = width(&mut followed);
+    let [plain, accent, selected, danger] = grounds(&mut followed);
+    assert_eq!([plain, accent], [None, None]);
+    assert!(
+        selected.is_some() && danger.is_some() && selected != danger,
+        "selected {selected:?}, danger {danger:?}"
+    );
+
+    narrow_the_window(&mut followed);
+    assert!(width(&mut followed) < labelled, "the icon alone");
+    assert_eq!(grounds(&mut followed), [plain, accent, selected, danger]);
+}
+
+#[gpui::test]
+fn a_disabled_header_button_does_not_run_its_action(cx: &mut gpui::TestAppContext) {
+    let clicked = Rc::new(RefCell::new(Vec::new()));
+    let options = header_list(&clicked, || vec!["disabled", "plain"]);
+    let mut followed = follow_with_options(cx, options);
+    for (button, ran) in [
+        ("diff_stream_pinned_action_0_disabled", vec![]),
+        ("diff_stream_pinned_action_0_plain", vec!["plain"]),
+    ] {
+        let bounds = followed.cx.debug_bounds(button).expect(button);
+        followed
+            .cx
+            .simulate_click(bounds.center(), Default::default());
+        followed.draw();
+        assert_eq!(*clicked.borrow(), ran, "{button}");
+    }
+}
+
+#[gpui::test]
+fn an_icon_only_header_button_takes_the_room_of_the_headings_own_icons(
+    cx: &mut gpui::TestAppContext,
+) {
+    let clicked = Rc::new(RefCell::new(Vec::new()));
+    let options = header_list(&clicked, || vec!["plain", "danger"]);
+    let mut followed = follow_with_options(cx, options);
+    narrow_the_window(&mut followed);
+    let mut size = |selector| followed.cx.debug_bounds(selector).expect(selector).size;
+    let copy_path = size("diff_stream_pinned_copy_0");
+    assert_eq!(size("diff_stream_pinned_action_0_plain"), copy_path);
+    assert_eq!(size("diff_stream_pinned_action_0_danger"), copy_path);
 }
 
 #[gpui::test]

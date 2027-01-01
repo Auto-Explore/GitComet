@@ -9,7 +9,9 @@ use crate::view::{
     should_bypass_text_file_preview_for_path, svg_icon, with_alpha,
 };
 use gitcomet_core::domain::FileStatusKind;
-use gitcomet_extension_api::{DiffHeaderButton, DiffHeaderItem, HostedAction, HostedMenuItem};
+use gitcomet_extension_api::{
+    DiffHeaderButton, DiffHeaderButtonStyle, DiffHeaderItem, HostedAction, HostedMenuItem,
+};
 use gitcomet_state::diff_session::DiffViewId;
 use gpui::prelude::*;
 use gpui::{
@@ -148,6 +150,48 @@ fn heading_action_room(
         scale.ui_text(HEADING_TEXT_PX),
         window,
     )
+}
+
+/// How a style draws through the kit's button.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ActionLook {
+    button: components::ButtonStyle,
+    selected: bool,
+    icon: gpui::Rgba,
+}
+
+impl ActionLook {
+    fn of(style: DiffHeaderButtonStyle, theme: crate::theme::AppTheme) -> Self {
+        let crate::theme::Colors {
+            foreground,
+            accent,
+            status,
+            ..
+        } = theme.colors;
+        let plain = Self {
+            button: components::ButtonStyle::Subtle,
+            selected: false,
+            icon: foreground.secondary,
+        };
+        match style {
+            DiffHeaderButtonStyle::Plain => plain,
+            DiffHeaderButtonStyle::Accent => Self {
+                button: components::ButtonStyle::Filled,
+                icon: accent.foreground,
+                ..plain
+            },
+            DiffHeaderButtonStyle::Selected => Self {
+                selected: true,
+                icon: foreground.primary,
+                ..plain
+            },
+            DiffHeaderButtonStyle::Danger => Self {
+                button: components::ButtonStyle::Danger,
+                icon: status.danger.foreground,
+                ..plain
+            },
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -470,6 +514,8 @@ impl DiffStreamView {
         .debug_selector(move || id.to_string())
     }
 
+    /// An owner's button: its icon with its label, or the icon alone in a
+    /// compact heading, in the look of its style.
     pub(super) fn section_action(
         &self,
         button: DiffHeaderButton,
@@ -480,26 +526,36 @@ impl DiffStreamView {
         let theme = self.theme;
         let scale = layout.scale;
         let name = format!("{id}_action_{ix}_{}", button.id);
-        let control = match button.label.filter(|_| !layout.compact()) {
-            Some(label) => {
-                let icon = svg_icon(
-                    button.icon,
-                    theme.colors.foreground.secondary,
-                    scale.px(HEADING_TEXT_PX),
-                );
-                let labelled = components::Button::new(name, label)
-                    .start_slot(icon)
-                    .borderless()
-                    .render(theme, scale);
-                heading_button(labelled, scale)
-            }
-            None => self.heading_icon(name, button.icon, scale),
+        let label = button
+            .label
+            .filter(|_| !layout.compact())
+            .unwrap_or_default();
+        let icon_only = label.is_empty();
+        let icon_size = scale.px(HEADING_TEXT_PX);
+        let look = ActionLook::of(button.style, theme);
+        let icon = svg_icon(button.icon, look.icon, icon_size);
+        let disabled = button.disabled_reason.is_some();
+        let control = components::Button::new(name, label)
+            .start_slot(icon)
+            .borderless()
+            .style(look.button)
+            .selected(look.selected)
+            .tooltip(button.action.label().clone())
+            .disabled_reason(button.disabled_reason)
+            .render(theme, scale);
+        let control = if icon_only {
+            control
+                .flex_none()
+                .size(components::in_row_control_height(scale))
+                .min_w(px(0.0))
+                .w(icon_size + components::icon_pad_x(scale) * 2.0)
+                .p_0()
+        } else {
+            heading_button(control, scale)
         };
-        control
-            .gitcomet_tooltip(theme, button.action.label().clone())
-            .on_activate(false, ControlActivation::Nested, move |_, _, cx| {
-                button.action.invoke(cx)
-            })
+        control.on_activate(disabled, ControlActivation::Nested, move |_, _, cx| {
+            button.action.invoke(cx)
+        })
     }
 
     pub(super) fn section_path(
@@ -785,6 +841,20 @@ mod tests {
             }
             .compact()
         );
+    }
+
+    #[test]
+    fn each_button_style_has_a_look_of_its_own() {
+        let looks = [
+            DiffHeaderButtonStyle::Plain,
+            DiffHeaderButtonStyle::Accent,
+            DiffHeaderButtonStyle::Selected,
+            DiffHeaderButtonStyle::Danger,
+        ]
+        .map(|style| ActionLook::of(style, crate::theme::AppTheme::gitcomet_dark()));
+        for (ix, look) in looks.iter().enumerate() {
+            assert!(!looks[..ix].contains(look), "{look:?} is drawn twice");
+        }
     }
 
     #[test]

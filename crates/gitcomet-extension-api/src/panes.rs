@@ -577,6 +577,20 @@ pub struct DiffFileDecor {
 /// while a pane draws or while the owner is being updated.
 pub type DiffFileDecorProvider = Rc<dyn Fn(&DiffFile, &mut App) -> DiffFileDecor>;
 
+/// How the host draws a [`DiffHeaderButton`], from its theme.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DiffHeaderButtonStyle {
+    /// Quiet, like the heading's own controls.
+    #[default]
+    Plain,
+    /// The accent colour, for the heading's main action.
+    Accent,
+    /// A filled ground, for a state that is on.
+    Selected,
+    /// The danger colours, for an action that destroys something.
+    Danger,
+}
+
 /// An action on the file named in a stream heading. The action's label
 /// provides its tooltip and invoking it leaves the viewed file in place.
 /// Use [`Self::with_label`] to show text beside the icon when space permits.
@@ -589,6 +603,9 @@ pub struct DiffHeaderButton {
     pub icon: &'static str,
     pub action: crate::HostedAction,
     pub label: Option<SharedString>,
+    pub style: DiffHeaderButtonStyle,
+    /// Why the button cannot run now; its tooltip while it is set.
+    pub disabled_reason: Option<SharedString>,
 }
 
 impl DiffHeaderButton {
@@ -602,6 +619,8 @@ impl DiffHeaderButton {
             icon,
             action,
             label: None,
+            style: DiffHeaderButtonStyle::Plain,
+            disabled_reason: None,
         }
     }
 
@@ -610,6 +629,24 @@ impl DiffHeaderButton {
     pub fn with_label(mut self, label: impl Into<SharedString>) -> Self {
         let label = label.into();
         self.label = (!label.trim().is_empty()).then_some(label);
+        self
+    }
+
+    pub fn with_style(mut self, style: DiffHeaderButtonStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Disables the button while `reason` is given, and shows the reason
+    /// as its tooltip.
+    pub fn disabled_reason(mut self, reason: Option<impl Into<SharedString>>) -> Self {
+        self.disabled_reason = reason.map(Into::into);
+        debug_assert!(
+            self.disabled_reason
+                .as_ref()
+                .is_none_or(|reason| !reason.trim().is_empty()),
+            "a disabled action needs a reason to show"
+        );
         self
     }
 }

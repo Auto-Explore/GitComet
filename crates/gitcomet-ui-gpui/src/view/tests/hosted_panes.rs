@@ -1320,6 +1320,54 @@ fn the_example_clears_a_stacked_files_flags_from_its_heading(cx: &mut gpui::Test
 }
 
 #[gpui::test]
+fn the_example_marks_a_stacked_file_viewed_from_the_end_of_its_heading(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_state::diff_session::DiffStreamMsg;
+    use gitcomet_state::model::DiffSelectionMode;
+    let (_dir, store, view, cx) = open_repository(cx);
+    let (list_id, _changes) = open_changes_view(cx, &view, &store);
+    click_debug_selector(
+        cx,
+        selector(format!("hosted_file_list_{list_id}_file_a.rs")),
+    );
+    store.dispatch(DiffStreamMsg::SetMode {
+        mode: DiffSelectionMode::Stream,
+    });
+    let toggle = "diff_stream_section_action_0_viewed";
+    settle(cx, &view, &store, "the first file's heading", |cx| {
+        cx.debug_bounds(toggle).is_some()
+    });
+    let view_controls = ["diff_stream_section_inline_0", "diff_stream_section_view_0"]
+        .into_iter()
+        .find_map(|selector| cx.debug_bounds(selector))
+        .expect("the first file's view controls");
+    let bounds = cx.debug_bounds(toggle).unwrap();
+    assert!(
+        view_controls.right() <= bounds.left(),
+        "{view_controls:?} {bounds:?}"
+    );
+
+    let filled = |cx: &mut gpui::VisualTestContext| {
+        crate::test_support::painted_control_quads(cx, toggle)
+            .into_iter()
+            .filter_map(|(fill, _)| crate::kit::test_support::solid_color(&fill))
+            .any(|fill| fill.alpha > 0.0)
+    };
+    for viewed in [true, false] {
+        cx.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::default());
+        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+        cx.simulate_mouse_move(
+            gpui::point(px(0.), px(0.)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        publish(cx, &view, store.snapshot());
+        assert_eq!(filled(cx), viewed);
+    }
+}
+
+#[gpui::test]
 fn the_example_changes_view_shows_picks_in_two_panes(cx: &mut gpui::TestAppContext) {
     let (_dir, store, view, cx) = open_repository(cx);
     let (list_id, changes) = open_changes_view(cx, &view, &store);

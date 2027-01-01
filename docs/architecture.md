@@ -504,7 +504,7 @@ A hosted pane's owner can list what each heading holds after its path through `D
 
 A host control or a button id shows once, at its first place in the list. A host control left out is hidden from the heading only. The view choices of a heading without view controls join the file's menu, which also keeps Stage, and `DiffPanePolicy` still decides what the user may do.
 
-A `DiffHeaderButton` is an icon, with its action's label as its tooltip and an id the owner chooses. Its action runs after the click and targets the file in that heading without moving the viewport. An owner can add a visible label with `DiffHeaderButton::with_label`, and the icon and label are then one click target.
+A `DiffHeaderButton` is an icon, with its action's label as its tooltip and an id the owner chooses. Its action runs after the click and targets the file in that heading without moving the viewport. An owner can add a visible label with `DiffHeaderButton::with_label`, and the icon and label are then one click target. `DiffHeaderButton::with_style` picks one of four looks the host draws from its theme: plain, accent, selected or danger. `DiffHeaderButton::disabled_reason` disables the button and shows the reason as its tooltip.
 
 The list sets how wide a heading must be before it shortens. That width counts each button with its label, and each listed host control whether or not the file draws it. Labels therefore move the view controls into the View menu sooner, and a heading too narrow for its labels shows every button as its icon alone.
 
