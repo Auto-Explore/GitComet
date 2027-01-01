@@ -243,7 +243,7 @@ impl GixRepo {
     /// Shared message-editor setup. Dedicated rewords run this command
     /// directly, without the generic Continue action's other sequencer fallbacks.
     pub(super) fn rebase_continue_command(&self) -> Result<Command> {
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         let repo = self.repo();
         match persisted_reword_state(repo.path()) {
             PersistedReword::Ready {
@@ -580,7 +580,7 @@ impl GixRepo {
         let identity = RewordCommitIdentity::from_commit(&target)?;
         // Edits made while a signing prompt is open are not part of this
         // operation, and must not be discarded by a failed retry's rollback.
-        let mut check = self.git_workdir_cmd();
+        let mut check = self.git_index_write_cmd();
         check.args(["diff", "--quiet", "--ignore-submodules=none"]);
         let label = "git diff --quiet --ignore-submodules=none";
         let output = run_git_raw_output(check, label)?;
@@ -663,7 +663,7 @@ impl GixRepo {
         if !self.index_matches(Some(id))? {
             return Ok(());
         }
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.args(["read-tree", "-m", "-u", "HEAD"]);
         run_git_with_output(cmd, "git read-tree -m -u HEAD").map(|_| ())
     }
@@ -735,7 +735,7 @@ impl GixRepo {
     }
 
     fn abort_reword_rebase(&self) -> Result<()> {
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.arg("rebase").arg("--abort");
         run_git_with_output(cmd, "git rebase --abort").map(|_| ())
     }
@@ -753,7 +753,8 @@ impl GixRepo {
     ) -> Result<RewordCommitOutcome> {
         self.refuse_amending_annex_adjustment()?;
         let label = "git commit --amend --only";
-        let mut cmd = self.git_message_cmd(message)?;
+        let mut cmd = self.git_index_write_cmd();
+        keep_message_lines(&mut cmd, message)?;
         cmd.args(["commit", "--amend", "--only", "--allow-empty", "-m"])
             .arg(message);
         let output = run_git_with_output(cmd, label)?;
@@ -762,16 +763,6 @@ impl GixRepo {
             output,
             rewritten_id,
         })
-    }
-
-    /// A Git command that keeps every line of `message`, the only message it
-    /// writes: its comment character starts none of them, whichever one is
-    /// configured when Git runs.
-    pub(super) fn git_message_cmd(&self, message: &str) -> Result<Command> {
-        let comment_char = unused_comment_char(&[message.as_bytes().to_vec()])?;
-        let mut cmd = self.git_workdir_cmd();
-        cmd.arg("-c").arg(comment_char_config(comment_char));
-        Ok(cmd)
     }
 
     /// [`comment_char_override`] for the planned messages in `msgs_dir`, by the
@@ -805,7 +796,7 @@ impl GixRepo {
             .with_context("create rebase scripts", None)
         })?;
 
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_index_write_cmd();
         cmd.env(
             "GIT_SEQUENCE_EDITOR",
             shell_quote_path(&scripts.seq_editor_path),
@@ -889,6 +880,15 @@ fn planned_lines(planned: &[Vec<u8>]) -> impl Iterator<Item = &[u8]> {
     planned
         .iter()
         .flat_map(|message| message.split(|byte| *byte == b'\n'))
+}
+
+/// Makes `cmd` keep every line of `message`, the only message it writes: its
+/// comment character starts none of them, whichever one is configured when
+/// Git runs.
+pub(super) fn keep_message_lines(cmd: &mut Command, message: &str) -> Result<()> {
+    let comment_char = unused_comment_char(&[message.as_bytes().to_vec()])?;
+    cmd.arg("-c").arg(comment_char_config(comment_char));
+    Ok(())
 }
 
 /// A comment character that starts no line of the `planned` messages, so

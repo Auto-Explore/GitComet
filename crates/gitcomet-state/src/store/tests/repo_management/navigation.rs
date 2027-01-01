@@ -626,6 +626,7 @@ fn exact_root_supersedes_a_reveal_that_was_still_resolving() {
         Msg::RevealCommit {
             repo_id: A,
             reference: CommitId("pending".into()),
+            request: 1,
         },
     );
     assert!(state.repos[0].history_state.reveal_target.is_some());

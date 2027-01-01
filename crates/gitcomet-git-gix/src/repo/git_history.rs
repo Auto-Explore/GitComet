@@ -6,6 +6,7 @@
 
 use super::GixRepo;
 use super::history::peel_commit;
+use super::history_rebase::keep_message_lines;
 use crate::refs::HeadState;
 use crate::util::{
     command_output, git_command_failed_error, run_git_metadata_output, run_git_raw_output,
@@ -239,7 +240,8 @@ impl GixRepo {
         file.write_all(message.as_bytes())?;
         let file = file.into_temp_path();
 
-        let mut cmd = self.git_message_cmd(message)?;
+        let mut cmd = self.git_workdir_cmd();
+        keep_message_lines(&mut cmd, message)?;
         cmd.env("GIT_EDITOR", copying_editor(&file))
             // The message is UTF-8. A configured legacy encoding would label
             // it as its own.

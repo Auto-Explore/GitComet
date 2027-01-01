@@ -1410,6 +1410,22 @@ fn head_commit_id(workdir: &Path) -> CommitId {
 }
 
 #[test]
+fn commit_details_carry_the_commit_id_whatever_reference_named_it() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    init_test_repo(tmp.path());
+    commit_file(tmp.path(), "a.txt", "a\n", "base");
+    git_success(tmp.path(), &["tag", "-a", "v1", "-m", "release"]);
+    let head = head_commit_id(tmp.path());
+    let repo = open_repo(tmp.path());
+    for reference in ["HEAD", "v1", &head.as_ref()[..8], head.as_ref()] {
+        let details = repo
+            .commit_details_impl(&CommitId(reference.into()))
+            .unwrap();
+        assert_eq!(details.id, head, "{reference}");
+    }
+}
+
+#[test]
 fn commit_details_stats_skip_oversized_blobs_without_inflating_them() {
     let tmp = tempfile::tempdir().expect("tempdir");
     init_test_repo(tmp.path());

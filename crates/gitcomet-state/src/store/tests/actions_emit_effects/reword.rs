@@ -216,7 +216,7 @@ fn reword_in_place_is_learned_with_the_shown_commits_details() {
         assert_eq!(fixture.state.repos[0].reword.in_place, expected);
     }
 
-    fixture.state.repos[0].set_reveal_target(Some(rewritten()));
+    fixture.state.repos[0].begin_reveal(rewritten(), 1);
     fixture.send(Msg::Internal(InternalMsg::CommitRevealResolved {
         repo_id: REPO,
         reference: rewritten(),

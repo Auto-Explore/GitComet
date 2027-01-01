@@ -11,7 +11,7 @@ use crate::view::caches::{
 };
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use gitcomet_state::history_filter::HistoryFilterMsg;
-use gitcomet_state::model::SelectedWorkingTree;
+use gitcomet_state::model::{RevealProgress, SelectedWorkingTree};
 use rustc_hash::FxHasher;
 use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
@@ -167,9 +167,12 @@ fn history_lane_selection<'a>(
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PendingHistoryReveal {
     repo_id: RepoId,
+    /// The reference as given, then the commit the store resolved it to.
     commit_id: CommitId,
     fallback_scope: Option<LogScope>,
     target: HistoryRevealTarget,
+    /// The `Msg::RevealCommit` request resolving `commit_id`, if one does.
+    store_request: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -985,6 +988,9 @@ impl HistoryView {
             }
             repo.stashes_rev.hash(&mut hasher);
             repo.history_state.selected_commit_rev.hash(&mut hasher);
+            // A pending reveal waits for the store to resolve or drop it.
+            repo.history_state.reveal_ack.hash(&mut hasher);
+            repo.history_state.reveal_target.hash(&mut hasher);
             repo.history_state.indexed.rev.hash(&mut hasher);
             repo.navigation.comparison_mark.hash(&mut hasher);
             // The browsed commit's mark. Not `file_browser_rev`: that moves on
@@ -1421,6 +1427,7 @@ impl HistoryView {
             commit_id,
             fallback_scope,
             HistoryRevealTarget::Commit,
+            None,
             cx,
         );
     }
@@ -1439,8 +1446,42 @@ impl HistoryView {
             commit_id,
             Some(LogScope::AllBranches),
             HistoryRevealTarget::Tag(name),
+            None,
             cx,
         );
+    }
+
+    /// Show the commit `reference` names and look for its row. The store
+    /// resolves the reference and selects the commit; History widens its
+    /// scope, or reports that no row exists, only for that commit. A `tag`
+    /// already names its commit by id.
+    pub(in crate::view) fn reveal_referenced_commit(
+        &mut self,
+        repo_id: RepoId,
+        reference: CommitId,
+        fallback_scope: Option<LogScope>,
+        tag: Option<SharedString>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        // Shared by every window: the store reads a later id as a newer reveal.
+        static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let request = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.store.dispatch(Msg::RevealCommit {
+            repo_id,
+            reference: reference.clone(),
+            request,
+        });
+        match tag {
+            Some(name) => self.request_reveal_tag(repo_id, reference, name, cx),
+            None => self.request_reveal_commit_inner(
+                repo_id,
+                reference,
+                fallback_scope,
+                HistoryRevealTarget::Commit,
+                Some(request),
+                cx,
+            ),
+        }
     }
 
     /// Focus whatever best represents a worktree in the log.
@@ -1525,6 +1566,7 @@ impl HistoryView {
             commit_id,
             fallback_scope,
             HistoryRevealTarget::LinkedWorktree(worktree_path),
+            None,
             cx,
         );
     }
@@ -1535,6 +1577,7 @@ impl HistoryView {
         commit_id: CommitId,
         fallback_scope: Option<LogScope>,
         target: HistoryRevealTarget,
+        store_request: Option<u64>,
         cx: &mut gpui::Context<Self>,
     ) {
         self.cancel_history_find_navigation();
@@ -1544,6 +1587,7 @@ impl HistoryView {
             commit_id,
             fallback_scope,
             target,
+            store_request,
         };
         if self.pending_history_reveal.as_ref() != Some(&next) {
             self.pending_history_reveal = Some(next);
@@ -1922,7 +1966,54 @@ impl HistoryView {
         });
     }
 
+    /// Once the store has resolved a reveal's reference, look for that commit.
+    fn aim_reveal_at_resolved_commit(&mut self) {
+        let Some(pending) = &self.pending_history_reveal else {
+            return;
+        };
+        let Some(request) = pending.store_request else {
+            return;
+        };
+        let resolved = self
+            .active_repo()
+            .filter(|repo| repo.id == pending.repo_id)
+            .and_then(|repo| match repo.history_state.reveal_progress(request) {
+                RevealProgress::Resolved(commit_id) if *commit_id != pending.commit_id => {
+                    Some(commit_id.clone())
+                }
+                _ => None,
+            });
+        if let (Some(commit_id), Some(pending)) = (resolved, &mut self.pending_history_reveal) {
+            pending.commit_id = commit_id;
+        }
+    }
+
+    /// Whether a reveal the store resolves holds back for now. History widens
+    /// its scope or reports a missing row only for the commit the reference
+    /// names, and a reveal the store has dropped ends here.
+    fn reveal_waits_for_store(&mut self, pending: &PendingHistoryReveal) -> bool {
+        let Some(request) = pending.store_request else {
+            return false;
+        };
+        let Some(progress) = self
+            .active_repo()
+            .filter(|repo| repo.id == pending.repo_id)
+            .map(|repo| repo.history_state.reveal_progress(request))
+        else {
+            return false;
+        };
+        match progress {
+            RevealProgress::Unseen | RevealProgress::Resolving => true,
+            RevealProgress::Resolved(_) => false,
+            RevealProgress::Ended => {
+                self.pending_history_reveal = None;
+                true
+            }
+        }
+    }
+
     pub(in crate::view) fn drive_pending_history_reveal(&mut self, cx: &mut gpui::Context<Self>) {
+        self.aim_reveal_at_resolved_commit();
         if self.reveal_indexed(cx) {
             return;
         }
@@ -2045,6 +2136,30 @@ impl HistoryView {
         false
     }
 
+    /// A reveal whose commit has no row in any scope: says so for a tag, and
+    /// hands a commit the store resolved back to it, which keeps the details
+    /// open and ends the reveal without a `FinishCommitReveal`.
+    fn report_missed_reveal(
+        &mut self,
+        pending: &PendingHistoryReveal,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match &pending.target {
+            HistoryRevealTarget::Tag(tag) => self.note_tag_not_in_log(tag, cx),
+            HistoryRevealTarget::Commit
+                if pending.store_request.is_some()
+                    && pending.fallback_scope == Some(LogScope::AllBranches) =>
+            {
+                self.pending_history_reveal = None;
+                self.store.dispatch(Msg::CommitOutsideLog {
+                    repo_id: pending.repo_id,
+                    commit_id: pending.commit_id.clone(),
+                });
+            }
+            _ => {}
+        }
+    }
+
     fn finish_pending_history_reveal(
         &mut self,
         decision: PendingHistoryRevealDecision,
@@ -2053,6 +2168,11 @@ impl HistoryView {
         plan: &HistoryListPlan,
         cx: &mut gpui::Context<Self>,
     ) {
+        if (decision.clear_focus || decision.set_scope.is_some() || decision.not_found)
+            && self.reveal_waits_for_store(&pending)
+        {
+            return;
+        }
         if decision.clear_focus {
             self.store.dispatch(HistoryFilterMsg::SetFocus {
                 repo_id: pending.repo_id,
@@ -2064,11 +2184,6 @@ impl HistoryView {
             && self.retry_missed_reveal(&pending, decision.set_scope)
         {
             return;
-        }
-        if decision.not_found
-            && let HistoryRevealTarget::Tag(tag) = &pending.target
-        {
-            self.note_tag_not_in_log(tag, cx);
         }
 
         match (&pending.target, decision.select_commit) {
@@ -2146,6 +2261,9 @@ impl HistoryView {
         }
 
         if decision.clear_pending {
+            if decision.not_found {
+                self.report_missed_reveal(&pending, cx);
+            }
             // The target no longer needs shielding from page reconciliation.
             self.retire_history_reveal();
             cx.notify();

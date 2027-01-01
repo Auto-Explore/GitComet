@@ -64,7 +64,7 @@ impl GixRepo {
             let tree = super::status::tree_id_for_commit(&self.repo(), &id)?;
             return Ok(CommitId(super::oid_to_arc_str(&tree)));
         }
-        let mut command = self.git_workdir_cmd();
+        let mut command = self.git_index_write_cmd();
         command.arg("write-tree");
         let tree = crate::util::run_git_capture(command, "git write-tree")?;
         Ok(CommitId(tree.trim().into()))

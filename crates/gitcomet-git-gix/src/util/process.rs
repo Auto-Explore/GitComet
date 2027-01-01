@@ -87,18 +87,58 @@ pub(crate) fn push_literal_pathspec_file(cmd: &mut Command, pathspec_file: &Path
         .arg(arg);
 }
 
-/// Global flags for a read-only `git diff` or `show` that may compare against
-/// the worktree; without them git writes refreshed stat data to the index.
-pub(crate) fn push_read_only_diff_flags(cmd: &mut Command) {
-    cmd.args(["--no-optional-locks", "-c", "diff.autoRefreshIndex=false"]);
-    disable_fsmonitor(cmd);
+/// For a `git diff` that is only shown: without it Git writes refreshed stat
+/// data to the index. With it, `--name-only` and `--raw` also list a file
+/// whose stat data alone moved, so a diff that decides something must not
+/// use it.
+pub(crate) fn push_display_diff_flags(cmd: &mut Command) {
+    cmd.args(["-c", "diff.autoRefreshIndex=false"]);
 }
 
-pub(crate) fn disable_fsmonitor(cmd: &mut Command) {
-    cmd.args(["-c", "core.fsmonitor=false"]);
+const DISABLE_FSMONITOR: &str = "core.fsmonitor=false";
+
+/// gix starts clean and process filters itself, outside our Git command.
+/// A filter such as Git LFS may read the index through Git. Append the
+/// equivalent of `git -c` to inherited settings for the whole filter script.
+pub(crate) fn guard_read_filter(command: &[u8]) -> Vec<u8> {
+    // Let gix launch simple commands like `git-lfs filter-process` directly
+    // on Windows. Compound scripts need the export for every command.
+    let simple = command
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || b" -_./".contains(b));
+    let prefix = if simple && std::env::var_os("GIT_CONFIG_PARAMETERS").is_none() {
+        format!(r#"GIT_CONFIG_PARAMETERS="'{DISABLE_FSMONITOR}'" GIT_OPTIONAL_LOCKS=0 "#)
+    } else {
+        format!(
+            r#"export GIT_CONFIG_PARAMETERS="${{GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }}'{DISABLE_FSMONITOR}'" GIT_OPTIONAL_LOCKS=0; "#
+        )
+    };
+    let mut guarded = prefix.into_bytes();
+    guarded.extend_from_slice(command);
+    guarded
 }
 
+/// `git -C <workdir>` for a command that leaves the checkout's index alone.
+///
+/// `core.fsmonitor` can name a program, and a repository's own config can set
+/// it, so looking at a repository must not start it. Off, Git checks the
+/// files itself. `--no-optional-locks` keeps `status` from writing the index,
+/// which would drop the monitor's data from it. Neither flag changes what a
+/// command answers.
 pub(crate) fn git_workdir_cmd_for(workdir: &Path) -> Command {
+    let mut cmd = git_index_write_cmd_for(workdir);
+    cmd.args(["--no-optional-locks", "-c", DISABLE_FSMONITOR]);
+    cmd
+}
+
+/// `git -C <workdir>` for a command that rewrites a checkout's index: stage,
+/// commit, checkout, reset, stash, merge, rebase, `write-tree`, a git-lfs or
+/// git-annex checkout and the like.
+///
+/// The file monitor stays as configured: switched off, Git would drop its
+/// data from the index it writes, and these commands already run the
+/// repository's hooks and filters.
+pub(crate) fn git_index_write_cmd_for(workdir: &Path) -> Command {
     let mut cmd = git_command();
     if super::background::background_git_enabled() {
         credentials_without_prompts(&mut cmd);
@@ -451,8 +491,8 @@ impl GitChild {
 
 /// Report whether a process group still holds a member that can run.
 ///
-/// `kill(-pgid, 0)` — what `test_kill_process_group` performs — also succeeds
-/// for zombies, and a descendant that outlives our leader is reparented to the
+/// On Linux, `kill(-pgid, 0)` — what `test_kill_process_group` performs — also
+/// succeeds for zombies, and a descendant that outlives our leader goes to the
 /// init process, which in a container frequently never reaps (GitHub Actions
 /// runs job containers with `tail -f /dev/null` as init). Such a zombie answers
 /// the signal probe forever and would keep every cancellation waiting out the
@@ -575,9 +615,9 @@ pub(super) fn terminate_process_tree_and_wait(
 }
 
 /// Ends the process group that `child` leads: with TERM, and with KILL once
-/// `has_live_member` finds none or the grace period is over. KILL reaches
-/// every member at once, also one that `has_live_member` could not see: a
-/// program that was started during the search by a parent that is gone since.
+/// `has_live_member` finds none or the grace period is over. KILL also ends a
+/// member that `has_live_member` could not see: a program that was started
+/// during the search by a parent that is gone since.
 #[cfg(unix)]
 pub(super) fn terminate_process_group_and_wait(
     child: &mut std::process::Child,
@@ -603,7 +643,16 @@ pub(super) fn terminate_process_group_and_wait(
         }
         thread::sleep(Duration::from_millis(10));
     }
-    let _ = kill_process_group(group, Signal::KILL);
+    // Linux signals the whole group at once. macOS can miss a program that a
+    // member is just starting, so repeat KILL there until it finds nobody. It
+    // finds no zombies, so the leader needs no reaping first.
+    let deadline = Instant::now() + GIT_PROCESS_TERMINATE_GRACE;
+    while kill_process_group(group, Signal::KILL).is_ok()
+        && cfg!(not(target_os = "linux"))
+        && Instant::now() < deadline
+    {
+        thread::sleep(Duration::from_millis(10));
+    }
     match leader_status {
         Some(status) => Ok(status),
         None => child.wait(),
@@ -1251,8 +1300,9 @@ pub(super) fn command_path_budget_len(path: &Path) -> usize {
     }
 }
 
-pub(crate) fn run_git_simple_with_paths(
-    workdir: &Path,
+/// Run a Git command over literal paths in batches that fit a command line.
+pub(crate) fn run_git_with_paths(
+    make_command: impl Fn() -> Command,
     label: &str,
     args: &[&str],
     paths: &[&Path],
@@ -1261,7 +1311,7 @@ pub(crate) fn run_git_simple_with_paths(
     const MAX_PATHS_PER_CMD: usize = 1024;
 
     let run_batch = |batch: &[&Path]| -> Result<()> {
-        let mut cmd = git_workdir_cmd_for(workdir);
+        let mut cmd = make_command();
         cmd.args(args);
         if !batch.is_empty() {
             push_literal_paths(&mut cmd, batch);
