@@ -449,39 +449,58 @@ fn commit_options_carry_the_hook_choice_to_commit_and_amend() {
                     push_after,
                     skip_hooks,
                 };
-                let expected_hooks = if skip_hooks {
-                    GitHooks::Skip
-                } else {
-                    GitHooks::Run
+                let expected = gitcomet_state::model::CommitRequest {
+                    message: "message".into(),
+                    amend,
+                    push_after_commit: push_after,
+                    hooks: if skip_hooks {
+                        GitHooks::Skip
+                    } else {
+                        GitHooks::Run
+                    },
                 };
-                match options.msg(repo_id, "message".to_string(), None, None) {
-                    Msg::Commit {
-                        repo_id: id,
-                        request:
-                            gitcomet_state::model::CommitRequest {
-                                message,
-                                amend: sent_amend,
-                                push_after_commit,
-                                hooks,
-                            },
-                    } => {
-                        assert_eq!(sent_amend, amend, "{options:?}");
-                        assert_eq!((id, message.as_str()), (repo_id, "message"));
-                        assert_eq!((push_after_commit, hooks), (push_after, expected_hooks));
-                    }
-                    other => panic!("expected a commit message, got {other:?}"),
-                }
-                let shelve = gitcomet_state::model::SubmoduleShelve {
+                let stash = gitcomet_state::model::SubmoduleShelve {
                     paths: vec!["vendor/lib".into()],
                     message: "Shelved".into(),
                 };
-                assert!(
-                    matches!(
-                        options.msg(repo_id, "message".to_string(), Some(shelve.clone()), None),
-                        Msg::CommitShelvingSubmodules { shelve: sent, .. } if sent == shelve
-                    ),
-                    "{options:?}"
-                );
+                for shelve in [None, Some(stash)] {
+                    let msg = options.msg(repo_id, expected.message.clone(), shelve.clone(), None);
+                    let (id, request, sent) = match msg {
+                        Msg::Commit { repo_id, request } => (repo_id, request, None),
+                        Msg::CommitShelvingSubmodules {
+                            repo_id,
+                            request,
+                            shelve,
+                        } => (repo_id, request, Some(shelve)),
+                        other => panic!("expected a commit, got {other:?}"),
+                    };
+                    assert_eq!(id, repo_id);
+                    assert_eq!(request, expected);
+                    assert_eq!(sent, shelve);
+
+                    // Amends are never recorded in the parent.
+                    if !amend {
+                        let linked = options.msg(
+                            repo_id,
+                            expected.message.clone(),
+                            shelve.clone(),
+                            Some("parent".into()),
+                        );
+                        let Msg::CommitLinked {
+                            child,
+                            request,
+                            parent_message,
+                            shelve: sent,
+                        } = linked
+                        else {
+                            panic!("expected a linked commit, got {linked:?}");
+                        };
+                        assert_eq!(child, repo_id);
+                        assert_eq!(request, expected);
+                        assert_eq!(parent_message, "parent");
+                        assert_eq!(sent, shelve);
+                    }
+                }
             }
         }
     }

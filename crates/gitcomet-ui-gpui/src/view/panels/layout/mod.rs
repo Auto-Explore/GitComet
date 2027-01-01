@@ -20,7 +20,9 @@ mod worktree_uncommitted;
 
 // Free helpers the sibling modules and the tests share.
 pub(super) use commit_author_line::CommitAuthorSlot;
-pub(in crate::view) use commit_form::{CommitOptions, submodules_left_behind};
+#[cfg(test)]
+use commit_form::CommitOptions;
+pub(in crate::view) use commit_form::submodules_left_behind;
 use commit_metadata::*;
 pub(in crate::view) use commit_reword::commit_reword_availability;
 #[cfg(test)]

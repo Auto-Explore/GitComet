@@ -321,19 +321,13 @@ impl PopoverHost {
         if self.active_repo().map(|repo| repo.id) != Some(repo_id) {
             return;
         }
-        let parent_message = self
-            .details_pane
-            .read(cx)
-            .parent_message_for(repo_id, false, cx);
+        let pane = self.details_pane.read(cx);
+        let options = pane.palette_commit_options();
+        let parent_message = pane.parent_message_for(repo_id, false, cx);
         let mut pending = PendingCommit::new(&self.state, repo_id, false, message.clone().into());
         pending.parent_message = parent_message.clone().map(SharedString::from);
         self.store
-            .dispatch(crate::view::panels::layout::CommitOptions::default().msg(
-                repo_id,
-                message,
-                shelve,
-                parent_message,
-            ));
+            .dispatch(options.msg(repo_id, message, shelve, parent_message));
         self.pending_commit_prompts.insert(repo_id, pending);
     }
 

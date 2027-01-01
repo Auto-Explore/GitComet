@@ -50,7 +50,7 @@ impl CommitOptions {
 
     /// The commit button's label and tooltip. Skipped hooks show on the button
     /// itself, since the choice outlasts the commit it was made for.
-    pub(super) fn button_text(self) -> (&'static str, &'static str) {
+    pub(in crate::view) fn button_text(self) -> (&'static str, &'static str) {
         match (self.amend, self.push_after, self.skip_hooks) {
             (false, false, false) => ("Commit", "Commit staged changes"),
             (false, true, false) => ("Commit & Push", "Commit staged changes and push"),
@@ -297,7 +297,16 @@ impl DetailsPaneView {
         CommitOptions {
             amend: self.commit_amend_enabled,
             push_after,
+            ..self.palette_commit_options()
+        }
+    }
+
+    /// The palette always creates a new, local commit. The hook choice
+    /// belongs to the window, including commits made through the palette.
+    pub(in crate::view) fn palette_commit_options(&self) -> CommitOptions {
+        CommitOptions {
             skip_hooks: self.commit_skip_hooks_enabled,
+            ..CommitOptions::default()
         }
     }
 
@@ -575,6 +584,7 @@ impl DetailsPaneView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
                     .child(framed("commit_button_frame", commit))
