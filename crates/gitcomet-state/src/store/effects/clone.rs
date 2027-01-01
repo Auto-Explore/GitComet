@@ -360,6 +360,14 @@ impl CloneCredentials {
             None => outcome,
         }
     }
+
+    /// For a failed clone that cannot run again: it names the provided
+    /// credentials it used and asks for no login.
+    fn note_failure(&self, stdout: &[u8], stderr: &mut Vec<u8>) {
+        if let Some(provided) = &self.provided {
+            provided.note_failure(stdout, stderr, false);
+        }
+    }
 }
 
 pub(super) fn schedule_clone_repo(
@@ -417,6 +425,7 @@ pub(super) fn schedule_clone_repo(
         let command_str = clone_command_label(url, dest, options);
 
         let dest_preexisted = dest.exists();
+        let had_repository = dest.join(".git").exists();
         let child = match cmd.spawn() {
             Ok(child) => child,
             Err(e) => {
@@ -517,10 +526,16 @@ pub(super) fn schedule_clone_repo(
         };
         let stdout_str = stdout_handle.join().unwrap_or_default();
         let mut stderr_bytes = stderr_handle.join().unwrap_or_default();
+        let success = status.as_ref().is_ok_and(|status| status.success());
+        // Git removes what a failed transfer made, and keeps the repository
+        // where only the checkout failed. A login would clone into it again.
+        let left_a_repository = !success && !had_repository && dest.join(".git").exists();
         let auth_outcome = if timed_out || active_clone.cancel_requested() {
             AuthOutcome::Unknown
+        } else if left_a_repository {
+            credentials.note_failure(stdout_str.as_bytes(), &mut stderr_bytes);
+            AuthOutcome::NotRequested
         } else {
-            let success = status.as_ref().is_ok_and(|status| status.success());
             credentials.outcome(stdout_str.as_bytes(), &mut stderr_bytes, success)
         };
         append_host_prompt_to_stderr(&mut stderr_bytes, &credentials.askpass);
@@ -1171,6 +1186,64 @@ mod tests {
             assert_eq!(
                 fs::read_to_string(dest.join("theirs.txt")).expect("the other file"),
                 "kept\n"
+            );
+        }
+
+        #[test]
+        fn a_clone_whose_large_files_are_refused_keeps_its_repository_and_asks_for_no_login() {
+            use gitcomet_core::test_support::git_fixture::{append_config, append_config_file};
+            use gitcomet_core::test_support::git_lfs::{LFS_FILTER, git_lfs_available};
+            if !git_lfs_available() {
+                return;
+            }
+            let users_git = tempfile::tempdir().expect("the user's Git home");
+            let users_config = users_git.path().join("gitconfig");
+            fs::write(&users_config, "").expect("the user's Git configuration");
+            append_config_file(&users_config, &LFS_FILTER);
+            let with_the_lfs_filter_as_the_users_own =
+                gitcomet_core::test_support::child_test::in_child(
+                    "GITCOMET_CLONE_TEST_USES_LFS",
+                    module_path!(),
+                    "a_clone_whose_large_files_are_refused_keeps_its_repository_and_asks_for_no_login",
+                    |child| {
+                        child
+                            .env("GIT_CONFIG_GLOBAL", &users_config)
+                            .env("GIT_CONFIG_NOSYSTEM", "1");
+                    },
+                );
+            if !with_the_lfs_filter_as_the_users_own {
+                return;
+            }
+            let root = tempfile::tempdir().expect("fixture directory");
+            let remote = root.path().join("remote");
+            fs::create_dir(&remote).expect("create the fixture remote");
+            init_repo(&remote);
+            append_config(&remote, &LFS_FILTER);
+            write_file(&remote, ".gitattributes", "*.bin filter=lfs -text\n");
+            write_file(&remote, "a.bin", "a large file\n");
+            commit_all(&remote, "a large file");
+            let server = HttpRemote::start_refusing_large_files(&remote, USERNAME, TOKEN);
+            let dest = root.path().join("clone");
+            let _installed = signing_in(&server, TOKEN);
+
+            let failed = clone(&server.url(), &dest).expect_err("no large file can be downloaded");
+
+            assert!(dest.join(".git").is_dir(), "the repository Git made stays");
+            let ErrorKind::Git(failure) = failed.kind() else {
+                panic!("a Git failure: {failed:?}");
+            };
+            assert!(
+                !matches!(
+                    failure.auth_outcome(),
+                    Some(AuthOutcome::Rejected(_) | AuthOutcome::NeedsInput(_))
+                ),
+                "a login would run the clone again, into the repository it left: {:?}",
+                failure.auth_outcome()
+            );
+            let said = String::from_utf8_lossy(failure.stderr());
+            assert!(
+                said.contains("Git signed in as alice through a test connection."),
+                "{said}"
             );
         }
 

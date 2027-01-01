@@ -1,12 +1,13 @@
 //! Skipping Git hooks (`--no-verify`) for a commit and the push after it.
 //! Every hook here fails, so an operation that ran one fails too.
 
-use crate::git_cli::{git_cmd, git_command, git_lfs_available, run_checked, stdout_text};
+use crate::git_cli::{git_cmd, git_command, run_checked, stdout_text};
 use gitcomet_core::services::{
     GitBackend, GitHooks, GitRepository, SafePushAfterCommitContext, SafePushAfterCommitDecision,
     SafePushAfterCommitTarget,
 };
 use gitcomet_core::test_support::git_fixture::append_config;
+use gitcomet_core::test_support::git_lfs::git_lfs_available;
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::{Path, PathBuf};

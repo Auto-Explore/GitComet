@@ -125,6 +125,7 @@ A credential is passed in the environment of one Git command, so every program t
 - **Retry:** the typed login replaces that host's provided credentials. For their addresses Git still asks none of the user's own credential helpers, so a login stored there cannot answer instead.
 - **Background fetch:** it opens no prompt, and its error does not include the refused credential's sentence. **Fetch all** asks for the login, as [Automatic fetch](automatic-fetch.md) describes.
 - **Commands that cannot prompt:** a command that only writes the working tree, such as `checkout`, has no prompt and takes no typed login. When its credential is refused it fails with that credential's sentence.
+- **A clone's checkout:** when a clone fetches its repository and cannot check it out, as where a large file is refused, it opens no prompt. Git keeps the repository, and a retry would clone into it again.
 - **Failure text:** a failed command ends with each `unavailable` sentence, and with the sentence of each provided credential it used. The credential the prompt asks to replace is not named again.
 - **Local failures:** nothing is added when Git refused for a local reason. Examples are a merge stopped by local changes, a checkout of an unknown path and a clone into a directory that is not empty.
 

@@ -18,11 +18,21 @@ struct Served {
     git_dir: PathBuf,
     address: SocketAddr,
     authorization: String,
+    refuses_large_files: bool,
     authorized: Arc<Mutex<Vec<String>>>,
 }
 
 impl HttpRemote {
     pub fn start(repository: &Path, username: &str, password: &str) -> Self {
+        Self::serve(repository, username, password, false)
+    }
+
+    /// As `start`, but no login is let into the large files.
+    pub fn start_refusing_large_files(repository: &Path, username: &str, password: &str) -> Self {
+        Self::serve(repository, username, password, true)
+    }
+
+    fn serve(repository: &Path, username: &str, password: &str, refuses_large_files: bool) -> Self {
         let mut update = git_fixture::git_command();
         git_fixture::apply_isolated_git_config_env(&mut update);
         let updated = update
@@ -41,6 +51,7 @@ impl HttpRemote {
             git_dir: repository.join(".git"),
             address,
             authorization: format!("Basic {}", base64(&format!("{username}:{password}"))),
+            refuses_large_files,
             authorized: Arc::clone(&authorized),
         };
         let worker = std::thread::spawn(move || {
@@ -108,14 +119,15 @@ impl Served {
         }
         let mut body = vec![0; length];
         reader.read_exact(&mut body).expect("read fixture body");
-        let (status, kind, response) = if authorized {
-            let mut words = request.split_whitespace();
-            let method = words.next().expect("fixture request method");
-            let target = words.next().expect("fixture request target");
-            let path = target.split('?').next().expect("fixture URL path");
-            let relative = path
-                .strip_prefix("/repo.git/")
-                .expect("fixture repository path");
+        let mut words = request.split_whitespace();
+        let method = words.next().expect("fixture request method");
+        let target = words.next().expect("fixture request target");
+        let path = target.split('?').next().expect("fixture URL path");
+        let relative = path
+            .strip_prefix("/repo.git/")
+            .expect("fixture repository path");
+        let refused = self.refuses_large_files && relative == LFS_BATCH;
+        let (status, kind, response) = if authorized && !refused {
             self.authorized
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())

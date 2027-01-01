@@ -2,9 +2,10 @@
 //! use the real `git-lfs` filter (installed on every CI lane); annex fixtures
 //! are built by hand so they need no git-annex binary.
 
-use crate::git_cli::{git_cmd, git_lfs_available, git_stdout, git_stdout_raw, run_git};
+use crate::git_cli::{git_cmd, git_stdout, git_stdout_raw, run_git};
 #[cfg(unix)]
 use crate::test_git_env;
+use gitcomet_core::test_support::git_lfs::git_lfs_available;
 
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatus, FileStatusKind, RepoStatus};
 use gitcomet_core::large_files::{

@@ -1,4 +1,4 @@
-use crate::git_cli::{git_lfs_available, git_stdout, run_git};
+use crate::git_cli::{git_stdout, run_git};
 use gitcomet_core::auth::provided::{
     GitCredentialAnswer, GitCredentialTarget, ProvidedGitCredential,
 };
@@ -9,6 +9,7 @@ use gitcomet_core::auth::{
 use gitcomet_core::error::ErrorKind;
 use gitcomet_core::services::{CancellationToken, GitBackend, PullFetchScope, PullMode};
 use gitcomet_core::test_support::git_credentials::{self, InstalledGitCredentialProvider};
+use gitcomet_core::test_support::git_lfs::{LFS_FILTER, git_lfs_available};
 use gitcomet_core::test_support::http_remote::HttpRemote;
 use gitcomet_git_gix::{GixBackend, repository_uses_lfs};
 use std::fs;
@@ -237,12 +238,7 @@ fn a_credential_the_server_rejects_asks_for_a_login_and_a_typed_one_then_gets_th
 }
 
 fn use_lfs(repo: &Path) {
-    for (key, value) in [
-        ("filter.lfs.process", "git-lfs filter-process"),
-        ("filter.lfs.clean", "git-lfs clean -- %f"),
-        ("filter.lfs.smudge", "git-lfs smudge -- %f"),
-        ("filter.lfs.required", "true"),
-    ] {
+    for (key, value) in LFS_FILTER {
         run_git(repo, &["config", key, value]);
     }
 }
