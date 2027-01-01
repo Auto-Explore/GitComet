@@ -169,7 +169,10 @@ fn each_credential_becomes_three_settings_for_its_own_address_in_this_command_on
         "the shorter address first, so that an address follows every one above it"
     );
     assert_eq!(settings[0].1, "", "the user's own helpers are reset first");
-    assert!(settings[1].1.starts_with('!'), "{}", settings[1].1);
+    assert_eq!(
+        settings[1].1, r#"!eval "$GITCOMET_PROVIDED_HELPER_0""#,
+        "short, since Git's errors name it to the user"
+    );
     assert_eq!(settings[2].1, "true");
     assert!(
         !settings
@@ -759,6 +762,38 @@ fn rejected(helper: &Helper, host: &str, path: &str) {
             Some(("x-access-token", "test-token")),
         ),
     );
+}
+
+#[test]
+fn a_login_the_server_refused_is_not_offered_there_again_by_the_same_command() {
+    let helper = Helper::answering(answering(vec![
+        credential_as("https://forge.test", "x-access-token", "test-token"),
+        credential_as("https://other.test", "other-user", "other-test-token"),
+    ]))
+    .with_the_users_own_helper();
+    rejected(&helper, "forge.test", "team/api.git");
+
+    let (filled, output) = helper.fill("forge.test", Some(Path::new("team/api.git")));
+    assert!(!filled, "{output}");
+    assert!(!output.contains("password="), "{output}");
+    assert_eq!(helper.users_helper_calls(), "");
+
+    for (host, path, username, secret) in [
+        ("forge.test", "team/web.git", "x-access-token", "test-token"),
+        (
+            "other.test",
+            "team/api.git",
+            "other-user",
+            "other-test-token",
+        ),
+    ] {
+        let (filled, output) = helper.fill(host, Some(Path::new(path)));
+        assert!(filled, "{host} {path}: {output}");
+        assert!(
+            answered_with(&output, username, secret),
+            "{host} {path}: {output}"
+        );
+    }
 }
 
 const FAILED: &[u8] = b"fatal: Authentication failed for 'https://forge.test/team/api.git/'\n";

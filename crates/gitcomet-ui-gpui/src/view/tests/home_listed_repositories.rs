@@ -6,6 +6,12 @@ use std::rc::Rc;
 
 const API_HTTPS: &str = "https://example.com/team/api.git";
 const API_SSH: &str = "git@example.com:team/api.git";
+/// Absolute where the tests run, so the store opens it under this same path.
+const WEB_LOCAL: &str = if cfg!(windows) {
+    "C:/work/web"
+} else {
+    "/work/web"
+};
 
 /// What the fixture extension lists, and what Home asked of it.
 struct Forge {
@@ -93,7 +99,7 @@ fn api(forge: &Rc<Forge>) -> ListedRepository {
 fn web() -> ListedRepository {
     ListedRepository::new("2", "team/web", "https://example.com/team/web.git")
         .with_detail("Public")
-        .with_local("/work/web")
+        .with_local(WEB_LOCAL)
 }
 
 fn repositories(rows: Vec<ListedRepository>) -> RepositoryListingBody {
@@ -425,7 +431,7 @@ fn clicking_a_listed_repository_that_is_cloned_opens_it_where_it_is(cx: &mut gpu
             .snapshot()
             .repos
             .iter()
-            .any(|repo| repo.spec.workdir == Path::new("/work/web"))
+            .any(|repo| repo.spec.workdir == Path::new(WEB_LOCAL))
     });
     assert!(opened, "the repository is opened, not cloned again");
 }
@@ -456,7 +462,7 @@ fn a_listed_repositorys_own_activation_runs_in_place_of_the_hosts(cx: &mut gpui:
             .snapshot()
             .repos
             .iter()
-            .any(|repo| repo.spec.workdir == Path::new("/work/web"))
+            .any(|repo| repo.spec.workdir == Path::new(WEB_LOCAL))
     });
     assert!(!opened, "the extension's action stands in for opening it");
 }

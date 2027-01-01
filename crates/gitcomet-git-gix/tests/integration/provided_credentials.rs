@@ -7,6 +7,7 @@ use gitcomet_core::auth::{
     stage_git_auth_for_current_thread,
 };
 use gitcomet_core::error::ErrorKind;
+use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::{CancellationToken, GitBackend, PullFetchScope, PullMode};
 use gitcomet_core::test_support::git_credentials::{self, InstalledGitCredentialProvider};
 use gitcomet_core::test_support::git_lfs::{LFS_FILTER, git_lfs_available};
@@ -156,7 +157,9 @@ fn a_fetch_signs_in_with_the_provided_credential_and_asks_nobody_else() {
         "the user's own helper was neither asked nor told to store the token"
     );
     assert!(
-        provided.asked_about().contains(&served.local),
+        provided
+            .asked_about()
+            .contains(&canonicalize_or_original(served.local)),
         "the provider is asked about the repository the command runs in"
     );
 }

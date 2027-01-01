@@ -14,6 +14,7 @@ const CONFIG_COUNT_ENV: &str = "GIT_CONFIG_COUNT";
 const SETTINGS_PER_CREDENTIAL: usize = 3;
 const LOG_ENV: &str = "GITCOMET_PROVIDED_CREDENTIAL_LOG";
 const USERNAME_ENV_PREFIX: &str = "GITCOMET_PROVIDED_USERNAME_";
+const HELPER_ENV_PREFIX: &str = "GITCOMET_PROVIDED_HELPER_";
 const SECRET_ENV_PREFIX: &str = "GITCOMET_PROVIDED_SECRET_";
 
 const WORKING_TREE_WRITERS: [&str; 8] = [
@@ -288,13 +289,13 @@ impl ProvidedGitCredentials {
             .unwrap_or_default()
             .lines()
             .filter_map(|line| {
-                let (operation, index) = line.split_once(' ')?;
-                let call = match operation {
+                let mut words = line.splitn(3, ' ');
+                let call = match words.next()? {
                     "get" => HelperCall::Get,
                     "erase" => HelperCall::Erase,
                     _ => return None,
                 };
-                Some((call, index.trim().parse().ok()?))
+                Some((call, words.next()?.parse().ok()?))
             })
             .collect()
     }
@@ -324,7 +325,10 @@ fn offer(cmd: &mut Command, first_setting: usize, index: usize, login: &Login<'_
     let context = format!("credential.{}", login.offered.address);
     let settings: [(String, String); SETTINGS_PER_CREDENTIAL] = [
         (format!("{context}.helper"), String::new()),
-        (format!("{context}.helper"), helper(index)),
+        (
+            format!("{context}.helper"),
+            format!(r#"!eval "${HELPER_ENV_PREFIX}{index}""#),
+        ),
         (format!("{context}.useHttpPath"), "true".to_owned()),
     ];
     for (offset, (key, value)) in settings.into_iter().enumerate() {
@@ -332,13 +336,25 @@ fn offer(cmd: &mut Command, first_setting: usize, index: usize, login: &Login<'_
         cmd.env(format!("GIT_CONFIG_KEY_{place}"), key);
         cmd.env(format!("GIT_CONFIG_VALUE_{place}"), value);
     }
+    cmd.env(format!("{HELPER_ENV_PREFIX}{index}"), helper_script(index));
     cmd.env(format!("{USERNAME_ENV_PREFIX}{index}"), &*login.username);
     cmd.env(format!("{SECRET_ENV_PREFIX}{index}"), &*login.secret);
 }
 
-fn helper(index: usize) -> String {
+/// Prints the login until the server refuses it for the path asked about.
+/// From then on it tells Git to quit there, since Git LFS before 3.8 asks
+/// again after every refusal and would never end. Git's error for that
+/// names the whole setting, so the setting only points at this script.
+fn helper_script(index: usize) -> String {
+    let read_path = r#"path=; while IFS= read -r line; do case "$line" in path=*) path="${line#path=}";; esac; done"#;
+    let quit_where_refused = format!(
+        r#"while IFS= read -r call; do if test "$call" = "erase {index} $path"; then echo quit=1; return; fi; done < "${LOG_ENV}""#
+    );
+    let print_login = format!(
+        r#"printf 'username=%s\npassword=%s\n' "${USERNAME_ENV_PREFIX}{index}" "${SECRET_ENV_PREFIX}{index}""#
+    );
     format!(
-        "!f() {{ echo \"$1 {index}\" >> \"${LOG_ENV}\"; if test \"$1\" = get; then printf 'username=%s\\npassword=%s\\n' \"${USERNAME_ENV_PREFIX}{index}\" \"${SECRET_ENV_PREFIX}{index}\"; fi; }}; f"
+        r#"f() {{ {read_path}; echo "$1 {index} $path" >> "${LOG_ENV}"; if test "$1" = get; then {quit_where_refused}; {print_login}; fi; }}; f"#
     )
 }
 
