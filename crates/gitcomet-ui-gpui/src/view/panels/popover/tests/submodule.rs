@@ -436,6 +436,86 @@ mod a_trust_prompt_for_a_tab_behind {
         ))
     }
 
+    /// Saves the window with the question waiting behind another tab, and
+    /// with it open where the pointer chose its tab, in both themes.
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[ignore = "renders the submodule trust prompt using the native text backend and a GPU"]
+    fn trust_prompt_on_tab_return_visual_capture() {
+        let mut cx = gpui::HeadlessAppContext::with_platform(
+            gpui_platform::current_platform(true).text_system(),
+            Arc::new(crate::assets::GitCometAssets::default()),
+            || {
+                Some(Box::new(
+                    gpui_wgpu::WgpuHeadlessRenderer::new().expect("headless GPU renderer"),
+                ))
+            },
+        );
+        let directory = std::env::var_os("GITCOMET_TRUST_PROMPT_PREVIEWS").map_or_else(
+            || {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../target/trust-prompt-preview")
+            },
+            std::path::PathBuf::from,
+        );
+        std::fs::create_dir_all(&directory).unwrap();
+        let where_the_tab_was_chosen = point(px(150.0), px(52.0));
+        for (theme_name, theme) in [
+            ("dark", AppTheme::gitcomet_dark()),
+            ("light", AppTheme::gitcomet_light()),
+        ] {
+            let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+            let handle = cx
+                .open_window(gpui::size(px(1280.0), px(800.0)), |window, app| {
+                    app.new(|cx| GitCometView::new(store.clone(), events, None, window, cx))
+                })
+                .unwrap();
+            let mut show = |state: AppState, name: &str| {
+                handle
+                    .update(&mut cx, |view, _window, cx| {
+                        view.set_theme(theme, cx);
+                        crate::view::test_support::push_test_state(view, Arc::new(state), cx);
+                    })
+                    .unwrap();
+                cx.run_until_parked();
+                cx.update_window(handle.into(), |_, window, app| {
+                    window.refresh();
+                    let _ = window.draw(app);
+                    window.dispatch_event(
+                        gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                            position: where_the_tab_was_chosen,
+                            pressed_button: None,
+                            modifiers: gpui::Modifiers::default(),
+                        }),
+                        app,
+                    );
+                    let _ = window.draw(app);
+                })
+                .unwrap();
+                let open = handle
+                    .update(&mut cx, |view, _window, cx| {
+                        view.popover_host.read(cx).popover_kind_for_tests()
+                    })
+                    .unwrap();
+                cx.capture_screenshot(handle.into())
+                    .unwrap()
+                    .save(directory.join(format!("{theme_name}-{name}.png")))
+                    .unwrap();
+                open
+            };
+            let asked_behind = AppState {
+                submodule_trust_prompt: asking(),
+                ..two_repositories()
+            };
+            assert_eq!(show(asked_behind.clone(), "asked-behind"), None);
+            let in_front = AppState {
+                active_repo: Some(CLONED),
+                ..asked_behind
+            };
+            assert_eq!(show(in_front, "tab-in-front"), trust_dialog());
+        }
+    }
+
     #[gpui::test]
     fn the_question_waits_until_its_tab_comes_to_the_front(cx: &mut gpui::TestAppContext) {
         let (view, cx) = open_window(cx);

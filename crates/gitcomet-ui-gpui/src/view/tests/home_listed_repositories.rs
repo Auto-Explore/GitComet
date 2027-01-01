@@ -1083,6 +1083,37 @@ fn preview_states(forge: &Rc<Forge>) -> Vec<(&'static str, RepositoryListingBody
     ]
 }
 
+/// Puts the window in `theme` at `percent`, and gives Home these recent
+/// repositories, no pinned ones and this search.
+#[cfg(target_os = "linux")]
+fn stage_home(
+    cx: &mut gpui::HeadlessAppContext,
+    handle: gpui::WindowHandle<GitCometView>,
+    theme: AppTheme,
+    percent: u32,
+    recent: &[&str],
+    query: &str,
+) {
+    handle
+        .update(cx, |view, window, cx| {
+            view.set_theme(theme, cx);
+            crate::ui_scale::set_default(cx, percent);
+            view.apply_ui_scale_percent(percent, window, cx);
+            crate::ui_scale::apply_to_window(window, percent);
+            view.home.update(cx, |home, cx| {
+                home.recent_repos = recent
+                    .iter()
+                    .map(|name| PathBuf::from("/home/someone/src").join(name))
+                    .collect();
+                home.pinned_repos.clear();
+                home.search_input
+                    .update(cx, |input, cx| input.set_text(query, cx));
+                cx.notify();
+            });
+        })
+        .unwrap();
+}
+
 /// Draws Home in each state of the listed column, in both themes, and saves
 /// one picture per state under `directory`.
 #[cfg(target_os = "linux")]
@@ -1114,25 +1145,8 @@ fn capture_home(
                 if let Some(forge) = forge {
                     forge.lists(body.clone());
                 }
-                handle
-                    .update(cx, |view, window, cx| {
-                        view.set_theme(theme, cx);
-                        crate::ui_scale::set_default(cx, percent);
-                        view.apply_ui_scale_percent(percent, window, cx);
-                        crate::ui_scale::apply_to_window(window, percent);
-                        view.home.update(cx, |home, cx| {
-                            home.recent_repos = vec![
-                                PathBuf::from("/home/someone/src/gitcomet"),
-                                PathBuf::from("/home/someone/src/website"),
-                                PathBuf::from("/home/someone/src/notes"),
-                            ];
-                            home.pinned_repos.clear();
-                            home.search_input
-                                .update(cx, |input, cx| input.set_text(*query, cx));
-                            cx.notify();
-                        });
-                    })
-                    .unwrap();
+                let recent = ["gitcomet", "website", "notes"];
+                stage_home(cx, handle, theme, percent, &recent, query);
                 cx.run_until_parked();
                 cx.update_window(handle.into(), |_, window, app| {
                     let _ = window.draw(app);
@@ -1161,6 +1175,80 @@ fn capture_home(
                     .unwrap();
             }
         }
+    }
+}
+
+/// Draws Home at its smallest size with the page scrolled down to its last
+/// listed row, and again once a search is typed there, in both themes.
+#[cfg(target_os = "linux")]
+fn capture_search_after_scroll(
+    cx: &mut gpui::HeadlessAppContext,
+    forge: &Rc<Forge>,
+    percent: u32,
+    directory: &std::path::Path,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    cx.update(|app| crate::ui_scale::set_default(app, percent));
+    let size = crate::app::main_window_min_size_for_percent(percent);
+    let handle = cx
+        .open_window(size, |window, app| {
+            app.new(|cx| GitCometView::new(store.clone(), events, None, window, cx))
+        })
+        .unwrap();
+    forge.lists(twelve_listed());
+    let draw = |cx: &mut gpui::HeadlessAppContext| {
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, app| {
+            window.refresh();
+            let _ = window.draw(app);
+        })
+        .unwrap();
+    };
+    let search_box_in_view = |cx: &mut gpui::HeadlessAppContext| {
+        let bounds = |cx: &mut gpui::HeadlessAppContext, selector| {
+            cx.debug_bounds(handle.into(), selector).unwrap().unwrap()
+        };
+        let (page, search_box) = (bounds(cx, "home_scroll"), bounds(cx, "home_search"));
+        search_box.top() >= page.top() && search_box.bottom() <= page.bottom()
+    };
+    for (theme_name, theme) in [
+        ("dark", AppTheme::gitcomet_dark()),
+        ("light", AppTheme::gitcomet_light()),
+    ] {
+        stage_home(cx, handle, theme, percent, &["gitcomet"], "");
+        draw(cx);
+        handle
+            .update(cx, |view, _window, cx| {
+                view.home.update(cx, |home, cx| {
+                    let rows = &home.rows;
+                    let last =
+                        rows.workspaces.len() + rows.repositories.len() + rows.listed.len() - 1;
+                    home.selected = Some(last);
+                    let page = home.page_scroll();
+                    page.set_offset(gpui::point(px(0.0), -page.max_offset().y));
+                    cx.notify();
+                });
+            })
+            .unwrap();
+        draw(cx);
+        assert!(!search_box_in_view(cx), "the page scrolled the search away");
+        let save = |cx: &mut gpui::HeadlessAppContext, state: &str| {
+            cx.capture_screenshot(handle.into())
+                .unwrap()
+                .save(directory.join(format!("smallest-{theme_name}-{percent}-{state}.png")))
+                .unwrap();
+        };
+        save(cx, "scrolled-to-last-row");
+
+        handle
+            .update(cx, |view, _window, cx| {
+                let input = view.home.read(cx).search_input.clone();
+                input.update(cx, |input, cx| input.set_text("team", cx));
+            })
+            .unwrap();
+        draw(cx);
+        assert!(search_box_in_view(cx), "the search typed into is in view");
+        save(cx, "search-typed-after-scroll");
     }
 }
 
@@ -1229,5 +1317,6 @@ fn home_listed_repositories_visual_capture() {
             }
             capture_home(&mut cx, Some(&forge), size, percent, name, &directory);
         }
+        capture_search_after_scroll(&mut cx, &forge, percent, &directory);
     }
 }
