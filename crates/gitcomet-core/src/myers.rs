@@ -30,6 +30,14 @@ pub(crate) fn shortest_edit_script<T: PartialEq>(
     max_depth: usize,
     cancel: Option<&CancellationToken>,
 ) -> Outcome {
+    if cancel.is_some_and(CancellationToken::is_cancelled) {
+        return Outcome::Cancelled;
+    }
+    // Even a pure insertion or deletion needs this many steps. Check before
+    // materializing its script or allocating the search frontier.
+    if old.len().abs_diff(new.len()) > max_depth {
+        return Outcome::TooDeep;
+    }
     // An empty side has a fully determined script, so take GNU diff's
     // "handle simple cases" branch instead of searching for it. The search
     // would find the same answer at depth D = max(n, m) while storing a
@@ -53,8 +61,9 @@ pub(crate) fn shortest_edit_script<T: PartialEq>(
 
     let n = old.len() as isize;
     let m = new.len() as isize;
-    let offset = max as isize;
-    let Some(v_size) = max.checked_mul(2).and_then(|v| v.checked_add(1)) else {
+    let limit = max.min(max_depth);
+    let offset = limit as isize;
+    let Some(v_size) = limit.checked_mul(2).and_then(|v| v.checked_add(1)) else {
         return Outcome::TooDeep;
     };
     let mut v = vec![0u32; v_size];
@@ -81,7 +90,7 @@ pub(crate) fn shortest_edit_script<T: PartialEq>(
     let mut last_d = 0usize;
     if v[offset as usize] < n as u32 || v[offset as usize] < m as u32 {
         let mut found = false;
-        'outer: for d in 1..=max.min(max_depth) {
+        'outer: for d in 1..=limit {
             if d % CANCEL_CHECK_DEPTHS == 0 && cancel.is_some_and(CancellationToken::is_cancelled) {
                 return Outcome::Cancelled;
             }
@@ -110,9 +119,7 @@ pub(crate) fn shortest_edit_script<T: PartialEq>(
                 v[k_idx] = x as u32;
 
                 if x >= n && y >= m {
-                    for k2 in (-d_isize..=d_isize).step_by(2) {
-                        trace.push(v[(offset + k2) as usize]);
-                    }
+                    // Backtracking starts at the preceding depth.
                     last_d = d;
                     found = true;
                     break 'outer;
@@ -135,7 +142,9 @@ pub(crate) fn shortest_edit_script<T: PartialEq>(
 fn backtrack(trace: &[u32], last_d: usize, n: isize, m: isize) -> Vec<Step> {
     let mut x = n;
     let mut y = m;
-    let mut rev: Vec<Step> = Vec::with_capacity(last_d + (n + m) as usize);
+    // Each equal step consumes an item from both sides.
+    let equal = ((n + m) as usize - last_d) / 2;
+    let mut rev: Vec<Step> = Vec::with_capacity(last_d + equal);
 
     for d in (1..=last_d).rev() {
         let prev_depth = d - 1;

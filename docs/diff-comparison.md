@@ -82,7 +82,7 @@ The viewer keeps the ordinary line comparison in the following cases.
 - A block inside, or touching, fenced code in prose.
 - A paragraph break added or removed at the edge of a change block, where the paragraph it joins is unchanged.
 - A block that adds or removes the newline at the end of the file.
-- A block with too many edits to match.
+- A block with too many edits to match, or one where the number of lines and tokens on either side adds up to 131,072 or more.
 - A file larger than 4 MiB on either side.
 - A view with only Git's hunks, such as a directory diff.
 

@@ -370,6 +370,10 @@ pub(super) fn positional_fallback_edits<'a>(old: &[&'a str], new: &[&'a str]) ->
 }
 
 pub(crate) fn myers_edits<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Edit<'a>> {
+    // Build the known result directly for a whole-file insertion or deletion.
+    if old.is_empty() || new.is_empty() {
+        return myers_fallback_edits(old, new);
+    }
     match myers::shortest_edit_script(old, new, usize::MAX, None) {
         myers::Outcome::Script(steps) => steps
             .into_iter()

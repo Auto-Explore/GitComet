@@ -445,6 +445,32 @@ fn a_block_past_the_edit_depth_is_not_judged() {
     assert_eq!(marked(&old, &new, &C_LIKE), None);
 }
 
+#[test]
+fn a_large_insertion_between_shared_ends_keeps_the_line_diff() {
+    let long = format!("before {}\nafter", "x ".repeat(MAX_EDIT_DEPTH + 1));
+    assert!(marked("before after", &long, &RUST).is_none());
+    assert!(marked(&long, "before after", &RUST).is_none());
+}
+
+#[test]
+fn dense_rewraps_are_bounded_even_when_all_atoms_match() {
+    let half = ",".repeat(128 * 1024);
+    assert!(marked(&format!("{half}{half}"), &format!("{half}\n{half}"), &RUST).is_none());
+}
+
+#[test]
+fn the_cpp_raw_delimiter_may_end_at_its_length_limit() {
+    let cpp = LayoutRules {
+        strings: &[StringRule::CppRaw, StringRule::Quoted { quote: '"' }],
+        ..C_LIKE
+    };
+    let delimiter = "a".repeat(MAX_CPP_RAW_DELIMITER);
+    let literal = format!("R\"{delimiter}(a \" b){delimiter}\"");
+    assert!(marked(&literal, &literal, &cpp).is_some());
+    assert!(cpp_raw_opener(&format!("R\"{delimiter}b(")).is_none());
+    assert!(cpp_raw_opener(&format!("R\"{delimiter}界(")).is_none());
+}
+
 /// About 600 scattered edits among 8000 atoms: within the edit depth, past
 /// the work bound.
 #[test]
@@ -615,6 +641,33 @@ fn a_fenced_code_rewrap_is_not_judged() {
     );
 }
 
+#[test]
+fn shorter_fences_and_fences_with_text_do_not_end_fenced_code() {
+    for (open, inner, close) in [("````md", "```", "````"), ("~~~", "~~~code", "~~~~ ")] {
+        let mut lexer = LayoutLexer::new(&PROSE);
+        lexer.advance_line(open);
+        lexer.advance_line(inner);
+        let options = LayoutOptions {
+            rules: &PROSE,
+            ignore_case: false,
+            ignore_whitespace: false,
+        };
+        let compare = |state| {
+            compare_block(
+                &["return value"],
+                &["return", "value"],
+                [state; 2],
+                options,
+                &CancellationToken::new(),
+            )
+            .unwrap()
+        };
+        assert!(compare(lexer.state()).is_none(), "{open:?} then {inner:?}");
+        lexer.advance_line(close);
+        assert!(compare(lexer.state()).is_some(), "{close:?}");
+    }
+}
+
 /// A bracket opened above the block is not counted, so a break inside it
 /// still reads as moved: a bracket misread above (one in a regex) can never
 /// hide a break.
@@ -632,6 +685,21 @@ fn a_continuation_marker_against_the_operator_is_layout() {
         marked("x = a + b", "x = a +\\\n    b", &PYTHON),
         Some((lines(&[&[]]), lines(&[&[], &[]])))
     );
+}
+
+#[test]
+fn a_backslash_must_immediately_precede_the_line_ending() {
+    let joined = "x = a + b";
+    assert_eq!(
+        marked(joined, "x = a + \\\r\n    b", &PYTHON),
+        Some((lines(&[&[]]), lines(&[&[], &[]])))
+    );
+    for tail in [" ", "\t"] {
+        let split = format!("x = a + \\{tail}\n    b");
+        let (old, new) = marked(joined, &split, &PYTHON).unwrap();
+        assert_eq!(old, lines(&[&["~b"]]));
+        assert_eq!(new[1], ["~b"]);
+    }
 }
 
 #[test]

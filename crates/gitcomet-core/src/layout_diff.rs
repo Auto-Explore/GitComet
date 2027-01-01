@@ -19,6 +19,9 @@ const MAX_MATCH_WORK: usize = 4_000_000;
 /// The deepest edit one block's matching follows, whatever its size; it also
 /// bounds the matching's memory, which grows with its square.
 const MAX_EDIT_DEPTH: usize = 1024;
+/// Bound the per-line and per-atom tables even for a pure rewrap, where
+/// millions of punctuation tokens could match at edit depth zero.
+pub const MAX_BLOCK_ITEMS_PER_SIDE: usize = 128 * 1024;
 /// Brackets and separators, each an atom of its own, so `foo().bar()` split
 /// before `.bar()` keeps the same atoms.
 const SOLO_PUNCTUATION: [char; 8] = ['(', ')', '[', ']', '{', '}', ',', ';'];
@@ -152,6 +155,7 @@ enum OpenString {
     /// A prose code block, closed by a line starting with the same fence.
     Fence {
         fence: char,
+        len: usize,
     },
 }
 
@@ -208,12 +212,14 @@ pub fn compare_block(
     if options.rules.line_breaks == LineBreaks::Prose && blank_edges(old) != blank_edges(new) {
         return Ok(None);
     }
-    let (Some(old_side), Some(new_side)) = (
-        Side::lex(old, start[0], options.rules),
-        Side::lex(new, start[1], options.rules),
-    ) else {
+    let Some(old_side) = Side::lex(old, start[0], options.rules) else {
         return Ok(None);
     };
+    cancel.check_cancelled()?;
+    let Some(new_side) = Side::lex(new, start[1], options.rules) else {
+        return Ok(None);
+    };
+    cancel.check_cancelled()?;
     let mut interner = Interner::default();
     let old_keys = old_side.keys(&mut interner, options.ignore_case);
     let new_keys = new_side.keys(&mut interner, options.ignore_case);
@@ -312,17 +318,20 @@ struct Side<'a> {
 }
 
 impl<'a> Side<'a> {
-    /// `None` when the side starts inside a string or leaves one open at a
-    /// line's end: a break there changes the string.
+    /// Skip oversized sides and breaks inside strings.
     fn lex(lines: &'a [&'a str], start: LexState, rules: &LayoutRules) -> Option<Self> {
         if matches!(start.open, Open::String(_)) {
             return None;
         }
+        let atom_limit = MAX_BLOCK_ITEMS_PER_SIDE.checked_sub(lines.len())?;
         let mut state = start;
         let mut atoms = Vec::new();
         let mut depth = JoiningDepth::default();
         for (line, text) in lines.iter().enumerate() {
             let open_string = lex_line(rules, text, &mut state, |range, context| {
+                if atoms.len() == atom_limit {
+                    return;
+                }
                 let depth = if context == Context::Code {
                     depth.step(rules, &text[range.clone()])
                 } else {
@@ -335,7 +344,7 @@ impl<'a> Side<'a> {
                     depth,
                 })
             });
-            if open_string {
+            if open_string || atoms.len() == atom_limit {
                 return None;
             }
         }
@@ -359,8 +368,7 @@ impl<'a> Side<'a> {
     /// on its line.
     fn continued_after(&self, ix: usize, marker: char) -> bool {
         let atom = &self.atoms[ix];
-        let mut rest = self.lines[atom.line][atom.range.end..].trim().chars();
-        rest.next() == Some(marker) && rest.next().is_none()
+        is_continuation(self.lines[atom.line][atom.range.end..].trim_start(), marker)
     }
 
     /// Each atom from `from` up to `to` that a line break follows.
@@ -1032,14 +1040,19 @@ fn lex_prose_line(
         pos = end;
     }
     state.line_comment_continues = comment_at.is_some();
-    state.open = match (state.open, prose_fence(line)) {
-        (Open::String(OpenString::Fence { fence: open }), Some(close)) if open == close => {
-            Open::Code
+    if let Some((fence, len, rest)) = prose_fence(line) {
+        if let Open::String(OpenString::Fence {
+            fence: open,
+            len: min_len,
+        }) = state.open
+        {
+            if open == fence && len >= min_len && rest.trim().is_empty() {
+                state.open = Open::Code;
+            }
+        } else {
+            state.open = Open::String(OpenString::Fence { fence, len });
         }
-        (Open::String(fence @ OpenString::Fence { .. }), _) => Open::String(fence),
-        (_, Some(fence)) => Open::String(OpenString::Fence { fence }),
-        (open, None) => open,
-    };
+    }
     matches!(state.open, Open::String(_))
 }
 
@@ -1050,13 +1063,15 @@ fn unescaped_marker(text: &str, marker: &str) -> Option<usize> {
         .find(|&at| text[..at].bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 0)
 }
 
-/// The fence character of a line that opens or closes a fenced code block.
-fn prose_fence(line: &str) -> Option<char> {
+/// A closing fence must be at least as long as the opening fence and
+/// followed only by whitespace. Shorter examples can occur inside it.
+fn prose_fence(line: &str) -> Option<(char, usize, &str)> {
     let line = line.trim_start();
-    ["```", "~~~"]
-        .into_iter()
-        .find(|fence| line.starts_with(fence))
-        .and_then(|fence| fence.chars().next())
+    let fence @ ('`' | '~') = line.chars().next()? else {
+        return None;
+    };
+    let len = line.bytes().take_while(|&b| b == fence as u8).count();
+    (len >= 3).then(|| (fence, len, &line[len..]))
 }
 
 /// Prose: no comments or strings, apostrophes inside words, and the break
@@ -1091,6 +1106,16 @@ struct Scanner<'a> {
     pos: usize,
 }
 
+/// Backslashes and PowerShell backticks escape the next character, so a
+/// trailing space would be escaped instead of the newline. Visual Basic's
+/// underscore can be followed by whitespace.
+fn is_continuation(rest: &str, marker: char) -> bool {
+    // Test the marker first to avoid rescanning trailing spaces at every token.
+    rest.strip_prefix(marker).is_some_and(|tail| {
+        matches!(tail, "" | "\r") || (marker == '_' && tail.trim_start().is_empty())
+    })
+}
+
 impl Scanner<'_> {
     fn rest(&self) -> &str {
         &self.line[self.pos..]
@@ -1114,8 +1139,7 @@ impl Scanner<'_> {
         else {
             return false;
         };
-        let rest = self.line[at..].trim_end();
-        rest.len() == marker.len_utf8() && rest.starts_with(marker)
+        is_continuation(&self.line[at..], marker)
     }
 
     fn is_word(&self, c: char) -> bool {
@@ -1341,13 +1365,15 @@ fn cpp_raw_opener(rest: &str) -> Option<(OpenString, usize)> {
         .into_iter()
         .find(|prefix| rest.starts_with(prefix))?;
     let after = &rest[prefix.len()..];
-    let len = after.find('(')?;
+    let len = after
+        .bytes()
+        .take(MAX_CPP_RAW_DELIMITER + 1)
+        .position(|byte| byte == b'(')?;
     let delimiter = &after[..len];
-    let valid = len <= MAX_CPP_RAW_DELIMITER
-        && !delimiter
-            .chars()
-            .any(|c| c.is_whitespace() || matches!(c, ')' | '\\'));
-    if !valid {
+    if delimiter
+        .chars()
+        .any(|c| c.is_whitespace() || matches!(c, ')' | '\\'))
+    {
         return None;
     }
     let mut bytes = [0; MAX_CPP_RAW_DELIMITER];
