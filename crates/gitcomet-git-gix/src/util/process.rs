@@ -5,6 +5,8 @@ use super::*;
 
 mod lifecycle;
 use lifecycle::{ChildWaitOutcome, wait_for_completion};
+mod ref_transaction;
+pub(crate) use ref_transaction::RefTransaction;
 
 /// Poll cadence for a child wait: tight right after spawn so short commands
 /// return promptly, capped afterwards, never past the silence budget left.
@@ -477,7 +479,7 @@ fn acquire_git_process_slot(
 
 /// Reserve the update-ref process and, when needed, one sequential read-tree
 /// process. Never wait for more capacity while holding prepared ref locks.
-pub(crate) fn reserve_ref_transaction(sync_worktrees: bool) -> Result<ProcessPermit<'static>> {
+fn reserve_ref_transaction(sync_worktrees: bool) -> Result<ProcessPermit<'static>> {
     let slots = 1 + usize::from(sync_worktrees);
     acquire_git_process_slots(None, git_operation::current().as_ref(), slots, None)
         .map(|permit| permit.expect("no deadline"))

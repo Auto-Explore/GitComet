@@ -7,14 +7,22 @@ use super::{
 use crate::command_trace::CommandTimer;
 use gitcomet_core::services::{CancellationToken, Result};
 use std::process::ExitStatus;
-#[cfg(test)]
-use std::time::Duration;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub(super) struct ChildWaitOutcome {
     pub(super) status: ExitStatus,
     pub(super) cancelled: bool,
     pub(super) timed_out: bool,
+}
+
+/// Start the silence budget and adaptive poll interval for a child or the
+/// next step of an interactive command. Setup time is not child silence.
+pub(super) fn start_wait(
+    liveness: &LivenessClock,
+) -> impl Fn(Duration) -> Option<Duration> + use<> {
+    liveness.touch();
+    let start = Instant::now();
+    move |remaining| git_command_wait_poll(start.elapsed(), remaining)
 }
 
 /// A hook may retain stdin, stdout or stderr after Git exits. Keep the process
@@ -30,10 +38,7 @@ pub(super) fn wait_for_completion(
     workers_finished: impl Fn() -> bool,
 ) -> Result<ChildWaitOutcome> {
     timing.stage("workers-start");
-    // Trace and progress monitors need the clock before spawn. Process
-    // creation and attaching the pipe workers aren't child silence.
-    liveness.touch();
-    let start = Instant::now();
+    let next_poll = start_wait(liveness);
     let stop = || command_cancellation_requested(cancellation, operation_cancellation);
     let mut cancelled = false;
     let mut timed_out = false;
@@ -47,7 +52,7 @@ pub(super) fn wait_for_completion(
         if cancelled || timed_out {
             break child.terminate_and_wait()?;
         }
-        if let Some(poll) = git_command_wait_poll(start.elapsed(), remaining) {
+        if let Some(poll) = next_poll(remaining) {
             std::thread::sleep(poll);
         }
     };
