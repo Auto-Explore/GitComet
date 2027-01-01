@@ -2551,6 +2551,7 @@ dependencies = [
  "gitcomet-base",
  "gitcomet-core",
  "gitcomet-filesystem-native",
+ "gitcomet-test-startup",
  "gix-quote",
  "gix-validate",
  "jiff",
@@ -2739,6 +2740,7 @@ dependencies = [
  "serde_json",
  "smallvec 2.0.0",
  "smol",
+ "socket2",
  "strum 0.28.0",
  "tempfile",
  "uuid",
@@ -2855,6 +2857,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gitcomet-test-startup"
+version = "0.4.0"
+dependencies = [
+ "ctor",
+ "gitcomet-base",
+]
+
+[[package]]
 name = "gitcomet-text"
 version = "0.4.0"
 dependencies = [
@@ -2929,6 +2939,8 @@ dependencies = [
  "tempfile",
  "tree-sitter",
  "tree-sitter-rust",
+ "unicode-segmentation",
+ "unicode-width 0.2.3",
  "url",
 ]
 

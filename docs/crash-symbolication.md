@@ -107,18 +107,19 @@ CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
 CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed \
   cargo build -p gitcomet --release --locked --features ui-gpui,gix --bin gitcomet
 scripts/emit-breakpad-symbols.sh --input target/release/gitcomet.dSYM \
-  --store /tmp/symstore --arch "$(uname -m)" --module-name gitcomet \
-  --allow-missing-cfi
+  --unwind-binary target/release/gitcomet \
+  --store /tmp/symstore --arch "$(uname -m)" --module-name gitcomet
 ```
 
-`--module-name` is not optional here. `dump_syms` names the module after the
-file it is handed, and the store path follows that name, so the bundle produces
-`gitcomet.dSYM/<DEBUG_ID>/gitcomet.dSYM.sym` and the hashed Mach-O inside it
-produces `gitcomet-<hash>/...`. A stackwalker asks for
-`<module>/<DEBUG_ID>/<module>.sym` using the name the crash report carries —
-the loaded executable, `Contents/MacOS/gitcomet` — so either spelling is a 404
-and the symbols may as well not have been published. Linux and Windows need no
-override: their inputs are already named `gitcomet` and `gitcomet.pdb`.
+`--module-name` is not optional here. Given a `.dSYM` and its binary, `dump_syms`
+names the module after the binary's file name, and the store path follows that
+name. A stackwalker asks for `<module>/<DEBUG_ID>/<module>.sym` using the name
+the crash report carries — the loaded executable, `Contents/MacOS/gitcomet` — so
+the script links the binary under `--module-name` and the store key never
+depends on a build path such as a hashed copy under `target/release/deps`. A
+wrong spelling is a 404, and the symbols may as well not have been published.
+Linux and Windows need no override: their inputs are already named `gitcomet`
+and `gitcomet.pdb`.
 
 **Windows** — the input is the `.pdb`; `strip` is irrelevant on MSVC:
 
@@ -135,21 +136,34 @@ first.
 
 ### Unwind data on macOS
 
-`emit-breakpad-symbols.sh` requires STACK (CFI) records, because without them a
-stackwalker falls back to scanning — the "Found by: stack scanning" frames that
-make a report unreadable. macOS is the exception and runs with
-`--allow-missing-cfi`: `dsymutil` puts DWARF in the `.dSYM` but leaves
-`__eh_frame` in the linked binary, and `dump_syms` reads a single file with no
-macOS equivalent of the `.pdb`/`.exe` re-pairing it performs on Windows.
+`emit-breakpad-symbols.sh` requires STACK (CFI) records on every platform,
+because without them a stackwalker falls back to scanning — the "Found by: stack
+scanning" frames that make a report unreadable. On macOS, `dsymutil` moves the
+DWARF into the `.dSYM` but the usable unwind tables (`__unwind_info`,
+`__eh_frame`) stay in the linked binary. `--unwind-binary` therefore hands
+`dump_syms` both files: functions, lines and inlines come from the `.dSYM`, and
+STACK records come from the binary, under the debug ID they share.
+`package-macos.sh` passes `target/<mode>/gitcomet` after checking its UUID
+against the `.dSYM`. Given a binary from another build, `dump_syms` writes a
+separate symbol file per debug ID instead, and the job fails naming both rather
+than publishing symbols without CFI.
+[`scripts/test-emit-breakpad-symbols.sh`](../scripts/test-emit-breakpad-symbols.sh)
+checks this pairing and its refusals against a fake `dump_syms` on any OS; the
+macOS packaging smoke job in Deployment CI checks it against the real one.
 
-The macOS job therefore emits a `::warning` when STACK records are absent. If
-that warning appears on the first release, macOS stacks are unwinding by
-scanning; recovering CFI would mean also dumping the linked binary and merging
-its STACK records into the same debug ID.
+Previously published macOS symbols that lack STACK records still require stack
+scanning. The new checks apply to newly generated symbols.
+
+`dump_syms` still logs `[ERROR] CFI: CfiError { kind: BadDebugInfo, … }` while
+reading the `.dSYM`'s own unwind sections. The STACK records it writes are the
+binary's regardless, and the `CFI: present` line that follows is the check that
+counts.
 
 For debuggers that cannot read Breakpad `.sym`, CI also keeps the Windows `.pdb`
 (`windows-debug-symbols-*`) and the macOS `.dSYM`, tarred so the bundle wrapper
-survives the artifact round-trip (`macos-dsym-*`).
+survives the artifact round-trip (`macos-dsym-*`). They are kept for seven days,
+the repository's artifact retention limit. After that, crashes are symbolized
+from the Breakpad store alone.
 
 All of these artifacts, and the `symbols-*` ones feeding the store, are uploaded
 only when the build carries a `release_id`, because `publish_symbols` is their

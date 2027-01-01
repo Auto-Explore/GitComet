@@ -130,9 +130,11 @@ pub fn output_text(output: &Output) -> String {
     )
 }
 
+// These tool registrations are initial values in fresh fixture repositories.
+// Tests that change an existing setting still use git config to replace it.
 pub fn configure_difftool_command(repo: &Path, tool: &str, cmd: &str) {
     let cmd_key = format!("difftool.{tool}.cmd");
-    run_git(repo, &["config", &cmd_key, cmd]);
+    append_config(repo, &[(&cmd_key, cmd)]);
 }
 
 pub fn configure_difftool_trust_exit_code(repo: &Path, trust_exit_code: bool) {
@@ -152,27 +154,24 @@ pub fn configure_difftool_selection(
     diff_guitool: Option<&str>,
     gui_default: Option<&str>,
 ) {
-    run_git(repo, &["config", "diff.tool", diff_tool]);
+    let mut settings = vec![("diff.tool", diff_tool), ("difftool.prompt", "false")];
     if let Some(gui_tool) = diff_guitool {
-        run_git(repo, &["config", "diff.guitool", gui_tool]);
+        settings.push(("diff.guitool", gui_tool));
     }
     if let Some(gui_default) = gui_default {
-        run_git(repo, &["config", "difftool.guiDefault", gui_default]);
+        settings.push(("difftool.guiDefault", gui_default));
     }
-    run_git(repo, &["config", "difftool.prompt", "false"]);
+    append_config(repo, &settings);
 }
 
 pub fn configure_mergetool_command(repo: &Path, tool: &str, cmd: &str) {
     let cmd_key = format!("mergetool.{tool}.cmd");
-    run_git(repo, &["config", &cmd_key, cmd]);
+    append_config(repo, &[(&cmd_key, cmd)]);
 }
 
 pub fn configure_mergetool_trust_exit_code(repo: &Path, tool: &str, trust: bool) {
     let key = format!("mergetool.{tool}.trustExitCode");
-    run_git(
-        repo,
-        &["config", &key, if trust { "true" } else { "false" }],
-    );
+    append_config(repo, &[(&key, if trust { "true" } else { "false" })]);
 }
 
 pub fn configure_mergetool_selection(
@@ -181,15 +180,15 @@ pub fn configure_mergetool_selection(
     merge_guitool: Option<&str>,
     gui_default: Option<&str>,
 ) {
-    run_git(repo, &["config", "merge.tool", merge_tool]);
+    let mut settings = vec![("merge.tool", merge_tool), ("mergetool.prompt", "false")];
     if let Some(gui_tool) = merge_guitool {
-        run_git(repo, &["config", "merge.guitool", gui_tool]);
+        settings.push(("merge.guitool", gui_tool));
     }
     if let Some(gui_default) = gui_default {
-        run_git(repo, &["config", "mergetool.guiDefault", gui_default]);
+        settings.push(("mergetool.guiDefault", gui_default));
     }
-    run_git(repo, &["config", "mergetool.prompt", "false"]);
-    run_git(repo, &["config", "mergetool.keepBackup", "false"]);
+    settings.push(("mergetool.keepBackup", "false"));
+    append_config(repo, &settings);
 }
 
 pub fn has_unmerged_entries_for_path(repo: &Path, path: &str) -> bool {
@@ -202,6 +201,36 @@ pub fn has_unmerged_entries_for_path(repo: &Path, path: &str) -> bool {
     !output.stdout.is_empty()
 }
 
+/// Git's t7610 rename/rename scenario. The two sides move the same file
+/// to different destinations, leaving only stage 1 at the original path.
+pub fn setup_delete_delete_rename_conflict(repo: &Path) {
+    init_repo(repo);
+    let original = "a/a/file.txt";
+    write_file(repo, original, "one\ntwo\n3\n4\n");
+    commit_all(repo, "base file");
+
+    for (branch, path, text) in [
+        ("move-to-b", "b/b/file.txt", "one\ntwo\n4\n"),
+        ("move-to-c", "c/c/file.txt", "one\ntwo\n3\n"),
+    ] {
+        run_git(repo, &["checkout", "-b", branch, "main"]);
+        fs::remove_file(repo.join(original)).unwrap();
+        write_file(repo, path, text);
+        commit_all(repo, branch);
+    }
+
+    let merge = run_git_capture(repo, &["merge", "move-to-b"]);
+    assert_eq!(merge.status.code(), Some(1), "{}", output_text(&merge));
+    let state = run_git_capture(repo, &["status", "--porcelain=v1", "--", original]);
+    assert!(state.status.success(), "{}", output_text(&state));
+    assert_eq!(
+        String::from_utf8_lossy(&state.stdout).trim_end(),
+        "DD a/a/file.txt",
+        "expected delete/delete at {original} after merge: {}",
+        output_text(&merge)
+    );
+}
+
 /// Create a repo with a genuine merge conflict (overlapping changes).
 pub fn setup_overlapping_conflict(repo: &Path) {
     let _timer = FixtureTimer::new("setup", "overlapping-conflict");
@@ -211,11 +240,12 @@ pub fn setup_overlapping_conflict(repo: &Path) {
     write_file(repo, path, "aaa\nLOCAL\nccc\n");
     commit_all(repo, "main: change line 2");
 
-    // Merge will fail with a conflict.
     let output = run_git_capture(repo, &["merge", "feature"]);
     assert!(
-        !output.status.success(),
-        "expected merge to fail with conflict"
+        output.status.code() == Some(1) && has_unmerged_entries_for_path(repo, path),
+        "expected an unresolved merge of {path}, got {}\n{}",
+        output.status,
+        output_text(&output)
     );
 }
 

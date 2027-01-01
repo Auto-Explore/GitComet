@@ -124,10 +124,6 @@ impl MonitorWatcher {
             .read()
             .unwrap_or_else(|error| error.into_inner())
             .clone();
-        if !std::fs::metadata(&snapshot.workdir)?.is_dir() {
-            return Err(notify::Error::io(std::io::ErrorKind::NotADirectory.into())
-                .add_path(snapshot.workdir.clone()));
-        }
         #[cfg(test)]
         let test_state = Arc::new(NativeTestState::new()?);
         let handler = callback(

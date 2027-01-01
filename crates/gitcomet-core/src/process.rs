@@ -341,12 +341,6 @@ pub fn wait_for_git_runtime_probe(timeout: Duration) -> Option<GitRuntimeState> 
     }
 }
 
-#[cfg(test)]
-fn git_runtime_test_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
-
 /// Create a background subprocess command preconfigured to avoid creating a
 /// visible console window on Windows.
 pub fn background_command(program: impl AsRef<OsStr>) -> Command {
@@ -647,13 +641,6 @@ pub fn bytes_to_text_preserving_utf8(bytes: &[u8]) -> String {
 /// from Explorer has no stderr at all and a panic here would kill the very
 /// worker the recovery exists to keep alive.
 pub use gitcomet_base::write_stderr_line;
-
-#[cfg(test)]
-pub fn lock_git_runtime_test() -> std::sync::MutexGuard<'static, ()> {
-    git_runtime_test_lock()
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-}
 
 #[cfg(test)]
 mod tests;

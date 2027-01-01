@@ -3,8 +3,8 @@ use gitcomet_core::test_support::git_tool::{
     configure_difftool_trust_exit_code, configure_mergetool_command, configure_mergetool_selection,
     configure_mergetool_trust_exit_code, has_unmerged_entries_for_path, init_repo, output_text,
     run_git, run_git_capture, run_git_capture_with_display, run_git_capture_with_env,
-    run_git_with_stdin, run_git_with_stdin_and_env, setup_overlapping_conflict, shell_quote,
-    write_file,
+    run_git_with_stdin, run_git_with_stdin_and_env, setup_delete_delete_rename_conflict,
+    setup_overlapping_conflict, shell_quote, write_file,
 };
 use std::fs;
 use std::path::Path;
@@ -49,38 +49,23 @@ fn mergetool_marker_cmd(marker: &str) -> String {
 fn configure_recording_mergetool(repo: &Path, tool: &str, log_path: &Path) {
     let log_q = shell_quote(&log_path.to_string_lossy());
     let cmd = format!("printf '%s\\n' \"$MERGED\" >> {log_q}; cat \"$REMOTE\" > \"$MERGED\"");
-    run_git(repo, &["config", "merge.tool", tool]);
-    run_git(repo, &["config", &format!("mergetool.{tool}.cmd"), &cmd]);
-    run_git(
-        repo,
-        &["config", &format!("mergetool.{tool}.trustExitCode"), "true"],
-    );
-    run_git(repo, &["config", "mergetool.prompt", "false"]);
-    run_git(repo, &["config", "mergetool.keepBackup", "false"]);
+    configure_mergetool_selection(repo, tool, None, None);
+    configure_mergetool_command(repo, tool, &cmd);
+    configure_mergetool_trust_exit_code(repo, tool, true);
 }
 
 fn configure_stage_path_recording_mergetool(repo: &Path, tool: &str) {
     let cmd = "printf '%s\\n%s\\n%s\\n' \"$BASE\" \"$LOCAL\" \"$REMOTE\" > \"$MERGED.env\"; cat \"$REMOTE\" > \"$MERGED\"";
-    run_git(repo, &["config", "merge.tool", tool]);
-    run_git(repo, &["config", &format!("mergetool.{tool}.cmd"), cmd]);
-    run_git(
-        repo,
-        &["config", &format!("mergetool.{tool}.trustExitCode"), "true"],
-    );
-    run_git(repo, &["config", "mergetool.prompt", "false"]);
-    run_git(repo, &["config", "mergetool.keepBackup", "false"]);
+    configure_mergetool_selection(repo, tool, None, None);
+    configure_mergetool_command(repo, tool, cmd);
+    configure_mergetool_trust_exit_code(repo, tool, true);
 }
 
 fn configure_stage_metadata_recording_mergetool(repo: &Path, tool: &str) {
     let cmd = "base_size=MISSING; if [ -n \"$BASE\" ] && [ -f \"$BASE\" ]; then base_size=$(wc -c < \"$BASE\"); fi; printf '%s\\n%s\\n%s\\nBASE_SIZE=%s\\n' \"$BASE\" \"$LOCAL\" \"$REMOTE\" \"$base_size\" > \"$MERGED.env\"; cat \"$REMOTE\" > \"$MERGED\"";
-    run_git(repo, &["config", "merge.tool", tool]);
-    run_git(repo, &["config", &format!("mergetool.{tool}.cmd"), cmd]);
-    run_git(
-        repo,
-        &["config", &format!("mergetool.{tool}.trustExitCode"), "true"],
-    );
-    run_git(repo, &["config", "mergetool.prompt", "false"]);
-    run_git(repo, &["config", "mergetool.keepBackup", "false"]);
+    configure_mergetool_selection(repo, tool, None, None);
+    configure_mergetool_command(repo, tool, cmd);
+    configure_mergetool_trust_exit_code(repo, tool, true);
 }
 
 fn setup_order_file_conflict(repo: &Path) {
@@ -1097,9 +1082,8 @@ fn git_mergetool_absent_tool_reports_cmd_not_set_error() {
 
 #[test]
 fn git_mergetool_delete_delete_conflict_handling() {
-    // When both branches delete the same file, git mergetool handles
-    // this without invoking the external tool. The file just needs to
-    // be staged as deleted.
+    // The shared deletion should be resolved automatically. A separate
+    // content conflict forces mergetool to actually run in this merge.
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path();
 
@@ -1119,32 +1103,31 @@ fn git_mergetool_delete_delete_conflict_handling() {
     write_file(repo, "keep.txt", "main version\n");
     commit_all(repo, "main: delete file and modify keep");
 
-    let merge_output = run_git_capture(repo, &["merge", "feature"]);
-    // Depending on git version, both-deleted might auto-resolve or conflict.
-    // If the merge succeeds (both-deleted auto-resolved), skip the mergetool test.
-    if merge_output.status.success() {
-        // Both-deleted auto-resolved by git — verify file is gone.
-        assert!(
-            !repo.join("to_delete.txt").exists(),
-            "expected deleted file to stay deleted after merge"
-        );
-        return;
-    }
+    let merge = run_git_capture(repo, &["merge", "feature"]);
+    assert_eq!(merge.status.code(), Some(1), "{}", output_text(&merge));
+    assert!(has_unmerged_entries_for_path(repo, "keep.txt"));
 
-    // Configure mergetool and attempt to resolve.
     configure_mergetool_command(repo, "gitcomet", &mergetool_marker_cmd("gitcomet"));
     configure_mergetool_trust_exit_code(repo, "gitcomet", true);
     configure_mergetool_selection(repo, "gitcomet", None, None);
 
     let output = run_git_capture(repo, &["mergetool", "--no-prompt"]);
-    let _text = output_text(&output);
-
-    // After mergetool, the deleted file should not exist in the working tree.
-    // Git handles delete/delete internally (may prompt for d/m/a choices,
-    // or auto-resolve when both sides agree on deletion).
+    let text = output_text(&output);
+    assert!(output.status.success(), "{text}");
+    assert_eq!(text.matches("TOOL=gitcomet").count(), 1, "{text}");
+    assert_eq!(
+        fs::read_to_string(repo.join("keep.txt"))
+            .unwrap()
+            .trim_end(),
+        "feature version"
+    );
+    assert!(!has_unmerged_entries_for_path(repo, "keep.txt"));
+    assert!(!repo.join("to_delete.txt").exists());
+    let deleted = run_git_capture(repo, &["ls-files", "--", "to_delete.txt"]);
     assert!(
-        !repo.join("to_delete.txt").exists(),
-        "expected both-deleted file to be removed after mergetool"
+        deleted.status.success() && deleted.stdout.is_empty(),
+        "{}",
+        output_text(&deleted)
     );
 }
 
@@ -1159,46 +1142,27 @@ fn git_mergetool_keep_backup_delete_delete_no_errors() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path();
 
-    init_repo(repo);
-
-    // Create a file inside a nested directory: a/a/file.txt
-    fs::create_dir_all(repo.join("a/a")).unwrap();
-    write_file(repo, "a/a/file.txt", "one\ntwo\n3\n4\n");
-    commit_all(repo, "base file");
-
-    // Branch move-to-b: rename a/a/file.txt -> b/b/file.txt (with edit)
-    run_git(repo, &["checkout", "-b", "move-to-b"]);
-    fs::create_dir_all(repo.join("b/b")).unwrap();
-    run_git(repo, &["mv", "a/a/file.txt", "b/b/file.txt"]);
-    write_file(repo, "b/b/file.txt", "one\ntwo\n4\n");
-    commit_all(repo, "move to b");
-
-    // Branch move-to-c: rename a/a/file.txt -> c/c/file.txt (with edit)
-    run_git(repo, &["checkout", "main"]);
-    run_git(repo, &["checkout", "-b", "move-to-c"]);
-    fs::create_dir_all(repo.join("c/c")).unwrap();
-    run_git(repo, &["mv", "a/a/file.txt", "c/c/file.txt"]);
-    write_file(repo, "c/c/file.txt", "one\ntwo\n3\n");
-    commit_all(repo, "move to c");
-
-    // Merge move-to-b into move-to-c → creates delete/delete at a/a/file.txt
-    let merge_output = run_git_capture(repo, &["merge", "move-to-b"]);
-    if merge_output.status.success() {
-        // Git auto-resolved the rename/rename — skip this test.
-        return;
-    }
+    setup_delete_delete_rename_conflict(repo);
 
     // Configure mergetool with keepBackup=true (the setting under test).
     configure_mergetool_command(repo, "gitcomet", &mergetool_marker_cmd("gitcomet"));
     configure_mergetool_trust_exit_code(repo, "gitcomet", true);
-    run_git(repo, &["config", "merge.tool", "gitcomet"]);
-    run_git(repo, &["config", "mergetool.prompt", "false"]);
-    run_git(repo, &["config", "mergetool.keepBackup", "true"]);
+    gitcomet_core::test_support::git_fixture::append_config(
+        repo,
+        &[
+            ("merge.tool", "gitcomet"),
+            ("mergetool.prompt", "false"),
+            ("mergetool.keepBackup", "true"),
+        ],
+    );
 
     // Resolve with "d" (delete) for the delete/delete conflict at the
     // original path, and "d" again for any rename/rename prompts git may
     // present. Pipe enough answers for all prompts git may ask.
     let output = run_git_with_stdin(repo, &["mergetool", "--no-prompt"], "d\nd\nd\nd\n");
+
+    assert!(output.status.success(), "{}", output_text(&output));
+    assert!(!has_unmerged_entries_for_path(repo, "."));
 
     // Key assertion: stderr must be empty (no errors from keepBackup
     // interacting with delete/delete cleanup).
@@ -1222,10 +1186,8 @@ fn git_mergetool_keep_backup_delete_delete_no_errors() {
         "expected no errors on stderr with keepBackup=true for delete/delete conflict\nstderr lines: {error_lines:?}\nfull stderr:\n{stderr}"
     );
 
-    // The original directory "a" should have been cleaned up.
-    // (Git removes it when the file inside is deleted.)
     assert!(
-        !repo.join("a/a/file.txt").exists(),
-        "expected original file a/a/file.txt to be gone after delete resolution"
+        !repo.join("a").exists(),
+        "left the original directory behind"
     );
 }

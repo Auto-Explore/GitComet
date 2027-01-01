@@ -94,14 +94,8 @@ impl GixRepo {
         cancellation.check_cancelled()?;
         let repo = self.repo();
 
-        let refs = crate::refs::view_cancellable(&repo, cancellation).map_err(|e| {
-            Error::new(ErrorKind::Backend(format!("gix references: {e}"))).with_source(e)
-        })?;
-
-        let iter = refs
-            .tags()
-            .map_err(|e| Error::new(ErrorKind::Backend(format!("gix tags: {e}"))).with_source(e))?
-            .peeled();
+        let refs = crate::refs::view_cancellable(&repo, cancellation)?;
+        let iter = refs.tags()?.peeled();
 
         // Taken out so the reads run unlocked; a listing racing this one
         // reads its tags' objects again, which is harmless.

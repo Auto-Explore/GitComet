@@ -253,7 +253,6 @@ fn background_fetch_leaves_staged_manual_credentials_available() {
         GitAuthKind, ScopedStagedGitAuth, StagedGitAuth, take_staged_git_auth,
     };
 
-    let _guard = crate::auth_test_lock();
     let root = tempfile::tempdir().expect("fixture directory");
     let remote = repository(root.path(), "remote");
     commit(&remote, "first");
@@ -415,7 +414,12 @@ mod transport {
 
     #[test]
     fn background_fetch_uses_stored_credentials_without_interactive_helpers() {
-        let _guard = crate::auth_test_lock();
+        if !crate::in_isolated_auth_test(
+            module_path!(),
+            "background_fetch_uses_stored_credentials_without_interactive_helpers",
+        ) {
+            return;
+        }
         let root = tempfile::tempdir().expect("fixture directory");
         let remote = repository(root.path(), "remote");
         let latest = commit(&remote, "first");
@@ -463,7 +467,12 @@ mod transport {
 
     #[test]
     fn remote_tag_lookup_never_opens_an_interactive_credential_flow() {
-        let _guard = crate::auth_test_lock();
+        if !crate::in_isolated_auth_test(
+            module_path!(),
+            "remote_tag_lookup_never_opens_an_interactive_credential_flow",
+        ) {
+            return;
+        }
         let root = tempfile::tempdir().expect("fixture directory");
         let remote = repository(root.path(), "remote");
         commit(&remote, "first");
@@ -497,12 +506,17 @@ mod transport {
 
     #[test]
     fn background_fetch_reuses_only_verified_cached_ssh_passphrases() {
+        if !crate::in_isolated_auth_test(
+            module_path!(),
+            "background_fetch_reuses_only_verified_cached_ssh_passphrases",
+        ) {
+            return;
+        }
         use gitcomet_core::auth::{
             AuthChallenge, GitAuthKind, PassphraseValidation, StagedGitAuth,
             clear_session_passphrase, remember_verified_passphrase, validate_passphrase,
         };
 
-        let _guard = crate::auth_test_lock();
         clear_session_passphrase();
         let root = tempfile::tempdir().expect("fixture directory");
         let remote = repository(root.path(), "remote");

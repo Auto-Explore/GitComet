@@ -468,10 +468,15 @@ fn dismissing_a_later_guard_of_the_close_ends_the_attempt(cx: &mut gpui::TestApp
     quit(cx);
     click(cx, "close_deletes_anyway");
     assert_eq!(phase(cx), Some(ClosePhase::Stopping));
-    store.replace_snapshot_for_test(pushing_state(Some(result(
-        request.id,
-        &[("/work/a.txt", ItemOutcome::Cancelled)],
-    ))));
+    report(
+        &root,
+        cx,
+        pushing_state(Some(result(
+            request.id,
+            &[("/work/a.txt", ItemOutcome::Cancelled)],
+        ))),
+    );
+    finish_store_publication(&store, cx);
     assert!(
         pump_until(&root, cx, |root, app| matches!(
             popover_kind(root, app),

@@ -1,0 +1,17 @@
+[package]
+name = "gitcomet-test-startup"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+# `#[ctor]` expands to an `allow(unsafe_code)`, which the workspace's `forbid`
+# rejects, so this crate stands alone like gitcomet-tree-sitter-alloc. The empty
+# table tells Cargo that this is deliberate.
+[lints]
+
+[dependencies]
+ctor = { workspace = true }
+gitcomet-base = { workspace = true }

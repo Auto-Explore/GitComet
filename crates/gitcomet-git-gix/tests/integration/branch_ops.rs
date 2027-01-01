@@ -1122,7 +1122,6 @@ fn a_cancelled_fetch_does_not_apply_its_prepared_update() {
 fn the_linked_merge_runs_with_the_credentials_staged_for_the_fetch() {
     use gitcomet_core::auth::{GitAuthKind, ScopedStagedGitAuth, StagedGitAuth};
 
-    let _guard = crate::auth_test_lock();
     let fx = fixture();
     let linked = checkout_topic(&fx);
     advance_remote_topic(&fx, "two");

@@ -135,7 +135,6 @@ fn commit_to_checked_push_keeps_its_backend_through_both_handoffs() {
 #[test]
 fn safe_push_auth_retry_releases_preflight_on_all_terminal_outcomes() {
     use gitcomet_core::services::{SafePushAfterCommitContext, SafePushAfterCommitDecision};
-    let _lock = super::super::staged_auth_test_lock();
     for blocked in [false, true] {
         let mut repos = RepositoryRuntimes::default();
         let mut state = AppState::test_default();
@@ -235,7 +234,6 @@ fn safe_push_auth_retry_releases_preflight_on_all_terminal_outcomes() {
 #[test]
 fn background_authentication_continuation_survives_leaving_the_warm_set() {
     use crate::msg::{RepoCommandEffect, RepoCommandKind};
-    let _lock = super::super::staged_auth_test_lock();
     let mut repos = RepositoryRuntimes::default();
     let mut state = AppState::test_default();
     let ids = AtomicU64::new(1);

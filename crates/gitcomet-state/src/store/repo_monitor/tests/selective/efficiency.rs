@@ -575,7 +575,7 @@ fn watched_folders_can_be_renamed_and_recreated() {
     run_git(&root, &["tag", "without-tree"]);
     run_git(&root, &["checkout", "with-tree"]);
     let mut rules = load_gitignore_rules(&root);
-    let (_watcher, outcome, _rx) = rules.start_watcher(&root);
+    let (_watcher, outcome) = rules.start_watcher(&root);
     assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
     assert!(rules.state.plan.worktree_dirs.contains(&tree));
     let (raw_tx, raw_rx) = mpsc::channel();
