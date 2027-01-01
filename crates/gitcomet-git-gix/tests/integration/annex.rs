@@ -934,6 +934,118 @@ fn recently_unlocked_content_is_clean_but_same_size_edits_are_visible() {
     assert!(!repo.join(".git/filter-ran").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn truncation_after_a_racy_annex_edit_shows_an_empty_worktree_side() {
+    require_annex!();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = init_annex_repo(dir.path());
+    let name = "recent.dat";
+    let file = repo.join(name);
+    let index = repo.join(".git/index");
+    let set_time = |path: &Path, seconds| {
+        let time = filetime::FileTime::from_unix_time(seconds, 0);
+        fs::File::open(path)
+            .unwrap()
+            .set_modified(time.into())
+            .unwrap();
+    };
+    let contents = "first\n".repeat(4096);
+    fs::write(&file, &contents).unwrap();
+    set_time(&file, 1_700_000_001);
+    run_git(&repo, &["annex", "add", "-q", name]);
+    run_git(&repo, &["annex", "unlock", "-q", name]);
+    run_git(&repo, &["commit", "-qm", "unlocked"]);
+    run_git(&repo, &["config", "core.trustctime", "false"]);
+    run_git(&repo, &["config", "core.checkStat", "minimal"]);
+    // Smudge the stat size by staging another file after a racy edit.
+    set_time(&index, 1_700_000_000);
+    fs::write(&file, "other\n".repeat(4096)).unwrap();
+    set_time(&file, 1_700_000_001);
+    fs::write(repo.join("another"), "new").unwrap();
+    run_git(
+        &repo,
+        &[
+            "-c",
+            "filter.annex.process=",
+            "-c",
+            "filter.annex.clean=",
+            "add",
+            "another",
+        ],
+    );
+    let disk = gix::open(&repo).unwrap().open_index().unwrap();
+    assert_eq!(disk.entry_by_path(name.into()).unwrap().stat.size, 0);
+    let original = fs::read(&index).unwrap();
+    fs::write(&file, "").unwrap();
+    set_time(&file, 1_700_000_001);
+    let opened = open(&repo);
+    let token = CancellationToken::new();
+    let target = DiffTarget::working_tree(name.into(), DiffArea::Unstaged);
+    let diff = opened
+        .diff_file_text(&target, None, &token)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(diff.old_source.unwrap().path).unwrap(),
+        contents
+    );
+    assert_eq!(
+        fs::metadata(diff.new_source.unwrap().path).unwrap().len(),
+        0
+    );
+    assert!(
+        diff.new_large.is_none(),
+        "a truncated file no longer has the indexed key"
+    );
+    let changes = opened.worktree_status(&token).unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].path, Path::new(name));
+    assert_eq!(changes[0].kind, FileStatusKind::Modified);
+    assert_eq!(fs::read(&index).unwrap(), original);
+}
+
+#[cfg(unix)]
+#[test]
+fn empty_annex_content_is_clean_only_for_an_empty_key() {
+    require_annex!();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = init_annex_repo(dir.path());
+    let name = "empty.dat";
+    let file = repo.join(name);
+    fs::write(&file, "").unwrap();
+    run_git(&repo, &["annex", "add", "--force", "-q", name]);
+    run_git(&repo, &["annex", "unlock", "-q", name]);
+    run_git(&repo, &["commit", "-qm", "empty"]);
+    assert!(git_stdout_raw(&repo, &["show", ":empty.dat"]).contains("-s0--"));
+    run_git(
+        &repo,
+        &[
+            "config",
+            "filter.annex.process",
+            "echo ran > .git/filter-ran; exit 1",
+        ],
+    );
+    let original = fs::read(repo.join(".git/index")).unwrap();
+    let opened = open(&repo);
+    let token = CancellationToken::new();
+    let status = || opened.worktree_status(&token).unwrap();
+    fs::write(&file, "edited").unwrap();
+    assert_eq!(status()[0].path, Path::new(name));
+    fs::write(&file, "").unwrap();
+    fs::File::open(&file)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    assert!(status().is_empty());
+    assert!(opened.status(&token).unwrap().unstaged.is_empty());
+    // Disabling the filter should expose the difference from the pointer.
+    fs::write(repo.join(".git/info/attributes"), "empty.dat -filter\n").unwrap();
+    assert_eq!(status()[0].path, Path::new(name));
+    assert_eq!(fs::read(repo.join(".git/index")).unwrap(), original);
+    assert!(!repo.join(".git/filter-ran").exists());
+}
+
 /// What an interrupted `get` leaves: content in place, Git's index stat data
 /// stale, and the path queued in `restage.log`. A locked index makes git-annex
 /// defer its restage exactly as a killed command does.

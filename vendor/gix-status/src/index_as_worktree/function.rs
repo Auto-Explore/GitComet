@@ -461,8 +461,10 @@ impl<'index> State<'_, 'index> {
         let mut racy_clean = false;
         if !executable_bit_changed
             && new_stat.matches(&entry.stat, self.options.stat)
-            // TODO: find a test for the following line or remove it. Is this more often hit with smudge/clean filters?
-            && (!entry.id.is_empty_blob() || entry.stat.size == 0)
+            // A zero size with a nonempty blob can be a racy marker, even if the file
+            // has since been truncated to zero. Keep checking the converse as well:
+            // a filter may turn nonempty worktree content into the empty blob.
+            && (entry.stat.size == 0) == entry.id.is_empty_blob()
         {
             racy_clean = new_stat.is_racy(self.timestamp, self.options.stat);
             if !racy_clean {

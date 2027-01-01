@@ -31,6 +31,22 @@ do not use this option.
 When updating gix, compare the patched driver with the new release and run
 the [filter tests](../crates/gitcomet-git-gix/src/repo/status/filter_tests.rs).
 
+## Git worktree status
+
+`gix-status/` contains the published MIT OR Apache-2.0 source of
+[`gix-status` 0.38.0](https://github.com/GitoxideLabs/gitoxide/tree/541b4db0a59644b617a8b706b83af23e0b17f7f3/gix-status).
+The crate archive has SHA-256
+`7a18285b7f0da9b951dc07039f1baee038f593de30aa85ac8de9d4a4894516a8`.
+
+Git records a size of zero to flag a file that changed while its stat
+information still matched the index. If the file is then truncated to
+zero, a metadata match can hide the edit. The local change to the
+[worktree comparison](gix-status/src/index_as_worktree/function.rs)
+requires a content check when a nonempty blob has a zero index size.
+This applies equally to Git's on-disk marker and a status refresh held
+in memory. When updating gix, check both `truncation_after_` cases in the
+[status tests](../crates/gitcomet-git-gix/src/repo/status/tests.rs).
+
 ## Razor views and components
 
 `tree-sitter-razor-modern/` vendors the MIT grammar at upstream revision

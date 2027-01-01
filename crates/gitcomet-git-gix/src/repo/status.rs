@@ -1159,14 +1159,11 @@ where
     #[cfg(feature = "benchmarks")]
     let timing = crate::status_trace::StageTimer::new("native-walk");
     let outcome = scan::index_as_worktree_with_untracked(
+        repo,
         index,
         workdir,
         &mut collector,
         submodule,
-        repo.objects
-            .clone()
-            .into_arc()
-            .expect("arc conversion always works"),
         &mut progress,
         gix::status::plumbing::index_as_worktree_with_renames::Context {
             pathspec,

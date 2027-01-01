@@ -645,12 +645,15 @@ impl super::GixRepo {
         let key = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path).ok()?);
         let entry = index.entry_by_path(key.as_ref())?;
         // A locked (symlink) entry replaced by a file is ordinary content.
-        if entry.mode == gix::index::entry::Mode::SYMLINK
-            || !matches!(
-                classify_blob(repo, entry.id, false)?.pointer,
-                LargeFilePointer::Annex(_)
-            )
-        {
+        if entry.mode == gix::index::entry::Mode::SYMLINK {
+            return None;
+        }
+        let LargeFilePointer::Annex(key) = classify_blob(repo, entry.id, false)?.pointer else {
+            return None;
+        };
+        // Git can zero the cached size of a racily modified file. Only the
+        // key itself can confirm that empty worktree content is correct.
+        if metadata.len() == 0 && key.size != Some(0) {
             return None;
         }
         // The key describes the file only while it is as `git annex add` left it.

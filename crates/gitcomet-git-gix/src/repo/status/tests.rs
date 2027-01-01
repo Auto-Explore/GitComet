@@ -1563,6 +1563,66 @@ fn stat_refresh_does_not_restart_the_filter_for_an_unchanged_file() {
     );
 }
 
+#[test]
+fn truncation_after_git_zeroes_a_racy_entry_is_visible() {
+    check_truncation_after_racy_edit(true);
+}
+
+#[test]
+fn truncation_after_a_cached_racy_edit_is_visible() {
+    check_truncation_after_racy_edit(false);
+}
+
+fn check_truncation_after_racy_edit(write_index: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_test_repo(root);
+    git_success(root, &["config", "core.trustctime", "false"]);
+    git_success(root, &["config", "core.checkStat", "minimal"]);
+    let file = root.join("asset");
+    let index = root.join(".git/index");
+    let stamp = filetime::FileTime::from_unix_time(1_700_000_001, 0);
+    let write = |data: &str| {
+        write_file(root, "asset", data);
+        crate::test_support::set_file_mtime(&file, stamp).unwrap();
+    };
+    write("first");
+    git_success(root, &["add", "asset"]);
+    // Same-size edit at exactly the recorded mtime, newer than the index.
+    crate::test_support::set_file_mtime(
+        &index,
+        filetime::FileTime::from_unix_time(1_700_000_000, 0),
+    )
+    .unwrap();
+    write("other");
+    let repo = open_repo(root);
+    let modified = vec![file_status("asset", FileStatusKind::Modified)];
+    if write_index {
+        // Writing an unrelated entry makes Git mark the racy edit on disk.
+        write_file(root, "another", "new");
+        git_success(root, &["add", "another"]);
+        let disk = repo.repo().open_index().unwrap();
+        let entry = disk.entry_by_path("asset".into()).unwrap();
+        assert_eq!(entry.stat.size, 0);
+        assert!(!entry.id.is_empty_blob());
+    } else {
+        // A worktree walk records the same marker in the in-memory refresh.
+        assert_eq!(*repo.status_impl().unwrap().unstaged, modified);
+    }
+
+    let before = fs::read(&index).unwrap();
+    write("");
+    assert_eq!(*repo.status_impl().unwrap().unstaged, modified);
+    let cancel = gitcomet_core::services::CancellationToken::new();
+    assert_eq!(
+        repo.worktree_status_cancellable_impl(&cancel).unwrap(),
+        modified
+    );
+    write("first");
+    assert!(repo.status_impl().unwrap().unstaged.is_empty());
+    assert_eq!(fs::read(index).unwrap(), before);
+}
+
 /// The in-memory stat refresh moves the index timestamp past every entry it
 /// verified. A racily clean entry whose content did change must then keep
 /// comparing as changed, so the refresh zeroes its size as git's index
