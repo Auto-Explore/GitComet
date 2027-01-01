@@ -773,10 +773,10 @@ pub(super) fn terminate_process_group_and_wait(
     // Linux signals the whole group at once. macOS can miss a program that a
     // member is just starting, so repeat KILL there until it finds nobody. It
     // finds no zombies, so the leader needs no reaping first.
-    let deadline = Instant::now() + GIT_PROCESS_TERMINATE_GRACE;
+    let deadline = ProcessDeadline::after(GIT_PROCESS_TERMINATE_GRACE);
     while kill_process_group(group, Signal::KILL).is_ok()
         && cfg!(not(target_os = "linux"))
-        && Instant::now() < deadline
+        && !deadline.expired()
     {
         thread::sleep(Duration::from_millis(10));
     }

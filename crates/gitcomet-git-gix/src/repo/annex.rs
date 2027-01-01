@@ -691,7 +691,15 @@ impl super::GixRepo {
     }
 
     pub(super) fn run_annex_command(&self, command: &LargeFileCommand) -> Result<CommandOutput> {
-        let result = crate::util::with_shared_git_auth(|| self.run_annex_command_inner(command));
+        let result = crate::util::with_shared_git_auth(|| {
+            let output = self.run_annex_command_inner(command)?;
+            match command {
+                LargeFileCommand::AnnexAdd { paths } => self.refresh_unlocked_adds(Some(paths))?,
+                LargeFileCommand::AnnexRestage => self.refresh_unlocked_adds(None)?,
+                _ => {}
+            }
+            Ok(output)
+        });
         if result.is_err() && command.restages_after() {
             // After a failure or a cancel, which can kill git-annex before its
             // own restage. A fresh operation keeps a cancelled one's flag from
@@ -884,11 +892,7 @@ impl super::GixRepo {
                 self.run_annex_json(&os(&["unlock"]), paths, "git annex unlock")
             }
             C::AnnexLock { paths } => self.run_annex_json(&os(&["lock"]), paths, "git annex lock"),
-            C::AnnexAdd { paths } => {
-                let result = self.run_annex_json(&os(&["add"]), paths, "git annex add")?;
-                self.refresh_unlocked_adds(Some(paths))?;
-                Ok(result)
-            }
+            C::AnnexAdd { paths } => self.run_annex_json(&os(&["add"]), paths, "git annex add"),
             C::AnnexPull { content } => self.run_annex_one_way(true, *content),
             C::AnnexPush { content } => self.run_annex_one_way(false, *content),
             C::AnnexSync { content: c } => {
@@ -987,11 +991,7 @@ impl super::GixRepo {
                 self.run_annex_plain(&["numcopies"], &[copies.as_str()], "git annex numcopies")
             }
             C::AnnexFsck => self.run_annex_plain(&["fsck", "--fast"], &[], "git annex fsck"),
-            C::AnnexRestage => {
-                let result = self.run_annex_plain(&["restage"], &[], "git annex restage")?;
-                self.refresh_unlocked_adds(None)?;
-                Ok(result)
-            }
+            C::AnnexRestage => self.run_annex_plain(&["restage"], &[], "git annex restage"),
             C::AnnexDropUnused { unused, force } => {
                 if unused.entries.is_empty() {
                     return Err(backend("No unused content was selected"));
