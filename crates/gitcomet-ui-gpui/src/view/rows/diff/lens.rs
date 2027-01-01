@@ -14,6 +14,7 @@ use super::super::diff_canvas;
 use super::super::diff_text::*;
 use crate::theme::AppTheme;
 use crate::view::components::{Scrollbar, ScrollbarAxis};
+use crate::view::file_diff_display::is_large_file_diff_text;
 use crate::view::{CachedDiffStyledText, DiffRenderer, DiffTextRegion};
 use gitcomet_core::domain::DiffLineKind;
 use gitcomet_core::file_diff::FileDiffLineText;
@@ -219,9 +220,10 @@ fn lens_scroll_offset(change_x: Option<Pixels>, viewport: Pixels) -> Pixels {
 fn streamed_line_window(
     tab_width: usize,
     theme: AppTheme,
-    text: &str,
+    text: &FileDiffLineText,
     marks: &RowMarks,
     kind: crate::theme::DiffColorKind,
+    reveal_whitespace: bool,
 ) -> CachedDiffStyledText {
     let first = marks
         .changed
@@ -230,29 +232,32 @@ fn streamed_line_window(
         .map(|range| range.start)
         .min()
         .unwrap_or(0);
-    let mut start = first.saturating_sub(LENS_STREAMED_WINDOW_BYTES / 4);
-    while !text.is_char_boundary(start) {
-        start -= 1;
-    }
-    let mut end = start
+    let start = first
+        .min(text.len())
+        .saturating_sub(LENS_STREAMED_WINDOW_BYTES / 4);
+    let end = start
         .saturating_add(LENS_STREAMED_WINDOW_BYTES)
         .min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    let lead = if start > 0 { LENS_ELLIPSIS } else { "" };
-    let tail = if end < text.len() { LENS_ELLIPSIS } else { "" };
-    let window = format!("{lead}{}{tail}", &text[start..end]);
+    // Keep source-backed lines lazy. A slice may start or end inside a
+    // multibyte character, so shift the marks by the actual range read.
+    let (slice, range) = text.slice_text_resolved(start..end).unwrap_or_default();
+    let lead = if range.start > 0 { LENS_ELLIPSIS } else { "" };
+    let tail = if range.end < text.len() {
+        LENS_ELLIPSIS
+    } else {
+        ""
+    };
+    let window = format!("{lead}{slice}{tail}");
     let shift = |ranges: &[Range<usize>]| {
         ranges
             .iter()
-            .filter_map(|range| {
-                let (from, to) = (range.start.max(start), range.end.min(end));
-                (from < to).then(|| from - start + lead.len()..to - start + lead.len())
+            .filter_map(|mark| {
+                let (from, to) = (mark.start.max(range.start), mark.end.min(range.end));
+                (from < to).then(|| from - range.start + lead.len()..to - range.start + lead.len())
             })
             .collect::<Vec<_>>()
     };
-    build_cached_diff_styled_text_for_request(
+    let styled = build_cached_diff_styled_text_for_request(
         tab_width,
         theme,
         DiffTextBuildRequest {
@@ -266,7 +271,12 @@ fn streamed_line_window(
             },
             word_kind: Some(kind),
         },
-    )
+    );
+    if reveal_whitespace {
+        whitespace_visible_styled_text_for_raw(tab_width, &styled, &window, tail.is_empty())
+    } else {
+        styled
+    }
 }
 
 /// Where the first changed span starts in `styled`, as a display offset.
@@ -288,16 +298,19 @@ impl DiffRenderer {
         kind: crate::theme::DiffColorKind,
         cx: &mut gpui::Context<Self>,
     ) -> CachedDiffStyledText {
-        if diff_canvas::is_streamable_diff_text(&line.text) {
+        // A tabbed line also needs a bounded window. Recovering tabs from
+        // its full source would undo the row renderer's truncation.
+        if is_large_file_diff_text(&line.text) {
             return streamed_line_window(
                 self.display_tab_width,
                 self.theme,
-                line.text.as_ref(),
+                &line.text,
                 &line.marks,
                 kind,
+                self.reveal_whitespace_chars,
             );
         }
-        match line.source {
+        let styled = match line.source {
             DiffLensSource::FileSplit { region, .. } => {
                 self.ensure_file_diff_side_syntax(region, cx);
                 self.styled_file_line(
@@ -315,18 +328,7 @@ impl DiffRenderer {
             DiffLensSource::Patch { src_ix } => {
                 self.styled_patch_line(&line.text, src_ix, &line.marks.changed, Some(kind))
             }
-        }
-    }
-
-    /// One lens line's text as the strip shows it: its row's styled text,
-    /// with whitespace revealed where the rows reveal it.
-    fn diff_lens_line_text(
-        &mut self,
-        line: &DiffLensLine,
-        kind: crate::theme::DiffColorKind,
-        cx: &mut gpui::Context<Self>,
-    ) -> CachedDiffStyledText {
-        let styled = self.diff_lens_styled_text(line, kind, cx);
+        };
         if !self.reveal_whitespace_chars {
             return styled;
         }
@@ -432,10 +434,10 @@ impl DiffRenderer {
             .map_or((None, None), DiffLensLines::into_sides);
         let old_styled = old
             .as_ref()
-            .map(|line| self.diff_lens_line_text(line, crate::theme::DiffColorKind::Removed, cx));
+            .map(|line| self.diff_lens_styled_text(line, crate::theme::DiffColorKind::Removed, cx));
         let new_styled = new
             .as_ref()
-            .map(|line| self.diff_lens_line_text(line, crate::theme::DiffColorKind::Added, cx));
+            .map(|line| self.diff_lens_styled_text(line, crate::theme::DiffColorKind::Added, cx));
         let row = old.as_ref().or(new.as_ref()).map(|line| line.source);
         self.sync_diff_lens_scroll(
             row,
@@ -572,7 +574,11 @@ mod tests {
 
     #[test]
     fn a_streamed_line_shows_a_window_around_its_first_change() {
-        let text = format!("{}CHANGED{}", "a".repeat(40_000), "b".repeat(40_000));
+        let text = FileDiffLineText::from(format!(
+            "{}CHANGED{}",
+            "a".repeat(40_000),
+            "b".repeat(40_000)
+        ));
         let marks = RowMarks::changed(std::iter::once(40_000..40_007).collect());
         let styled = streamed_line_window(
             4,
@@ -580,11 +586,38 @@ mod tests {
             &text,
             &marks,
             crate::theme::DiffColorKind::Added,
+            false,
         );
         assert!(styled.text.len() <= LENS_STREAMED_WINDOW_BYTES + 2 * LENS_ELLIPSIS.len());
         assert!(styled.text.starts_with(LENS_ELLIPSIS));
         assert!(styled.text.ends_with(LENS_ELLIPSIS));
         let start = first_span_start(&styled).expect("the change keeps its wash");
+        assert_eq!(&styled.text[start..start + "CHANGED".len()], "CHANGED");
+    }
+
+    #[test]
+    fn a_file_backed_lens_reads_only_its_window_and_keeps_utf8_offsets() {
+        use gitcomet_core::file_diff::take_file_slice_bytes_read_for_tests;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("long.txt");
+        let prefix = "界".repeat(30_000);
+        let text = format!("{prefix}CHANGED{prefix}");
+        std::fs::write(&path, &text).unwrap();
+        let line = FileDiffLineText::file_slice(path.into(), 0..text.len(), false, false);
+        let change = prefix.len()..prefix.len() + "CHANGED".len();
+        let marks = RowMarks::changed(std::iter::once(change).collect());
+        take_file_slice_bytes_read_for_tests();
+        let styled = streamed_line_window(
+            4,
+            AppTheme::gitcomet_dark(),
+            &line,
+            &marks,
+            crate::theme::DiffColorKind::Added,
+            false,
+        );
+        let read = take_file_slice_bytes_read_for_tests();
+        assert!(read <= LENS_STREAMED_WINDOW_BYTES + 8, "read {read} bytes");
+        let start = first_span_start(&styled).expect("marked word in the window");
         assert_eq!(&styled.text[start..start + "CHANGED".len()], "CHANGED");
     }
 }

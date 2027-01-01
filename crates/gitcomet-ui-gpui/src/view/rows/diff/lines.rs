@@ -162,6 +162,10 @@ pub(super) fn line_word_fills(
             diff_canvas::diff_word_fills(tab_width, text, ranges, color, &mut fills);
         }
     }
+    // Padding depends on the gaps between neighbouring fills of either kind.
+    if !changed.is_empty() && !moved.is_empty() {
+        fills.sort_unstable_by_key(|fill| fill.range.start);
+    }
     fills
 }
 

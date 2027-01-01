@@ -758,6 +758,43 @@ fn the_diff_lens_stays_out_of_markdown_previews(cx: &mut gpui::TestAppContext) {
     assert!(cx.debug_bounds("diff_lens").is_none());
 }
 
+#[gpui::test]
+fn the_lens_reveals_tabs_only_within_the_visible_window(cx: &mut gpui::TestAppContext) {
+    use crate::view::rows::{DiffLensSource, RowMarks};
+    use gitcomet_core::file_diff::{FileDiffLineText, take_file_slice_bytes_read_for_tests};
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = super::super::super::GitCometView::open_test_window(cx, store, events);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long.txt");
+    let prefix = "x".repeat(50_000);
+    let text = format!("{prefix}\tCHANGED{prefix}");
+    std::fs::write(&path, &text).unwrap();
+    let start = prefix.len() + 1;
+    let line = DiffLensLine {
+        line: Some(1),
+        text: FileDiffLineText::file_slice(path.into(), 0..text.len(), true, true),
+        marks: RowMarks::changed(std::iter::once(start..start + 7).collect()),
+        source: DiffLensSource::Patch { src_ix: 0 },
+        unmarked: false,
+    };
+    cx.update(|_, app| {
+        view.read(app).diff_pane().clone().update(app, |pane, cx| {
+            pane.reveal_whitespace_chars = true;
+            take_file_slice_bytes_read_for_tests();
+            let styled =
+                pane.diff_lens_styled_text(&line, crate::theme::DiffColorKind::Removed, cx);
+            let read = take_file_slice_bytes_read_for_tests();
+            assert!(read <= 8192, "read {read} bytes");
+            assert!(styled.text.contains("→CHANGED"));
+            assert!(
+                styled.text.ends_with('…'),
+                "the line continues beyond the window"
+            );
+        });
+    });
+}
+
 /// A change past the strip's visible width scrolls into view even on the
 /// strip's first frame, before it has been laid out.
 #[gpui::test]

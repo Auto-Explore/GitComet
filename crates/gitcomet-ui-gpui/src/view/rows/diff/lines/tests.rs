@@ -6,6 +6,28 @@ use super::*;
 use crate::view::with_alpha;
 use gpui::px;
 
+#[test]
+fn moved_and_changed_fills_follow_text_order_for_padding() {
+    let theme = AppTheme::gitcomet_dark();
+    let fills = line_word_fills(
+        theme,
+        4,
+        &"\tmove(edit)".into(),
+        std::slice::from_ref(&(6..10)),
+        &[1..5, 10..11],
+        Some(crate::theme::DiffColorKind::Added),
+    );
+    assert_eq!(
+        fills
+            .iter()
+            .map(|fill| fill.range.clone())
+            .collect::<Vec<_>>(),
+        [4..8, 9..13, 13..14],
+    );
+    assert_eq!(fills[0].color, theme.colors.diff.modified.word_background);
+    assert_eq!(fills[1].color, theme.colors.diff.added.word_background);
+}
+
 /// Every bundled theme in each diff palette.
 fn bundled_themes_in_each_palette() -> Vec<(String, AppTheme)> {
     crate::theme::bundled_theme_keys()
