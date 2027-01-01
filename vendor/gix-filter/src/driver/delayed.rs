@@ -52,8 +52,7 @@ impl State {
             match message {
                 "error" | "abort" => {}
                 _strange => {
-                    let running = self.running.remove(&process.0).expect("we definitely have it");
-                    running.client.into_child().kill().ok();
+                    self.running.remove(&process.0).expect("we definitely have it");
                 }
             }
             Err(
@@ -111,8 +110,7 @@ impl State {
                 }
                 "error" => {}
                 _strange => {
-                    let running = self.running.remove(&process.0).expect("we definitely have it");
-                    running.client.into_child().kill().ok();
+                    self.running.remove(&process.0).expect("we definitely have it");
                 }
             }
             Err(message!(

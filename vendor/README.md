@@ -1,5 +1,24 @@
 # Vendored dependencies
 
+## Git filter drivers
+
+`gix-filter/` contains the published MIT OR Apache-2.0 source of
+[`gix-filter` 0.37.0](https://github.com/GitoxideLabs/gitoxide/tree/541b4db0a59644b617a8b706b83af23e0b17f7f3/gix-filter).
+The crate archive has SHA-256
+`3e0be902515f7d8039eda97acc917c9080065ba57b385291a949df68d66b6c71`.
+The workspace patches it for all gix callers.
+
+The local changes in [the driver](gix-filter/src/driver/mod.rs) keep a child
+guard from the start of the handshake through the lifetime of a process
+filter, and through setup and streaming of a single-file filter. An early
+return, broken protocol, or abandoned reader terminates and reaps the
+child. Normal shutdown still closes the pipes and waits for Git-compatible
+exit. A pipeline remembers failed process starts until shutdown so a
+missing helper cannot trigger a new attempt on every file.
+
+When updating gix, compare the patched driver with the new release and run
+the [filter tests](../crates/gitcomet-git-gix/src/repo/status/filter_tests.rs).
+
 ## Razor views and components
 
 `tree-sitter-razor-modern/` vendors the MIT grammar at upstream revision

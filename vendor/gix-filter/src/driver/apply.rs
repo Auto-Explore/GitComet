@@ -96,7 +96,8 @@ impl State {
         use gix_error::{ErrorExt, ResultExt, corruption, message};
 
         match self.maybe_launch_process(driver, operation, ctx.rela_path)? {
-            Some(Process::SingleFile { mut child, command }) => {
+            Some(Process::SingleFile { child, command }) => {
+                let mut child = driver::ChildGuard::new(child);
                 // To avoid deadlock when the filter immediately echoes input to output (like `cat`),
                 // we need to write to stdin and read from stdout concurrently. If we write all data
                 // to stdin before reading from stdout, and the pipe buffer fills up, both processes
@@ -117,14 +118,14 @@ impl State {
                 let mut input_data = Vec::new();
                 std::io::copy(src, &mut input_data).or_raise(|| message("Could not write entire object to driver"))?;
 
-                let stdin = child.stdin.take().expect("configured");
+                let stdin = child.child().stdin.take().expect("configured");
                 let input_data: Arc<[u8]> = input_data.into();
                 let fallback = (!driver.required).then(|| Arc::clone(&input_data));
                 let write_thread = WriterThread::write_all_in_background(input_data, stdin)
                     .or_raise(|| message("Could not write entire object to driver"))?;
 
                 Ok(Some(MaybeDelayed::Immediate(Box::new(ReadFilterOutput {
-                    inner: child.stdout.take(),
+                    inner: child.child().stdout.take(),
                     child: Some((child, command)),
                     write_thread: Some(write_thread),
                     fallback,
@@ -188,8 +189,7 @@ impl State {
                         }
                         "error" => {}
                         _strange => {
-                            let running = self.running.remove(&key.0).expect("we definitely have it");
-                            running.client.into_child().kill().ok();
+                            self.running.remove(&key.0).expect("we definitely have it");
                         }
                     }
                     Err(message!("The invoked command '{command}' in process indicated an error: {status:?}").raise())
@@ -266,7 +266,8 @@ impl Drop for WriterThread {
 struct ReadFilterOutput {
     inner: Option<std::process::ChildStdout>,
     /// Present until the process is waited on, then taken so subsequent reads don't wait again.
-    child: Option<(std::process::Child, std::process::Command)>,
+    // Drop before joining a writer that may be blocked on a full pipe.
+    child: Option<(driver::ChildGuard, std::process::Command)>,
     /// The thread writing to stdin, if any. Must be joined when reading is done.
     write_thread: Option<WriterThread>,
     /// Original input to return if a non-required driver fails.
@@ -295,8 +296,12 @@ impl ReadFilterOutput {
     fn buffer_non_required_driver(&mut self, fallback: Arc<[u8]>) -> &mut std::io::Cursor<BufferedOutput> {
         let mut output = Vec::new();
         let read_result = self.inner.take().expect("configured").read_to_end(&mut output);
-        let write_result = self.write_thread.take().map_or(Ok(()), |mut thread| thread.join());
         let (mut child, _command) = self.child.take().expect("configured");
+        if read_result.is_err() {
+            // A failed reader cannot drain stdout to unblock a writer.
+            let _ = child.child().kill();
+        }
+        let write_result = self.write_thread.take().map_or(Ok(()), |mut thread| thread.join());
         let status = child.wait();
         // A filter may deliberately close stdin before consuming all input, which makes the writer
         // see a broken pipe even though the filter produced valid output and exited successfully.
@@ -337,6 +342,10 @@ pub(super) fn handle_io_err(err: &std::io::Error, running: &mut ProcessMap, proc
 
 impl std::io::Read for ReadFilterOutput {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // An empty destination says nothing about whether the child is done.
+        if buf.is_empty() {
+            return Ok(0);
+        }
         if let Some(buffered) = self.buffered.as_mut() {
             return buffered.read(buf);
         }
@@ -349,9 +358,10 @@ impl std::io::Read for ReadFilterOutput {
                 let num_read = match inner.read(buf) {
                     Ok(n) => n,
                     Err(e) => {
-                        // On read error, ensure we join the writer thread before propagating the error.
-                        // This is expected to finish with failure as well as it should fail to write
-                        // to the process which now fails to produce output (that we try to read).
+                        // Stop the child before joining the writer. It may have
+                        // stopped reading stdin while blocked on stdout.
+                        self.inner.take();
+                        self.child.take();
                         if let Some(mut write_thread) = self.write_thread.take() {
                             // Try to join but prioritize the original read error
                             if let Err(_thread_err) = write_thread.join() {
@@ -369,7 +379,7 @@ impl std::io::Read for ReadFilterOutput {
                     // and that resources are freed now.
                     let write_result = self.write_thread.take().map_or(Ok(()), |mut thread| thread.join());
 
-                    if let Some((mut child, cmd)) = self.child.take() {
+                    if let Some((child, cmd)) = self.child.take() {
                         let status = child.wait()?;
                         if !status.success() {
                             let failure = gix_error::message("Driver process failed")

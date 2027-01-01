@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bstr::{BStr, BString, ByteSlice, ByteVec};
 
@@ -16,6 +16,40 @@ pub mod delayed;
 
 ///
 pub mod process;
+
+// std::process::Child doesn't reap on drop. Own it across fallible setup,
+// protocol errors and readers that are dropped without draining their output.
+// Normal shutdown closes the protocol pipes first and waits without killing.
+struct ChildGuard(Option<std::process::Child>);
+
+impl ChildGuard {
+    fn new(child: std::process::Child) -> Self {
+        Self(Some(child))
+    }
+
+    fn child(&mut self) -> &mut std::process::Child {
+        self.0.as_mut().expect("owned until completion")
+    }
+
+    fn into_child(mut self) -> std::process::Child {
+        self.0.take().expect("owned until completion")
+    }
+
+    fn wait(mut self) -> std::io::Result<std::process::ExitStatus> {
+        let status = self.child().wait()?;
+        self.0.take();
+        Ok(status)
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(child) = self.0.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
 
 /// A literal driver process.
 pub enum Process<'a> {
@@ -69,6 +103,10 @@ pub struct State {
     /// These processes are expected to shut down once their stdin/stdout are dropped.
     running: ProcessMap,
 
+    // Remember failed starts only within the current pipeline. A new walk
+    // must pick up a repaired filter or a newly installed executable.
+    failed: HashSet<BString>,
+
     /// The context to pass to spawned filter programs, with `worktree_dir` as their working directory if set.
     pub context: gix_command::Context,
 }
@@ -79,6 +117,7 @@ impl State {
     pub fn new(context: gix_command::Context) -> Self {
         Self {
             running: Default::default(),
+            failed: Default::default(),
             context,
         }
     }
@@ -88,6 +127,7 @@ impl Clone for State {
     fn clone(&self) -> Self {
         State {
             running: Default::default(),
+            failed: Default::default(),
             context: self.context.clone(),
         }
     }

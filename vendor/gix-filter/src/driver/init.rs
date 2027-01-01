@@ -29,12 +29,19 @@ impl State {
                 let running = match self.running.remove(process) {
                     Some(running) => running,
                     None => {
-                        let (child, command) = spawn_driver(process.clone(), &self.context)?;
                         use gix_error::{ResultExt, message};
-                        let client =
-                            process::Client::handshake(child, "git-filter", &[2], &["clean", "smudge", "delay"])
-                                .or_raise(|| message("Process handshake failed").with_command(&command))?;
-                        RunningProcess { client, command }
+                        if self.failed.contains(process) {
+                            gix_error::bail!(message!("Filter '{}' failed to start earlier in this pipeline", driver.name));
+                        }
+                        let start = spawn_driver(process.clone(), &self.context).and_then(|(child, command)| {
+                            let client =
+                                process::Client::handshake(child, "git-filter", &[2], &["clean", "smudge", "delay"])
+                                    .or_raise(|| message("Process handshake failed").with_command(&command))?;
+                            Ok(RunningProcess { client, command })
+                        });
+                        start.inspect_err(|_| {
+                            self.failed.insert(process.clone());
+                        })?
                     }
                 };
 

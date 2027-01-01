@@ -8,7 +8,7 @@ pub type Capabilities = HashSet<String>;
 /// A handle to a client that allows communicating to a long-running process.
 pub struct Client {
     /// The child process we are communicating with.
-    child: std::process::Child,
+    child: super::ChildGuard,
     /// The names of the obtained capabilities after the handshake.
     capabilities: Capabilities,
     /// The negotiated version of the protocol.

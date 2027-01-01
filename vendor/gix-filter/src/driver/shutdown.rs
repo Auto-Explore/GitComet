@@ -54,6 +54,7 @@ impl State {
     /// Return the process outcomes for inspection or conversion into an error with [`Outcome::into_result()`].
     pub fn shutdown(&mut self, mode: Mode) -> std::result::Result<Outcome, std::io::Error> {
         let mut out = Vec::with_capacity(self.running.len());
+        self.failed.clear();
         for (_, process) in self.running.drain() {
             match mode {
                 Mode::WaitForProcesses => {
@@ -62,6 +63,8 @@ impl State {
                     out.push((process.command, Some(status)));
                 }
                 Mode::Zombify => {
+                    // This explicit opt-out transfers ownership out of the guard.
+                    drop(process.client.into_child());
                     out.push((process.command, None));
                 }
             }

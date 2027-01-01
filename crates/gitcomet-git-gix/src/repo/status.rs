@@ -24,6 +24,9 @@ mod worker_limit;
 #[path = "status/cancellation_tests.rs"]
 mod cancellation_tests;
 
+#[cfg(all(test, unix))]
+mod filter_tests;
+
 #[cfg(test)]
 #[path = "status/refresh_tests.rs"]
 mod refresh_tests;

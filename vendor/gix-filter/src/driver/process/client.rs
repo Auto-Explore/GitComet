@@ -17,14 +17,15 @@ impl Client {
     /// `versions`, along with the `desired_capabilities`, and perform the handshake to negotiate a version to use along with
     /// obtaining supported capabilities, which may be a sub-set of the desired capabilities.
     pub fn handshake(
-        mut process: std::process::Child,
+        process: std::process::Child,
         welcome_prefix: &str,
         versions: &[usize],
         desired_capabilities: &[&str],
     ) -> Result<Self> {
         use gix_error::{ResultExt, message};
 
-        let mut out = Writer::new(process.stdin.take().expect("configured stdin when spawning"));
+        let mut process = crate::driver::ChildGuard::new(process);
+        let mut out = Writer::new(process.child().stdin.take().expect("configured stdin when spawning"));
         out.write_all(format!("{welcome_prefix}-client").as_bytes())
             .or_raise(|| message("Failed to read or write to the process"))?;
         for version in versions {
@@ -36,7 +37,7 @@ impl Client {
             .or_raise(|| message("Failed to read or write to the process"))?;
 
         let mut input = StreamingPeekableIter::new(
-            process.stdout.take().expect("configured stdout when spawning"),
+            process.child().stdout.take().expect("configured stdout when spawning"),
             &[gix_packetline::PacketLineRef::Flush],
             false, /* packet tracing */
         );
@@ -280,6 +281,6 @@ impl Client {
     ///
     /// Note that this will naturally close input and output handles, which is a signal for the child process to shutdown.
     pub fn into_child(self) -> std::process::Child {
-        self.child
+        self.child.into_child()
     }
 }
