@@ -222,4 +222,4 @@ struct-fields gitcomet-ui-gpui::DiffRenderer 336 The renderer tracks its panel p
 struct-fields gitcomet-ui-gpui::GitCometView 166 -
 upward-refs gitcomet-ui-gpui::panes->panels 3 -
 upward-refs gitcomet-ui-gpui::rows->panels 1 -
-upward-refs gitcomet-ui-gpui::rows->panes 27 -
+upward-refs gitcomet-ui-gpui::rows->panes 28 a picture in a Markdown preview is decoded like an opened image
