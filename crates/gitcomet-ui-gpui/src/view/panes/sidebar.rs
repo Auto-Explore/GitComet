@@ -196,6 +196,7 @@ impl SidebarSection {
     pub(in crate::view) fn is_available(self, repo: Option<&RepoState>) -> bool {
         match self {
             Self::Annex => repo.is_some_and(repo_uses_annex),
+            Self::Shelf => repo.is_some_and(crate::view::branch_sidebar::shelf_in_use),
             Self::Worktrees
             | Self::Local
             | Self::Remote
@@ -237,6 +238,11 @@ impl SidebarSection {
                 super::super::icons::STASH_ICON_PATH,
                 "Stashes",
                 "collapsed_sidebar_icon_stashes",
+            ),
+            Self::Shelf => (
+                crate::view::icons::SHELF_ICON_PATH,
+                "Shelf",
+                "collapsed_sidebar_icon_shelf",
             ),
             Self::Tags => ("icons/tag.svg", "Tags", "collapsed_sidebar_icon_tags"),
         };
@@ -281,6 +287,10 @@ impl SidebarSection {
             Self::Stashes => (
                 format!("stash_section_menu_{}", repo_id.0),
                 PopoverKind::StashSectionMenu { repo_id },
+            ),
+            Self::Shelf => (
+                format!("shelf_section_menu_{}", repo_id.0),
+                PopoverKind::shelf(repo_id, ShelfPopoverKind::SectionMenu),
             ),
             Self::Tags => (
                 format!("tags_section_menu_{}", repo_id.0),

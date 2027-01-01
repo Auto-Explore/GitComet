@@ -1,6 +1,7 @@
 //! The section header menus, and the stash and submodule row menus.
 
 use super::*;
+use crate::view::ShelfPopoverKind;
 use gitcomet_core::domain::{Remote, RepoSpec, RepoStatus, StashEntry, Submodule, SubmoduleStatus};
 use std::collections::BTreeSet;
 
@@ -128,6 +129,11 @@ fn every_section_headers_menu_adds_to_the_section(cx: &mut gpui::TestAppContext)
                 "Stash changes",
                 PopoverKind::stash_all(),
             ),
+            SidebarSection::Shelf => (
+                PopoverKind::shelf(REPO, ShelfPopoverKind::SectionMenu),
+                "Shelve changes",
+                PopoverKind::shelf(REPO, ShelfPopoverKind::Shelve),
+            ),
             SidebarSection::Tags => (
                 PopoverKind::TagSectionMenu { repo_id: REPO },
                 "Create tag on HEAD",
@@ -141,7 +147,11 @@ fn every_section_headers_menu_adds_to_the_section(cx: &mut gpui::TestAppContext)
         };
         let model = menu_model(
             cx,
-            |repo| repo.head_branch = Loadable::Ready("main".into()),
+            |repo| {
+                repo.head_branch = Loadable::Ready("main".into());
+                // Shelving needs a commit to start from.
+                repo.detached_head_commit = Some(CommitId("b".repeat(40).into()));
+            },
             menu,
         );
         let (disabled, _, action) = entry(&model, label);
@@ -1147,6 +1157,11 @@ fn section_menus() -> Vec<(PopoverKind, &'static str, &'static str)> {
             PopoverKind::StashSectionMenu { repo_id: REPO },
             keys::stash_section_storage_key(),
             "Stashes",
+        ),
+        (
+            PopoverKind::shelf(REPO, crate::view::ShelfPopoverKind::SectionMenu),
+            keys::SidebarSection::Shelf.storage_key(),
+            "Shelf",
         ),
         (
             PopoverKind::TagSectionMenu { repo_id: REPO },

@@ -546,6 +546,15 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         needs: Needs::Nothing,
     },
     CommandEntry {
+        id: Command::Shelve.id(),
+        label: "Shelve Changes",
+        shortcut: Shortcut::None,
+        category: "Stash",
+        keywords: "shelf patch set aside keep",
+        requires_repo: true,
+        needs: Needs::FirstCommit,
+    },
+    CommandEntry {
         id: Command::OpenRepository.id(),
         label: "Open Repository",
         shortcut: Shortcut::Secondary("O"),

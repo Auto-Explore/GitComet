@@ -527,6 +527,7 @@ fn with_every_section_hidden_the_list_says_so_under_the_pins() {
         branch_sidebar::submodules_section_storage_key(),
         branch_sidebar::SidebarSection::Annex.storage_key(),
         branch_sidebar::stash_section_storage_key(),
+        branch_sidebar::SidebarSection::Shelf.storage_key(),
         branch_sidebar::tags_section_storage_key(),
     ]
     .to_vec();
@@ -1819,6 +1820,7 @@ mod contributed {
             branch_sidebar::remote_section_storage_key(),
             branch_sidebar::submodules_section_storage_key(),
             branch_sidebar::stash_section_storage_key(),
+            branch_sidebar::SidebarSection::Shelf.storage_key(),
             branch_sidebar::tags_section_storage_key(),
         ]);
         let p = build_hiding(&every, "");

@@ -230,6 +230,7 @@ impl PopoverHost {
                     ),
                 },
                 RepoPopoverKind::Worktree(kind) => self.worktree_panel(repo_id, kind, window, cx),
+                RepoPopoverKind::Shelf(kind) => shelf::panel(self, repo_id, kind, window, cx),
                 RepoPopoverKind::Annex(annex_kind) => match annex_kind {
                     AnnexPopoverKind::SectionMenu | AnnexPopoverKind::RepositoryMenu { .. } => {
                         self.context_menu_view(PopoverKind::annex(repo_id, annex_kind), cx)

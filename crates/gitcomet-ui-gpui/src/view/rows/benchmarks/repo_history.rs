@@ -605,6 +605,18 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
                 branch.hash(&mut h);
                 stash.key.created_at.hash(&mut h);
             }
+            BranchSidebarRow::ShelfItem {
+                title,
+                branch,
+                files,
+                time,
+                ..
+            } => {
+                title.hash(&mut h);
+                branch.hash(&mut h);
+                files.hash(&mut h);
+                time.hash(&mut h);
+            }
             BranchSidebarRow::TagItem {
                 name,
                 target,
@@ -626,6 +638,9 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
             | BranchSidebarRow::StashHeader {
                 count, collapsed, ..
             }
+            | BranchSidebarRow::ShelfHeader {
+                count, collapsed, ..
+            }
             | BranchSidebarRow::TagsHeader {
                 count, collapsed, ..
             } => {
@@ -639,6 +654,7 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
             | BranchSidebarRow::AnnexPlaceholder { .. }
             | BranchSidebarRow::AnnexRepositoryItem { .. }
             | BranchSidebarRow::StashPlaceholder { .. }
+            | BranchSidebarRow::ShelfPlaceholder { .. }
             | BranchSidebarRow::TagPlaceholder { .. } => {}
         }
     }

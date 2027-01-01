@@ -53,6 +53,7 @@ mod reftable;
 mod remote_management;
 mod revert;
 mod sha256;
+mod shelf;
 mod squash;
 mod ssh_signing_passphrase;
 mod status;

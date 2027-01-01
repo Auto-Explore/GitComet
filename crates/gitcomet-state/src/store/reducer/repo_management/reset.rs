@@ -14,6 +14,7 @@ pub(in crate::store::reducer) fn reset_repository_reads(repo_state: &mut RepoSta
     repo_state.set_log(Loadable::Loading);
     repo_state.set_log_loading_more(false);
     repo_state.set_stashes(Loadable::NotLoaded);
+    repo_state.shelf.reset();
     repo_state.set_reflog(Loadable::NotLoaded);
     repo_state.set_rebase_in_progress(Loadable::Loading);
     repo_state.set_sequencer_state(Loadable::Loading);

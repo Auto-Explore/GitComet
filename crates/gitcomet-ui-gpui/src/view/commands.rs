@@ -66,6 +66,7 @@ commands! {
     StashPop => "stash-pop",
     StashApply => "stash-apply",
     StashDrop => "stash-drop",
+    Shelve => "shelve",
     OpenRepository => "open-repository",
     SwitchRepository => "switch-repository",
     CloneRepository => "clone-repository",
@@ -163,6 +164,7 @@ impl Command {
             | Self::StashPop
             | Self::StashApply
             | Self::StashDrop
+            | Self::Shelve
             | Self::ApplyPatch
             | Self::AddSubmodule
             | Self::UpdateSubmodules
