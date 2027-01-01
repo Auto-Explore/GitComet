@@ -118,7 +118,8 @@ An extension that holds credentials for a Git host registers `Registrar::git_cre
 
 A credential is passed in the environment of one Git command, so every program that command starts inherits it, hooks and filters included. Git offers it only for its own address and what lies under it, such as the repository's LFS endpoint. It is never written to a file, a remote URL or Git's configuration. For that address Git asks none of the user's own credential helpers, and they are not told to store it.
 
-- **Rejected:** when the server refuses a provided credential in a command the user started, such as a fetch or a push, the command fails and the host opens its user name and password prompt for that host. The typed login replaces the provided credentials of that host for the retry.
+- **Rejected:** when the server refuses a provided credential in a command the user started, such as a fetch or a push, the command fails and the host opens its user name and password prompt for that host.
+- **Retry:** the typed login replaces that host's provided credentials. For their addresses Git still asks none of the user's own credential helpers, so a login stored there cannot answer instead.
 - **Background fetch:** it opens no prompt, and its error does not include the refused credential's sentence. **Fetch all** asks for the login, as [Automatic fetch](automatic-fetch.md) describes.
 - **Commands that cannot prompt:** a command that only writes the working tree, such as `checkout`, has no prompt and takes no typed login. When its credential is refused it fails with that credential's sentence.
 - **Failure text:** a failed command ends with each `unavailable` sentence, and with the sentence of each provided credential it used. The credential the prompt asks to replace is not named again. Nothing is added when Git refused for a local reason, such as a merge stopped by local changes.

@@ -464,7 +464,7 @@ fn credential_prompt_pair(
     Some((username_prompt, password_prompt))
 }
 
-fn prompted_address_and_path(prompt: &str) -> Option<(&str, &str)> {
+pub(super) fn prompted_address_and_path(prompt: &str) -> Option<(&str, &str)> {
     let prompt = prompt.trim_end();
     let url = prompt
         .strip_prefix("Username for '")
@@ -477,12 +477,6 @@ fn prompted_address_and_path(prompt: &str) -> Option<(&str, &str)> {
         None => rest,
     };
     Some((scheme, host_and_path))
-}
-
-pub(super) fn prompted_address(prompt: &str) -> Option<(&str, &str)> {
-    let (scheme, host_and_path) = prompted_address_and_path(prompt)?;
-    let host = host_and_path.split('/').next()?;
-    Some((scheme, host))
 }
 
 /// OpenSSH names the host and the address it reached, `'github.com

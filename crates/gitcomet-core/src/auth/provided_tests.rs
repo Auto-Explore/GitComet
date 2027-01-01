@@ -1,5 +1,7 @@
 use super::*;
-use crate::auth::askpass::PromptAuth;
+use crate::auth::askpass::{
+    AskPassScript, PromptAuth, configure_git_auth_prompt, create_askpass_script,
+};
 use crate::auth::{AuthChallenge, AuthOutcome, GitAuthKind, StagedGitAuth};
 use crate::test_support::git_fixture;
 use std::io::Write as _;
@@ -150,15 +152,7 @@ fn each_credential_becomes_three_settings_for_its_own_address_in_this_command_on
     .expect("the log file is created")
     .expect("two credentials are configured");
 
-    assert_eq!(set(&command, "GIT_CONFIG_COUNT").as_deref(), Some("6"));
-    let settings: Vec<(String, String)> = (0..6)
-        .map(|index| {
-            (
-                set(&command, &format!("GIT_CONFIG_KEY_{index}")).expect("a key"),
-                set(&command, &format!("GIT_CONFIG_VALUE_{index}")).expect("a value"),
-            )
-        })
-        .collect();
+    let settings = settings(&command);
     assert_eq!(
         settings
             .iter()
@@ -256,6 +250,21 @@ fn nothing_to_provide_and_nothing_to_report_leaves_the_command_alone() {
     assert_eq!(command.get_envs().count(), 0);
 }
 
+fn settings(command: &Command) -> Vec<(String, String)> {
+    let count: usize = set(command, "GIT_CONFIG_COUNT")
+        .expect("a setting count")
+        .parse()
+        .expect("a number of settings");
+    (0..count)
+        .map(|index| {
+            (
+                set(command, &format!("GIT_CONFIG_KEY_{index}")).expect("a key"),
+                set(command, &format!("GIT_CONFIG_VALUE_{index}")).expect("a value"),
+            )
+        })
+        .collect()
+}
+
 #[test]
 fn a_typed_login_replaces_the_provided_credentials_of_its_own_host_only() {
     let credentials = || {
@@ -273,10 +282,10 @@ fn a_typed_login_replaces_the_provided_credentials_of_its_own_host_only() {
             credential_as("https://other.test/team/web", "oauth2", "second-test-token"),
         ])
     };
-    for prompt in [
-        "Username for 'https://forge.test': ",
-        "Password for 'https://alice@forge.test': ",
-        "Username for 'https://forge.test/team/api.git': ",
+    for (prompt, asked_by_path) in [
+        ("Username for 'https://forge.test': ", "false"),
+        ("Password for 'https://alice@forge.test': ", "false"),
+        ("Username for 'https://forge.test/team/api.git': ", "true"),
     ] {
         let mut command = fetch();
 
@@ -284,19 +293,44 @@ fn a_typed_login_replaces_the_provided_credentials_of_its_own_host_only() {
             .expect("the log file is created")
             .expect("the other hosts' credentials are configured");
 
+        let settings = settings(&command);
         assert_eq!(
-            set(&command, "GIT_CONFIG_COUNT").as_deref(),
-            Some("6"),
+            settings[..2],
+            [
+                (
+                    "credential.https://forge.test/team/api.git.helper".to_owned(),
+                    String::new()
+                ),
+                (
+                    "credential.https://forge.test/team/api.git.useHttpPath".to_owned(),
+                    asked_by_path.to_owned()
+                ),
+            ],
             "{prompt}"
         );
         assert_eq!(
-            set(&command, "GIT_CONFIG_KEY_0").as_deref(),
-            Some("credential.https://forge.test:8443/team/api.git.helper"),
+            settings[2..]
+                .iter()
+                .map(|(key, _)| key.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "credential.https://forge.test:8443/team/api.git.helper",
+                "credential.https://forge.test:8443/team/api.git.helper",
+                "credential.https://forge.test:8443/team/api.git.useHttpPath",
+                "credential.https://other.test/team/web.helper",
+                "credential.https://other.test/team/web.helper",
+                "credential.https://other.test/team/web.useHttpPath",
+            ],
             "{prompt}"
         );
+        assert!(
+            !command.get_envs().any(|(_, value)| value
+                .is_some_and(|value| value.to_string_lossy().contains("first-test-token"))),
+            "{prompt}: the replaced credential's secret stays out of the command"
+        );
         assert_eq!(
-            set(&command, "GIT_CONFIG_KEY_3").as_deref(),
-            Some("credential.https://other.test/team/web.helper"),
+            set(&command, "GITCOMET_PROVIDED_SECRET_0").as_deref(),
+            Some("port-test-token"),
             "{prompt}"
         );
     }
@@ -359,8 +393,9 @@ const TEAM_API: &str = "https://forge.test/team/api.git";
 
 struct Helper {
     configured: Command,
-    provided: ProvidedGitCredentials,
+    provided: Option<ProvidedGitCredentials>,
     home: tempfile::TempDir,
+    _askpass: Option<AskPassScript>,
 }
 
 impl Helper {
@@ -372,32 +407,68 @@ impl Helper {
     }
 
     fn answering(answer: GitCredentialAnswer) -> Self {
-        let mut configured = fetch();
-        let provided = ProvidedGitCredentials::configure(&mut configured, answer, None)
-            .expect("the log file is created")
-            .expect("something to provide or report");
+        Self::configured(fetch(), answer, None, None)
+    }
+
+    fn retrying_team_api_with(typed: &PromptAuth) -> Self {
+        let mut command = fetch();
+        let askpass = create_askpass_script().expect("an askpass script");
+        configure_git_auth_prompt(&mut command, Some(typed), &askpass);
+        Self::configured(
+            command,
+            answering(vec![credential_as(
+                TEAM_API,
+                "x-access-token",
+                "test-token",
+            )]),
+            Some(typed),
+            Some(askpass),
+        )
+    }
+
+    fn configured(
+        mut configured: Command,
+        answer: GitCredentialAnswer,
+        typed: Option<&PromptAuth>,
+        askpass: Option<AskPassScript>,
+    ) -> Self {
+        let provided = ProvidedGitCredentials::configure(&mut configured, answer, typed)
+            .expect("the log file is created");
         let home = tempfile::tempdir().expect("a Git home");
         std::fs::write(home.path().join("gitconfig"), "").expect("an empty Git configuration");
         Self {
             configured,
             provided,
             home,
+            _askpass: askpass,
         }
     }
 
-    fn with_the_users_own_helper(self) -> Self {
-        let called = shell_path(&self.users_helper_log());
+    fn provided(&self) -> &ProvidedGitCredentials {
+        self.provided
+            .as_ref()
+            .expect("something to provide or report")
+    }
+
+    fn with_the_users_setting(self, key: &str, value: &str) -> Self {
         let configured = git_fixture::git_command()
             .args(["config", "--file"])
             .arg(self.home.path().join("gitconfig"))
-            .arg("credential.helper")
-            .arg(format!(
-                "!f() {{ echo \"$1\" >> '{called}'; if test \"$1\" = get; then echo username=own-user; echo password=own-test-secret; fi; }}; f"
-            ))
+            .args([key, value])
             .status()
             .expect("write the user's own Git configuration");
         assert!(configured.success());
         self
+    }
+
+    fn with_the_users_own_helper(self) -> Self {
+        let called = shell_path(&self.users_helper_log());
+        self.with_the_users_setting(
+            "credential.helper",
+            &format!(
+                "!f() {{ echo \"$1\" >> '{called}'; if test \"$1\" = get; then echo username=own-user; echo password=own-test-secret; fi; }}; f"
+            ),
+        )
     }
 
     fn users_helper_log(&self) -> std::path::PathBuf {
@@ -550,7 +621,7 @@ fn a_credential_the_forge_rejected_asks_for_a_login_on_its_host() {
     let mut stderr = FAILED.to_vec();
 
     let outcome = helper
-        .provided
+        .provided()
         .finish(AuthOutcome::NotRequested, b"", &mut stderr, false);
 
     assert_eq!(
@@ -569,7 +640,7 @@ fn a_login_typed_for_that_challenge_replaces_the_rejected_credential() {
     rejected(&helper, "forge.test", "team/api.git");
     let AuthOutcome::Rejected(challenge) =
         helper
-            .provided
+            .provided()
             .finish(AuthOutcome::NotRequested, b"", &mut FAILED.to_vec(), false)
     else {
         panic!("the rejected credential asks for a login");
@@ -594,7 +665,56 @@ fn a_login_typed_for_that_challenge_replaces_the_rejected_credential() {
     .expect("no file is needed");
 
     assert!(provided.is_none());
-    assert_eq!(replay.get_envs().count(), 0);
+    assert_eq!(
+        settings(&replay),
+        [
+            (format!("credential.{TEAM_API}.helper"), String::new()),
+            (
+                format!("credential.{TEAM_API}.useHttpPath"),
+                "false".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(replay.get_envs().count(), 5, "two settings and their count");
+}
+
+#[test]
+fn a_typed_login_answers_before_a_login_the_users_own_helper_holds() {
+    let typed = typed_login("Username for 'https://forge.test': ");
+    let helper = Helper::retrying_team_api_with(&typed).with_the_users_own_helper();
+
+    let (filled, output) = helper.fill("forge.test", Some(Path::new("team/api.git")));
+
+    assert!(filled, "{output}");
+    assert!(
+        answered_with(&output, "alice", "typed-test-secret"),
+        "{output}"
+    );
+    assert_eq!(helper.users_helper_calls(), "");
+}
+
+#[test]
+fn a_typed_login_answers_however_the_users_git_words_its_prompts() {
+    for (asks_by_path, challenge) in [
+        (Some("true"), "Username for 'https://forge.test': "),
+        (Some("false"), "Username for 'https://forge.test': "),
+        (None, "Username for 'https://forge.test/team/api.git': "),
+        (Some("true"), "Password for 'https://alice@forge.test': "),
+    ] {
+        let typed = typed_login(challenge);
+        let mut helper = Helper::retrying_team_api_with(&typed);
+        if let Some(asks_by_path) = asks_by_path {
+            helper = helper.with_the_users_setting("credential.useHttpPath", asks_by_path);
+        }
+
+        let (filled, output) = helper.fill("forge.test", Some(Path::new("team/api.git")));
+
+        assert!(filled, "{asks_by_path:?} {challenge}: {output}");
+        assert!(
+            answered_with(&output, "alice", "typed-test-secret"),
+            "{asks_by_path:?} {challenge}: {output}"
+        );
+    }
 }
 
 #[test]
@@ -604,7 +724,7 @@ fn a_failure_after_a_credential_was_used_says_whose_it_was() {
     let mut stderr = b"remote: Permission to team/api.git denied to alice.".to_vec();
 
     let outcome = helper
-        .provided
+        .provided()
         .finish(AuthOutcome::NotRequested, b"", &mut stderr, false);
 
     assert_eq!(outcome, AuthOutcome::NotRequested);
@@ -622,7 +742,7 @@ fn a_credential_git_never_asked_for_is_not_mentioned() {
     let before = stderr.clone();
 
     let outcome = helper
-        .provided
+        .provided()
         .finish(AuthOutcome::NotRequested, b"", &mut stderr, false);
 
     assert_eq!(outcome, AuthOutcome::NotRequested);
@@ -640,7 +760,7 @@ fn a_command_that_succeeded_or_stopped_for_a_local_reason_is_left_as_it_was() {
     let mut succeeded = Vec::new();
     assert_eq!(
         helper
-            .provided
+            .provided()
             .finish(AuthOutcome::NotRequested, b"", &mut succeeded, true),
         AuthOutcome::NotRequested
     );
@@ -651,7 +771,7 @@ fn a_command_that_succeeded_or_stopped_for_a_local_reason_is_left_as_it_was() {
     let mut stopped = refusal.to_vec();
     assert_eq!(
         helper
-            .provided
+            .provided()
             .finish(AuthOutcome::Supplied, b"", &mut stopped, false),
         AuthOutcome::Supplied
     );
@@ -671,7 +791,7 @@ fn a_prompt_already_open_stays_and_a_connection_that_could_not_answer_is_named()
     );
     let mut stderr = Vec::new();
 
-    let outcome = helper.provided.finish(
+    let outcome = helper.provided().finish(
         AuthOutcome::NeedsInput(asked.clone()),
         b"",
         &mut stderr,
@@ -695,7 +815,7 @@ fn a_rejected_credential_is_named_when_the_login_asked_for_is_another_hosts() {
     );
     let mut stderr = Vec::new();
 
-    let outcome = helper.provided.finish(
+    let outcome = helper.provided().finish(
         AuthOutcome::NeedsInput(asked.clone()),
         b"",
         &mut stderr,
@@ -724,7 +844,7 @@ fn of_two_rejected_credentials_the_last_asks_for_a_login_and_the_other_is_named(
     let mut stderr = Vec::new();
 
     let outcome = helper
-        .provided
+        .provided()
         .finish(AuthOutcome::NotRequested, b"", &mut stderr, false);
 
     assert_eq!(
@@ -749,7 +869,7 @@ fn a_local_refusal_git_prints_on_its_output_leaves_the_command_as_it_was() {
     let mut after_a_prompt = Vec::new();
     assert_eq!(
         helper
-            .provided
+            .provided()
             .finish(AuthOutcome::Supplied, conflicts, &mut after_a_prompt, false),
         AuthOutcome::Supplied
     );
@@ -757,7 +877,7 @@ fn a_local_refusal_git_prints_on_its_output_leaves_the_command_as_it_was() {
 
     let mut without_a_prompt = Vec::new();
     helper
-        .provided
+        .provided()
         .note_failure(conflicts, &mut without_a_prompt, false);
     assert_eq!(without_a_prompt, b"");
 }
@@ -784,7 +904,7 @@ fn a_command_that_cannot_prompt_names_every_credential_git_asked_for() {
     helper.fill("forge.test", Some(Path::new("team/web.git")));
     let mut stderr = b"error: external filter 'git-lfs filter-process' failed".to_vec();
 
-    helper.provided.note_failure(b"", &mut stderr, false);
+    helper.provided().note_failure(b"", &mut stderr, false);
 
     assert_eq!(
         String::from_utf8_lossy(&stderr),
@@ -795,12 +915,12 @@ fn a_command_that_cannot_prompt_names_every_credential_git_asked_for() {
     );
 
     let mut succeeded = Vec::new();
-    helper.provided.note_failure(b"", &mut succeeded, true);
+    helper.provided().note_failure(b"", &mut succeeded, true);
     assert_eq!(succeeded, b"");
     let refusal =
         b"error: Your local changes to the following files would be overwritten by checkout:";
     let mut stopped = refusal.to_vec();
-    helper.provided.note_failure(b"", &mut stopped, false);
+    helper.provided().note_failure(b"", &mut stopped, false);
     assert_eq!(stopped, refusal);
 }
 

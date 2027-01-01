@@ -13,7 +13,6 @@ const CONFIG_COUNT_ENV: &str = "GIT_CONFIG_COUNT";
 const LOG_ENV: &str = "GITCOMET_PROVIDED_CREDENTIAL_LOG";
 const USERNAME_ENV_PREFIX: &str = "GITCOMET_PROVIDED_USERNAME_";
 const SECRET_ENV_PREFIX: &str = "GITCOMET_PROVIDED_SECRET_";
-const SETTINGS_PER_CREDENTIAL: usize = 3;
 
 const WORKING_TREE_WRITERS: [&str; 8] = [
     "checkout",
@@ -132,46 +131,53 @@ impl ProvidedGitCredentials {
         answer: GitCredentialAnswer,
         auth: Option<&PromptAuth>,
     ) -> std::io::Result<Option<Self>> {
-        let typed_for = auth.and_then(typed_login_host);
-        let credentials: Vec<ProvidedGitCredential> = answer
-            .credentials
-            .into_iter()
-            .filter(|credential| typed_for.as_deref() != Some(credential.host()))
-            .collect();
+        let typed = auth.and_then(typed_login_address);
+        let mut settings = Vec::new();
+        let mut credentials = Vec::new();
+        for credential in answer.credentials {
+            let context = format!("credential.{}", credential.url);
+            settings.push((format!("{context}.helper"), String::new()));
+            let replaced_by = typed
+                .as_ref()
+                .filter(|typed| typed.host == credential.host());
+            let prompts_with_path = match replaced_by {
+                Some(typed) => typed.names_a_path,
+                None => {
+                    let index = credentials.len();
+                    settings.push((format!("{context}.helper"), helper(index)));
+                    cmd.env(
+                        format!("{USERNAME_ENV_PREFIX}{index}"),
+                        &credential.username,
+                    );
+                    cmd.env(format!("{SECRET_ENV_PREFIX}{index}"), &credential.secret);
+                    credentials.push(credential);
+                    true
+                }
+            };
+            settings.push((
+                format!("{context}.useHttpPath"),
+                prompts_with_path.to_string(),
+            ));
+        }
+        if !settings.is_empty() {
+            let first = existing_setting_count(cmd);
+            cmd.env(CONFIG_COUNT_ENV, (first + settings.len()).to_string());
+            for (offset, (key, value)) in settings.into_iter().enumerate() {
+                let place = first + offset;
+                cmd.env(format!("GIT_CONFIG_KEY_{place}"), key);
+                cmd.env(format!("GIT_CONFIG_VALUE_{place}"), value);
+            }
+        }
         if credentials.is_empty() && answer.unavailable.is_empty() {
             return Ok(None);
         }
         let log = if credentials.is_empty() {
             None
         } else {
-            Some(tempfile::NamedTempFile::new()?.into_temp_path())
+            let log = tempfile::NamedTempFile::new()?.into_temp_path();
+            cmd.env(LOG_ENV, &log);
+            Some(log)
         };
-        let first = existing_setting_count(cmd);
-        for (index, credential) in credentials.iter().enumerate() {
-            let context = format!("credential.{}", credential.url);
-            let settings = [
-                (format!("{context}.helper"), String::new()),
-                (format!("{context}.helper"), helper(index)),
-                (format!("{context}.useHttpPath"), "true".to_owned()),
-            ];
-            for (offset, (key, value)) in settings.into_iter().enumerate() {
-                let place = first + index * SETTINGS_PER_CREDENTIAL + offset;
-                cmd.env(format!("GIT_CONFIG_KEY_{place}"), key);
-                cmd.env(format!("GIT_CONFIG_VALUE_{place}"), value);
-            }
-            cmd.env(
-                format!("{USERNAME_ENV_PREFIX}{index}"),
-                &credential.username,
-            );
-            cmd.env(format!("{SECRET_ENV_PREFIX}{index}"), &credential.secret);
-        }
-        if let Some(log) = &log {
-            cmd.env(
-                CONFIG_COUNT_ENV,
-                (first + credentials.len() * SETTINGS_PER_CREDENTIAL).to_string(),
-            );
-            cmd.env(LOG_ENV, log);
-        }
         Ok(Some(Self {
             log,
             credentials,
@@ -204,7 +210,7 @@ impl ProvidedGitCredentials {
         };
         let asked_about = match &outcome {
             AuthOutcome::NeedsInput(challenge) | AuthOutcome::Rejected(challenge) => {
-                login_host(challenge)
+                login_address(challenge).map(|address| address.host)
             }
             _ => None,
         };
@@ -294,19 +300,29 @@ fn existing_setting_count(cmd: &Command) -> usize {
         .unwrap_or(0)
 }
 
-fn typed_login_host(auth: &PromptAuth) -> Option<String> {
+struct LoginAddress {
+    host: String,
+    names_a_path: bool,
+}
+
+fn typed_login_address(auth: &PromptAuth) -> Option<LoginAddress> {
     let PromptAuth::Explicit(typed) = auth else {
         return None;
     };
     if typed.kind != GitAuthKind::UsernamePassword {
         return None;
     }
-    login_host(typed.challenge.as_ref()?)
+    login_address(typed.challenge.as_ref()?)
 }
 
-fn login_host(challenge: &AuthChallenge) -> Option<String> {
-    let (scheme, authority) = super::askpass::prompted_address(&challenge.prompt)?;
-    Some(format!("{scheme}://{authority}"))
+fn login_address(challenge: &AuthChallenge) -> Option<LoginAddress> {
+    let (scheme, host_and_path) = super::askpass::prompted_address_and_path(&challenge.prompt)?;
+    let path_start = host_and_path.find('/');
+    let authority = &host_and_path[..path_start.unwrap_or(host_and_path.len())];
+    Some(LoginAddress {
+        host: format!("{scheme}://{authority}"),
+        names_a_path: path_start.is_some(),
+    })
 }
 
 #[derive(Clone, PartialEq, Eq)]
