@@ -1,6 +1,6 @@
 use super::super::auth::{
     clear_staged_git_auth_env, detect_auth_prompt_kind, detect_auth_prompt_kind_from_message,
-    stage_git_auth_env,
+    prepare_staged_git_auth, stage_git_auth_env,
 };
 use super::*;
 use crate::model::{AppNotificationKind, DiagnosticKind};
@@ -1547,7 +1547,12 @@ fn detect_auth_prompt_kind_classifies_username_password_passphrase_and_host_veri
 
 #[test]
 fn stage_git_auth_env_stages_and_clears_shared_auth_slot() {
-    let _lock = crate::store::tests::staged_auth_test_lock();
+    if !gitcomet_core::test_support::child_test::in_isolated_auth_test(
+        module_path!(),
+        "stage_git_auth_env_stages_and_clears_shared_auth_slot",
+    ) {
+        return;
+    }
     gitcomet_core::auth::clear_staged_git_auth();
     stage_git_auth_env(
         crate::model::AuthPromptKind::UsernamePassword,
@@ -1556,7 +1561,26 @@ fn stage_git_auth_env_stages_and_clears_shared_auth_slot() {
     )
     .expect("staging auth");
 
-    let staged = gitcomet_core::auth::take_staged_git_auth().expect("staged auth to exist");
+    let staged = std::thread::spawn(|| {
+        use gitcomet_core::auth::{ScopedStagedGitAuth, take_staged_git_auth};
+        // A worker with its own operation must leave the handoff alone,
+        // including after it consumes its own input.
+        {
+            let local = prepare_staged_git_auth(
+                crate::model::AuthPromptKind::HostVerification,
+                None,
+                "yes",
+            )
+            .unwrap();
+            let _scope = ScopedStagedGitAuth::stage(local.clone());
+            assert_eq!(take_staged_git_auth(), Some(local));
+            assert!(take_staged_git_auth().is_none());
+        }
+        take_staged_git_auth()
+    })
+    .join()
+    .unwrap()
+    .expect("staged auth to cross threads");
     assert_eq!(staged.username.as_deref(), Some("alice"));
     assert_eq!(staged.secret, "secret-token");
     assert_eq!(

@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_core::file_diff::FileDiffLineText;
 
 impl DiffRenderer {
     pub(in crate::view) fn line_number_cells(&self, region: DiffTextRegion) -> LineNumberCells {
@@ -28,24 +29,17 @@ pub(super) fn split_wrap_text_width(
     left.min(right).max(px(0.0))
 }
 
-pub(super) fn diff_wrap_columns_for_width(width: Pixels, char_width: Pixels) -> usize {
-    let char_width = f32::from(char_width.max(px(1.0)));
-    ((f32::from(width.max(px(0.0))) / char_width).floor() as usize).max(1)
-}
+type WrapRanges = smallvec::SmallVec<rows::DiffWrapByteRange, 2>;
 
-pub(super) fn diff_wrap_byte_ranges_for_source_text(
-    tab_width: usize,
+fn diff_wrap_byte_ranges_for_source_text(
+    wrapper: &mut rows::DiffTextWrapper,
     text: &str,
-    columns: usize,
-) -> Vec<rows::DiffWrapByteRange> {
+) -> WrapRanges {
     let display = rows::line_display_text(text);
-    let mut ranges = rows::diff_wrap_ranges_for_text(tab_width, display.as_ref(), columns)
-        .into_iter()
+    let mut ranges = wrapper
+        .ranges(display.as_ref())
         .map(rows::DiffWrapByteRange::from_range)
-        .collect::<Vec<_>>();
-    if ranges.is_empty() {
-        ranges.push(rows::DiffWrapByteRange::default());
-    }
+        .collect::<WrapRanges>();
     // The hidden CR must not consume a column or create a blank wrapped row,
     // but the last slice still owns it for selection and copying.
     if let Some(last) = ranges.last_mut() {
@@ -54,102 +48,55 @@ pub(super) fn diff_wrap_byte_ranges_for_source_text(
     ranges
 }
 
-pub(super) fn diff_wrap_byte_ranges_for_revealed_text(
-    tab_width: usize,
-    source_text: &str,
-    raw_text: Option<&str>,
-    columns: usize,
-) -> Vec<rows::DiffWrapByteRange> {
-    let marker_text = raw_text
-        .filter(|raw| {
-            crate::view::tab_width::expanded_len(tab_width, raw) == source_text.len()
-                || crate::view::tab_width::expanded_patch_len(tab_width, raw) == source_text.len()
-        })
-        .unwrap_or(source_text);
-    // Patch signs are copied with the line but do not advance its tab stops.
-    // Map the content separately, then put the sign's byte back in the ranges.
-    let prefix = usize::from(
-        crate::view::tab_width::expanded_len(tab_width, marker_text) != source_text.len(),
-    );
-    let offset_map =
-        rows::whitespace_visible_diff_offset_map(tab_width, &marker_text[prefix..], true);
-    let source_offset = |offset: usize| {
-        if offset < prefix {
-            return 0;
-        }
-        let offset = offset - prefix;
-        prefix
-            + if offset >= offset_map.display_len() {
-                offset_map.source_len()
-            } else {
-                offset_map.source_offset_for_display(offset)
-            }
-    };
-    let mut ranges = rows::diff_wrap_ranges_for_text(
-        tab_width,
-        rows::whitespace_visible_line_text(marker_text).as_ref(),
-        columns,
-    )
-    .into_iter()
-    .map(|display_range| {
-        let start = source_offset(display_range.start);
-        let end = source_offset(display_range.end);
-        rows::DiffWrapByteRange { start, end }
-    })
-    .collect::<Vec<_>>();
-    if ranges.is_empty() {
-        ranges.push(rows::DiffWrapByteRange::default());
-    }
-    ranges
-}
-
 pub(super) fn diff_wrap_byte_ranges_for_text(
-    tab_width: usize,
+    wrapper: &mut rows::DiffTextWrapper,
     source_text: &str,
     raw_text: Option<&str>,
-    columns: usize,
     reveal_whitespace_chars: bool,
-) -> Vec<rows::DiffWrapByteRange> {
-    if reveal_whitespace_chars {
-        diff_wrap_byte_ranges_for_revealed_text(tab_width, source_text, raw_text, columns)
-    } else {
-        diff_wrap_byte_ranges_for_source_text(tab_width, source_text, columns)
+) -> WrapRanges {
+    if !reveal_whitespace_chars {
+        return diff_wrap_byte_ranges_for_source_text(wrapper, source_text);
     }
+    // A very long tabbed line may have been truncated for display.
+    let tab_width = wrapper.metrics.tab_width;
+    let marker_text = raw_text
+        .filter(|raw| crate::view::tab_width::expanded_len(tab_width, raw) == source_text.len())
+        .unwrap_or(source_text);
+    let offsets = rows::whitespace_visible_diff_offset_map(tab_width, marker_text, true);
+    wrapper
+        .ranges(rows::whitespace_visible_line_text(marker_text).as_ref())
+        .map(|range| rows::DiffWrapByteRange {
+            start: offsets.source_offset_for_display(range.start),
+            end: offsets.source_offset_for_display(range.end),
+        })
+        .collect()
 }
 
-pub(super) fn diff_wrap_empty_byte_ranges() -> Vec<rows::DiffWrapByteRange> {
-    vec![rows::DiffWrapByteRange::default()]
-}
-
-pub(super) fn diff_wrap_byte_ranges_for_file_diff_text(
-    tab_width: usize,
-    text: &gitcomet_core::file_diff::FileDiffLineText,
-    columns: usize,
+fn diff_wrap_byte_ranges_for_file_diff_text(
+    wrapper: &mut rows::DiffTextWrapper,
+    text: &FileDiffLineText,
     reveal_whitespace_chars: bool,
-) -> Vec<rows::DiffWrapByteRange> {
-    let display = crate::view::file_diff_display::file_diff_display_text(tab_width, text);
+) -> WrapRanges {
+    if !text.has_tabs_without_loading() {
+        let display = text.slice_text(0..text.len()).unwrap_or_default();
+        return diff_wrap_byte_ranges_for_text(
+            wrapper,
+            display.as_ref(),
+            None,
+            reveal_whitespace_chars,
+        );
+    }
+    let display =
+        crate::view::file_diff_display::file_diff_display_text(wrapper.metrics.tab_width, text);
     diff_wrap_byte_ranges_for_text(
-        tab_width,
+        wrapper,
         display.as_ref(),
         Some(text.as_ref()),
-        columns,
         reveal_whitespace_chars,
     )
 }
 
-pub(super) fn diff_wrap_byte_ranges_for_optional_file_diff_text(
-    tab_width: usize,
-    text: Option<&gitcomet_core::file_diff::FileDiffLineText>,
-    columns: usize,
-    reveal_whitespace_chars: bool,
-) -> Vec<rows::DiffWrapByteRange> {
-    text.map(|text| {
-        diff_wrap_byte_ranges_for_file_diff_text(tab_width, text, columns, reveal_whitespace_chars)
-    })
-    .unwrap_or_else(diff_wrap_empty_byte_ranges)
-}
-
-pub(super) fn diff_wrap_byte_range_at(
+fn diff_wrap_byte_range_at(
     ranges: &[rows::DiffWrapByteRange],
     wrap_ix: usize,
 ) -> rows::DiffWrapByteRange {
@@ -255,7 +202,11 @@ impl DiffRenderer {
         &self,
         visible_ix: usize,
     ) -> Option<usize> {
-        if self.is_collapsed_diff_projection_active() {
+        self.mapped_ix_in_projection(visible_ix, self.is_collapsed_diff_projection_active())
+    }
+
+    fn mapped_ix_in_projection(&self, visible_ix: usize, collapsed: bool) -> Option<usize> {
+        if collapsed {
             return self
                 .collapsed_visible_row(visible_ix)
                 .and_then(CollapsedDiffVisibleRow::row_ix);
@@ -286,27 +237,24 @@ impl DiffRenderer {
             return None;
         }
         let row = self.diff_wrap_visible_rows.get(visible_ix)?;
-        let is_split_source = row.wrap_ix > 0
-            || self
-                .diff_wrap_visible_rows
-                .get(visible_ix.saturating_add(1))
-                .is_some_and(|next| next.source_visible_ix == row.source_visible_ix);
-        if !is_split_source {
+        let next = self
+            .diff_wrap_visible_rows
+            .get(visible_ix + 1)
+            .filter(|next| next.source_visible_ix == row.source_visible_ix);
+        if row.wrap_ix == 0 && next.is_none() {
             return None;
         }
-        let key = self.diff_wrap_visible_cache_key?;
-        let columns = if self.is_file_preview_active() {
-            // The preview is one column whatever the diff view is set to.
-            key.preview_columns
-        } else {
-            match self.diff_view {
-                DiffViewMode::Inline => key.inline_columns,
-                DiffViewMode::Split => key.split_columns,
-            }
-        };
+        let last = |end, next_end| (row.wrap_ix == 0 || end != 0) && next_end == 0;
         Some(rows::DiffTextWrapSlice {
             wrap_ix: row.wrap_ix,
-            wrap_columns: columns,
+            primary_is_last: last(
+                row.primary_range.end,
+                next.map_or(0, |row| row.primary_range.end),
+            ),
+            secondary_is_last: last(
+                row.secondary_range.end,
+                next.map_or(0, |row| row.secondary_range.end),
+            ),
             primary_range: row.primary_range,
             secondary_range: row.secondary_range,
         })
@@ -346,29 +294,32 @@ impl DiffRenderer {
         }
 
         let source_len = self.diff_source_visible_len();
-        let (inline_columns, split_columns) = self.diff_wrap_columns(window, cx);
-        let preview_columns = self.worktree_preview_wrap_columns(window, cx);
+        let (metrics, run) = self.diff_wrap_metrics(window, cx);
+        let text_width = if self.is_file_preview_active() {
+            self.preview_text_width(cx)
+        } else {
+            self.diff_wrap_text_width(self.diff_view, cx)
+        };
+        let collapsed_projection_active = self.is_collapsed_diff_projection_active();
         let key = DiffWrapVisibleCacheKey {
             source_len,
             diff_view: self.diff_view,
             is_file_view: self.is_file_diff_view_active(),
-            preview_columns,
             preview_content_rev: if self.is_file_preview_active() {
                 self.worktree_preview_content_rev
             } else {
                 0
             },
-            collapsed_projection_active: self.is_collapsed_diff_projection_active(),
-            projection_rev: if self.is_collapsed_diff_projection_active() {
+            collapsed_projection_active,
+            projection_rev: if collapsed_projection_active {
                 self.diff_visible_projection_rev
             } else {
                 0
             },
             diff_cache_rev: self.diff_cache_rev,
             file_diff_cache_seq: self.file_diff_cache_seq,
-            inline_columns,
-            split_columns,
-            tab_width: self.display_tab_width,
+            text_width,
+            metrics,
             reveal_whitespace_chars: self.reveal_whitespace_chars,
         };
         if self.diff_wrap_visible_cache_key == Some(key) {
@@ -376,15 +327,20 @@ impl DiffRenderer {
             return;
         }
 
+        let mut wrapper = rows::DiffTextWrapper::new(metrics, text_width, cx.text_system(), run);
         let _batch = self.batch_visible_row_reads();
         let mut wrapped_rows = Vec::with_capacity(source_len);
         for source_visible_ix in 0..source_len {
-            let (primary_ranges, secondary_ranges) = self.diff_wrap_ranges_for_source_visible_ix(
-                source_visible_ix,
-                inline_columns,
-                split_columns,
-                preview_columns,
-            );
+            let [primary_ranges, secondary_ranges] = self
+                .diff_wrap_texts_for_source_visible_ix(source_visible_ix, &key)
+                .map(|text| match text {
+                    Some(text) => diff_wrap_byte_ranges_for_file_diff_text(
+                        &mut wrapper,
+                        &text,
+                        key.reveal_whitespace_chars,
+                    ),
+                    None => WrapRanges::new(),
+                });
             let row_count = primary_ranges.len().max(secondary_ranges.len()).max(1);
             for wrap_ix in 0..row_count {
                 wrapped_rows.push(DiffWrapVisualRow {
@@ -443,59 +399,71 @@ impl DiffRenderer {
         self.hosted_gutter_width(scale) + annotation + gutters
     }
 
+    fn diff_wrap_metrics(
+        &self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> (rows::DiffWrapMetrics, gpui::TextRun) {
+        rows::diff_text_wrap_metrics(
+            window,
+            self.diff_wrap_measure_font_family(cx),
+            self.theme.metrics.editor_font_size_px,
+            self.display_tab_width,
+        )
+    }
+
+    #[cfg(test)]
     pub(in crate::view) fn diff_wrap_columns(
         &self,
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> (usize, usize) {
-        let ui_scale_percent = crate::ui_scale::UiScale::current(cx).percent();
-        // Measured in the editor font the rows are painted in, not in the
-        // ambient UI font that is still current while this element tree is
-        // being built. See `diff_text_wrap_char_width`.
-        let char_width = rows::diff_canvas_text_wrap_char_width(
-            window,
-            self.diff_wrap_measure_font_family(cx),
-            self.theme.metrics.editor_font_size_px,
-        );
-        let pad = rows::diff_canvas_row_horizontal_padding(ui_scale_percent);
-        let [inline_width, _] = self.diff_columns_for(DiffViewMode::Inline).row_widths();
-        let cells = self.line_number_cells(DiffTextRegion::Inline);
-        let inline_columns = diff_wrap_columns_for_width(
-            inline_width - self.diff_text_start(DiffTextRegion::Inline, cells, cx) - pad,
-            char_width,
-        );
+        let (metrics, _) = self.diff_wrap_metrics(window, cx);
+        (
+            metrics.columns(self.diff_wrap_text_width(DiffViewMode::Inline, cx)),
+            metrics.columns(self.diff_wrap_text_width(DiffViewMode::Split, cx)),
+        )
+    }
 
+    fn diff_wrap_text_width(&self, mode: DiffViewMode, cx: &mut App) -> Pixels {
+        let ui_scale_percent = crate::ui_scale::UiScale::current(cx).percent();
+        let pad = rows::diff_canvas_row_horizontal_padding(ui_scale_percent);
+        if mode == DiffViewMode::Inline {
+            let [width, _] = self.diff_columns_for(mode).row_widths();
+            let cells = self.line_number_cells(DiffTextRegion::Inline);
+            return (width - self.diff_text_start(DiffTextRegion::Inline, cells, cx) - pad)
+                .max(px(0.));
+        }
         let [left_w, right_w] = self.diff_columns_for(DiffViewMode::Split).row_widths();
         // Both columns wrap at one width so their rows stay aligned, so take the
         // narrower of the two. Annotation sits inside the left column only:
         // charging it to whichever column happens to be narrower can leave no
         // room at all and wrap every line to one character.
         let cells = LineNumberCells::single(self.diff_show_line_numbers);
-        let split_text_width = split_wrap_text_width(
+        split_wrap_text_width(
             left_w,
             right_w,
             self.diff_text_start(DiffTextRegion::SplitLeft, cells, cx),
             self.diff_text_start(DiffTextRegion::SplitRight, cells, cx),
             pad,
-        );
-        let split_columns = diff_wrap_columns_for_width(split_text_width, char_width);
-        (inline_columns, split_columns)
+        )
     }
 
-    /// Columns a wrapped file preview row may use.
-    /// A preview has its own change bar and a single line number column.
+    #[cfg(test)]
     pub(in crate::view) fn worktree_preview_wrap_columns(
         &self,
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> usize {
+        self.diff_wrap_metrics(window, cx)
+            .0
+            .columns(self.preview_text_width(cx))
+    }
+
+    /// A preview has its own change bar and a single line number column.
+    fn preview_text_width(&self, cx: &mut App) -> Pixels {
         let ui_scale_percent = crate::ui_scale::UiScale::current(cx).percent();
         let [width, _] = self.diff_columns_for(DiffViewMode::Inline).row_widths();
-        let char_width = rows::diff_canvas_text_wrap_char_width(
-            window,
-            self.diff_wrap_measure_font_family(cx),
-            self.theme.metrics.editor_font_size_px,
-        );
         let pad = rows::diff_canvas_row_horizontal_padding(ui_scale_percent);
         // One column of lines, past its one line number.
         let text_start = self.diff_text_start(
@@ -507,218 +475,63 @@ impl DiffRenderer {
         // it is always subtracted: wrapping a few pixels early is invisible,
         // wrapping late runs the last character under the scrollbar.
         let change_bar = rows::diff_canvas_change_bar_width(ui_scale_percent);
-        diff_wrap_columns_for_width(width - change_bar - text_start - pad, char_width)
+        (width - change_bar - text_start - pad).max(px(0.))
     }
 
-    pub(super) fn diff_wrap_ranges_for_source_visible_ix(
+    /// Match the sources used to paint each column, even before any rows have
+    /// been styled. A patch sign lives in the gutter, outside the text ranges.
+    fn diff_wrap_texts_for_source_visible_ix(
         &self,
         source_visible_ix: usize,
-        inline_columns: usize,
-        split_columns: usize,
-        preview_columns: usize,
-    ) -> (Vec<rows::DiffWrapByteRange>, Vec<rows::DiffWrapByteRange>) {
-        let tab_width = self.display_tab_width;
+        key: &DiffWrapVisibleCacheKey,
+    ) -> [Option<FileDiffLineText>; 2] {
+        use crate::view::diff_utils::diff_content_line_text;
 
-        // A file preview is one column of plain file lines.
         if self.is_file_preview_active() {
-            return (
-                diff_wrap_byte_ranges_for_optional_file_diff_text(
-                    tab_width,
-                    self.worktree_preview_line_raw_text(source_visible_ix)
-                        .as_ref(),
-                    preview_columns,
-                    self.reveal_whitespace_chars,
-                ),
-                diff_wrap_empty_byte_ranges(),
-            );
+            return [self.worktree_preview_line_raw_text(source_visible_ix), None];
         }
-        if self.is_collapsed_diff_projection_active() {
-            let Some(row) = self.collapsed_visible_row(source_visible_ix) else {
-                return (diff_wrap_empty_byte_ranges(), diff_wrap_empty_byte_ranges());
-            };
-            return match row {
-                CollapsedDiffVisibleRow::HunkHeader { .. } => {
-                    (diff_wrap_empty_byte_ranges(), diff_wrap_empty_byte_ranges())
-                }
-                CollapsedDiffVisibleRow::FileRow { row_ix } => match self.diff_view {
-                    DiffViewMode::Inline => {
-                        let Some(row) = self.file_diff_inline_render_data(row_ix) else {
-                            return (diff_wrap_empty_byte_ranges(), diff_wrap_empty_byte_ranges());
-                        };
-                        (
-                            diff_wrap_byte_ranges_for_file_diff_text(
-                                tab_width,
-                                &row.text,
-                                inline_columns,
-                                self.reveal_whitespace_chars,
-                            ),
-                            diff_wrap_empty_byte_ranges(),
-                        )
-                    }
-                    DiffViewMode::Split => {
-                        let Some(row) = self.file_diff_split_render_data(row_ix) else {
-                            return (diff_wrap_empty_byte_ranges(), diff_wrap_empty_byte_ranges());
-                        };
-                        (
-                            diff_wrap_byte_ranges_for_optional_file_diff_text(
-                                tab_width,
-                                row.old.as_ref(),
-                                split_columns,
-                                self.reveal_whitespace_chars,
-                            ),
-                            diff_wrap_byte_ranges_for_optional_file_diff_text(
-                                tab_width,
-                                row.new.as_ref(),
-                                split_columns,
-                                self.reveal_whitespace_chars,
-                            ),
-                        )
-                    }
-                },
-            };
-        }
-
-        let Some(mapped_ix) = self.diff_source_mapped_ix_for_visible_ix(source_visible_ix) else {
-            return (diff_wrap_empty_byte_ranges(), diff_wrap_empty_byte_ranges());
+        let Some(ix) =
+            self.mapped_ix_in_projection(source_visible_ix, key.collapsed_projection_active)
+        else {
+            return [None, None];
         };
-        if self.is_file_diff_view_active() {
-            return match self.diff_view {
-                DiffViewMode::Inline => {
-                    if let Some(row) = self.file_diff_inline_render_data(mapped_ix) {
-                        return (
-                            diff_wrap_byte_ranges_for_file_diff_text(
-                                tab_width,
-                                &row.text,
-                                inline_columns,
-                                self.reveal_whitespace_chars,
-                            ),
-                            diff_wrap_empty_byte_ranges(),
-                        );
-                    }
-                    let Some(line) = self.file_diff_inline_row(mapped_ix) else {
-                        return (diff_wrap_empty_byte_ranges(), diff_wrap_empty_byte_ranges());
-                    };
-                    let text = self
-                        .diff_text_full_line_for_region(source_visible_ix, DiffTextRegion::Inline);
-                    (
-                        diff_wrap_byte_ranges_for_text(
-                            tab_width,
-                            text.as_ref(),
-                            Some(crate::view::diff_utils::diff_content_text(&line)),
-                            inline_columns,
-                            self.reveal_whitespace_chars,
-                        ),
-                        diff_wrap_empty_byte_ranges(),
-                    )
-                }
-                DiffViewMode::Split => {
-                    let Some(row) = self.file_diff_split_render_data(mapped_ix) else {
-                        return (diff_wrap_empty_byte_ranges(), diff_wrap_empty_byte_ranges());
-                    };
-                    (
-                        diff_wrap_byte_ranges_for_optional_file_diff_text(
-                            tab_width,
-                            row.old.as_ref(),
-                            split_columns,
-                            self.reveal_whitespace_chars,
-                        ),
-                        diff_wrap_byte_ranges_for_optional_file_diff_text(
-                            tab_width,
-                            row.new.as_ref(),
-                            split_columns,
-                            self.reveal_whitespace_chars,
-                        ),
-                    )
-                }
-            };
-        }
-
-        match self.diff_view {
-            DiffViewMode::Inline => {
-                let click_kind = self
-                    .diff_click_kinds
-                    .get(mapped_ix)
-                    .copied()
-                    .unwrap_or(DiffClickKind::Line);
-                if click_kind != DiffClickKind::Line {
-                    return (diff_wrap_empty_byte_ranges(), diff_wrap_empty_byte_ranges());
-                }
-                let Some(line) = self.patch_diff_row(mapped_ix) else {
-                    return (diff_wrap_empty_byte_ranges(), diff_wrap_empty_byte_ranges());
+        let file = key.is_file_view || key.collapsed_projection_active;
+        match key.diff_view {
+            DiffViewMode::Inline if file => {
+                let text = if let Some(row) = self.file_diff_inline_render_data(ix) {
+                    Some(row.text)
+                } else if key.is_file_view {
+                    self.file_diff_inline_row(ix)
+                        .as_ref()
+                        .map(diff_content_line_text)
+                } else {
+                    None
                 };
-                let text =
-                    self.diff_text_full_line_for_region(source_visible_ix, DiffTextRegion::Inline);
-                (
-                    diff_wrap_byte_ranges_for_text(
-                        tab_width,
-                        text.as_ref(),
-                        Some(line.text.as_ref()),
-                        inline_columns,
-                        self.reveal_whitespace_chars,
-                    ),
-                    diff_wrap_empty_byte_ranges(),
-                )
+                [text, None]
             }
-            DiffViewMode::Split => match self.patch_diff_split_row(mapped_ix) {
-                Some(PatchSplitRow::Aligned { row, .. }) => {
-                    let left = self.diff_text_full_line_for_region(
-                        source_visible_ix,
-                        DiffTextRegion::SplitLeft,
-                    );
-                    let right = self.diff_text_full_line_for_region(
-                        source_visible_ix,
-                        DiffTextRegion::SplitRight,
-                    );
-                    (
-                        diff_wrap_byte_ranges_for_text(
-                            tab_width,
-                            left.as_ref(),
-                            row.old.as_ref().map(|text| text.as_ref()),
-                            split_columns,
-                            self.reveal_whitespace_chars,
-                        ),
-                        diff_wrap_byte_ranges_for_text(
-                            tab_width,
-                            right.as_ref(),
-                            row.new.as_ref().map(|text| text.as_ref()),
-                            split_columns,
-                            self.reveal_whitespace_chars,
-                        ),
-                    )
+            DiffViewMode::Inline => match self.diff_click_kinds.get(ix) {
+                Some(DiffClickKind::Line) | None => [
+                    self.patch_diff_row(ix).as_ref().map(diff_content_line_text),
+                    None,
+                ],
+                _ => [None, None],
+            },
+            DiffViewMode::Split if file => self
+                .file_diff_split_render_data(ix)
+                .map_or([None, None], |row| [row.old, row.new]),
+            DiffViewMode::Split => match self.patch_diff_split_row(ix) {
+                Some(PatchSplitRow::Aligned { row, .. }) => [row.old, row.new],
+                Some(PatchSplitRow::Raw {
+                    src_ix,
+                    click_kind: DiffClickKind::Line,
+                }) => {
+                    let text = self
+                        .patch_diff_row(src_ix)
+                        .as_ref()
+                        .map(diff_content_line_text);
+                    [text.clone(), text]
                 }
-                Some(PatchSplitRow::Raw { src_ix, click_kind }) => {
-                    if click_kind != DiffClickKind::Line {
-                        return (diff_wrap_empty_byte_ranges(), diff_wrap_empty_byte_ranges());
-                    }
-                    let Some(line) = self.patch_diff_row(src_ix) else {
-                        return (diff_wrap_empty_byte_ranges(), diff_wrap_empty_byte_ranges());
-                    };
-                    let left = self.diff_text_full_line_for_region(
-                        source_visible_ix,
-                        DiffTextRegion::SplitLeft,
-                    );
-                    let right = self.diff_text_full_line_for_region(
-                        source_visible_ix,
-                        DiffTextRegion::SplitRight,
-                    );
-                    (
-                        diff_wrap_byte_ranges_for_text(
-                            tab_width,
-                            left.as_ref(),
-                            (!left.is_empty()).then_some(line.text.as_ref()),
-                            split_columns,
-                            self.reveal_whitespace_chars,
-                        ),
-                        diff_wrap_byte_ranges_for_text(
-                            tab_width,
-                            right.as_ref(),
-                            (!right.is_empty()).then_some(line.text.as_ref()),
-                            split_columns,
-                            self.reveal_whitespace_chars,
-                        ),
-                    )
-                }
-                None => (diff_wrap_empty_byte_ranges(), diff_wrap_empty_byte_ranges()),
+                _ => [None, None],
             },
         }
     }
@@ -743,32 +556,81 @@ mod tests {
             ("", vec![0..0]),
         ] {
             assert_eq!(
-                diff_wrap_byte_ranges_for_source_text(4, text, 4),
+                diff_wrap_byte_ranges_for_source_text(
+                    &mut rows::DiffTextWrapper::monospace(4, 4),
+                    text
+                ),
                 expected
                     .into_iter()
                     .map(rows::DiffWrapByteRange::from_range)
-                    .collect::<Vec<_>>(),
+                    .collect::<WrapRanges>(),
                 "{text:?}"
             );
         }
     }
 
+    #[gpui::test]
+    fn wrapped_patch_offsets_follow_the_painted_content(cx: &mut gpui::TestAppContext) {
+        use crate::view::{GitCometView, test_support::TestBackend};
+        use gitcomet_core::domain::DiffLineKind;
+        use gitcomet_state::store::AppStore;
+
+        let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+        let (view, cx) = GitCometView::open_test_window(cx, store, events);
+        let renderer = crate::view::test_support::diff_renderer(cx, &view);
+        cx.update(|window, app| {
+            renderer.update(app, |pane, cx| {
+                pane.diff_view = DiffViewMode::Inline;
+                pane.diff_word_wrap = true;
+                pane.measured_content_width = Some(px(90.0));
+                pane.diff_cache = [
+                    (DiffLineKind::Add, "+"),
+                    (DiffLineKind::Remove, "-"),
+                    (DiffLineKind::Context, " "),
+                ]
+                .map(|(kind, sign)| gitcomet_core::diff::AnnotatedDiffLine {
+                    kind,
+                    text: format!("{sign}日\t界e\u{301}👩‍💻").into(),
+                    old_line: Some(1),
+                    new_line: Some(1),
+                })
+                .into();
+                pane.ensure_diff_visible_indices();
+                let content =
+                    crate::view::tab_width::expand_tabs(pane.display_tab_width, "日\t界e\u{301}👩‍💻");
+                for reveal in [false, true] {
+                    pane.reveal_whitespace_chars = reveal;
+                    pane.ensure_diff_wrap_visible_rows(window, cx);
+                    for source in 0..3 {
+                        let mut end = 0;
+                        for row in pane
+                            .diff_wrap_visible_rows
+                            .iter()
+                            .filter(|row| row.source_visible_ix == source)
+                        {
+                            let range = row.primary_range.range();
+                            assert_eq!(range.start, end);
+                            assert!(
+                                content.get(range.clone()).is_some(),
+                                "{range:?} in {content:?}"
+                            );
+                            end = range.end;
+                        }
+                        assert_eq!(end, content.len());
+                        assert_eq!(
+                            pane.diff_text_full_line_for_region(source, DiffTextRegion::Inline)
+                                .as_ref(),
+                            content
+                        );
+                    }
+                }
+            });
+        });
+    }
+
     /// Annotation lives inside the left split column. Charging it to whichever
     /// column is narrower left no room at all and wrapped every line to one
     /// character.
-    #[test]
-    fn review_revealed_patch_tabs_keep_the_raw_marker_offsets() {
-        for raw in ["+a\tb", "-日\tb", " a\tb"] {
-            for width in [4, 8] {
-                let source = crate::view::tab_width::expand_patch_tabs(width, raw);
-                let ranges = diff_wrap_byte_ranges_for_revealed_text(width, &source, Some(raw), 4);
-                // The sign, letter, tab marker and final letter fill row one;
-                // only the EOL marker wraps. Byte offsets cover the full source.
-                assert_eq!(ranges[0].end, source.len(), "{raw:?}, tab width {width}");
-            }
-        }
-    }
-
     #[test]
     fn annotation_only_narrows_the_left_split_column() {
         let (text_start, pad) = (px(40.0), px(8.0));
@@ -779,7 +641,7 @@ mod tests {
 
         assert_eq!(width, left - annotation - text_start - pad);
         assert!(
-            diff_wrap_columns_for_width(width, px(7.8)) > 20,
+            rows::DiffWrapMetrics::monospace(4).columns(width) > 20,
             "a real annotate column must still leave a readable wrap width"
         );
     }
@@ -813,6 +675,6 @@ mod tests {
         let width = split_wrap_text_width(px(80.0), px(80.0), px(415.0), px(40.0), px(8.0));
 
         assert_eq!(width, px(0.0));
-        assert_eq!(diff_wrap_columns_for_width(width, px(7.8)), 1);
+        assert_eq!(rows::DiffWrapMetrics::monospace(4).columns(width), 1);
     }
 }

@@ -323,7 +323,7 @@ jobs:
           name: windows-debug-symbols-${{ matrix.target_platform }}
           path: target/release/gitcomet.pdb
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 7
 
       - name: Sign Windows release binary
         uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
@@ -850,7 +850,7 @@ jobs:
           name: macos-dsym-${{ matrix.target_platform }}
           path: ${{ runner.temp }}/gitcomet-dsym/gitcomet-${{ matrix.arch }}.dSYM.tar.gz
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 7
 
       - name: Notarize and verify macOS artifacts
         if: ${{ steps.macos_signing_mode.outputs.enabled == 'true' }}

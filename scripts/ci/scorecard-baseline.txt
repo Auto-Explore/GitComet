@@ -47,8 +47,8 @@ fn-lines crates/gitcomet-state/src/store/reducer/repo_management.rs::fill_set_ac
 fn-lines crates/gitcomet-state/src/store/reducer/repo_management.rs::repo_opened_ok 151 -
 fn-lines crates/gitcomet-state/src/store/reducer/util.rs::summarize_command 411 one arm per submodule sync message or effect
 fn-lines crates/gitcomet-state/src/store/repo_monitor/activation.rs::add 178 -
-fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::repo_monitor_thread 364 -
-fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::setup 185 -
+fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::repo_monitor_thread 360 -
+fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::setup 179 -
 fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::summarize 207 -
 fn-lines crates/gitcomet-syntax/src/heuristic.rs::advance_streamed_heuristic_open_state_ascii 181 -
 fn-lines crates/gitcomet-syntax/src/heuristic.rs::heuristic_comment_config 188 -
@@ -107,15 +107,14 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/submodule_trust_confirm
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/worktree_add_prompt.rs::panel 212 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/details.rs::apply_state_snapshot 218 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/details.rs::new 254 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/diff_wrap.rs::diff_wrap_ranges_for_source_visible_ix 212 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/init.rs::new 459 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/mod.rs::ensure_file_diff_cache_attempt 344 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/mod.rs::rebuild_diff_cache 238 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/syntax_documents.rs::refresh_file_diff_syntax_documents 160 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_search.rs::diff_search_scan_current_view_general 167 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_search/background.rs::capture_search_document_for_projection 281 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text.rs::diff_text_full_line_for_region 200 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text.rs::diff_text_line_len_for_region 204 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text.rs::diff_text_full_line_for_region 196 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text.rs::diff_text_line_len_for_region 203 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text.rs::selected_diff_text_string 156 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text/editor_context_menu.rs::open_diff_editor_context_menu 169 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/hosted_binding.rs::render_projected 254 -
@@ -136,7 +135,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panes/sidebar/explorer_operations.rs::
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/sidebar/file_browser_view.rs::render_file_browser_content 165 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/sidebar/file_browser_view.rs::render_file_browser_rows 587 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/sidebar/sticky.rs::render_rows 196 -
-fn-lines crates/gitcomet-ui-gpui/src/view/rows/diff_canvas.rs::paint_selectable_diff_text 314 -
+fn-lines crates/gitcomet-ui-gpui/src/view/rows/diff_canvas.rs::paint_selectable_diff_text 312 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/diff_canvas.rs::worktree_preview_row_canvas 194 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/diff_canvas/streamed_text.rs::build_streamed_diff_slice_styled_text 159 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/diff_text/prepared.rs::build_cached_diff_styled_text_for_inline_syntax_only_rows_nonblocking 270 -
@@ -191,7 +190,7 @@ glob-super gitcomet-ui-kit 16 -
 glob-super gitcomet-ui-media 7 -
 glob-super gitcomet-ui-terminal 3 -
 notify-fingerprint-fns gitcomet-ui-gpui 8 -
-real-time-waits gitcomet-state 216 -
+real-time-waits gitcomet-state 211 -
 root-view-updates gitcomet-ui-gpui 22 -
 set-theme-fns gitcomet-ui-gpui 4 -
 store-snapshot-syncs gitcomet-ui-gpui 131 -

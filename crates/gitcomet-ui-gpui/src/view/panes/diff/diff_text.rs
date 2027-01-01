@@ -1704,6 +1704,15 @@ impl DiffRenderer {
         self.diff_text_apply_wrap_to_line(visible_ix, region, text)
     }
 
+    fn inline_patch_header(&self, ix: usize) -> Option<&SharedString> {
+        match self.diff_click_kinds.get(ix) {
+            Some(DiffClickKind::HunkHeader | DiffClickKind::FileHeader) => {
+                self.diff_header_display_cache.get(&ix)
+            }
+            _ => None,
+        }
+    }
+
     pub(in crate::view) fn diff_text_full_line_for_region(
         &self,
         visible_ix: usize,
@@ -1835,17 +1844,11 @@ impl DiffRenderer {
             let Some(line) = self.patch_diff_row(mapped_ix) else {
                 return fallback;
             };
-            let click_kind = self
-                .diff_click_kinds
-                .get(mapped_ix)
-                .copied()
-                .unwrap_or(DiffClickKind::Line);
-            if matches!(
-                click_kind,
-                DiffClickKind::HunkHeader | DiffClickKind::FileHeader
-            ) && let Some(display) = self.diff_header_display_cache.get(&mapped_ix)
-            {
+            if let Some(display) = self.inline_patch_header(mapped_ix) {
                 return display.clone();
+            }
+            if self.diff_word_wrap {
+                return expand_tabs(diff_content_text(&line));
             }
             return crate::view::tab_width::expand_patch_tabs(tab_width, line.text.as_ref())
                 .into_owned()
@@ -1885,14 +1888,16 @@ impl DiffRenderer {
                 let Some(line) = self.patch_diff_row(src_ix) else {
                     return fallback;
                 };
-                if matches!(
-                    click_kind,
-                    DiffClickKind::HunkHeader | DiffClickKind::FileHeader
-                ) && let Some(display) = self.diff_header_display_cache.get(&src_ix)
+                if click_kind != DiffClickKind::Line
+                    && let Some(display) = self.diff_header_display_cache.get(&src_ix)
                 {
                     return display.clone();
                 }
-                expand_tabs(line.text.as_ref())
+                expand_tabs(if self.diff_word_wrap {
+                    diff_content_text(&line)
+                } else {
+                    &line.text
+                })
             }
             PatchSplitRow::Aligned { row, .. } => {
                 let text = match region {
@@ -2042,17 +2047,11 @@ impl DiffRenderer {
             let Some(line) = self.patch_diff_row(mapped_ix) else {
                 return 0;
             };
-            let click_kind = self
-                .diff_click_kinds
-                .get(mapped_ix)
-                .copied()
-                .unwrap_or(DiffClickKind::Line);
-            if matches!(
-                click_kind,
-                DiffClickKind::HunkHeader | DiffClickKind::FileHeader
-            ) && let Some(display) = self.diff_header_display_cache.get(&mapped_ix)
-            {
+            if let Some(display) = self.inline_patch_header(mapped_ix) {
                 return display.len();
+            }
+            if self.diff_word_wrap {
+                return display_len(tab_width, diff_content_text(&line));
             }
             return crate::view::tab_width::expanded_patch_len(tab_width, line.text.as_ref());
         }
@@ -2090,14 +2089,19 @@ impl DiffRenderer {
                 let Some(line) = self.patch_diff_row(src_ix) else {
                     return 0;
                 };
-                if matches!(
-                    click_kind,
-                    DiffClickKind::HunkHeader | DiffClickKind::FileHeader
-                ) && let Some(display) = self.diff_header_display_cache.get(&src_ix)
+                if click_kind != DiffClickKind::Line
+                    && let Some(display) = self.diff_header_display_cache.get(&src_ix)
                 {
                     return display.len();
                 }
-                display_len(tab_width, line.text.as_ref())
+                display_len(
+                    tab_width,
+                    if self.diff_word_wrap {
+                        diff_content_text(&line)
+                    } else {
+                        &line.text
+                    },
+                )
             }
             PatchSplitRow::Aligned { row, .. } => {
                 let text = match region {

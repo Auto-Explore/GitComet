@@ -3,38 +3,21 @@
 
 use super::git_flow_finish;
 use super::git_hooks::write_failing_hook;
-use super::submodules::{add_submodule_raw, init_repo_with_seed, setup_submodule_test};
+use super::submodules::{
+    Fixture, add_submodule_raw, commit_all, commit_in, fixture, init_repo_with_seed,
+};
 use crate::git_cli::{git_command, git_stdout, run_git};
 use gitcomet_core::commit_identity::CommitIdentity;
 use gitcomet_core::domain::{CommitId, SubmodulePointer};
 use gitcomet_core::error::ErrorKind;
 use gitcomet_core::git_flow::record::FlowPause;
 use gitcomet_core::git_flow::run::{FlowOutcome, continue_operation};
-use gitcomet_core::path_utils::canonicalize_or_original;
-use gitcomet_core::services::{CancellationToken, GitBackend, GitHooks, GitRepository};
+use gitcomet_core::services::{CancellationToken, GitHooks};
 use gitcomet_core::submodule_push::SubmodulePushGuard;
-use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
-/// `parent` records `child` at `mods/child`, checked out and in sync. The
-/// child's origin is a non-bare repository, so pushes go to other branches.
-struct Fixture {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
-    parent: PathBuf,
-}
 
 impl Fixture {
-    fn child(&self) -> PathBuf {
-        self.parent.join("mods/child")
-    }
-
-    fn open_parent(&self) -> Arc<dyn GitRepository> {
-        GixBackend.open(&self.parent).expect("open repository")
-    }
-
     fn head(&self) -> CommitId {
         CommitId(git_stdout(&self.parent, &["rev-parse", "HEAD"]).into())
     }
@@ -54,20 +37,6 @@ impl Fixture {
     }
 }
 
-fn commit_all(repo: &Path, message: &str) {
-    run_git(repo, &["add", "-A"]);
-    run_git(
-        repo,
-        &["-c", "commit.gpgsign=false", "commit", "-q", "-m", message],
-    );
-}
-
-fn commit_in(repo: &Path, file: &str, contents: &str) -> String {
-    fs::write(repo.join(file), contents).expect("write file");
-    commit_all(repo, file);
-    git_stdout(repo, &["rev-parse", "HEAD"])
-}
-
 fn pointer(path: &str, commit: &str) -> SubmodulePointer {
     SubmodulePointer {
         path: PathBuf::from(path),
@@ -75,30 +44,8 @@ fn pointer(path: &str, commit: &str) -> SubmodulePointer {
     }
 }
 
-fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().expect("create tempdir");
-    let root = canonicalize_or_original(dir.path().to_path_buf());
-    let child = root.join("child");
-    let parent = root.join("parent");
-    for repo in [&child, &parent] {
-        fs::create_dir_all(repo).expect("create repository directory");
-    }
-    init_repo_with_seed(&child, "child.txt", "child\n", "seed child");
-    init_repo_with_seed(&parent, "parent.txt", "parent\n", "seed parent");
-    add_submodule_raw(&parent, &child, Path::new("mods/child"), None);
-    commit_all(&parent, "add child");
-    let checkout = parent.join("mods/child");
-    crate::git_cli::configure_submodule_test_commits(&checkout);
-    Fixture {
-        _dir: dir,
-        root,
-        parent,
-    }
-}
-
 #[test]
 fn unpushed_submodule_pointers_lists_commits_missing_from_the_submodule_remote() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     assert!(fixture.unpushed().is_empty());
 
@@ -115,7 +62,6 @@ fn unpushed_submodule_pointers_lists_commits_missing_from_the_submodule_remote()
 
 #[test]
 fn only_commits_reachable_from_the_pushed_tips_are_checked() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let before = fixture.head();
     fixture.record_child_commit();
@@ -132,7 +78,6 @@ fn only_commits_reachable_from_the_pushed_tips_are_checked() {
 
 #[test]
 fn a_signed_recording_commit_is_still_reported_unpushed() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let local = fixture.record_child_commit();
 
@@ -171,7 +116,6 @@ fn a_signed_recording_commit_is_still_reported_unpushed() {
 
 #[test]
 fn a_submodule_pinned_to_a_tag_counts_as_pushed_once_the_remote_has_the_tag() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     fixture.record_child_commit();
     assert_eq!(fixture.unpushed().len(), 1);
@@ -198,7 +142,6 @@ fn a_submodule_pinned_to_a_tag_counts_as_pushed_once_the_remote_has_the_tag() {
 
 #[test]
 fn a_pointer_only_a_merge_records_is_reported_unpushed() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let child = fixture.child();
     let shared = |file: &str| {
@@ -234,7 +177,6 @@ fn a_pointer_only_a_merge_records_is_reported_unpushed() {
 
 #[test]
 fn pushing_a_detached_submodule_pushes_the_branch_that_holds_the_commit() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let child = fixture.child();
     run_git(&child, &["checkout", "-q", "--detach"]);
@@ -263,7 +205,6 @@ fn pushing_a_detached_submodule_pushes_the_branch_that_holds_the_commit() {
 
 #[test]
 fn pushing_a_submodule_commit_no_branch_holds_says_what_to_do() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     run_git(&fixture.child(), &["checkout", "-q", "--detach"]);
     let local = commit_in(&fixture.child(), "a.txt", "a\n");
@@ -279,7 +220,6 @@ fn pushing_a_submodule_commit_no_branch_holds_says_what_to_do() {
 
 #[test]
 fn pushing_a_submodule_skips_a_branch_tracking_a_local_branch() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let child = fixture.child();
     let master = git_stdout(&child, &["rev-parse", "HEAD"]);
@@ -308,7 +248,6 @@ fn pushing_a_submodule_skips_a_branch_tracking_a_local_branch() {
 
 #[test]
 fn a_git_flow_push_stops_for_an_unpushed_submodule_commit_until_pushed_anyway() {
-    let _guard = setup_submodule_test();
     let flow = git_flow_finish::fixture();
     let repo = &flow.repo;
     let child = flow.repo.parent().expect("fixture root").join("child");
@@ -369,7 +308,6 @@ fn record(
 
 #[test]
 fn recording_a_submodule_commit_leaves_other_staged_files_staged() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     let moved = commit_in(&fixture.child(), "a.txt", "a\n");
     fs::write(fixture.parent.join("parent.txt"), "staged\n").expect("write file");
@@ -400,7 +338,6 @@ fn recording_a_submodule_commit_leaves_other_staged_files_staged() {
 
 #[test]
 fn recording_a_submodule_commit_runs_the_hooks_unless_skipped() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     commit_in(&fixture.child(), "a.txt", "a\n");
     let hooks = fixture.root.join("hooks");
@@ -428,7 +365,6 @@ fn recording_a_submodule_commit_runs_the_hooks_unless_skipped() {
 
 #[test]
 fn re_recording_amends_only_while_head_is_the_recording_commit() {
-    let _guard = setup_submodule_test();
     let fixture = fixture();
     commit_in(&fixture.child(), "a.txt", "a\n");
     let recorded = record(&fixture, None, GitHooks::Run)

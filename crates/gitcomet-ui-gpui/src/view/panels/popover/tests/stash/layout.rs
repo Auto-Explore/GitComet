@@ -119,7 +119,7 @@ fn stash_uses_one_column_for_additions_and_deletions_and_restores_split(
                 .max(px(1.));
                 let painted_columns =
                     (f32::from(text.bounds.size.width) / f32::from(cell)).floor() as usize;
-                let wrapped_columns = pane.diff_wrap_visible_cache_key.unwrap().inline_columns;
+                let wrapped_columns = pane.diff_wrap_visible_cache_key.unwrap().columns();
                 assert!(
                     painted_columns.abs_diff(wrapped_columns) <= 1,
                     "{painted_columns} vs {wrapped_columns}"

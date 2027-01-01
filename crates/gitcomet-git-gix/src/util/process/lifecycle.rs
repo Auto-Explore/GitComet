@@ -26,6 +26,9 @@ pub(super) fn wait_for_completion(
     workers_finished: impl Fn() -> bool,
 ) -> Result<ChildWaitOutcome> {
     timing.stage("workers-start");
+    // Trace and progress monitors need the clock before spawn. Process
+    // creation and attaching the pipe workers aren't child silence.
+    liveness.touch();
     let start = Instant::now();
     let stop = || command_cancellation_requested(cancellation, operation_cancellation);
     let mut cancelled = false;
@@ -67,6 +70,42 @@ pub(super) fn wait_for_completion(
         cancelled,
         timed_out,
     })
+}
+
+#[test]
+fn setup_does_not_consume_the_childs_silence_deadline() {
+    use std::cell::Cell;
+    use std::process::Stdio;
+
+    // Model a slow spawn without making the test sleep. Even if the leader
+    // has exited by the first poll, the pipe workers still need a turn.
+    let mut clock = LivenessClock::new();
+    clock.epoch -= Duration::from_secs(60);
+    let mut command = crate::test_support::git_command();
+    command
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    super::configure_git_process_tree(&mut command);
+    let mut child =
+        GitChild::spawn(command, "git --version", super::CommandMode::Standard).unwrap();
+    let drained = Cell::new(false);
+    let outcome = wait_for_completion(
+        &mut child,
+        &mut CommandTimer::new("git --version"),
+        Duration::from_secs(30),
+        &clock,
+        None,
+        None,
+        || drained.replace(true),
+    )
+    .unwrap();
+    assert!(
+        !outcome.timed_out,
+        "setup used up the child's silence deadline"
+    );
+    assert!(outcome.status.success());
+    assert!(drained.get());
 }
 
 #[cfg(all(test, unix))]

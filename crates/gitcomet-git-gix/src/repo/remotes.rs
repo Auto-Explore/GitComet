@@ -1076,14 +1076,9 @@ impl GixRepo {
         cancellation.check_cancelled()?;
         // Fetch runs through the Git CLI; reopen so packed-refs is read fresh.
         let repo = self.reopen_repo()?;
-        let refs = crate::refs::view(&repo).map_err(|e| {
-            Error::new(ErrorKind::Backend(format!("gix references: {e}"))).with_source(e)
-        })?;
+        let refs = crate::refs::view_cancellable(&repo, cancellation)?;
         let mut fingerprint = std::hash::DefaultHasher::new();
-        let references = refs.all().map_err(|e| {
-            Error::new(ErrorKind::Backend(format!("gix references: {e}"))).with_source(e)
-        })?;
-        for reference in references {
+        for reference in refs.all()? {
             cancellation.check_cancelled()?;
             let reference = reference.map_err(|e| {
                 Error::new(ErrorKind::Backend(format!("gix ref iter: {e}"))).with_source(e)
@@ -1149,12 +1144,8 @@ impl GixRepo {
         // the UI. The open object store looks again for new packs when a tip
         // is missing.
         let repo = self.reopen_repo()?;
-        let refs = crate::refs::view(&repo).map_err(|e| {
-            Error::new(ErrorKind::Backend(format!("gix references: {e}"))).with_source(e)
-        })?;
-        let iter = refs.remote_branches().map_err(|e| {
-            Error::new(ErrorKind::Backend(format!("gix remote_branches: {e}"))).with_source(e)
-        })?;
+        let refs = crate::refs::view_cancellable(&repo, cancellation)?;
+        let iter = refs.remote_branches()?;
 
         let mut tracking_refs = Vec::with_capacity(iter.size_hint().0);
         for reference in iter {
@@ -2055,9 +2046,7 @@ fn remote_tracking_ref_names(
     refs: &crate::refs::RefsView<'_>,
     cancellation: &CancellationToken,
 ) -> Result<Vec<(gix::refs::FullName, gix::ObjectId)>> {
-    let iter = refs.remote_branches().map_err(|e| {
-        Error::new(ErrorKind::Backend(format!("gix remote_branches: {e}"))).with_source(e)
-    })?;
+    let iter = refs.remote_branches()?;
     let mut tracking_refs = Vec::new();
     for reference in iter {
         cancellation.check_cancelled()?;

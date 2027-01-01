@@ -159,6 +159,26 @@ Run the same commands with
 `--context example` to check the downstream extension product in its separate
 feature context. Recompile a context after changing its code.
 
+To check for tests that depend on execution order, run the full workspace
+repeatedly with Rust's seeded shuffle.
+
+```bash
+python3 scripts/dev/shuffled_tests.py --workspace --runs 10
+python3 scripts/dev/shuffled_tests.py --workspace --seed 12345
+```
+
+The first command picks a fresh 64-bit seed for every run. Use the printed
+seed in the second command to replay one run. With both `--seed` and `--runs`,
+the seed increments after each pass. Omit `--workspace` to test only Cargo's
+default members. Each test binary shuffles its tests with the usual
+parallelism, so thread scheduling can still vary. Cargo runs the binaries
+and doctests in its usual order. Each binary gets a fresh temporary directory
+for fixtures and caches. The runner sets `RUSTC_BOOTSTRAP=1` only for test
+executables to enable libtest's experimental shuffle on the pinned toolchain. It
+stops on the first failure and saves each run's output under
+`target/shuffled-tests/`. Keep the machine awake during long runs. Windows
+standby can trigger Git command timeouts.
+
 Put tests that use Git and fixture scripts alone in
 [`git_tool_contracts`](crates/gitcomet-core/tests/git_tool_contracts.rs).
 Both `core` and `workspace` run them. Tests that launch GitComet belong in

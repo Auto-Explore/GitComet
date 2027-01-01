@@ -52,7 +52,6 @@ fn setup_open_repo(repo_id: RepoId, workdir: &str) -> (RepositoryRuntimes, AppSt
 #[test]
 fn review_busy_annex_auth_retry_keeps_credentials_until_push_runs() {
     use gitcomet_core::large_files::LargeFileCommand as C;
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
@@ -113,7 +112,6 @@ fn review_busy_annex_auth_retry_keeps_credentials_until_push_runs() {
 #[test]
 fn large_file_auth_retry_runs_with_the_submitted_credentials() {
     use gitcomet_core::large_files::LargeFileCommand as C;
-    let _lock = super::staged_auth_test_lock();
     let context = gitcomet_core::services::SafePushAfterCommitContext {
         amend: false,
         local_branch: Some("adjusted/main(unlocked)".into()),
@@ -178,7 +176,6 @@ fn large_file_auth_retry_runs_with_the_submitted_credentials() {
 #[test]
 fn safe_push_auth_retry_preserves_credentials_when_annex_takeover_is_queued() {
     use gitcomet_core::large_files::LargeFileCommand as C;
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
@@ -244,7 +241,6 @@ fn safe_push_auth_retry_preserves_credentials_when_annex_takeover_is_queued() {
 
 #[test]
 fn repo_command_finished_auth_error_sets_username_password_prompt() {
-    let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -282,7 +278,6 @@ fn repo_command_finished_auth_error_sets_username_password_prompt() {
 
 #[test]
 fn repo_command_finished_auth_error_sets_passphrase_prompt() {
-    let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -324,7 +319,6 @@ fn repo_command_finished_auth_error_sets_passphrase_prompt() {
 
 #[test]
 fn repo_command_finished_host_key_error_sets_host_verification_prompt() {
-    let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -422,7 +416,6 @@ fn repo_command_finished_auth_error_does_not_prompt_for_non_replayable_commands(
 
 #[test]
 fn commit_finished_auth_error_uses_pending_retry_and_clears_it() {
-    let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -473,7 +466,6 @@ fn commit_finished_auth_error_uses_pending_retry_and_clears_it() {
 
 #[test]
 fn commit_amend_finished_auth_error_uses_pending_retry_with_amend() {
-    let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -526,7 +518,6 @@ fn commit_amend_finished_auth_error_uses_pending_retry_with_amend() {
 /// was started before the failure came back.
 #[test]
 fn commit_auth_retry_replays_the_failed_commit_not_the_latest_one() {
-    let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -570,7 +561,6 @@ fn commit_auth_retry_replays_the_failed_commit_not_the_latest_one() {
 
 #[test]
 fn safe_push_after_commit_auth_error_uses_safe_push_retry() {
-    let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -607,7 +597,6 @@ fn safe_push_after_commit_auth_error_uses_safe_push_retry() {
 
 #[test]
 fn clone_finished_auth_error_sets_clone_retry_prompt() {
-    let _lock = super::staged_auth_test_lock();
     let mut repos: RepositoryRuntimes = Default::default();
     let id_alloc = AtomicU64::new(1);
     let mut state = AppState::test_default();
@@ -678,7 +667,6 @@ fn clone_finished_bare_ssh_publickey_error_is_terminal() {
 
 #[test]
 fn submit_auth_prompt_replays_repo_command_and_stages_trimmed_credentials() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let repo_id = RepoId(1);
@@ -735,7 +723,6 @@ fn submit_auth_prompt_replays_repo_command_and_stages_trimmed_credentials() {
 /// replay the delete unauthenticated.
 #[test]
 fn submit_auth_prompt_stages_credentials_for_a_batch_remote_branch_delete() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let repo_id = RepoId(1);
@@ -787,7 +774,6 @@ fn submit_auth_prompt_stages_credentials_for_a_batch_remote_branch_delete() {
 
 #[test]
 fn submit_auth_prompt_replays_commit_and_commit_amend() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let repo_id = RepoId(1);
@@ -892,7 +878,6 @@ fn submit_auth_prompt_replays_commit_and_commit_amend() {
 
 #[test]
 fn submit_auth_prompt_replays_safe_push_after_commit() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let repo_id = RepoId(1);
@@ -945,7 +930,6 @@ fn submit_auth_prompt_replays_safe_push_after_commit() {
 
 #[test]
 fn submit_auth_prompt_replays_clone_operation() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let mut repos: RepositoryRuntimes = Default::default();
@@ -992,7 +976,6 @@ fn submit_auth_prompt_replays_clone_operation() {
 
 #[test]
 fn submit_auth_prompt_host_verification_replays_repo_command_and_stages_confirmation() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let repo_id = RepoId(1);
@@ -1039,7 +1022,6 @@ fn submit_auth_prompt_host_verification_replays_repo_command_and_stages_confirma
 
 #[test]
 fn submit_auth_prompt_validation_failure_keeps_inline_feedback() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let repo_id = RepoId(1);
@@ -1102,7 +1084,6 @@ fn submit_auth_prompt_validation_failure_keeps_inline_feedback() {
 
 #[test]
 fn submit_auth_prompt_without_prompt_is_noop() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let repo_id = RepoId(1);
@@ -1127,7 +1108,12 @@ fn submit_auth_prompt_without_prompt_is_noop() {
 
 #[test]
 fn cancel_auth_prompt_clears_prompt_and_staged_auth() {
-    let _lock = super::staged_auth_test_lock();
+    if !gitcomet_core::test_support::child_test::in_isolated_auth_test(
+        module_path!(),
+        "cancel_auth_prompt_clears_prompt_and_staged_auth",
+    ) {
+        return;
+    }
     clear_staged_git_auth();
 
     stage_git_auth(StagedGitAuth {
@@ -1161,8 +1147,6 @@ fn cancel_auth_prompt_clears_prompt_and_staged_auth() {
 
 #[test]
 fn submit_auth_prompt_replays_expected_repo_command_mappings() {
-    let _lock = super::staged_auth_test_lock();
-
     let replay_case = |command: RepoCommandKind| {
         clear_staged_git_auth();
         let repo_id = RepoId(1);
@@ -1454,7 +1438,6 @@ fn submit_auth_prompt_replays_expected_repo_command_mappings() {
 
 #[test]
 fn revert_signing_passphrase_failure_sets_passphrase_prompt() {
-    let _lock = super::staged_auth_test_lock();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
     let id_alloc = AtomicU64::new(1);
@@ -1556,7 +1539,6 @@ fn tag_push_auth_retry_cannot_run_in_a_replaced_repository() {
 
 fn tag_auth_retry(replaced: bool) {
     use gitcomet_core::tag_push::{TagPushMode, TagPushRequest};
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
     for mode in TagPushMode::ALL {
         let repo_id = RepoId(1);
@@ -1779,7 +1761,6 @@ fn tag_push_preview_discards_stale_results_and_does_not_start_auth_or_mark_push_
 /// and refspecs, authenticated, like a full fetch.
 #[test]
 fn submit_auth_prompt_replays_a_refspec_fetch() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let repo_id = RepoId(1);
@@ -1835,7 +1816,6 @@ fn overridden(state: &AppState) -> Option<RepoId> {
 /// from a sign-in prompt is still that push; cancelling the sign-in ends it.
 #[test]
 fn push_anyway_keeps_its_override_through_the_sign_in_retry() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/repo");
@@ -1941,7 +1921,6 @@ fn push_anyway_keeps_its_override_through_the_sign_in_retry() {
 /// shelving commit shelves them again.
 #[test]
 fn a_shelving_commits_sign_in_retry_shelves_again() {
-    let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
 
     let repo_id = RepoId(1);

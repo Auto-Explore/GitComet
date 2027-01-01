@@ -252,18 +252,18 @@ fn synced_scroll_offsets_do_not_promote_a_follower_clamped_during_paint() {
 
 #[test]
 fn revealed_whitespace_wrap_ranges_follow_rendered_tab_markers() {
-    let tab_width = 4;
+    let mut wrapper = rows::DiffTextWrapper::monospace(4, 4);
 
     // The tab after "a" runs to the stop at column 4.
     let hidden =
-        diff_wrap::diff_wrap_byte_ranges_for_text(tab_width, "a   b", Some("a\tb"), 4, false)
+        diff_wrap::diff_wrap_byte_ranges_for_text(&mut wrapper, "a   b", Some("a\tb"), false)
             .into_iter()
             .map(rows::DiffWrapByteRange::range)
             .collect::<Vec<_>>();
     assert_eq!(hidden, vec![0..4, 4..5]);
 
     let revealed =
-        diff_wrap::diff_wrap_byte_ranges_for_text(tab_width, "a   b", Some("a\tb"), 4, true)
+        diff_wrap::diff_wrap_byte_ranges_for_text(&mut wrapper, "a   b", Some("a\tb"), true)
             .into_iter()
             .map(rows::DiffWrapByteRange::range)
             .collect::<Vec<_>>();

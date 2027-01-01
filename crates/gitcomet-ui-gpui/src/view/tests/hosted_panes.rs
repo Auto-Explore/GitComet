@@ -292,6 +292,7 @@ fn publish(
 }
 
 /// Hands the store's state to the window until `ready` holds for it.
+#[track_caller]
 pub(super) fn settle(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<GitCometView>,
@@ -299,7 +300,7 @@ pub(super) fn settle(
     what: &str,
     mut ready: impl FnMut(&mut gpui::VisualTestContext) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + gitcomet_core::test_support::IO_TIMEOUT;
     loop {
         publish(cx, view, store.snapshot());
         if ready(cx) {
